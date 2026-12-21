@@ -722,4 +722,44 @@ describe('the list the wired fields declare', () => {
       ),
     ).toBeNull();
   });
+
+  it('omits panel fields whose own operators cannot take the filter operator (#9927)', () => {
+    const restricted: FieldDefinition[] = [
+      {
+        name: 'eqOnly',
+        label: 'Eq Only',
+        kind: 'string',
+        operators: [FilterOperator.EQ],
+      },
+      {
+        name: 'warehouse',
+        label: 'Warehouse',
+        kind: 'string',
+        operators: [FilterOperator.EQ, FilterOperator.IN],
+      },
+      {
+        name: 'q',
+        label: 'Search',
+        kind: 'search',
+        operators: [],
+      },
+    ];
+    expect(
+      wireableFields({ kind: 'string' }, restricted).map(field => field.name),
+    ).toEqual(['warehouse']);
+    expect(wireableFields({ kind: 'search' }, restricted)).toEqual([]);
+
+    const restrictedBoard = dashboardConfig({
+      fields: [{ name: 'eqOnly', label: 'Eq Only', kind: 'string' }],
+      panels: [view('p1', 'restricted')],
+    });
+    const restrictedFieldsOf: PanelFields = () => restricted;
+    expect(
+      bindPanel(restrictedBoard, 'eqOnly', 'p1', 'eqOnly', restrictedFieldsOf),
+    ).toEqual({ config: restrictedBoard, connected: [] });
+    expect(autoBindings(restrictedBoard, restricted)).toEqual([]);
+    expect(
+      filterReach(restrictedBoard, restrictedBoard.panels[0], restricted),
+    ).toEqual({ eqOnly: { wired: false, why: 'unwired' } });
+  });
 });

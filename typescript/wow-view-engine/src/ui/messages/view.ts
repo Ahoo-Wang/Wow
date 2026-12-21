@@ -237,7 +237,7 @@ export const viewMessages = {
   [wireKey('runtime.query.failed', QueryErrorCodes.STORAGE_UNSUPPORTED)]:
     "The service's storage cannot run this: {reason}",
   [wireKey('runtime.query.failed', QueryErrorCodes.PREVIOUS_UNSHIFTABLE)]:
-    "Comparing with the previous period shifts {field}'s time range back, but the filter conditions it in a way that cannot shift; keep its conditions in the outermost AND.",
+    "Comparing with the previous period shifts {field}'s time range back, but the filter conditions it in a way that cannot shift; keep its conditions in the outermost AND, or drop the date range or the comparison.",
   'record.detail.failed': 'The whole record could not be read: {reason}',
   'runtime.query.queue-full':
     'Too many queries at once; try again in a moment.',

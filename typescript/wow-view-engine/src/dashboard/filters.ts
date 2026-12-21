@@ -140,6 +140,28 @@ function normalizedValue(
   return field.oneDay === true ? closedDay(value) : value;
 }
 
+function ownValue<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function setOwnValue<T>(
+  record: Record<string, T>,
+  key: string,
+  value: T,
+): void {
+  Object.defineProperty(record, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 /**
  * What a board's filters hold before anyone set them: every default, and the
  * time grouping's default unit.
@@ -148,7 +170,7 @@ export function defaultFilters(config: DashboardViewConfig): DashboardFilters {
   const values: Record<string, FilterValue> = {};
   for (const field of filtersOf(config))
     if (field.default !== undefined)
-      values[field.name] = normalizedValue(field, field.default);
+      setOwnValue(values, field.name, normalizedValue(field, field.default));
   const unit = timeGroupingOf(config)?.default;
   return unit === undefined ? { values } : { values, unit };
 }
@@ -318,7 +340,7 @@ export function admitFilters(
     );
     if (wrong.length > 0) refused.push(...wrong);
     else if (!isBlankFilterValue(field, value, kinds))
-      values[name] = normalizedValue(field, value);
+      setOwnValue(values, name, normalizedValue(field, value));
   }
   // Where a pressed value came from (D22 I), for a value that was asked and
   // taken — a default filling in is nobody's press — and a panel whose press
@@ -326,9 +348,9 @@ export function admitFilters(
   // said which panel to leave unfiltered.
   const from = pressedFrom(config, byName, wanted.from, values);
   for (const field of byName.values())
-    if (field.required && values[field.name] === undefined) {
-      const fallback = defaults.values[field.name];
-      if (fallback !== undefined) values[field.name] = fallback;
+    if (field.required && ownValue(values, field.name) === undefined) {
+      const fallback = ownValue(defaults.values, field.name);
+      if (fallback !== undefined) setOwnValue(values, field.name, fallback);
     }
   const held = from ? { values, from } : { values };
   const grouping = timeGroupingOf(config);
@@ -360,7 +382,8 @@ function pressedFrom(
   const panels = panelsOf(config);
   const kept: Record<string, string> = {};
   for (const [name, panelId] of Object.entries(asked)) {
-    if (typeof panelId !== 'string' || values[name] === undefined) continue;
+    if (typeof panelId !== 'string' || ownValue(values, name) === undefined)
+      continue;
     const panel = panels.find(
       entry => isViewPanel(entry) && entry.id === panelId,
     );
@@ -370,7 +393,7 @@ function pressedFrom(
       field !== undefined &&
       filterTypeOf(field.kind) === 'date' &&
       bindingsOf(panel).some(binding => binding.dashboardField === name);
-    if (clicksFilter(panel, name) || brushed) kept[name] = panelId;
+    if (clicksFilter(panel, name) || brushed) setOwnValue(kept, name, panelId);
   }
   return Object.keys(kept).length > 0 ? kept : undefined;
 }
@@ -402,7 +425,7 @@ export function panelFilterTree(
     bound.add(binding.dashboardField);
     const leaf = filterCondition(
       field,
-      filters.values[binding.dashboardField],
+      ownValue(filters.values, binding.dashboardField),
       kinds,
     );
     if (!leaf) continue;

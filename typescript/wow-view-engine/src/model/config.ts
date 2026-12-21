@@ -113,7 +113,9 @@ const BY_KIND: Record<ViewKind, readonly string[]> = {
  * presentation for every kind.
  */
 export function presentationMembers(kind: ViewKind): readonly string[] {
-  return BY_KIND[kind] ?? [];
+  return Object.prototype.hasOwnProperty.call(BY_KIND, kind)
+    ? BY_KIND[kind]
+    : [];
 }
 
 const AUTO_RUN_BY_KIND: Record<ViewKind, readonly string[]> = {
@@ -133,5 +135,7 @@ const AUTO_RUN_BY_KIND: Record<ViewKind, readonly string[]> = {
  * a dashboard edits its layout, not a question.
  */
 export function autoRunMembers(kind: ViewKind): readonly string[] {
-  return AUTO_RUN_BY_KIND[kind] ?? [];
+  return Object.prototype.hasOwnProperty.call(AUTO_RUN_BY_KIND, kind)
+    ? AUTO_RUN_BY_KIND[kind]
+    : [];
 }

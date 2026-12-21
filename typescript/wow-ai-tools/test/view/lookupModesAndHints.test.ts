@@ -791,6 +791,10 @@ describe('lookupModes exposure and accurate field_lookup_values unsupported hint
     )) as ToolJsonObject;
     expect(dashPlainAsCand.code).toBe('unsupported');
     expect(String(dashPlainAsCand.hint)).toContain('plain/non-lookup filter');
+    expect(String(dashPlainAsCand.hint)).toContain(
+      'dashboard_control(action: "set_filter")',
+    );
+    expect(String(dashPlainAsCand.hint)).not.toContain('set_filters');
     expect(String(dashPlainAsCand.hint)).not.toContain('Retry with mode:');
 
     const dashCandAsRemote = (await lookup.execute(
@@ -806,6 +810,10 @@ describe('lookupModes exposure and accurate field_lookup_values unsupported hint
     expect(String(dashCandAsRemote.hint)).toContain(
       'Retry with mode: "value_candidates" or "auto"',
     );
+    expect(String(dashCandAsRemote.hint)).toContain(
+      'dashboard_control(action: "set_filter")',
+    );
+    expect(String(dashCandAsRemote.hint)).not.toContain('set_filters');
 
     const dashPlainAsRemote = (await lookup.execute(
       {
@@ -818,6 +826,10 @@ describe('lookupModes exposure and accurate field_lookup_values unsupported hint
     )) as ToolJsonObject;
     expect(dashPlainAsRemote.code).toBe('unsupported');
     expect(String(dashPlainAsRemote.hint)).toContain('plain/non-lookup filter');
+    expect(String(dashPlainAsRemote.hint)).toContain(
+      'dashboard_control(action: "set_filter")',
+    );
+    expect(String(dashPlainAsRemote.hint)).not.toContain('set_filters');
     expect(String(dashPlainAsRemote.hint)).not.toContain('value_candidates"');
 
     const dashPlainAuto = (await lookup.execute(
@@ -831,6 +843,10 @@ describe('lookupModes exposure and accurate field_lookup_values unsupported hint
     )) as ToolJsonObject;
     expect(dashPlainAuto.code).toBe('unsupported');
     expect(String(dashPlainAuto.hint)).toContain('plain/non-lookup filter');
+    expect(String(dashPlainAuto.hint)).toContain(
+      'dashboard_control(action: "set_filter")',
+    );
+    expect(String(dashPlainAuto.hint)).not.toContain('set_filters');
 
     // 11. Form unsupported hint
     const formPlain = (await lookup.execute(

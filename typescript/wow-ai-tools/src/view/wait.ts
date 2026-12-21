@@ -31,41 +31,54 @@ export interface WaitForQueryOptions {
   readonly timeoutMs?: number;
 }
 
+/** Outcome returned by {@link waitForRuntimeQueryOutcome}. */
+export interface WaitForQueryOutcome<
+  C extends DataViewConfig = DataViewConfig,
+> {
+  readonly state: ViewRuntimeState<C>;
+  readonly status: 'settled' | 'aborted' | 'timed_out';
+}
+
 /**
  * Triggers a synchronous `void` runtime method (`apply`, `page`, `refresh`, or
  * `loadLane`) and waits via `runtime.subscribe` until the resulting query
- * settles or `signal` aborts.
+ * settles, times out, or `signal` aborts, distinguishing each exit reason.
  */
-export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
+export function waitForRuntimeQueryOutcome<
+  C extends DataViewConfig = DataViewConfig,
+>(
   runtime: Pick<ViewRuntime<C>, 'getSnapshot' | 'subscribe'>,
   trigger: () => void,
   options: WaitForQueryOptions,
-): Promise<ViewRuntimeState<C>> {
+): Promise<WaitForQueryOutcome<C>> {
   const { signal, quiet = false, timeoutMs = 15_000 } = options;
   const before = runtime.getSnapshot();
   const prevRequestId = before.query.requestId;
   const prevResult = before.result;
 
   if (signal.aborted) {
-    return Promise.resolve(before);
+    return Promise.resolve({ state: before, status: 'aborted' });
   }
 
-  return new Promise<ViewRuntimeState<C>>(resolve => {
+  return new Promise<WaitForQueryOutcome<C>>(resolve => {
     let settled = false;
     let sawLoading = false;
     let unsubscribe = () => {};
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const finish = (state: ViewRuntimeState<C>) => {
+    const finish = (
+      state: ViewRuntimeState<C>,
+      status: WaitForQueryOutcome<C>['status'],
+    ) => {
       if (settled) return;
       settled = true;
       unsubscribe();
       signal.removeEventListener('abort', onAbort);
       if (timer !== null) clearTimeout(timer);
-      resolve(state);
+      resolve({ state, status });
     };
 
-    const onAbort = () => finish(runtime.getSnapshot());
+    const onAbort = () => finish(runtime.getSnapshot(), 'aborted');
 
     const check = () => {
       const snap = runtime.getSnapshot();
@@ -77,7 +90,7 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
             (sawLoading || snap.query.requestId !== prevRequestId)) ||
           snap.result !== prevResult
         ) {
-          finish(snap);
+          finish(snap, 'settled');
         }
         return;
       }
@@ -85,7 +98,7 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
         status === 'error' &&
         (sawLoading || snap.query.requestId !== prevRequestId)
       ) {
-        finish(snap);
+        finish(snap, 'settled');
         return;
       }
       if (
@@ -94,13 +107,16 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
           snap.query.requestId !== prevRequestId ||
           snap.result !== prevResult)
       ) {
-        finish(snap);
+        finish(snap, 'settled');
       }
     };
 
     signal.addEventListener('abort', onAbort, { once: true });
     unsubscribe = runtime.subscribe(check);
-    timer = setTimeout(() => finish(runtime.getSnapshot()), timeoutMs);
+    timer = setTimeout(
+      () => finish(runtime.getSnapshot(), 'timed_out'),
+      timeoutMs,
+    );
 
     trigger();
 
@@ -116,7 +132,7 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
         (immediatelyAfter.query.status === 'error' &&
           (sawLoading || immediatelyAfter.query.requestId !== prevRequestId)))
     ) {
-      finish(immediatelyAfter);
+      finish(immediatelyAfter, 'settled');
     } else if (!quiet) {
       // No query started (e.g. admission error or presentation-only change).
       queueMicrotask(() => {
@@ -127,7 +143,7 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
           snap.query.status !== 'loading' &&
           snap.query.requestId === prevRequestId
         ) {
-          finish(snap);
+          finish(snap, 'settled');
         }
       });
     } else if (quiet) {
@@ -138,11 +154,47 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
           snap.query.requestId === prevRequestId &&
           snap.result === prevResult
         ) {
-          finish(snap);
+          finish(snap, 'settled');
         }
       });
     }
   });
+}
+
+/**
+ * Triggers a synchronous `void` runtime method (`apply`, `page`, `refresh`, or
+ * `loadLane`) and waits via `runtime.subscribe` until the resulting query
+ * settles or `signal` aborts.
+ */
+export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
+  runtime: Pick<ViewRuntime<C>, 'getSnapshot' | 'subscribe'>,
+  trigger: () => void,
+  options: WaitForQueryOptions,
+): Promise<ViewRuntimeState<C>> {
+  if (options.signal.aborted) {
+    return Promise.resolve(runtime.getSnapshot());
+  }
+  return waitForRuntimeQueryOutcome(runtime, trigger, options).then(
+    outcome => outcome.state,
+  );
+}
+
+/** Converts an aborted or timed-out query wait into a structured tool error. */
+export function waitFailureError(
+  outcome: Pick<WaitForQueryOutcome, 'status'>,
+  action: string,
+): ToolJsonObject | null {
+  if (outcome.status === 'aborted') {
+    return toolError('aborted', `${action} was aborted before settling.`, {
+      hint: 'The operation was cancelled; retry when ready.',
+    });
+  }
+  if (outcome.status === 'timed_out') {
+    return toolError('timeout', `${action} timed out before settling.`, {
+      hint: 'The query did not settle in time; inspect the view or simplify filters before retrying.',
+    });
+  }
+  return null;
 }
 
 function describeSurfaceTarget(item: SurfaceRegistrationEntry) {

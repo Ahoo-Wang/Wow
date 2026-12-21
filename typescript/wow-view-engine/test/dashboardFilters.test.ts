@@ -32,6 +32,7 @@ import {
   type Issue,
 } from '../src/index.js';
 import { ANALYSIS_DATE_UNITS } from '../src/model/analysis.js';
+import { autoRunMembers, presentationMembers } from '../src/model/config.js';
 import {
   DASHBOARD_FILTER_KINDS,
   DASHBOARD_FILTER_TYPES,
@@ -789,5 +790,61 @@ describe('admission of the time grouping', () => {
       'dashboard.grouping.unit-unknown',
     ]);
     expect(grouped('weekly')).toEqual(['dashboard.shape.invalid']);
+  });
+});
+
+describe('prototype-safe lookups by filter name and view kind (#9927)', () => {
+  it('never reads Object.prototype members for filters named constructor or toString', () => {
+    const protoBoard = dashboardConfig({
+      fields: [
+        { name: 'constructor', label: 'Ctor', kind: 'string' },
+        {
+          name: 'toString',
+          label: 'Str',
+          kind: 'string',
+          required: true,
+          default: ['CN'],
+        },
+      ],
+      panels: [
+        viewPanel({
+          bindings: [
+            { dashboardField: 'constructor', panelField: 'warehouse' },
+            { dashboardField: 'toString', panelField: 'status' },
+          ],
+        }),
+      ],
+    });
+
+    const defaults = defaultFilters(protoBoard);
+    expect(
+      Object.prototype.hasOwnProperty.call(defaults.values, 'constructor'),
+    ).toBe(false);
+    expect(defaults.values.toString).toEqual(['CN']);
+
+    const { filters, refused } = admitFilters(
+      protoBoard,
+      { values: {}, from: { constructor: 'p1' } },
+      kinds,
+    );
+    expect(refused).toEqual([]);
+    expect(
+      Object.prototype.hasOwnProperty.call(filters.values, 'constructor'),
+    ).toBe(false);
+    expect(filters.values.toString).toEqual(['CN']);
+    expect(filters.from).toBeUndefined();
+
+    const tree = panelFilterTree(
+      protoBoard,
+      { values: {} },
+      [{ dashboardField: 'constructor', panelField: 'warehouse' }],
+      kinds,
+    );
+    expect(tree).toBeNull();
+  });
+
+  it('ignores inherited Object.prototype keys in presentationMembers and autoRunMembers', () => {
+    expect(presentationMembers('constructor' as never)).toEqual([]);
+    expect(autoRunMembers('toString' as never)).toEqual([]);
   });
 });

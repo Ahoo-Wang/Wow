@@ -554,7 +554,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.failed.not-projectable` | {field} cannot be shown as a column of this data. |
 | `runtime.query.failed.not-single-string` | {field} is not a single text value, so it cannot be checked for being empty. |
 | `runtime.query.failed.parallel-array-sort` | {field} and another list field in the sort cannot be sorted by together; keep one of them. |
-| `runtime.query.failed.previous-unshiftable` | Comparing with the previous period shifts {field}'s time range back, but the filter conditions it in a way that cannot shift; keep its conditions in the outermost AND. |
+| `runtime.query.failed.previous-unshiftable` | Comparing with the previous period shifts {field}'s time range back, but the filter conditions it in a way that cannot shift; keep its conditions in the outermost AND, or drop the date range or the comparison. |
 | `runtime.query.failed.protected-aggregation` | {field} is protected and cannot be summarised. |
 | `runtime.query.failed.protected-comparison` | {field} is protected and cannot be used to filter, sort or search. |
 | `runtime.query.failed.replay-too-long` | That state is too many changes away to rebuild: {reason} |

@@ -21,7 +21,14 @@ import {
   type FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
-import { createViewToolRegistry } from '../../src/view/index.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/view/index.js';
+import {
+  waitFailureError,
+  waitForRuntimeQueryOutcome,
+} from '../../src/view/wait.js';
 import type {
   FormFieldDescriptor,
   FormToolHandle,
@@ -497,5 +504,171 @@ describe('extractChartInsights', () => {
       const insight = extractChartInsights(chart);
       expect(insight?.type).toBe(chart.type);
     }
+  });
+});
+
+describe('waitForRuntimeQueryOutcome and query abort/timeout propagation (#9915)', () => {
+  it('distinguishes settled, aborted, and timed_out outcomes and maps failures to toolError', async () => {
+    const listeners = new Set<() => void>();
+    let snap = {
+      query: { requestId: 1, status: 'success' as 'success' | 'loading' },
+      result: { id: 1 },
+    };
+    const fakeRuntime = {
+      getSnapshot: () => snap as never,
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+
+    // Pre-aborted signal returns aborted immediately without invoking trigger.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const triggerSpy = vi.fn();
+    const preOutcome = await waitForRuntimeQueryOutcome(
+      fakeRuntime,
+      triggerSpy,
+      { signal: preAborted.signal },
+    );
+    expect(preOutcome.status).toBe('aborted');
+    expect(triggerSpy).not.toHaveBeenCalled();
+    expect(waitFailureError(preOutcome, 'Record query')).toMatchObject({
+      ok: false,
+      code: 'aborted',
+    });
+
+    // Mid-flight abort stops waiting and reports aborted.
+    const midAbort = new AbortController();
+    const midPromise = waitForRuntimeQueryOutcome(
+      fakeRuntime,
+      () => {
+        snap = {
+          query: { requestId: 2, status: 'loading' },
+          result: snap.result,
+        };
+        listeners.forEach(fn => fn());
+      },
+      { signal: midAbort.signal, timeoutMs: 5_000 },
+    );
+    midAbort.abort();
+    const midOutcome = await midPromise;
+    expect(midOutcome.status).toBe('aborted');
+
+    // Timeout returns timed_out and maps to timeout error.
+    const timeoutOutcome = await waitForRuntimeQueryOutcome(
+      fakeRuntime,
+      () => {
+        snap = {
+          query: { requestId: 3, status: 'loading' },
+          result: snap.result,
+        };
+        listeners.forEach(fn => fn());
+      },
+      { signal: new AbortController().signal, timeoutMs: 15 },
+    );
+    expect(timeoutOutcome.status).toBe('timed_out');
+    expect(waitFailureError(timeoutOutcome, 'Analysis query')).toMatchObject({
+      ok: false,
+      code: 'timeout',
+    });
+
+    // Settled returns null failure.
+    const settledOutcome = await waitForRuntimeQueryOutcome(
+      fakeRuntime,
+      () => {
+        snap = {
+          query: { requestId: 4, status: 'success' },
+          result: { id: 2 },
+        };
+        listeners.forEach(fn => fn());
+      },
+      { signal: new AbortController().signal },
+    );
+    expect(settledOutcome.status).toBe('settled');
+    expect(waitFailureError(settledOutcome, 'Record query')).toBeNull();
+  });
+
+  it('aborts view_query and open_ad_hoc instead of returning ok: true with stale rows', async () => {
+    const def = ordersDefinition();
+    const pendingResolvers: Array<() => void> = [];
+    const slowSource = {
+      ...memorySource([{ id: '1', status: 'PAID', amount: 10 }]),
+      paged: () =>
+        new Promise<{
+          total: number;
+          exact: boolean;
+          list: Record<string, unknown>[];
+        }>(resolve => {
+          pendingResolvers.push(() =>
+            resolve({
+              total: 1,
+              exact: true,
+              list: [{ id: '1', status: 'PAID', amount: 10 }],
+            }),
+          );
+        }),
+    };
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: slowSource }],
+      store: new MemoryViewStore(),
+    });
+    const rt = engine.create('orders', {
+      title: 'Orders',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    if (rt.kind !== 'record') throw new Error('expected record');
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const selectSpy = vi.spyOn(rt, 'select');
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-slow',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+    });
+    const tools = createViewEngineTools({ registry, profile: 'operator' });
+    const viewQuery = tools.find(t => t.name === 'view_query')!;
+    const viewExplore = tools.find(t => t.name === 'view_explore')!;
+
+    // Abort mid-flight on view_query: must return aborted and NOT run selection patch.
+    const ac = new AbortController();
+    const queryPromise = viewQuery.execute(
+      {
+        targetId: 'rec-slow',
+        refresh: true,
+        record: { selection: { mode: 'replace', keys: ['1'] } },
+      },
+      { signal: ac.signal },
+    ) as Promise<Record<string, unknown>>;
+    await Promise.resolve();
+    ac.abort();
+    const queryResult = await queryPromise;
+    expect(queryResult).toMatchObject({ ok: false, code: 'aborted' });
+    expect(selectSpy).not.toHaveBeenCalled();
+
+    // Abort mid-flight on headless open_ad_hoc: must return aborted.
+    const adHocAc = new AbortController();
+    const adHocPromise = viewExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'record',
+          showInWorkbench: false,
+          config: { pageSize: 10 },
+        },
+      },
+      { signal: adHocAc.signal },
+    ) as Promise<Record<string, unknown>>;
+    await Promise.resolve();
+    adHocAc.abort();
+    const adHocResult = await adHocPromise;
+    expect(adHocResult).toMatchObject({ ok: false, code: 'aborted' });
+
+    pendingResolvers.forEach(fn => fn());
+    engine.dispose();
   });
 });

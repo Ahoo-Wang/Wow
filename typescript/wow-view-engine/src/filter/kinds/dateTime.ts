@@ -59,8 +59,29 @@ import {
   validateDuration,
 } from './duration.js';
 
+/** ISO-8601 instant with explicit offset or Z; checked on strict calendar rules (#9927). */
+const ISO_INSTANT =
+  /^((?:[+-]\d{6}|\d{4})-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})$/i;
+
 function isParsableInstant(text: string): boolean {
-  return !Number.isNaN(Date.parse(text));
+  const trimmed = text.trim();
+  if (WALL_CLOCK.test(trimmed)) return readInstant(trimmed) !== undefined;
+  const match = ISO_INSTANT.exec(trimmed);
+  if (!match) return false;
+  const [, day, hourMinute, seconds = '00', fraction = '', zone] = match;
+  if (zone !== 'Z' && zone !== 'z') {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return false;
+  }
+  const millis = `${fraction}000`.slice(0, 3);
+  const written = `${day}T${hourMinute}:${seconds}`;
+  const calendar = new Date(`${written}.${millis}Z`);
+  return (
+    !Number.isNaN(calendar.getTime()) &&
+    calendar.toISOString().startsWith(written) &&
+    !Number.isNaN(Date.parse(trimmed))
+  );
 }
 
 /**
@@ -70,7 +91,7 @@ function isParsableInstant(text: string): boolean {
  * read on any other it would move.
  */
 const WALL_CLOCK =
-  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
+  /^((?:[+-]\d{6}|\d{4})-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
 
 /** Epoch milliseconds, which is how Wow keeps a time, written as digits. */
 const EPOCH = /^-?\d+$/;

@@ -296,7 +296,7 @@ export async function lookupFromDashboardFilter(
     );
     const hint = supportedModes.includes('remote_options')
       ? `Dashboard filter "${filterName}" uses a remote optionSource; retry with mode: "remote_options", "auto", or "resolve_ids".`
-      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`;
+      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filter") instead of calling field_lookup_values.`;
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
@@ -346,8 +346,8 @@ export async function lookupFromDashboardFilter(
       engine,
     );
     const hint = supportedModes.includes('value_candidates')
-      ? 'Retry with mode: "value_candidates" or "auto", or set the filter value directly via dashboard_control(action: "set_filters").'
-      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`;
+      ? 'Retry with mode: "value_candidates" or "auto", or set the filter value directly via dashboard_control(action: "set_filter").'
+      : `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filter") instead of calling field_lookup_values.`;
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
@@ -383,7 +383,7 @@ export async function lookupFromDashboardFilter(
     'unsupported',
     `Dashboard filter "${filterName}" has no option source or value candidates.`,
     {
-      hint: `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filters") instead of calling field_lookup_values.`,
+      hint: `Dashboard filter "${filterName}" is a plain/non-lookup filter and does not support static options, remote optionSource, or value candidates; set it directly via dashboard_control(action: "set_filter") instead of calling field_lookup_values.`,
     },
   );
 }

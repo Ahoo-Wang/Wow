@@ -377,6 +377,44 @@ describe('config admission', () => {
       'analysis.group.blank-time-zone',
     ]);
   });
+
+  it('admits dense DATE_PART even when analysis.dense is false, while still refusing dense DATE_HISTOGRAM (#10269)', () => {
+    const noDense = definition();
+    const restricted = {
+      ...noDense,
+      analysis: { ...noDense.analysis!, dense: false },
+    };
+    expect(
+      validateAnalysis(
+        restricted,
+        config({
+          layout: 'table',
+          sort: [],
+          groups: [{ ...weekday, dense: true }],
+        }),
+        builtinFieldKindRegistry,
+      ),
+    ).toEqual([]);
+    expect(
+      validateAnalysis(
+        restricted,
+        config({
+          layout: 'table',
+          sort: [],
+          groups: [
+            {
+              type: AggregationGroupType.DATE_HISTOGRAM,
+              field: 'placedAt',
+              alias: 'day',
+              unit: AggregationDateUnit.DAY,
+              dense: true,
+            },
+          ],
+        }),
+        builtinFieldKindRegistry,
+      ).map(issue => issue.code),
+    ).toEqual(['analysis.group.dense-unsupported']);
+  });
 });
 
 describe('compileAnalysis', () => {

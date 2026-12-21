@@ -182,7 +182,7 @@ export const viewZhCN = {
   [wireKey('runtime.query.failed', QueryErrorCodes.STORAGE_UNSUPPORTED)]:
     '服务端的存储运行不了这条查询：{reason}',
   [wireKey('runtime.query.failed', QueryErrorCodes.PREVIOUS_UNSHIFTABLE)]:
-    '与上一期对比要把「{field}」的时间范围前移，但筛选里对它的条件没法前移；把它的条件放在最外层的「且」里。',
+    '与上一期对比要把「{field}」的时间范围前移，但筛选里对它的条件没法前移；把它的条件放在最外层的「且」里，或去掉该日期范围或对比。',
   'record.detail.failed': '读不到完整记录：{reason}',
   'runtime.query.queue-full': '同时查询太多，过一会儿再试。',
   'runtime.query.too-many-nodes':

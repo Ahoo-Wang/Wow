@@ -233,7 +233,7 @@ export const VIOLATION_HINTS: Readonly<Record<string, string>> = {
   [QueryErrorCodes.REPLAY_TOO_LONG]:
     'State read exceeds replay limit; narrow trace versions or read current state.',
   [QueryErrorCodes.PREVIOUS_UNSHIFTABLE]:
-    '"previous" window needs any filter on its date-histogram field as a top-level AND instant range.',
+    '"previous" window needs any filter on its date-histogram field as a top-level AND instant range; for an expanded element date, drop the date filter or remove the previous comparison.',
   [QueryErrorCodes.IDENTITY_UNDEFINED]:
     'Model has no record identity; avoid "id"/"ids" filters and cursor mode.',
   [QueryErrorCodes.STORAGE_UNSUPPORTED]: `Feature unsupported by storage backend. ${HINT_MODEL_DESC}`,

@@ -185,7 +185,7 @@ function relativeWindow(
         beforeDay(anchorWall(today.add(amount, unit), timeZone)),
       )
     : bounds(
-        anchorWall(today.add(1, 'day').add(-amount, unit), timeZone),
+        anchorWall(today.add(-amount, unit).add(1, 'day'), timeZone),
         anchorWall(wall.endOf('day'), timeZone),
       );
 }

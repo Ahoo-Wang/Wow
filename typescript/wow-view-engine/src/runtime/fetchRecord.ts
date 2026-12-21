@@ -11,11 +11,11 @@
  * limitations under the License.
  */
 
-import { isFilterGroup, type FilterCompileContext } from '../filter/index.js';
+import type { FilterCompileContext } from '../filter/index.js';
+import { activeDeletionLeaves } from '../filter/kinds/deletion.js';
 import {
   without,
   FilterOperators,
-  type FilterLeaf,
   type FilterTree,
   type RecordData,
   type RecordKey,
@@ -70,7 +70,7 @@ export async function fetchRecord(
             operator: FilterOperators.EQ,
             value: key,
           },
-          ...deletionOf(config.filter),
+          ...activeDeletionLeaves(definition.fields, config.filter, kinds),
         ],
       },
       sort: [],
@@ -99,23 +99,6 @@ export async function fetchRecord(
   } finally {
     unlink();
   }
-}
-
-/**
- * The view's deletion conditions every record of its page meets: those
- * under 「都满足」 groups all the way up. One under 「任一满足」 holds only
- * for some of the rows, and is not the view's state.
- */
-function deletionOf(tree: FilterTree | undefined): FilterLeaf[] {
-  const kept: FilterLeaf[] = [];
-  const groups = tree ? [tree] : [];
-  for (let group = groups.pop(); group; group = groups.pop()) {
-    if (group.op !== 'and') continue;
-    for (const child of group.children)
-      if (isFilterGroup(child)) groups.push(child);
-      else if (child.operator === FilterOperators.DELETION) kept.push(child);
-  }
-  return kept;
 }
 
 /**

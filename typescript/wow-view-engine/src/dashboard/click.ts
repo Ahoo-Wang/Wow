@@ -87,7 +87,9 @@ export function fillUrl(
   values: Readonly<Record<string, string>>,
 ): string | null {
   const url = template.replace(URL_PLACEHOLDER, (_match, name: string) =>
-    encodeURIComponent(values[name] ?? ''),
+    encodeURIComponent(
+      Object.prototype.hasOwnProperty.call(values, name) ? values[name] : '',
+    ),
   );
   return isSafeContentUrl(url) && !resolvesToHost(url) ? url : null;
 }

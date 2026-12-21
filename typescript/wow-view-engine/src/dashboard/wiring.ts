@@ -35,7 +35,7 @@ import {
   without,
 } from '../model/index.js';
 import { searchFieldOf } from '../filter/index.js';
-import { filtersOf } from './filters.js';
+import { FILTER_TYPE_OPERATOR, filtersOf } from './filters.js';
 import { bindingsOf, clicksFilter, isViewPanel } from './panels.js';
 import { isDateFilter } from './timeBindings.js';
 
@@ -82,15 +82,26 @@ export function sameEntityReference(
   );
 }
 
+function canWire(
+  field: Pick<DashboardField, 'kind'>,
+  candidate: FieldDefinition,
+): boolean {
+  if (!sameFilterType(field.kind, candidate.kind)) return false;
+  const type = filterTypeOf(field.kind);
+  if (type === null || candidate.operators === undefined) return true;
+  return candidate.operators.includes(FILTER_TYPE_OPERATOR[type]);
+}
+
 /**
  * The fields of a panel a filter can be wired to: its view's fields of the
- * filter's type, in the definition's order. Empty for a filter of no type.
+ * filter's type whose own operators admit the filter's operator, in the
+ * definition's order. Empty for a filter of no type.
  */
 export function wireableFields(
   field: Pick<DashboardField, 'kind'>,
   fields: readonly FieldDefinition[],
 ): FieldDefinition[] {
-  return fields.filter(candidate => sameFilterType(field.kind, candidate.kind));
+  return fields.filter(candidate => canWire(field, candidate));
 }
 
 /**
@@ -170,7 +181,7 @@ export function bindPanel(
   const fields = panel ? fieldsOf(panel) : null;
   const target = fields?.find(field => field.name === panelField);
   if (!filter || !panel || !target) return same;
-  if (!sameFilterType(filter.kind, target.kind)) return same;
+  if (!canWire(filter, target)) return same;
 
   const connected: string[] = [];
   const dated = isDateFilter(filter);
@@ -336,21 +347,21 @@ function autoField(
   names: readonly string[],
   references: readonly FieldReference[] = [],
 ): FieldDefinition | undefined {
-  if (filterTypeOf(filter.kind) === 'search')
-    return searchFieldOf(fields) ?? undefined;
+  if (filterTypeOf(filter.kind) === 'search') {
+    const search = searchFieldOf(fields);
+    return search && canWire(filter, search) ? search : undefined;
+  }
   if (references.length > 0) {
     const byReference = fields.find(
       field =>
-        sameFilterType(filter.kind, field.kind) &&
+        canWire(filter, field) &&
         references.some(ref => sameEntityReference(ref, field.reference)),
     );
     if (byReference) return byReference;
   }
   return names
     .map(name => fields.find(field => field.name === name))
-    .find(
-      field => field !== undefined && sameFilterType(filter.kind, field.kind),
-    );
+    .find(field => field !== undefined && canWire(filter, field));
 }
 
 /** References held by fields already wired to `name` on the board. */

@@ -172,7 +172,11 @@ function groupIssues(
       // domain — implies rather than only the ones that have rows, and a
       // second dimension would multiply that filling out across each of its
       // own keys. Wow refuses it.
-      if (group.dense === true && analysis?.dense === false)
+      if (
+        group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+        group.dense === true &&
+        analysis?.dense === false
+      )
         issues.push(
           issue('analysis.group.dense-unsupported', [...path, 'dense']),
         );

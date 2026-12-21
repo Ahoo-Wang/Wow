@@ -25,15 +25,23 @@ import {
 import type {
   AnalysisViewConfig,
   DerivedSeries,
+  FilterLeaf,
+  FilterNode,
   RecordData,
 } from '../model/index.js';
 import {
   AggregationDateUnits,
   AggregationMetricTypes,
+  FilterOperators,
   SortDirections,
   WindowFunctions,
 } from '../model/index.js';
-import { isPlainObject } from '../filter/index.js';
+import {
+  isFilterGroup,
+  isFilterLeaf,
+  isFilterNode,
+  isPlainObject,
+} from '../filter/index.js';
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { companionAliases } from './currency.js';
@@ -142,6 +150,7 @@ function planServerLines(
   )
     return { accepted: [], overflows: [] };
   const time = timeGroup(config, spec.x) !== undefined;
+  const unshiftableElementTime = elementConditionedTimeAxis(config, spec.x);
   const taken = new Set([
     ...config.groups.map(group => group.alias),
     ...config.metrics.map(metric => metric.alias),
@@ -175,6 +184,7 @@ function planServerLines(
         : isAdditiveMetric(metric);
     if (
       !reads ||
+      (isPrevious(line.kind) && unshiftableElementTime) ||
       order === undefined ||
       !needs.every(fn => offered.has(fn)) ||
       taken.has(alias) ||
@@ -302,6 +312,7 @@ export function yearAgoGap(
   if (!offeredWindows.includes(WindowFunctions.PREVIOUS)) return 'unsupported';
   const x = config.chart.metric?.trend?.x;
   if (timeGroup(config, x)?.unit === AggregationDateUnits.WEEK) return 'week';
+  if (elementConditionedTimeAxis(config, x)) return 'unsupported';
   const measured = config.metrics.find(one => one.alias === metric);
   if (!measured || !WINDOWED.has(measured.type) || moments.has(metric))
     return 'not-measured';
@@ -400,6 +411,97 @@ export function hiddenMetrics(
     Math.max(0, room - lines.length),
   );
   return [...lines, ...card];
+}
+
+/** Operators that carry no value and are never blank. */
+const VALUELESS_OPERATORS: ReadonlySet<string> = new Set([
+  FilterOperators.IS_NULL,
+  FilterOperators.IS_NOT_NULL,
+  FilterOperators.IS_EMPTY,
+  FilterOperators.IS_EMPTY_STRING,
+  FilterOperators.IS_NOT_EMPTY_STRING,
+  FilterOperators.EXISTS,
+  FilterOperators.NOT_EXISTS,
+  FilterOperators.TODAY,
+  FilterOperators.BEFORE_TODAY,
+  FilterOperators.TOMORROW,
+  FilterOperators.YESTERDAY,
+  FilterOperators.THIS_WEEK,
+  FilterOperators.NEXT_WEEK,
+  FilterOperators.LAST_WEEK,
+  FilterOperators.THIS_MONTH,
+  FilterOperators.NEXT_MONTH,
+  FilterOperators.LAST_MONTH,
+  FilterOperators.THIS_YEAR,
+  FilterOperators.NEXT_YEAR,
+  FilterOperators.LAST_YEAR,
+  FilterOperators.BEFORE_NOW,
+  FilterOperators.AFTER_NOW,
+]);
+
+function isBlankLeaf(leaf: FilterLeaf): boolean {
+  if (VALUELESS_OPERATORS.has(leaf.operator)) return false;
+  const v = leaf.value;
+  return v == null || v === '' || (Array.isArray(v) && v.length === 0);
+}
+
+function treeConditionsField(
+  node: FilterNode | undefined,
+  target: string,
+  prefix = '',
+): boolean {
+  if (!node) return false;
+  if (isFilterGroup(node))
+    return node.children.some(
+      child =>
+        isFilterNode(child) && treeConditionsField(child, target, prefix),
+    );
+  if (!isFilterLeaf(node)) return false;
+  if (node.operator === FilterOperators.ELEMENT_MATCH) {
+    const nextPrefix =
+      prefix === '' || node.field.startsWith(`${prefix}.`)
+        ? node.field
+        : `${prefix}.${node.field}`;
+    return (
+      isFilterGroup(node.value) &&
+      treeConditionsField(node.value, target, nextPrefix)
+    );
+  }
+  const matches =
+    node.field === target ||
+    (prefix !== '' && `${prefix}.${node.field}` === target);
+  return matches && !isBlankLeaf(node);
+}
+
+/**
+ * Whether `x` is a date-histogram dimension on an expanded element whose date
+ * field is conditioned by an element filter or `element-match` predicate:
+ * Wow refuses `PREVIOUS` windows on such queries (`previous-unshiftable`,
+ * #9812 / #10133), so the previous line is omitted with a gap note instead of
+ * failing the whole query.
+ */
+function elementConditionedTimeAxis(
+  config: AnalysisViewConfig,
+  x: string | undefined,
+): boolean {
+  const group = timeGroup(config, x);
+  if (!group || !config.elements || config.elements.length === 0) return false;
+  let absolute = '';
+  let insideElement = false;
+  const prefixes: string[] = [];
+  for (const entry of config.elements) {
+    absolute = absolute === '' ? entry.path : `${absolute}.${entry.path}`;
+    prefixes.push(absolute);
+    if (group.field.startsWith(`${absolute}.`)) insideElement = true;
+  }
+  if (!insideElement) return false;
+  if (
+    config.elements.some((entry, index) =>
+      treeConditionsField(entry.filter, group.field, prefixes[index]),
+    )
+  )
+    return true;
+  return treeConditionsField(config.filter, group.field);
 }
 
 /** Whether a derived kind is an earlier period's value of the metric. */

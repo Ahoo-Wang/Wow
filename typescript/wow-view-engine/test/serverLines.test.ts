@@ -22,6 +22,7 @@
 import {
   AGGREGATION_LIMITS,
   DerivedExpressionType,
+  FilterOperator,
   RunningFunction,
   SortDirection,
   WindowFunction,
@@ -45,6 +46,8 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { shapeChart } from '../src/analysis/chart.js';
+import { draftGap, movingWindow } from '../src/analysis/derived.js';
+import { serverLineMetrics, yearAgoGap } from '../src/analysis/serverLines.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import { ordersDescriptor } from './fixtures/descriptor.js';
 import {
@@ -358,5 +361,191 @@ describe('the windows a source computes', () => {
     ).toEqual([WindowFunction.RUNNING, WindowFunction.TOTAL]);
     expect(narrow([])).not.toHaveProperty('windows');
     expect(narrow()).not.toHaveProperty('windows');
+  });
+
+  it('omits previous lines and year-ago card metrics when an element date axis is filtered (#10133)', () => {
+    const windows = [WindowFunction.PREVIOUS, WindowFunction.RUNNING];
+    const baseElementConfig: AnalysisViewConfig = analysisKernelConfig({
+      elements: [
+        {
+          path: 'items',
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'items.shippedAt',
+                operator: FilterOperator.BETWEEN,
+                value: {
+                  type: 'absolute',
+                  from: '2026-01-01',
+                  to: '2026-01-31',
+                },
+              },
+            ],
+          },
+        },
+      ],
+      groups: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'items.shippedAt',
+          alias: 'day',
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+      metrics: [{ type: AggregationMetricType.COUNT, alias: 'n' }],
+      chart: {
+        type: 'line',
+        cartesian: {
+          x: 'day',
+          series: [{ metric: 'n' }],
+          derived: [
+            { kind: 'previous', metric: 'n' },
+            { kind: 'previous-year', metric: 'n' },
+            { kind: 'cumulative', metric: 'n' },
+          ],
+        },
+        metric: {
+          metric: 'n',
+          trend: { x: 'day', against: 'previous-year', headline: 'last' },
+        },
+      },
+    });
+
+    // Element filter conditions the element time axis: skip previous / previous-year, keep cumulative.
+    const fromElementFilter = serverLineMetrics(
+      windows,
+      baseElementConfig,
+      line => movingWindow(baseElementConfig, line),
+    );
+    expect(fromElementFilter.map(m => m.alias)).toEqual(['n__cumulative']);
+    expect(yearAgoGap(windows, baseElementConfig, 'n')).toBe('unsupported');
+
+    const cartesian: CartesianData = {
+      type: 'cartesian',
+      chart: 'line',
+      timeline: true,
+      points: [
+        { x: '2026-01-01', values: { n: 2 } },
+        { x: '2026-01-02', values: { n: 3 } },
+      ],
+      series: [{ key: 'n', label: 'N', metric: 'n' }],
+    };
+    expect(
+      draftGap(
+        baseElementConfig,
+        cartesian,
+        { kind: 'previous', metric: 'n' },
+        false,
+        windows,
+      ),
+    ).toBe('unsupported');
+
+    // Root element-match predicate conditioning the same element date also omits previous.
+    const viaElementMatch: AnalysisViewConfig = {
+      ...baseElementConfig,
+      elements: [{ path: 'items' }],
+      filter: {
+        op: 'and',
+        children: [
+          {
+            field: 'items',
+            operator: FilterOperator.ELEMENT_MATCH,
+            value: {
+              op: 'and',
+              children: [
+                {
+                  field: 'shippedAt',
+                  operator: FilterOperator.BEFORE_NOW,
+                  value: null,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      serverLineMetrics(windows, viaElementMatch, line =>
+        movingWindow(viaElementMatch, line),
+      ).map(m => m.alias),
+    ).toEqual(['n__cumulative']);
+    expect(yearAgoGap(windows, viaElementMatch, 'n')).toBe('unsupported');
+
+    // Valueless calendar/existence operators (e.g. TODAY, EXISTS) and nested
+    // element-match predicates conditioning the element date also omit previous.
+    const nestedElementMatch: AnalysisViewConfig = {
+      ...baseElementConfig,
+      elements: [{ path: 'orders' }, { path: 'lines' }],
+      groups: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'orders.lines.shippedAt',
+          alias: 'day',
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+      filter: {
+        op: 'and',
+        children: [
+          {
+            field: 'orders',
+            operator: FilterOperator.ELEMENT_MATCH,
+            value: {
+              op: 'and',
+              children: [
+                {
+                  field: 'lines',
+                  operator: FilterOperator.ELEMENT_MATCH,
+                  value: {
+                    op: 'and',
+                    children: [
+                      {
+                        field: 'shippedAt',
+                        operator: FilterOperator.TODAY,
+                        value: undefined,
+                      } as never,
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      serverLineMetrics(windows, nestedElementMatch, line =>
+        movingWindow(nestedElementMatch, line),
+      ).map(m => m.alias),
+    ).toEqual(['n__cumulative']);
+    expect(yearAgoGap(windows, nestedElementMatch, 'n')).toBe('unsupported');
+
+    // Unfiltered element date (or blank filter leaf) still requests previous lines.
+    const unfilteredElement: AnalysisViewConfig = {
+      ...baseElementConfig,
+      elements: [
+        {
+          path: 'items',
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'items.shippedAt',
+                operator: FilterOperator.BETWEEN,
+                value: null,
+              },
+            ],
+          },
+        },
+      ],
+      filter: { op: 'and', children: [] },
+    };
+    expect(
+      serverLineMetrics(windows, unfilteredElement, line =>
+        movingWindow(unfilteredElement, line),
+      ).map(m => m.alias),
+    ).toEqual(['n__previous', 'n__previousYear', 'n__cumulative']);
+    expect(yearAgoGap(windows, unfilteredElement, 'n')).toBeUndefined();
   });
 });
