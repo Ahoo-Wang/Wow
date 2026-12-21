@@ -61,7 +61,7 @@ import kotlin.time.Duration
  * - `query-client`: the `Rest5Client` bean the store's queries use, so they draw on a connection pool of their own
  *   instead of the one the snapshot writes use; the store's `client` by default;
  * - `reindex-requests-per-second`: how many documents a second the store indexes again when its queries map a field an
- *   index lacks, so that the documents written before it are found by it too; 1,000 by default, `-1` for no limit;
+ *   index lacks, so that the documents written before it are found by it too; 1,000 by default, `0` for no limit;
  * - `operation-timeout`: how long the caller of each of its requests, writes, loads and queries alike, waits for an
  *   answer ([ElasticsearchTimeouts.OPERATION], 30 seconds, when not set), so that a server that stops answering fails
  *   its callers instead of holding them; the request and its connection are the client's ([BoundedHttpClient]).

@@ -28,14 +28,17 @@ import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import kotlin.time.TimeSource
 
-/** A document that Elasticsearch refused with HTTP 400 because its value does not fit the new mapping (#8959). */
+/**
+ * A document that Elasticsearch refused with HTTP 400 because its value does not fit the new mapping (#8959): its id,
+ * the status and the error's type, never Elasticsearch's free-form reason, which quotes a preview of the value
+ * ([ElasticsearchFailures]).
+ */
 internal data class RefusedDocument(
     val id: String?,
     val status: Int,
     val type: String?,
-    val reason: String?,
 ) {
-    fun describe(): String = "document [$id] (status $status, $type: $reason)"
+    fun describe(): String = "document [$id] (status $status, $type)"
 }
 
 /** The outcome of a paged rewrite that skips documents refused with HTTP 400 (#8959). */
@@ -159,13 +162,12 @@ internal class ElasticsearchPagedRewrite(
                             item.id(),
                             item.status(),
                             error.type(),
-                            error.reason(),
                         )
                     }
                 }
                 else -> error(
                     "Paged rewrite bulk item [${item.id()}] on [$index] failed " +
-                        "(status ${item.status()}, ${error.type()}: ${error.reason()}).",
+                        "(status ${item.status()}, ${error.type()}).",
                 )
             }
         }
