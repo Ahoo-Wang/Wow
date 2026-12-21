@@ -16,7 +16,11 @@ package me.ahoo.wow.runtime.cluster
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -24,6 +28,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -60,6 +65,31 @@ class LeaseRenewalsTest {
         rounds.single().lost.assert().isEqualTo(1)
         rounds.single().failed.assert().isEqualTo(0)
         woken.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a lease going overdue while its renewal runs is lost as it does, not once the call answers`() = runTest {
+        val clock = testScheduler.timeSource
+        val gate = PartitionGate(clock.markNow(), limit).also { it.started() }.also { it.current = true }
+        val own = ConcurrentHashMap(mapOf(0 to gate))
+        val held = AcquisitionGate(NODE, GROUP.service, options.reconcileInterval, options.leaseTtl, clock)
+        val leases = mockk<LeaseStore> {
+            // A store that answers within the call's TTL, as its contract allows, but no sooner.
+            coEvery { renew(any(), any(), any(), any()) } coAnswers {
+                delay(options.leaseTtl)
+                emptyList()
+            }
+        }
+        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, held) { woken++ }
+        val round = launch { sut.renew() }
+        advanceTimeBy(limit + 1.milliseconds)
+        gate.lost.assert().isTrue()
+        woken.assert().isEqualTo(1)
+        held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+        // The round gave up the call as the lease went overdue: it reports the loss once.
+        round.isCompleted.assert().isTrue()
+        woken.assert().isEqualTo(1)
+        rounds.single().lost.assert().isEqualTo(1)
     }
 
     @Test

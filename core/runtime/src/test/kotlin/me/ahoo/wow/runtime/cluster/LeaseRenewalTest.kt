@@ -120,7 +120,7 @@ class LeaseRenewalTest {
         }
 
     @Test
-    fun `a round that outlasts the margin is reported with the leases it lost, even when the hook fails`(): Unit =
+    fun `a round whose store outlasts the margin ends there with the leases it lost, though the hook fails`(): Unit =
         runTest(timeout = 1.minutes) {
             // A store that takes 8 s to renew, against a 7 s margin (spike H6).
             val store = SlowLeases(InMemoryLeaseStore(virtualClock()), renewLatency = 8.seconds)
@@ -133,7 +133,8 @@ class LeaseRenewalTest {
                 delay(30.seconds)
 
                 val margin = ClusterOptions().leaseTtl - ClusterOptions().renewInterval
-                rounds.any { it.duration > margin }.assert().isTrue()
+                // The round gives the call up as its leases go overdue, not when the store answers.
+                rounds.all { it.duration <= margin }.assert().isTrue()
                 // Lost in the store, or taken as lost here first, unrenewed for the margin (finding A1-8).
                 (rounds.sumOf { it.lost } >= store.lost.get()).assert().isTrue()
                 (rounds.sumOf { it.lost } > 0).assert().isTrue()
