@@ -336,6 +336,7 @@ public final class me/ahoo/wow/kernel/ProcessorBinding {
 	public final fun skips (Ljava/util/List;)Z
 	public final fun startIn (Ljava/lang/String;)Lme/ahoo/wow/kernel/StartFrom;
 	public fun toString ()Ljava/lang/String;
+	public final fun upgrading (Ljava/lang/Class;ILjava/util/Map;)Lme/ahoo/wow/kernel/ProcessorBinding;
 }
 
 public final class me/ahoo/wow/kernel/ProcessorBinding$Companion {

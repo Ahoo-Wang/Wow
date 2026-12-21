@@ -56,6 +56,8 @@ internal data class EventParameter(
      * service's Manifest finds the aggregate from the peer contracts.
      */
     val peerEvents: List<String> = emptyList(),
+    /** The upgrades the events of another context it takes carry on their classes ([PeerChains]). */
+    val chains: List<PeerChain> = emptyList(),
 ) {
     companion object {
         const val TYPED = "TYPED"
@@ -198,6 +200,7 @@ internal object TypedEventResolver {
             state = state,
             names = classes.map { nameOf(it, problems) }.distinct().sorted(),
             peerEvents = if (peer) classes.map { it.binaryName() }.distinct().sorted() else emptyList(),
+            chains = PeerChains.of(classes.distinct(), problems),
         )
     }
 

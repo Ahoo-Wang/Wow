@@ -83,7 +83,19 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 - It is pure: no I/O, no services, and it does not suspend. It may fail, as the view's does for a record it cannot read; the read then fails and names the record.
 - An event at revision `n` needs exactly one upgrade from each revision 1 to `n - 1`. A gap or a duplicate fails the compilation.
 
-Records are upgraded wherever the log is read: when an aggregate is loaded, and when a subscription reads its events, so a handler only ever sees the current class. A published stream carries events at their current revision too.
+Records are upgraded wherever the log is read: when an aggregate is loaded, and when a subscription reads its events, so a handler only ever sees the current class. A published stream carries each record at the revision of the node that published it: during a rollout, a node of the earlier code publishes the earlier revision.
+
+### An upgrade that travels {#an-upgrade-that-travels}
+
+An upgrade written on the event's class is in its api module, and a typed handler in another service that depends on that module reads an earlier revision of the published stream through it ([Publish and Consume Streams](./published-streams#events-the-subscriber-has-no-class-for)). There it upgrades the record as it was published, not as it is stored, so three more rules hold:
+
+- **It reads no masked value.** A `@Sensitive` value is already its mask in the published record, and a write-only value is left out. The upgrade must not derive a value from them, nor fail when they are missing: the producer upgrades the stored record and masks the result, the consumer upgrades the masked record, and the two must agree. Check it in the producer's tests with `expectUpgradesReadPublishedRecords(record)`, which runs the event's upgrades on a record of an earlier revision both ways, masked by the event's schema, and fails where they differ.
+- **It is public, and part of the api.** Changing what it does changes how the consumers read the earlier records, once they take the new api.
+- **It is pure**, as every upgrade. One that throws parks the aggregate in the consumer's subscription; the reason names the event's class and the revision, not the values.
+
+A value newly marked `@Sensitive` was published raw in the records of the earlier revision; an upgrade does not mask it, since the consumers could read those records already.
+
+To make an upgrade already written in the domain module travel, move it into the event's companion object (a static method of a Java event class): writing it in both places is two upgrades of one revision, a compile error. Release the api with it before raising a revision again ([Upgrade a Service](../operate/upgrades#move-an-upgrade-to-the-event-s-class)).
 
 ## Rename a command or an event
 

@@ -577,10 +577,9 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
         }
 
         /**
-         * The events of [entry], a record of another context's topic, each the class of its context's api at the
-         * contract's revision, else a `PublishedEvent`: a handler of each event of a type skips a stream
-         * without one, before its state is decoded. A record holding an event [handler] takes at a revision its
-         * contract does not declare fails first, before any call ([me.ahoo.wow.runtime.contract.PeerEvents.requireRevisions], #7604).
+         * The events of [entry], a record of another context's topic, each its api's class at the contract's revision
+         * or one [handler]'s upgrades read, else a `PublishedEvent`; a typed handler skips a stream without one. One
+         * the handler takes at another revision, which its upgrades do not read, fails first (`requireRevisions`).
          */
         private fun publishedEventsOf(
             entry: SubscribedEntry,
@@ -588,8 +587,9 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             context: ContextNode,
         ): List<Any> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
-            handler.eventTypes.forEach { context.peerEvents.requireRevisions(record.ref.type, record.events, it) }
-            return context.peerEvents.decode(record.ref.type, record.events, context.codec)
+            val peers = context.peerEvents
+            handler.eventTypes.forEach { peers.requireRevisions(record.ref.type, record.events, it, handler.upgrades) }
+            return peers.decode(record.ref.type, record.events, context.codec, handler.upgrades)
         }
 
         /**

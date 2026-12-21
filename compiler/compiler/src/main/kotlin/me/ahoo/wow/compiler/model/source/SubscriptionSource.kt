@@ -19,6 +19,7 @@ import me.ahoo.wow.compiler.model.aggregate.parameter
 import me.ahoo.wow.compiler.model.subscription.EventParameter
 import me.ahoo.wow.compiler.model.subscription.HandlerBinding
 import me.ahoo.wow.compiler.model.subscription.JobBinding
+import me.ahoo.wow.compiler.model.subscription.PeerChain
 import me.ahoo.wow.compiler.model.subscription.Receipt
 import me.ahoo.wow.compiler.model.subscription.ReceiptBinding
 import me.ahoo.wow.compiler.model.subscription.SendsBinding
@@ -47,6 +48,7 @@ import me.ahoo.wow.compiler.model.symbol.blocking
 internal object SubscriptionSource {
     private const val KERNEL = "me.ahoo.wow.kernel"
     private const val PROCESSOR_BINDING = "$KERNEL.ProcessorBinding"
+    private const val OBJECT_NODE = "tools.jackson.databind.node.ObjectNode"
     private const val SAGA_MEMBER_BINDING = "$KERNEL.SagaMemberBinding"
     private const val DEPENDENCIES = "$KERNEL.Dependencies"
     private const val STATE_EVENT = "me.ahoo.wow.api.subscribe.StateEvent"
@@ -170,7 +172,19 @@ internal object SubscriptionSource {
         )
         appendLine("                event: $STATE_EVENT<$state>, $contextParameter ->")
         appendLine("            $body")
-        appendLine("        },")
+        appendLine("        }${upgrading(handler.event?.chains.orEmpty())},")
+    }
+
+    /**
+     * The `upgrading` calls of a handler of another context's events whose classes carry upgrades ([PeerChain]): each
+     * class's chain, its upgrade from each revision a call of the `@Upgrade` function, as the producer's model calls it.
+     */
+    private fun upgrading(chains: List<PeerChain>): String = chains.distinctBy { it.event }.joinToString("") { chain ->
+        val upgrades = chain.upgrades.joinToString(", ") { upgrade ->
+            val node = if (upgrade.objectNode) "node as $OBJECT_NODE" else "node"
+            "${upgrade.from} to $KERNEL.EventUpgrade { node -> ${KotlinNames.qualified(upgrade.function)}($node) }"
+        }
+        ".upgrading(${chain.event}::class.java, ${chain.revision}, kotlin.collections.mapOf($upgrades))"
     }
 
     /**
@@ -195,7 +209,8 @@ internal object SubscriptionSource {
                 "$stateType, kotlin.collections.listOf(",
         )
         handler.members.forEach { member -> renderSharedMember(binding.name, state, member) }
-        appendLine("        )$rejectionArgument$sharedOptional$bounded),")
+        val chains = upgrading(handler.members.flatMap { it.event?.chains.orEmpty() })
+        appendLine("        )$rejectionArgument$sharedOptional$bounded)$chains,")
     }
 
     private fun StringBuilder.renderSharedMember(processor: String, state: String, member: HandlerBinding) {

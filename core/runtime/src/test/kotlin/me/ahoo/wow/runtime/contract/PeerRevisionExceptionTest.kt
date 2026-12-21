@@ -36,15 +36,18 @@ class PeerRevisionExceptionTest {
     }
 
     @Test
-    fun `an older revision should say that a retry does not help, and what an operator can do`() {
-        val older = PeerRevisionException("sales.order.Shipped", 1, 2, Shipped::class.java)
+    fun `an older revision should say where the class reads from, and what an operator can do`() {
+        val older = PeerRevisionException("sales.order.Shipped", 1, 3, Shipped::class.java, floor = 2)
         older.newer.assert().isFalse()
+        older.readsFrom.assert().isEqualTo(2)
         older.message.assert().isEqualTo(
-            "sales.order.Shipped is at revision 1, and the contract on the class path declares revision 2, which " +
-                "${Shipped::class.java.name} is: a handler of it cannot read the event. No later contract reads an " +
-                "earlier revision, so a retry does not help: skip the entry to go on without it, or read the event " +
-                "with a handler of the whole stream, which takes every revision; nothing publishes the history again " +
-                "at revision 2.",
+            "sales.order.Shipped is at revision 1, and the contract on the class path declares revision 3, which " +
+                "${Shipped::class.java.name} is: a handler of it cannot read the event. ${Shipped::class.java.name} " +
+                "reads revision 2 on, through the upgrades it carries: take a contract whose class carries an " +
+                "upgrade from revision 1, then retry; or skip the entry to go on without it, or read the event with " +
+                "a handler of the whole stream, which takes every revision. Nothing publishes the history again at " +
+                "revision 3.",
         )
+        PeerRevisionException("sales.order.Shipped", 1, 2, Shipped::class.java).readsFrom.assert().isEqualTo(2)
     }
 }

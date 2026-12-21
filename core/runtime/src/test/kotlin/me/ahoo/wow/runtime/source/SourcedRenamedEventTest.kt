@@ -164,8 +164,9 @@ class SourcedRenamedEventTest {
             it.fromVersion.assert().isEqualTo(3)
             it.reason.assert()
                 .contains(
-                    "'sales.order.Dispatched' is at revision 1 while the contract declares revision 2 an earlier " +
-                        "revision no later contract reads skip the entry or read it with a handler of the whole stream",
+                    "'sales.order.Dispatched' is at revision 1 while the contract declares revision 2 whose class " +
+                        "reads from revision 2 take a contract whose class carries an upgrade from it then retry or " +
+                        "skip the entry or read it with a handler of the whole stream",
                 )
         }
     }
