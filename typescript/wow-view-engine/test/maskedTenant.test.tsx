@@ -190,6 +190,22 @@ describe('what an action needs', () => {
     expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
   });
 
+  it('counts a path inside a masked column the view does not declare', () => {
+    const [over] = actionsOver(
+      [{ id: 'move', label: 'Move', needs: ['region.code'], run: vi.fn() }],
+      { definition: definition({ maskedColumns: ['region'] }) },
+    )!;
+    expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
+  });
+
+  it('takes a path inside a field never handed out, which is fetched', () => {
+    const [over] = actionsOver(
+      [{ id: 'move', label: 'Move', needs: ['tenant.id'], run: vi.fn() }],
+      { definition: definition({}, { projectable: false }) },
+    )!;
+    expect(actionState(over!, row, now).available).toBe(true);
+  });
+
   it('reads a frozen action of the host without throwing', () => {
     const frozen = Object.freeze({
       id: 'note',

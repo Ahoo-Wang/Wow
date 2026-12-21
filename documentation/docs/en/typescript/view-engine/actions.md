@@ -162,6 +162,7 @@ Bind them on the resource, `bind('orders', { route, actions: orderActions(orderC
 | `primary` | The action readers press most: the button in the row. At most one: a second is drawn as an ordinary action, and `onIssue` is told (`binding.action.primary-extra`) |
 | `tone` | `default` or `danger` |
 | `on` | Where it is offered: `row`, `bulk`, `detail`; every place by default |
+| `needs` | The record fields `run` sends as they are read (a target's id, its tenant): where the view's source masks one or never hands it out, the action is refused on that record, with why |
 | `hidden(row, ctx)` | Not shown on this record: this person may not do it |
 | `available(row, ctx)` | `true`, or why not now: shown but disabled, with the reason |
 | `changesAt(row, ctx)` | When `available` next changes with time alone |
