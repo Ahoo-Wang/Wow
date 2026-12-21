@@ -22,6 +22,7 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
@@ -53,6 +54,7 @@ internal object OccurredAtResolver {
     fun of(
         command: KSClassDeclaration,
         creation: String,
+        generatedPackage: String,
         problems: MutableList<String>,
         languageVersion: KotlinVersion,
     ): OccurredAtBinding? {
@@ -74,9 +76,15 @@ internal object OccurredAtResolver {
         val where = "command $name's @OccurredAt property $propertyName"
         val type = property.type.resolveExpanded()
         checkTime(where, name, type.declaration.qualifiedName?.asString(), creation, problems)
-        // A Java bean's private field is read through its public getter, as Kotlin reads it as the property (#6839).
-        if ((property.isPrivate() || property.isProtected()) && JavaBeans.getterOf(property, command) == null) {
-            problems += "$where is not visible to the generated model: make it public or internal"
+        // A Java bean's private or package-scoped field is read through its public getter (#6839, #10019).
+        if (JavaBeans.getterOf(property, command) == null) {
+            val packageReason = property.javaPackageReason(generatedPackage)
+            when {
+                packageReason != null -> problems += "$where $packageReason: the generated model, in package " +
+                    "$generatedPackage, reads it, so it is public"
+                property.isPrivate() || property.isProtected() ->
+                    problems += "$where is not visible to the generated model: make it public or internal"
+            }
         }
         // Whether Wow's JSON writes and reads it is the Manifest generation's to ask, with the class loaded (#7672).
         val wireName = property.wireNameIn(

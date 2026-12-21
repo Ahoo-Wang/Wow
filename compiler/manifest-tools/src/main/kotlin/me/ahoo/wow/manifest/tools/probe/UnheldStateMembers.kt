@@ -358,30 +358,36 @@ internal object UnheldStateMembers {
     private fun isTransient(member: Assignable): Boolean =
         member.accessors.any { it is Field && Modifier.isTransient(it.modifiers) }
 
-    private fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
+    internal fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
         val annotated = reading.config.classIntrospectorInstance()
             .introspectClassAnnotations(reading.constructType(valueType))
         reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
     } == true
 
     /** Whether [property] is written or read for some values only, which the round-trip probe checks. */
-    private fun isPartiallyHeld(property: Node.Property): Boolean =
+    internal fun isPartiallyHeld(property: Node.Property): Boolean =
         property.suppressed !in UNSUPPRESSED || property.contentSuppressed !in UNSUPPRESSED ||
             property.nullHandling != Node.NullHandling.SET || property.contentNullHandling != Node.NullHandling.SET
 
     private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)
 
-    /**
-     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or
-     * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
-     * [StateJson.mapper] (#9212, #9291, #9320).
-     */
     private fun partialHoldWhy(
         member: Assignable,
         properties: List<Node.Property>,
         bridged: Boolean,
+    ): Why? = partialHoldWhy(member.roundTripSlot, properties, bridged)
+
+    /**
+     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or
+     * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
+     * [StateJson.mapper] (#9212, #9291, #9320, #10175).
+     */
+    internal fun partialHoldWhy(
+        slot: StateRoundTripProbe.Slot?,
+        properties: List<Node.Property>,
+        bridged: Boolean,
     ): Why? {
-        val slot = member.roundTripSlot ?: return null
+        if (slot == null) return null
         val suppressedModes = properties.asSequence()
             .map { it.suppressed }
             .filter { it != Node.Suppressed.NEVER && it != Node.Suppressed.CUSTOM }

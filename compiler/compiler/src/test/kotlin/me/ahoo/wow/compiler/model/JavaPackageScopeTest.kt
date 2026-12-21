@@ -18,9 +18,10 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * A Java package-private or protected declaration is visible in its own package only (#9847). The model is generated
- * in the root's package and the subscriptions in the processor's, so on `main` a state, a state constructor or a
- * handler of another package with that visibility fails in generated source.
+ * A Java package-private or protected declaration is visible in its own package only (#9847, #10019). The model is
+ * generated in the root's package and the subscriptions in the processor's, so a state, constructor, handler,
+ * `@AggregateId`/`@OccurredAt` field without a public getter, `@Access` member, or `@Upgrade` static method of another
+ * package with that visibility is refused by the compiler before generated source would fail.
  */
 class JavaPackageScopeTest {
     @ParameterizedTest(name = "{0}")
@@ -218,6 +219,334 @@ class JavaPackageScopeTest {
                         ),
                     ),
                     "onEvent is protected in package base: the generated subscriptions, in package sample, call it",
+                ),
+                ReachabilityRow(
+                    "#10019 a package-private Java @AggregateId field of another package without a getter",
+                    listOf(
+                        kotlin(
+                            """
+                            $EVENT
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: cmds.OpenCart): CartOpened = CartOpened("1")
+                                fun onSourcing(event: CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "cmds/OpenCart.java",
+                            """
+                            package cmds;
+
+                            import me.ahoo.wow.api.annotation.AggregateId;
+                            import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                            @CreateAggregate
+                            public class OpenCart {
+                                @AggregateId
+                                String id;
+                            }
+                            """,
+                        ),
+                    ),
+                    "command OpenCart's @AggregateId property id is package-private in package cmds: the generated " +
+                        "model, in package sample, reads it, so it is public",
+                ),
+                ReachabilityRow(
+                    "#10019 a protected Java @AggregateId field of another package without a getter",
+                    listOf(
+                        kotlin(
+                            """
+                            $EVENT
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: cmds.OpenCart): CartOpened = CartOpened("1")
+                                fun onSourcing(event: CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "cmds/OpenCart.java",
+                            """
+                            package cmds;
+
+                            import me.ahoo.wow.api.annotation.AggregateId;
+                            import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                            @CreateAggregate
+                            public class OpenCart {
+                                @AggregateId
+                                protected String id;
+                            }
+                            """,
+                        ),
+                    ),
+                    "command OpenCart's @AggregateId property id is protected in package cmds: the generated " +
+                        "model, in package sample, reads it, so it is public",
+                ),
+                ReachabilityRow(
+                    "a package-private Java @AggregateId field of another package with a public getter builds",
+                    listOf(
+                        kotlin(
+                            """
+                            $EVENT
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: cmds.OpenCart): CartOpened = CartOpened(command.id)
+                                fun onSourcing(event: CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "cmds/OpenCart.java",
+                            """
+                            package cmds;
+
+                            import me.ahoo.wow.api.annotation.AggregateId;
+                            import me.ahoo.wow.api.annotation.CreateAggregate;
+
+                            @CreateAggregate
+                            public class OpenCart {
+                                @AggregateId
+                                String id;
+
+                                public String getId() {
+                                    return id;
+                                }
+                            }
+                            """,
+                        ),
+                    ),
+                    null,
+                ),
+                ReachabilityRow(
+                    "#10019 a package-private Java @OccurredAt field of another package without a getter",
+                    listOf(
+                        kotlin(
+                            """
+                            $EVENT
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: cmds.OpenCart): CartOpened = CartOpened(command.id)
+                                fun onSourcing(event: CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "cmds/OpenCart.java",
+                            """
+                            package cmds;
+
+                            import me.ahoo.wow.api.annotation.AggregateId;
+                            import me.ahoo.wow.api.annotation.CreateAggregate;
+                            import me.ahoo.wow.api.annotation.OccurredAt;
+
+                            @CreateAggregate
+                            public class OpenCart {
+                                @AggregateId
+                                public String id;
+                                @OccurredAt
+                                long occurredAt;
+                            }
+                            """,
+                        ),
+                    ),
+                    "command OpenCart's @OccurredAt property occurredAt is package-private in package cmds: the " +
+                        "generated model, in package sample, reads it, so it is public",
+                ),
+                ReachabilityRow(
+                    "a package-private Java @OccurredAt field of another package with a public getter builds",
+                    listOf(
+                        kotlin(
+                            """
+                            $EVENT
+
+                            @AggregateRoot
+                            class Cart {
+                                fun onCommand(command: cmds.OpenCart): CartOpened = CartOpened(command.id)
+                                fun onSourcing(event: CartOpened) = Unit
+                            }
+                            """,
+                        ),
+                        java(
+                            "cmds/OpenCart.java",
+                            """
+                            package cmds;
+
+                            import me.ahoo.wow.api.annotation.AggregateId;
+                            import me.ahoo.wow.api.annotation.CreateAggregate;
+                            import me.ahoo.wow.api.annotation.OccurredAt;
+
+                            @CreateAggregate
+                            public class OpenCart {
+                                @AggregateId
+                                public String id;
+                                @OccurredAt
+                                long occurredAt;
+
+                                public long getOccurredAt() {
+                                    return occurredAt;
+                                }
+                            }
+                            """,
+                        ),
+                    ),
+                    null,
+                ),
+                ReachabilityRow(
+                    "#10019 a package-private Java @Access field of another package without a getter",
+                    rootOfJavaState(
+                        """
+                        import me.ahoo.wow.api.annotation.Access;
+
+                        public class CartState {
+                            @Access
+                            String region;
+
+                            public void onSourcing(sample.CartOpened event) { }
+                        }
+                        """,
+                    ),
+                    "@Access property region is package-private in package other: the generated model, in package " +
+                        "sample, reads it, so it is public",
+                ),
+                ReachabilityRow(
+                    "#10019 a protected Java @Access function of another package",
+                    rootOfJavaState(
+                        """
+                        import me.ahoo.wow.api.annotation.Access;
+
+                        public class CartState {
+                            @Access
+                            protected String region() {
+                                return "eu";
+                            }
+
+                            public void onSourcing(sample.CartOpened event) { }
+                        }
+                        """,
+                    ),
+                    "@Access function region is protected in package other: the generated model, in package sample, " +
+                        "calls it, so it is public",
+                ),
+                ReachabilityRow(
+                    "a package-private Java @Access field of another package with a public getter builds",
+                    rootOfJavaState(
+                        """
+                        import me.ahoo.wow.api.annotation.Access;
+
+                        public class CartState {
+                            @Access
+                            String region;
+
+                            public String getRegion() {
+                                return region;
+                            }
+
+                            public void onSourcing(sample.CartOpened event) { }
+                        }
+                        """,
+                    ),
+                    null,
+                ),
+                ReachabilityRow(
+                    "#10019 a package-private Java @Upgrade static method of another package",
+                    listOf(
+                        kotlin(
+                            """
+                            import me.ahoo.wow.api.annotation.Revision
+
+                            $COMMAND
+                            @Revision(2) data class CartOpened(val id: String)
+                            $ROOT
+                            """,
+                        ),
+                        java(
+                            "other/CartUpgrades.java",
+                            """
+                            package other;
+
+                            import me.ahoo.wow.api.annotation.Upgrade;
+                            import tools.jackson.databind.node.ObjectNode;
+
+                            public class CartUpgrades {
+                                @Upgrade(event = sample.CartOpened.class, from = 1)
+                                static ObjectNode fromV1(ObjectNode node) {
+                                    return node;
+                                }
+                            }
+                            """,
+                        ),
+                    ),
+                    "upgrade other.CartUpgrades.fromV1 is package-private in package other: the generated model, in " +
+                        "package sample, calls it, so it is public",
+                ),
+                ReachabilityRow(
+                    "#10019 a public Java @Upgrade static method in a package-private class of another package",
+                    listOf(
+                        kotlin(
+                            """
+                            import me.ahoo.wow.api.annotation.Revision
+
+                            $COMMAND
+                            @Revision(2) data class CartOpened(val id: String)
+                            $ROOT
+                            """,
+                        ),
+                        java(
+                            "other/CartUpgrades.java",
+                            """
+                            package other;
+
+                            import me.ahoo.wow.api.annotation.Upgrade;
+                            import tools.jackson.databind.node.ObjectNode;
+
+                            class CartUpgrades {
+                                @Upgrade(event = sample.CartOpened.class, from = 1)
+                                public static ObjectNode fromV1(ObjectNode node) {
+                                    return node;
+                                }
+                            }
+                            """,
+                        ),
+                    ),
+                    "upgrade other.CartUpgrades.fromV1 is declared in CartUpgrades, package-private in package " +
+                        "other: the generated model, in package sample, calls it, so it is public",
+                ),
+                ReachabilityRow(
+                    "a package-private Java @Upgrade static method in the root's own package builds",
+                    listOf(
+                        kotlin(
+                            """
+                            import me.ahoo.wow.api.annotation.Revision
+
+                            $COMMAND
+                            @Revision(2) data class CartOpened(val id: String)
+                            $ROOT
+                            """,
+                        ),
+                        java(
+                            "sample/CartUpgrades.java",
+                            """
+                            package sample;
+
+                            import me.ahoo.wow.api.annotation.Upgrade;
+                            import tools.jackson.databind.node.ObjectNode;
+
+                            public class CartUpgrades {
+                                @Upgrade(event = CartOpened.class, from = 1)
+                                static ObjectNode fromV1(ObjectNode node) {
+                                    return node;
+                                }
+                            }
+                            """,
+                        ),
+                    ),
+                    null,
                 ),
             )
         }

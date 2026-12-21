@@ -34,6 +34,7 @@ import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.unreachableDeclaration
+import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /**
  * An `@Upgrade` function as the model processor read it: the event it upgrades, by its qualified name
@@ -45,6 +46,7 @@ internal class UpgradeFunction(
     val from: Int,
     val binding: UpgradeBinding,
     val problems: List<String>,
+    val travelling: Boolean = false,
 ) {
     /** How messages name the function. */
     val name: String get() = binding.function
@@ -110,7 +112,7 @@ internal object UpgradeResolver {
             function = name,
             objectNode = parameter?.qualifiedName() == OBJECT_NODE,
         )
-        return UpgradeFunction(function, event, from, binding, problems)
+        return UpgradeFunction(function, event, from, binding, problems, travelling)
     }
 
     /**
@@ -151,7 +153,14 @@ internal object UpgradeResolver {
                         )
                     }
                 }
-                UpgradeFunction(function, upgrade.event, upgrade.from, upgrade.binding, upgrade.problems + travelling)
+                UpgradeFunction(
+                    function,
+                    upgrade.event,
+                    upgrade.from,
+                    upgrade.binding,
+                    upgrade.problems + travelling,
+                    travelling = true,
+                )
             }
             .toList()
     }
@@ -216,7 +225,12 @@ internal object UpgradeResolver {
      * a revision out of range, two from one revision, and a revision with none. An event above revision 1 with no
      * upgrade at all is a problem like a gap: the log may hold its earlier revisions, and nothing would upgrade them.
      */
-    fun chainProblems(simpleName: String, revision: Int, upgrades: List<UpgradeFunction>): List<String> {
+    fun chainProblems(
+        simpleName: String,
+        revision: Int,
+        upgrades: List<UpgradeFunction>,
+        generatedPackage: String? = null,
+    ): List<String> {
         if (upgrades.isEmpty()) {
             return if (revision > 1) {
                 val from = if (revision == 2) "revision 1" else "each of the revisions ${(1 until revision).joinToString()}"
@@ -245,6 +259,21 @@ internal object UpgradeResolver {
                 "event $simpleName is at revision $revision but has no upgrade from revision ${missing.joinToString()}"
             )
         }
-        return upgrades.flatMap { it.problems } + outOfRange + duplicates + gaps
+        val reachability = generatedPackage?.let { pkg ->
+            upgrades.mapNotNull { upgrade -> packageProblem(upgrade, pkg) }
+        }.orEmpty()
+        return upgrades.flatMap { it.problems } + reachability + outOfRange + duplicates + gaps
+    }
+
+    /**
+     * Why the generated model in [generatedPackage] cannot call [upgrade] across Java package boundaries; null when
+     * it is reachable, travelling (already checked for public visibility), or already reported as private/protected.
+     */
+    private fun packageProblem(upgrade: UpgradeFunction, generatedPackage: String): String? {
+        if (upgrade.travelling || upgrade.declaration.unreachableDeclaration(null) != null) return null
+        if (upgrade.declaration.unreachableDeclaration(generatedPackage) == null) return null
+        val reason = upgrade.declaration.unreachableReason(generatedPackage) ?: return null
+        return "upgrade ${upgrade.name} $reason: the generated model, in package $generatedPackage, calls it, so it " +
+            "is public"
     }
 }
