@@ -655,11 +655,11 @@ suspend fun amendByRevision(
 }
 
 /**
- * This entry where [entry] parks the aggregate (its partition, from version, position and the incarnation of the
- * topic it is of, and whether it can only be skipped) and why (its reason and failure time), with this entry's retry
- * state, at the next revision and no longer scheduled; an operator's request is kept only while the failure time is:
- * one left for another parking is cleared.
- * The reference semantics of a [FailureLedger.repark], and of a [FailureLedger.park] that replaces an entry.
+ * This entry at [entry]'s place (partition, from version, position, topic incarnation, skip-only) and reason/failure
+ * time, keeping this entry's retry state at the next revision and unscheduled; an operator's request survives only when
+ * `entry.failedAt == failedAt`. Reference semantics for [FailureLedger.repark] and a replacing [FailureLedger.park]: a
+ * replacing park must first bump [entry]'s failure time on a tie (#8988) so prior requests clear and fences distinguish
+ * the two parkings.
  */
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(

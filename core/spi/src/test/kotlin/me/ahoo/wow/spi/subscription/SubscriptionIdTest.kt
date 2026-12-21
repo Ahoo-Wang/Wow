@@ -49,6 +49,9 @@ class SubscriptionIdTest {
         SubscriptionId.parse("shop").assert().isNull()
         SubscriptionId.parse(".name").assert().isNull()
         SubscriptionId.parse("shop.").assert().isNull()
+        SubscriptionId.parse("shop. ").assert().isNull()
+        SubscriptionId.parse(" .name").assert().isNull()
+        SubscriptionId.parse(" . ").assert().isNull()
     }
 
     @Test
