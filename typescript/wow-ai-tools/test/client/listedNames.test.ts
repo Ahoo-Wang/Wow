@@ -465,8 +465,14 @@ describe('a model a read names is one the service lists', () => {
       'customer',
     );
     expect(after.unchecked).toBeUndefined();
+    expect(registry.hasManifest('fetched')).toBe(true);
     expect(requests.filter(r => r.url.endsWith('/wow/manifest'))).toHaveLength(
       1,
     );
+
+    // Calling forgetCaller() after a fetched Manifest is cached drops it while preserving injected Manifests.
+    registry.forgetCaller();
+    expect(registry.hasManifest('fetched')).toBe(false);
+    expect(registry.hasManifest('injected')).toBe(true);
   });
 });
