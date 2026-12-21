@@ -29,7 +29,10 @@ import me.ahoo.wow.query.dataset.SqlAccessDialect
  * Compiled access execution plan for a ClickHouse dataset query over a wide-table `VIEW` with inlined hidden
  * `__access_*` columns:
  * - For `PRIMARY`, `INNER`, and `LEFT + RESTRICT` sources, pushes predicates directly against `__access_<a>_*` and
- *   `__access_<a>__raw` on the view with zero outer semi-join.
+ *   `__access_<a>__raw` on the view with zero outer semi-join. A `LEFT` source with `allowUnmatched = true` relies on
+ *   a `Nullable(String)` raw access column (e.g. via `SETTINGS join_use_nulls = 1`): over a non-`Nullable` column
+ *   ClickHouse fills `''` on unmatched rows, which stays fail-closed because `''` is indistinguishable from a matched
+ *   row missing an access stamp.
  * - For `LEFT + MASK_COLUMNS` sources with active masking, retains only row-level policies in the inner `WHERE` (so
  *   main-table metrics stay intact), computes each guard once in a `WITH` clause (`ifNull(guard, 0) AS _wow_g_i`),
  *   wraps every column depending on the masked alias in `if(_wow_g_i, col, NULL)` (or `emptyArrayString()` for

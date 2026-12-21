@@ -50,8 +50,9 @@ import java.time.Duration
  * alias of the query ([ClickHouseTable.ownName]): a column or an alias named like one is never replaced by it. HAVING
  * compares a metric as ClickHouse computed it (exactly or in doubles), and a NULL metric satisfies no comparison, as
  * the protocol says. A metric is its
- * exact value or the query fails: an integer column's SUM and AVG never wrap, and a metric computed in floating point
- * that left the double range fails the statement instead of reaching the result as the `NULL` an empty set has.
+ * exact value or the query fails: SUM and AVG of an integer column up to 128 bits never wrap (256-bit integer columns
+ * keep their own width, ClickHouse's widest), and a metric computed in floating point that left the double range fails
+ * the statement instead of reaching the result as the `NULL` an empty set has.
  * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never
  * arrive here.
  */
