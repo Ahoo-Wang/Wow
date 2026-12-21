@@ -159,3 +159,59 @@ test('the rules catch a piped or spliced script, a moving build and a download l
     [{ file: '/tmp/a.tgz', checked: true }],
   );
 });
+
+/** renovate.json's `/regex/` file pattern as a RegExp. */
+const filePattern = entry => {
+  const match = /^\/(.*)\/$/.exec(entry);
+  assert.ok(match, `renovate.json: ${entry} is not a /regex/ file pattern`);
+  return new RegExp(match[1]);
+};
+
+test('Renovate tracks each JDK pin once, with a versioning its release tags parse under', () => {
+  const renovate = JSON.parse(read('renovate.json'));
+  const managers = (renovate.customManagers ?? []).map(manager => ({
+    manager,
+    files: (manager.managerFilePatterns ?? []).map(filePattern),
+    regexes: (manager.matchStrings ?? []).map(
+      source => new RegExp(source, 'g'),
+    ),
+  }));
+  const pins = [];
+  for (const file of [IMAGE, BENCH]) {
+    const text = read(file);
+    for (const { manager, files, regexes } of managers) {
+      if (!files.some(pattern => pattern.test(file))) continue;
+      for (const regex of regexes) {
+        for (const match of text.matchAll(regex)) {
+          if (!match.groups?.depName?.startsWith('adoptium/')) continue;
+          pins.push({ file, manager, ...match.groups });
+        }
+      }
+    }
+  }
+  // build-image.sh's 21 and 25, and the benchmark nodes' 25: each matched by one manager, once.
+  assert.deepEqual(pins.map(pin => `${pin.file}: ${pin.depName}`).sort(), [
+    `${BENCH}: adoptium/temurin25-binaries`,
+    `${IMAGE}: adoptium/temurin21-binaries`,
+    `${IMAGE}: adoptium/temurin25-binaries`,
+  ]);
+  for (const pin of pins) {
+    assert.equal(pin.manager.datasourceTemplate, 'github-release-attachments');
+    assert.match(pin.currentDigest, /^[a-f0-9]{64}$/);
+    // Each major keeps its own release repository, so a 21 pin never moves to 25.
+    const major = /temurin(\d+)-binaries$/.exec(pin.depName)[1];
+    assert.ok(pin.currentValue.startsWith(`jdk-${major}.`), pin.currentValue);
+    // The manager takes the annotation's versioning, which must parse the current tag: semver does not.
+    assert.match(pin.manager.versioningTemplate, /\{\{\{versioning\}\}\}/);
+    const versioning = /^regex:(.+)$/.exec(pin.versioning ?? '');
+    assert.ok(
+      versioning,
+      `${pin.file}: ${pin.depName} names no regex versioning`,
+    );
+    const parsed = new RegExp(versioning[1]).exec(pin.currentValue);
+    assert.ok(
+      parsed?.groups?.major === major,
+      `${pin.currentValue} does not parse`,
+    );
+  }
+});

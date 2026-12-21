@@ -71,15 +71,17 @@
     },
     {
       "customType": "regex",
-      "description": "Pinned GitHub release archives (`*_VERSION` + `*_SHA256`) in scripts under `.github/`, annotated with `# renovate: datasource=github-release-attachments depName=<owner/repo>` (#9445).",
+      "description": "Pinned GitHub release archives (`*_VERSION` + `*_SHA256`) in scripts under `.github/`, and the same pair in lower case in the self-hosted CI's Terraform, annotated with `# renovate: datasource=github-release-attachments depName=<owner/repo>` and, for a release tag that is not semver, `versioning=<renovate versioning>` (#9445).",
       "managerFilePatterns": [
-        "/^\\.github/.+\\.sh$/"
+        "/^\\.github/.+\\.sh$/",
+        "/^\\.github/gcp-ci/.+\\.tf$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=github-release-attachments depName=(?<depName>\\S+)\\s+[A-Z0-9_]+_VERSION=\"(?<currentValue>[^\"]+)\"\\s+[A-Z0-9_]+_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
+        "# renovate: datasource=github-release-attachments depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s+[A-Z0-9_]+_VERSION=\"(?<currentValue>[^\"]+)\"\\s+[A-Z0-9_]+_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
+        "# renovate: datasource=github-release-attachments depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s+[a-z0-9_]+_version\\s*=\\s*\"(?<currentValue>[^\"]+)\"\\s+[a-z0-9_]+_sha256\\s*=\\s*\"(?<currentDigest>[a-f0-9]{64})\""
       ],
       "datasourceTemplate": "github-release-attachments",
-      "versioningTemplate": "semver"
+      "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
     }
   ],
   "packageRules": [

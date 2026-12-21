@@ -33,10 +33,10 @@ RUNNER_VERSION="v2.339.1"
 RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
 # The JDKs the Gradle pre-warm runs on, each archive checked against its SHA-256 (the release's `.sha256.txt`).
-# renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries
+# renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+(?<revision>\d+)$
 TEMURIN21_VERSION="jdk-21.0.13.1+2"
 TEMURIN21_SHA256="bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
-# renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries
+# renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+(?<revision>\d+)$
 TEMURIN25_VERSION="jdk-25.0.5.1+2"
 TEMURIN25_SHA256="760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
 
