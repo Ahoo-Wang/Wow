@@ -14,14 +14,11 @@
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import type {
   CrossFilterOutcome,
-  DashboardField,
   DashboardRuntime,
   DashboardRuntimeState,
   DashboardViewConfig,
-  DashboardViewPanel,
   FilterLeaf,
   FilterTree,
-  RecordData,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
 import {
@@ -31,7 +28,6 @@ import {
   isFilterNode,
   isViewPanel,
   panelsOf,
-  panelTab,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { stableFingerprint } from '../core/snapshots.js';
 import {
@@ -43,13 +39,10 @@ import {
   wiresOf,
   withholdsAnywhere,
 } from './lookupModes.js';
+import { predictEdit, valuesAfter } from './boardEditPrediction.js';
+import { panelTimeField } from './panelTimeField.js';
 import { maskedOrNull } from './redact.js';
-import {
-  formatBoundedList,
-  isRecordObject,
-  toolError,
-  toToolJson,
-} from './text.js';
+import { formatBoundedList, toolError, toToolJson } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
 import {
   holdsNothing,
@@ -57,7 +50,6 @@ import {
   withheldPaths,
   type Withholds,
 } from './withheldConditions.js';
-import { maskedGroupRefusal } from './withheldToken.js';
 
 /** Predicate identifying dashboard filters whose values are hidden from the assistant. */
 export function withheldOnBoard(
@@ -180,39 +172,6 @@ export function hidesFilter(
   return field !== undefined && withheldOnBoard(runtime, engine)(field);
 }
 
-/** Refuses pressing/brushing a dashboard panel row whose wired group alias is masked. */
-export function maskedPressRefusal(
-  runtime: DashboardSurfaceBinding['runtime'],
-  panelId: string,
-  name: string | undefined,
-  ...rows: readonly RecordData[]
-): ToolJsonObject | undefined {
-  const state = runtime
-    .getSnapshot()
-    .panels.find(entry => entry.id === panelId);
-  const ran = state?.runtime?.getSnapshot().result?.config;
-  if (state?.panel.kind !== 'view' || ran?.kind !== 'analysis') {
-    return undefined;
-  }
-  const withholds = withheldPaths(state.runtime!.definition);
-  const wired = new Set(
-    state.panel.bindings
-      .filter(binding => binding.dashboardField === name)
-      .map(binding => binding.panelField),
-  );
-  return maskedGroupRefusal(
-    ran.groups
-      .filter(
-        group =>
-          group.field !== undefined &&
-          wired.has(group.field) &&
-          withholds(group.field),
-      )
-      .map(group => group.alias),
-    ...rows,
-  );
-}
-
 /** Refuses opening a dashboard panel when doing so would expose a board-withheld filter value. */
 export function openedPanelRefusal(
   { runtime, engine }: DashboardSurfaceBinding,
@@ -263,8 +222,11 @@ function saidOf(
 ) {
   const field = filtersOf(board).find(each => each.name === name);
   const own = field ? ownWithheldReason(field, engine) : null;
-  const wires = wiresOf(name, board, panel =>
-    resolvePanelDefinition(panel, runtime, engine),
+  const wires = wiresOf(
+    name,
+    board,
+    panel => resolvePanelDefinition(panel, runtime, engine),
+    panelTimeField(runtime),
   );
   const isMarked = withholdsAnywhere(engine);
   return {
@@ -280,135 +242,6 @@ function saidOf(
       ),
     ],
   };
-}
-
-const FILTER_TYPE_KIND: Readonly<Record<string, DashboardField['kind']>> = {
-  date: 'datetime',
-  text: 'string',
-  id: 'reference',
-  number: 'number',
-  boolean: 'boolean',
-  search: 'search',
-};
-
-/**
- * Purely predicts the post-edit draft config for wire-affecting dashboard
- * edits without mutating the live runtime.
- */
-function predictNextDraft(
-  draft: DashboardViewConfig,
-  action: string,
-  args: ToolJsonObject,
-): DashboardViewConfig | null {
-  if (action === 'remove_panel' && typeof args.panelId === 'string') {
-    return {
-      ...draft,
-      panels: draft.panels.filter(panel => panel.id !== args.panelId),
-    };
-  }
-  if (action === 'manage_tab') {
-    const spec = isRecordObject(args.tabSpec) ? args.tabSpec : null;
-    if (spec?.op === 'remove' && typeof spec.tabId === 'string') {
-      return {
-        ...draft,
-        tabs: draft.tabs.filter(tab => tab.id !== spec.tabId),
-        panels: draft.panels.filter(
-          panel => panelTab(draft, panel) !== spec.tabId,
-        ),
-      };
-    }
-  }
-  if (action === 'update_panel' && typeof args.panelId === 'string') {
-    const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
-    if (spec && typeof spec.instanceId === 'string') {
-      const nextInstanceId = spec.instanceId;
-      return {
-        ...draft,
-        panels: draft.panels.map(panel => {
-          if (panel.id !== args.panelId || !isViewPanel(panel)) return panel;
-          const updated: DashboardViewPanel = {
-            id: panel.id,
-            kind: 'view',
-            layout: panel.layout,
-            bindings: panel.bindings,
-            ...(panel.tab !== undefined ? { tab: panel.tab } : {}),
-            ...(panel.title !== undefined ? { title: panel.title } : {}),
-            ...(panel.ignoresTime !== undefined
-              ? { ignoresTime: panel.ignoresTime }
-              : {}),
-            instanceId: nextInstanceId,
-          };
-          return updated;
-        }),
-      };
-    }
-  }
-  if (action === 'manage_filter') {
-    const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
-    if (!spec || typeof spec.op !== 'string') return null;
-    if (spec.op === 'add') {
-      const type = typeof spec.type === 'string' ? spec.type : 'text';
-      const kind = FILTER_TYPE_KIND[type] ?? 'string';
-      const synthetic: DashboardField = {
-        name: '__predicted_filter__',
-        label: 'Filter',
-        kind,
-      };
-      return { ...draft, fields: [...draft.fields, synthetic] };
-    }
-    const name = typeof spec.name === 'string' ? spec.name : '';
-    if (!name) return null;
-    if (spec.op === 'unbind' && typeof spec.panelId === 'string') {
-      return {
-        ...draft,
-        panels: draft.panels.map(panel =>
-          panel.id === spec.panelId && isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-              }
-            : panel,
-        ),
-      };
-    }
-    if (spec.op === 'retype' && typeof spec.type === 'string') {
-      const kind = FILTER_TYPE_KIND[spec.type] ?? 'string';
-      return {
-        ...draft,
-        fields: draft.fields.map(field => {
-          if (field.name !== name) return field;
-          const updated: DashboardField = { ...field, kind };
-          delete updated.options;
-          delete updated.default;
-          delete updated.remote;
-          return updated;
-        }),
-        panels: draft.panels.map(panel =>
-          isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-              }
-            : panel,
-        ),
-      };
-    }
-    if (spec.op === 'remove') {
-      return {
-        ...draft,
-        fields: draft.fields.filter(field => field.name !== name),
-        panels: draft.panels.map(panel =>
-          isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-              }
-            : panel,
-        ),
-      };
-    }
-  }
-  return null;
 }
 
 const UNDO_MAY_DROP_WIRE = new Set([
@@ -428,6 +261,7 @@ const UNDO_MAY_DROP_WIRE = new Set([
 const REDO_MAY_DROP_WIRE = new Set([
   'removePanel',
   'removeTab',
+  'bindPanel',
   'unbindPanels',
   'replacePanelView',
   'referToSaved',
@@ -473,6 +307,30 @@ function lostWireError(
   );
 }
 
+/** The refusal for the first filter that holds a value and has a speaking wire. */
+function anySpeakingRefusal(
+  { runtime, engine }: DashboardSurfaceBinding,
+  before: DashboardRuntimeState,
+): ToolJsonObject | undefined {
+  for (const field of filtersOf(before.draft)) {
+    const held = heldOf(field.name, before.draft, before.filters);
+    if (!held) continue;
+    const speaking = saidOf(field.name, before.draft, runtime, engine)
+      .speaking[0];
+    if (!speaking) continue;
+    const isGone = before.panels.some(
+      ({ id, issues }) =>
+        id === speaking.panelId &&
+        issues.some(found => found.code === 'dashboard.panel.unavailable'),
+    );
+    return lostWireError(field.name, speaking, {
+      isGone,
+      canClear: held === 'clearable',
+    });
+  }
+  return undefined;
+}
+
 /**
  * Refuses a dashboard draft edit that would detach the last withheld or
  * unreadable wire of a filter while that filter still holds a value, default,
@@ -489,34 +347,25 @@ export function lostWireRefusal(
     const step = action === 'undo' ? before.history.undo : before.history.redo;
     const risky = action === 'undo' ? UNDO_MAY_DROP_WIRE : REDO_MAY_DROP_WIRE;
     if (!step || !risky.has(step.command)) return undefined;
-    for (const field of filtersOf(before.draft)) {
-      const held = heldOf(field.name, before.draft, before.filters);
-      if (!held) continue;
-      const speaking = saidOf(field.name, before.draft, runtime, engine)
-        .speaking[0];
-      if (!speaking) continue;
-      const isGone = before.panels.some(
-        ({ id, issues }) =>
-          id === speaking.panelId &&
-          issues.some(found => found.code === 'dashboard.panel.unavailable'),
-      );
-      return lostWireError(field.name, speaking, {
-        isGone,
-        canClear: held === 'clearable',
-      });
-    }
-    return undefined;
+    return anySpeakingRefusal(binding, before);
   }
 
-  const nextDraft = predictNextDraft(before.draft, action, args);
-  if (!nextDraft) return undefined;
+  const nextDraft = predictEdit(before.draft, action, args, {
+    definitionOf: panel => resolvePanelDefinition(panel, runtime, engine),
+    timeOf: panelTimeField(runtime),
+    saved:
+      before.saved?.config.kind === 'dashboard' ? before.saved.config : null,
+  });
+  if (nextDraft === 'unknown') return anySpeakingRefusal(binding, before);
+  if (nextDraft === before.draft) return undefined;
+  const nextFilters = valuesAfter(before, nextDraft);
   const names = new Set([
     ...filtersOf(before.draft).map(field => field.name),
     ...leavesIn(before.draft.fixed, () => true).map(leaf => leaf.field),
   ]);
   for (const name of names) {
     const hadHeld = heldOf(name, before.draft, before.filters);
-    const staysHeld = heldOf(name, nextDraft, before.filters);
+    const staysHeld = heldOf(name, nextDraft, nextFilters);
     if (!hadHeld || !staysHeld) continue;
     const was = saidOf(name, before.draft, runtime, engine);
     const left = saidOf(name, nextDraft, runtime, engine);

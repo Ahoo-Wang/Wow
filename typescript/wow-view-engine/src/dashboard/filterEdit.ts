@@ -36,7 +36,12 @@ import {
   type FilterValue,
   without,
 } from '../model/index.js';
-import { emptyFilter, isPlainObject } from '../filter/index.js';
+import {
+  emptyFilter,
+  filterFields,
+  isFilterGroup,
+  isPlainObject,
+} from '../filter/index.js';
 import { filtersOf as fieldsOf, isOneDayValue } from './filters.js';
 import { freshId, isViewPanel } from './panels.js';
 import { unbindPanels } from './wiring.js';
@@ -49,7 +54,7 @@ export interface NewFilter {
 
 /**
  * The board with one more filter, last on the bar, and its name — the first
- * `filter-n` not taken — or `null` when the board holds as many as it may.
+ * `filter-n` not taken, by a filter or by the fixed scope — or `null` when the board holds as many as it may.
  * A new filter holds nothing, takes one value, and is wired to no panel yet.
  */
 export function addFilter(
@@ -58,8 +63,10 @@ export function addFilter(
 ): { config: DashboardViewConfig; name: string } | null {
   const fields = fieldsOf(config);
   if (fields.length >= MAX_DASHBOARD_FILTERS) return null;
+  // A name the fixed scope still holds would take on what it says there.
+  const fixed = isFilterGroup(config.fixed) ? filterFields(config.fixed) : [];
   const name = freshId(
-    fields.map(field => field.name),
+    [...fields.map(field => field.name), ...fixed],
     'filter',
   );
   const field: DashboardField = {

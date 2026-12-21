@@ -34,7 +34,6 @@ import {
   maskHaving,
   maskMetricLabel,
   maskMetrics,
-  safeViewTitle,
   scopeLines,
   withheldAnalysisAliases,
   withheldInView,
@@ -42,6 +41,7 @@ import {
   type Withholds,
   type WithholdsPath,
 } from './withheldConditions.js';
+import { safeViewTitle } from './withheldTitles.js';
 
 /**
  * Assistant-safe projection of a record view's query state, title, and filter

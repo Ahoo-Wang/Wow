@@ -23,6 +23,7 @@ import { REDACTED_VALUE } from './redact.js';
 import { formatBoundedList, isRecordObject, toolError } from './text.js';
 import {
   entriesOf,
+  HAVING_OPERANDS,
   heldConditions,
   heldHaving,
   isWithheldToken,
@@ -58,7 +59,11 @@ function maskedName(
   if (
     typeof name === 'string' &&
     (isWithheldToken(input) ||
-      (typeof field === 'string' && holdsShownMask(input) && withholds(field)))
+      (typeof field === 'string' &&
+        holdsShownMask(input) &&
+        withholds(field)) ||
+      (typeof field !== 'string' &&
+        [...HAVING_OPERANDS].some(key => holdsShownMask(input[key]))))
   ) {
     return name;
   }

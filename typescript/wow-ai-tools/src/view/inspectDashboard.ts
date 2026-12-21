@@ -33,10 +33,10 @@ import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { projectDashboardView } from './projectedView.js';
 import {
   maskMetricLabel,
-  safeViewTitle,
   withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
+import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
 import { REDACTED_VALUE, redactRecordCells } from './redact.js';
@@ -436,10 +436,15 @@ export function buildDashboardInspect({
           id: panel.id,
           kind: 'view',
           title:
-            panel.title ??
-            (panelState.runtime
-              ? safeViewTitle(panelState.runtime, binding.engine)
-              : panel.id),
+            panel.title !== undefined
+              ? safePanelTitle(panel.title, panelState.runtime, {
+                  panel,
+                  board: binding.runtime,
+                  engine: binding.engine,
+                })
+              : panelState.runtime
+                ? safeViewTitle(panelState.runtime, binding.engine)
+                : panel.id,
           tabId: panelState.tab,
           layout: {
             x: panel.layout.x,

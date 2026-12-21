@@ -48,11 +48,11 @@ import {
 import { isSensitiveKanban } from './inspectRecord.js';
 import {
   admitsUnshown,
-  titledByTool,
   whyNotCarried,
   withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
+import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
