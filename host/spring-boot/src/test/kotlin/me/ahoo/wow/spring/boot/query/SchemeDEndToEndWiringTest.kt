@@ -328,8 +328,12 @@ class SchemeDEndToEndWiringTest {
                         ),
                     )
                 }
-                val layer3B = DatasetPolicyResolver { _, _, _ ->
-                    DatasetPolicyDecision.of(minGroupCount = 3)
+                val layer3B = DatasetPolicyResolver { caller, _, _ ->
+                    if ("k_anon" in caller.roles) {
+                        DatasetPolicyDecision.of(minGroupCount = 3)
+                    } else {
+                        DatasetPolicyDecision.of(minGroupCount = 1)
+                    }
                 }
 
                 val engine = QueryEngine.Builder(Manifest())
@@ -391,6 +395,20 @@ class SchemeDEndToEndWiringTest {
                     .mapNotNull { DatasetAccess.sourcePredicateOf(it) }.toMap()
                 bobSources["ord"].assert().isEqualTo(EqualFilter(QueryField("department"), "sales"))
                 bobSources["cust"].assert().isEqualTo(MatchNoneFilter)
+
+                // A caller subject to minGroupCount > 1 fails closed on row-level list reads.
+                val kAnonCaller = QueryCaller.of(
+                    Caller.of(
+                        subject = "carol",
+                        tenantId = "t1",
+                        roles = setOf("analyst", "k_anon"),
+                        attributes = mapOf("dept" to listOf("sales")),
+                    ),
+                )
+                val kAnonDenied = assertThrows<RuntimeException> {
+                    gw.list(ListQuery(MatchAllFilter), kAnonCaller).toList()
+                }
+                (kAnonDenied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             } finally {
                 internalPort.stop()
             }
