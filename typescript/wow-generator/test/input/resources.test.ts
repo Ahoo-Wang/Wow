@@ -16,6 +16,7 @@ import {
   loadResource,
   loadHttpResource,
   loadFile,
+  redactLocation,
 } from '../../src/input/resources';
 import { readFile } from 'fs';
 
@@ -135,6 +136,79 @@ describe('resources', () => {
       await expect(
         loadHttpResource('https://example.com/v3/api-docs', { timeoutMs: 10 }),
       ).rejects.toThrow('no response within 10 ms');
+    });
+
+    it('rejects responses that exceed maxBytes by Content-Length or streamed body (#9889)', async () => {
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': '100' }),
+        body: { cancel },
+      } as unknown as Response);
+      await expect(
+        loadHttpResource('https://example.com/manifest.json', { maxBytes: 10 }),
+      ).rejects.toThrow('response exceeds maximum size of 10 bytes');
+      expect(cancel).toHaveBeenCalled();
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('123456'));
+          controller.enqueue(new TextEncoder().encode('789012'));
+          controller.close();
+        },
+      });
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: stream,
+      } as unknown as Response);
+      await expect(
+        loadHttpResource('https://example.com/manifest.json', { maxBytes: 10 }),
+      ).rejects.toThrow('response exceeds maximum size of 10 bytes');
+
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => '01234567890',
+      } as unknown as Response);
+      await expect(
+        loadHttpResource('https://example.com/manifest.json', { maxBytes: 10 }),
+      ).rejects.toThrow('response exceeds maximum size of 10 bytes');
+
+      const okStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"ok":true}'));
+          controller.close();
+        },
+      });
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: okStream,
+      } as unknown as Response);
+      await expect(
+        loadHttpResource('https://example.com/manifest.json', { maxBytes: 32 }),
+      ).resolves.toBe('{"ok":true}');
+    });
+  });
+
+  describe('redactLocation', () => {
+    it('strips credentials, query strings, and fragments from http(s) URLs (#9889)', () => {
+      expect(
+        redactLocation(
+          'https://alice:secret@example.com/wow/manifest?token=abc#section',
+        ),
+      ).toBe('https://example.com/wow/manifest');
+      expect(redactLocation('https://[invalid?token=abc')).toBe(
+        'https://[invalid',
+      );
+      expect(redactLocation('./local/manifest.json')).toBe(
+        './local/manifest.json',
+      );
     });
   });
 

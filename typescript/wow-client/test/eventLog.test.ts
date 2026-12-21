@@ -238,4 +238,19 @@ describe('aggregate event-log helpers', () => {
       Promise<AggregateEventLogPage<OrderEvent, OrderAccess>>
     >();
   });
+
+  it('keeps default parameters when an override passes undefined (#9897)', () => {
+    const typedClient = new EventQueryClient<OrderEvent, OrderAccess>({
+      context: 'shop',
+      name: 'order',
+    });
+    const bound = createAggregateEventLogQuery(typedClient, {
+      aggregateId: 'ord-1',
+      size: 25,
+    });
+    const query = bound.build({ aggregateId: undefined, page: 2 });
+    expect(query.pagination).toEqual({ index: 2, size: 25 });
+    expect(JSON.stringify(query.filter)).toContain('ord-1');
+    expect(bound.build().pagination).toEqual({ index: 1, size: 25 });
+  });
 });

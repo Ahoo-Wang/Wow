@@ -422,7 +422,7 @@ function commandHeaders(
  */
 export class CommandClient {
   private readonly manifest: ManifestSource;
-  private readonly textNumbers: Readonly<Record<string, TextNumbers>>;
+  private readonly textNumbers: ReadonlyMap<string, TextNumbers>;
 
   /**
    * @param options - How the service is reached
@@ -433,7 +433,7 @@ export class CommandClient {
     contract: CommandClientOptions = {},
   ) {
     this.manifest = new ManifestSource(options, contract.manifest);
-    this.textNumbers = contract.textNumbers ?? {};
+    this.textNumbers = new Map(Object.entries(contract.textNumbers ?? {}));
   }
 
   /**
@@ -605,7 +605,7 @@ export class CommandClient {
         idProperty === undefined ? request.aggregateId : undefined,
       );
       const scope = request.targetScope;
-      const bodyNumbers = this.textNumbers[request.command];
+      const bodyNumbers = this.textNumbers.get(request.command);
       const body =
         route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
       prepared = prepareCall(this.options, {

@@ -46,6 +46,12 @@ import {
 } from './generated/view-store/view/queryClient.js';
 import { ViewStoreRoutes } from './generated/view-store/routes.js';
 import type { ViewEntry, ViewState } from './generated/view-store/types.js';
+import {
+  advanceCursor,
+  listCursor,
+  readListCursor,
+  type ListAt,
+} from './cursors.js';
 import { guard, request } from './errors.js';
 import {
   probeCapabilities,
@@ -116,43 +122,6 @@ export interface WowViewStoreOptions extends WowClientOptions {
 
 /** The views one page of `list` answers when the options say none. */
 const LIST_PAGE = 100;
-
-/**
- * Where a list page starts: the audience being read, and its own cursor: a
- * query cursor of the shared and personal views, the offset into the system
- * views, which the service answers whole.
- */
-interface ListAt {
-  audience: 'system' | 'shared' | 'personal';
-  cursor: string | null;
-}
-
-/** A list page's cursor: {@link ListAt} as base64url JSON, opaque to the engine. */
-function listCursor(at: ListAt): string {
-  return btoa(JSON.stringify(at))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
-
-/** The page a cursor names; the first page without one. */
-function readListCursor(cursor: string | null | undefined): ListAt {
-  if (!cursor) return { audience: 'system', cursor: null };
-  try {
-    const at = JSON.parse(
-      atob(cursor.replace(/-/g, '+').replace(/_/g, '/')),
-    ) as ListAt;
-    if (
-      ['shared', 'personal'].includes(at.audience) ||
-      (at.audience === 'system' &&
-        (at.cursor === null || /^[1-9]\d{0,14}$/.test(String(at.cursor))))
-    )
-      return at;
-  } catch {
-    // Read as the malformed cursor below.
-  }
-  throw new ViewStoreError('INVALID', `Not a view list cursor: ${cursor}`);
-}
 
 /** How many system views' revisions the store remembers the version of. */
 const REMEMBERED_SYSTEM_REVISIONS = 1024;
@@ -289,11 +258,18 @@ export class WowViewStore implements ViewStore {
     return guard(async () => {
       const { signal } = options;
       const items: ViewInstanceSummary[] = [];
+      const seenCursors = new Set<string>();
       let at: ListAt | null = readListCursor(options.cursor);
       while (at !== null && items.length < this.pageSize) {
         const room = this.pageSize - items.length;
         const read = await this.listAudience(definitionId, at, room, signal);
         items.push(...read.items);
+        if (read.next !== null && read.next.audience === at.audience)
+          advanceCursor(
+            seenCursors,
+            `${read.next.audience}:${read.next.cursor ?? ''}`,
+            'View list cursor did not advance.',
+          );
         at = read.next;
       }
       for (const summary of items) this.places.set(summary.id, summary.scope);

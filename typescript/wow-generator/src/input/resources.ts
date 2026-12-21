@@ -16,6 +16,9 @@ import { readFile } from 'fs';
 /** How long a remote document may take before the request is abandoned. */
 export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 
+/** Maximum size in bytes accepted for a remote Manifest or configuration document. */
+export const DEFAULT_MAX_HTTP_BYTES = 50 * 1024 * 1024;
+
 /**
  * Options for loading a resource over HTTP. Files ignore them.
  */
@@ -24,8 +27,28 @@ export interface LoadResourceOptions {
   readonly headers?: Record<string, string>;
   /** Milliseconds before the request is abandoned. */
   readonly timeoutMs?: number;
+  /** Maximum response size in bytes accepted over http(s). */
+  readonly maxBytes?: number;
   /** Abandons the request when it aborts, as an interrupted run does. */
   readonly signal?: AbortSignal;
+}
+
+/**
+ * Removes credentials, query parameters, and fragments from an http(s) URL so
+ * tokens carried in a query string never land in logs or error messages (#9889).
+ */
+export function redactLocation(path: string): string {
+  if (!isHttpLocation(path)) return path;
+  try {
+    const parsed = new URL(path);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return path.replace(/[?#].*$/, '');
+  }
 }
 
 /**
@@ -66,6 +89,7 @@ export async function loadHttpResource(
   options: LoadResourceOptions = {},
 ): Promise<string> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_HTTP_BYTES;
   let response: Response;
   try {
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -88,7 +112,47 @@ export async function loadHttpResource(
       .join(' ');
     throw new Error(`HTTP ${status}`);
   }
-  return await response.text();
+  return await readBoundedText(response, maxBytes);
+}
+
+async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
+  const lengthHeader = response.headers?.get?.('content-length');
+  if (lengthHeader !== null && lengthHeader !== undefined) {
+    const declared = Number(lengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`response exceeds maximum size of ${maxBytes} bytes`);
+    }
+  }
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`response exceeds maximum size of ${maxBytes} bytes`);
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`response exceeds maximum size of ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
 }
 
 /**

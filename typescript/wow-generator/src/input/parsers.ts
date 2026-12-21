@@ -15,7 +15,7 @@ import type { OpenAPI } from '@ahoo-wang/fetcher-openapi';
 import { parse } from 'yaml';
 import { errorMessage, GeneratorError } from '../api/errors';
 import type { LoadResourceOptions } from './resources';
-import { loadResource } from './resources';
+import { loadResource, redactLocation } from './resources';
 
 /**
  * Loads and parses an OpenAPI 3 document.
@@ -35,7 +35,7 @@ export async function parseOpenAPI(
 ): Promise<OpenAPI> {
   return validateOpenAPIDocument(
     await loadDocument(inputPath, options),
-    inputPath,
+    redactLocation(inputPath),
   );
 }
 
@@ -55,13 +55,14 @@ export async function loadDocument(
   inputPath: string,
   options?: LoadResourceOptions,
 ): Promise<unknown> {
+  const safePath = redactLocation(inputPath);
   let content: string;
   try {
     content = await loadResource(inputPath, options);
   } catch (error) {
     throw new GeneratorError(
       'input',
-      `Cannot read the document ${inputPath}: ${errorMessage(error)}`,
+      `Cannot read the document ${safePath}: ${errorMessage(error)}`,
       { cause: error },
     );
   }
@@ -70,7 +71,7 @@ export async function loadDocument(
   } catch (error) {
     throw new GeneratorError(
       'input',
-      `Cannot parse the document ${inputPath}: ${errorMessage(error)}`,
+      `Cannot parse the document ${safePath}: ${errorMessage(error)}`,
       { cause: error },
     );
   }

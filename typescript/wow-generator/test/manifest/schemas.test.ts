@@ -14,7 +14,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { Project } from 'ts-morph';
 import { describe, expect, it } from 'vitest';
+import { ModuleSet } from '../../src/emit/moduleBuilder';
+import { emitContextSchemas } from '../../src/emitters/manifest/schemas';
 import { CodeGenerator, ConsoleLogger } from '../../src/index';
 import { runGenerate } from '../../src/cli/runGenerate';
 
@@ -233,6 +236,58 @@ describe('emitSchemas option for Manifest generation', () => {
       expect(emptySchemas).toContain('export const EmptySchemas =');
       expect(emptySchemas).toContain('"$defs": {}');
       expect(emptySchemas).not.toContain('"routes":');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves __proto__ keys as computed properties and excludes filtered aggregates (#9889)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wow-gen-schemas-proto-'));
+    const manifestFile = join(dir, 'manifest.json');
+    const out = join(dir, 'out');
+    const rawManifestJson =
+      '{"format":1,"service":{"name":"proto-service"},"contexts":[{"name":"shop","aggregates":[{"name":"kept","state":{"schema":"#/$defs/shop.kept"},"commands":[{"name":"CreateKept","schema":"#/$defs/shop.kept.CreateKept","routes":[{"method":"POST","path":"/shop/kept"}]}],"events":[]},{"name":"excluded","state":{"schema":"#/$defs/shop.ExcludedOnly"},"commands":[],"events":[]}]}],"$defs":{"shop.kept":{"type":"object","properties":{"__proto__":{"type":"string"}}},"shop.kept.CreateKept":{"type":"object","properties":{"name":{"type":"string"}}},"shop.ExcludedOnly":{"type":"object","properties":{"secret":{"type":"string"}}}}}';
+    writeFileSync(manifestFile, rawManifestJson, 'utf8');
+    try {
+      const result = await new CodeGenerator({
+        inputPath: manifestFile,
+        outputDir: out,
+        emitSchemas: true,
+        logger: new ConsoleLogger({ level: 'quiet' }),
+      }).generate();
+
+      const content = readFileSync(
+        result.files.find(file => file.endsWith('/shop/schemas.ts'))!,
+        'utf8',
+      );
+      expect(content).toContain("['__proto__']:");
+      expect(content).not.toContain('"__proto__":');
+
+      // Filtering ContextModel.aggregates excludes unincluded aggregates and their $defs.
+      const parsed = JSON.parse(rawManifestJson);
+      const project = new Project({ useInMemoryFileSystem: true });
+      const modules = new ModuleSet(filePath =>
+        project.createSourceFile(`/out/${filePath}`, '', { overwrite: true }),
+      );
+      emitContextSchemas(
+        {
+          name: 'shop',
+          directory: 'shop',
+          typeName: 'Shop',
+          aggregates: [{ name: 'kept' }],
+        } as never,
+        parsed.contexts[0],
+        parsed,
+        modules,
+      );
+      modules.build();
+      const emitted = project
+        .getSourceFileOrThrow('/out/shop/schemas.ts')
+        .getFullText();
+      expect(emitted).toContain('"kept"');
+      expect(emitted).toContain("['__proto__']:");
+      expect(emitted).not.toContain('"excluded"');
+      expect(emitted).not.toContain('shop.ExcludedOnly');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

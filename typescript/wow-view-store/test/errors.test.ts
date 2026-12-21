@@ -138,6 +138,11 @@ describe('the V10 store reads a failure', () => {
     expect(await failureOf(failure)).toBe(failure);
   });
 
+  it('does not treat Object.prototype names as known problem codes (#9889)', () => {
+    expect(answered(400, 'constructor').code).toBe('INVALID');
+    expect(answered(403, 'toString').code).toBe('FORBIDDEN');
+  });
+
   it('passes a body that did not parse to the guard, which reads it as answered', async () => {
     const parsing = request(async () => JSON.parse('<html>'));
     await expect(parsing).rejects.toBeInstanceOf(SyntaxError);

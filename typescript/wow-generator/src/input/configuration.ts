@@ -19,7 +19,7 @@ import type { Logger } from '../api/logger';
 import { isIdentifier } from '../naming/naming';
 import { parseContent } from './parsers';
 import type { LoadResourceOptions } from './resources';
-import { isHttpLocation, loadResource } from './resources';
+import { isHttpLocation, loadResource, redactLocation } from './resources';
 
 /**
  * A configuration, and the warnings reading it gave: keys the generator does
@@ -179,7 +179,10 @@ export async function loadConfiguration(
  * @returns An absolute path, or the URL unchanged
  */
 function describeSource(path: string): string {
-  if (isHttpLocation(path) || isAbsolute(path)) {
+  if (isHttpLocation(path)) {
+    return redactLocation(path);
+  }
+  if (isAbsolute(path)) {
     return path;
   }
   return resolve(path);

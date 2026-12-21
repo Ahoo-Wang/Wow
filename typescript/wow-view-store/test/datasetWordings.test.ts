@@ -216,4 +216,22 @@ describe('the V10 WowDatasetWordings', () => {
     for (const path of gateway.paths)
       expect(path).toMatch(/^\/views-api\/view-store\/dataset_wording\//);
   });
+
+  it('aborts with UNAVAILABLE if the cursor does not advance (#9889)', async () => {
+    installFake();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ list: [], nextCursor: 'stuck' }), {
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    const writer = new WowDatasetWordings({ fetcher: actingAs(WRITER) });
+    await expect(writer.list()).rejects.toMatchObject({
+      name: 'ViewStoreError',
+      code: 'UNAVAILABLE',
+    });
+  });
 });

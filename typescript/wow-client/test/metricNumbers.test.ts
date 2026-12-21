@@ -167,6 +167,26 @@ describe("an aggregation's metric over a field read exactly (#9021)", () => {
     },
   );
 
+  it('preserves a 20-digit decimal MIN, MAX and SUM on a field marked exact (#9897)', async () => {
+    const decimal = '1234567890123456.7890';
+    const row = await answered(
+      snapshots,
+      [
+        aggregation.min(field('state.price'), 'min'),
+        aggregation.max(field('state.price'), 'max'),
+        aggregation.sum(field('state.price'), 'sum'),
+        aggregation.max(field('state.price'), 'short'),
+      ],
+      [`-${decimal}`, decimal, decimal, '12.5'],
+    );
+    expect(row).toEqual({
+      min: `-${decimal}`,
+      max: decimal,
+      sum: decimal,
+      short: 12.5,
+    });
+  });
+
   it('reads a sum of safe integers that passes 2^53 as its digits, and one that stays safe as a number', async () => {
     // The server adds the stored integers: 4503599627370497 and
     // 4503599627370496, each safe, sum to 9007199254740993.

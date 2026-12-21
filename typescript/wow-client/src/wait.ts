@@ -105,8 +105,14 @@ export const Hop = {
  * @param value - The hop
  */
 export function formatHop(value: Hop): string {
-  const context = value.context ?? undefined;
-  const subscription = value.subscription ?? undefined;
+  const rawContext = value.context ?? undefined;
+  const rawSubscription = value.subscription ?? undefined;
+  const context =
+    rawContext === undefined ? undefined : checkName('context', rawContext);
+  const subscription =
+    rawSubscription === undefined
+      ? undefined
+      : checkName('subscription', rawSubscription);
   if (value.stage === Stage.HANDLED) {
     if (subscription === undefined) {
       throw new TypeError('A handled hop names its subscription.');
