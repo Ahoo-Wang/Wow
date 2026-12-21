@@ -22,8 +22,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.forEachClosing
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMMAND_TYPE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.FACTS
