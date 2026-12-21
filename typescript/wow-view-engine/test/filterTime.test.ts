@@ -563,6 +563,42 @@ describe('a relative value as a single bound', () => {
     );
   });
 
+  it.each([
+    ['day', 'past'],
+    ['week', 'past'],
+    ['month', 'past'],
+    ['quarter', 'past'],
+    ['year', 'past'],
+    ['day', 'future'],
+    ['month', 'future'],
+    ['hour', 'past'],
+    ['hour', 'future'],
+  ])(
+    'holds the bound and its words together: %s, %s (#9921)',
+    (unit, direction) => {
+      const value = { type: 'relative', amount: 2, unit, direction };
+      const at = bound(ComparisonOperator.GTE, value);
+      const words = text(FilterOperator.GTE, value);
+      const future = direction === 'future';
+      if (unit === 'hour') {
+        const shift = (future ? 2 : -2) * 3_600_000;
+        expect(Date.parse(at)).toBe(context.now.getTime() + shift);
+        expect(words).toBe(
+          `Created on or after 2 hours ${future ? 'ahead' : 'ago'}`,
+        );
+        return;
+      }
+      // A whole day's edge: the first moment of the first day, or the last
+      // of the last.
+      expect(at.slice(10)).toBe(future ? 'T23:59:59.999Z' : 'T00:00:00.000Z');
+      expect(words).toMatch(
+        future
+          ? /^Created on or after the end of the next 2 /
+          : /^Created on or after the start of the last 2 /,
+      );
+    },
+  );
+
   it('keeps a preset on the edge asked for', () => {
     expect(bound(ComparisonOperator.GTE, today)).toBe(
       '2026-09-16T00:00:00.000Z',
