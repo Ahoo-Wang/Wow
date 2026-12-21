@@ -33,46 +33,52 @@ data class ViewCreated(
     val audience: ViewAudience,
     val appId: String,
     val config: Map<String, Any?>,
-)
+) {
+    companion object {
+        /** Reads a 9.x record as revision 2, with its config's `kind` ([withConfigKind]). */
+        @Upgrade(event = ViewCreated::class, from = 1)
+        @JvmStatic
+        fun fromRevision1(node: ObjectNode): ObjectNode = withConfigKind(node)
+    }
+}
 ```
 
 ## 升级较旧的记录 {#upgrade-the-older-records}
 
 每个较旧的修订号都有一个升级函数，标注 `@Upgrade(event = X::class, from = n)`，把存储的修订号 `n` 的 JSON 变成修订号 `n + 1`。一个现在是修订号 3 的事件，其修订号 1 的记录会先经过从 1 开始的升级，再经过从 2 开始的升级：
 
-<!-- sample: platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/view/ViewUpgrades.kt#upgrades -->
+<!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-saved -->
 
 ```kotlin
-/**
- * The 9.x records of a view, read as revision 2: 9.x recorded no `kind`, which it defined as the
- * config's own `kind` (its `ViewKind`), so the upgrade takes it from there. A 9.x config without a kind, or with one
- * that is no [ViewKind], fails the read: the view is not guessed into a kind, and the read names the view.
- */
-object ViewUpgrades {
-    @Upgrade(event = ViewCreated::class, from = 1)
-    @JvmStatic
-    fun viewCreatedFrom1(node: ObjectNode): ObjectNode = withKind(node)
-
-    @Upgrade(event = ViewSaved::class, from = 1)
-    @JvmStatic
-    fun viewSavedFrom1(node: ObjectNode): ObjectNode = withKind(node)
-
-    private fun withKind(node: ObjectNode): ObjectNode {
-        val named = node.get(CONFIG)?.get(ViewConfigs.KIND)?.takeIf { it.isString }?.stringValue()
-        val kind = requireNotNull(ViewKind.of(named)) {
-            "A 9.x view's config has no kind among ${ViewConfigs.KNOWN_KINDS}: ${node.get(
-                CONFIG
-            )?.get(ViewConfigs.KIND)}."
-        }
-        return node.put(KIND, kind.value)
+/** Revision 2 records the [kind]; a 9.x record (revision 1) has none, and is read with its config's `kind`. */
+@Summary("A view's config was overwritten")
+@Revision(2)
+data class ViewSaved(val kind: ViewKind, val config: Map<String, Any?>) {
+    companion object {
+        /** Reads a 9.x record as revision 2, with its config's `kind` ([withConfigKind]). */
+        @Upgrade(event = ViewSaved::class, from = 1)
+        @JvmStatic
+        fun fromRevision1(node: ObjectNode): ObjectNode = withConfigKind(node)
     }
+}
 
-    private const val CONFIG = "config"
-    private const val KIND = "kind"
+/**
+ * A 9.x record of a view, with the `kind` 9.x did not record: it defined it as the config's own `kind` (its
+ * [ViewKind]). A 9.x config without a kind, or with one that is no [ViewKind], fails the read: the view is not guessed
+ * into a kind, and the read names the view.
+ */
+internal fun withConfigKind(node: ObjectNode): ObjectNode {
+    val named = node.get("config")?.get("kind")
+    val kind = requireNotNull(ViewKind.of(named?.takeIf { it.isString }?.stringValue())) {
+        "A 9.x view's config has no kind among ${ViewKind.entries.filter { it != ViewKind.UNKNOWN }.map { it.value }}: " +
+            "$named."
+    }
+    return node.put("kind", kind.value)
 }
 ```
 
 - 升级函数是顶层函数、`object` 或伴生对象的成员，或者 Java 静态方法；不能是私有的。
+- 它写在事件的类上，即像这里一样写在伴生对象里（Java 类则是静态方法），或者写在聚合所在模块的任意位置。写在类上，它就在事件的 api 模块里，随事件到达每个依赖该模块的模块，并且必须是公开的。一条链可以从两处取升级函数；一个修订号只有一个升级函数。
 - 它接收并返回 Jackson 3 的 `JsonNode` 或 `ObjectNode`（`tools.jackson.databind`）：它处理的是记录，而不是类，因为类已经与记录对不上了。
 - 它是纯函数：没有 I/O，没有服务，也不挂起。它可以失败，就像视图的升级函数在读不了某条记录时那样；这时读取失败，并指出是哪条记录。
 - 修订号为 `n` 的事件，从修订号 1 到 `n - 1` 每个都恰好需要一个升级函数。缺口或重复会让编译失败。

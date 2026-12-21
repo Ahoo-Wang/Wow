@@ -32,6 +32,7 @@ import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.api.view.ViewCreated
+import me.ahoo.wow.viewstore.api.view.ViewSaved
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.exc.ValueInstantiationException
@@ -102,10 +103,18 @@ class ViewHistoryTest {
             .contains("IllegalArgumentException")
         failure.cause!!.message.assert().contains("has no kind")
         assertThrows<IllegalArgumentException> {
-            ViewUpgrades.viewSavedFrom1(
+            ViewSaved.fromRevision1(
                 JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", "chart") },
             )
         }.message.assert().contains("\"chart\"")
+        assertThrows<IllegalArgumentException> {
+            ViewCreated.fromRevision1(
+                JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", 5) },
+            )
+        }.message.assert().contains("has no kind").endsWith(": 5.")
+        ViewCreated.fromRevision1(
+            JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", "record") },
+        ).get("kind").stringValue().assert().isEqualTo("record")
     }
 
     @Test
