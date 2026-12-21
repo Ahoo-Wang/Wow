@@ -787,6 +787,80 @@ describe('where else a withheld value is written', () => {
     expect(JSON.stringify(schema)).toContain('"CN"');
   });
 
+  it('is hidden in a declared metric where the definition does not list the field', async () => {
+    const declared = {
+      ...definition,
+      metrics: [
+        {
+          name: 'unlisted',
+          metric: {
+            type: 'count',
+            alias: 'unlisted',
+            filter: {
+              op: 'or',
+              operands: [
+                { op: 'eq', field: 'hiddenNote', value: 'N-901' },
+                {
+                  op: 'element-match',
+                  field: 'lines',
+                  predicate: { op: 'gt', field: 'cost', value: 9902 },
+                },
+                { op: 'eq', field: 'warehouse', value: 'CN' },
+              ],
+            },
+          },
+        },
+      ],
+    } as unknown as DataViewDefinition;
+    const { call } = recordOver(declared, tree());
+    const text = JSON.stringify(
+      await call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      }),
+    );
+    expect(text).not.toContain('N-901');
+    expect(text).not.toContain('9902');
+    expect(text).toContain('"CN"');
+  });
+
+  it('is shown in a declared metric on an element field the definition lists', async () => {
+    const declared = {
+      ...definition,
+      fields: [
+        ...definition.fields,
+        {
+          name: 'parcels',
+          label: 'Parcels',
+          kind: 'array',
+          elements: [{ name: 'sku', label: 'SKU', kind: 'string' }],
+        },
+      ],
+      metrics: [
+        {
+          name: 'mugs',
+          metric: {
+            type: 'count',
+            alias: 'mugs',
+            filter: {
+              op: 'element-match',
+              field: 'parcels',
+              predicate: { op: 'eq', field: 'sku', value: 'MUG-7' },
+            },
+          },
+        },
+      ],
+    } as unknown as DataViewDefinition;
+    const { call } = recordOver(declared, tree());
+    const text = JSON.stringify(
+      await call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      }),
+    );
+    expect(text).toContain('MUG-7');
+  });
+
   it('is in no message of a source that repeats the query', async () => {
     const { withheldSafeError: guardedRead } =
       await import('../../src/view/withheldConditions.js');
