@@ -602,6 +602,11 @@ jobs:
       # gradle.properties is the one version source; every package.json follows it.
       - name: Check package versions
         run: node .github/scripts/project-version.mjs check
+      # npm (npm-deploy's NPM_INTEGRITY) and pnpm (packageManager's hash) are pinned by their tarball's SHA-512,
+      # which Renovate cannot move for npm: on a pull request that changes either, the pair is held to the registry
+      # (D654).
+      - name: Hold npm and pnpm to their tarballs' SHA-512
+        run: node .github/scripts/tool-pins.mjs
       - run: pnpm install --frozen-lockfile
       - name: Check changed-file formatting
         env:
@@ -1022,6 +1027,11 @@ jobs:
       # Renovate's configuration (the imagePins scope), not later on another's. Node and git are the runner's own.
       - name: Hold every image to its pin
         run: node --test .github/scripts/workflow-images.test.mjs
+      # npm (npm-deploy's NPM_INTEGRITY) and pnpm (packageManager's hash) are pinned by their tarball's SHA-512,
+      # which Renovate cannot move for npm: on a pull request that changes either, the pair is held to the registry
+      # (D654).
+      - name: Hold npm and pnpm to their tarballs' SHA-512
+        run: node .github/scripts/tool-pins.mjs
 
   # Validates the repository-owned Wow Skills under skills/ (structure, plugin
   # manifest, eval suites) and runs the validator's regression tests, gated by

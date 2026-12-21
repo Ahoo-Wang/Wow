@@ -92,7 +92,12 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
           command,
         ),
       ),
-      name === 'npm-deploy' ? ['npm install --global "npm@$NPM_VERSION"'] : [],
+      name === 'npm-deploy'
+        ? [
+            'tarball=$(npm pack --silent "npm@$NPM_VERSION")',
+            'npm install --global "$RUNNER_TEMP/$tarball"',
+          ]
+        : [],
       name,
     );
     assert.doesNotMatch(body, /pnpm\/action-setup/, name);
@@ -100,6 +105,29 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
       assert.doesNotMatch(body, /actions\/setup-node/, name);
   }
   assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
+  // npm's CLI is installed from the tarball npm pack fetched, once its SHA-512
+  // is the pinned one, and from nothing else (D654).
+  assert.match(
+    jobs['npm-deploy'].body,
+    /^ {6}NPM_INTEGRITY: sha512-[A-Za-z0-9+/]{86}==$/m,
+  );
+  const setUp = commands(jobs['npm-deploy'].body);
+  const packed = setUp.indexOf(
+    'tarball=$(npm pack --silent "npm@$NPM_VERSION")',
+  );
+  const compared = setUp.indexOf('if [ "$actual" != "$NPM_INTEGRITY" ]; then');
+  const installed = setUp.indexOf(
+    'npm install --global "$RUNNER_TEMP/$tarball"',
+  );
+  assert.ok(
+    packed >= 0 && packed < compared && compared < installed,
+    setUp.join('\n'),
+  );
+  assert.ok(
+    setUp.includes(
+      'actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w 0)"',
+    ),
+  );
 });
 
 test('every artifact is downloaded by the ID its upload gave, from a job it needs', () => {

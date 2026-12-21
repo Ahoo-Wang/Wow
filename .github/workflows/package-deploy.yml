@@ -564,6 +564,10 @@ jobs:
       # Trusted publishing needs npm 11.5.1 or later.
       # renovate: datasource=npm depName=npm
       NPM_VERSION: 11.21.3
+      # The SHA-512 of NPM_VERSION's tarball (the registry's dist.integrity).
+      # Renovate cannot move it: tool-pins.mjs holds the pair to the registry
+      # on the pull request that changes either (D654).
+      NPM_INTEGRITY: sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -578,8 +582,18 @@ jobs:
           node-version: 24.24.0
           package-manager-cache: false
 
+      # npm's CLI from the tarball `npm pack` fetched, installed only when it
+      # is the one NPM_INTEGRITY names.
       - name: Set up npm
-        run: npm install --global "npm@$NPM_VERSION"
+        run: |
+          cd "$RUNNER_TEMP"
+          tarball=$(npm pack --silent "npm@$NPM_VERSION")
+          actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w 0)"
+          if [ "$actual" != "$NPM_INTEGRITY" ]; then
+            echo "::error::npm $NPM_VERSION's tarball is $actual, not the pinned $NPM_INTEGRITY"
+            exit 1
+          fi
+          npm install --global "$RUNNER_TEMP/$tarball"
 
       # Outside the checkout, which must stay clean for the publish; by ID,
       # the tarballs npm-pack uploaded, which no later upload replaces.

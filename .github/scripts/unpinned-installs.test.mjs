@@ -40,9 +40,9 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
 const UNPINNED = [
   // pnpm installing or adding, whatever flags come first, unless frozen (`--frozen-lockfile=false` is not).
   /\bpnpm(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:i|install|add)\b(?![^\n]*--frozen-lockfile(?!=false))/,
-  // npm installing or adding; npm's own CLI at the exact version NPM_VERSION pins (npm-deploy) is not: its
-  // dependencies are bundled in it.
-  /\bnpm(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:i|install|add)\b(?!\s+(?:--global|-g)\s+"?npm@\$NPM_VERSION"?\s*$)/,
+  // npm installing or adding; npm's own CLI from the tarball npm-deploy checked against NPM_INTEGRITY is not:
+  // its dependencies are bundled in it.
+  /\bnpm(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:i|install|add)\b(?!\s+(?:--global|-g)\s+"\$RUNNER_TEMP\/\$tarball"\s*$)/,
   // A package fetched and run by name.
   /\b(?:npx|pnpx)\b/,
   /\bpnpm\s+dlx\b/,
