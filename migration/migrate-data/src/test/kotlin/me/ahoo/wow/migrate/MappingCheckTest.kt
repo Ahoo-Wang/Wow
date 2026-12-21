@@ -100,7 +100,7 @@ internal class MappingCheckTest : MappingCheckFixtures() {
                     EventMapping("order_paid", "2.0.0", "OrderPaid", toRevision = 2) +
                     EventMapping("order_deleted", to = Lifecycle.AGGREGATE_DELETED) +
                     EventMapping("order_moved", to = "wow.lifecycle.Moved") +
-                    EventMapping("order_transferred", to = Lifecycle.OWNER_TRANSFERRED, toRevision = 2),
+                    EventMapping("order_transferred", to = Lifecycle.OWNER_TRANSFERRED, toRevision = 2, fields = mapOf("toOwnerId" to "ownerId")),
                 defaultCommand = "Missing",
             )
         }
@@ -154,7 +154,7 @@ internal class MappingCheckTest : MappingCheckFixtures() {
                     mapping.copy(
                         events = mapping.events +
                             EventMapping("cart_handed_over", to = "CartItemAdded", lifecycle = handedOver) +
-                            EventMapping("cart_transferred", to = Lifecycle.OWNER_TRANSFERRED),
+                            EventMapping("cart_transferred", to = Lifecycle.OWNER_TRANSFERRED, fields = mapOf("toOwnerId" to "ownerId")),
                     )
                 }
             },
