@@ -18,7 +18,7 @@
  * config to judge it by, the definition's title is said instead.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { text } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import {
@@ -212,5 +212,38 @@ describe('a listed view’s title', () => {
       new AbortController().signal,
     )) as { effect?: { newTitle?: string } };
     expect(effect.effect?.newTitle).toBe(`${listed.title} (Copy)`);
+  });
+
+  it('passes a title that is no text on unjudged, and judges a view it cannot read as withheld', async () => {
+    const definition = withheld();
+    const odd = { key: 'x' } as unknown as string;
+    expect(
+      switchedTitle(odd, 'v1', {
+        listViews: () => [{ id: 'v1', config: onPhone }],
+        runtime: { definition },
+      }),
+    ).toBe(odd);
+    const engine = engineOf(definition);
+    const base = engine.create('orders', {
+      title: 'Draft',
+      audience: 'personal',
+      config: onPhone,
+    });
+    const saved = await engine.saveAs(base, { title: 'Team', scope: 'shared' });
+    vi.spyOn(engine.store, 'get').mockRejectedValue(new Error('down'));
+    const { resolveManageEffect } =
+      await import('../../src/view/manageViewConfirm.js');
+    const answer = JSON.stringify(
+      await resolveManageEffect(
+        engine,
+        {
+          targetId: 'it',
+          binding: { kind: 'record', engine, runtime: base },
+        } as never,
+        { action: 'delete', instanceId: saved.id },
+        new AbortController().signal,
+      ),
+    );
+    expect(answer).not.toContain('Team');
   });
 });
