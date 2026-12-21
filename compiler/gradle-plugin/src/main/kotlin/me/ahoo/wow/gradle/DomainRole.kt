@@ -116,14 +116,15 @@ internal object DomainRole {
         }
         // KSP runs within the Kotlin compilation; it has no public API for its task or its output directory, so they
         // are named here alone. A KSP that renames them fails the plugin's functional tests.
-        val compilerFragments = project.files(project.layout.buildDirectory.dir(KSP_RESOURCES))
+        val compilerResources = project.files(project.layout.buildDirectory.dir(KSP_RESOURCES))
             .builtBy(KSP_TASK)
             .asFileTree
-            .matching { it.include("${FRAGMENT_RESOURCES}/**/*.json") }
+        val compilerFragments = compilerResources.matching { it.include("${FRAGMENT_RESOURCES}/**/*.json") }
         val fragmentDirectory = project.layout.buildDirectory.dir(FRAGMENT_DIRECTORY)
         val generate = project.tasks.register(GENERATE_FRAGMENT_TASK, GenerateManifestFragment::class.java) { task ->
             task.description = "Completes this module's Manifest fragment with the schemas of its types."
             task.fragments.from(compilerFragments)
+            task.upgrades.from(compilerResources.matching { it.include("${UPGRADE_RESOURCES}/**/*.json") })
             task.classpath.from(
                 main.output.classesDirs,
                 classesOf(project, runtimeClasspath.get()),
@@ -139,9 +140,9 @@ internal object DomainRole {
             task.outputDirectory.set(fragmentDirectory)
         }
         main.output.dir(mapOf("builtBy" to generate), fragmentDirectory)
-        // The completed fragment takes the place of the compiler's.
+        // The completed fragment takes the place of the compiler's, and the floors beside it go with it.
         project.tasks.named(main.processResourcesTaskName, ProcessResources::class.java) {
-            it.exclude("${FRAGMENT_RESOURCES}/**")
+            it.exclude("${FRAGMENT_RESOURCES}/**", "${UPGRADE_RESOURCES}/**")
         }
         contract(
             project,
@@ -524,6 +525,12 @@ internal object DomainRole {
 
     /** Where the compiler writes a module's Manifest fragments, and where a jar carries them. */
     internal const val FRAGMENT_RESOURCES = "META-INF/wow/manifest"
+
+    /**
+     * Where the compiler writes, beside a fragment, the earliest revision a typed consumer reads of the module's events
+     * (`Manifest.EVENT_UPGRADES_DIRECTORY`), which goes with the completed fragment so the service's gate reads it.
+     */
+    internal const val UPGRADE_RESOURCES = "META-INF/wow/event-upgrades"
 
     private const val KOTLIN_WRAPPER = "org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt"
     private const val KSP = "com.google.devtools.ksp"

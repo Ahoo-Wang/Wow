@@ -132,7 +132,9 @@ ProcessorBinding.project<Any>(…) { … }
 
 ### 6.1 下限从哪来
 
-编译器在 Manifest 片段旁写一份资源，列出本模块**随行链**的下限（`shop.order.OrderShipped` → 1），只列有随行函数的事件，没有则不写文件。`checkWowManifest` 已有服务的运行时类路径，从那里收集。基线在 Manifest 之外记一个 `eventUpgrades` 键，与现有的 `eventTombstones`、`storedCommands` 同样处理：没有条目就不写。所以没有采用随行升级的服务，基线文件与门禁结果都不变。
+编译器在 Manifest 片段旁写一份资源（`META-INF/wow/event-upgrades/<module>.json`），列出本模块中**类来自依赖**的每个事件的下限（`shop.order.OrderShipped` → 1），没有随行函数的下限就是当前修订号；类由本模块编译的事件不列，没有则不写文件。`generateWowManifestFragment` 把它与补全的片段放在一起，`checkWowManifest` 从服务合并 Manifest 所用的类路径收集。基线在 Manifest 之外记一个 `eventUpgrades` 键，只记低于修订号的下限，与现有的 `eventTombstones`、`storedCommands` 同样处理：没有条目就不写。所以没有采用随行升级的服务，基线文件不变。
+
+实施时的修正（第三个 PR 的读者发现）：最初只列有随行函数的事件，门禁便把没列出的事件一律按“下限即修订号”判，单模块服务（事件类由自己编译，没有其他上下文的类型化消费者）提高任何发布事件的修订号都会被拒绝；服务模块自己的资源也不在门禁的类路径上。现在只判资源列出的事件，资源随补全的片段进入类路径。
 
 ### 6.2 拒绝什么
 
