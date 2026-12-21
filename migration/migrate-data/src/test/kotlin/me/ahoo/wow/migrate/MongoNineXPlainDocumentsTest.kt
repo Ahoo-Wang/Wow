@@ -24,6 +24,7 @@ import org.bson.Document
 import org.bson.RawBsonDocument
 import org.bson.codecs.configuration.CodecRegistry
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -146,13 +147,13 @@ class MongoNineXPlainDocumentsTest {
         val payloadJson = """{"ref":{"${'$'}ref":"x","${'$'}id":1,"extra":"kept"}}"""
         val streamDoc = streamDocument(payloadJson)
 
-        // Confirm the raw client exhibits DocumentToDBRefTransformer, which NineXBson.toNode turns into a DBRef string.
+        // Confirm the raw client exhibits DocumentToDBRefTransformer, which NineXBson.toNode refuses as unsupported.
         MongoClients.create("mongodb://localhost:1").use { rawClient ->
             val rawDecoded = roundTrip(rawClient.getDatabase("nine_x_db").codecRegistry, streamDoc)
             val rawBody = (rawDecoded.getList("body", Document::class.java).single()["body"] as Document)
             rawBody["ref"].assert().isInstanceOf(DBRef::class.java)
-            val rawParsed = NineXStream.parse(NineXBson.toNode(rawDecoded))
-            rawParsed.events.single().body.get("ref").isString.assert().isTrue()
+            assertThrows<MigrationException> { NineXBson.toNode(rawDecoded) }
+                .message.assert().contains("com.mongodb.DBRef")
         }
 
         val config = MigrationConfig(

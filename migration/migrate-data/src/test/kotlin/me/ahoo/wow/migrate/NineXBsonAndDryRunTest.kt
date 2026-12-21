@@ -80,7 +80,7 @@ class NineXBsonAndDryRunTest {
         )
         val result = importer.importAll()
         result.done.assert().isTrue()
-        result.imported.assert().isEqualTo(3L)
-        result.unresolved.assert().isEqualTo(2L)
+        result.imported.assert().isEqualTo(4L)
+        result.unresolved.assert().isEqualTo(1L)
     }
 }
