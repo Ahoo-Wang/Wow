@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EarlierDaysFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EndsWithFilter
@@ -284,8 +285,8 @@ class DescriptorAdmissionConsistencyTest {
         }
 
     /**
-     * The model-wide analysis features: a metric type, HAVING, a metric sort and dense fill are listed exactly when
-     * the storage and the entry admit them, on a field whose own capabilities admit the rest of the query.
+     * The model-wide analysis features: a metric type, HAVING, a metric sort and a dense DATE_HISTOGRAM are listed
+     * exactly when the storage and the entry admit them, on a field whose own capabilities admit the rest of the query.
      */
     @TestFactory
     fun `listed analysis features are admitted and unlisted ones rejected`(): List<DynamicTest> =
@@ -343,6 +344,22 @@ class DescriptorAdmissionConsistencyTest {
                     Case("ROOT group", analysis.rootGroups, grouped && items(descriptor), admits(rootGroupQuery)),
                 )
                 (metrics + features).filter { it.applies }.map { test("$schemaName, $budgetName", it) }
+            }
+        }
+
+    /** DERIVED is listed exactly where the entry admits it: an expensive metric, refused without expensive operators. */
+    @TestFactory
+    fun `a derived metric is listed exactly when admitted`(): List<DynamicTest> =
+        schemas.flatMap { (schemaName, schema) ->
+            budgets.flatMap { (budgetName, budget) ->
+                val descriptor = schema.describe(budget, defaultListSize = null)
+                val count = AggregationMetric.Count("count")
+                val derived = AggregationMetric.Derived("d", DerivedExpression.MetricRef("count"))
+                listOf(
+                    Case("metric derived", "derived" in descriptor.analysis.metrics) {
+                        aggregate(AggregationQuery(metrics = listOf(count, derived)), schema, budget)
+                    },
+                ).map { test("$schemaName, $budgetName", it) }
             }
         }
 

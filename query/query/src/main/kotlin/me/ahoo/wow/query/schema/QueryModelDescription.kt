@@ -345,12 +345,11 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
 
     private fun analysis(): AnalysisDescriptor {
         // A metric, HAVING, metric sort or dense fill the storage declares NONE is rejected at admission, so it is
-        // not listed; neither is an expensive metric on an entry that refuses expensive operations. DERIVED is the
-        // one exception: it stays listed, since `expressions` states whether its arithmetic is allowed.
+        // not listed; neither is an expensive metric on an entry that refuses expensive operations, DERIVED among
+        // them (the budget refuses every derived metric there).
         val support = schema.storage.aggregation
         val specs = MetricSpec.entries.filter { metric ->
-            schema.storage.offers(metric) &&
-                (allowExpensive || metric.baseCost != OperatorCost.EXPENSIVE || metric == MetricSpec.DERIVED)
+            schema.storage.offers(metric) && (allowExpensive || metric.baseCost != OperatorCost.EXPENSIVE)
         }
         val firstLast = MetricSpec.FIRST in specs
         val having = if (support.having == SupportMode.NONE) emptyList() else specs.filter { it.havingOperand }
