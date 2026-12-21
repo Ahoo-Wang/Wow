@@ -44,6 +44,7 @@ import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
 import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
@@ -301,9 +302,18 @@ class ContractShapesStep4Test {
         assertThrows<IllegalStateException> { complete(state = S4ViewState::class.java) }
             .message.orEmpty().assert().contains("hidden")
 
-        // False refusals (#7850 + #7862 item 7): @JsonIncludeProperties excludes WRITE_ONLY on plain & builder classes.
-        complete(event = S4IncludeOnlyEvent::class.java)
-        complete(event = S4IncludeOnlyBuilt::class.java)
+        // False refusals (#7850 + #7862 item 7): @JsonIncludeProperties excludes WRITE_ONLY on plain & builder classes
+        // from UnwrittenReads; on events, #10175 refuses the excluded constructor val `pin` as unheld on replay.
+        UnwrittenReads.problems("e", S4IncludeOnlyEvent::class.java, UnwrittenReads.Writer.WOW_JSON, WrittenModels())
+            .assert().isEmpty()
+        UnwrittenReads.problems("e", S4IncludeOnlyBuilt::class.java, UnwrittenReads.Writer.WOW_JSON, WrittenModels())
+            .assert().isEmpty()
+        complete(command = S4IncludeOnlyEvent::class.java)
+        complete(command = S4IncludeOnlyBuilt::class.java)
+        assertThrows<IllegalStateException> { complete(event = S4IncludeOnlyEvent::class.java) }
+            .message.orEmpty().assert().contains("pin")
+        assertThrows<IllegalStateException> { complete(event = S4IncludeOnlyBuilt::class.java) }
+            .message.orEmpty().assert().contains("pin")
     }
 
     private fun assertRoundTripRefused(type: Class<*>, overrides: Map<String, String> = emptyMap()) {

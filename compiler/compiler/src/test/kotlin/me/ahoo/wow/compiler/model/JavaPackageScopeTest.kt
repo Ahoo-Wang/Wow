@@ -243,7 +243,7 @@ class JavaPackageScopeTest {
                             import me.ahoo.wow.api.annotation.CreateAggregate;
 
                             @CreateAggregate
-                            public class OpenCart {
+                            public final class OpenCart {
                                 @AggregateId
                                 String id;
                             }
@@ -276,7 +276,7 @@ class JavaPackageScopeTest {
                             import me.ahoo.wow.api.annotation.CreateAggregate;
 
                             @CreateAggregate
-                            public class OpenCart {
+                            public final class OpenCart {
                                 @AggregateId
                                 protected String id;
                             }
@@ -309,7 +309,7 @@ class JavaPackageScopeTest {
                             import me.ahoo.wow.api.annotation.CreateAggregate;
 
                             @CreateAggregate
-                            public class OpenCart {
+                            public final class OpenCart {
                                 @AggregateId
                                 String id;
 
@@ -346,7 +346,7 @@ class JavaPackageScopeTest {
                             import me.ahoo.wow.api.annotation.OccurredAt;
 
                             @CreateAggregate
-                            public class OpenCart {
+                            public final class OpenCart {
                                 @AggregateId
                                 public String id;
                                 @OccurredAt
@@ -382,7 +382,7 @@ class JavaPackageScopeTest {
                             import me.ahoo.wow.api.annotation.OccurredAt;
 
                             @CreateAggregate
-                            public class OpenCart {
+                            public final class OpenCart {
                                 @AggregateId
                                 public String id;
                                 @OccurredAt
@@ -398,21 +398,23 @@ class JavaPackageScopeTest {
                     null,
                 ),
                 ReachabilityRow(
-                    "#10019 a package-private Java @Access field of another package without a getter",
+                    "#10019 a package-private Java @Access function of another package",
                     rootOfJavaState(
                         """
                         import me.ahoo.wow.api.annotation.Access;
 
                         public class CartState {
                             @Access
-                            String region;
+                            String region() {
+                                return "eu";
+                            }
 
                             public void onSourcing(sample.CartOpened event) { }
                         }
                         """,
                     ),
-                    "@Access property region is package-private in package other: the generated model, in package " +
-                        "sample, reads it, so it is public",
+                    "@Access function region is package-private in package other: the generated model, in package " +
+                        "sample, calls it, so it is public",
                 ),
                 ReachabilityRow(
                     "#10019 a protected Java @Access function of another package",
@@ -434,15 +436,15 @@ class JavaPackageScopeTest {
                         "calls it, so it is public",
                 ),
                 ReachabilityRow(
-                    "a package-private Java @Access field of another package with a public getter builds",
+                    "a public Java @Access getter of another package reading a package-private field builds",
                     rootOfJavaState(
                         """
                         import me.ahoo.wow.api.annotation.Access;
 
                         public class CartState {
-                            @Access
-                            String region;
+                            String region = "eu";
 
+                            @Access
                             public String getRegion() {
                                 return region;
                             }

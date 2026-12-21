@@ -101,9 +101,9 @@ internal object UnheldEventMembers {
                 "$label: ${members.joinToString(", ")}"
             } + ". The committing node evolves from the decided event object, while every replay reads the event " +
             "back from the log, where such a member is not, so the same command can decide one way on the committing " +
-            "node and another after a replay. Have Wow's JSON write it and read it back (remove what ignores, " +
-            "excludes, omits or marks it read-only), or derive it from what is written: a computed getter, a by lazy " +
-            "val, or a val with no such mark its class computes from its constructor's arguments."
+            "node and another after a replay. Have Wow's JSON write it and read it back (remove what ignores it or " +
+            "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val with no " +
+            "such mark its class computes from its constructor's arguments."
 
     /** The members of [owner]'s class, as the model holds it at its position, that its JSON does not hold. */
     private class Judged(
