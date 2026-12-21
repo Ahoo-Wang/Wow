@@ -139,7 +139,7 @@ describe('resources', () => {
     });
 
     it('rejects responses that exceed maxBytes by Content-Length or streamed body (#9889)', async () => {
-      const cancel = vi.fn().mockResolvedValue(undefined);
+      const cancel = vi.fn().mockRejectedValue(new Error('cancel failed'));
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
@@ -151,22 +151,36 @@ describe('resources', () => {
       ).rejects.toThrow('response exceeds maximum size of 10 bytes');
       expect(cancel).toHaveBeenCalled();
 
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('123456'));
-          controller.enqueue(new TextEncoder().encode('789012'));
-          controller.close();
-        },
-      });
+      const streamCancel = vi
+        .fn()
+        .mockRejectedValue(new Error('cancel failed'));
+      const releaseLock = vi.fn();
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
         headers: new Headers(),
-        body: stream,
+        body: {
+          getReader: () => ({
+            read: vi
+              .fn()
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode('123456'),
+              })
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode('789012'),
+              }),
+            cancel: streamCancel,
+            releaseLock,
+          }),
+        },
       } as unknown as Response);
       await expect(
         loadHttpResource('https://example.com/manifest.json', { maxBytes: 10 }),
       ).rejects.toThrow('response exceeds maximum size of 10 bytes');
+      expect(streamCancel).toHaveBeenCalled();
+      expect(releaseLock).toHaveBeenCalled();
 
       mockFetch.mockResolvedValue({
         ok: true,
