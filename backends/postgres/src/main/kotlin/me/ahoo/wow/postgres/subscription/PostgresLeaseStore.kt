@@ -432,8 +432,18 @@ class PostgresLeaseStore(
      * prepared.
      */
     private fun borrow(within: Duration, started: TimeSource.Monotonic.ValueTimeMark): PinnedLeaseConnection {
-        val pending = lending ?: LeaseLending(::lent).also { lending = it }
-        val held = awaited(pending, within, started)
+        // A lending that failed with no call waiting for it is passed over: this call asks the pool again.
+        val pending = lending?.takeUnless { it.future.isCompletedExceptionally }
+            ?: LeaseLending(::lent).also { lending = it }
+        val held = try {
+            awaited(pending, within, started)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            // A store closed meanwhile gives back what the pool still lends; the next call takes it otherwise.
+            if (closed) {
+                pending.giveBack()
+            }
+            throw failure
+        }
         lending = null
         check(pending.take()) { CLOSED }
         pinned = held
@@ -451,9 +461,6 @@ class PostgresLeaseStore(
         val left = (within - started.elapsedNow()).inWholeMilliseconds.coerceAtLeast(0)
         pending.future.get(left, TimeUnit.MILLISECONDS)
     } catch (timeout: TimeoutException) {
-        if (closed) {
-            pending.giveBack()
-        }
         throw SQLTimeoutException("The pool lent the lease store no connection within this call's $within.", timeout)
     } catch (failure: ExecutionException) {
         // A lending that failed closed its own connection.

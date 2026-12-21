@@ -84,7 +84,9 @@ internal class LeaseLending(lend: () -> PinnedLeaseConnection) {
 
     init {
         Thread.ofVirtual().name("wow-lease-lending").start {
-            runCatching(lend).fold(future::complete, future::completeExceptionally)
+            runCatching(lend)
+                .onFailure { log.debug("The pool failed to lend the lease store a connection.", it) }
+                .fold(future::complete, future::completeExceptionally)
         }
     }
 

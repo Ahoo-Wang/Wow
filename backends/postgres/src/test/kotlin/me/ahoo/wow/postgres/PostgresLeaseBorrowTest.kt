@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
 import java.sql.SQLTimeoutException
+import java.sql.SQLTransientConnectionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import javax.sql.DataSource
@@ -41,8 +42,11 @@ import kotlin.time.TimeSource
 class PostgresLeaseBorrowTest {
     private val group = LeaseGroup.of("", "service")
 
-    /** A connection that was not in autocommit, as a pool may lend one. */
-    private fun connection(): Connection = mockk(relaxed = true) { every { autoCommit } returns false }
+    /** A connection that was not in autocommit, at `REPEATABLE READ`, as a pool may lend one. */
+    private fun connection(): Connection = mockk(relaxed = true) {
+        every { autoCommit } returns false
+        every { transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+    }
 
     /** A pool that lends [connection] once [lend] is counted down, counting each time it is asked in [asked]. */
     private fun pool(connection: Connection, lend: CountDownLatch, asked: IntArray): DataSource =
@@ -90,11 +94,36 @@ class PostgresLeaseBorrowTest {
             store.close()
             verify(exactly = 0) { connection.close() }
             lend.countDown()
-            // Its autocommit flag, set for the store, is restored before it goes back.
+            // Its autocommit flag and isolation, set for the store, are restored before it goes back.
             verify(timeout = 3_000) { connection.close() }
             verify { connection.autoCommit = false }
+            verify { connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ }
             verify(exactly = 0) { connection.prepareStatement(any<String>()) }
             assertThrows<IllegalStateException> { store.owners(group) }
+        }
+
+    @Test
+    fun `a lending that failed with no call waiting is passed over, and the next call asks the pool again`(): Unit =
+        runBlocking {
+            val connection = connection()
+            val lend = CountDownLatch(1)
+            var asked = 0
+            val source = mockk<DataSource>(relaxed = true) {
+                every { getConnection() } answers {
+                    if (asked++ == 0) {
+                        lend.await()
+                        throw SQLTransientConnectionException("The pool timed out.")
+                    }
+                    connection
+                }
+            }
+            val store = PostgresLeaseStore(source)
+            assertThrows<StorageUnavailableException> { store.renew(group, listOf(0), "node", 100.milliseconds) }
+            lend.countDown()
+            // The first lending fails after its call gave up; the next call does not take its failure.
+            Thread.sleep(300)
+            store.owners(group).assert().isEmpty()
+            asked.assert().isEqualTo(2)
         }
 
     @Test
