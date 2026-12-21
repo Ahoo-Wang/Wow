@@ -198,7 +198,12 @@ export function derivedGap(
     return 'negative';
   const needs =
     derived.kind === 'moving-average' ? movingWindow(config, derived) : 2;
-  return values.length < needs ? 'too-few' : undefined;
+  // A trend is fitted through the whole periods alone (#9905).
+  const fitted =
+    derived.kind === 'trend'
+      ? data.points.filter(point => !data.partial?.includes(point.x))
+      : values;
+  return fitted.length < needs ? 'too-few' : undefined;
 }
 
 /** Whether a derived kind runs along the axis, adding up as it goes. */

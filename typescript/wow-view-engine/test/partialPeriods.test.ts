@@ -131,6 +131,34 @@ describe('a period that is not whole (#9905)', () => {
     );
   });
 
+  it('leaves too few whole periods for a trend: none is drawn, and it says why', () => {
+    for (const from of ['2026-10-19', '2026-09-19']) {
+      // September to November so far, the window cutting October or
+      // September short: one whole month at most.
+      const short = {
+        ...config,
+        filter: {
+          op: 'and' as const,
+          children: [
+            {
+              field: 'paidAt',
+              operator: FilterOperator.GTE,
+              value: { type: 'absolute' as const, from },
+            },
+          ],
+        },
+      };
+      const data = shapeChart(short, ROWS.slice(2), undefined, {
+        timeZone: 'UTC',
+        now: NOW,
+      }) as CartesianData;
+      expect(data.derived ?? []).toEqual([]);
+      expect(data.gaps).toContainEqual(
+        expect.objectContaining({ kind: 'trend', gap: 'too-few' }),
+      );
+    }
+  });
+
   it('is read for nothing in the sentence, which says it left it out', () => {
     const name = (value: unknown) =>
       `${new Date(value as number).getUTCMonth() + 1}月`;

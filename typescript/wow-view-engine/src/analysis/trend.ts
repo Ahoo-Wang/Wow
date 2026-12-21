@@ -17,16 +17,16 @@
  * own to say, only a height at each bucket. It is fitted through the
  * points `whole` marks, where it is given — a period still under way, or
  * one the question's window cuts short, is no measure of the trend
- * (#9905) — and drawn over them all; with one to fit it is flat at it,
- * and with none, fitted through every point as before.
+ * (#9905) — and drawn over them all. A trend with fewer than two whole
+ * periods is not drawn (`derivedGap`'s `too-few`).
  */
 export function trendLine(
   values: readonly number[],
   whole?: readonly boolean[],
 ): number[] {
-  const every = values.map((value, index) => ({ index, value }));
-  const wholes = every.filter(({ index }) => whole?.[index] !== false);
-  const fitted = wholes.length > 0 ? wholes : every;
+  const fitted = values
+    .map((value, index) => ({ index, value }))
+    .filter(({ index }) => whole?.[index] !== false);
   const n = fitted.length;
   const meanX = fitted.reduce((sum, point) => sum + point.index, 0) / n;
   const meanY = fitted.reduce((sum, point) => sum + point.value, 0) / n;
