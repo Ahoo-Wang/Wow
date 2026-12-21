@@ -687,7 +687,8 @@ class FederatedDatasetBffTest {
     fun `buildProxyTarget should return null when raw query makes target URI invalid`() {
         val base = URI.create("http://127.0.0.1:8080")
         val suffix = "/wow/dataset/shop/orders/query"
-        buildProxyTarget(base, suffix, "a=[1]").assert().isNull()
+        buildProxyTarget(base, suffix, "a={1}").assert().isNull()
+        buildProxyTarget(base, suffix, "a=1 2").assert().isNull()
         buildProxyTarget(base, suffix, "a=%zz").assert().isNull()
         buildProxyTarget(base, "/wow/dataset/..;x/ops", null).assert().isNull()
         buildProxyTarget(base, suffix, "id=o-1&tenantId=acme")
