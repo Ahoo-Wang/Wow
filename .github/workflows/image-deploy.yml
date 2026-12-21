@@ -29,8 +29,10 @@
 # is never replaced: every run first reads what the registries hold
 # (registry-push.mjs) and builds only when none holds the version; a later run
 # finishes the copies of GHCR's digest, and refuses a registry that holds the
-# version at another digest. image-check then reads all of them back
-# (release-published.mjs --only images).
+# version at another digest. Each image is then signed keyless (Sigstore) on
+# GHCR and Docker Hub, its certificate naming this workflow at the tag; Aliyun
+# is not signed, and holds the same digest. image-check then reads all of them
+# back (release-published.mjs --only images).
 name: Docker Images Deploy
 on:
   workflow_call:
@@ -323,12 +325,16 @@ jobs:
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the JVM distributions
     # come from preflight and the consoles from build-consoles above, leaving
     # only Docker buildx and pushes here.
-    # 75m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
-    # plus setup steps without cutting off a slow cross-border Aliyun copy (#9476).
-    timeout-minutes: 75
+    # 90m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
+    # + signing (15m) plus setup steps without cutting off a slow cross-border
+    # Aliyun copy (#9476).
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
+      # The OIDC token Sigstore's certificate authority signs for: the push
+      # job alone, which already writes the images.
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -630,6 +636,60 @@ jobs:
           done
           echo "::error::Aliyun did not take $SOURCE in 3 attempts"
           exit 1
+
+      # cosign 3.1.5, the installer's own default, which it checks against the
+      # SHA-256 the action itself holds.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Keyless: the certificate names this workflow at the tag
+      # (job_workflow_ref) and GitHub's OIDC issuer, the identity the release
+      # notes give `cosign verify`. The legacy form, a `sha256-<digest>.sig`
+      # tag beside the image: cosign 3 writes a Sigstore bundle as an OCI 1.1
+      # referrer by default, which needs `--new-bundle-format=false
+      # --use-signing-config=false` to turn off (a signing config requires the
+      # bundle). The signed index is the one the copies hold, so its digest
+      # does not change. Aliyun is not signed: a pull from it is checked by
+      # its digest against GHCR's signature. A re-run signs only what does not
+      # verify yet.
+      # Each registry takes up to about 6.5 minutes (a verify, three attempts
+      # of 2 minutes, the sleeps, the last verify): both fit.
+      - name: Sign on GHCR and Docker Hub
+        timeout-minutes: 15
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.registries.outputs.source }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/image-deploy.yml@${{ github.ref }}
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          test -n "$DIGEST"
+          verify() {
+            cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$1" > /dev/null
+          }
+          for repository in ghcr.io/ahoo-wang docker.io/ahoowang; do
+            ref="${repository}/${IMAGE}@${DIGEST}"
+            if verify "$ref" 2> /dev/null; then
+              echo "$ref is signed already"
+              continue
+            fi
+            signed=false
+            for attempt in 1 2 3; do
+              if timeout --kill-after=5s 2m cosign sign --yes --new-bundle-format=false --use-signing-config=false "$ref"; then
+                signed=true
+                break
+              fi
+              echo "::warning::Signing $ref failed (attempt $attempt of 3)"
+              [ "$attempt" = 3 ] || sleep 10
+            done
+            if [ "$signed" != true ]; then
+              echo "::error::$ref was not signed in 3 attempts"
+              exit 1
+            fi
+            verify "$ref"
+            echo "$ref signed"
+          done
 
   # Reads back what image-deploy pushed, anonymously, as anyone pulls it
   # (release-published.mjs --only images): every image on GHCR, Docker Hub and

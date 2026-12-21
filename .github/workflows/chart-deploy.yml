@@ -26,9 +26,10 @@
 # reads what the registries hold (registry-push.mjs) and packages and pushes
 # to GHCR only when neither holds the version; Docker Hub always gets a carbon
 # copy of GHCR's manifest (docker buildx imagetools create --prefer-index=false),
-# the same digest. Each push has a step timeout; chart-check then reads the
-# chart back from both registries (release-published.mjs --only chart), one
-# digest on both.
+# the same digest. Each push has a step timeout. The chart is then signed
+# keyless (Sigstore) on both, its certificate naming this workflow at the tag;
+# chart-check reads the chart back from both registries
+# (release-published.mjs --only chart), one digest on both.
 name: Helm Chart Deploy
 on:
   workflow_call:
@@ -53,11 +54,15 @@ jobs:
   chart-deploy:
     name: Push wow-service
     runs-on: ubuntu-latest
-    # The GHCR push (5 minutes) and the copy's three attempts (10) fit.
-    timeout-minutes: 20
+    # The GHCR push (5 minutes), the copy's three attempts (10) and the
+    # signing (15) fit.
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
+      # The OIDC token Sigstore's certificate authority signs for: the push
+      # job alone, which already writes the chart.
+      id-token: write
     steps:
       - name: Require a release tag
         env:
@@ -164,6 +169,65 @@ jobs:
           done
           echo "::error::Docker Hub did not take $SOURCE in 3 attempts"
           exit 1
+
+      # cosign 3.1.5, the installer's own default, which it checks against the
+      # SHA-256 the action itself holds.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Keyless, as image-deploy.yml signs the images: the certificate names
+      # this workflow at the tag (job_workflow_ref) and GitHub's OIDC issuer.
+      # The legacy form, a `sha256-<digest>.sig` tag beside the chart: cosign
+      # 3 writes a Sigstore bundle as an OCI 1.1 referrer by default, which
+      # needs `--new-bundle-format=false --use-signing-config=false` to turn
+      # off (a signing config requires the bundle). Helm's login above is not
+      # Docker's, so this step logs in to both and out again. A re-run signs
+      # only what does not verify yet.
+      # Each registry takes up to about 6.5 minutes (a verify, three attempts
+      # of 2 minutes, the sleeps, the last verify): both fit.
+      - name: Sign on GHCR and Docker Hub
+        timeout-minutes: 15
+        env:
+          DIGEST: ${{ steps.ghcr.outputs.digest || steps.registries.outputs.source }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/chart-deploy.yml@${{ github.ref }}
+          ISSUER: https://token.actions.githubusercontent.com
+          GHCR_USERNAME: ${{ github.repository_owner }}
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          test -n "$DIGEST"
+          # The credentials leave ~/.docker/config.json with this step.
+          trap 'docker logout ghcr.io >/dev/null 2>&1; docker logout >/dev/null 2>&1' EXIT
+          docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin <<<"$GHCR_PASSWORD"
+          docker login --username "$DOCKERHUB_USERNAME" --password-stdin <<<"$DOCKERHUB_TOKEN"
+          verify() {
+            cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$1" > /dev/null
+          }
+          for repository in ghcr.io/ahoo-wang docker.io/ahoowang; do
+            ref="${repository}/wow-service@${DIGEST}"
+            if verify "$ref" 2> /dev/null; then
+              echo "$ref is signed already"
+              continue
+            fi
+            signed=false
+            for attempt in 1 2 3; do
+              if timeout --kill-after=5s 2m cosign sign --yes --new-bundle-format=false --use-signing-config=false "$ref"; then
+                signed=true
+                break
+              fi
+              echo "::warning::Signing $ref failed (attempt $attempt of 3)"
+              [ "$attempt" = 3 ] || sleep 10
+            done
+            if [ "$signed" != true ]; then
+              echo "::error::$ref was not signed in 3 attempts"
+              exit 1
+            fi
+            verify "$ref"
+            echo "$ref signed"
+          done
 
   # Reads back the chart chart-deploy pushed, anonymously, as `helm pull` gets
   # it (release-published.mjs --only chart): wow-service on GHCR and Docker

@@ -575,9 +575,14 @@ test('the image push reads the registries first, reuses preflight distributions,
       steps.find(([step]) => step === 'Build and push to GHCR')?.[1] ?? '',
     )?.[1],
   );
+  const signTimeout = Number(
+    /^ {8}timeout-minutes: (\d+)$/m.exec(
+      steps.find(([step]) => step === 'Sign on GHCR and Docker Hub')?.[1] ?? '',
+    )?.[1],
+  );
   assert.ok(
-    jobTimeout > buildTimeout + 10 + 25,
-    `image-deploy timeout-minutes (${jobTimeout}) must exceed build (${buildTimeout}) + Docker Hub (10) + Aliyun (25)`,
+    jobTimeout > buildTimeout + 10 + 25 + signTimeout,
+    `image-deploy timeout-minutes (${jobTimeout}) must exceed build (${buildTimeout}) + Docker Hub (10) + Aliyun (25) + signing (${signTimeout})`,
   );
   assert.doesNotMatch(imageWorkflow['image-check'].body, /secrets\./);
 });
@@ -636,6 +641,178 @@ test("the chart push reads the registries first, and copies GHCR's manifest wher
   );
   assert.doesNotMatch(chart.body, /helm pull /);
   assert.doesNotMatch(chartWorkflow['chart-check'].body, /secrets\./);
+  const minutes = body =>
+    Number(/^ {8}timeout-minutes: (\d+)$/m.exec(body)?.[1]);
+  const jobTimeout = Number(
+    /^ {4}timeout-minutes: (\d+)$/m.exec(chart.body)?.[1],
+  );
+  const parts = [
+    'Push to GHCR',
+    'Copy to DockerHub',
+    'Sign on GHCR and Docker Hub',
+  ].map(name => minutes(step(name)));
+  assert.ok(
+    jobTimeout > parts.reduce((sum, part) => sum + part, 0),
+    `chart-deploy timeout-minutes (${jobTimeout}) must exceed its steps' (${parts.join(' + ')})`,
+  );
+});
+
+/** The steps of a called workflow's push job that sign, in order. */
+const SIGNERS = [
+  ['image-deploy.yml', 'image-deploy', '${IMAGE}', 'Copy to Aliyun'],
+  ['chart-deploy.yml', 'chart-deploy', 'wow-service', 'Copy to DockerHub'],
+];
+
+test('the images and the chart are signed keyless on GHCR and Docker Hub, in the legacy .sig form, after every copy', () => {
+  for (const [file, job, name, lastCopy] of SIGNERS) {
+    const workflow = workflowJobs(file);
+    const steps = namedSteps(workflow[job].steps);
+    const names = steps.map(([step]) => step);
+    const install = names.indexOf('Install cosign');
+    const sign = names.indexOf('Sign on GHCR and Docker Hub');
+    // Signed once the version is on every registry it goes to: a failed copy
+    // is finished by a re-run, which then signs.
+    assert.ok(
+      install > names.indexOf(lastCopy),
+      `${file}: cosign before ${lastCopy}`,
+    );
+    assert.equal(
+      sign,
+      install + 1,
+      `${file}: the signing step follows the install`,
+    );
+    assert.equal(
+      sign,
+      names.length - 1,
+      `${file}: the signing step is the job's last`,
+    );
+    const [, installStep] = steps[install];
+    // The installer checks cosign 3.1.5 against the SHA-256 the action holds;
+    // a Renovate bump of the action that moves its default does not move the
+    // flags below without this row.
+    assert.match(
+      installStep,
+      /^ {8}uses: sigstore\/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4\.1\.4$/m,
+      file,
+    );
+    assert.match(installStep, /^ {10}cosign-release: v3\.1\.5$/m, file);
+    const [, signStep] = steps[sign];
+    assert.doesNotMatch(signStep, /^ {8}if:/m, `${file}: every run signs`);
+    // cosign 3 writes a Sigstore bundle as an OCI 1.1 referrer unless both
+    // flags are off (a signing config requires the bundle); the legacy
+    // `sha256-<digest>.sig` tag is what cosign 2 and 3 verify alike.
+    const signs = [...signStep.matchAll(/cosign sign (.*?) "\$ref"/g)].map(
+      ([, flags]) => flags,
+    );
+    assert.deepEqual(
+      signs,
+      ['--yes --new-bundle-format=false --use-signing-config=false'],
+      file,
+    );
+    // Keyless: no key, and the identity is this workflow at the tag.
+    assert.doesNotMatch(
+      signStep,
+      /--key\b|COSIGN_PRIVATE_KEY|COSIGN_PASSWORD/,
+      file,
+    );
+    assert.match(
+      signStep,
+      new RegExp(
+        `^ {10}IDENTITY: https://github\\.com/\\$\\{\\{ github\\.repository \\}\\}/\\.github/workflows/${file.replace('.', '\\.')}@\\$\\{\\{ github\\.ref \\}\\}$`,
+        'm',
+      ),
+      file,
+    );
+    assert.match(
+      signStep,
+      /^ {10}ISSUER: https:\/\/token\.actions\.githubusercontent\.com$/m,
+      file,
+    );
+    // GHCR and Docker Hub, by digest, never Aliyun.
+    assert.match(
+      signStep,
+      /^ {10}for repository in ghcr\.io\/ahoo-wang docker\.io\/ahoowang; do$/m,
+      file,
+    );
+    assert.ok(
+      signStep.includes(`ref="\${repository}/${name}@\${DIGEST}"`),
+      `${file}: signs ${name} by digest`,
+    );
+    assert.doesNotMatch(signStep, /aliyuncs/, file);
+    // What verifies already is not signed again; what is signed is verified.
+    assert.match(signStep, /if verify "\$ref" 2> \/dev\/null; then/, file);
+    assert.match(signStep, /^ {12}verify "\$ref"$/m, file);
+    // verify decides whether a registry is signed at all: it checks this
+    // workflow's exact identity and issuer, on the reference given, and its
+    // failure is never swallowed.
+    assert.match(
+      signStep,
+      /^ {10}verify\(\) \{\n {12}cosign verify --certificate-identity "\$IDENTITY" --certificate-oidc-issuer "\$ISSUER" "\$1" > \/dev\/null\n {10}\}$/m,
+      file,
+    );
+    assert.equal((signStep.match(/cosign verify /g) ?? []).length, 1, file);
+    assert.doesNotMatch(
+      signStep,
+      /-regexp|insecure|--ignore-|\|\|\s*(?:true|:)/,
+      file,
+    );
+    // Each registry's worst case, a verify, three attempts of 2 minutes with
+    // two sleeps and a last verify, fits the step for both registries.
+    assert.match(signStep, /timeout --kill-after=5s 2m cosign sign /, file);
+    assert.ok(
+      Number(/^ {8}timeout-minutes: (\d+)$/m.exec(signStep)?.[1]) >= 2 * 6.5,
+      `${file}: the signing step's timeout`,
+    );
+  }
+  // The digest signed is the one built or pushed, else the one GHCR holds.
+  const image = namedSteps(
+    workflowJobs('image-deploy.yml')['image-deploy'].steps,
+  );
+  assert.match(
+    image.find(([step]) => step === 'Sign on GHCR and Docker Hub')[1],
+    /^ {10}DIGEST: \$\{\{ steps\.build\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
+  );
+  const chart = namedSteps(
+    workflowJobs('chart-deploy.yml')['chart-deploy'].steps,
+  );
+  assert.match(
+    chart.find(([step]) => step === 'Sign on GHCR and Docker Hub')[1],
+    /^ {10}DIGEST: \$\{\{ steps\.ghcr\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
+  );
+});
+
+test("the release notes end with the signatures' section, read from GHCR by a job that holds no secret", () => {
+  const notes = jobs['release-notes'];
+  const steps = namedSteps(notes.steps);
+  const names = steps.map(([step]) => step);
+  const section = names.indexOf("The signatures' section");
+  const create = names.indexOf('Create or mark the GitHub release');
+  assert.ok(
+    section >= 0 && section < create,
+    'the section is read before the release is made',
+  );
+  assert.match(
+    steps[section][1],
+    /node \.github\/scripts\/release-signatures\.mjs --version "\$\{TAG#v\}" > "\$RUNNER_TEMP\/signatures\.md"/,
+  );
+  const [, createStep] = steps[create];
+  // A new release gets it after the template; a release made by hand gets it
+  // once, when its notes do not hold the section's heading yet.
+  assert.match(
+    createStep,
+    /\{ echo; cat "\$signatures"; \} >> "\$RUNNER_TEMP\/notes\.md"/,
+  );
+  // The heading is the section's own first line, and a body saved in the
+  // web editor (CR LF) is compared without its CRs, outside a pipe that
+  // pipefail could fail.
+  assert.match(createStep, /^ {10}heading=\$\(head -n 1 "\$signatures"\)$/m);
+  assert.match(
+    createStep,
+    /gh release view "\$TAG" --json body --jq \.body \| tr -d '\\r' > "\$RUNNER_TEMP\/body\.md"\n {12}if grep -qxF "\$heading" "\$RUNNER_TEMP\/body\.md"; then/,
+  );
+  assert.match(createStep, /--notes-file "\$RUNNER_TEMP\/notes\.md"\n {12}fi/);
+  assert.doesNotMatch(notes.body, /secrets\.|id-token/);
+  assert.equal(permissionsOf(notes.body, 4)?.trim(), 'contents: write');
 });
 
 test("one push of a tag's images, and of its chart, at a time, each in a group of its own", () => {

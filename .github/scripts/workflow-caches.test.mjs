@@ -141,6 +141,8 @@ const CACHE_INPUTS = {
   'gradle/actions/setup-gradle': { 'cache-disabled': 'true' },
   'pnpm/action-setup': { cache: null },
   'renovatebot/github-action': {},
+  // Downloads cosign into $HOME/.cosign; no cache.
+  'sigstore/cosign-installer': {},
   'wearerequired/git-mirror-action': {},
 };
 
