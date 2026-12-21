@@ -47,6 +47,10 @@ internal object NineXBson {
         is String -> NODES.stringNode(value)
         is Boolean -> NODES.booleanNode(value)
         is Number -> numberNode(value)
+        else -> extendedNode(value)
+    }
+
+    private fun extendedNode(value: Any): JsonNode = when (value) {
         is Date -> NODES.numberNode(value.time)
         is ObjectId -> NODES.stringNode(value.toHexString())
         is UUID -> NODES.stringNode(value.toString())

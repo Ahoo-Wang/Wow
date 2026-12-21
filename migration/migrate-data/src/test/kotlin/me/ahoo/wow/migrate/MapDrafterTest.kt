@@ -366,10 +366,10 @@ class MapDrafterTest {
         )
         val tags = NineXTags(
             applied = mapOf(
-                "team" to NineXTagKey(1, emptyMap()),
-                "Team" to NineXTagKey(1, emptyMap()),
-                "region_code" to NineXTagKey(1, emptyMap()),
-                "region-code" to NineXTagKey(1, emptyMap()),
+                "team" to TagValueStats(1),
+                "Team" to TagValueStats(1),
+                "region_code" to TagValueStats(1),
+                "region-code" to TagValueStats(1),
             ),
             snapshots = emptyMap(),
             events = emptyMap(),
