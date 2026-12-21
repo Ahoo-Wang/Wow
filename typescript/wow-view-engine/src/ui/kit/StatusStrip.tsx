@@ -17,6 +17,7 @@ import type { Issue } from '../../model/index.js';
 import {
   isDatasetUnavailableQuery,
   isForbiddenQuery,
+  isScopeRefusedQuery,
 } from '../../runtime/failure/queryFailure.js';
 import { LineAlert, type AlertTone } from './alerts.js';
 import { AlertAction, AlertTitle } from '../components/alert.js';
@@ -224,6 +225,8 @@ export interface QueryStripProps {
    * the rows are from before the change, not only from before now.
    */
   conditionsChanged?: boolean;
+  /** Why the page's scope was refused, said where that is the failure. */
+  refused?: readonly Issue[];
   /** Given, the line ends in a retry; an embed that offers none leaves it out. */
   onRetry?(): void;
   className?: string;
@@ -240,6 +243,7 @@ export function QueryStrip({
   error,
   stale,
   conditionsChanged = false,
+  refused = [],
   onRetry,
   className,
 }: QueryStripProps) {
@@ -268,10 +272,16 @@ export function QueryStrip({
             )
           : failed
       }
+      details={
+        isScopeRefusedQuery(error)
+          ? refused.map(found => messages.issue(found))
+          : undefined
+      }
       className={className}
       action={
         onRetry &&
-        !forbidden && (
+        !forbidden &&
+        !isScopeRefusedQuery(error) && (
           // No colour of its own: `outline` names no text colour, so the
           // button reads in the tone of the alert around it — which is what
           // the `text-current` this used to carry was spelling out by hand.

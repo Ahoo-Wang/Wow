@@ -323,8 +323,8 @@ describe('useOpenView', () => {
   /**
    * The same on the first open (D17-5). The condition goes in at
    * construction, where nobody holds a return value, so the refusal is read
-   * off the runtime — and the view runs un-narrowed rather than waiting to
-   * be fixed for something that was never its own.
+   * off the runtime — and the view asks nothing, without being taken for one
+   * to be fixed for something that was never its own.
    */
   it('hands back the issues a narrowing refused on open produced', async () => {
     const source = testSource();
@@ -345,8 +345,10 @@ describe('useOpenView', () => {
         ['filter.field.unknown'],
       ),
     );
-    expect(result.current.runtime?.getSnapshot().issues).toEqual([]);
-    await waitFor(() => expect(source.paged).toHaveBeenCalledTimes(1));
+    const held = result.current.runtime!.getSnapshot();
+    expect(held.issues).toEqual([]);
+    expect(held.query.error?.code).toBe('runtime.scope.refused');
+    expect(source.paged).not.toHaveBeenCalled();
   });
 
   /**

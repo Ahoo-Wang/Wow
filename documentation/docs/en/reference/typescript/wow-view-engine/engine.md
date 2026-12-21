@@ -36,17 +36,17 @@ export const engine = new ViewEngine({
 
 ## Options {#api-ViewEngineOptions}
 
-| Option | Role |
-|---|---|
-| `resources` | Every resource the host registers: each definition, with the source of its data. A board's definition has no source — it queries nothing of its own |
-| `store` | The port that keeps saved views and preferences ([persistence port](./store)) |
-| `optionSource` | Where the remote candidates of `reference` fields come from, by the same key |
-| `kinds` | The field kind registry; the built-in kinds when left out ([definitions and field kinds](./definitions#api-FieldKind)) |
-| `text` | How the definitions' keys (`text(key)`) are said in the language the engine starts in, for a host with no Provider; under a `ViewHost` or `MessagesProvider` they are said in its language. Left out, a key reads as itself until a language is set |
-| `limits` | The host's budgets over `DEFAULT_RUNTIME_LIMITS`; what is left out keeps its default. The source budgets (`maxPageSize`, `maxPageWindow`, `maxAnalysisRows`, `maxQueryFilterNodes`, `maxFilterValues`) come from a source's descriptor, and one given here only lowers it — leave them out unless the engine should ask for less than the server admits |
-| `environment` | The only interface between a runtime and its host: clock, time zone, timers, page visibility, failure reports ([`RuntimeEnvironment`](#api-RuntimeEnvironment)) |
-| `newRequestId` | Makes a write's request id, its idempotency key; overridden in tests to keep them readable |
-| `onIssue` | Findings with no caller to reject and nothing thrown behind them: a definition's admission, a list entry that was dropped, a change listener that threw. Failures — a query, a store call, an export, a render — go to `environment.onError` instead. Left out, a development build (`NODE_ENV` of `development`) writes them to the console, grouped by resource, each with how to fix it; any other build drops them |
+| Option         | Role                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resources`    | Every resource the host registers: each definition, with the source of its data. A board's definition has no source — it queries nothing of its own                                                                                                                                                                                                                                                                    |
+| `store`        | The port that keeps saved views and preferences ([persistence port](./store))                                                                                                                                                                                                                                                                                                                                          |
+| `optionSource` | Where the remote candidates of `reference` fields come from, by the same key                                                                                                                                                                                                                                                                                                                                           |
+| `kinds`        | The field kind registry; the built-in kinds when left out ([definitions and field kinds](./definitions#api-FieldKind))                                                                                                                                                                                                                                                                                                 |
+| `text`         | How the definitions' keys (`text(key)`) are said in the language the engine starts in, for a host with no Provider; under a `ViewHost` or `MessagesProvider` they are said in its language. Left out, a key reads as itself until a language is set                                                                                                                                                                    |
+| `limits`       | The host's budgets over `DEFAULT_RUNTIME_LIMITS`; what is left out keeps its default. The source budgets (`maxPageSize`, `maxPageWindow`, `maxAnalysisRows`, `maxQueryFilterNodes`, `maxFilterValues`) come from a source's descriptor, and one given here only lowers it — leave them out unless the engine should ask for less than the server admits                                                                |
+| `environment`  | The only interface between a runtime and its host: clock, time zone, timers, page visibility, failure reports ([`RuntimeEnvironment`](#api-RuntimeEnvironment))                                                                                                                                                                                                                                                        |
+| `newRequestId` | Makes a write's request id, its idempotency key; overridden in tests to keep them readable                                                                                                                                                                                                                                                                                                                             |
+| `onIssue`      | Findings with no caller to reject and nothing thrown behind them: a definition's admission, a list entry that was dropped, a change listener that threw. Failures — a query, a store call, an export, a render — go to `environment.onError` instead. Left out, a development build (`NODE_ENV` of `development`) writes them to the console, grouped by resource, each with how to fix it; any other build drops them |
 
 **Give your fetcher a timeout.** `@ahoo-wang/fetcher` sets none by default, and the engine does not time a query out either: a server that takes the connection and never answers leaves a view opening for ever, and a few such queries hold every slot of the engine's queue (`maxConcurrentQueries`), so the other panels of a board never ask. Set one on the fetcher your sources and store use — `fetcher.timeout = 60_000`, or `new Fetcher({ timeout })` — and a query past it fails as any other does, with its retry. The only wait the engine bounds itself is the first read of a source's descriptor: past ten seconds the view opens on the definition as declared, as it does when the read fails, and the descriptor narrows it when it lands.
 
@@ -90,9 +90,18 @@ export interface ViewResource {
 
 ```ts
 export interface ViewSource {
-  aggregate(query: AggregationQuery, options?: SourceOptions): Promise<AggregationResult<object>>;
-  cursor(query: CursorQuery, options?: SourceOptions): Promise<CursorPage<object>>;
-  describe?(version?: string, options?: SourceOptions): Promise<DescriptorResult>;
+  aggregate(
+    query: AggregationQuery,
+    options?: SourceOptions,
+  ): Promise<AggregationResult<object>>;
+  cursor(
+    query: CursorQuery,
+    options?: SourceOptions,
+  ): Promise<CursorPage<object>>;
+  describe?(
+    version?: string,
+    options?: SourceOptions,
+  ): Promise<DescriptorResult>;
   paged(query: PagedQuery, options?: SourceOptions): Promise<PagedList<object>>;
 }
 ```
@@ -121,20 +130,20 @@ export interface RuntimeEnvironment {
 
 The members a host uses most; the full signature is in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). The default UI already calls them for you; call them yourself when you build your own UI or write a test.
 
-| Member | Role |
-|---|---|
-| `list(definitionId)` | The system views declared in code first, then what the store holds. An id in the reserved namespace is dropped and reported: only a definition declares a system view. When the store fails, `failed` says why, and the declared system views are still in `items` |
-| `instance(id, options?)` | One saved view's summary as a rename, a delete, a change of audience or an add to a board reads it: an open view's baseline, else what the last list read, else the store — a code-declared view as its definition declares it. It opens nothing and runs no query; a read that fails rejects with the store's error, and an id nobody holds is `NOT_FOUND`. `view_manage` reads the view it shows in its confirmation this way |
-| `open(instanceId, options?)` | Opens a saved view, or a view declared in code without touching the store. `options.scopeFilter` is admitted with the config, in force from the first query |
-| `create(definitionId, input)` | An unsaved view, carrying a complete config (from `defaultRecordConfig` and its kin), executed at once. It writes nothing to the store, unlike the store's `create`: the first `save` creates the stored view, and asks for permission then |
-| `save(runtime)`, `saveAs(runtime, input)` | The first save creates, later saves overwrite; both need a draft without errors. `saveAs` with `scope: 'system'` makes a stored system view, which needs `editSystem` |
-| `rename`, `delete`, `changeAudience` | Renaming carries no config, so a draft with errors does not block it. `changeAudience` needs the store's optional method of that name, or it is refused (`view.changeAudience.unsupported`) |
-| `publishAsSystem(id)` | "Publish as system view": copies the saved view — as saved, not an open draft — into a stored system view; needs `editSystem` |
-| `retryWrite`, `abandonWrite`, `resolveConflict` | The three recovery actions: replay under the original `requestId`; drop the outcome and keep the draft; `reload` the server's state, or `overwrite` against the revision the conflict reported (a new logical write, so a new `requestId`) |
-| `close(runtime)` | Closes one open view: disposes it and drops it from the registry. Calling only `runtime.dispose()` leaves the engine holding a dead runtime |
-| `subscribe(listener)` | Told whenever a write changes what a definition's list holds; answers the way to stop listening |
-| `permissions(definitionId)` | The permissions the store gives ([`ViewPermissions`](./store#api-ViewPermissions)) |
-| `setText(text, language?)` | Changes how the definitions' keys are said, and in which language; `ViewHost` calls it for you |
+| Member                                          | Role                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list(definitionId)`                            | The system views declared in code first, then what the store holds. An id in the reserved namespace is dropped and reported: only a definition declares a system view. When the store fails, `failed` says why, and the declared system views are still in `items`                                                                                                                                                              |
+| `instance(id, options?)`                        | One saved view's summary as a rename, a delete, a change of audience or an add to a board reads it: an open view's baseline, else what the last list read, else the store — a code-declared view as its definition declares it. It opens nothing and runs no query; a read that fails rejects with the store's error, and an id nobody holds is `NOT_FOUND`. `view_manage` reads the view it shows in its confirmation this way |
+| `open(instanceId, options?)`                    | Opens a saved view, or a view declared in code without touching the store. `options.scopeFilter` is admitted with the config, in force from the first query                                                                                                                                                                                                                                                                     |
+| `create(definitionId, input)`                   | An unsaved view, carrying a complete config (from `defaultRecordConfig` and its kin), executed at once. It writes nothing to the store, unlike the store's `create`: the first `save` creates the stored view, and asks for permission then                                                                                                                                                                                     |
+| `save(runtime)`, `saveAs(runtime, input)`       | The first save creates, later saves overwrite; both need a draft without errors. `saveAs` with `scope: 'system'` makes a stored system view, which needs `editSystem`                                                                                                                                                                                                                                                           |
+| `rename`, `delete`, `changeAudience`            | Renaming carries no config, so a draft with errors does not block it. `changeAudience` needs the store's optional method of that name, or it is refused (`view.changeAudience.unsupported`)                                                                                                                                                                                                                                     |
+| `publishAsSystem(id)`                           | "Publish as system view": copies the saved view — as saved, not an open draft — into a stored system view; needs `editSystem`                                                                                                                                                                                                                                                                                                   |
+| `retryWrite`, `abandonWrite`, `resolveConflict` | The three recovery actions: replay under the original `requestId`; drop the outcome and keep the draft; `reload` the server's state, or `overwrite` against the revision the conflict reported (a new logical write, so a new `requestId`)                                                                                                                                                                                      |
+| `close(runtime)`                                | Closes one open view: disposes it and drops it from the registry. Calling only `runtime.dispose()` leaves the engine holding a dead runtime                                                                                                                                                                                                                                                                                     |
+| `subscribe(listener)`                           | Told whenever a write changes what a definition's list holds; answers the way to stop listening                                                                                                                                                                                                                                                                                                                                 |
+| `permissions(definitionId)`                     | The permissions the store gives ([`ViewPermissions`](./store#api-ViewPermissions))                                                                                                                                                                                                                                                                                                                                              |
+| `setText(text, language?)`                      | Changes how the definitions' keys are said, and in which language; `ViewHost` calls it for you                                                                                                                                                                                                                                                                                                                                  |
 
 ```ts
 export declare class ViewEngine {
@@ -142,7 +151,10 @@ export declare class ViewEngine {
   abandonWrite(target: WriteTarget): void;
   changeAudience(id: string, audience: ViewAudience): Promise<ViewInstance>;
   close(runtime: ViewRuntime): void;
-  create<C extends ViewConfig>(definitionId: string, input: CreateInput<C>): RuntimeFor<C>;
+  create<C extends ViewConfig>(
+    definitionId: string,
+    input: CreateInput<C>,
+  ): RuntimeFor<C>;
   definitionIssues(definitionId: string): Issue[];
   delete(id: string): Promise<void>;
   dispose(): void;
@@ -155,16 +167,27 @@ export declare class ViewEngine {
   openRuntimes(): readonly ViewRuntime[];
   pendingWrites(): ReadonlyMap<string, WriteState>;
   permissions(definitionId: string): ViewPermissions;
-  preferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
+  preferences(
+    definitionId: string,
+    options?: ReadOptions,
+  ): Promise<ViewPreferences>;
   publishAsSystem(id: string): Promise<ViewInstance>;
   rename(id: string, title: string): Promise<ViewInstance>;
   reorder(definitionId: string, order: string[]): Promise<ViewPreferences>;
-  resolveConflict(target: WriteTarget, choice: ConflictChoice): Promise<ViewInstance | ViewPreferences | void>;
-  retryWrite(target: WriteTarget): Promise<ViewInstance | ViewPreferences | void>;
+  resolveConflict(
+    target: WriteTarget,
+    choice: ConflictChoice,
+  ): Promise<ViewInstance | ViewPreferences | void>;
+  retryWrite(
+    target: WriteTarget,
+  ): Promise<ViewInstance | ViewPreferences | void>;
   save(runtime: ViewRuntime): Promise<ViewInstance>;
   saveAs(runtime: ViewRuntime, input: SaveAsInput): Promise<ViewInstance>;
   setAutoRun(definitionId: string, autoRun: boolean): Promise<ViewPreferences>;
-  setDefault(definitionId: string, instanceId: string | null): Promise<ViewPreferences>;
+  setDefault(
+    definitionId: string,
+    instanceId: string | null,
+  ): Promise<ViewPreferences>;
   setText(text: TextResolver | undefined, language?: string): void;
   readonly store: ViewStore;
   subscribe(listener: ViewChangeListener): () => void;
@@ -173,7 +196,7 @@ export declare class ViewEngine {
 
 ### What opening and creating take {#api-OpenOptions}
 
-- `scopeFilter`: an outer condition in the view's own field names, admitted with the config — an order page scoped to one customer never lets an unscoped query leave, and never shows a row outside its scope.
+- `scopeFilter`: an outer condition in the view's own field names, admitted with the config — an order page scoped to one customer never lets an unscoped query leave, and never shows a row outside its scope. One the definition cannot take holds the view: it loads nothing and says which condition and why, until it is given one it can take (`null` included); one refused later leaves the scope before it in force.
 - `definitionId`: the definition whose views the caller draws; an instance of another is refused before anything runs (`view.open.other-definition`).
 - `signal`: cancels the opening; the reads it waits on are aborted, and a view opened by then is disposed rather than handed back.
 - `tab`, `filters`, `held`: for a dashboard only — the tab it opens on, what its filters start at, the filters the host holds.

@@ -2678,6 +2678,11 @@ interface ScatterSpec {
 }
 
 // @public
+export function scopeHandedOn(runtime: {
+    readonly scopeFilter: FilterTree | null;
+}): FilterTree | null;
+
+// @public
 export function scopeRefusal(own: Issue[], merged: Issue[]): Issue[];
 
 // @public
