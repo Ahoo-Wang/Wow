@@ -555,18 +555,27 @@ class QueryModelDescriptionTest {
             field("secret") { types(QueryValueType.STRING) }
         }
     }.let { ds ->
-        val root = objectFixture(
+        val plainRoot = objectFixture(
             *buildList {
                 add("tenant_id" to scalarFixture())
                 add("id" to scalarFixture())
-                if (withSensitive) add("secret" to maskedFixture(SensitivityLevel.DISPLAY))
+                if (withSensitive) add("secret" to scalarFixture())
             }.toTypedArray(),
         )
-        val base = boundSchemaFixture(root, model = QueryModel.DATASET)
+        val root = if (!withSensitive) {
+            plainRoot
+        } else {
+            objectFixture(
+                "tenant_id" to scalarFixture(),
+                "id" to scalarFixture(),
+                "secret" to maskedFixture(SensitivityLevel.DISPLAY),
+            )
+        }
+        val base = boundSchemaFixture(plainRoot, model = QueryModel.DATASET)
         QueryModelSchema(
             base.model,
             base.capabilities,
-            base.definition,
+            LogicalQuerySchema(root),
             base.bindings,
             profile = DatasetQueryModelProfile(ds),
         ).describe(QueryBudget.HTTP_DEFAULT, 100)
