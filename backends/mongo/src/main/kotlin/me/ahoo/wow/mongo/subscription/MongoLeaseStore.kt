@@ -32,6 +32,7 @@ import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.conditionalUpsert
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -169,8 +170,7 @@ class MongoLeaseStore(
                 .updateMany(Filters.and(held, Filters.gt(EXPIRES_AT, now)), Updates.set(EXPIRES_AT, expiresAt))
             deadline.of(leases).find(Filters.and(held, Filters.eq(EXPIRES_AT, expiresAt)))
                 .sort(Sorts.ascending(PARTITION))
-                .map { leaseOf(it) }
-                .toList()
+                .mapClosing { leaseOf(it) }
         }
     }
 
@@ -182,8 +182,7 @@ class MongoLeaseStore(
     override suspend fun owners(group: LeaseGroup): List<Lease> = dispatcher.mongo {
         leases.find(Filters.and(groupFilter(group), Filters.gt(EXPIRES_AT, clock.millis())))
             .sort(Sorts.ascending(PARTITION))
-            .map { leaseOf(it) }
-            .toList()
+            .mapClosing { leaseOf(it) }
     }
 
     override suspend fun heartbeat(
@@ -243,7 +242,7 @@ class MongoLeaseStore(
         // MongoDB compares strings by their UTF-8 bytes when no collation is set: node order is code point order.
         members.find(Filters.and(membershipFilter(service, membership), Filters.gt(EXPIRES_AT, clock.millis())))
             .sort(Sorts.ascending(NODE))
-            .map {
+            .mapClosing {
                 Member(
                     it.getString(SERVICE),
                     it.getString(NODE),
@@ -254,7 +253,6 @@ class MongoLeaseStore(
                     it.getString(MEMBERSHIP),
                 )
             }
-            .toList()
     }
 
     override suspend fun leave(service: String, node: String, membership: String) {

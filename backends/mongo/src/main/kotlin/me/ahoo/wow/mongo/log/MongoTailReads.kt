@@ -24,6 +24,8 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.mongo.forEachClosing
+import me.ahoo.wow.mongo.hasMoreThan
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CONTEXT
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
@@ -191,7 +193,7 @@ internal class MongoTailReads(
         for (batch in known.chunked(maxUnions)) {
             aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
                 listOf(Aggregates.match(filter), Aggregates.addFields(Field(BRANCH, index)))
-            }.forEach { document ->
+            }.forEachClosing { document ->
                 val branch = document.getInteger(BRANCH)
                 entries[document.getLong(SEQUENCE)] = documents.entryOf(known[branch].aggregate, document)
             }
@@ -259,17 +261,13 @@ internal class MongoTailReads(
                         listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, offset))),
                     )
                 }
-                if (session != null) {
-                    committedCounters.aggregate(session, pipeline)
-                } else {
-                    committedCounters.aggregate(pipeline)
-                }
+                session?.let { committedCounters.aggregate(it, pipeline) } ?: committedCounters.aggregate(pipeline)
             } else {
                 aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
                     listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, index)))
                 }
             }
-            cursor.forEach { document ->
+            cursor.forEachClosing { document ->
                 val branch = document.getInteger(BRANCH)
                 val sequence = document.getLong(SEQUENCE)
                 when {
@@ -468,7 +466,7 @@ internal class MongoTailReads(
         // The counter, then whatever lies past the window, batched to stay below the 1,000-stage limit (#8872).
         return known.chunked(maxUnions).any { batch ->
             val pipeline = prefix + batch.map { Aggregates.unionWith(it.name, past) }
-            committedCounters.aggregate(pipeline).count() > 1
+            committedCounters.aggregate(pipeline).hasMoreThan(1)
         }
     }
 

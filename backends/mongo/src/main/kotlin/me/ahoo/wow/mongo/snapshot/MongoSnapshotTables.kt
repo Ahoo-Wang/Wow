@@ -23,6 +23,7 @@ import com.mongodb.client.model.Updates
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.anyClosing
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FORMAT
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ID
@@ -234,7 +235,7 @@ internal class MongoSnapshotTables(
 
         /** Whether [structure]'s collection has its owner index, which the store creates with it. */
         private fun indexed(database: MongoDatabase, structure: String): Boolean =
-            database.getCollection(structure).listIndexes().any { it.getString(NAME) == OWNER_INDEX }
+            database.getCollection(structure).listIndexes().anyClosing { it.getString(NAME) == OWNER_INDEX }
 
         private const val NAME = "name"
         private const val REVISION = "revision"

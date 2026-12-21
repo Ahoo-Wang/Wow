@@ -53,6 +53,8 @@ import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
+import me.ahoo.wow.mongo.forEachClosing
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.spi.Ddl
@@ -419,9 +421,7 @@ class MongoSnapshotStore(
         snapshots.find(filter)
             .projection(PENDING_PROJECTION)
             .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
-            .toList()
+            .limit(limit).mapClosing { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
@@ -489,7 +489,7 @@ class MongoSnapshotStore(
                 require(type.context == context) { "$type is not in context $context." }
                 val collection = collectionOf(type.name) ?: return@forEach
                 val asked = theirs.toSet()
-                collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEach { document ->
+                collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEachClosing { document ->
                     val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
                     if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
                 }

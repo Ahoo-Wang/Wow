@@ -19,6 +19,7 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.mapNotNullClosing
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.PREFIX
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY_ID
@@ -37,7 +38,7 @@ internal object MongoTimerDiscovery {
         val prefix = Pattern.quote(MongoNames.scanPrefix(PREFIX, context))
         val candidates = MongoTimeouts.ddl(database).listCollectionNames()
             .filter(Filters.regex(NAME, "^$prefix"))
-            .filter { MongoNames.matchesContext(PREFIX, context, it) }
+            .mapNotNullClosing { it.takeIf { name -> MongoNames.matchesContext(PREFIX, context, name) } }
             .sorted()
         if (candidates.isEmpty()) return
         val recorded = registry.find(Filters.`in`(REGISTRY_ID, candidates))

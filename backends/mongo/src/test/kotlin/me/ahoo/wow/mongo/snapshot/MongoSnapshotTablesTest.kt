@@ -94,7 +94,7 @@ class MongoSnapshotTablesTest {
     private fun listed(names: List<String>): ListIndexesIterable<Document> {
         fun cursor(): MongoCursor<Document> {
             val each = names.map { Document("name", it) }.iterator()
-            return mockk {
+            return mockk(relaxed = true) {
                 every { hasNext() } answers { each.hasNext() }
                 every { next() } answers { each.next() }
             }

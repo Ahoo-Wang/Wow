@@ -38,6 +38,7 @@ import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -359,8 +360,7 @@ class MongoFailureLedger(
             ledger.find(filter)
                 .sort(DUE_SORT)
                 .limit(limit)
-                .map { entryOf(it) }
-                .toList()
+                .mapClosing { entryOf(it) }
         }
     }
 
@@ -463,8 +463,7 @@ class MongoFailureLedger(
             ledger.find(filter)
                 .sort(Sorts.ascending(CONTEXT, AGGREGATE_NAME, TENANT_ID, AGGREGATE_ID))
                 .limit(limit)
-                .map { entryOf(it) }
-                .toList()
+                .mapClosing { entryOf(it) }
         }
     }
 

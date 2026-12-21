@@ -44,7 +44,10 @@ import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
+import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.isDuplicateKey
+import me.ahoo.wow.mongo.mapClosing
+import me.ahoo.wow.mongo.mapNotNullClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.timer.MongoTimerMerge.DueRow
 import me.ahoo.wow.spi.Ddl
@@ -237,8 +240,7 @@ class MongoTimerStore(
     /** Reads the registry again, keeping any timer collection this store already had in hand (#8748). */
     private fun register(): List<TimerCollection> {
         val read = registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
-            .map { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
-            .toList()
+            .mapClosing { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
         return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.name } }!!
     }
 
@@ -254,8 +256,7 @@ class MongoTimerStore(
         }
         val added = registry.find(filter)
             .projection(Projections.include(REGISTRY_ID, AGGREGATE))
-            .map { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
-            .toList()
+            .mapClosing { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
         if (added.isEmpty()) {
             return current
         }
@@ -380,7 +381,7 @@ class MongoTimerStore(
                 collection.timers.find(partitionDueFilter(partition, until))
                     .sort(DUE_ORDER)
                     .limit(perPartition)
-                    .forEach { result += dueRowOf(it, collection.aggregate) }
+                    .forEachClosing { result += dueRowOf(it, collection.aggregate) }
                 break
             }
             val slice = if (start == 0) sortedPartitions else sortedPartitions.subList(start, sortedPartitions.size)
@@ -388,8 +389,7 @@ class MongoTimerStore(
             val batch = collection.timers.find(partitionsDueFilter(slice, until))
                 .sort(PARTITION_DUE_ORDER)
                 .limit(probeLimit)
-                .map { dueRowOf(it, collection.aggregate) }
-                .toList()
+                .mapClosing { dueRowOf(it, collection.aggregate) }
             if (batch.size < probeLimit) {
                 appendCapped(result, batch, perPartition, excludePartition = null)
                 break
@@ -424,8 +424,7 @@ class MongoTimerStore(
                 collection.timers.find(filter)
                     .sort(DUE_ORDER)
                     .limit(page)
-                    .map { dueRowOf(it, collection.aggregate) }
-                    .toList()
+                    .mapClosing { dueRowOf(it, collection.aggregate) }
             }
             val rows = MongoTimerMerge.merged(raw, perPartition = null).take(page)
             rows.forEach { row -> if (row.timer != null && size < wanted) add(row.timer) }
@@ -581,7 +580,7 @@ class MongoTimerStore(
     private fun landed(collection: TimerCollection, batch: List<TimerChange>, matched: Int): List<Boolean> {
         val held = collection.timers.find(Filters.or(batch.map { keyFilter(it.loaded.owner, it.loaded.key) }))
             // A document a later version replaced with a rule this one cannot read holds no change of this one's.
-            .mapNotNull { readableTimerOf(it, collection.aggregate) }
+            .mapNotNullClosing { readableTimerOf(it, collection.aggregate) }
             .associateBy { it.owner to it.key }
         val holds = batch.map { change -> held[change.next.owner to change.next.key]?.holds(change.next) == true }
         return if (holds.count { it } == matched) holds else batch.map { false }
@@ -602,7 +601,7 @@ class MongoTimerStore(
             Filters.eq(STATUS, WireNames.of(TimerStatus.PARKED)),
         )
         val rows = currentCollections().flatMap { collection ->
-            collection.timers.find(filter).map { dueRowOf(it, collection.aggregate) }.toList()
+            collection.timers.find(filter).mapClosing { dueRowOf(it, collection.aggregate) }
         }
         MongoTimerMerge.merged(rows, perPartition = null).mapNotNull { it.timer }
     }

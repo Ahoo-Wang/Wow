@@ -170,6 +170,32 @@ class PostgresDatasetSchemaAndBackendTest {
                     ),
                 )
             }
+            // Nullable array column declared non-null is refused; NOT NULL array column declared non-null is accepted.
+            val nonNullArray = dataset {
+                field("tags") {
+                    kind(QueryValueKind.ARRAY)
+                    nullable(false)
+                    items { types(QueryValueType.STRING) }
+                }
+            }
+            assertThrows<QuerySchemaValidationException> {
+                compile(
+                    nonNullArray,
+                    PostgresDatasetTable(
+                        "public",
+                        "sample",
+                        baseColumns + PostgresDatasetColumn("tags", "_text", NULLABLE),
+                    ),
+                )
+            }.message.assert().contains("non-null", "nullable")
+            compile(
+                nonNullArray,
+                PostgresDatasetTable(
+                    "public",
+                    "sample",
+                    baseColumns + PostgresDatasetColumn("tags", "_text", NOT_NULL),
+                ),
+            ).field(QueryField("tags")).assert().isNotNull()
             // Nullable key column
             assertThrows<QuerySchemaValidationException> {
                 compile(

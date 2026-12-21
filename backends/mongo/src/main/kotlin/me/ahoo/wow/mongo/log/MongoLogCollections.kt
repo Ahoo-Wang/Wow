@@ -46,6 +46,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
+import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
@@ -405,8 +406,9 @@ internal class MongoLogCollections(
     /** Reads the registry again: the aggregate collections of the context, in registry order. */
     fun register(): List<AggregateCollection> =
         registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
-            .map { AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context) }
-            .toList()
+            .mapClosing {
+                AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context)
+            }
             .also { registered = it }
 
     private companion object {

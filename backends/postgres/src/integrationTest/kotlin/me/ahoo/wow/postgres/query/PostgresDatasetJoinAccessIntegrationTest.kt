@@ -81,18 +81,24 @@ class PostgresDatasetJoinAccessIntegrationTest {
     private val storeRegionAttr: AccessAttribute.Single<StoreState, String> =
         AccessAttribute.single("region", String::class.java)
 
-    private val orderRule = accessPolicy<OrderState> {
-        read(deptAttr eq callerClaim("dept"))
-        write(denyAll())
-    }.readRule!!
-    private val customerRule = accessPolicy<CustomerState> {
-        read(regionAttr eq callerClaim("region"))
-        write(denyAll())
-    }.readRule!!
-    private val storeRule = accessPolicy<StoreState> {
-        read(storeRegionAttr eq callerClaim("region"))
-        write(denyAll())
-    }.readRule!!
+    private val orderRule = checkNotNull(
+        accessPolicy<OrderState> {
+            read(deptAttr eq callerClaim("dept"))
+            write(denyAll())
+        }.readRule,
+    )
+    private val customerRule = checkNotNull(
+        accessPolicy<CustomerState> {
+            read(regionAttr eq callerClaim("region"))
+            write(denyAll())
+        }.readRule,
+    )
+    private val storeRule = checkNotNull(
+        accessPolicy<StoreState> {
+            read(storeRegionAttr eq callerClaim("region"))
+            write(denyAll())
+        }.readRule,
+    )
 
     private val orderIdAsc = listOf(Sort(QueryField("order_id"), Sort.Direction.ASC))
     private val alice = QueryCaller.of(
@@ -212,7 +218,7 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     ),
                 ),
             )
-            val gw = buildEngine(ds).datasets[ds.name]!!
+            val gw = checkNotNull(buildEngine(ds).datasets[ds.name])
 
             // 1. List returns o1, o2, o3 (o4 excluded by PRIMARY). o2's customer_tier is NULL and customer_tags is [].
             val rows = gw.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
@@ -299,7 +305,7 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     ),
                 ),
             )
-            val rowsTrue = buildEngine(dsKeepUnmatched).datasets[dsKeepUnmatched.name]!!
+            val rowsTrue = checkNotNull(buildEngine(dsKeepUnmatched).datasets[dsKeepUnmatched.name])
                 .list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             rowsTrue.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
 
@@ -321,7 +327,7 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     ),
                 ),
             )
-            val rowsFalse = buildEngine(dsDropUnmatched).datasets[dsDropUnmatched.name]!!
+            val rowsFalse = checkNotNull(buildEngine(dsDropUnmatched).datasets[dsDropUnmatched.name])
                 .list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             rowsFalse.map { it["order_id"].asString() }.assert().containsExactly("o1")
 
@@ -336,7 +342,9 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     columnActions = mapOf("store_name" to ColumnAction.MASK),
                 )
             }
-            val gwLayer3Row = buildEngine(dsKeepUnmatched, listOf(layer3Row)).datasets[dsKeepUnmatched.name]!!
+            val gwLayer3Row = checkNotNull(
+                buildEngine(dsKeepUnmatched, listOf(layer3Row)).datasets[dsKeepUnmatched.name],
+            )
             val l3Rows = gwLayer3Row.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             l3Rows.map { it["order_id"].asString() }.assert().containsExactly("o1", "o3")
             l3Rows.all { it["store_name"].asString() == "***" }.assert().isTrue()
@@ -348,7 +356,9 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     minGroupCount = 2,
                 )
             }
-            val gwLayer3 = buildEngine(dsKeepUnmatched, listOf(layer3KAnon)).datasets[dsKeepUnmatched.name]!!
+            val gwLayer3 = checkNotNull(
+                buildEngine(dsKeepUnmatched, listOf(layer3KAnon)).datasets[dsKeepUnmatched.name],
+            )
             val denied = org.junit.jupiter.api.assertThrows<RuntimeException> {
                 gwLayer3.list(ListQuery(MatchAllFilter, sort = orderIdAsc), alice).toList()
             }
