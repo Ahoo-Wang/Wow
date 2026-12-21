@@ -52,6 +52,7 @@ import {
   peaksOnlyLabels,
   valueLabelsOn,
 } from '../src/analysis/chartFamilies.js';
+import { familyRules } from '../src/analysis/familyRules.js';
 import { splitFoldable } from '../src/analysis/splitOther.js';
 import { validateChart } from '../src/analysis/validateChart.js';
 import {
@@ -556,6 +557,15 @@ describe('a stored chart whose family object is malformed (#9909)', () => {
     ).not.toThrow();
 
     expect(() => switchChartType(malformedBar, 'pie')).not.toThrow();
+
+    const validBar: ChartSpec = {
+      type: 'bar',
+      cartesian: { x: 'wh', series: [{ metric: 'orders' }] },
+    };
+    expect(switchChartType(validBar, 'constructor' as never)).toMatchObject({
+      type: 'constructor',
+    });
+    expect(familyRules('constructor' as never)).toBeUndefined();
 
     const ctorChart = { type: 'constructor' } as unknown as ChartSpec;
     expect(chartMarks(ctorChart)).toEqual([]);

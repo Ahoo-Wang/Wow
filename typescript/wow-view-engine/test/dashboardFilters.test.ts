@@ -39,7 +39,7 @@ import {
   filterTypeOf,
   sameFilterType,
 } from '../src/model/dashboard.js';
-import { mergeGlobalFilter } from '../src/dashboard/merge.js';
+import { mapGlobalFilter, mergeGlobalFilter } from '../src/dashboard/merge.js';
 import {
   admitFilters,
   defaultFilters,
@@ -312,6 +312,9 @@ describe("a one-day filter's condition (#9922)", () => {
     expect(() =>
       mergeGlobalFilter({ op: 'and', children: [] }, malformedFixed, []),
     ).not.toThrow();
+    expect(
+      mapGlobalFilter(null as unknown as DashboardViewConfig['fixed'], []),
+    ).toBeNull();
     const broken = dashboardConfig({
       fields: [REGION],
       fixed: malformedFixed,

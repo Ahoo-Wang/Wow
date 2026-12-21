@@ -25,12 +25,15 @@ import {
   builtinFieldKindRegistry,
   MemoryViewStore,
   ViewEngine,
+  type ChartSpec,
   type FilterNode,
   type FilterTree,
 } from '../src/index.js';
 import { appliedWindow } from '../src/analysis/timeAxis.js';
 import { treeController } from '../src/react/filterTree.js';
 import { namedReferences } from '../src/react/referenceNames.js';
+import { DataTab } from '../src/ui/analysis/DataTab.js';
+import { DisplayTab } from '../src/ui/analysis/DisplayTab.js';
 import {
   besideRootSearch,
   rootSearch,
@@ -261,6 +264,53 @@ describe('the search box', () => {
     expect(controller.editorFor([0])).toBeNull();
     expect(() => controller.updateLeaf([0], { value: 'x' })).not.toThrow();
     expect(() => controller.updateGroup([0], 'or')).not.toThrow();
+
+    // Updating a leaf path that points at a group, or a group path that points
+    // at a leaf, leaves the mismatched node untouched instead of throwing.
+    const mixedTree: FilterTree = {
+      op: 'and',
+      children: [
+        { op: 'and', children: [] },
+        { field: 'keyword', operator: FilterOperator.EQ, value: 'late' },
+      ],
+    };
+    let mixedLatest = mixedTree;
+    const mixedController = treeController({
+      tree: mixedTree,
+      fields: definition.fields,
+      kinds: builtinFieldKindRegistry,
+      issues: [],
+      searchField: 'keyword',
+      onChange: next => {
+        mixedLatest = next;
+      },
+    });
+    mixedController.updateLeaf([0], { value: 'ignored' });
+    expect(mixedLatest.children[0]).toEqual({ op: 'and', children: [] });
+    mixedController.updateGroup([1], 'or');
+    expect(mixedLatest.children[1]).toEqual({
+      field: 'keyword',
+      operator: FilterOperator.EQ,
+      value: 'late',
+    });
+    mixedController.updateGroup([0], 'or');
+    expect(mixedLatest.children[0]).toEqual({ op: 'or', children: [] });
+
+    // Unknown or prototype-named chart types render nothing in DataTab/DisplayTab (#10105).
+    const tabProps = {
+      chart: { type: 'constructor' } as unknown as ChartSpec,
+      shape: {
+        groups: [],
+        metrics: [],
+        quantities: [],
+        moments: new Set<string>(),
+        additive: new Set<string>(),
+        measures: new Map<string, string>(),
+      },
+      onChange: () => {},
+    } as unknown as Parameters<typeof DataTab>[0];
+    expect(render(<DataTab {...tabProps} />).container.innerHTML).toBe('');
+    expect(render(<DisplayTab {...tabProps} />).container.innerHTML).toBe('');
     expect(() =>
       namedReferences(malformedFilter, definition.fields, {
         text: (_r: string, id: string | number) => String(id),
