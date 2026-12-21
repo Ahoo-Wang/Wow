@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ToolJsonObject, ToolJsonValue } from '../../src/core/contract.js';
+import type { ToolJsonObject } from '../../src/core/contract.js';
 import type {
   AnalysisViewConfig,
   DashboardField,
@@ -526,31 +526,37 @@ describe('a board’s filter wired to a withheld field', () => {
   });
 
   it('takes no default from a tool, whatever the value, and answers alike', async () => {
-    const { call, runtime } = await openBoard(withDefault());
-    const update = (defaultValue: ToolJsonValue) =>
-      call('dashboard_control', {
-        action: 'manage_filter',
-        filterSpec: { op: 'update', name: 'who', defaultValue },
+    const answersOn = async (config: Partial<DashboardViewConfig>) => {
+      const { call, runtime } = await openBoard(config);
+      const before = structuredClone(runtime.getSnapshot().draft);
+      const edit = (filterSpec: ToolJsonObject) =>
+        call('dashboard_control', {
+          action: 'manage_filter',
+          filterSpec: { name: 'who', ...filterSpec },
+        });
+      const answers = [
+        await edit({ op: 'update', defaultValue: [PHONE] }),
+        await edit({ op: 'update', defaultValue: ['13900000000'] }),
+        await edit({ op: 'update', defaultValue: null }),
+        await edit({ op: 'update', multiple: false }),
+        await edit({ op: 'update', multiple: true }),
+        await edit({ op: 'retype', type: 'number' }),
+      ];
+      // Nothing the board holds moved: no default, no step, nothing unsaved.
+      expect(runtime.getSnapshot().draft).toEqual(before);
+      // What is not the default is still the tool's to change.
+      expect(await edit({ op: 'update', required: true })).toMatchObject({
+        ok: true,
       });
-    const answers = [
-      await update([PHONE]),
-      await update(['13900000000']),
-      await update(null),
-    ];
-    for (const answer of answers)
+      return answers;
+    };
+    const held = await answersOn(withDefault());
+    const none = await answersOn(board());
+    for (const answer of [...held, ...none])
       expect(answer).toMatchObject({ ok: false, code: 'forbidden' });
-    // The stored value and another are refused in the same words.
-    expect(answers[0]).toEqual(answers[1]);
-    const who = runtime
-      .getSnapshot()
-      .draft.fields?.find(field => field.name === 'who');
-    expect(who?.default).toEqual([PHONE]);
-    // What is not the default is still the tool's to change.
-    expect(
-      await call('dashboard_control', {
-        action: 'manage_filter',
-        filterSpec: { op: 'update', name: 'who', required: true },
-      }),
-    ).toMatchObject({ ok: true });
+    // One answer to a default, whatever the value and whatever the board
+    // holds; a retype is refused first for the wire it would lose.
+    for (const answer of [...held.slice(0, 5), ...none.slice(0, 5)])
+      expect(answer).toEqual(held[0]);
   });
 });

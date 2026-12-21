@@ -17,6 +17,7 @@ import type {
   DataViewConfig,
   Issue,
 } from '@ahoo-wang/wow-view-engine';
+import { DASHBOARD_FILTER_TYPES } from '@ahoo-wang/wow-view-engine/spi';
 import { stableFingerprint } from '../core/snapshots.js';
 import { validationIssueHint } from './normalizeDateValue.js';
 import { REDACTED_VALUE } from './redact.js';
@@ -100,19 +101,36 @@ export const MASKED_SEARCH: ToolJsonObject = toolError(
 );
 
 /**
- * Refuses `manage_filter` giving `defaultValue` to a filter that hides its
- * value: the mask is no value, and any other default — `null` included — is
- * the user's to set, refused in the same words whatever it is.
+ * Refuses a `manage_filter` edit of what a filter that hides its value
+ * holds by default: `defaultValue` (`null` included), `multiple` (which
+ * trims a default to one value) and `retype` (which clears it). The mask is
+ * no value; any other default is the user's to set, refused in the same
+ * words whatever it is. A new filter (`add`) is the tool's own.
  */
 export function hiddenDefaultRefusal(
   args: ToolJsonObject,
   hides: (name: string) => boolean,
+  typeOf: (name: string) => string | undefined,
 ): ToolJsonObject | undefined {
   const spec = args.filterSpec;
   if (
     !isRecordObject(spec) ||
-    spec.defaultValue === undefined ||
-    typeof spec.name !== 'string' ||
+    spec.op === 'add' ||
+    typeof spec.name !== 'string'
+  )
+    return undefined;
+  // A type there is not is told as such; the type it has changes nothing.
+  const retyped =
+    spec.op === 'retype' &&
+    typeof spec.type === 'string' &&
+    (DASHBOARD_FILTER_TYPES as readonly string[]).includes(spec.type) &&
+    spec.type !== typeOf(spec.name);
+  if (
+    !(
+      spec.defaultValue !== undefined ||
+      retyped ||
+      (spec.op === 'update' && typeof spec.multiple === 'boolean')
+    ) ||
     !hides(spec.name)
   )
     return undefined;
@@ -120,15 +138,13 @@ export function hiddenDefaultRefusal(
     ? toolError(
         'invalid_arguments',
         'filterSpec.defaultValue was given the mask a withheld value is shown as, not a value.',
-        {
-          hint: 'Leave defaultValue out to keep the one set, or pass the value the user gives.',
-        },
+        { hint: 'Leave defaultValue out to keep the one set.' },
       )
     : toolError(
         'forbidden',
-        `Filter "${spec.name}" hides its value: its default is the user's to set.`,
+        `Filter "${spec.name}" hides its value: its default, and whether it takes several values or which type it is, are the user's to set.`,
         {
-          hint: 'Leave defaultValue out, or ask the user to set the default in the interface.',
+          hint: 'Leave defaultValue, multiple and the type as they are, or ask the user to change them in the interface.',
         },
       );
 }
