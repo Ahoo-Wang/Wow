@@ -142,7 +142,7 @@ internal class PostgresStore(
     config: StoreConfig,
     val dataSource: DataSource,
     val queryDataSource: DataSource = dataSource,
-    operationTimeout: Duration = PostgresTimeouts.OPERATION,
+    private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
     appendTimeout: Duration = PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT,
 ) : Store(config) {
     private val ddl = config.ddl
@@ -196,7 +196,8 @@ internal class PostgresStore(
         PostgresCheckpointStore(timed, ddl = ddl).let { opened(it, it::createSchema) }
 
     override fun openLeases(): Opened<LeaseStore> =
-        PostgresLeaseStore(timed, clock = config.clock, ddl = ddl).let { opened(it, it::createSchema) }
+        PostgresLeaseStore(timed, clock = config.clock, ddl = ddl, operationTimeout = operationTimeout)
+            .let { opened(it, it::createSchema) }
 
     override fun openLedger(): Opened<FailureLedger> =
         PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { opened(it, it::createSchema) }

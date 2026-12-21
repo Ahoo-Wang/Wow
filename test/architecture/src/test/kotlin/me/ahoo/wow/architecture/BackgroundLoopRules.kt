@@ -62,6 +62,7 @@ object BackgroundLoopRules {
         ("log/HandoffLog.kt" to "run") to "the flow of one tail, which the shared tail's worker collects",
         ("log/HandoffLog.kt" to "ownCommitAhead") to "one hand-over's wait for the commits ahead of it",
         ("log/HandoffLog.kt" to "drain") to "the entries one tail has in memory, until none is",
+        ("cluster/LeaseRenewals.kt" to "inTime") to "one renewal round's watch, cancelled once its store answers",
     )
 
     /**
@@ -80,6 +81,7 @@ object BackgroundLoopRules {
         "health/NodeHealth.kt" to "its default context, `node.fatals.contextOf(NODE, \"health\")`",
         "node/NodeSampler.kt" to "its default context, `node.fatals.contextOf(NODE, \"sampler\")`",
         "log/HandoffLog.kt" to "ContextHandoff's `contextOf(NODE, \"tail-probe:<context>\")`",
+        "cluster/LeaseRenewals.kt" to "the renewal round's own context (`currentCoroutineContext()`), the ownership's",
     )
 
     private const val SOURCES = "src/main/kotlin/me/ahoo/wow/runtime"

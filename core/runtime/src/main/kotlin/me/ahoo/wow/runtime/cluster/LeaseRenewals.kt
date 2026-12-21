@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -26,6 +27,7 @@ import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -124,8 +126,7 @@ internal class LeaseRenewals(
                 val partitions = held.map { it.first }
                 val renew: suspend () -> List<Lease> =
                     { leases.renew(group, partitions, node, options.leaseTtl) }
-                (acquisitions?.recorded("a renewal of ${held.size} leases of ${group.display}", call = renew) ?: renew())
-                    .mapTo(HashSet()) { it.partition }
+                inTime("a renewal of ${held.size} leases of ${group.display}", renew).mapTo(HashSet()) { it.partition }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -170,6 +171,10 @@ internal class LeaseRenewals(
      */
     private fun renewalOf(partition: Int, gate: PartitionGate, asked: TimeMark, renewed: Set<Int>?): Renewal {
         if (renewed == null) {
+            if (gate.lost) {
+                // Taken as lost while the call ran, overdue ([inTime]) or fenced: the round reports it.
+                return Renewal.LOST
+            }
             if (!loseIfOverdue(partition, gate)) {
                 return Renewal.FAILED
             }
@@ -196,6 +201,39 @@ internal class LeaseRenewals(
         gate.accepting = false
         return Renewal.NEWLY_LOST
     }
+
+    /**
+     * Runs a renewal ([renew], recorded on [acquisitions] as [what]), taking each lease that goes overdue while it runs
+     * as lost as it does ([loseOverdue]), not once the store answers: a store may take up to the TTL to answer, and one
+     * that blocks its thread (JDBC, a synchronous driver) is not given up by a cancellation, so a partition would
+     * otherwise keep running up to about `renewInterval` past its lease's expiry. A watch beside the call does it; the
+     * round neither waits for the watch nor suspends after the answer, so the answer is read as it comes.
+     */
+    private suspend fun inTime(what: String, renew: suspend () -> List<Lease>): List<Lease> {
+        val watch = CoroutineScope(currentCoroutineContext()).launch {
+            while (true) {
+                delay((untilOverdue() ?: break).coerceAtLeast(MIN_WAIT))
+                try {
+                    loseOverdue()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+                    // The round's own check after the answer takes the overdue leases as lost then.
+                    logger.warn(failure) { "$node failed to take its overdue leases of ${group.display} as lost." }
+                    break
+                }
+            }
+        }
+        try {
+            return acquisitions?.recorded(what, call = renew) ?: renew()
+        } finally {
+            watch.cancel()
+        }
+    }
+
+    /** How long until the first lease still taking commands goes overdue ([loseIfOverdue]), or null when none does. */
+    private fun untilOverdue(): Duration? =
+        gates.values.filter { it.accepting && !it.lost }.minOfOrNull { it.untilOverdue }
 
     private fun report(round: RenewalRound) {
         val margin = options.leaseTtl - options.renewInterval
@@ -259,6 +297,9 @@ internal class LeaseRenewals(
     private companion object {
         // The lines moved from the ownership keep its logger's name.
         val logger = KotlinLogging.logger(PartitionOwnership::class.java.name)
+
+        /** The shortest a round's watch waits before it looks for overdue leases again ([inTime]). */
+        val MIN_WAIT = 1.milliseconds
 
         /** Why a node steps out of a group whose renewals ended ([launchIn]). */
         const val ENDED = "its lease renewals ended"

@@ -36,6 +36,7 @@ import java.sql.ResultSet
 import java.sql.SQLTimeoutException
 import java.util.concurrent.CountDownLatch
 import javax.sql.DataSource
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -96,6 +97,36 @@ class PostgresLeaseCallBoundTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["renew", "release"])
+    fun `a call waits for the connection at most the operation timeout, its ttl longer or none`(call: String): Unit =
+        runBlocking {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val connection = gatedConnection(entered, release)
+            val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+            val store = PostgresLeaseStore(source, operationTimeout = 300.milliseconds)
+            val holding = async(Dispatchers.IO) { store.owners(group) }
+            entered.await()
+            try {
+                val started = TimeSource.Monotonic.markNow()
+                assertThrows<StorageUnavailableException> {
+                    withTimeout(5.seconds) {
+                        // A renewal's TTL longer than the operation timeout; a release, before any TTL, none.
+                        if (call == "renew") {
+                            store.renew(group, listOf(0), "node", 30.seconds)
+                        } else {
+                            store.release(group, 0, "node")
+                        }
+                    }
+                }
+                started.elapsedNow().assert().isLessThan(2.seconds)
+            } finally {
+                release.countDown()
+                holding.await()
+            }
+        }
+
+    @ParameterizedTest
     @ValueSource(strings = ["owners", "members", "release", "leave"])
     fun `a call that gives no ttl waits for its reply at most the shortest ttl the store was given`(call: String) =
         runBlocking {
@@ -111,15 +142,16 @@ class PostgresLeaseCallBoundTest {
                 "release" -> store.release(group, 0, "node")
                 else -> store.leave("service", "node", "")
             }
-            // Before any ttl, the connection's own timeout bounds it, as before.
+            // Before any ttl, the store's operation timeout bounds it, the connection having none of its own.
             run()
-            verify(exactly = 0) { connection.setNetworkTimeout(any(), any()) }
+            verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 29_001..30_000 }) }
             store.acquire(group, 0, "node", 3.seconds)
             store.acquire(group, 1, "node", 300.milliseconds)
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1001..3000 }) }
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
             run()
-            // Bounded by the shorter of the two, 300 ms, not by the longer or the connection's own.
+            // Bounded by the shorter of the two, 300 ms, not by the longer or the operation timeout.
+            verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 29_001..30_000 }) }
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1001..3000 }) }
             verify(exactly = 2) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
         }
@@ -160,21 +192,30 @@ class PostgresLeaseCallBoundTest {
     }
 
     @Test
-    fun `a call with no time left once it has the connection sends nothing`(): Unit = runBlocking {
-        val connection = mockk<Connection>(relaxed = true) { every { autoCommit } returns true }
-        val source = mockk<DataSource>(relaxed = true) {
-            every { getConnection() } answers {
-                Thread.sleep(300)
-                connection
+    fun `a heartbeat and its delete of expired members take no longer than the operation timeout`(): Unit =
+        runBlocking {
+            val statement = mockk<PreparedStatement>(relaxed = true) {
+                every { executeUpdate() } answers {
+                    Thread.sleep(400)
+                    1
+                }
             }
+            val connection = mockk<Connection>(relaxed = true) {
+                every { autoCommit } returns true
+                every { networkTimeout } returns 0
+                every { prepareStatement(any<String>()) } returns statement
+            }
+            val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+            val store = PostgresLeaseStore(source, operationTimeout = 1.seconds)
+            store.heartbeat("service", "node", "address", 30.seconds, setOf("group"), "")
+            // The heartbeat took 400 ms of its 1 s: its delete waits for its reply at most what is left, not the
+            // quarter of a 30 s TTL.
+            verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1..600 }) }
         }
-        val store = PostgresLeaseStore(source)
-        assertThrows<StorageUnavailableException> { store.renew(group, listOf(0), "node", 100.milliseconds) }
-        verify(exactly = 0) { connection.prepareStatement(any<String>()) }
-        // The connection stays pinned: the next call runs on it without borrowing again.
-        store.owners(group)
-        verify(exactly = 1) { source.connection }
-        verify(exactly = 1) { connection.prepareStatement(any<String>()) }
+
+    @Test
+    fun `an operation timeout that is not positive is refused`() {
+        assertThrows<IllegalArgumentException> { PostgresLeaseStore(mockk(), operationTimeout = Duration.ZERO) }
     }
 
     @Test
