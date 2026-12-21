@@ -358,7 +358,10 @@ class ClickHouseInlinedAccessSqlTest {
             .compile(GroupWindow.All)
         stmt.sql.assert()
             .contains("`__access_o_department` IN (")
-            .contains("WITH ifNull((isNotNull(`__access_c__raw`) AND `__access_c__raw` != '' AND (`__access_c_region` IN (")
+            .contains(
+                "WITH ifNull((isNotNull(`__access_c__raw`) AND `__access_c__raw` != '' " +
+                    "AND (`__access_c_region` IN (",
+            )
             .contains("AS `_wow_g_0`")
             .contains("if(`_wow_g_0`, `vip_level`, NULL) AS `vip_level`")
             .contains("if(`_wow_g_0`, `tags`, emptyArrayString()) AS `tags`")
@@ -606,7 +609,8 @@ class ClickHouseInlinedAccessSqlTest {
         predicates.compile(EqualFilter(QueryField("level"), 3)).assert().contains("`__access_o_level` IN ({p")
         predicates.compile(EqualFilter(QueryField("level"), "not-a-number")).assert().isEqualTo("0")
         predicates.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("0")
-        predicates.compile(EqualFilter(QueryField("department"), null)).assert().isEqualTo("`__access_o_department` IS NULL")
+        predicates.compile(EqualFilter(QueryField("department"), null)).assert()
+            .isEqualTo("`__access_o_department` IS NULL")
         predicates.compile(EqualFilter(QueryField("groups"), null)).assert().contains("JSONType(").contains("= 'Null'")
         predicates.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
             .contains("hasAll(`__access_o_groups`")
