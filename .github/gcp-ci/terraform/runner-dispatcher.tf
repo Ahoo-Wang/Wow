@@ -4,8 +4,9 @@
 
 # Least-privilege Service Account attached to ephemeral Spot runner VMs. A job on
 # the VM holds its token (cloud-platform scope), so it is granted on no project:
-# it reads the two pull-through mirrors alone, and writes no log entry (nothing
-# on the VM ships logs to Cloud Logging).
+# it reads the two pull-through mirrors alone, and writes no log entry. The guest
+# agent's copy of the startup script's output is therefore not shipped to Cloud
+# Logging; the VM's serial port output keeps it.
 resource "google_service_account" "runner" {
   account_id   = "wow-ci-runner-sa"
   display_name = "Wow Ephemeral CI Runner VM"
@@ -38,7 +39,7 @@ resource "google_service_account" "dispatcher" {
 # What the dispatcher does with Compute Engine, and no more: create a runner VM
 # (its boot disk from the golden image family, on the CI subnet with an external
 # address, as the runner service account), wait on that zone operation, list,
-# and delete. Not `roles/compute.instanceAdmin.v1`, which also stops, starts and
+# and delete it with its boot disk. Not `roles/compute.instanceAdmin.v1`, which also stops, starts and
 # rewrites the metadata of every instance in the project, the cache node's
 # included.
 resource "google_project_iam_custom_role" "dispatcher" {
@@ -47,11 +48,11 @@ resource "google_project_iam_custom_role" "dispatcher" {
   description = "Creates, lists and deletes the wow-ci-job-* runner VMs only."
   permissions = [
     "compute.disks.create",
+    "compute.disks.delete",
     "compute.images.getFromFamily",
     "compute.images.useReadOnly",
     "compute.instances.create",
     "compute.instances.delete",
-    "compute.instances.get",
     "compute.instances.list",
     "compute.instances.setLabels",
     "compute.instances.setMetadata",
