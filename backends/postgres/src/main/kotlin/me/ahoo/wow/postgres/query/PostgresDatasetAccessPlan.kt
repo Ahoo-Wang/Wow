@@ -314,7 +314,6 @@ internal class PostgresAccessPredicates(
 
     private fun containsAll(field: QueryField<*>, values: List<Any?>): String {
         val col = columnOf(field)
-        if (values.isEmpty()) return "${col.quoted} IS NOT NULL"
         val matched = matchingValues(col, values)
         if (matched.size < values.size) return FALSE
         return if (col.array) {

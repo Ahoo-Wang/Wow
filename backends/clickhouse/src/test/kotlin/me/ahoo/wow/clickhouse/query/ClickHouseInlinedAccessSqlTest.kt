@@ -589,7 +589,7 @@ class ClickHouseInlinedAccessSqlTest {
     }
 
     @Test
-    fun `AccessPredicates handles Int operands, null EqualFilter, type mismatches, and empty ContainsAllFilter`() {
+    fun `AccessPredicates handles Int operands, null EqualFilter, type mismatches, and ContainsAllFilter`() {
         val typedTable = ClickHouseTable(
             database = "bi",
             name = "ds_typed",
@@ -608,8 +608,10 @@ class ClickHouseInlinedAccessSqlTest {
         predicates.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("0")
         predicates.compile(EqualFilter(QueryField("department"), null)).assert().isEqualTo("`__access_o_department` IS NULL")
         predicates.compile(EqualFilter(QueryField("groups"), null)).assert().contains("JSONType(").contains("= 'Null'")
-        predicates.compile(ContainsAllFilter(QueryField("groups"), emptyList())).assert().contains("JSONType(").contains("!= 'Null'")
-        predicates.compile(ContainsAllFilter(QueryField("department"), emptyList())).assert().isEqualTo("`__access_o_department` IS NOT NULL")
-        predicates.compile(ContainsAllFilter(QueryField("groups"), listOf(null))).assert().isEqualTo("0")
+        predicates.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
+            .contains("hasAll(`__access_o_groups`")
+        predicates.compile(ContainsAllFilter(QueryField("groups"), listOf(1L))).assert().isEqualTo("0")
+        predicates.compile(ContainsAllFilter(QueryField("department"), listOf("sales"))).assert()
+            .contains("`__access_o_department` = {p")
     }
 }

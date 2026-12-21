@@ -526,9 +526,9 @@ class PostgresDatasetAccessPlanTest {
         direct.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("FALSE")
         direct.compile(InFilter(QueryField("level"), listOf("bad", true))).assert().isEqualTo("FALSE")
         direct.compile(StartsWithFilter(QueryField("level"), "1")).assert().isEqualTo("FALSE")
-        direct.compile(ContainsAllFilter(QueryField("groups"), emptyList())).assert()
-            .isEqualTo("\"__access_o_groups\" IS NOT NULL")
-        direct.compile(ContainsAllFilter(QueryField("groups"), listOf(null))).assert().isEqualTo("FALSE")
+        direct.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
+            .contains("\"__access_o_groups\" @> ?")
+        direct.compile(ContainsAllFilter(QueryField("groups"), listOf(1L))).assert().isEqualTo("FALSE")
         direct.compile(ContainsAllFilter(QueryField("department"), listOf("sales"))).assert()
             .contains("(\"__access_o_department\" COLLATE \"C\") = ?")
         assertThrows<RuntimeException> { direct.compile(TenantIdFilter("t1")) }

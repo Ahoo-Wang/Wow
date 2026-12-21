@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.IsEmptyFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -71,7 +72,7 @@ import tools.jackson.databind.node.ObjectNode
  * Cross-backend contract for wide-table datasets with inlined hidden `__access_*` columns (`accessSources`):
  * verifies `LEFT + MASK_COLUMNS` GMV preservation and anti-probing, `LEFT + RESTRICT` (`allowUnmatched` true/false
  * including unrestricted service callers), `ExistsFilter` on explicit JSON `null` vs absent attributes, operand type
- * mismatch safety, empty `ContainsAllFilter` parity, and fail-closed k-anonymity (`minGroupCount > 1`).
+ * mismatch safety, `ContainsAllFilter`/`IsEmptyFilter` parity, and fail-closed k-anonymity (`minGroupCount > 1`).
  */
 @WowSpi
 abstract class DatasetAccessSourcesSpec {
@@ -201,8 +202,10 @@ abstract class DatasetAccessSourcesSpec {
                 .assert().containsExactly("o1")
             queryWithOrderPredicate("is_null_on_int", IsNullFilter(level))
                 .assert().containsExactly("o2", "o3")
-            queryWithOrderPredicate("contains_all_empty", ContainsAllFilter(groups, emptyList()))
-                .assert().containsExactly("o1", "o2", "o3", "o4")
+            queryWithOrderPredicate("is_empty_groups", IsEmptyFilter(groups))
+                .assert().containsExactly("o3")
+            queryWithOrderPredicate("contains_all_groups", ContainsAllFilter(groups, listOf("g1", "g2")))
+                .assert().containsExactly("o1")
             queryWithOrderPredicate("contains_all_type_mismatch", ContainsAllFilter(groups, listOf(1L)))
                 .assert().isEmpty()
         }

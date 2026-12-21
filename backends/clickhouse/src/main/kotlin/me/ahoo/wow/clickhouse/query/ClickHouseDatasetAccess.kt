@@ -213,9 +213,8 @@ internal class AccessPredicates(
         }
     }
 
-    /** Whether [attribute] holds every one of [values]: empty matches any non-null value; a single one only if all equal it. */
+    /** Whether [attribute] holds every one of [values]; a single-valued attribute matches only if every value equals it. */
     private fun holdsAll(attribute: Attribute, values: List<Any?>): String {
-        if (values.isEmpty()) return isNull(attribute, false)
         val bound = operands(attribute, values)
         return when {
             bound.size < values.size -> "0"
