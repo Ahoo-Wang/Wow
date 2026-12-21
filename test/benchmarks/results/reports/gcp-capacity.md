@@ -19,6 +19,8 @@ All five scenarios (`E1`, `E2`, `E3`, `E1-large`, `Mixed`) ran twice on both Pos
 | MongoDB 8.0.38 | E1, large payload | 1,000/s | 2 | 1.129–1.138 | 0.998–1.026 | 0.040–0.043 | 2.167–2.207 | 247.9–248.1 | 3.89–3.93 | – |
 | MongoDB 8.0.38 | Mixed (`50/40/10`) | 2,000/s | 2 | 0.673–0.686 | 0.510–0.524 | 0.014 | 1.197–1.224 | 120.7–121.1 | 1.97–1.98 | – |
 
+> These per-operation figures (allocation, commits, WAL bytes) were divided by the count of operations the harness then used, which ran over a longer span than the counters were read over, so they read up to about 11% high. The next run corrects them; the raw results hold no read spans, so no corrected figure can be given without one.
+
 ## 2. Open-Loop Sustainable Rates (Bisection, `p99 ≤ 200 ms`, 0 Failed)
 
 Found by open-loop bisection on 100,000 primed accounts:
@@ -74,6 +76,8 @@ PostgreSQL 17 (`synchronous_commit=on`, `full_page_writes=on`, `fsync=on`, `pool
 | Hyperdisk Balanced | E1 write | 4,000/s | **2.69–2.70 ms** (+0.99 ms mean; +1.01 ms committed run) | 8.10–8.45 ms | **0.645 ms** | 1.078–1.080 ms | 1,223–1,251 | **17,894/s** |
 | Local NVMe SSD | E3 saga | 1,500/s | 3.84–3.90 ms | 21.76–23.55 ms | **0.187 ms** | 3.001–3.039 ms | 4,353–4,510 | 6,461/s |
 | Hyperdisk Balanced | E3 saga | 1,500/s | **5.73 ms** (+1.86 ms mean; +1.89 ms committed run) | 18.05–19.07 ms | **0.657 ms** | 2.723–2.728 ms | 4,385–4,471 | **6,307/s** |
+
+> The WAL bytes per operation were divided by the count of operations the harness then used, which ran over a longer span than the counters were read over, so they read up to about 11% high. The next run corrects them; the raw results hold no read spans, so no corrected figure can be given without one.
 
 Hyperdisk Balanced adds `+0.49 ms` per `wal_sync`, translating directly into `+0.99 ms` on E1 p50 (`+1.01 ms` on the committed single run) and `+1.86 ms` on E3 p50 (`+1.89 ms` on the committed single run) while matching Local NVMe burst ceilings through group commit. *(The table above reports 2-repeat ranges from the calibration campaign; [`gcp-capacity/hyperdisk/`](gcp-capacity/hyperdisk/) commits one representative clean run per case, which `headline.json` quotes.)*
 

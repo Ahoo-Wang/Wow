@@ -66,6 +66,8 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 | MongoDB | 混合 | 2,000/s | 2 | 0.673–0.686 | 0.51–0.524 | 0.014 | 1.197–1.224 | 1.97–1.98 | - |
 <!-- performance:end -->
 
+这些每条命令的提交数与 WAL 字节，当时按压测工具所用的命令数相除，而那个命令数覆盖的时间段长于计数器读数的时间段，所以最多偏高约 11%；下一次测量会更正它们，原始结果里也没有不重测就能更正的数据。
+
 ### 存储介质校准：Hyperdisk Balanced 对比本地 NVMe SSD {#storage-calibration}
 
 在 PostgreSQL 17（`synchronous_commit=on`、`full_page_writes=on`、`fsync=on`）配置下，对比挂载云盘 **Hyperdisk Balanced**（`200 GiB、10,000 IOPS、500 MB/s`，`c3-standard-8`）与 **本地 NVMe SSD**（`2×375 GiB RAID-0`，`c3-standard-8-lssd`）：
@@ -83,6 +85,8 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 | PostgreSQL | Hyperdisk Balanced | E3 Saga 一步 | 1,500/s | 1,500/s | 5.73 ms | 19.07 ms | 2.723 ms | 4,471 |
 | PostgreSQL | 本地 NVMe SSD | E3 Saga 一步 | 1,500/s | 1,500/s | 3.84 ms | 21.76 ms | 3.039 ms | 4,353 |
 <!-- performance:end -->
+
+这些每条命令的 WAL 字节，当时按压测工具所用的命令数相除，而那个命令数覆盖的时间段长于计数器读数的时间段，所以最多偏高约 11%；下一次测量会更正它们，原始结果里也没有不重测就能更正的数据。
 
 平均 `wal_sync` 耗时由 **0.156 ms**（本地 NVMe）升至 **0.645 ms**（Hyperdisk Balanced），使上表 E1 p50 增加 `+1.01 ms`（两轮校准均值 `+0.99 ms`）、E3 p50 增加 `+1.89 ms`（两轮均值 `+1.86 ms`），但凭借组提交仍保持相近的突发峰值（E1 `17,894/s`、E3 `6,307/s`）。
 
