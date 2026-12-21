@@ -96,7 +96,7 @@ describe('withElements', () => {
     ]);
   });
 
-  it('keeps what still names a field of the new unit, and drops a condition that does not', () => {
+  it('keeps what still names a field of the new unit, and drops a metric whose condition does not (#9908)', () => {
     const inside: AnalysisViewConfig = config({
       elements: [{ path: 'items' }],
       groups: [
@@ -134,8 +134,9 @@ describe('withElements', () => {
       { type: AggregationMetricType.COUNT, alias: 'n' },
     ]);
 
-    // Back out to the item: the item's own question stands, but the
-    // condition on the order's warehouse leaves the metric.
+    // Back out to the item: the item's own question stands, but a metric
+    // whose condition is on the order's warehouse would count every item
+    // under the analyst's label: it leaves, and is listed as dropped.
     const back = withElements(
       inside,
       withoutLevelsFrom(inside.elements!, 1),
@@ -144,16 +145,64 @@ describe('withElements', () => {
     );
     expect(back.groups).toEqual(inside.groups);
     expect(back.metrics).toEqual([
-      {
-        type: AggregationMetricType.NUMERIC,
-        alias: 'qty',
-        function: AggregationFunction.SUM,
-        expression: {
-          type: AggregationExpressionType.FIELD,
-          field: 'items.qty',
-        },
-      },
       { type: AggregationMetricType.COUNT, alias: 'n' },
+    ]);
+    expect(back.dropped.metrics).toEqual([inside.metrics[0]]);
+  });
+
+  it('lists a lone conditioned count as dropped, though the fallback counts under its alias (#9908)', () => {
+    const counted = config({
+      groups: [],
+      metrics: [
+        {
+          type: AggregationMetricType.COUNT,
+          alias: 'count',
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'warehouse', operator: FilterOperator.EQ, value: 'SH' },
+            ],
+          },
+        },
+      ],
+    });
+    const deeper = withElements(counted, [{ path: 'items' }], chained, chain);
+    expect(deeper.metrics.map(metric => metric.alias)).toEqual(['count']);
+    expect(deeper.dropped.metrics).toEqual(counted.metrics);
+  });
+
+  it('takes a derived metric over a conditioned one with it, and lists both (#9908)', () => {
+    const shipped = config({
+      groups: [],
+      metrics: [
+        {
+          type: AggregationMetricType.COUNT,
+          alias: 'shipped',
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'warehouse', operator: FilterOperator.EQ, value: 'SH' },
+            ],
+          },
+        },
+        { type: AggregationMetricType.COUNT, alias: 'n' },
+        {
+          type: AggregationMetricType.DERIVED,
+          alias: 'half',
+          expression: {
+            type: DerivedExpressionType.BINARY,
+            operator: AggregationExpressionOperator.DIVIDE,
+            left: { type: DerivedExpressionType.METRIC_REF, metric: 'shipped' },
+            right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+          },
+        },
+      ],
+    });
+    const deeper = withElements(shipped, [{ path: 'items' }], chained, chain);
+    expect(deeper.metrics.map(metric => metric.alias)).toEqual(['n']);
+    expect(deeper.dropped.metrics.map(metric => metric.alias)).toEqual([
+      'shipped',
+      'half',
     ]);
   });
 

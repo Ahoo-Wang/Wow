@@ -35,6 +35,7 @@ import {
   inNumberOrder,
   knownWindow,
   partGroup,
+  partialBuckets,
   timeGroup,
   withoutHoles,
 } from './timeAxis.js';
@@ -108,6 +109,13 @@ export interface CartesianData {
    * names are written flat every few as a time axis's are, never slanted.
    */
   cycle?: true;
+  /**
+   * The x values whose period is not whole (`partialBuckets`, #9905): the
+   * one still under way, and one the question's window cuts short. Drawn,
+   * and read for nothing: no change against the period before, no average
+   * or median, no extreme, no trend through them. Absent where none is.
+   */
+  partial?: unknown[];
   /**
    * The period still under way at the axis's end (`unfinishedBucket`): drawn
    * and marked, and left out of what the chart is read to say. Absent when
@@ -353,9 +361,12 @@ export function shapeCartesian(
       );
     },
   });
+  // On any time axis, a timeline or not: the lines and extremes read both.
+  const partial = partialBuckets(config, spec.x, xs(data), timeZone, now);
+  const marked = partial.length > 0 ? { ...data, partial } : data;
   const result: CartesianData = {
-    ...data,
-    ...drawnOver(config, data, cutShort, rows, whole, numericMetrics),
+    ...marked,
+    ...drawnOver(config, marked, cutShort, rows, whole, numericMetrics),
     ...(crowded ? { crowded: true as const } : {}),
   };
   const bySeries = new Map<string, (string | undefined)[]>();
@@ -463,4 +474,9 @@ function drawnOver(
     ...(Object.keys(extremes).length > 0 ? { extremes } : {}),
     ...(gaps.length > 0 ? { gaps } : {}),
   };
+}
+
+/** The x of every point, in order. */
+function xs(data: CartesianData): unknown[] {
+  return data.points.map(point => point.x);
 }

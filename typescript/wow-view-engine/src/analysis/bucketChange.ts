@@ -49,6 +49,8 @@ export function bucketChange(
   const before = data.points[index - 1];
   if (!at || !before || !readInstant(at.x) || !readInstant(before.x))
     return undefined;
+  // A period that is not whole is compared with nothing (#9905).
+  if (data.partial?.some(x => x === at.x || x === before.x)) return undefined;
   const value = at.values[key];
   const was = before.values[key];
   if (typeof value !== 'number' || typeof was !== 'number') return undefined;

@@ -38,8 +38,9 @@ import { momentMetrics } from './metricFormat.js';
  * dimension over the order's warehouse is a question about the wrong thing
  * (Wow refuses it as outside the element scope). So a step into or out of
  * the chain takes with it every dimension and metric that no longer names
- * a field of the new unit — and a metric's own condition that names one —
- * and, when that leaves nothing to measure, starts the metrics again from
+ * a field of the new unit — a metric whose own condition names one too,
+ * since without it the metric counts everything under the analyst's label
+ * (#9908) — and, when that leaves nothing to measure, starts the metrics again from
  * the first thing the new unit can count, as a fresh analysis would. What
  * still names a field of the unit is kept as it was.
  *
@@ -63,18 +64,16 @@ export function withElements(
   const groups = config.groups.filter(group =>
     groupFieldsOf(group).every(inScope),
   );
-  const kept = config.metrics.filter(metric =>
-    measuresInScope(metric, inScope),
+  // A metric whose own condition names a field outside the new unit would
+  // count every record under the label the analyst gave the condition: it
+  // leaves, and is said as dropped (#9908).
+  const metrics = config.metrics.filter(
+    metric =>
+      measuresInScope(metric, inScope) &&
+      (metric.type === AggregationMetricTypes.DERIVED ||
+        !metric.filter ||
+        filterFields(metric.filter).every(inScope)),
   );
-  const metrics = kept.map(metric => {
-    if (metric.type === AggregationMetricTypes.DERIVED || !metric.filter)
-      return metric;
-    // A condition naming a field outside the new unit asks about the wrong
-    // thing; the metric stays, its condition goes.
-    return filterFields(metric.filter).every(inScope)
-      ? metric
-      : withoutFilter(metric);
-  });
   // A derived metric that read one that left goes with it, in cascade;
   // one that read nothing before the step is not the step's to take.
   const { metrics: derivable } = withoutDangling(
@@ -94,7 +93,9 @@ export function withElements(
     derivable.length > 0
       ? derivable
       : [firstMetric(capability.count, [...scope.aggregations.values()])];
-  const stays = new Set(next.map(metric => metric.alias));
+  // What came through, not what is there: a metric the fallback stands in
+  // for under the same alias (a conditioned `count`) still left.
+  const stays = new Set(derivable.map(metric => metric.alias));
   return {
     elements: elements.length === 0 ? [] : elements,
     groups,
@@ -237,10 +238,4 @@ function expressionFields(
     default:
       return [];
   }
-}
-
-function withoutFilter(metric: AnalysisMetric): AnalysisMetric {
-  const next = { ...metric } as AnalysisMetric & { filter?: unknown };
-  delete next.filter;
-  return next;
 }

@@ -115,6 +115,8 @@ export const chartReadingMessages = {
   'label.chart.sentence.uncertain': 'with some points that have no number',
   'label.chart.ongoing': '{period} (in progress)',
   'label.chart.ongoing.band': 'In progress',
+  'label.chart.sentence.partial':
+    ' Only part of {periods} is in the question’s dates, and it is not counted.',
   'label.chart.sentence.unfinished':
     ' {period} is not over yet and is not counted.',
   'label.chart.sentence.trend-of': '{measure} {trend}',
