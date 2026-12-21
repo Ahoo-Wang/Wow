@@ -89,3 +89,36 @@ test('the workflows that run on a pull request, and how their triggers read', ()
     'workflow_dispatch',
   ]);
 });
+
+// An OIDC token proves who runs to whoever trusts GitHub's issuer (Codecov,
+// npm's trusted publishing, Pages, Sigstore's certificate authority), so
+// `id-token: write` stands only on the jobs that present one, each named
+// with what it presents it to (#8453).
+const ID_TOKEN_JOBS = {
+  'chart-deploy.yml:chart-deploy':
+    'Sigstore, to sign the chart keyless on GHCR and Docker Hub',
+  'ci.yml:coverage': 'Codecov, for the coverage upload',
+  'documentation-deploy.yml:assemble-and-deploy': 'GitHub Pages',
+  'image-deploy.yml:image-deploy':
+    'Sigstore, to sign the images keyless on GHCR and Docker Hub',
+  // A called workflow's jobs get no more than its caller grants.
+  'package-deploy.yml:chart': 'the grant chart-deploy.yml signs with',
+  'package-deploy.yml:images': 'the grant image-deploy.yml signs with',
+  'package-deploy.yml:npm-deploy': "npm's trusted publishing",
+};
+
+test('id-token: write stands only on the jobs that present an OIDC token', () => {
+  const granted = [];
+  for (const file of WORKFLOWS) {
+    const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+    assert.doesNotMatch(
+      permissionsOf(text, 0) ?? '',
+      /id-token|write-all/,
+      `${file}: a workflow-wide grant`,
+    );
+    for (const [name, { body }] of Object.entries(workflowJobs(file)))
+      if (/id-token:\s*write|write-all/.test(permissionsOf(body, 4) ?? ''))
+        granted.push(`${file}:${name}`);
+  }
+  assert.deepEqual(granted.sort(), Object.keys(ID_TOKEN_JOBS).sort());
+});

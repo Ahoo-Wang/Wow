@@ -640,9 +640,12 @@ jobs:
   # npm; its image-check reads them back (#8444).
   images:
     needs: [preflight, npm-deploy]
+    # A called workflow's jobs get no more than this grants: id-token for
+    # image-deploy's push job, which signs the images keyless.
     permissions:
       contents: read
       packages: write
+      id-token: write
     uses: ./.github/workflows/image-deploy.yml
     with:
       ops-server-artifact-id: ${{ needs.preflight.outputs.ops-server-artifact-id }}
@@ -667,9 +670,11 @@ jobs:
   # the images go, beside them; its chart-check reads it back.
   chart:
     needs: npm-deploy
+    # id-token for chart-deploy's push job, which signs the chart keyless.
     permissions:
       contents: read
       packages: write
+      id-token: write
     uses: ./.github/workflows/chart-deploy.yml
     # Only the registries' credentials, each by name: not the signing key, Sonatype's
     # or any other secret of the repository.
@@ -685,6 +690,9 @@ jobs:
   # when it is the latest line. It waits for every check of what was
   # published (npm-smoke, maven-check, and the image-check and chart-check
   # inside images and chart): no release page for a release missing a part.
+  # Its notes end with the digest of each image and of the chart, signed
+  # keyless, and the `cosign verify` line that checks them
+  # (release-signatures.mjs), added once to a release created by hand.
   release-notes:
     needs: [admission, npm-smoke, images, chart, maven-check]
     runs-on: ubuntu-latest
@@ -696,6 +704,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      # Read anonymously from GHCR; installs nothing.
+      - name: The signatures' section
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node .github/scripts/release-signatures.mjs --version "${TAG#v}" > "$RUNNER_TEMP/signatures.md"
 
       - name: Create or mark the GitHub release
         env:
@@ -713,10 +733,19 @@ jobs:
           else
             flags=(--prerelease=false "--latest=${LATEST}")
           fi
+          signatures="$RUNNER_TEMP/signatures.md"
+          heading=$(head -n 1 "$signatures")
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" --draft=false "${flags[@]}"
+            gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/body.md"
+            if grep -qxF "$heading" "$RUNNER_TEMP/body.md"; then
+              gh release edit "$TAG" --draft=false "${flags[@]}"
+            else
+              { cat "$RUNNER_TEMP/body.md"; echo; cat "$signatures"; } > "$RUNNER_TEMP/notes.md"
+              gh release edit "$TAG" --draft=false "${flags[@]}" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
           else
             sed -e "s/VERSION/${version}/g" -e "s/LINE/${LINE}/g" -e "s/NPM_DIST_TAG/${NPM_DIST_TAG}/g" "$NOTES" > "$RUNNER_TEMP/notes.md"
+            { echo; cat "$signatures"; } >> "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" --verify-tag "${flags[@]}" \
               --title "Wow ${version}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
