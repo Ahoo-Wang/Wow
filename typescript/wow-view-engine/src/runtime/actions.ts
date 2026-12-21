@@ -11,13 +11,15 @@
  * limitations under the License.
  */
 
-import {
-  isNamedError,
-  text,
-  type FieldOption,
-  type RecordKey,
-} from '../model/index.js';
+import { text, type FieldOption, type RecordKey } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
+import { ActionRefusedError } from './actionErrors.js';
+
+export {
+  ActionInputError,
+  ActionRefusedError,
+  isActionInputError,
+} from './actionErrors.js';
 
 /**
  * Declared actions (host-integration.md 5, D67): the host says **what** —
@@ -630,60 +632,6 @@ export function nextChange(
     }
   }
   return soonest === null ? null : new Date(soonest);
-}
-
-/**
- * A record the engine did not send the command to, because the action
- * refused it when it came to its turn. It carries the reason as the host
- * gave it (a key stays a key), where a thrown error is read for the
- * source's words.
- */
-export class ActionRefusedError extends Error {
-  readonly reason: string;
-  constructor(reason: string) {
-    super(reason);
-    this.name = 'ActionRefusedError';
-    this.reason = reason;
-  }
-}
-
-/**
- * What an action's `run` throws when the source refused what the form gave
- * — a value it cannot read, a number past its range — rather than the
- * record. The form comes back over the records it was refused for, with
- * what was typed: each field `fields` names marked with its reason, which
- * holds while the field keeps the value refused, and `reason` said above
- * the fields where it names none of them. Any other failure closes the
- * form and is said on the outcome line.
- */
-export class ActionInputError extends Error {
-  /** The source's reason, in its own words. */
-  readonly reason: string;
-  /** Why each field it names was refused, by the form's field name. */
-  readonly fields: Readonly<Record<string, string>>;
-  constructor(reason: string, fields: Readonly<Record<string, string>> = {}) {
-    super(reason);
-    this.name = 'ActionInputError';
-    this.reason = reason;
-    this.fields = { ...fields };
-  }
-}
-
-/**
- * By name and shape, as every guard of the engine's errors
- * (`isViewStoreError`): an `ActionInputError` a host's action throws from
- * another copy of this package, or one it builds itself, is the same
- * refusal of the form.
- */
-export function isActionInputError(error: unknown): error is ActionInputError {
-  if (!isNamedError(error, 'ActionInputError')) return false;
-  const { reason, fields } = error as { reason?: unknown; fields?: unknown };
-  return (
-    typeof reason === 'string' &&
-    typeof fields === 'object' &&
-    fields !== null &&
-    Object.values(fields).every(value => typeof value === 'string')
-  );
 }
 
 /**
