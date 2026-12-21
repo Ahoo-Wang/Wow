@@ -14,6 +14,9 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
@@ -173,6 +176,55 @@ class QuerySchemasTest {
             document,
             AggregationSchemas.AGGREGATION_METRIC,
             """{"type":"percentile","expression":{"field":"a"},"percentile":100,"alias":"p"}""",
+        ).assert().isNotEmpty()
+    }
+
+    @Test
+    fun `OpenAPI query request bounds match query-api constants and enforce window limits (#9832)`() {
+        @Suppress("UNCHECKED_CAST")
+        val schemas = (document["components"] as Map<String, Map<String, Map<String, Any?>>>).getValue("schemas")
+
+        @Suppress("UNCHECKED_CAST")
+        val aggProps = schemas.getValue(QueryRequestSchemas.AGGREGATION_QUERY_REQUEST)["properties"]
+            as Map<String, Map<String, Any?>>
+        aggProps.getValue("elements")["maxItems"].assert().isEqualTo(AggregationQuery.MAX_ELEMENTS)
+        aggProps.getValue("groupBy")["maxItems"].assert().isEqualTo(AggregationQuery.MAX_GROUPS)
+        aggProps.getValue("metrics")["maxItems"].assert().isEqualTo(AggregationQuery.MAX_METRICS)
+        aggProps.getValue("sort")["maxItems"].assert().isEqualTo(Sort.MAX_FIELDS)
+        aggProps.getValue("limit")["maximum"].assert().isEqualTo(AggregationQuery.MAX_LIMIT)
+
+        schemas.getValue(AggregationSchemas.AGGREGATION_EXPRESSION)["description"].toString().assert().contains(
+            "${AggregationQuery.MAX_EXPRESSION_DEPTH} levels deep",
+            "${AggregationQuery.MAX_EXPRESSION_NODES} nodes",
+        )
+        schemas.getValue(AggregationSchemas.DERIVED_EXPRESSION)["description"].toString().assert().contains(
+            "${AggregationQuery.MAX_EXPRESSION_DEPTH} levels deep",
+            "${AggregationQuery.MAX_EXPRESSION_NODES} nodes",
+            "${DerivedExpression.MAX_WINDOWS} windows",
+        )
+
+        val maxFrame = DerivedExpression.MAX_FRAME
+        val maxShift = DerivedExpression.MAX_SHIFT
+        OpenApiChecks.validate(
+            document,
+            AggregationSchemas.DERIVED_EXPRESSION,
+            """{"type":"running","metric":"revenue","order":{"field":"day","direction":"asc"},"frame":$maxFrame}""",
+        ).assert().isEmpty()
+        val overFrame = maxFrame + 1
+        OpenApiChecks.validate(
+            document,
+            AggregationSchemas.DERIVED_EXPRESSION,
+            """{"type":"running","metric":"revenue","order":{"field":"day","direction":"asc"},"frame":$overFrame}""",
+        ).assert().isNotEmpty()
+        OpenApiChecks.validate(
+            document,
+            AggregationSchemas.DERIVED_EXPRESSION,
+            """{"type":"previous","metric":"revenue","along":"day","shift":$maxShift}""",
+        ).assert().isEmpty()
+        OpenApiChecks.validate(
+            document,
+            AggregationSchemas.DERIVED_EXPRESSION,
+            """{"type":"previous","metric":"revenue","along":"day","shift":${maxShift + 1}}""",
         ).assert().isNotEmpty()
     }
 

@@ -4342,7 +4342,7 @@
         "additionalProperties" : false
       },
       "wow.AggregationExpression" : {
-        "description" : "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
+        "description" : "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`; at most 8 levels deep and 256 nodes).",
         "oneOf" : [ {
           "type" : "object",
           "properties" : {
@@ -4738,7 +4738,7 @@
         } ]
       },
       "wow.DerivedExpression" : {
-        "description" : "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
+        "description" : "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type` (at most 8 levels deep, 256 nodes and 8 windows per aggregation).",
         "oneOf" : [ {
           "type" : "object",
           "properties" : {
@@ -4825,7 +4825,8 @@
             },
             "frame" : {
               "type" : [ "integer", "null" ],
-              "minimum" : 1
+              "minimum" : 1,
+              "maximum" : 10000
             },
             "function" : {
               "type" : "string",
@@ -4849,7 +4850,8 @@
             },
             "shift" : {
               "type" : "integer",
-              "minimum" : 1
+              "minimum" : 1,
+              "maximum" : 1000
             },
             "period" : {
               "anyOf" : [ {
