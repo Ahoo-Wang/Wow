@@ -2817,6 +2817,8 @@ const enCatalogue: {
     'label.chart.scatter.omitted-one': string;
     'label.chart.pie.omitted': string;
     'label.chart.pie.omitted-one': string;
+    'label.chart.pie.not-above-zero': string;
+    'label.chart.pie.not-above-zero-one': string;
     'label.chart.gauge.above': string;
     'label.chart.gauge.below': string;
     'label.chart.gauge.reached': string;
@@ -5154,6 +5156,7 @@ type PendingFieldOptions = {
 
 // @public
 interface PieData {
+    notAboveZero?: number;
     omitted?: number;
     // (undocumented)
     slices: PieSlice[];

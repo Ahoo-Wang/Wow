@@ -354,6 +354,9 @@ export const chartMessages = {
   'label.chart.scatter.omitted-one': '1 group missing a number is not drawn',
   'label.chart.pie.omitted': '{count} groups without a number are not drawn',
   'label.chart.pie.omitted-one': '1 group without a number is not drawn',
+  'label.chart.pie.not-above-zero':
+    '{count} groups not above zero are not drawn',
+  'label.chart.pie.not-above-zero-one': '1 group not above zero is not drawn',
   'label.chart.gauge.above': 'The value is past the end of the scale',
   'label.chart.gauge.below': 'The value is below the start of the scale',
   'label.chart.gauge.reached': '{share} of the target',
