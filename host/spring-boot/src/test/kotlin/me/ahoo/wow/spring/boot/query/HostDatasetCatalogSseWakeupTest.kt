@@ -264,4 +264,35 @@ class HostDatasetCatalogSseWakeupTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `http catalog event stream rejects oversized SSE events, handles connect errors, and closes owned client`() {
+        runBlocking {
+            val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/analytics-catalog/publications/events") { exchange ->
+                val huge = "event: publication\ndata: ${"x".repeat(1024 * 1024 + 16)}\n\n".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, huge.size.toLong())
+                exchange.responseBody.use { it.write(huge) }
+            }
+            server.start()
+            try {
+                val options = HostDatasetCatalogOptions(
+                    endpoint = "http://127.0.0.1:${server.address.port}",
+                    sseEnabled = true,
+                )
+                HttpCatalogEventStream(options).use { stream ->
+                    val err = runCatching { stream.open().collect {} }.exceptionOrNull()
+                    err.assert().isInstanceOf(IOException::class.java)
+                    err!!.message.assert().contains("exceeded")
+                }
+                HttpCatalogEventStream(HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1")).use { stream ->
+                    runCatching { stream.open().collect {} }.exceptionOrNull()
+                        .assert().isInstanceOf(IOException::class.java)
+                }
+            } finally {
+                server.stop(0)
+            }
+        }
+    }
 }
