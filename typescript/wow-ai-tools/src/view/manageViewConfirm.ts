@@ -20,7 +20,7 @@ import {
   type ViewInstanceSummary,
   type ViewScope,
 } from '@ahoo-wang/wow-view-engine';
-import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type { ViewConfig, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type {
   DashboardSurfaceBinding,
   SurfaceRegistrationEntry,
@@ -85,15 +85,33 @@ export interface ManageEffect {
 const SURFACE_HINT =
   'Mount/focus a view surface or pass a valid targetId from view_inspect.';
 
+/**
+ * The saved view a confirmation names: its title as the assistant may read
+ * it, its definition's where the title repeats a value the view's own
+ * conditions (`config`) hold on a withheld field, or where none is at hand
+ * (`listedTitleWithheld`).
+ */
 function shown(
   summary: Pick<
     ViewInstanceSummary,
     'id' | 'title' | 'scope' | 'definitionId' | 'revision'
   >,
+  engine: ViewEngine,
+  config: ViewConfig | undefined,
 ): ShownView {
+  const definition = engine.definitions.get(summary.definitionId);
+  const withheld =
+    definition !== undefined &&
+    listedTitleWithheld(
+      resolveText(summary.title, undefined, undefined, engine),
+      config,
+      definition,
+    );
   return {
     id: summary.id,
-    title: summary.title,
+    title: withheld
+      ? resolveText(definition.title, undefined, undefined, engine)
+      : summary.title,
     scope: summary.scope,
     definitionId: summary.definitionId,
     revision: summary.revision,
@@ -108,11 +126,25 @@ async function readView(
   current = false,
 ): Promise<Resolved<ShownView>> {
   try {
-    const view = shown(await engine.instance(id, { signal }));
+    const found = await engine.instance(id, { signal });
+    const declared = isSystemInstanceId(id);
+    // The config the title is judged by: the definition's for a declared
+    // view, the store's for a saved one (none where it cannot be read).
+    const stored = declared
+      ? undefined
+      : current
+        ? await engine.store.get(id, { signal })
+        : await engine.store.get(id, { signal }).catch(() => undefined);
+    const view = shown(
+      found,
+      engine,
+      declared
+        ? declaredConfig(engine, found.definitionId, id)
+        : stored?.config,
+    );
     // A write that reads the store itself (a publish, a copy) acts on what
     // the store holds now: shown from an older read, it is refused.
-    if (current && !isSystemInstanceId(id)) {
-      const stored = await engine.store.get(id, { signal });
+    if (current && stored) {
       if (stored.revision !== view.revision) {
         return refusal(
           'conflict',
@@ -204,7 +236,7 @@ function panelView(
   return isViewPanel(panel) &&
     panel.owned === undefined &&
     saved?.id === panel.instanceId
-    ? { ok: true, value: shown(saved) }
+    ? { ok: true, value: shown(saved, binding.engine, saved.config) }
     : refusal(
         'refused',
         `Panel "${panelId}" does not show a saved view to copy.`,
@@ -265,35 +297,21 @@ function needSurface(
 type EffectParts = Omit<ManageEffect, 'action' | 'targetId'>;
 
 /** What `duplicate` does: a copy of a saved view, or of what a board panel shows. */
-/**
- * The title a copy of `view` is offered under: the view's with " (Copy)",
- * or its definition's where the view's is withheld from the assistant
- * (`listedTitleWithheld`, judged over the config the view holds).
- */
-async function copyTitleOf(
+/** The config a declared view `id` of `definitionId` holds. */
+function declaredConfig(
   engine: ViewEngine,
-  view: ShownView,
-  signal: AbortSignal,
-): Promise<string> {
-  const definition = engine.definitions.get(view.definitionId);
-  if (!definition) return `${view.title} (Copy)`;
-  const declared = isSystemInstanceId(view.id)
-    ? (definition.views ?? []).find(
-        each => `system:${definition.id}:${each.id}` === view.id,
-      )?.config
-    : undefined;
-  const config =
-    declared ??
-    (isSystemInstanceId(view.id)
-      ? undefined
-      : await engine.store.get(view.id, { signal }).then(
-          found => found.config,
-          () => undefined,
-        ));
-  const title = listedTitleWithheld(view.title, config, definition)
-    ? resolveText(definition.title, undefined, undefined, engine)
-    : view.title;
-  return `${title} (Copy)`;
+  definitionId: string,
+  id: string,
+): ViewConfig | undefined {
+  const definition = engine.definitions.get(definitionId);
+  return (definition?.views ?? []).find(
+    view => `system:${definitionId}:${view.id}` === id,
+  )?.config;
+}
+
+/** The title a copy of `view` is offered under: its judged title, " (Copy)". */
+function copyOf(view: ShownView, engine: ViewEngine): string {
+  return `${resolveText(view.title, undefined, undefined, engine)} (Copy)`;
 }
 
 async function duplicateEffect(
@@ -318,7 +336,7 @@ async function duplicateEffect(
       runtime: surfaceRuntime(entry),
       panel: panel.value,
       view: view.value,
-      newTitle: title.value || (await copyTitleOf(engine, view.value, signal)),
+      newTitle: title.value || copyOf(view.value, engine),
       audience: audience.value,
     });
   }
@@ -335,7 +353,7 @@ async function duplicateEffect(
   if (!view.ok) return view;
   return ok({
     view: view.value,
-    newTitle: title.value || (await copyTitleOf(engine, view.value, signal)),
+    newTitle: title.value || copyOf(view.value, engine),
     audience: audience.value,
   });
 }
@@ -367,7 +385,9 @@ export async function resolveManageEffect(
       const named = firstSaveTitle(surface.value);
       return done({
         runtime: surfaceRuntime(surface.value),
-        view: saved ? shown(saved) : null,
+        view: saved
+          ? shown(saved, surface.value.binding.engine, saved.config)
+          : null,
         ...(named === undefined ? {} : { newTitle: named }),
       });
     }

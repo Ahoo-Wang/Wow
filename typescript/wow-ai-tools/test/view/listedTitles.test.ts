@@ -81,4 +81,47 @@ describe('a listed view’s title', () => {
     expect(JSON.stringify(inspected)).toContain(saved.id);
     expect(JSON.stringify(inspected)).not.toContain(PHONE);
   });
+
+  it('is not said by a confirmation that names the view, nor by the copy it offers', async () => {
+    const engine = engineOf(withheld());
+    const base = engine.create('orders', {
+      title: 'Draft',
+      audience: 'personal',
+      config: onPhone,
+    });
+    const saved = await engine.saveAs(base, {
+      title: `Orders · ${PHONE}`,
+      scope: 'shared',
+    });
+    const { resolveManageEffect } =
+      await import('../../src/view/manageViewConfirm.js');
+    const entry = {
+      targetId: 'it',
+      binding: { kind: 'record', engine, runtime: base },
+    } as never;
+    const { signal } = new AbortController();
+    for (const action of ['delete', 'duplicate', 'set_default'])
+      expect(
+        JSON.stringify(
+          await resolveManageEffect(
+            engine,
+            entry,
+            { action, instanceId: saved.id },
+            signal,
+          ),
+        ),
+      ).not.toContain(PHONE);
+    // A view whose title repeats nothing is named as the user wrote it.
+    const plain = await engine.saveAs(base, { title: 'Team', scope: 'shared' });
+    expect(
+      JSON.stringify(
+        await resolveManageEffect(
+          engine,
+          entry,
+          { action: 'delete', instanceId: plain.id },
+          signal,
+        ),
+      ),
+    ).toContain('Team');
+  });
 });
