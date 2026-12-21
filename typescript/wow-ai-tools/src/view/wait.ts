@@ -171,6 +171,9 @@ export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
   trigger: () => void,
   options: WaitForQueryOptions,
 ): Promise<ViewRuntimeState<C>> {
+  if (options.signal.aborted) {
+    return Promise.resolve(runtime.getSnapshot());
+  }
   return waitForRuntimeQueryOutcome(runtime, trigger, options).then(
     outcome => outcome.state,
   );

@@ -61,7 +61,7 @@ import {
 
 /** ISO-8601 instant with explicit offset or Z; checked on strict calendar rules (#9927). */
 const ISO_INSTANT =
-  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})$/i;
+  /^((?:[+-]\d{6}|\d{4})-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})$/i;
 
 function isParsableInstant(text: string): boolean {
   const trimmed = text.trim();
@@ -91,7 +91,7 @@ function isParsableInstant(text: string): boolean {
  * read on any other it would move.
  */
 const WALL_CLOCK =
-  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
+  /^((?:[+-]\d{6}|\d{4})-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
 
 /** Epoch milliseconds, which is how Wow keeps a time, written as digits. */
 const EPOCH = /^-?\d+$/;
