@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -33,6 +34,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -175,6 +177,60 @@ class HandOffForwardTest {
             ownerships.values.forEach { it.stop() }
         }
     }
+
+    @Test
+    fun `a partition handed off still forwards to its next owner until that owner acquires it`(): Unit =
+        runTest(timeout = 1.minutes) {
+            val partitions = 16
+            val nodes = listOf("node-1", "node-2")
+            val targetPartition = Hrw.partitionsOf("node-2", nodes, partitions).first()
+            val store = InMemoryLeaseStore(virtualClock())
+            val allowAcquire = CompletableDeferred<Unit>()
+            val blocked = object : LeaseStore by store {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
+                    if (owner == "node-2" && partition == targetPartition) {
+                        allowAcquire.await()
+                    }
+                    return store.acquire(group, partition, owner, ttl)
+                }
+            }
+            val first = ownership("node-1", blocked, partitions)
+            val second = ownership("node-2", blocked, partitions)
+            try {
+                first.start()
+                delay(5.seconds)
+                first.accepts(targetPartition).assert().isTrue()
+
+                backgroundScope.launch { second.start() }
+                withTimeout(15.seconds) {
+                    while (first.accepts(targetPartition) ||
+                        store.owners(GROUP).any { it.partition == targetPartition } ||
+                        first.routes.members.none { it.node == "node-2" }
+                    ) {
+                        delay(100.milliseconds)
+                    }
+                }
+                first.refreshRoutes()
+                first.routes.owners[targetPartition].assert().isNull()
+                second.pending(targetPartition).assert().isTrue()
+                first.forwardTarget(targetPartition)?.node.assert()
+                    .describedAs("partition $targetPartition").isEqualTo("node-2")
+
+                allowAcquire.complete(Unit)
+                withTimeout(15.seconds) {
+                    while (!second.accepts(targetPartition)) {
+                        delay(100.milliseconds)
+                    }
+                }
+                first.refreshRoutes()
+                first.routes.owners[targetPartition]?.node.assert().isEqualTo("node-2")
+                first.forwardTarget(targetPartition)?.node.assert().isEqualTo("node-2")
+            } finally {
+                allowAcquire.complete(Unit)
+                second.stop()
+                first.stop()
+            }
+        }
 
     private fun TestScope.ownership(node: String, leases: LeaseStore, partitions: Int) = PartitionOwnership(
         GROUP,
