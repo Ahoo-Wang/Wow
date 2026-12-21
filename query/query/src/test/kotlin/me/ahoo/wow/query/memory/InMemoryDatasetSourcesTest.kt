@@ -27,6 +27,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
@@ -55,6 +56,7 @@ import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -276,6 +278,9 @@ class InMemoryDatasetSourcesTest {
         read(customers(), MatchNoneFilter).named().assert().isEmpty()
         read(customers(), OrFilter(listOf(EqualFilter(owner, "u-2"), NorFilter(listOf(EqualFilter(owner, "u-1"))))))
             .named().assert().containsExactly("o2")
+        // An AND of the attributes, with a constant inside it that compares none.
+        read(customers(), AndFilter(listOf(EqualFilter(owner, "u-1"), NorFilter(listOf(MatchNoneFilter)))))
+            .named().assert().containsExactlyInAnyOrder("o1", "o3")
         // The primary source refusing every row: none read.
         gatewayOf(datasetOf(orders, customers()), { _, _ -> DatasetAccess.sourceRestriction("o", MatchNoneFilter) })
             .read().assert().isEmpty()
@@ -327,6 +332,10 @@ class InMemoryDatasetSourcesTest {
                 .get("customer_name").stringValue().assert().isEqualTo("Zed")
             masking(InFilter(labels, listOf("new")), listOf(labelled)).read().getValue("x4")
                 .get("customer_name").isNull.assert().isTrue()
+            // A masked column the row lacks is NULL to the caller.
+            val tagless = row("x5", "east", customer = "u-2", name = "Yan").apply { remove("customer_tags") }
+            masking(EqualFilter(owner, "u-1"), listOf(tagless)).read().getValue("x5").get("customer_tags").isNull
+                .assert().isTrue()
             // A masked column sorts as the NULL it is to the caller.
             gatewayOf(datasetOf(orders, customers())).listResult(
                 ListQuery(
@@ -385,6 +394,38 @@ class InMemoryDatasetSourcesTest {
         }
         assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(structured) }
             .message.assert().contains("customer_name")
+        // Nor a map, whose values are below it, nor a list of objects; a list of plain values is a column.
+        fun masking(declare: QueryFieldDeclarationBuilder.() -> Unit) = QueryDataset.of(datasetType) {
+            tenant("tenant_id")
+            owner("owner_id")
+            identity("order_id")
+            storage(InMemoryDatasetStorage.binding(datasetType.name))
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("owner_id") { types(QueryValueType.STRING) }
+            field("order_id") { types(QueryValueType.STRING) }
+            field("customer_name", declare)
+            field("customer_tags") {
+                kind(QueryValueKind.ARRAY)
+                items { types(QueryValueType.STRING) }
+            }
+            accessSource(customers())
+        }
+        val map = masking {
+            kind(QueryValueKind.OBJECT)
+            values { types(QueryValueType.STRING) }
+        }
+        assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(map) }
+            .message.assert().contains("customer_name")
+        val objects = masking {
+            kind(QueryValueKind.ARRAY)
+            items {
+                kind(QueryValueKind.OBJECT)
+                property("first") { types(QueryValueType.STRING) }
+            }
+        }
+        assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(objects) }
+            .message.assert().contains("customer_name")
+        InMemoryDatasetStorage().binding(masking { types(QueryValueType.STRING) }).assert().isNotNull()
     }
 
     @Test
