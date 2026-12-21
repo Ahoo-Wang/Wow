@@ -198,12 +198,22 @@ describe('what an action needs', () => {
     expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
   });
 
-  it('takes a path inside a field never handed out, which is fetched', () => {
-    const [over] = actionsOver(
-      [{ id: 'move', label: 'Move', needs: ['tenant.id'], run: vi.fn() }],
-      { definition: definition({}, { projectable: false }) },
-    )!;
-    expect(actionState(over!, row, now).available).toBe(true);
+  it('takes a path inside a field never handed out only where the view declares it handed out', () => {
+    const closed = definition({}, { projectable: false });
+    const declared = {
+      ...closed,
+      fields: [
+        ...closed.fields,
+        { name: 'tenant.id', label: 'Tenant id', kind: 'string' as const },
+      ],
+    };
+    const needing = [
+      { id: 'move', label: 'Move', needs: ['tenant.id'], run: vi.fn() },
+    ];
+    const [taken] = actionsOver(needing, { definition: declared })!;
+    expect(actionState(taken!, row, now).available).toBe(true);
+    const [refused] = actionsOver(needing, { definition: closed })!;
+    expect(actionState(refused!, row, now)).toMatchObject(WITHHELD);
   });
 
   it('reads a frozen action of the host without throwing', () => {

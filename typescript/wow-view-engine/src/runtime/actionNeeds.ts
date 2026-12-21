@@ -38,17 +38,22 @@ export function isFieldUnsaid(
   definition: DataViewDefinition,
 ): boolean {
   // A column the dataset masks counts whether or not the view declares it,
-  // and a path inside a masked field or column counts as it does; one a
-  // field never hands out is that field alone, as its children are fetched.
+  // and a path inside a masked field or column counts as it does. Inside a
+  // field never handed out, only a child the view declares as handed out
+  // is fetched (`recordProjection`); any other path is not.
+  const fieldOf = (path: string) =>
+    definition.fields.find(each => each.name === path);
+  const own = fieldOf(name);
   const parts = name.split('.');
   return parts.some((_, at) => {
     const path = parts.slice(0, at + 1).join('.');
     if (isMaskedColumn(path, definition.access)) return true;
-    const field = definition.fields.find(each => each.name === path);
+    const field = fieldOf(path);
+    if (field === undefined) return false;
+    if (isMaskedField(field, definition.access)) return true;
     return (
-      field !== undefined &&
-      (isMaskedField(field, definition.access) ||
-        (path === name && field.projectable === false))
+      field.projectable === false &&
+      (path === name || own === undefined || own.projectable === false)
     );
   });
 }
