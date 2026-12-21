@@ -1060,20 +1060,25 @@ test('prioritizeQueuedJobs places cache-writer first, drains oldest run complete
   );
 });
 
-test('POST /reconcile requires valid OIDC identity and sweeps/drains on authorized calls', async () => {
+test('POST /reconcile requires an OIDC token of its invoker for its own URL, and sweeps/drains on authorized calls', async () => {
   const { privateKey } = crypto.generateKeyPairSync('rsa', {
     modulusLength: 2048,
   });
   const realFetch = globalThis.fetch;
   let sweptTerminated = false;
   const queriedRunStatuses = [];
+  // The default audience of the scheduler's token: the URL it calls, as the request reaches the service.
+  let audience = '';
 
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     if (u.includes('oauth2.googleapis.com/tokeninfo')) {
-      if (u.includes('good-token')) {
+      if (u.includes('good-token') || u.includes('other-audience-token')) {
         return new Response(
           JSON.stringify({
+            aud: u.includes('good-token')
+              ? audience
+              : 'https://elsewhere.example.test/reconcile',
             email: 'wow-ci-reconcile-sa@wow-ci.iam.gserviceaccount.com',
             email_verified: 'true',
           }),
@@ -1134,11 +1139,19 @@ test('POST /reconcile requires valid OIDC identity and sweeps/drains on authoriz
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
+    audience = `https://127.0.0.1:${port}/reconcile`;
 
     const unauth = await realFetch(`http://127.0.0.1:${port}/reconcile`, {
       method: 'POST',
     });
     assert.equal(unauth.status, 401);
+
+    // A token the invoker's account signed for another audience is refused.
+    const elsewhere = await realFetch(`http://127.0.0.1:${port}/reconcile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer other-audience-token' },
+    });
+    assert.equal(elsewhere.status, 401);
 
     const ok = await realFetch(`http://127.0.0.1:${port}/reconcile`, {
       method: 'POST',
@@ -1387,6 +1400,7 @@ async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
       answer(typeof items === 'number' ? items : { [key]: items });
     if (u.host === 'oauth2.googleapis.com')
       return answer({
+        aud: `https://127.0.0.1:${server.address().port}/reconcile`,
         email: 'reconcile@wow-ci.iam.gserviceaccount.com',
         email_verified: 'true',
       });
