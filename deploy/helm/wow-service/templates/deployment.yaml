@@ -131,12 +131,15 @@ spec:
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
             {{- end }}
+          # User envFrom sources (store secrets/configMaps) come before the chart's ConfigMap so an envFrom source
+          # cannot override chart-owned keys (WOW_WAIT_MAXTIMEOUT, WOW_CLUSTER_DRAINTIMEOUT,
+          # WOW_SUBSCRIPTION_STOPTIMEOUT, SPRING_APPLICATION_JSON) while terminationGracePeriodSeconds follows shutdown.*.
           envFrom:
-            - configMapRef:
-                name: {{ $name }}-config
             {{- with .Values.envFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            - configMapRef:
+                name: {{ $name }}-config
           # region node
           env:
             - name: POD_NAME

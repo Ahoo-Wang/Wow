@@ -1,6 +1,6 @@
 # The view store service image (R.1): `./gradlew :view-store-server:installDist`.
-# image-deploy.yml builds it and tags only the release version: a pre-release never moves `latest`, which stays
-# on the 9.x image of the same name (view-store-deploy.yml).
+# image-deploy.yml builds it and tags the release version (a pre-release never moves `latest`; a stable release on the
+# latest line updates `latest`).
 # Callers: the image trusts no Wow-* identity header, and runs CoSec only in its `cosec` profile
 # (SPRING_PROFILES_ACTIVE=cosec), CoSec's gateway mode behind the CoSec gateway: the gateway verifies each request's
 # credential and forwards the identity it verified in CoSec-Identity, which the service reads, with no secret (decision
