@@ -318,8 +318,9 @@ object ArchitectureRules {
             "eshop-catalog-domain",
             "eshop-catalog-api",
         ),
-        // Incubating SCG partition affinity plugin (decision D654): depends on :spi's Partitioner alone.
-        GATEWAY_AFFINITY to setOf("spi"),
+        // Incubating SCG partition affinity plugin (decision D654): main code depends on :spi alone;
+        // :runtime, :http and :cosec are test-only for the real local TCP/HTTP CoSec + Wow end-to-end suite.
+        GATEWAY_AFFINITY to setOf("spi", "runtime", "http", "cosec"),
         // Domain code's API only (decision D187); the compiler only for the tests, which compile a sample tree.
         MODELS to setOf("api", "compiler"),
         // The event log on either first-class backend, which the import writes to; runtime for the
@@ -502,6 +503,8 @@ object ArchitectureRules {
         MANIFEST_TOOLS to setOf("manifest", "spi", "query-api", "openapi"),
         // Main code bridges Reactor contexts with :spi's DecidingCarrier alone; :kernel is for tests alone.
         REACTOR to setOf("spi"),
+        // Main code depends on :spi's Partitioner alone; :runtime, :http and :cosec are for E2E tests alone.
+        GATEWAY_AFFINITY to setOf("spi"),
     )
 
     private val CONFIGURED_PROJECT_DEPENDENCY =

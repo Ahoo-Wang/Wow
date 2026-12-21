@@ -14,6 +14,7 @@
 package me.ahoo.wow.gateway.affinity
 
 import me.ahoo.cosec.api.context.SecurityContext
+import me.ahoo.cosec.webflux.ServerWebExchanges.securityContextOrNull
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import org.springframework.cloud.gateway.route.Route
@@ -31,16 +32,17 @@ fun interface GatewayTenantResolver {
 }
 
 /**
- * Default [GatewayTenantResolver] backed by CoSec 8's verified in-memory [SecurityContext] stored on
- * `ServerWebExchange.attributes` under [SecurityContext.KEY] (zero base64/JSON re-decoding).
+ * Default [GatewayTenantResolver] backed by CoSec 8.1+'s verified in-memory [SecurityContext] stored on
+ * `ServerWebExchange.attributes` and read via `ServerWebExchanges.securityContextOrNull` (zero base64/JSON
+ * re-decoding).
  *
- * Trust prerequisite (CoSec `PIP-27` boundary): CoSec's `PipelineGatewayFilter` runs strictly before Spring Cloud
- * Gateway routing and load balancing (`AUTHORIZATION_GATEWAY_FILTER_ORDER < 10000 < 10150`) and binds the verified
- * [SecurityContext] onto the exchange attribute map forwarded via `RequestData.attributes`; no untrusted in-process
- * filter may overwrite [SecurityContext.KEY].
+ * Directly enforces CoSec `PIP-27` provenance validation through `attributes.securityContextOrNull()`: only a
+ * [SecurityContext] produced by CoSec's pipeline (`PipelineGatewayFilter`, `AUTHORIZATION_GATEWAY_FILTER_ORDER < 10000
+ * < 10150`) is accepted; any forged, hand-built, or unbound [SecurityContext] placed in `attributes[SecurityContext.KEY]`
+ * fails closed to `null`.
  *
- * Fails closed when no security context is present, when the principal is unauthenticated, or when its id is blank.
- * Maps CoSec's default tenant `(0)` to the route's `wow-default-tenant` metadata or [defaultTenant].
+ * Fails closed when no pipeline-bound security context is present, when the principal is unauthenticated, or when its
+ * id is blank. Maps CoSec's default tenant `(0)` to the route's `wow-default-tenant` metadata or [defaultTenant].
  */
 @ExperimentalWowApi
 class CoSecGatewayTenantResolver(
@@ -51,7 +53,7 @@ class CoSecGatewayTenantResolver(
     }
 
     override fun resolve(attributes: Map<String, Any>, route: Route): String? {
-        val context = attributes[SecurityContext.KEY] as? SecurityContext ?: return null
+        val context = attributes.securityContextOrNull() ?: return null
         val principal = context.principal
         if (!principal.authenticated || principal.id.isBlank()) {
             return null

@@ -15,8 +15,13 @@ package me.ahoo.wow.gateway.affinity
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import me.ahoo.cosec.annotations.ExperimentalCoSecApi
 import me.ahoo.cosec.api.context.SecurityContext
 import me.ahoo.cosec.api.principal.CoSecPrincipal
+import me.ahoo.cosec.testkit.PermittedRequest
+import me.ahoo.cosec.testkit.PipelineFixture
+import me.ahoo.cosec.testkit.webflux.CoSecTestBindings
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.spi.log.Partitioner
@@ -49,7 +54,7 @@ import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 
-@OptIn(ExperimentalWowApi::class)
+@OptIn(ExperimentalWowApi::class, ExperimentalCoSecApi::class)
 class WowPartitionAffinityLoadBalancerTest {
     private val serviceId = "eshop-ordering-service"
     private val node1 = DefaultServiceInstance(
@@ -78,18 +83,28 @@ class WowPartitionAffinityLoadBalancerTest {
     )
     private val instances = listOf(node1, node2, node3)
 
+    private val anonymousSecurityContext: SecurityContext by lazy {
+        PipelineFixture.of(platform = PERMIT_ALL).use { fixture ->
+            runBlocking { fixture.securityContext(fixture.request("POST", "/eshop-ordering/order/ord-88/pay-order")) }
+        }
+    }
+
     private fun securityContext(
         principalId: String = "alice",
         tenantId: String = "acme",
         authenticated: Boolean = true,
-    ): SecurityContext {
-        val principal = mockk<CoSecPrincipal>()
-        every { principal.id } returns principalId
-        every { principal.authenticated } returns authenticated
-        val context = mockk<SecurityContext>()
-        every { context.principal } returns principal
-        every { context.tenantId } returns tenantId
-        return context
+    ): SecurityContext = if (authenticated) {
+        PermittedRequest.forSubject(subject = principalId, tenant = tenantId)
+    } else {
+        anonymousSecurityContext
+    }
+
+    private fun bindSecurity(
+        exchange: MockServerWebExchange,
+        principalId: String = "alice",
+        tenantId: String = "acme",
+    ) {
+        CoSecTestBindings.bind(exchange, securityContext(principalId, tenantId))
     }
 
     private fun route(
@@ -160,7 +175,7 @@ class WowPartitionAffinityLoadBalancerTest {
             MockServerHttpRequest.post("/eshop-ordering/order/ord-42/pay-order"),
         )
         coldExchange.attributes[ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR] = route()
-        coldExchange.attributes[SecurityContext.KEY] = securityContext("alice", "acme")
+        bindSecurity(coldExchange, "alice", "acme")
         val coldTarget = runThroughScgFilter(lb, coldExchange)
         coldTarget.host.assert().isEqualTo("10.0.0.2")
 
@@ -492,7 +507,7 @@ class WowPartitionAffinityLoadBalancerTest {
         val response = lb.choose(lbRequest).block(Duration.ofSeconds(5))
         response!!.server!!.host.assert().isEqualTo("10.0.0.3")
 
-        // Unauthenticated principal fails closed to RR with no AffinityAttempt recorded.
+        // Unauthenticated pipeline principal fails closed to RR with no AffinityAttempt recorded.
         val anonAttrs = mutableMapOf<String, Any>(
             ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
             ServerWebExchangeUtils.GATEWAY_REQUEST_URL_ATTR to URI.create("lb://$serviceId/eshop-ordering/order/ord-88/pay-order"),
@@ -500,6 +515,21 @@ class WowPartitionAffinityLoadBalancerTest {
         )
         lb.choose(DefaultRequest(RequestDataContext(RequestData(request, anonAttrs)))).block(Duration.ofSeconds(5))
         anonAttrs[GatewayAffinityConstants.AFFINITY_ATTEMPT_ATTR].assert().isNull()
+
+        // PIP-27: forged/unbound SecurityContext manually placed in attributes fails closed to RR.
+        val forgedPrincipal = mockk<CoSecPrincipal>()
+        every { forgedPrincipal.id } returns "alice"
+        every { forgedPrincipal.authenticated } returns true
+        val forgedCtx = mockk<SecurityContext>()
+        every { forgedCtx.principal } returns forgedPrincipal
+        every { forgedCtx.tenantId } returns "shop-tenant"
+        val forgedAttrs = mutableMapOf<String, Any>(
+            ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+            ServerWebExchangeUtils.GATEWAY_REQUEST_URL_ATTR to URI.create("lb://$serviceId/eshop-ordering/order/ord-88/pay-order"),
+            SecurityContext.KEY to forgedCtx,
+        )
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(request, forgedAttrs)))).block(Duration.ofSeconds(5))
+        forgedAttrs[GatewayAffinityConstants.AFFINITY_ATTEMPT_ATTR].assert().isNull()
     }
 
     @Test
@@ -619,5 +649,17 @@ class WowPartitionAffinityLoadBalancerTest {
         val nullIdLb = loadBalancer(registry, list = listOf(node1, nullIdInstance), nanoTime = clock::get)
         nullIdLb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
             .block(Duration.ofSeconds(5))!!.server!!.host.assert().isEqualTo("10.0.0.9")
+    }
+
+    private companion object {
+        const val PERMIT_ALL = """
+            {
+              "schema": 2,
+              "revision": 1,
+              "publishedAt": "2026-12-21T00:00:00Z",
+              "policies": [{ "id": "all", "statements": [{ "name": "all", "effect": "allow", "action": "*" }] }],
+              "bindings": [{ "id": "all", "subject": "*", "app": "*", "space": "*", "policy": "all" }]
+            }
+        """
     }
 }

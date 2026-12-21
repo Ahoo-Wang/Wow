@@ -14,6 +14,9 @@ dependencies {
     compileOnly(libs.cosec.webflux)
     implementation("io.github.oshai:kotlin-logging-jvm")
 
+    testImplementation(project(":runtime"))
+    testImplementation(project(":http"))
+    testImplementation(project(":cosec"))
     testImplementation("org.springframework.cloud:spring-cloud-gateway-server-webflux")
     testImplementation("org.springframework.cloud:spring-cloud-loadbalancer")
     testImplementation("org.springframework.cloud:spring-cloud-commons")
@@ -21,7 +24,11 @@ dependencies {
     testImplementation("org.springframework:spring-webflux")
     testImplementation("org.springframework:spring-test")
     testImplementation("io.projectreactor:reactor-test")
+    testImplementation("io.projectreactor.netty:reactor-netty-http")
     testImplementation(libs.cosec.webflux)
+    testImplementation(libs.cosec.gateway)
+    testImplementation(libs.cosec.jwt)
+    testImplementation(libs.cosec.testkit)
     testImplementation("org.springframework.boot:spring-boot-autoconfigure")
     testImplementation("org.springframework.boot:spring-boot-test")
 }
