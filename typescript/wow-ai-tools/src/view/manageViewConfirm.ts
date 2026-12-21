@@ -38,7 +38,8 @@ import {
 import { stableFingerprint } from '../core/snapshots.js';
 import { firstSaveTitle } from './manageViewExec.js';
 import { shownWrite, type ShownWrite } from './manageViewWrite.js';
-import { safeViewTitle } from './withheldTitles.js';
+import { listedTitleWithheld, safeViewTitle } from './withheldTitles.js';
+import { resolveText } from './text.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
 export interface ShownView {
@@ -264,6 +265,37 @@ function needSurface(
 type EffectParts = Omit<ManageEffect, 'action' | 'targetId'>;
 
 /** What `duplicate` does: a copy of a saved view, or of what a board panel shows. */
+/**
+ * The title a copy of `view` is offered under: the view's with " (Copy)",
+ * or its definition's where the view's is withheld from the assistant
+ * (`listedTitleWithheld`, judged over the config the view holds).
+ */
+async function copyTitleOf(
+  engine: ViewEngine,
+  view: ShownView,
+  signal: AbortSignal,
+): Promise<string> {
+  const definition = engine.definitions.get(view.definitionId);
+  if (!definition) return `${view.title} (Copy)`;
+  const declared = isSystemInstanceId(view.id)
+    ? (definition.views ?? []).find(
+        each => `system:${definition.id}:${each.id}` === view.id,
+      )?.config
+    : undefined;
+  const config =
+    declared ??
+    (isSystemInstanceId(view.id)
+      ? undefined
+      : await engine.store.get(view.id, { signal }).then(
+          found => found.config,
+          () => undefined,
+        ));
+  const title = listedTitleWithheld(view.title, config, definition)
+    ? resolveText(definition.title, undefined, undefined, engine)
+    : view.title;
+  return `${title} (Copy)`;
+}
+
 async function duplicateEffect(
   engine: ViewEngine,
   entry: SurfaceRegistrationEntry | null,
@@ -286,7 +318,7 @@ async function duplicateEffect(
       runtime: surfaceRuntime(entry),
       panel: panel.value,
       view: view.value,
-      newTitle: title.value || `${view.value.title} (Copy)`,
+      newTitle: title.value || (await copyTitleOf(engine, view.value, signal)),
       audience: audience.value,
     });
   }
@@ -303,7 +335,7 @@ async function duplicateEffect(
   if (!view.ok) return view;
   return ok({
     view: view.value,
-    newTitle: title.value || `${view.value.title} (Copy)`,
+    newTitle: title.value || (await copyTitleOf(engine, view.value, signal)),
     audience: audience.value,
   });
 }

@@ -32,6 +32,7 @@ import {
 } from './text.js';
 import { isSurfaceDirty, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError, waitForRuntimeQuery } from './wait.js';
+import { switchedTitle } from './withheldTitles.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -302,7 +303,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             ok: true,
             targetId: binding.targetId,
             switchedTo: switched.instanceId,
-            title: switched.title,
+            title: switchedTitle(switched.title, switched.instanceId, binding),
           }),
           resolver,
         );

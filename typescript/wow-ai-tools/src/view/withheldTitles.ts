@@ -18,6 +18,8 @@ import type {
   DashboardViewPanel,
   DataViewConfig,
   DataViewDefinition,
+  ViewConfig,
+  ViewDefinition,
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
@@ -126,6 +128,60 @@ export function safeViewTitle(
   }
   if (wasGiven(runtime, engine, title)) return title;
   return withholdsAny(definition) ? definition.title : title;
+}
+
+/**
+ * Whether a listed view's title, as words, is to be withheld from the
+ * assistant: its definition withholds a field, and the config the list
+ * carries holds a value on one that the title repeats, or the list carries
+ * no config to tell.
+ */
+export function listedTitleWithheld(
+  title: string,
+  config: ViewConfig | undefined,
+  definition: ViewDefinition,
+): boolean {
+  if (definition.kind === 'dashboard' || !withholdsAny(definition))
+    return false;
+  if (config === undefined || config.kind === 'dashboard') return true;
+  return saysHeld(
+    title,
+    heldConditions(config, withheldPaths(definition)),
+    definition,
+  );
+}
+
+/**
+ * A listed view's title as the assistant may read it: `title` (the view's,
+ * as words), or `fallback` (its definition's) where `listedTitleWithheld`.
+ */
+export function safeListedTitle(
+  title: string,
+  config: ViewConfig | undefined,
+  definition: ViewDefinition,
+  fallback: string,
+): string {
+  return listedTitleWithheld(title, config, definition) ? fallback : title;
+}
+
+/**
+ * The title a tool says a view it switched to has: the view's, or its
+ * definition's where the view's, a text the user wrote, is withheld
+ * (`listedTitleWithheld`); a declared view's title is its author's.
+ */
+export function switchedTitle<T>(
+  title: T,
+  instanceId: string,
+  binding: {
+    readonly listViews?: () => readonly { id: string; config?: ViewConfig }[];
+    readonly runtime: { readonly definition: ViewDefinition };
+  },
+): T | ViewDefinition['title'] {
+  if (typeof title !== 'string') return title;
+  const listed = binding.listViews?.().find(view => view.id === instanceId);
+  return listedTitleWithheld(title, listed?.config, binding.runtime.definition)
+    ? binding.runtime.definition.title
+    : title;
 }
 
 /**

@@ -44,6 +44,7 @@ import {
 } from './text.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import { openedPanelRefusal } from './withheldBoard.js';
+import { switchedTitle } from './withheldTitles.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -265,7 +266,11 @@ async function handleNavigationAction(
           ok: true,
           action,
           instanceId: switched.instanceId,
-          title: switched.title,
+          title: switchedTitle(
+            switched.title,
+            switched.instanceId,
+            entry.binding,
+          ),
         })
       : toolError(
           switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',

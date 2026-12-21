@@ -24,6 +24,7 @@ import { isSystemInstanceId } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import {
   describeViewSchemaPayload,
@@ -276,12 +277,15 @@ async function executeCatalogList(
       if (!engine.definitions.has(defId)) continue;
       const listing = await engine.list(defId, { signal: ctx.signal });
       const permissions = engine.permissions(defId);
+      const definition = engine.definitions.get(defId)!;
+      const words = (text: Parameters<typeof resolveText>[0]) =>
+        resolveText(text, deps.textWords, hostCtx.textWords, engine);
       for (const summary of listing.items) {
-        const title = resolveText(
-          summary.title,
-          deps.textWords,
-          hostCtx.textWords,
-          engine,
+        const title = safeListedTitle(
+          words(summary.title),
+          summary.config,
+          definition,
+          words(definition.title),
         );
         if (!matchesKeyword(keyword, [summary.id, title, defId])) continue;
         views.push(

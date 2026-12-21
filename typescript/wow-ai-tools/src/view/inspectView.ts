@@ -44,7 +44,7 @@ import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
 import { projectedSurfaceTitle } from './projectedView.js';
 import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
-import { safeViewTitle } from './withheldTitles.js';
+import { safeListedTitle, safeViewTitle } from './withheldTitles.js';
 import { withheldOnPanel } from './withheldBoard.js';
 import {
   ABORTED_HINT,
@@ -156,7 +156,16 @@ function buildInspectBase(
     include.has('views') && entry.binding.listViews
       ? entry.binding.listViews().map(summary => ({
           id: summary.id,
-          title: resolveText(summary.title, resolver),
+          title: safeListedTitle(
+            resolveText(summary.title, resolver),
+            summary.config ??
+              (runtimeState.saved?.id === summary.id &&
+              runtimeState.saved.revision === summary.revision
+                ? runtimeState.saved.config
+                : undefined),
+            runtime.definition,
+            resolveText(runtime.definition.title, resolver),
+          ),
           scope: summary.scope,
           isSystem:
             isSystemInstanceId(summary.id) || summary.scope === 'system',

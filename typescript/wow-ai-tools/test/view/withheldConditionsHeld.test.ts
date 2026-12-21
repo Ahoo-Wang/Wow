@@ -1099,7 +1099,9 @@ describe('a view saved by a tool from a withheld group', () => {
     );
     expect(saved).toMatchObject({ ok: true, title: definition.title });
     const { items } = await engine.list('orders');
-    expect(JSON.stringify(items)).not.toContain(PHONE);
+    // The list carries the view's config, which the tools judge by; no
+    // title repeats the value.
+    expect(JSON.stringify(items.map(item => item.title))).not.toContain(PHONE);
     expect(items.map(item => item.title)).toContain(definition.title);
   });
 });
