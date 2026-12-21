@@ -474,11 +474,7 @@ private class FederatedDatasetBffHandler(
         )
 
         failure is WowProblemException && failure.status in REFUSALS ->
-            Listing.Refused(
-                status = failure.status,
-                problem = statuses.problemOf(failure).body(),
-                authenticate = failure.challenges,
-            )
+            Listing.Refused(failure.status, statuses.problemOf(failure).body(), failure.challenges)
 
         else -> null
     }
