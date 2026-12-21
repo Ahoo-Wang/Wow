@@ -40,6 +40,7 @@ outline: deep
 - **可持续：** p99 保持在 200 ms 以内且没有错误的最高速率。规划时用这个数字。
 - **延迟只算已应答的命令。** 越过峰值后，被拒绝的命令立刻返回，所以要看的是应答速率。
 - **每个数字都注明其构建、CPU 与 JDK，没有跨构建计算的数字。** 比较只在相同硬件的同一批测量中进行，两侧交替运行（与 Axon 比较时为 W A A W），让两侧面对同一环境。
+- **直连 Reactor Netty 命令入口处于启用状态：** 所有 `826f205a09` 吞吐数字均在公开端口直连 Reactor Netty 命令路径（`FastCommandHandler`，默认由 `wow.http.direct-ingress.enabled=true` 开启）启用时测得。节点启动时，`FastCommandActivation` 会检查实际构建出的 WebFlux `HttpHandler` 处理链：当 `wow.http.direct-ingress.enabled` 为 `false`，或链中存在 Wow 之外的处理组件时会自动关闭直连入口并改走 WebFlux——包括 `wow-cosec`（`CoSecCallerResolver`）、Spring Security 或任意自定义 `WebFilter`、活跃的（非 `NOOP`）`ObservationRegistry`、`spring.webflux.base-path`、`routerFunctionMapping` 上的 CORS 或 API 版本策略、`ForwardedHeaderTransformer`、`HttpHandlerDecoratorFactory`，以及自定义 `HttpHandler`、`WebExceptionHandler`、`RouterFunction`、`HandlerMapping`、`HandlerAdapter` 或 `HandlerResultHandler`（[先于 WebFlux 的命令入口](../reference/http#direct-ingress)）。可在启动 `INFO` 日志中确认节点采用的路径：`Direct Reactor Netty public command ingress enabled (...)` 或 `Direct Reactor Netty public command ingress disabled: <reason>`（需要 `ServerWebExchange` 的自定义 `CallerResolver` 会在运行期打印 `WARN` 并回退到 WebFlux）。关于经由 WebFlux 处理命令时的预期表现，见[数字何时适用](../operate/performance#transfer)。
 - 完整方法与结构化数据见[基准报告](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports)。
 
 ## 部署能走多远 {#how-far-a-deployment-goes}

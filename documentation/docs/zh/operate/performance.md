@@ -311,7 +311,8 @@ GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：
 - 基准测试中小的事件与状态；
 - 除非注明，键均匀分布；
 - JDK 25，4 GB 堆（`-Xms4g -Xmx4g`），G1；
-- 开启单 Broker KRaft Kafka 发布（`acks=all`）；部署 3 Broker Kafka `RF=3`、3 成员 MongoDB 副本集或 PostgreSQL 同步备库时，参见[分布式高可用开销](#ha-overhead)中的单可用区复制预算（跨可用区多 AZ 延迟代价尚未测量）。
+- 开启单 Broker KRaft Kafka 发布（`acks=all`）；部署 3 Broker Kafka `RF=3`、3 成员 MongoDB 副本集或 PostgreSQL 同步备库时，参见[分布式高可用开销](#ha-overhead)中的单可用区复制预算（跨可用区多 AZ 延迟代价尚未测量）；
+- `826f205a09` 吞吐数字在公开端口直连 Reactor Netty 命令入口启用（`wow.http.direct-ingress.enabled=true`，默认开启）下测得：未启用 `CoSecCallerResolver`（`wow-cosec`）、Spring Security 或其他自定义 `WebFilter`、活跃的（非 `NOOP`）`ObservationRegistry`、`spring.webflux.base-path`、CORS、API 版本策略、`ForwardedHeaderTransformer`、`HttpHandlerDecoratorFactory` 以及自定义路由/处理器/异常处理器（[先于 WebFlux 的命令入口](../reference/http#direct-ingress)）。启动时通过 `INFO` 日志确认路径：`Direct Reactor Netty public command ingress enabled (...)` 对比 `Direct Reactor Netty public command ingress disabled: <reason>`。**未启用直连入口时（尚未测量）：** 启用了 `wow-cosec`、Spring Security 或可观测性的服务会经由 WebFlux 处理命令，并承担额外的 WebFlux、过滤器、鉴权或观测开销；已提交的 GCP 报告尚未测量走 WebFlux 路径的吞吐差值，请在敲定节点数前用下方工具在你的安全配置上实测。
 
 **你自己的数字**，在你的硬件上，于仓库根目录，用 Docker 与 JDK 25：
 
