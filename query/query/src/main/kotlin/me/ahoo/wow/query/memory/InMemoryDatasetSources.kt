@@ -1,0 +1,156 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.memory
+
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.FieldPredicate
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+
+/**
+ * A governed dataset's sources ([QueryDatasetAccessSource]) as the in-memory storage reads them, the way PostgreSQL
+ * and ClickHouse read their compiled views (#9819). Each row carries a source's inlined access columns, as such a view
+ * does: its record ([QueryDatasetAccessSource.rawAccessColumn], none or empty where the row has no record of the
+ * source) and each attribute under [QueryDatasetAccessSource.accessColumnPrefix]. A policy's restriction of a source
+ * (`@access.<alias>`) is compared on those attributes, and:
+ * - a `PRIMARY`, `INNER` or `LEFT` `RESTRICT` source reads only the rows it admits ([DatasetAccessSql.rowConditionOf]);
+ * - a `LEFT` `MASK_COLUMNS` source empties the columns that depend on it in a row whose record does not admit the
+ *   caller ([DatasetAccessSql.maskGuardOf]), before the caller's filter, sort and groups read them, so a masked value
+ *   is `NULL` to the caller (an array an empty one);
+ * - a `REFERENCE_ONLY` source restricts nothing.
+ *
+ * No inlined access column is answered.
+ */
+internal class InMemoryDatasetSources private constructor(private val sources: List<QueryDatasetAccessSource>) {
+    private val governed = sources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+
+    /** Whether [name] is a column a source inlines: its record or one of its attributes. */
+    private fun hidden(name: String): Boolean = sources.any { source ->
+        name == source.rawAccessColumn || source.accessColumnPrefix?.let(name::startsWith) == true
+    }
+
+    /**
+     * The rows [filter] reads out of [rows], each as the caller sees it, and the caller's filter left once the
+     * restrictions of the sources are taken out of it.
+     */
+    fun view(rows: List<ObjectNode>, filter: FilterExpression, filters: InMemoryFilters): View {
+        val (restrictions, remaining) = DatasetAccessSql.extractSourceRestrictions(filter)
+        val (masks, restricts) = governed.partition(DatasetAccessSql::isMaskSource)
+        val read = rows.filter { row ->
+            restricts.all { admits(it, restrictions[it.alias] ?: MatchAllFilter, row, filters) }
+        }.map { row ->
+            val masked = masks.filterNot { unmasked(it, restrictions[it.alias] ?: MatchAllFilter, row, filters) }
+                .flatMapTo(linkedSetOf()) { it.dependentColumns }
+            masked.forEach { row.mask(it) }
+            row.propertyNames().filter(::hidden).forEach(row::remove)
+            row
+        }
+        return View(read, remaining)
+    }
+
+    /** A row whose record of [source] is none, or the empty text a view gives for no record. */
+    private fun ObjectNode.unmatched(source: QueryDatasetAccessSource): Boolean =
+        get(checkNotNull(source.rawAccessColumn)).let { it == null || it.isNull }
+
+    private fun ObjectNode.present(source: QueryDatasetAccessSource): Boolean =
+        !unmatched(source) && get(checkNotNull(source.rawAccessColumn)).let { !(it.isString && it.stringValue().isEmpty()) }
+
+    /** Whether a `RESTRICT` [source] reads [row] under [predicate], as [DatasetAccessSql.rowConditionOf] says. */
+    private fun admits(
+        source: QueryDatasetAccessSource,
+        predicate: FilterExpression,
+        row: ObjectNode,
+        filters: InMemoryFilters,
+    ): Boolean {
+        if (source.role == DatasetAccessSourceRole.LEFT && source.allowUnmatched) {
+            return when (predicate) {
+                MatchAllFilter -> true
+                MatchNoneFilter -> row.unmatched(source)
+                else -> row.unmatched(source) || row.present(source) && allows(source, predicate, row, filters)
+            }
+        }
+        return when (predicate) {
+            MatchAllFilter -> source.role != DatasetAccessSourceRole.LEFT || !row.unmatched(source)
+            MatchNoneFilter -> false
+            else -> row.present(source) && allows(source, predicate, row, filters)
+        }
+    }
+
+    /** Whether a `MASK_COLUMNS` [source] leaves [row]'s columns as they are, as [DatasetAccessSql.maskGuardOf] says. */
+    private fun unmasked(
+        source: QueryDatasetAccessSource,
+        predicate: FilterExpression,
+        row: ObjectNode,
+        filters: InMemoryFilters,
+    ): Boolean = when (predicate) {
+        MatchAllFilter -> true
+        MatchNoneFilter -> false
+        else -> row.present(source) && allows(source, predicate, row, filters)
+    }
+
+    /** Whether [source]'s attributes in [row] pass [predicate]: each attribute read from its inlined column. */
+    private fun allows(
+        source: QueryDatasetAccessSource,
+        predicate: FilterExpression,
+        row: ObjectNode,
+        filters: InMemoryFilters,
+    ): Boolean {
+        val prefix = checkNotNull(source.accessColumnPrefix)
+        val record = row.objectNode()
+        predicate.fields().forEach { path -> row.get(prefix + path)?.let { record.set(path, it) } }
+        return filters.accessMatches(predicate, record)
+    }
+
+    /** The attribute paths [this] compares. */
+    private fun FilterExpression.fields(): Set<String> = when (this) {
+        is AndFilter -> operands.flatMapTo(linkedSetOf()) { it.fields() }
+        is OrFilter -> operands.flatMapTo(linkedSetOf()) { it.fields() }
+        is NorFilter -> operands.flatMapTo(linkedSetOf()) { it.fields() }
+        is FieldPredicate -> setOf(field.path)
+        else -> emptySet()
+    }
+
+    /** Empties the column [path]: an array to an empty one, any other value to `NULL`. */
+    private fun ObjectNode.mask(path: String) {
+        val segments = path.split('.')
+        val parent = segments.dropLast(1).fold(this as JsonNode?) { node, segment -> node?.get(segment) }
+        if (parent !is ObjectNode) return
+        val name = segments.last()
+        if (parent.get(name)?.isArray == true) parent.putArray(name) else parent.putNull(name)
+    }
+
+    /** The rows a query reads, as its caller sees them, and the filter left for the evaluation. */
+    class View(val rows: List<ObjectNode>, val filter: FilterExpression)
+
+    companion object {
+        /** The sources of [dataset] as the in-memory storage reads them; none for a dataset that declares none. */
+        fun of(dataset: QueryDataset): InMemoryDatasetSources? =
+            dataset.scope.accessSources.takeIf { it.isNotEmpty() }?.let(::InMemoryDatasetSources)
+
+        /** The columns of [dataset] a `MASK_COLUMNS` source may empty. */
+        fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
+            .filter(DatasetAccessSql::isMaskSource)
+            .flatMapTo(linkedSetOf()) { it.dependentColumns }
+    }
+}

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -39,10 +40,12 @@ import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.backend.toQueryRecord
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryStorageFamily
@@ -131,6 +134,8 @@ class InMemoryQueryBackend internal constructor(
     private val delay: Duration,
     /** The current access record of each row's aggregate, for a dataset bound to one ([InMemoryDatasetStorage]). */
     private val access: RowAccess? = null,
+    /** The governed sources of a dataset that declares any ([InMemoryDatasetStorage]). */
+    private val sources: InMemoryDatasetSources? = null,
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.EXACT
 
@@ -145,9 +150,15 @@ class InMemoryQueryBackend internal constructor(
         if (!delay.isZero) delay(delay.toMillis())
     }
 
+    /** The records [filter] reads, as its caller sees them, and what is left of [filter] to evaluate on them. */
+    private suspend fun view(query: AdmittedQuery<*>, filter: FilterExpression): InMemoryDatasetSources.View =
+        sources?.view(records(), filter, InMemoryFilters(query, access))
+            ?: InMemoryDatasetSources.View(records(), filter)
+
     private suspend fun matched(query: AdmittedQuery<Queryable<*>>): List<ObjectNode> {
         val filters = InMemoryFilters(query, access)
-        val matched = records().filter { filters.matches(query.query.filter, RecordScope(it)) }
+        val view = view(query, query.query.filter)
+        val matched = view.rows.filter { filters.matches(view.filter, RecordScope(it)) }
         return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query)))
     }
 
@@ -212,14 +223,16 @@ class InMemoryQueryBackend internal constructor(
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         receive(query)
         val filters = InMemoryFilters(query, access)
-        val matches = records().count { filters.matches(query.query.filter, RecordScope(it)) }
+        val view = view(query, query.query.filter)
+        val matches = view.rows.count { filters.matches(view.filter, RecordScope(it)) }
         // As `count(*)` over `LIMIT limit + 1`: never more than one past the limit.
         return query.query.limit?.let { minOf(matches.toLong(), it + 1L) } ?: matches.toLong()
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
         receive(query)
-        InMemoryAggregation(query, access).run(records(), window).forEach { emit(it) }
+        val view = view(query, query.query.filter)
+        InMemoryAggregation(query, access).run(view.rows, window, view.filter).forEach { emit(it) }
     }
 
     private fun sortKey(query: AdmittedQuery<*>, sort: Sort, record: ObjectNode): JsonNode? {
@@ -287,13 +300,17 @@ internal object InMemoryReferenceStorageAdapter :
     QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.REFERENCE_SUPPORT, dateStrings = false)
 
 /**
- * The facts of [InMemoryQueryStorageAdapter] with a dataset's access restriction ([InMemoryDatasetStorage], which
- * holds the current access record of each aggregate), and none of a governed source's: the evaluation reads neither
- * its restriction per alias nor its masked columns, so the policy of a dataset with one fails closed with its reason
- * (#9819).
+ * The facts of [InMemoryQueryStorageAdapter] for a dataset ([InMemoryDatasetStorage]): its access restriction, read on
+ * the current access record of each aggregate the storage holds, and its governed sources' ([InMemoryDatasetSources]).
+ * A column a `MASK_COLUMNS` source may empty is known to hold `NULL` and orders no cursor, as on PostgreSQL and
+ * ClickHouse.
  */
-internal object InMemoryDatasetStorageAdapter :
-    QueryStorageAdapter by InMemoryStorageAdapter(InMemoryStorageAdapter.DATASET_SUPPORT)
+internal fun inMemoryDatasetStorageAdapter(dataset: QueryDataset): QueryStorageAdapter = InMemoryStorageAdapter(
+    InMemoryStorageAdapter.DATASET_SUPPORT,
+    masked = InMemoryDatasetSources.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
+        QueryPathTemplate.fromField(QueryField(it))
+    },
+)
 
 /**
  * The in-memory storage's facts, under [support]; a date string ([Temporal.Date]) compares, sorts and groups as its
@@ -302,10 +319,14 @@ internal object InMemoryDatasetStorageAdapter :
 internal class InMemoryStorageAdapter(
     private val support: StorageSupport,
     private val dateStrings: Boolean = true,
+    /** The paths a dataset's source may empty: each holds `NULL` where it does, and orders no cursor. */
+    private val masked: Set<QueryPathTemplate> = emptySet(),
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = QueryStorageFacts(
         bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
-            val capabilities = capabilitiesOf(value)
+            val capabilities = capabilitiesOf(value).let {
+                if (path in masked) it - QueryCapability.CURSOR_SORT else it
+            }
             QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, null) }, path, path)
         },
         storage = support,
@@ -374,11 +395,11 @@ internal class InMemoryStorageAdapter(
             parallelArraySort = SupportMode.NONE,
         )
 
-        /** [SUPPORT], and the access restriction of a dataset bound to an aggregate, but no governed source's (#9819). */
+        /** [SUPPORT], and the access restriction of a dataset, both of an aggregate it is bound to and of its sources. */
         val DATASET_SUPPORT: StorageSupport = StorageSupport.of(
             aggregation = SUPPORT.aggregation,
             datasetAccess = SupportMode.NATIVE,
-            datasetSources = SupportMode.NONE,
+            datasetSources = SupportMode.NATIVE,
         )
     }
 }

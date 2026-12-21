@@ -30,7 +30,6 @@ import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -87,13 +86,8 @@ import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
-import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryMask
-import me.ahoo.wow.query.schema.QueryStorageAdapter
-import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.StorageSupport
-import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -266,7 +260,7 @@ class SchemeDEndToEndWiringTest {
                     return emptyFlow()
                 }
             }
-            return QueryBackendBinding.of(backend, readingGovernedSources(inMemory.storage))
+            return QueryBackendBinding.of(backend, inMemory.storage)
         }
     }
 
@@ -590,25 +584,5 @@ class SchemeDEndToEndWiringTest {
     private fun flattenAnd(filter: FilterExpression): List<FilterExpression> = when (filter) {
         is AndFilter -> filter.operands.flatMap(::flattenAnd)
         else -> listOf(filter)
-    }
-}
-
-/**
- * [adapter]'s facts, declaring that the storage reads a dataset's governed sources per alias, as ClickHouse and
- * PostgreSQL do: these tests' stand-in backend captures the restrictions a store would run, where the in-memory
- * storage, which runs none of them, declares that it reads no governed source (#9819).
- */
-@OptIn(InternalWowApi::class)
-internal fun readingGovernedSources(adapter: QueryStorageAdapter): QueryStorageAdapter = object : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
-        val facts = adapter.facts(logicalSchema)
-        return QueryStorageFacts(
-            bindings = facts.bindings,
-            capabilities = facts.capabilities,
-            fullProjectionAvailable = facts.fullProjectionAvailable,
-            approximateMetrics = facts.approximateMetrics,
-            storage = StorageSupport.of(aggregation = facts.storage.aggregation, datasetAccess = SupportMode.NATIVE),
-            provisional = facts.provisional,
-        )
     }
 }

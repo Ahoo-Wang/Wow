@@ -104,8 +104,14 @@ class InMemoryDatasetStorage(
         val dataset = key
         val table = dataset.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()
         require(table != null) { "Dataset [${dataset.name}] names no in-memory [$TABLE] in its storage binding." }
-        val backend = InMemoryQueryBackend(dataset.name, { rows(table) }, delay, rowAccess(dataset))
-        return QueryBackendBinding(backend, InMemoryDatasetStorageAdapter)
+        val backend = InMemoryQueryBackend(
+            dataset.name,
+            { rows(table) },
+            delay,
+            rowAccess(dataset),
+            InMemoryDatasetSources.of(dataset),
+        )
+        return QueryBackendBinding(backend, inMemoryDatasetStorageAdapter(dataset))
     }
 
     /** The current access record of the aggregate each row of [dataset] is of; none for a dataset bound to none. */

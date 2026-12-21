@@ -148,7 +148,7 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
      * [predicate] of an access [record]: each field is an attribute of the record, its values compared as those of
      * any field.
      */
-    private fun accessMatches(predicate: FilterExpression, record: JsonNode): Boolean = when (predicate) {
+    internal fun accessMatches(predicate: FilterExpression, record: JsonNode): Boolean = when (predicate) {
         MatchAllFilter -> true
         MatchNoneFilter -> false
         is AndFilter -> predicate.operands.all { accessMatches(it, record) }
