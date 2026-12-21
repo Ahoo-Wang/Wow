@@ -176,9 +176,20 @@ class EffectiveDataset private constructor(
         // A search that names no field is refused as soon as one column is protected.
         val modes = descriptor.record.search?.modes.orEmpty().takeIf { nonComparable.isEmpty() }.orEmpty()
         val record = recordUnder(descriptor.record)
+        val limits = if (decision.hidesGroups) {
+            descriptor.limits.copy(
+                aggregation = descriptor.limits.aggregation.copy(
+                    maxMetrics = (descriptor.limits.aggregation.maxMetrics - 1).coerceAtLeast(0),
+                    maxExpressionDepth = (descriptor.limits.aggregation.maxExpressionDepth - 1).coerceAtLeast(0),
+                ),
+            )
+        } else {
+            descriptor.limits
+        }
         val updated = descriptor.copy(
             version = "",
             record = record.copy(search = record.search?.let { searchable(it, modes) }),
+            limits = limits,
             analysis = descriptor.analysis.copy(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.isHidden() },
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),

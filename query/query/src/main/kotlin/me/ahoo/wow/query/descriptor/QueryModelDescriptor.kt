@@ -172,9 +172,18 @@ data class LimitsDescriptor(
 @InternalWowApi
 data class AggregationLimitsDescriptor(
     val maxGroups: Int,
+    /**
+     * The most metrics one aggregation may declare. Under a dataset policy's minimum group count (`minGroupCount > 1`),
+     * this is reduced by one for the group's count and shrinks further by one per distinct metric filter or nullable
+     * metric input set unless the query declares those counts itself.
+     */
     val maxMetrics: Int,
     val maxElements: Int,
     val maxLimit: Int,
+    /**
+     * The deepest expression tree allowed. Under a dataset policy's minimum group count (`minGroupCount > 1`), this is
+     * reduced by one for the wrapping `AND` predicate enforced on `HAVING`.
+     */
     val maxExpressionDepth: Int,
     val maxExpressionNodes: Int,
     /**
@@ -212,7 +221,7 @@ data class AnalysisDescriptor(
     /**
      * The field FIRST and LAST order by when they name no `orderBy`, at the record level; `null` when the model has
      * no event time or the storage offers no FIRST / LAST. An explicit `orderBy` is any single-valued field whose
-     * `sort.paged` is `true` in the metric's scope.
+     * `sort.paged` is `true` at the record level, or a single-valued sortable field in the metric's element scope.
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val firstLastOrderBy: String? = null,

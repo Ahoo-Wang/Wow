@@ -1,6 +1,6 @@
 {
   "model" : "dataset",
-  "version" : "sha256:e974a7982b205dc1afa2710ffdd2f40e5730229e9489af73e6c7bee8fabcbf97",
+  "version" : "sha256:f8ba4cf3afb82736896d261db9d7fed12cbaee6df507fb44a66a972c14f1886e",
   "timeZone" : "Z",
   "record" : {
     "identity" : "id",
@@ -135,7 +135,7 @@
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {

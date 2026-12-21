@@ -144,6 +144,7 @@ class QueryFieldCapabilitiesTest {
         items.satisfies(ValueRule.ELEMENT_SCOPE).assert().isTrue()
 
         val sku = effective("items.sku")
+        sku.sortable.assert().isFalse()
         sku.cursorSortable.assert().isFalse()
         sku.cardinality.assert().isEqualTo(QueryCardinality.SINGLE)
         sku.operators.assert().contains(FilterOperator.EQ)

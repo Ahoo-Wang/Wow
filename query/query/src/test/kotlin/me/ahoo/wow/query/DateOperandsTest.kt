@@ -185,6 +185,11 @@ class DateOperandsTest {
         admitted(EqualFilter(at, "2026-10-13")).assert()
             .isEqualTo(BetweenFilter(at, "2026-10-13T00:00:00Z", "2026-10-13T00:00:00.000999999Z"))
         admitted(EqualFilter(at, null)).assert().isEqualTo(IsNullFilter(at))
+        // Whole-array EQ and NE lower every element to its canonical UTC millisecond text.
+        admitted(EqualFilter(dates, listOf("2026-10-13T16:00:00+08:00", "2026-10-14"))).assert()
+            .isEqualTo(EqualFilter(dates, listOf("2026-10-13T08:00:00Z", "2026-10-14T00:00:00Z")))
+        admitted(NotEqualFilter(dates, listOf("2026-10-13t08:00:00.0005z", "2026-10-14T02:00:00+02:00"))).assert()
+            .isEqualTo(NotEqualFilter(dates, listOf("2026-10-13T08:00:00Z", "2026-10-14T00:00:00Z")))
     }
 
     @Test
@@ -208,6 +213,11 @@ class DateOperandsTest {
             EqualFilter(at, 7),
             EqualFilter(at, null),
             NotEqualFilter(at, null),
+            EqualFilter(dates, emptyList<String>()),
+            EqualFilter(dates, listOf(first, "soon")),
+            EqualFilter(dates, listOf(first, 7)),
+            NotEqualFilter(dates, listOf("2026-10")),
+            NotEqualFilter(dates, listOf(7)),
             InFilter(at, listOf(first, "soon")),
             NotInFilter(at, listOf("2026-10")),
             ContainsAllFilter(dates, listOf(first, "soon")),
@@ -222,6 +232,9 @@ class DateOperandsTest {
         val json = JsonNodeFactory.instance
         DateOperands.lower(EqualFilter(at, json.stringNode(first))).assert()
             .isEqualTo(BetweenFilter(at, first, "2026-10-13T08:00:00.000999999Z"))
+        val jsonArray = json.arrayNode().add("2026-10-13T16:00:00+08:00").addNull()
+        DateOperands.lower(EqualFilter(dates, jsonArray)).assert()
+            .isEqualTo(EqualFilter(dates, listOf(first, null)))
         DateOperands.accepts(Temporal.Date, listOf(null, first, json.stringNode(first))).assert().isTrue()
         DateOperands.accepts(Temporal.Date, listOf(7)).assert().isFalse()
         DateOperands.accepts(Temporal.Date, listOf(json.numberNode(7))).assert().isFalse()
@@ -274,5 +287,9 @@ class DateOperandsTest {
             // Outside the millisecond of `one`, and outside the range of `two`.
             ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().containsExactly("two")
             ids(ContainsAllFilter(dates, listOf("2026-01-02T00:00:00.001Z"))).assert().isEmpty()
+            // Whole-array EQ and NE match offset, lower-case, sub-millisecond and date-only operands.
+            ids(EqualFilter(dates, listOf("2026-01-01T08:00:00+08:00"))).assert().containsExactly("one")
+            ids(EqualFilter(dates, listOf("2026-01-01t00:00:00.0005z", "2026-01-02"))).assert().containsExactly("two")
+            ids(NotEqualFilter(dates, listOf("2026-01-01T08:00:00+08:00"))).assert().containsExactly("two")
         }
 }

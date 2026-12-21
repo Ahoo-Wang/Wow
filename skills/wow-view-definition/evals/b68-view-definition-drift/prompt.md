@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:e0ef35296e370369c56a5d418af0be3d85163d8312e1bd642df2a58943135aac",
+  "version" : "sha256:8590fed868e0f54ed518b18f90769def68cb3c80f17397cb6a10714d6031244c",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -663,7 +663,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -689,7 +689,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -715,7 +715,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -990,7 +990,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:87f234767ca6ca531ea7fdeffe72d9ef5e0e48f3af7ab78366fbca2dba05d47b",
+  "version" : "sha256:71e95a657708d802c73286418f1e1e4fd29df04965f546f2e6832af8f61dd9d3",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -1675,7 +1675,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -1701,7 +1701,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -1727,7 +1727,7 @@ Files from the user's project, shown inline:
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {

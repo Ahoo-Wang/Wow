@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DeletionFilter
@@ -27,8 +28,10 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.api.query.windowFunction
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.admission.QueryBudget
+import me.ahoo.wow.query.aggregation.windows
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.paged
@@ -51,9 +54,14 @@ import me.ahoo.wow.query.descriptor.LimitsDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
+import me.ahoo.wow.query.filter.budgetedValueCount
+import me.ahoo.wow.query.filter.isExpensive
+import me.ahoo.wow.query.filter.walkFilterNodes
 import me.ahoo.wow.query.json.QueryJson
+import me.ahoo.wow.query.policy.parts
 import me.ahoo.wow.query.spec.MetricSpec
 import me.ahoo.wow.query.spec.OperatorCost
 import me.ahoo.wow.query.spec.OperatorTarget
@@ -128,10 +136,46 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
                 .mapNotNull(::dynamic)
                 .sortedBy { it.pattern },
             constraints = constraints(cursor, parallelArraySortFields(fields), absentAsMissingFields(fields)),
-            metrics = dataset?.metrics?.takeIf { it.isNotEmpty() },
+            metrics = metrics(),
             access = datasetAccess(sortedFields),
         )
         return described.copy(version = versionOf(described))
+    }
+
+    /**
+     * The dataset's declared KPIs admitted by both storage and this entry's budget, transitively through any metrics
+     * a derived KPI reads; `null` when the dataset declares none or none pass this entry.
+     */
+    private fun metrics(): List<SemanticMetricDescriptor>? {
+        val declared = dataset?.metrics?.takeIf { it.isNotEmpty() } ?: return null
+        val byAlias = declared.map { it.metric }.associateBy { it.alias }
+        return declared.filter { metricsAdmitted(it.metric.parts(byAlias)) }.takeIf { it.isNotEmpty() }
+    }
+
+    private fun metricsAdmitted(parts: Set<AggregationMetric>): Boolean {
+        if (!parts.all(::metricSupported)) return false
+        val current = budget ?: return true
+        val filters = parts.map(AggregationMetric::filter).filter { it !== MatchAllFilter }
+        if (filters.isEmpty()) return true
+        // Every aggregation query also carries its root filter (at least MatchAllFilter, 1 node).
+        var nodes = 1
+        for (node in filters.walkFilterNodes()) {
+            nodes++
+            if (current.maxFilterNodes > 0 && nodes > current.maxFilterNodes) return false
+            if (!allowExpensive && node.isExpensive()) return false
+            val valueCount = node.budgetedValueCount()
+            if (valueCount != null && current.maxFilterValues > 0 && valueCount > current.maxFilterValues) return false
+        }
+        return true
+    }
+
+    private fun metricSupported(metric: AggregationMetric): Boolean {
+        if (!schema.storage.offers(metric.spec)) return false
+        if (!allowExpensive && metric.spec.cost(metric) == OperatorCost.EXPENSIVE) return false
+        return metric !is AggregationMetric.Derived ||
+            metric.expression.windows().none {
+                schema.storage.aggregation.window(it.windowFunction) == SupportMode.NONE
+            }
     }
 
     private fun datasetAccess(fields: List<FieldDescriptor>): DatasetAccessDescriptor? {

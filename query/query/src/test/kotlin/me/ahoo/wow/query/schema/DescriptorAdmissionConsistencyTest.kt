@@ -14,16 +14,19 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BeforeNowFilter
 import me.ahoo.wow.api.query.BeforeTodayFilter
 import me.ahoo.wow.api.query.BetweenFilter
@@ -73,13 +76,20 @@ import me.ahoo.wow.api.query.ThisWeekFilter
 import me.ahoo.wow.api.query.ThisYearFilter
 import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
+import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
+import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.parts
 import me.ahoo.wow.query.spec.OperatorTarget
 import me.ahoo.wow.query.spec.ValueRule
 import me.ahoo.wow.query.spec.spec
@@ -189,7 +199,6 @@ class DescriptorAdmissionConsistencyTest {
     @TestFactory
     fun `listed sorts are admitted and unlisted ones rejected`(): List<DynamicTest> =
         cases { schema, _, field ->
-            if (field.scope != null) return@cases emptyList()
             val sort = listOf(Sort(QueryField(field.path), Sort.Direction.ASC))
             listOf(
                 Case("${field.path} paged sort", field.sort.paged) {
@@ -378,6 +387,57 @@ class DescriptorAdmissionConsistencyTest {
             }
         }
 
+    /** Dataset KPIs are listed on an entry exactly when the storage and the entry's budget admit them. */
+    @TestFactory
+    fun `listed dataset metrics are admitted and unlisted ones rejected`(): List<DynamicTest> {
+        val kpiDataset = kpiDatasetFixture()
+        val kpiRoot = objectFixture(
+            "tenantId" to scalarFixture(),
+            "aggregateId" to scalarFixture(),
+            "name" to scalarFixture(),
+            "count" to scalarFixture(QueryValueType.INTEGER),
+            "amount" to scalarFixture(QueryValueType.DECIMAL),
+            "createdAt" to scalarFixture(QueryValueType.INTEGER, Temporal.Epoch(TimeUnit.MILLISECONDS)),
+        )
+        val base = boundSchemaFixture(kpiRoot, model = QueryModel.DATASET)
+        val profile = DatasetQueryModelProfile(kpiDataset)
+        val noTotal = WindowFunction.entries.filterNot { it == WindowFunction.TOTAL }
+            .associateWith { SupportMode.RESIDUAL }
+        val restricted = StorageSupport(
+            aggregation = AggregationSupport(
+                percentile = SupportMode.NONE,
+                firstLast = SupportMode.NONE,
+                windows = noTotal,
+            ),
+        )
+        val datasetSchemas = mapOf(
+            "full" to QueryStorageFacts(base.bindings).compile(QueryModel.DATASET, base.definition, profile),
+            "restricted" to QueryStorageFacts(base.bindings, storage = restricted)
+                .compile(QueryModel.DATASET, base.definition, profile),
+        )
+        val tight = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterNodes = 2, maxFilterValues = 1)
+        val unlimited = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterNodes = 0, maxFilterValues = 0)
+        val percentileOnly = QueryStorageFacts(base.bindings, storage = restricted)
+            .compile(QueryModel.DATASET, base.definition, DatasetQueryModelProfile(percentileOnlyDatasetFixture()))
+        percentileOnly.describe(null, null).metrics.assert().isNull()
+        val byAlias = kpiDataset.metrics.map { it.metric }.associateBy { it.alias }
+        return datasetSchemas.flatMap { (schemaName, schema) ->
+            schema.describe(null, null).metrics.orEmpty().assert().isNotEmpty()
+            (budgets + ("tight" to tight) + ("unlimited" to unlimited)).flatMap { (budgetName, budget) ->
+                val listed = schema.describe(budget, null).metrics.orEmpty().mapTo(hashSetOf()) { it.name }
+                kpiDataset.metrics.map { declared ->
+                    val metrics = declared.metric.parts(byAlias).toList().reversed()
+                    test(
+                        "$schemaName, $budgetName",
+                        Case("kpi ${declared.name}", declared.name in listed) {
+                            aggregate(AggregationQuery(metrics = metrics, limit = 1), schema, budget)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     /** The elements of `state.items` counted by a field of their root record (`AggregationGroup.scope`). */
     private val rootGroupQuery = AggregationQuery(
         elements = listOf(AggregationElement(QueryField("state.items"))),
@@ -513,4 +573,55 @@ class DescriptorAdmissionConsistencyTest {
 
     /** A runtime value that serializes as a JSON object. */
     private data class ObjectOperand(val a: String)
+}
+
+private fun kpiDatasetFixture(): QueryDataset {
+    val amount = AggregationExpression.Field(QueryField("amount"))
+    val gross = AggregationExpression.Binary(
+        AggregationExpressionOperator.MULTIPLY,
+        AggregationExpression.Field(QueryField("count")),
+        amount,
+    )
+    val rev = DerivedExpression.MetricRef("revenue")
+    val eqPaid = EqualFilter(QueryField("name"), "paid")
+    val metrics = listOf(
+        AggregationMetric.Count("orders"),
+        AggregationMetric.Numeric(AggregationFunction.SUM, amount, "revenue"),
+        AggregationMetric.Numeric(AggregationFunction.SUM, gross, "gross"),
+        AggregationMetric.Percentile(amount, 95.0, "p95"),
+        AggregationMetric.First(QueryField("amount"), "firstAmount"),
+        AggregationMetric.Count("paid", eqPaid),
+        AggregationMetric.Count("vip", ContainsFilter(QueryField("name"), "vip")),
+        AggregationMetric.Count("two", InFilter(QueryField("name"), listOf("a", "b"))),
+        AggregationMetric.Count("deep", AndFilter(listOf(eqPaid, EqualFilter(QueryField("count"), 1)))),
+        AggregationMetric.Derived("aov", rev.divide(DerivedExpression.MetricRef("orders"))),
+        AggregationMetric.Derived("share", rev.divide(DerivedExpression.Total("revenue"))),
+        AggregationMetric.Derived("p95Ratio", DerivedExpression.MetricRef("p95").divide(rev)),
+    )
+    return QueryDataset.of(AggregateType("sales", "kpis")) {
+        tenant("tenantId")
+        identity("aggregateId")
+        eventTime("createdAt")
+        lineage(QueryDatasetLineage.NONE)
+        storage(InMemoryDatasetStorage.binding("kpis"))
+        listOf("tenantId", "aggregateId", "name").forEach { field(it) { types(QueryValueType.STRING) } }
+        field("count") { types(QueryValueType.INTEGER) }
+        field("amount") { types(QueryValueType.DECIMAL) }
+        field("createdAt") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch()
+        }
+        metrics.forEach { metric(SemanticMetricDescriptor.of(it.alias, it)) }
+    }
+}
+
+private fun percentileOnlyDatasetFixture(): QueryDataset = QueryDataset.of(AggregateType("sales", "p95-only")) {
+    tenant("tenantId")
+    identity("aggregateId")
+    lineage(QueryDatasetLineage.NONE)
+    storage(InMemoryDatasetStorage.binding("p95-only"))
+    listOf("tenantId", "aggregateId").forEach { field(it) { types(QueryValueType.STRING) } }
+    field("amount") { types(QueryValueType.DECIMAL) }
+    val p95 = AggregationMetric.Percentile(AggregationExpression.Field(QueryField("amount")), 95.0, "p95")
+    metric(SemanticMetricDescriptor.of(p95.alias, p95))
 }
