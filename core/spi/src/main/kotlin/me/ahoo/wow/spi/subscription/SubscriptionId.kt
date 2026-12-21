@@ -59,7 +59,12 @@ class SubscriptionId @InternalWowApi constructor(val context: String, val name: 
             if (dot <= 0 || dot == key.length - 1) {
                 return null
             }
-            return SubscriptionId(key.substring(0, dot), key.substring(dot + 1))
+            val context = key.substring(0, dot)
+            val name = key.substring(dot + 1)
+            if (context.isBlank() || name.isBlank()) {
+                return null
+            }
+            return SubscriptionId(context, name)
         }
     }
 }

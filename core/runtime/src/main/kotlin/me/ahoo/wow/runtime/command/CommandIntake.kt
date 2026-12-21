@@ -264,11 +264,11 @@ class CommandIntake internal constructor(
         return handledOf(settlement)
     }
 
-    /** Runs the `wow.ledger.*` record [wire]: its refusal is answered, unless its id is blank ([unkeyed], #8133). */
     // A relayed caller request never carries a decision clock override.
     private fun sanitizeDecidedAt(wire: CommandWire, command: Command<*>): Command<*> =
         if (wire.relayed && command.decidedAt != null) command.copyWith(decidedAt = null) else command
 
+    /** Runs the `wow.ledger.*` record [wire]: its refusal is answered, unless its id is blank ([unkeyed], #8133). */
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
         ledger.execute(wire)?.let { if (unkeyed(wire, at, it) == null) reply(wire, it, null) }
     }

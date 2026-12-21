@@ -363,9 +363,8 @@ class MongoSnapshotStore(
      * Writes [snapshot] over the document [guarded] matches, or inserts it when there is none; then clears a stale
      * mark of a version up to its own. Whether it was written.
      *
-     * The write returns the stale mark the document had before it, so the clearing write runs only when there was a
-     * mark to clear: a save is one round trip unless the snapshot was marked stale. A mark set after
-     * the write, of the version it wrote, stays.
+     * The write returns the prior stale mark, so the clearing write runs only when a mark at or below [snapshot]'s
+     * version existed (one round trip otherwise), unsetting any `stale_version <= snapshot.version`.
      */
     private fun upsert(snapshots: MongoCollection<Document>, guarded: Bson, snapshot: SnapshotRecord): Boolean {
         val update = MongoSnapshotWrites.updateOf(snapshot)
