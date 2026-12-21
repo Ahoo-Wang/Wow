@@ -371,6 +371,35 @@ class ElasticsearchFilterCompilerTest {
         query.nested().query().term().field().assert().isEqualTo("storage.items._id")
     }
 
+    @Test
+    fun `containsAll deduplicates values before setting minimumShouldMatch and enforces max terms count`() {
+        val tags = QueryField("state.tags")
+        assertQuery(
+            ElasticsearchFilterCompiler.compileAdmitted(ContainsAllFilter(tags, listOf(json(1), json(1), json(2)))),
+            termsSet {
+                it.field("state.tags").terms(FieldValue.of(1), FieldValue.of(2)).minimumShouldMatch("2")
+            },
+        )
+        val repeated = List(ElasticsearchFilterCompiler.MAX_TERMS_COUNT + 1) { "vip" }
+        assertQuery(
+            ElasticsearchFilterCompiler.compileAdmitted(ContainsAllFilter(tags, repeated)),
+            termsSet {
+                it.field("state.tags").terms(FieldValue.of("vip")).minimumShouldMatch("1")
+            },
+        )
+        val tooMany = (0..ElasticsearchFilterCompiler.MAX_TERMS_COUNT).map { "tag-$it" }
+        val violation = assertThrows<QuerySchemaValidationException> {
+            ElasticsearchFilterCompiler.compileAdmitted(ContainsAllFilter(tags, tooMany))
+        }.violation
+        violation.assert().isEqualTo(
+            QueryViolation.StorageUnsupported(
+                "a list of ${tooMany.size} values, past the ${ElasticsearchFilterCompiler.MAX_TERMS_COUNT} " +
+                    "an Elasticsearch terms query holds",
+                tags,
+            ),
+        )
+    }
+
     companion object {
         /** `value` and `tail` ignoring case, each letter the class of the characters it folds with ([CaseFolding]). */
         private const val VALUE = "[Vv][Aa][Ll][Uu][Ee]"

@@ -28,6 +28,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import org.junit.jupiter.api.Test
@@ -288,4 +292,80 @@ class ClickHouseDatasetWarehouseCancellationTest {
             tables.map { it.name }.assert().containsExactly("orders")
             verify(exactly = 1) { catalogResponse.close() }
         }
+
+    private fun columnsResponse(vararg columns: Pair<String, String>): CompletableFuture<QueryResponse> {
+        val body = columns.joinToString("\n", postfix = "\n") { (name, type) ->
+            """{"name":"$name","type":"$type"}"""
+        }
+        val response = mockk<QueryResponse>(relaxed = true) {
+            every { inputStream } returns ByteArrayInputStream(body.toByteArray())
+        }
+        return CompletableFuture.completedFuture(response)
+    }
+
+    private fun governedArtifact(): DatasetArtifact = DatasetArtifact(
+        context = "shop",
+        name = "orders",
+        version = 1,
+        database = "wow_datasets",
+        view = "ds_orders_v1",
+        ddl = "CREATE OR REPLACE VIEW `wow_datasets`.`ds_orders_v1` AS SELECT 1",
+        scope = DatasetScope(tenantless = true),
+        fields = emptyList(),
+        sources = listOf("src-1"),
+        accessSources = listOf(
+            PublishedDatasetAccessSource(
+                alias = "o",
+                context = "shop",
+                aggregate = "order",
+                accessColumnPrefix = "__access_o_",
+                rawAccessColumn = "__access_o__raw",
+                attributes = listOf(
+                    SourceAccessAttribute("levels", "INTEGER", multiple = true),
+                    SourceAccessAttribute("flags", "BOOLEAN", multiple = true),
+                ),
+            ),
+            PublishedDatasetAccessSource(alias = "ref", context = "shop", aggregate = "store"),
+        ),
+    )
+
+    @Test
+    fun `create permits hidden typed access array columns and still rejects unservable exposed columns`() {
+        runBlocking {
+            val executed = CopyOnWriteArrayList<String>()
+            val client = mockk<Client>()
+            every { client.execute(any<String>()) } answers {
+                executed += firstArg<String>()
+                CompletableFuture.completedFuture(mockk<CommandResponse>(relaxed = true))
+            }
+            val artifact = governedArtifact()
+            val warehouse = ClickHouseDatasetWarehouse(client)
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+                columnsResponse(
+                    "id" to "String",
+                    "__access_o__raw" to "String",
+                    "__access_o_levels" to "Array(Int64)",
+                    "__access_o_flags" to "Array(Bool)",
+                )
+
+            warehouse.create(artifact).assert().containsExactly(
+                SourceColumn("id", "String"),
+                SourceColumn("__access_o__raw", "String"),
+                SourceColumn("__access_o_levels", "Array(Int64)"),
+                SourceColumn("__access_o_flags", "Array(Bool)"),
+            )
+            executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
+
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+                columnsResponse(
+                    "id" to "String",
+                    "__access_o_levels" to "Array(Int64)",
+                    "nums" to "Array(Int64)",
+                )
+            assertThrows<DatasetWarehouseException> {
+                runBlocking { warehouse.create(artifact) }
+            }.message.assert().contains("nums Array(Int64)")
+            executed.any { it == "DROP VIEW IF EXISTS `wow_datasets`.`ds_orders_v1`" }.assert().isTrue()
+        }
+    }
 }

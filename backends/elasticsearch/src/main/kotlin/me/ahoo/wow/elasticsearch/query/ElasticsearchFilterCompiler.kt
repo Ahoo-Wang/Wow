@@ -188,7 +188,9 @@ internal object ElasticsearchFilterCompiler {
             }
         }
         is ContainsAllFilter -> {
-            val values = filter.values.map { admitted.operand(filter.field, it).fieldValue() }
+            val unique = filter.values.map { admitted.operand(filter.field, it) }.distinct()
+            requireTermsCount(unique.size, filter.field)
+            val values = unique.map { it.fieldValue() }
             termsSet {
                 it.field(admitted.physicalPath(filter.field))
                     .terms(values).minimumShouldMatch(values.size.toString())
@@ -282,9 +284,9 @@ internal object ElasticsearchFilterCompiler {
         }
 
     /**
-     * Refuses a `terms` query of more than [MAX_TERMS_COUNT] values here, before any request, as the storage's limit
-     * ([QueryViolation.StorageUnsupported]), where Elasticsearch would fail the search (`query_shard_exception`, #7915).
-     * An `ids` query has no such limit.
+     * Refuses a `terms` or `terms_set` query of more than [MAX_TERMS_COUNT] values here, before any request, as the
+     * storage's limit ([QueryViolation.StorageUnsupported]), where Elasticsearch would fail the search
+     * (`query_shard_exception`, #7915). An `ids` query has no such limit.
      */
     private fun requireTermsCount(count: Int, field: QueryField<*>?) {
         if (count > MAX_TERMS_COUNT) {

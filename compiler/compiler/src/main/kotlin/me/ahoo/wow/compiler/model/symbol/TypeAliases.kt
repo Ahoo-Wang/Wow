@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model.symbol
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
@@ -42,6 +43,16 @@ internal fun KSType.aliased(alias: KSTypeAlias): KSType {
 internal fun KSType.expandAliases(): KSType {
     val alias = declaration as? KSTypeAlias ?: return this
     return aliased(alias).expandAliases()
+}
+
+/** Source files of every type alias encountered while expanding this type. */
+internal fun KSType.aliasFiles(): List<KSFile> = buildList {
+    var current = this@aliasFiles
+    while (true) {
+        val alias = current.declaration as? KSTypeAlias ?: break
+        alias.containingFile?.let(::add)
+        current = current.aliased(alias)
+    }
 }
 
 /**
