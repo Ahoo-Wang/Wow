@@ -26,14 +26,17 @@ import tools.jackson.databind.JsonNode
  * Both must give one body, so an upgrade may not read what a publication takes out.
  *
  * Masks are the event's current schema's, applied to the earlier revision's record by the names of its properties,
- * the masks an earlier revision with the same marks had.
+ * the masks an earlier revision with the same marks had; every `@Sensitive` value is masked, `DISPLAY` ones too, and
+ * every upgrade of the chain runs. A property marked otherwise at the earlier revision, or renamed by an upgrade, may
+ * fail the check where the publications agree: it never passes one that would not.
  */
 internal object UpgradeMaskCheck {
     @OptIn(InternalWowApi::class)
     fun check(model: AggregateModel<*>, schemas: ClassPathSchemas.AggregateSchemas?, record: PublishedEvent) {
         val type = model.eventType(record.name)
         require(record.revision < type.revision) {
-            "${record.name} is at revision ${type.revision}: give a record of an earlier revision than ${record.revision}."
+            "${record.name} is at revision ${type.revision}: give a record of an earlier revision than ${type.revision}, " +
+                "not of revision ${record.revision}."
         }
         val schema = schemas?.eventSchemas?.get(type.name)?.let(schemas::definition)
             ?: throw AssertionError(

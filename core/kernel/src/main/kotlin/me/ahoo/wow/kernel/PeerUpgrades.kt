@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.databind.JsonNode
 
 /**
@@ -24,6 +25,7 @@ import tools.jackson.databind.JsonNode
  * [floor] is the start of the longest run of upgrades that ends at [revision]: a chain whose upgrade from 1 stayed in
  * the producer's domain module reads from the revision after the gap. With no upgrade, [floor] is [revision].
  */
+@InternalWowApi
 class PeerUpgrades(
     val type: Class<*>,
     val revision: Int,
@@ -49,36 +51,52 @@ class PeerUpgrades(
     fun reads(found: Int, declared: Int): Boolean = declared == revision && found in floor until revision
 
     /**
-     * [payload], a record at revision [found], upgraded to [revision], one revision at a time; [payload] itself is not
-     * changed, since a record is read by every subscription and again on each retry, and an upgrade may change the
-     * tree it is given. An upgrade that throws fails as a [PeerUpgradeException], naming the revision and the class,
-     * not the values.
+     * [payload], a record of the event [name] at revision [found], upgraded to [revision], one revision at a time;
+     * [payload] itself is not changed, since a record is read by every subscription and again on each retry, and an
+     * upgrade may change the tree it is given. An upgrade that throws, or that does not link (an api jar whose
+     * function went), fails as a [PeerUpgradeException], naming the event, the revision and the class, not the values.
      */
-    fun upgrade(payload: JsonNode, found: Int): JsonNode {
+    fun upgrade(payload: JsonNode, found: Int, name: String = type.name): JsonNode {
         var upgraded = payload.deepCopy()
         for (from in found until revision) {
-            upgraded = try {
-                upgrades.getValue(from).upgrade(upgraded)
-            } catch (
-                // An upgrade is the producer's code: whatever it throws fails the read, without its message.
-                @Suppress("TooGenericExceptionCaught") failure: Exception,
-            ) {
-                throw PeerUpgradeException(type, from, failure.javaClass.name)
-            }
+            upgraded = step(from, upgraded, name)
         }
         return upgraded
     }
+
+    /**
+     * The upgrade from [from] run on [payload]. An upgrade is the producer's code: whatever it throws fails the read,
+     * its message kept out; so does one that does not link or recurses without end. Any other error is the node's.
+     */
+    private fun step(from: Int, payload: JsonNode, name: String): JsonNode = try {
+        upgrades.getValue(from).upgrade(payload)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        failed(name, from, failure)
+    } catch (failure: LinkageError) {
+        failed(name, from, failure)
+    } catch (failure: StackOverflowError) {
+        failed(name, from, failure)
+    }
+
+    private fun failed(name: String, from: Int, failure: Throwable): Nothing =
+        throw PeerUpgradeException(name, type, from, failure)
 
     override fun toString(): String = "PeerUpgrades(${type.name}, revision=$revision, from=${upgrades.keys.sorted()})"
 }
 
 /**
- * The upgrade of [type] from revision [from] threw [thrown] while a handler read a published record of it: the record
- * is not read, and its handling fails as any handler's does. Its message names the class and the revision, and the
- * class of what was thrown, but not its message, which may hold the record's values.
+ * The upgrade of [type] from revision [from] threw [cause] while a handler read a published record of the event [name]
+ * (#7644): the record is not read, and the handling fails, and parks the aggregate, as any handler's does. It is the
+ * aggregate's own failure, so however many aggregates hit it, the partition does not pause for it. Its message and its
+ * description name the event, the revision and the class; the cause stays for the log, its message never in the
+ * reason, since it may hold the record's values.
  */
-class PeerUpgradeException(val type: Class<*>, val from: Int, val thrown: String) :
+@InternalWowApi
+class PeerUpgradeException(val name: String, val type: Class<*>, val from: Int, cause: Throwable) :
     IllegalStateException(
-        "The upgrade of ${type.name} from revision $from, which travels with the class, threw $thrown: its records of " +
-            "revision $from and earlier are not read until the class carries an upgrade that reads them.",
-    )
+        "The upgrade of $name from revision $from, which ${type.name} carries, threw ${cause.javaClass.name}: its " +
+            "records of revision $from and earlier are not read until the producer's api carries an upgrade that " +
+            "does not throw, and the consumer takes it.",
+        cause,
+    ),
+    AggregateOwnFailure

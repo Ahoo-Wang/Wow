@@ -156,12 +156,12 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     fun <T : Any> decodeTree(tree: JsonNode, type: Class<T>): T = readerFor(type).readValue(tree)
 
     /**
-     * [tree], a published record of [upgrades]' class at revision [found], upgraded to the class's revision
+     * [tree], a published record of the event [name], [upgrades]' class, at revision [found], upgraded to the class's revision
      * ([PeerUpgrades.upgrade], on a copy) and bound from its text, as [decode] reads an older record of the service's
      * own log, so the upgraded path reads every value the same way, whatever nodes an upgrade put in the tree.
      */
-    fun decodeUpgraded(tree: JsonNode, found: Int, upgrades: PeerUpgrades): Any =
-        readerFor(upgrades.type).readValue(writeJsonText(upgrades.upgrade(tree, found)))
+    fun decodeUpgraded(tree: JsonNode, found: Int, upgrades: PeerUpgrades, name: String = upgrades.type.name): Any =
+        readerFor(upgrades.type).readValue(writeJsonText(upgrades.upgrade(tree, found, name)))
 
     /**
      * The state [text] of a snapshot, read as [model]'s state class: a Jackson exception when it does not parse, an

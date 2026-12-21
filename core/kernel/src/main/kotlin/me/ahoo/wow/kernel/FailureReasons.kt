@@ -142,6 +142,9 @@ internal enum class KernelPhrase {
     SCHEDULE,
     HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION,
     GOT,
+    ITS_UPGRADE_FROM_REVISION,
+    WHICH_ITS_CLASS_CARRIES_THREW,
+    FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY,
 }
 
 /**
@@ -149,7 +152,9 @@ internal enum class KernelPhrase {
  * by its name and revision; what it could not read is its cause's), an attempt past its timeout
  * ([HandlerTimeoutException]), a stored schedule's rule this node cannot step through
  * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text), and a log history
- * whose stream versions are not contiguous ([NonContiguousHistoryException], by its expected and actual versions). A
+ * whose stream versions are not contiguous ([NonContiguousHistoryException], by its expected and actual versions), and
+ * an upgrade an event's class carries that threw on a published record ([PeerUpgradeException], by the event, the
+ * revision and the class). A
  * name a description does not take (too long, or holding a character a name does not) is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
@@ -173,6 +178,16 @@ internal object KernelDescriptions : FailureDescriber {
             runCatching { name(failure.key) }.getOrNull(),
             phrase(failure.part),
             phrase(KernelPhrase.NOT_READABLE),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
+
+        is PeerUpgradeException -> listOfNotNull(
+            phrase(KernelPhrase.EVENT),
+            runCatching { name(failure.name) }.getOrNull(),
+            phrase(KernelPhrase.ITS_UPGRADE_FROM_REVISION),
+            code(failure.from.toLong()),
+            phrase(KernelPhrase.WHICH_ITS_CLASS_CARRIES_THREW),
+            runCatching { name(failure.type.simpleName) }.getOrNull(),
+            phrase(KernelPhrase.FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY),
         ).let { FailureDescription.of(*it.toTypedArray()) }
 
         is NonContiguousHistoryException -> FailureDescription.of(

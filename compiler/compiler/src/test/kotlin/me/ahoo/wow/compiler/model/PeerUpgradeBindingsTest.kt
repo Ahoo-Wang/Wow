@@ -162,6 +162,75 @@ class PeerUpgradeBindingsTest {
         bindings.split(".upgrading(billing.Paid::class.java").size.assert().isEqualTo(2)
     }
 
+    @Suppress("LongMethod") // The peer api in two languages, the processor and the bindings, whole.
+    @Test
+    fun `a Java event class's static upgrade and a named companion object should be bound`() {
+        val api = compileLibrary(
+            SourceFile.java(
+                "Shipped.java",
+                """
+                package shipping;
+
+                import me.ahoo.wow.api.annotation.Revision;
+                import me.ahoo.wow.api.annotation.Upgrade;
+                import tools.jackson.databind.node.ObjectNode;
+
+                @Revision(2)
+                public record Shipped(String carrier) {
+                    @Upgrade(event = Shipped.class, from = 1)
+                    public static ObjectNode carrierUnknown(ObjectNode node) {
+                        return node.put("carrier", "unknown");
+                    }
+                }
+                """.trimIndent(),
+            ),
+            SourceFile.kotlin(
+                "Delivered.kt",
+                """
+                package shipping
+
+                import me.ahoo.wow.api.annotation.Revision
+                import me.ahoo.wow.api.annotation.Upgrade
+                import tools.jackson.databind.node.ObjectNode
+
+                @Revision(2)
+                data class Delivered(val at: String) {
+                    companion object Upgrades {
+                        @Upgrade(event = Delivered::class, from = 1)
+                        fun atUnknown(node: ObjectNode): ObjectNode = node.put("at", "")
+                    }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val processors = SourceFile.kotlin(
+            "Tracker.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import shipping.Delivered
+            import shipping.Shipped
+
+            @Projection
+            class Tracker {
+                @OnEvent(aggregates = ["shipping.shipment"])
+                fun onShipped(event: Shipped) = Unit
+
+                @OnEvent(aggregates = ["shipping.shipment"])
+                fun onDelivered(event: Delivered) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModelAgainst("generate", options, listOf(api), model, processors)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        compilation.workingDir.walkTopDown().first { it.isFile && it.name == "TrackerSubscriptions.kt" }.readText()
+            .assert()
+            .contains("shipping.Shipped.carrierUnknown(node as tools.jackson.databind.node.ObjectNode)")
+            .contains("shipping.Delivered.Upgrades.atUnknown(node as tools.jackson.databind.node.ObjectNode)")
+    }
+
     @Test
     fun `an upgrade of a peer's class the generated binding cannot call should fail the compilation`() {
         val api = compileLibrary(

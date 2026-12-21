@@ -30,15 +30,16 @@ import java.util.concurrent.ConcurrentHashMap
  * The events of the contexts a service knows, decoded into their api classes: an event of a
  * published stream, `context.aggregate.Event`, is decoded into the class its context's contract names for it
  * (`#/$defs/<binary name>`) when that class is on [classLoader] and the event is of the revision the contract
- * declares; otherwise it is a [PublishedEvent] of its name, revision and JSON text. A matched class that does not
- * decode the payload fails the handling, as a state that does not decode does.
+ * declares, or of an earlier one the upgrades a handler bound for the class read (#7644), upgraded first; otherwise it
+ * is a [PublishedEvent] of its name, revision and JSON text. A matched class that does not decode the payload fails
+ * the handling, as a state that does not decode does.
  *
  * Each aggregate's events are known by every name a record of that aggregate's stream may carry them under
  * ([EventManifest.namesIn]): an event's name and its former ones (`@Alias`), since a topic keeps the records published
  * under a former name, those before the rename and those a node of the producer's earlier code publishes until it is
  * upgraded (#7567). A former name, simple or full, is a name of its own aggregate's stream alone, as the producer's kernel reads
  * it: the same full name on two aggregates' streams is each aggregate's own event. A record under a former name is
- * decoded into the renamed event's class at the contract's revision alone, as one under the current name is; any other
+ * read as one under the current name is, at the contract's revision or one the bound upgrades read; any other
  * revision, or a class not on [classLoader], stays a [PublishedEvent] of the name and revision it was published under.
  *
  * Two events of one aggregate that claim one name are refused when it is built ([conflictsOf]), so a name of a stream
@@ -126,7 +127,7 @@ class PeerEvents(
             }
             val chain = upgrades[type]
             if (chain != null && chain.reads(event.revision, known.revision)) {
-                return codec.decodeUpgraded(event.body, event.revision, chain)
+                return codec.decodeUpgraded(event.body, event.revision, chain, event.name)
             }
         }
         return PublishedEvent(event.name, event.revision, event.body.toString())

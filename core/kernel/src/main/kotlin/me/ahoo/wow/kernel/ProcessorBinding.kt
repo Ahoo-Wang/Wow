@@ -106,6 +106,7 @@ class ProcessorBinding<S> private constructor(
      * The upgrades of the event classes of another context the handler takes, by class ([upgrading]): a published
      * record of one at an earlier revision than its contract's is upgraded and read as the class, rather than refused.
      */
+    @property:InternalWowApi
     val upgrades: Map<Class<*>, PeerUpgrades> = emptyMap(),
     private val call: suspend (StateEvent<S>, SubscriptionContext) -> List<CommandRequest<*>>,
 ) {

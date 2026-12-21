@@ -303,24 +303,6 @@ public final class me/ahoo/wow/kernel/ModelProvider$Companion {
 	public static synthetic fun load$default (Lme/ahoo/wow/kernel/ModelProvider$Companion;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
 }
 
-public final class me/ahoo/wow/kernel/PeerUpgradeException : java/lang/IllegalStateException {
-	public fun <init> (Ljava/lang/Class;ILjava/lang/String;)V
-	public final fun getFrom ()I
-	public final fun getThrown ()Ljava/lang/String;
-	public final fun getType ()Ljava/lang/Class;
-}
-
-public final class me/ahoo/wow/kernel/PeerUpgrades {
-	public fun <init> (Ljava/lang/Class;ILjava/util/Map;)V
-	public final fun getFloor ()I
-	public final fun getRevision ()I
-	public final fun getType ()Ljava/lang/Class;
-	public final fun getUpgrades ()Ljava/util/Map;
-	public final fun reads (II)Z
-	public fun toString ()Ljava/lang/String;
-	public final fun upgrade (Ltools/jackson/databind/JsonNode;I)Ltools/jackson/databind/JsonNode;
-}
-
 public final class me/ahoo/wow/kernel/ProcessorBinding {
 	public static final field Companion Lme/ahoo/wow/kernel/ProcessorBinding$Companion;
 	public final fun committedHandlerOf (Ljava/lang/Class;)Lme/ahoo/wow/kernel/CommittedBinding;
@@ -342,7 +324,6 @@ public final class me/ahoo/wow/kernel/ProcessorBinding {
 	public final fun getSourceContext ()Ljava/lang/String;
 	public final fun getStartFrom ()Lme/ahoo/wow/kernel/StartFrom;
 	public final fun getStateType ()Ljava/lang/Class;
-	public final fun getUpgrades ()Ljava/util/Map;
 	public final fun invoke (Lme/ahoo/wow/api/subscribe/StateEvent;Lme/ahoo/wow/api/subscribe/SubscriptionContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun isShared ()Z
 	public final fun isSourced (Ljava/lang/String;)Z

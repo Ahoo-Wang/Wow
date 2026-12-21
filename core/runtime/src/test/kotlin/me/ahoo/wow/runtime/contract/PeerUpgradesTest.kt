@@ -16,8 +16,10 @@ package me.ahoo.wow.runtime.contract
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.subscribe.PublishedEvent
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.EventUpgrade
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.PeerUpgradeException
 import me.ahoo.wow.kernel.PeerUpgrades
 import me.ahoo.wow.manifest.AggregateManifest
@@ -151,8 +153,28 @@ class PeerUpgradesTest {
             events.decode(PAYMENT, listOf(payload(1, """{"cents":300}""")), codec, throwing)
         }
         failure.from.assert().isEqualTo(1)
-        failure.message.assert().contains(Paid::class.java.name).contains("from revision 1")
+        failure.name.assert().isEqualTo(PAID)
+        failure.message.assert().contains(PAID).contains(Paid::class.java.name).contains("from revision 1")
             .contains(IllegalStateException::class.java.name).doesNotContain("secret-value")
+        // The log keeps what the upgrade threw; the parked reason names the event, the revision and the class alone.
+        failure.cause!!.message.assert().isEqualTo("secret-value")
+        (failure is AggregateOwnFailure).assert().isTrue()
+        FailureReasons.DEFAULT.reasonOf(failure).assert()
+            .contains(
+                "event '$PAID' its upgrade from revision 1 which its class carries threw 'Paid' fix it in the " +
+                    "producers api take it then retry",
+            )
+            .doesNotContain("secret-value")
+        // An api jar whose upgrade function went fails the read the same way, not the node.
+        val unlinked = mapOf<Class<*>, PeerUpgrades>(
+            Paid::class.java to PeerUpgrades(Paid::class.java, 2, mapOf(1 to EventUpgrade { throw NoSuchMethodError("f") })),
+        )
+        assertThrows<PeerUpgradeException> { unlinked.getValue(Paid::class.java).upgrade(json.readTree("{}"), 1) }
+            .name.assert().isEqualTo(Paid::class.java.name)
+        assertThrows<PeerUpgradeException> {
+            PeerUpgrades(Paid::class.java, 2, mapOf(1 to EventUpgrade { throw StackOverflowError() }))
+                .upgrade(json.readTree("{}"), 1, PAID)
+        }
     }
 
     @Test

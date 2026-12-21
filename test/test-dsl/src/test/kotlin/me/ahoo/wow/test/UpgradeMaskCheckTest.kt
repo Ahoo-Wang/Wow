@@ -110,14 +110,28 @@ class UpgradeMaskCheckTest {
     }
 
     @Test
+    fun `an upgrade that reads a write-only value should fail`() {
+        val upgrade = EventUpgrade { node ->
+            val pin = node.get("pin")?.takeIf { it.isString }?.stringValue().orEmpty()
+            (node as ObjectNode).put("holder", "pin-$pin").put("last4", "")
+        }
+        assertThrownBy<AssertionError> {
+            aggregateSpec(model(upgrade)) {
+                schemas = ClassPathSchemas.of(manifest)
+                expectUpgradesReadPublishedRecords(record)
+            }
+        }.hasMessageContaining("holder")
+    }
+
+    @Test
     fun `a record of the current revision, or an event without a schema, should be refused`() {
         val upgrade = EventUpgrade { it }
         assertThrownBy<IllegalArgumentException> {
             aggregateSpec(model(upgrade)) {
                 schemas = ClassPathSchemas.of(manifest)
-                expectUpgradesReadPublishedRecords(PublishedEvent.of("bank.card.Registered", 2, "{}"))
+                expectUpgradesReadPublishedRecords(PublishedEvent.of("bank.card.Registered", 5, "{}"))
             }
-        }
+        }.hasMessageContaining("give a record of an earlier revision than 2, not of revision 5")
         assertThrownBy<AssertionError> {
             aggregateSpec(model(upgrade)) {
                 schemas = ClassPathSchemas.of()
