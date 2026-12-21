@@ -29,6 +29,7 @@
 export const AFTER_N_BUILDS = {
   'jvm-unit': 7,
   integration: 5,
+  'typescript-wow-ai-tools': 1,
   'typescript-wow-client': 1,
   'typescript-wow-generator': 1,
   'typescript-wow-react': 1,

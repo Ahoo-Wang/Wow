@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.snapshot
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -43,6 +44,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
+@Poko
 class SnapshotRecord @InternalWowApi constructor(
     val ref: AggregateRef,
     val version: Int,
@@ -100,11 +102,6 @@ class SnapshotRecord @InternalWowApi constructor(
             stateRevision,
         )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotRecord && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     /**
      * Its fields without the state, the declared access attributes by their names, and the scope by its ids, the
      * owner's and the space's, as the ref's are: no value of the state or of a declared attribute, since the text goes
@@ -115,22 +112,6 @@ class SnapshotRecord @InternalWowApi constructor(
             "scope=$scope, deleted=$deleted, firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, " +
             "access=${access.keys}, operator=$operator, firstOperator=$firstOperator, schedules=$schedules, " +
             "stateRevision=$stateRevision)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        ref,
-        version,
-        schemaFingerprint,
-        state,
-        scope,
-        deleted,
-        firstEventTime,
-        lastEventTime,
-        access,
-        operator,
-        firstOperator,
-        schedules,
-        stateRevision,
-    )
 
     companion object {
         /** A SnapshotRecord of the given fields; parameters added later come last, with a default. */

@@ -28,6 +28,8 @@ import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.codegen.ContractSources
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 

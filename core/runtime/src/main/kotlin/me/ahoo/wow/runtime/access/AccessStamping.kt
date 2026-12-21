@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
@@ -45,6 +46,7 @@ import kotlin.time.TimeSource
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@Poko
 class AccessStampOptions @InternalWowApi constructor(
     val stampBatch: Int = DEFAULT_STAMP_BATCH,
     val capacity: Int = DEFAULT_CAPACITY,
@@ -70,18 +72,6 @@ class AccessStampOptions @InternalWowApi constructor(
         require(leaseTtl > interval) { "The walk lease outlives the interval between runs." }
         require(memberTtl > interval) { "A schema membership outlives the interval between runs." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is AccessStampOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "AccessStampOptions(stampBatch=$stampBatch, capacity=$capacity, walkBatch=$walkBatch, walkRate=$walkRate, " +
-            "walkShare=$walkShare, interval=$interval, leaseTtl=$leaseTtl, memberTtl=$memberTtl)"
-
-    private fun valueFields(): List<Any> =
-        listOf(stampBatch, capacity, walkBatch, walkRate, walkShare, interval, leaseTtl, memberTtl)
 
     companion object {
         /** The most streams one stamp writes by default. */

@@ -8,7 +8,7 @@ assignees: ''
 
 ## Bug Report
 
-For the TypeScript npm packages (`@ahoo-wang/wow-client`, `wow-react`, `wow-generator`, `wow-view-engine`), use the TypeScript Package Bug Report template instead.
+For the TypeScript npm packages (`@ahoo-wang/wow-client`, `wow-react`, `wow-generator`, `wow-view-engine`, `wow-view-store`, `wow-ai-tools`), use the TypeScript Package Bug Report template instead.
 
 Before reporting a bug, make sure you have:
 

@@ -15,6 +15,7 @@ package me.ahoo.wow.example.eshop.catalog.server
 
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
@@ -36,12 +37,16 @@ class CatalogAuthorization {
         CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
-     * Only an employee, or the anonymous caller of a service tried out, changes the catalog: a buyer reads it. Wow's
-     * operational commands (the snapshot rebuild, an operator's action on a parked entry) are [catalogOperators]'.
+     * Only an employee changes the catalog, or, in [development] alone, the anonymous caller of a service tried out: a
+     * buyer reads it. Wow's operational commands (the snapshot rebuild, an operator's action on a parked entry) are
+     * [catalogOperators]'.
      */
     @Bean
-    fun catalogAuthorizer(): CommandAuthorizer = CommandAuthorizer { caller, action ->
+    fun catalogAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->
         when {
+            caller.subject == null && !development.active ->
+                Authorization.Denied.of("Only an employee changes the catalog; sign in to ${action.type.name}.")
+
             caller.scope.ownerId == null -> Authorization.Allowed
             else -> Authorization.Denied.of(
                 "Only an employee changes the catalog; ${caller.subject} may not ${action.type.name}."

@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -31,7 +32,8 @@ import kotlin.time.Duration.Companion.seconds
  *   looking their request id up (0 looks every one up);
  * - [maxReplay]: the most streams a read of a state at a version folds ([Kernel.stateAt]): a state further from its
  *   snapshot, or from version 1 without one, is refused with [ReplayLimitExceededException], which names the
- *   aggregate, instead of replaying a long history on one read;
+ *   aggregate, instead of replaying a long history on one read. It bounds too the replay of the state before a
+ *   retried stream that transferred an aggregate under an access policy: past it, that stream's own check decides;
  * - [snapshotLoadTimeout]: how long a cache miss waits for its snapshot
  *   ([SnapshotStore.load][me.ahoo.wow.spi.snapshot.SnapshotStore.load], or the one-round-trip read of the snapshot with
  *   its tail) before it takes it as failed and replays the log: a snapshot is only a cache, so a store that stops
@@ -43,6 +45,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added.
  */
 @InternalWowApi
+@Poko
 class KernelOptions(
     val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     val verifyDecidePurity: Boolean = false,
@@ -61,28 +64,6 @@ class KernelOptions(
         require(snapshotLoadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
         require(logReadTimeout.isPositive()) { "A log read's timeout is positive." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is KernelOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "KernelOptions(maxAttempts=$maxAttempts, verifyDecidePurity=$verifyDecidePurity, " +
-            "reservationTtl=$reservationTtl, maxEarlyWait=$maxEarlyWait, recentRequests=$recentRequests, " +
-            "maxReplay=$maxReplay, snapshotLoadTimeout=$snapshotLoadTimeout, logReadTimeout=$logReadTimeout)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(
-            maxAttempts,
-            verifyDecidePurity,
-            reservationTtl,
-            maxEarlyWait,
-            recentRequests,
-            maxReplay,
-            snapshotLoadTimeout,
-            logReadTimeout,
-        )
 
     @InternalWowApi
     companion object {

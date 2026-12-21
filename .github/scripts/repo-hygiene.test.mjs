@@ -10,12 +10,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
+  buildFileSizeRatchet,
   catalogEntries,
   codecovComponentProblems,
   concretePath,
+  fileSizeRatchetProblems,
   foreignBranches,
   hygieneProblems,
+  inconsistentActionPins,
+  isRatchetedSource,
+  lineCount,
   missingLicenseHeaders,
+  RATCHET_FILE,
   retiredExamplePaths,
   staleIgnoreEntries,
   staleLabelerGlobs,
@@ -343,5 +349,187 @@ test('Kotlin and Java sources under src/ must open with the Apache 2.0 license h
       'examples/java-smoke/src/main/java/Missing.java',
       'api/query-api/src/main/kotlin/LateHeader.kt',
     ],
+  );
+});
+
+const linesOf = count =>
+  count === 0
+    ? ''
+    : `${Array.from({ length: count }, (_, i) => `l${i + 1}`).join('\n')}\n`;
+
+test('isRatchetedSource selects production Kotlin and TypeScript sources and excludes tests, generated code, stories, examples and skills', () => {
+  assert.equal(
+    isRatchetedSource('core/kernel/src/main/kotlin/Kernel.kt'),
+    true,
+  );
+  assert.equal(isRatchetedSource('typescript/wow-client/src/http.ts'), true);
+  assert.equal(isRatchetedSource('platform/ops/console/src/App.tsx'), true);
+  assert.equal(
+    isRatchetedSource('core/kernel/src/test/kotlin/KernelTest.kt'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('backends/mongo/src/integrationTest/kotlin/It.kt'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('typescript/wow-client/src/http.test.ts'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('typescript/wow-view-engine/src/ui/Card.stories.tsx'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('typescript/wow-view-store/src/generated/client.ts'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('platform/ops/console/src/generated/ops.ts'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('examples/eshop/order/domain/src/main/kotlin/Order.kt'),
+    false,
+  );
+  assert.equal(isRatchetedSource('test/tck/src/main/kotlin/Tck.kt'), false);
+  assert.equal(
+    isRatchetedSource('query/query-tck/src/main/kotlin/QueryTck.kt'),
+    false,
+  );
+  assert.equal(
+    isRatchetedSource('skills/wow-migrate/evals/src/main/kotlin/Eval.kt'),
+    false,
+  );
+  assert.equal(isRatchetedSource('typescript/storybook/src/main.tsx'), false);
+  assert.equal(
+    isRatchetedSource('typescript/wow-client/test/http.test.ts'),
+    false,
+  );
+  assert.equal(lineCount(''), 0);
+  assert.equal(lineCount('a\nb\n'), 2);
+  assert.equal(lineCount('a\r\nb\r\nc'), 3);
+});
+
+test('fileSizeRatchetProblems rejects new >600L files, grandfathered growth, stale baselines, unsorted keys, and invalid ceilings', () => {
+  const texts = {
+    'core/kernel/src/main/kotlin/Clean.kt': linesOf(600),
+    'core/kernel/src/main/kotlin/NewBloat.kt': linesOf(601),
+    'core/kernel/src/main/kotlin/AtCeiling.kt': linesOf(700),
+    'core/kernel/src/main/kotlin/TrimmedSlightly.kt': linesOf(650),
+    'core/kernel/src/main/kotlin/GrewPast.kt': linesOf(701),
+    'core/kernel/src/main/kotlin/CleanedUp.kt': linesOf(590),
+    'typescript/wow-client/src/big.test.ts': linesOf(900),
+  };
+  const ratchet = JSON.stringify({
+    limit: 600,
+    baselines: {
+      'core/kernel/src/main/kotlin/AtCeiling.kt': 700,
+      'core/kernel/src/main/kotlin/CleanedUp.kt': 680,
+      'core/kernel/src/main/kotlin/GrewPast.kt': 700,
+      'core/kernel/src/main/kotlin/Deleted.kt': 650,
+      'core/kernel/src/main/kotlin/TrimmedSlightly.kt': 680,
+      'core/kernel/src/main/kotlin/BadCeiling.kt': 600,
+    },
+  });
+  const problems = fileSizeRatchetProblems(
+    Object.keys(texts),
+    file => texts[file],
+    ratchet,
+  );
+  assert.deepEqual(problems, [
+    {
+      file: RATCHET_FILE,
+      entry: 'core/kernel/src/main/kotlin/Deleted.kt',
+      why: 'baselines keys must be sorted lexicographically (run node .github/scripts/repo-hygiene.mjs --tighten-ratchet)',
+    },
+    {
+      file: RATCHET_FILE,
+      entry: 'core/kernel/src/main/kotlin/BadCeiling.kt',
+      why: 'baselines keys must be sorted lexicographically (run node .github/scripts/repo-hygiene.mjs --tighten-ratchet)',
+    },
+    {
+      file: RATCHET_FILE,
+      entry: 'core/kernel/src/main/kotlin/Deleted.kt',
+      why: `names no checked production source file; delete it from ${RATCHET_FILE}`,
+    },
+    {
+      file: RATCHET_FILE,
+      entry: 'core/kernel/src/main/kotlin/BadCeiling.kt',
+      why: 'baseline ceiling must be an integer greater than 600',
+    },
+    {
+      file: 'core/kernel/src/main/kotlin/NewBloat.kt',
+      entry: 'file-size-ratchet',
+      why: 'exceeds the 600-line limit (601 lines); split the responsibility instead of growing one file',
+    },
+    {
+      file: 'core/kernel/src/main/kotlin/GrewPast.kt',
+      entry: 'file-size-ratchet',
+      why: 'grew past its file-size ratchet ceiling (701 > 700); extract the added responsibility instead of growing one file',
+    },
+    {
+      file: RATCHET_FILE,
+      entry: 'core/kernel/src/main/kotlin/CleanedUp.kt',
+      why: `is now 590 lines (<= 600); delete it from ${RATCHET_FILE} to lock in the improvement`,
+    },
+  ]);
+
+  assert.equal(
+    fileSizeRatchetProblems([], () => '', '{not-json')[0].entry,
+    'json',
+  );
+  assert.equal(
+    fileSizeRatchetProblems([], () => '', '{"limit":0,"baselines":{}}')[0]
+      .entry,
+    'schema',
+  );
+});
+
+test('buildFileSizeRatchet produces a sorted passing ratchet and hygieneProblems enforces it', () => {
+  const files = {
+    'typescript/wow-client/src/z.ts': linesOf(620),
+    'core/kernel/src/main/kotlin/A.kt':
+      '/* Licensed under the Apache License, Version 2.0 */\n' + linesOf(610),
+    'core/kernel/src/main/kotlin/Small.kt':
+      '/* Licensed under the Apache License, Version 2.0 */\n' + linesOf(50),
+  };
+  const ratchet = buildFileSizeRatchet(Object.keys(files), f => files[f]);
+  assert.deepEqual(ratchet, {
+    limit: 600,
+    baselines: {
+      'core/kernel/src/main/kotlin/A.kt': 611,
+      'typescript/wow-client/src/z.ts': 620,
+    },
+  });
+  const root = repository({
+    ...files,
+    [RATCHET_FILE]: `${JSON.stringify(ratchet, null, 2)}\n`,
+  });
+  try {
+    assert.deepEqual(hygieneProblems(root, new Map()), []);
+    writeFileSync(join(root, 'typescript/wow-client/src/z.ts'), linesOf(621));
+    assert.deepEqual(hygieneProblems(root, new Map()), [
+      'typescript/wow-client/src/z.ts: file-size-ratchet: grew past its file-size ratchet ceiling (621 > 620); extract the added responsibility instead of growing one file',
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inconsistentActionPins flags actions pinned to multiple SHAs across workflows', () => {
+  const shaA = 'a'.repeat(40);
+  const shaB = 'b'.repeat(40);
+  const workflows = {
+    '.github/workflows/a.yml': `steps:\n  - uses: actions/download-artifact@${shaA}\n  - uses: actions/checkout@${shaA}\n`,
+    '.github/workflows/b.yml': `steps:\n  - uses: actions/download-artifact@${shaB}\n  - uses: actions/checkout@${shaA}\n`,
+  };
+  assert.deepEqual(
+    inconsistentActionPins(Object.keys(workflows), f => workflows[f]),
+    [{ action: 'actions/download-artifact', pins: [shaA, shaB] }],
+  );
+  assert.deepEqual(
+    inconsistentActionPins(['.github/workflows/a.yml'], f => workflows[f]),
+    [],
   );
 });

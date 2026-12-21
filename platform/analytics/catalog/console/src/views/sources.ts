@@ -19,7 +19,7 @@ import type {
   RecordViewConfig,
   SystemView,
 } from "@ahoo-wang/wow-view-engine";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The definition's id: what saved views and routes name it by. */
 export const SOURCES = "analytics-catalog-sources";

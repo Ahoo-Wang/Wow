@@ -26,7 +26,7 @@ import type {
   SystemView,
   Text,
 } from "@ahoo-wang/wow-view-engine";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The definition's id: what saved views and routes name it by. */
 export const PARKED = "ops-parked";

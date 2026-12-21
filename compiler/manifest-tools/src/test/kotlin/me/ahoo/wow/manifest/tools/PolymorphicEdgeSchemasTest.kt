@@ -21,6 +21,8 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 

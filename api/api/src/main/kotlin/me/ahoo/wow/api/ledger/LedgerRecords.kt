@@ -16,6 +16,7 @@ package me.ahoo.wow.api.ledger
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /*
  * The records a service publishes of its failure ledger, in the wire format of a command body:
@@ -48,6 +49,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * constructor is internal to Wow.
  */
 @InternalWowApi
+@Poko
 class LedgerEntry @InternalWowApi constructor(
     val service: String,
     val context: String,
@@ -107,22 +109,6 @@ class LedgerEntry @InternalWowApi constructor(
         recordedAt,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LedgerEntry && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "LedgerEntry(service=$service, context=$context, subscription=$subscription, aggregate=$aggregate, " +
-            "fromVersion=$fromVersion, fromPosition=$fromPosition, skipOnly=$skipOnly, reason=$reason, " +
-            "failedAt=$failedAt, retries=$retries, lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, " +
-            "recoverable=$recoverable, request=$request, status=$status, nextRetryAt=$nextRetryAt, recordedAt=$recordedAt)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        service, context, subscription, aggregate, fromVersion, fromPosition, skipOnly, reason, failedAt, retries,
-        lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt, recordedAt
-    )
-
     @InternalWowApi
     companion object {
         const val UNKNOWN: String = "unknown"
@@ -137,23 +123,13 @@ class LedgerEntry @InternalWowApi constructor(
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
 @InternalWowApi
+@Poko
 class LedgerRetrySpec @InternalWowApi constructor(
     val maxRetries: Int,
     val initialBackoff: String,
     val claimTtl: String,
     val applied: Boolean = false,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LedgerRetrySpec && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "LedgerRetrySpec(maxRetries=$maxRetries, initialBackoff=$initialBackoff, claimTtl=$claimTtl, " +
-            "applied=$applied)"
-
-    private fun valueFields(): List<Any?> = listOf(maxRetries, initialBackoff, claimTtl, applied)
-
     @InternalWowApi
     companion object {
         /** At most [maxRetries] retries, the first [initialBackoff] after the failure, each claiming it for [claimTtl]. */
@@ -177,6 +153,7 @@ class LedgerRetrySpec @InternalWowApi constructor(
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
 @InternalWowApi
+@Poko
 class LedgerResolution @InternalWowApi constructor(
     val service: String,
     val context: String,
@@ -186,18 +163,6 @@ class LedgerResolution @InternalWowApi constructor(
     val outcome: String,
     val resolvedAt: Long,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LedgerResolution && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "LedgerResolution(service=$service, context=$context, subscription=$subscription, aggregate=$aggregate, " +
-            "failedAt=$failedAt, outcome=$outcome, resolvedAt=$resolvedAt)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(service, context, subscription, aggregate, failedAt, outcome, resolvedAt)
-
     @InternalWowApi
     companion object {
         const val RETRIED: String = "retried"
@@ -229,6 +194,7 @@ class LedgerResolution @InternalWowApi constructor(
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @InternalWowApi
+@Poko
 class LedgerAggregate @InternalWowApi constructor(
     val context: String,
     val name: String,
@@ -246,15 +212,6 @@ class LedgerAggregate @InternalWowApi constructor(
         tenantId: String = this.tenantId,
         id: String = this.id,
     ): LedgerAggregate = LedgerAggregate(context, name, tenantId, id)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LedgerAggregate && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "LedgerAggregate(context=$context, name=$name, tenantId=$tenantId, id=$id)"
-
-    private fun valueFields(): List<Any?> = listOf(context, name, tenantId, id)
 
     @InternalWowApi
     companion object {

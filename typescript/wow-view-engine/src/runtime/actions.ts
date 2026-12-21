@@ -344,7 +344,7 @@ export const TIMED_OUT = text('label.action.timed-out');
 export const ABANDONED = text('label.action.abandoned');
 
 /** One action on one record: hidden, or available, or refused and why. */
-interface ActionState {
+export interface ActionState {
   hidden: boolean;
   available: boolean;
   /** Why not, as the host said it; `null` while it is available. */
@@ -376,7 +376,7 @@ export function actionState(
 }
 
 /** A form that is one field of options: offered as its options. */
-interface ActionChoice {
+export interface ActionChoice {
   name: string;
   field: ActionFormField;
   options: readonly FieldOption[];
@@ -516,7 +516,7 @@ export interface ActionRefusal {
 }
 
 /** A selection split by what one action says of each record. */
-interface ActionSplit {
+export interface ActionSplit {
   /** The records that take it, in the order given. */
   able: RecordKey[];
   refused: ActionRefusal[];

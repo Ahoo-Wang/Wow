@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.Ddl
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -26,6 +27,7 @@ import kotlin.time.Duration.Companion.seconds
  * takes its own, `MongoEventLogOptions`, of the same shape.
  */
 @InternalWowApi
+@Poko
 class PostgresEventLogOptions(
     /** How often a tail polls while it finds entries ([PostgresEventLog]'s polling). */
     val pollInterval: Duration = DEFAULT_POLL_INTERVAL,
@@ -66,19 +68,6 @@ class PostgresEventLogOptions(
             "The append timeout is at least a millisecond and fits a network timeout."
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is PostgresEventLogOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "PostgresEventLogOptions(pollInterval=$pollInterval, maxPollInterval=$maxPollInterval, " +
-            "tailBatch=$tailBatch, ddl=$ddl, arraysAbove=$arraysAbove, stallWarning=$stallWarning, " +
-            "appendTimeout=$appendTimeout)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(pollInterval, maxPollInterval, tailBatch, ddl, arraysAbove, stallWarning, appendTimeout)
 
     internal companion object {
         val DEFAULT_POLL_INTERVAL: Duration = 50.milliseconds

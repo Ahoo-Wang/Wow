@@ -599,7 +599,7 @@ internal fun saturate(client: Client, targets: List<URI>, options: Options): Int
         failAfterSeconds = options.optional("fail-after")?.toInt(),
         router = routing.router,
     ) { println("[saturate] ${mix.label}: $it") }.run()
-    val best = steps.maxByOrNull { it.throughput }
+    val best = ClosedLoop.saturationPoint(steps)
     val result = mapOf(
         "schema" to "wow-e2e-bench/saturation/1",
         "scenario" to mix.label,
@@ -633,7 +633,8 @@ internal fun saturate(client: Client, targets: List<URI>, options: Options): Int
         File(it).apply { mkdirs() }.resolve("saturation.json").writeText(Json.write(result) + "\n")
     }
     println(
-        "[saturate] saturation: ${best?.throughput?.let { "%.1f".format(it) }}/s at concurrency ${best?.concurrency}"
+        best?.let { "[saturate] saturation: ${"%.1f".format(it.throughput)}/s at concurrency ${it.concurrency}" }
+            ?: "[saturate] no saturation point: every step failed too much",
     )
     return 0
 }

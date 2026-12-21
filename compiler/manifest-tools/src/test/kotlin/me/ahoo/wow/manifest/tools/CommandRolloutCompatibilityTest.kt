@@ -27,6 +27,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments

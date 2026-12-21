@@ -24,6 +24,7 @@ export const TYPESCRIPT_PACKAGES = [
   { name: '@ahoo-wang/wow-react', dir: 'typescript/wow-react' },
   { name: '@ahoo-wang/wow-view-store', dir: 'typescript/wow-view-store' },
   { name: '@ahoo-wang/wow-view-engine', dir: 'typescript/wow-view-engine' },
+  { name: '@ahoo-wang/wow-ai-tools', dir: 'typescript/wow-ai-tools' },
 ];
 
 /**

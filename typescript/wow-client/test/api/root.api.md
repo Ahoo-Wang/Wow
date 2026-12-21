@@ -469,6 +469,13 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
 }
 
 // @public
+export interface CommandRequestPreview {
+    readonly body?: object;
+    readonly method: 'POST' | 'DELETE';
+    readonly target: string;
+}
+
+// @public
 export interface CommandResult<R = Record<string, unknown>> {
     readonly chainEnded?: boolean;
     // (undocumented)
@@ -1692,6 +1699,9 @@ export interface Positioned<T> {
 }
 
 // @public
+export function previewCommandRequest(client: WowClientOptions, command: CommandManifest, request: CommandRequest): CommandRequestPreview;
+
+// @public
 export interface Problem {
     readonly code?: string;
     // (undocumented)
@@ -2645,6 +2655,7 @@ export const WowHeaders: {
     readonly ETAG: "ETag";
     readonly RETRY_AFTER: "Retry-After";
     readonly LAST_EVENT_ID: "Last-Event-ID";
+    readonly REBUILDING: "Wow-Rebuilding";
 };
 
 // @public

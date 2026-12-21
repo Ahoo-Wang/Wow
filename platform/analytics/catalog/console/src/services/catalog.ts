@@ -39,8 +39,11 @@ import {
   type ReferenceSend,
 } from "@/views/referenceActions.ts";
 import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
-import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
-import { withCoSec } from "./cosec.ts";
+import {
+  DEFAULT_CONSOLE_CONFIG,
+  withCoSec,
+  type ConsoleConfig,
+} from "@ahoo-wang/wow-console-kit";
 import { settingsStore, type SettingsStore } from "./settings.ts";
 
 /**

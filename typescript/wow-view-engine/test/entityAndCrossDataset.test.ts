@@ -32,6 +32,8 @@ import {
   type AnalysisViewConfig,
   type DashboardViewConfig,
   type FieldDefinition,
+  type RecordAction,
+  type RecordActions,
 } from '../src/index.js';
 import { autoBindings, bindPanel } from '../src/dashboard/wiring.js';
 import { bindEntity } from '../src/ui/index.js';
@@ -449,5 +451,79 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
     invalidateDatasetDirectoryCache(fetcher);
     await listDatasetsCached(fetcher);
     expect(calls).toBe(4);
+  });
+});
+
+describe('which action answers a command two entities share', () => {
+  const own = (id: string): RecordAction => ({
+    id,
+    label: id,
+    run: () => Promise.resolve(undefined),
+  });
+  const named = (action: RecordAction, label: string) => ({ ...action, label });
+  const field = (name: string, aggregate: string) => ({
+    field: `${name}_id`,
+    context: name,
+    aggregate,
+    commands: [{ name: 'cancel', inputs: [] }],
+  });
+  const chosen = (
+    fields: readonly ReturnType<typeof field>[],
+    overrides: RecordActions,
+    entity?: RecordActions,
+  ) =>
+    Object.fromEntries(
+      datasetReferenceActions({
+        client: { send: () => Promise.resolve(undefined) },
+        entryOrPath: '/actions',
+        referenceActions: { fields } as never,
+        overrides,
+        ...(entity
+          ? { entities: [{ entityKey: 'pay.payment', actions: entity }] }
+          : {}),
+      }).actions.map(action => [action.id, action.label]),
+    );
+  const order = field('order', 'order');
+  const payment = field('pay', 'payment');
+  const bare = [named(own('cancel'), 'of the dataset')];
+  const ofEntity = [named(own('cancel'), 'of the payment')];
+
+  it.each([
+    [
+      'the entity’s own before a bare name of the dataset',
+      [order, payment],
+      bare,
+      ofEntity,
+      {
+        'order_id:cancel': 'of the dataset',
+        'pay_id:cancel': 'of the payment',
+      },
+    ],
+    [
+      'a bare name of the dataset where one entity has the command',
+      [payment],
+      bare,
+      ofEntity,
+      { 'pay_id:cancel': 'of the dataset' },
+    ],
+    [
+      'the dataset’s by the field, for that field alone',
+      [order, payment],
+      [named(own('order_id:cancel'), 'of the dataset')],
+      ofEntity,
+      {
+        'order_id:cancel': 'of the dataset',
+        'pay_id:cancel': 'of the payment',
+      },
+    ],
+    [
+      'the entity’s by the field before the dataset’s by the entity',
+      [payment],
+      [named(own('pay.payment:cancel'), 'of the dataset')],
+      [named(own('pay_id:cancel'), 'of the payment')],
+      { 'pay_id:cancel': 'of the payment' },
+    ],
+  ])('is %s', (_which, fields, overrides, entity, expected) => {
+    expect(chosen(fields, overrides, entity)).toEqual(expected);
   });
 });

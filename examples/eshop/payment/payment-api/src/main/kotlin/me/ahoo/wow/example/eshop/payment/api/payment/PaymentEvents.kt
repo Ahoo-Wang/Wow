@@ -32,12 +32,20 @@ data class PaymentFailed(
     val reason: String,
 )
 
+/** The shop gives the payment back, for [reason]: the gateway saga returns the money. */
 @Summary("A payment was refunded")
 data class PaymentRefunded(
     val reason: String,
 )
 
-/** Where a payment is: requested, then succeeded or failed; a succeeded one may be refunded. */
+/** The buyer's bank took the payment back by the dispute [disputeId]: there is nothing left to return. */
+@Summary("A payment was charged back")
+data class PaymentChargedBack(
+    val disputeId: String,
+    val reason: String,
+)
+
+/** Where a payment is: requested, then succeeded or failed; a succeeded one may be refunded, by the shop or a dispute. */
 enum class PaymentStatus {
     REQUESTED,
     SUCCEEDED,

@@ -29,4 +29,4 @@ export const EshopPaymentContract = {
 export type EshopPaymentErrorCode = 'eshop-payment.payment.order-id-mismatch' | 'eshop-payment.payment.wrong-status';
 
 /** The subscriptions of `eshop-payment` a `handled` hop names. */
-export type EshopPaymentSubscription = 'OrderPaymentSaga.onOrderStockConfirmed' | 'OrderPaymentSaga.onPaymentFailed' | 'OrderPaymentSaga.onPaymentSucceeded' | 'PaymentGatewaySaga.onPaymentRequested';
+export type EshopPaymentSubscription = 'OrderPaymentSaga.onOrderStockConfirmed' | 'OrderPaymentSaga.onPaymentFailed' | 'OrderPaymentSaga.onPaymentSucceeded' | 'PaymentGatewaySaga.onPaymentRefunded' | 'PaymentGatewaySaga.onPaymentRequested';

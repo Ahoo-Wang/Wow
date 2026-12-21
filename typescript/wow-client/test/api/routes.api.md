@@ -148,6 +148,9 @@ const MAP: unique symbol;
 const OR: unique symbol;
 
 // @public
+export function previewRouteRequest(client: WowClientOptions, context: string, name: string, route: RouteManifest, call?: ServiceRouteCall): ServiceRoutePreview;
+
+// @public
 interface PublishedManifest {
     // (undocumented)
     readonly aggregate: string;
@@ -274,6 +277,11 @@ export interface ServiceRouteNumbers {
 // @public
 export interface ServiceRouteOptions extends RequestOptions {
     readonly requestId?: string;
+}
+
+// @public
+export interface ServiceRoutePreview {
+    readonly target: string;
 }
 
 // @public

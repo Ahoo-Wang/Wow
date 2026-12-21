@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.util.Locale
 
 /**
@@ -37,6 +38,7 @@ import java.util.Locale
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class OpenApiOptions @InternalWowApi constructor(
     val title: String = DEFAULT_TITLE,
     val servers: List<String> = emptyList(),
@@ -80,32 +82,6 @@ class OpenApiOptions @InternalWowApi constructor(
         openApiEndpoint,
         errorStatuses,
         schemes.toMap(),
-        requestFacts,
-        requestIdHeaders,
-        filterCodes,
-        spaceHeader,
-        ops,
-    )
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is OpenApiOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "OpenApiOptions(title=$title, servers=$servers, datasets=$datasets, " +
-            "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, errorStatuses=$errorStatuses, " +
-            "securitySchemes=$securitySchemes, requestFacts=$requestFacts, requestIdHeaders=$requestIdHeaders, " +
-            "filterCodes=$filterCodes, spaceHeader=$spaceHeader, ops=$ops)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        title,
-        servers,
-        datasets,
-        manifestEndpoint,
-        openApiEndpoint,
-        errorStatuses,
-        securitySchemes,
         requestFacts,
         requestIdHeaders,
         filterCodes,

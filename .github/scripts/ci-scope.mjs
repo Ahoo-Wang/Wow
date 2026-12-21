@@ -4,7 +4,15 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -13,8 +21,13 @@ import {
   workflowShards,
 } from './integration-shards.mjs';
 
-const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 import { PUBLISHED } from './publish-npm.mjs';
+
+// The tree whose modules, shards and packages a change is in: this file's own,
+// or, when the base commit's copy of it scopes a pull request, the pull
+// request's (HEAD_ROOT, below).
+const REPO_ROOT =
+  process.env.HEAD_ROOT || fileURLToPath(new URL('../../', import.meta.url));
 
 // ci.yml: the static checks (format, lint, types, versions).
 const TYPESCRIPT = 'typescript';
@@ -111,18 +124,18 @@ const DEPLOY_KEYS_PATH = /^deploy\/.+\.yaml$/;
 // packages and files the console builds with, and the workflow itself.
 const OPS_CONSOLE = 'opsConsole';
 const OPS_CONSOLE_PATH =
-  /^(?:platform\/(?:ops|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:ops|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's catalog-console jobs: the analytics catalog console's lint, types,
 // tests and build, and its end-to-end suite against the catalog server it is
 // served by, as the ops-console jobs do the ops console's. Decided
 // apart from RULES, by CATALOG_CONSOLE_PATH: the console, the catalog service,
-// the shared console relay, the workspace packages and files the console builds with, and the workflow.
+// the shared console kit and relay, the workspace packages and files the console builds with, and the workflow.
 const CATALOG_CONSOLE = 'catalogConsole';
 const CATALOG_CONSOLE_PATH =
-  /^(?:platform\/(?:analytics\/catalog|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/catalog|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 const INSIGHTS_CONSOLE = 'insightsConsole';
 const INSIGHTS_CONSOLE_PATH =
-  /^(?:platform\/(?:analytics\/insights|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/insights|console-kit|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's axon-server job: the unit tests and the distribution of the
 // industry comparison's Axon Framework server (test/benchmarks/axon-server, a
 // Gradle build of its own, outside the repository's and so outside JVM_PATH).
@@ -196,8 +209,13 @@ const RULES = [
   // A library's own tests, goldens and build scripts can't change what another
   // package sees: they rerun that package, not everything built on it.
   [
-    /^typescript\/wow-(?:client|react|generator|view-store)\/(?:test|expected|scripts)\//,
+    /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
+  ],
+  // wow-ai-tools' selfAuditQueryAndNormalize.test.ts checks view-engine's issue surface.
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    [TYPESCRIPT, SDK, VIEW_ENGINE],
   ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
   // View-engine and the stories build on the client and the React hooks; the
@@ -218,10 +236,11 @@ const RULES = [
   ],
   [
     /^typescript\/wow-view-engine\//,
-    [TYPESCRIPT, VIEW_ENGINE, STORYBOOK, DOCS],
+    [TYPESCRIPT, SDK, VIEW_ENGINE, STORYBOOK, DOCS],
   ],
   // The site lists the package, and the stories render it.
   [/^typescript\/wow-view-store\//, [TYPESCRIPT, SDK, DOCS, STORYBOOK]],
+  [/^typescript\/wow-ai-tools\//, [TYPESCRIPT, SDK, DOCS]],
   // The example host themes: view-engine's own tests measure them beside
   // the built-in presets (`test/fixtures/themeTokens.ts`).
   [
@@ -241,9 +260,10 @@ const RULES = [
   ],
   // Reference pages that a package's own unit tests pin (#7614):
   // - wow-client's exactNumbers.test.ts and aggregationNumbers.test.ts read
-  //   json-values.md;
+  //   json-values.md, and metricNumbers.test.ts reads typescript/queries.md;
   // - wow-generator's documentedCli.test.ts reads programmatic-api.md.
   [/^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/, [DOCS, SDK]],
+  [/^documentation\/docs\/(?:en|zh)\/typescript\/queries\.md$/, [DOCS, SDK]],
   [
     /^documentation\/docs\/(?:en|zh)\/reference\/typescript\/wow-generator\/programmatic-api\.md$/,
     [DOCS, SDK],
@@ -307,6 +327,22 @@ const RULES = [
     /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
     [SDK],
   ],
+  // Kotlin sources read directly by TypeScript contract tests:
+  // - wow-generator's manifestNameRules.test.ts reads ContractSources.kt;
+  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt.
+  [
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    [SDK],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    [SDK],
+  ],
+  // Metrics snapshot and catalog server config read by documentation/test/observability-names.test.mjs.
+  [
+    /^(?:edge\/observability\/src\/test\/resources\/metrics\.json|platform\/analytics\/catalog\/server\/src\/main\/kotlin\/me\/ahoo\/wow\/analytics\/catalog\/server\/AnalyticsCatalogConfiguration\.kt)$/,
+    [DOCS],
+  ],
   // The single version source: quality checks every package.json against it.
   [/^gradle\.properties$/, [TYPESCRIPT]],
   // The Gradle build: the JVM jobs (JVM_PATH).
@@ -333,6 +369,8 @@ const RULES = [
       WORKFLOWS,
     ],
   ],
+  // documentation/test/last-updated.test.mjs reads documentation-deploy.yml.
+  [/^\.github\/workflows\/documentation-deploy\.yml$/, [DOCS, WORKFLOWS]],
   // The nightly Firefox and WebKit run never runs on a pull request; Prettier
   // still checks the file.
   [
@@ -371,8 +409,8 @@ const RULES = [
     /^(?:api|bom|compiler|core|query|backends|edge|host|extensions|migration|platform|examples|gradle)\//,
     [],
   ],
-  // The repository's own Node scripts and their tests: the Quality job runs
-  // them with the CI scripts' (test:ci-scripts).
+  // The repository's own Node scripts: the static checks. Their tests run with
+  // the CI scripts' on every pull request, whatever its scope (ci-scripts).
   [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
   [/^(?:test|config|deploy|docs|skills|scripts|\.claude\/skills)\//, []],
@@ -395,19 +433,25 @@ const UNIT_PACKAGES = [
   'wow-react',
   'wow-generator',
   'wow-view-store',
+  'wow-ai-tools',
 ];
 const UNIT_RULES = [
   [
-    /^typescript\/(wow-(?:client|react|generator|view-store))\/(?:test|expected|scripts)\//,
+    /^typescript\/(wow-(?:client|react|generator|view-store|ai-tools))\/(?:test|expected|scripts)\//,
     match => [match[1]],
   ],
   [/^typescript\/wow-client\//, () => UNIT_PACKAGES],
+  // wow-ai-tools/view peers on wow-view-engine, so non-test changes rerun wow-ai-tools.
+  [/^typescript\/wow-view-engine\/(?!test\/)/, () => ['wow-ai-tools']],
   // wow-view-store's generated client is held to what the generator writes.
   [
     /^typescript\/wow-generator\/(?!test\/|expected\/|scripts\/)/,
     () => ['wow-generator', 'wow-view-store'],
   ],
-  [/^typescript\/(wow-(?:react|generator|view-store))\//, match => [match[1]]],
+  [
+    /^typescript\/(wow-(?:react|generator|view-store|ai-tools))\//,
+    match => [match[1]],
+  ],
   [
     /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt)$/,
     () => ['wow-client'],
@@ -437,7 +481,19 @@ const UNIT_RULES = [
     () => ['wow-generator'],
   ],
   [
-    /^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/,
+    /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
+    () => ['wow-generator'],
+  ],
+  [
+    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
+    () => ['wow-ai-tools'],
+  ],
+  [
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^documentation\/docs\/(?:en|zh)\/(?:reference\/json-values|typescript\/queries)\.md$/,
     () => ['wow-client'],
   ],
   [
@@ -767,12 +823,72 @@ export function jvmShards(paths, { fullShards = false } = {}) {
   };
 }
 
+/**
+ * Every output of the scope step for `paths`: the scopes, each `true` or
+ * `false`, then the packages and shards that narrow the matrices.
+ */
+export function outputs(paths, { fullShards = false } = {}) {
+  return {
+    ...scopes(paths),
+    unitPackages: unitPackages(paths),
+    ...jvmShards(paths, { fullShards }),
+  };
+}
+
+/**
+ * What either of two sets of outputs turns on: a scope one of them has on, and
+ * the packages and shards of both, in the order of `own`.
+ */
+export function union(own, other) {
+  const result = { ...own };
+  for (const [key, value] of Object.entries(other))
+    result[key] = Array.isArray(value)
+      ? [...new Set([...(own[key] ?? []), ...value])]
+      : own[key] === true || value === true;
+  return result;
+}
+
+/**
+ * The outputs of the copy of this script under `root`, the pull request's own.
+ * It runs as a process of its own, whose outputs go to a file of its own.
+ */
+function outputsOf(root) {
+  const directory = mkdtempSync(join(tmpdir(), 'ci-scope-head-'));
+  try {
+    const file = join(directory, 'outputs');
+    const env = { ...process.env, GITHUB_OUTPUT: file };
+    delete env.HEAD_ROOT;
+    execFileSync(
+      process.execPath,
+      [join(root, '.github/scripts/ci-scope.mjs')],
+      { env, stdio: 'inherit' },
+    );
+    return Object.fromEntries(
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => {
+          const at = line.indexOf('=');
+          return [line.slice(0, at), JSON.parse(line.slice(at + 1))];
+        }),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
 ) {
-  const { BASE_SHA, HEAD_SHA, GITHUB_OUTPUT, EVENT_NAME, FORCE_FULL_SHARDS } =
-    process.env;
+  const {
+    BASE_SHA,
+    HEAD_SHA,
+    GITHUB_OUTPUT,
+    EVENT_NAME,
+    FORCE_FULL_SHARDS,
+    HEAD_ROOT,
+  } = process.env;
   // No base (manual dispatch, a new branch's first push) runs everything.
   const paths =
     BASE_SHA && HEAD_SHA && !/^0+$/.test(BASE_SHA)
@@ -791,19 +907,16 @@ if (
           .split('\0')
           .filter(Boolean)
       : ['*'];
-  for (const [key, value] of Object.entries(scopes(paths)))
-    appendFileSync(GITHUB_OUTPUT, `${key}=${value}\n`);
-  appendFileSync(
-    GITHUB_OUTPUT,
-    `unitPackages=${JSON.stringify(unitPackages(paths))}\n`,
-  );
   const fullShards =
     FORCE_FULL_SHARDS === 'true' ||
     Boolean(EVENT_NAME && EVENT_NAME !== 'pull_request');
-  const { checkShards, integrationShards } = jvmShards(paths, { fullShards });
-  appendFileSync(GITHUB_OUTPUT, `checkShards=${JSON.stringify(checkShards)}\n`);
-  appendFileSync(
-    GITHUB_OUTPUT,
-    `integrationShards=${JSON.stringify(integrationShards)}\n`,
-  );
+  const own = outputs(paths, { fullShards });
+  // With HEAD_ROOT this is the base commit's copy, scoping a pull request: what
+  // the pull request's own rules turn on is added, and nothing they turn off is.
+  const result = HEAD_ROOT ? union(own, outputsOf(HEAD_ROOT)) : own;
+  for (const [key, value] of Object.entries(result))
+    appendFileSync(
+      GITHUB_OUTPUT,
+      `${key}=${Array.isArray(value) ? JSON.stringify(value) : value}\n`,
+    );
 }

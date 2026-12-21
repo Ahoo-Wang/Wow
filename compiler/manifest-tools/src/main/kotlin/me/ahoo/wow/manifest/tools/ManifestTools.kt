@@ -23,6 +23,22 @@ import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.tools.codegen.ClassPath
+import me.ahoo.wow.manifest.tools.codegen.ContractPackages
+import me.ahoo.wow.manifest.tools.codegen.ContractSources
+import me.ahoo.wow.manifest.tools.codegen.FrameworkText
+import me.ahoo.wow.manifest.tools.codegen.HelmValues
+import me.ahoo.wow.manifest.tools.codegen.UntakenCommand
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.BaselineDifferences
+import me.ahoo.wow.manifest.tools.compat.BaselineGate
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.probe.UnprobedClasses
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.RevealedDisplays
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.SchemaOverrideResources
+import me.ahoo.wow.manifest.tools.schema.StateQueryFields
 import me.ahoo.wow.openapi.ManifestOpenApi
 import me.ahoo.wow.spi.SystemCommandGroups
 import java.io.File
@@ -567,35 +583,4 @@ object ManifestTools {
 
     /** The plugin id of an api module, which a domain module's contract pairs with. */
     private const val API_PLUGIN = "me.ahoo.wow.api"
-}
-
-/**
- * A command the [subscription] (`context/processor.function`) derives, or [called] calls, that no context will take
- * ([ManifestTools.untakenCommands]): [command] by its full name, its system name or the binary name of its class, and
- * why ([kind]); [context] is the service's own context a call of [Kind.OWN] names.
- */
-internal data class UntakenCommand(
-    val subscription: String,
-    val called: Boolean,
-    val command: String,
-    val kind: Kind,
-    val context: String? = null,
-) {
-    /** Why no context takes the command as it is sent. */
-    enum class Kind {
-        /** No context of the service or of its peers decides it. */
-        UNDECIDED,
-
-        /** A system command, which no context's gateway takes. */
-        SYSTEM,
-
-        /** A command of the service's own context, which a call does not reach. */
-        OWN,
-    }
-
-    override fun toString(): String = "$subscription ${if (called) "calls" else "derives"} $command" + when (kind) {
-        Kind.UNDECIDED -> ""
-        Kind.SYSTEM -> ", a system command"
-        Kind.OWN -> ", a command of the service's own context $context"
-    }
 }

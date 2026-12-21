@@ -16,6 +16,7 @@ package me.ahoo.wow.api.subscribe
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.CommandResult
@@ -74,6 +75,7 @@ sealed interface CommandReceipt<C : Any> {
      * rejection through.
      */
     @Suppress("unused") // C selects the handler by the command's type.
+    @Poko
     class Rejected<C : Any> @InternalWowApi constructor(
         override val commandId: String,
         override val commandType: String,
@@ -134,28 +136,10 @@ sealed interface CommandReceipt<C : Any> {
             version,
         )
 
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Rejected<*> && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         override fun toString(): String =
             "CommandReceipt.Rejected(commandId=$commandId, commandType=$commandType, ref=$ref, error=$error, " +
                 "causation=$causation, executionId=$executionId, operator=$operator, scope=$scope, " +
                 "headers=$headers, version=$version)"
-
-        private fun valueFields(): List<Any?> = listOf(
-            commandId,
-            commandType,
-            ref,
-            error,
-            causation,
-            executionId,
-            operator,
-            scope,
-            headers,
-            version,
-        )
     }
 
     /**
@@ -169,6 +153,7 @@ sealed interface CommandReceipt<C : Any> {
      * state reads its published stream.
      */
     @Suppress("unused") // C selects the handler by the command's type.
+    @Poko
     class Committed<C : Any> @InternalWowApi constructor(
         override val commandId: String,
         override val commandType: String,
@@ -216,27 +201,9 @@ sealed interface CommandReceipt<C : Any> {
             headers,
         )
 
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Committed<*> && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         override fun toString(): String =
             "CommandReceipt.Committed(commandId=$commandId, commandType=$commandType, ref=$ref, version=$version, " +
                 "result=$result, causation=$causation, executionId=$executionId, operator=$operator, scope=$scope, " +
                 "headers=$headers)"
-
-        private fun valueFields(): List<Any?> = listOf(
-            commandId,
-            commandType,
-            ref,
-            version,
-            result,
-            causation,
-            executionId,
-            operator,
-            scope,
-            headers,
-        )
     }
 }

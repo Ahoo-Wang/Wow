@@ -52,23 +52,29 @@ const INTEGRITY_DIAGNOSTICS = new Set([
  * @throws Error listing each diagnostic with its file and line
  */
 export function verifyGeneratedCode(sourceFiles: readonly SourceFile[]): void {
+  if (sourceFiles.length === 0) return;
+  const program = sourceFiles[0].getProject().getProgram();
+  const compilerProgram = program.compilerObject;
   const problems: string[] = [];
   for (const sourceFile of sourceFiles) {
-    const syntax = sourceFile
-      .getProject()
-      .getProgram()
-      .getSyntacticDiagnostics(sourceFile);
-    const semantic = sourceFile
-      .getPreEmitDiagnostics()
-      .filter(diagnostic => INTEGRITY_DIAGNOSTICS.has(diagnostic.getCode()));
+    const compilerFile = sourceFile.compilerNode;
+    const syntax = compilerProgram.getSyntacticDiagnostics(compilerFile);
+    const semantic = compilerProgram
+      .getSemanticDiagnostics(compilerFile)
+      .filter(diagnostic => INTEGRITY_DIAGNOSTICS.has(diagnostic.code));
     for (const diagnostic of [...syntax, ...semantic]) {
-      if (diagnostic.getSourceFile() !== sourceFile) continue;
+      if (diagnostic.file !== compilerFile) continue;
+      const line =
+        diagnostic.start !== undefined
+          ? compilerFile.getLineAndCharacterOfPosition(diagnostic.start).line +
+            1
+          : 0;
       const message = ts.flattenDiagnosticMessageText(
-        diagnostic.compilerObject.messageText,
+        diagnostic.messageText,
         ' ',
       );
       problems.push(
-        `${sourceFile.getFilePath()}:${diagnostic.getLineNumber() ?? 0} TS${diagnostic.getCode()} ${message}`,
+        `${sourceFile.getFilePath()}:${line} TS${diagnostic.code} ${message}`,
       );
     }
   }

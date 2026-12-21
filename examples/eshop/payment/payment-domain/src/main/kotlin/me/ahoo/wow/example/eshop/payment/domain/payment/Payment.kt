@@ -20,11 +20,13 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentChargedBack
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded
+import me.ahoo.wow.example.eshop.payment.api.payment.RecordChargeback
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 
@@ -39,7 +41,8 @@ import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
  * - [RequestPayment] creates it: [OrderPaymentSaga] sends it once the ordering context confirms the order's stock.
  * - [PaymentGatewaySaga] charges the gateway for a requested payment and records the outcome: [ConfirmPayment] or
  *   [FailPayment]. [OrderPaymentSaga] then pays the order, or cancels it.
- * - [RefundPayment] refunds a confirmed payment the order refused.
+ * - [RefundPayment] refunds a confirmed payment the order refused; [RecordChargeback] records a dispute that took it
+ *   back.
  *
  * Recording an outcome the payment already has changes nothing, so a command sent again is harmless; recording the
  * other outcome is a rejection.
@@ -74,6 +77,17 @@ class Payment(private val state: PaymentState) {
         PaymentStatus.SUCCEEDED -> PaymentRefunded(command.reason)
         PaymentStatus.REFUNDED -> null
         else -> wrongStatus("be refunded")
+    }
+
+    /**
+     * A dispute is recorded on a payment the shop refunded too: the buyer has the money twice, which an operator sees
+     * in the payment's history. The last dispute reported again changes nothing.
+     */
+    fun onCommand(command: RecordChargeback): PaymentChargedBack? = when (state.status) {
+        PaymentStatus.SUCCEEDED, PaymentStatus.REFUNDED ->
+            PaymentChargedBack(command.disputeId, command.reason).takeUnless { state.disputeId == command.disputeId }
+
+        else -> wrongStatus("be charged back")
     }
 
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.

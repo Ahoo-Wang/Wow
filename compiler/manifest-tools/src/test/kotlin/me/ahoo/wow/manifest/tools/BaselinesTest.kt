@@ -25,6 +25,11 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.TRANSFER_SPACE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.StoredCommand
+import me.ahoo.wow.manifest.tools.compat.UnreadableBaselineException
+import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

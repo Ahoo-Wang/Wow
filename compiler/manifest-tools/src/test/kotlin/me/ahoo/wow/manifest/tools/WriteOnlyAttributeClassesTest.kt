@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.tools.AccessFragments.REFUSED
 import me.ahoo.wow.manifest.tools.AccessFragments.UNCHECKED
 import me.ahoo.wow.manifest.tools.AccessFragments.named
+import me.ahoo.wow.manifest.tools.schema.WriteOnlyAttributes
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

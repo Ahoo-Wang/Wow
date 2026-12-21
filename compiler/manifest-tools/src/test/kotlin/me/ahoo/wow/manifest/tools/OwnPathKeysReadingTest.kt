@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.compat.EventTombstones
+import me.ahoo.wow.manifest.tools.compat.OwnPathKeys
 import org.junit.jupiter.api.Test
 
 /**

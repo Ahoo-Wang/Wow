@@ -9,13 +9,9 @@
       "gzip": 282000,
       "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
-    "./tools": {
-      "gzip": 224000,
-      "reason": "Raised 2026-12-19 to 224,000 B (~17% over 191,526 B measured) after view_manage showed the saved view it acts on (#10013) and the tools held every URL they write to the application or the host's allowed origins (#10023). Previously raised 2026-12-16 to 190,500 B over 162,664 B (LLM error hints, suggestions and warnings, #9673 on #9672), and set 2026-12-16 at 158,000 B over 133,331 B."
-    },
-    "./tool-registry": {
-      "gzip": 8000,
-      "reason": "Raised 2026-12-20 to 8,000 B, about 17% over the 6,820 B measured after the entry took wow-client's whole rule for a credential's name and for what stands beside one (src/tool-registry/sensitiveKey.ts, a copy its tests hold to wow-client's, since this entry loads no wow-client code) in place of a short word list. Previously set 2026-12-17 at 6,800 B over 5,750 B."
+    "./spi": {
+      "gzip": 125000,
+      "reason": "Tightened 2026-12-20 to 125,000 B (~21% over the 103,426 B measured) so accidental chunk leaks into @ahoo-wang/wow-view-engine/spi are caught immediately."
     },
     "./ui": {
       "gzip": 965000,

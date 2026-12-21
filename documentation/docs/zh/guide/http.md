@@ -44,10 +44,10 @@ curl localhost:8083/eshop-ordering/order/order-1/state "${BUYER[@]}"
 ## 发送命令 {#send-a-command}
 
 ```bash
-curl -X POST localhost:8083/eshop-ordering/order/order-1/pay-order \
+curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
   -H 'Content-Type: application/json' -H 'Wow-User: alice' -H 'Wow-Owner: alice' \
   -H 'Wow-Request-Id: 01JB2T6Q0Z' \
-  -d '{"paymentId":"p-1","amount":29.00}'
+  -d '{"reason":"Ordered twice"}'
 ```
 
 请求体是命令的 JSON。成功时以 `200` 返回命令的结果：它的 `status`（`succeeded`）、提交之后聚合的 `ref` 和 `version`，以及决定附加的 `results`。`If-Match: "n"` 只在聚合处于版本 `n` 时发送命令，否则返回 `412`。

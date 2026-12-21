@@ -17,7 +17,7 @@ import type {
   RecordRow,
 } from "@ahoo-wang/wow-view-engine";
 import { isVersionConflict, problemText } from "./catalogCommands.ts";
-import { textKeys, type Words } from "./words.ts";
+import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** The words of a decision that was not carried out, per language. */
 export const DECISION_WORDS = {

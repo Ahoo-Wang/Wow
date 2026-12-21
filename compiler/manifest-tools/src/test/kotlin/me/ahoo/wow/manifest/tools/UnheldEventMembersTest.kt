@@ -29,7 +29,10 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
-import me.ahoo.wow.manifest.tools.UnheldEventMembers.Why
+import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -189,7 +192,7 @@ class UnheldEventMembersTest {
         var tier: String = "sub"
     }
 
-    /** Accepted: superclass un-annotated private var shadowed by subclass `@JsonIgnore` computed getter (#9295). */
+    /** Accepted: superclass un-annotated private val shadowed by subclass `@JsonIgnore` computed getter (#9295). */
     class SubWithIgnoredComputedSameName(level: Int) : HiddenSuperBase(level) {
         @get:JsonIgnore
         val tier: String get() = "L$level"
@@ -217,7 +220,7 @@ class UnheldEventMembersTest {
         var tier: String = "default"
     }
 
-    /** Refused: class-level `@JsonIgnoreProperties` on subclass blames only the subclass var, not hidden base var. */
+    /** Refused: class-level `@JsonIgnoreProperties` on subclass blames only the subclass var, not hidden base val. */
     @JsonIgnoreProperties("tier")
     class SubClassIgnoredSameNameAsSuperPrivate(level: Int) : HiddenSuperBase(level) {
         var tier: String = "sub"
@@ -253,9 +256,7 @@ class UnheldEventMembersTest {
     }
 
     /** Supertype private member hidden by a subclass property of the same name, plus an overridden open var. */
-    open class HiddenSuperBase(val level: Int) {
-        private var tier: String = "base"
-
+    open class HiddenSuperBase(val level: Int, private val tier: String = "base") {
         open var shared: String = "base"
 
         fun baseTier(): String = tier
@@ -321,7 +322,8 @@ class UnheldEventMembersTest {
                 "The committing node evolves from the decided event object, while every replay reads the event " +
                 "back from the log, where such a member is not, so the same command can decide one way on the " +
                 "committing node and another after a replay. Have Wow's JSON write it and read it back (remove what " +
-                "ignores it or marks it read-only), or derive it as a computed getter.",
+                "ignores it or marks it read-only), or derive it from what is written: a computed getter, a by lazy " +
+                "val, or a val with no such mark its class computes from its constructor's arguments.",
         )
         valueOf(roundTrip(event)).assert().describedAs("$name: decoded event loses decided value")
             .isNotEqualTo(valueOf(event))
@@ -366,7 +368,7 @@ class UnheldEventMembersTest {
         hiddenBack.shared.assert().isEqualTo("updated")
         hiddenBack.baseTier().assert().isEqualTo("base")
 
-        // Base un-annotated private var shadowed by subclass @JsonIgnore computed getter round-trips losslessly (#9295).
+        // Base un-annotated private val shadowed by subclass @JsonIgnore computed getter round-trips losslessly (#9295).
         val shadowedJson = WowJson.mapper.writeValueAsString(SubWithIgnoredComputedSameName(5))
         shadowedJson.assert().isEqualTo("""{"level":5,"shared":"base"}""")
         val shadowedBack = WowJson.mapper.readValue(shadowedJson, SubWithIgnoredComputedSameName::class.java)

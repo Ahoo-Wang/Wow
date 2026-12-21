@@ -14,8 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecordKey, RecordRow } from "@ahoo-wang/wow-view-engine";
 import { Check, Copy } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Badge, Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { PARKED_WORDS } from "@/views/parked.ts";
 import {

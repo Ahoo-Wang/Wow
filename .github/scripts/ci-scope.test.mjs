@@ -6,6 +6,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -15,7 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { jvmShards, scopes, unitPackages } from './ci-scope.mjs';
+import { fileURLToPath } from 'node:url';
+import { jvmShards, scopes, union, unitPackages } from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -73,7 +77,7 @@ test('a run with no base turns every scope on, the JVM jobs included', () => {
   assert.match(source, /: \['\*'\];/);
 });
 
-test("a Node script under scripts/ runs the static checks, whose Quality job runs the scripts' tests", () => {
+test('a Node script under scripts/ runs the static checks', () => {
   for (const path of [
     'scripts/patch-coverage-local.mjs',
     'scripts/patch-coverage-local.test.mjs',
@@ -122,12 +126,15 @@ test('ci.yml runs every job it defines, and the static checks', () => {
 test('any other workflow, the release workflow included, runs only the workflow lint', () => {
   for (const path of [
     '.github/workflows/package-deploy.yml',
-    '.github/workflows/documentation-deploy.yml',
     '.github/workflows/image-deploy.yml',
     '.github/workflows/nightly.yml',
     '.github/workflows/gitee-sync.yml',
   ])
     assert.deepEqual(on([path]), ['workflows'], path);
+  assert.deepEqual(on(['.github/workflows/documentation-deploy.yml']), [
+    'docs',
+    'workflows',
+  ]);
 });
 
 test('the Gradle build, the dependency versions and the examples skip the TypeScript workflow jobs', () => {
@@ -209,21 +216,23 @@ test('view-engine and what it builds on run its suite, the stories and the site'
   ])
     assert.deepEqual(
       on([path]),
-      ['typescript', 'docs', 'viewEngine', 'storybook'],
+      ['typescript', 'sdk', 'docs', 'viewEngine', 'storybook'],
       path,
     );
 });
 
-test('the other packages unit-test only when a package outside view-engine changes', () => {
+test('the other packages unit-test only when a package or view-engine source changes', () => {
   for (const path of [
     'typescript/wow-client/src/index.ts',
     'typescript/wow-react/src/index.ts',
     'typescript/wow-generator/src/cli.ts',
+    'typescript/wow-ai-tools/src/index.ts',
+    'typescript/wow-view-engine/src/index.ts',
     'typescript/new-package/src/index.ts',
   ])
     assert.ok(scopes([path]).sdk, path);
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'examples/eshop/web/src/generated/basket/index.ts',
     'gradle.properties',
@@ -372,6 +381,7 @@ test('Markdown next to code keeps everything the code runs', () => {
   // changed file and the view-engine suite includes test:docs.
   assert.deepEqual(on([docs, 'typescript/wow-view-engine/src/index.ts']), [
     'typescript',
+    'sdk',
     'docs',
     'viewEngine',
     'storybook',
@@ -607,6 +617,7 @@ test('the view store client, what its suites import, the service and its modules
 
 test('the ops console, the ops service and what the console builds with run the ops-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/ops/console/src/main.tsx',
     'platform/ops/console/package.json',
     'platform/ops/ops-server/src/main/resources/application.yaml',
@@ -641,6 +652,7 @@ test('the ops console, the ops service and what the console builds with run the 
 
 test('the catalog console, the catalog service and what the console builds with run the catalog-console jobs', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/catalog/console/src/main.tsx',
     'platform/analytics/catalog/console/package.json',
     'platform/analytics/catalog/server/src/main/resources/application.yaml',
@@ -670,6 +682,7 @@ test('the catalog console, the catalog service and what the console builds with 
 
 test('the insights console, the insights server and what the console builds with run the insights-console job', () => {
   for (const path of [
+    'platform/console-kit/src/index.ts',
     'platform/analytics/insights/console/src/main.tsx',
     'platform/analytics/insights/console/package.json',
     'platform/analytics/insights/server/src/main/resources/application.yaml',
@@ -887,7 +900,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
       `skills=${value}\n` +
-      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n` +
+      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store","wow-ai-tools"]' : '[]'}\n` +
       `checkShards=${value ? '["host","apps","runtime","gradle-plugin","compiler","manifest-tools","rest"]' : '[]'}\n` +
       `integrationShards=${value ? '["eshop","host","platform","kafka-elasticsearch-clickhouse","mongo-postgres"]' : '[]'}\n`;
     assert.equal(run({ BASE_SHA: base, HEAD_SHA: head }), output(false));
@@ -897,6 +910,165 @@ test('the command reads the diff and runs everything without a base', () => {
     );
     assert.equal(run({}), output(true));
     assert.throws(() => run({ BASE_SHA: 'missing-revision', HEAD_SHA: head }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the tests of the CI scripts run on every pull request, whatever its scope', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const job = /^ {2}ci-scripts:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.match(job, /run: npm run --silent test:ci-scripts$/m);
+  assert.doesNotMatch(job, /^ +(?:if|needs|ref|continue-on-error):/m);
+  assert.equal(
+    JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+    ).scripts['test:ci-scripts'],
+    'node --test .github/scripts/*.test.mjs scripts/*.test.mjs',
+  );
+  // Nor do the triggers leave a change out.
+  assert.doesNotMatch(
+    /^on:\n((?: .*\n)+)/m.exec(ci)[1],
+    /^ +(?:paths|paths-ignore|types):/m,
+  );
+  assert.match(
+    /^ {2}ci-gate:\n[\s\S]*?needs:\s*\[([^\]]+)\]/m.exec(ci)[1],
+    /\bci-scripts,/,
+  );
+  // Only there: no other job runs the whole suite a second time.
+  assert.equal(ci.match(/test:ci-scripts/g).length, 1);
+});
+
+test('a pull request is scoped by the rules of its base commit, its own only adding to them', () => {
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const scope = /^ {2}scope:\n((?: {4}.*\n|\n)+)/m.exec(ci)[1];
+  assert.doesNotMatch(scope, /continue-on-error/);
+  assert.match(
+    scope,
+    /if: github\.event_name == 'pull_request'\n +env:\n +BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n +run: git worktree add/,
+  );
+  assert.match(
+    scope,
+    /HEAD_ROOT: \$\{\{ github\.event_name == 'pull_request' && github\.workspace \|\| '' \}\}\n/,
+  );
+  assert.match(
+    ci,
+    /run: git worktree add --quiet --detach "\$RUNNER_TEMP\/base" "\$BASE_SHA"\n/,
+  );
+  assert.match(
+    ci,
+    /node "\$RULES\/\.github\/scripts\/ci-scope\.mjs"\n +grep -q '\^jvm=' "\$GITHUB_OUTPUT"\n/,
+  );
+  assert.match(
+    ci,
+    /RULES: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}\/base', runner\.temp\) \|\| github\.workspace \}\}/,
+  );
+
+  assert.deepEqual(
+    union(
+      { docs: true, sdk: false, jvm: false, checkShards: ['host', 'rest'] },
+      { docs: false, sdk: true, jvm: false, checkShards: ['rest', 'new'] },
+    ),
+    { docs: true, sdk: true, jvm: false, checkShards: ['host', 'rest', 'new'] },
+  );
+
+  const directory = mkdtempSync(join(tmpdir(), 'ci-scope-base-'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const base = join(directory, 'base');
+  const head = join(directory, 'head');
+  const scriptOf = tree => join(tree, '.github/scripts/ci-scope.mjs');
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: head, encoding: 'utf8' }).trim();
+  try {
+    for (const tree of [base, head]) {
+      mkdirSync(join(tree, '.github/workflows'), { recursive: true });
+      cpSync(join(root, '.github/scripts'), join(tree, '.github/scripts'), {
+        recursive: true,
+      });
+      for (const file of [
+        '.github/workflows/ci.yml',
+        'settings.gradle.kts',
+        'build.gradle.kts',
+      ])
+        cpSync(join(root, file), join(tree, file));
+    }
+    // The pull request's rules: nothing for a change to the scripts or the
+    // site, and the stories for one to the licence.
+    const rules = readFileSync(scriptOf(head), 'utf8');
+    writeFileSync(
+      scriptOf(head),
+      rules.replace(
+        'const RULES = [\n',
+        'const RULES = [\n  [/^(?:\\.github\\/scripts|documentation)\\//, []],\n  [/^LICENSE$/, [STORYBOOK]],\n',
+      ),
+    );
+    assert.notEqual(readFileSync(scriptOf(head), 'utf8'), rules);
+    // And a module of its own, which the base's tree does not have.
+    appendFileSync(
+      join(head, 'settings.gradle.kts'),
+      '\ninclude(":brand-new")\nproject(":brand-new").projectDir = file("core/brand-new")\n',
+    );
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const before = git('rev-parse', 'HEAD');
+    const scoped = path => {
+      git('checkout', '-q', '--detach', before);
+      mkdirSync(join(head, path, '..'), { recursive: true });
+      appendFileSync(join(head, path), '\n// Changed.\n');
+      git('add', path);
+      git('commit', '-qm', path);
+      const output = join(directory, 'output');
+      rmSync(output, { force: true });
+      execFileSync(process.execPath, [scriptOf(base)], {
+        cwd: head,
+        env: {
+          ...process.env,
+          BASE_SHA: before,
+          HEAD_SHA: git('rev-parse', 'HEAD'),
+          EVENT_NAME: 'pull_request',
+          HEAD_ROOT: head,
+          GITHUB_OUTPUT: output,
+        },
+      });
+      return Object.fromEntries(
+        readFileSync(output, 'utf8')
+          .trimEnd()
+          .split('\n')
+          .map(line => line.split('=')),
+      );
+    };
+    // What its own rules turn off stays on.
+    const script = scoped('.github/scripts/ci-scope.mjs');
+    assert.ok(
+      ['typescript', 'docs', 'jvm', 'workflows'].every(
+        key => script[key] === 'true',
+      ),
+      JSON.stringify(script),
+    );
+    assert.equal(scoped('documentation/docs/en/index.md').docs, 'true');
+    // The shards are those of the pull request's modules, by the base's rules.
+    assert.deepEqual(
+      JSON.parse(
+        scoped('core/brand-new/src/test/kotlin/NewTest.kt').checkShards,
+      ),
+      ['rest'],
+    );
+    assert.ok(JSON.parse(script.checkShards).includes('host'));
+    // What they turn on is on, and nothing else.
+    const licence = scoped('LICENSE');
+    assert.deepEqual(
+      Object.keys(licence).filter(key => licence[key] === 'true'),
+      ['storybook'],
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -927,11 +1099,17 @@ test("a library's own tests, goldens and scripts rerun only that package", () =>
 });
 
 test('the unit matrix reruns a package and the packages built on it', () => {
-  const every = ['wow-client', 'wow-react', 'wow-generator', 'wow-view-store'];
-  // The client's sources reach the hooks, the generator and the view store,
-  // which import its dist; the generator's reach the view store too, whose
-  // generated client is held to what it writes; the others' reach only
-  // themselves.
+  const every = [
+    'wow-client',
+    'wow-react',
+    'wow-generator',
+    'wow-view-store',
+    'wow-ai-tools',
+  ];
+  // The client's sources reach the hooks, the generator, the view store and
+  // ai-tools, which import its dist; the generator's reach the view store too,
+  // whose generated client is held to what it writes; view-engine sources reach
+  // ai-tools; the others' reach only themselves.
   assert.deepEqual(unitPackages(['typescript/wow-client/src/index.ts']), every);
   assert.deepEqual(unitPackages(['typescript/wow-client/package.json']), every);
   assert.deepEqual(unitPackages(['typescript/wow-react/src/index.ts']), [
@@ -945,6 +1123,12 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     unitPackages(['typescript/wow-view-store/src/wowViewStore.ts']),
     ['wow-view-store'],
   );
+  assert.deepEqual(unitPackages(['typescript/wow-ai-tools/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
+  assert.deepEqual(unitPackages(['typescript/wow-view-engine/src/index.ts']), [
+    'wow-ai-tools',
+  ]);
   // A library's own tests, goldens and scripts rerun only that library.
   assert.deepEqual(
     unitPackages(['typescript/wow-client/test/dsl/filter.test.ts']),
@@ -1014,7 +1198,7 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   // No package without the sdk scope, and a package whenever it is on: the
   // matrix is never empty for a job that runs.
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
+    'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
     'typescript/storybook/stories/view-engine/Home.stories.tsx',
     'core/kernel/src/main/kotlin/A.kt',
@@ -1029,11 +1213,10 @@ test('the unit matrix reruns a package and the packages built on it', () => {
 
 test('a path inside a published package runs the Package job without the unit matrix', () => {
   for (const path of [
-    'typescript/wow-view-engine/src/index.ts',
-    'typescript/wow-view-engine/package.json',
     'typescript/wow-view-engine/README.md',
     'typescript/wow-view-engine/test/setup.ts',
     'typescript/wow-react/README.md',
+    'typescript/wow-ai-tools/README.md',
   ]) {
     assert.ok(scopes([path]).package, path);
     assert.ok(!scopes([path]).sdk, path);
@@ -1205,16 +1388,23 @@ test('every source a TypeScript test reads selects its job', () => {
     ['typescript/wow-react', unit('wow-react')],
     ['typescript/wow-generator', unit('wow-generator')],
     ['typescript/wow-view-store', unit('wow-view-store')],
+    ['typescript/wow-ai-tools', unit('wow-ai-tools')],
     [
       'typescript/wow-view-engine',
       path =>
         scopes([path]).viewEngine ||
         (path.startsWith('documentation/') && scopes([path]).viewEngineDocs),
     ],
+    ['typescript/storybook', path => scopes([path]).storybook],
+    ['documentation/test', path => scopes([path]).docs],
     ['platform/ops/console', path => scopes([path]).opsConsole],
     [
       'platform/analytics/catalog/console',
       path => scopes([path]).catalogConsole,
+    ],
+    [
+      'platform/analytics/insights/console',
+      path => scopes([path]).insightsConsole,
     ],
     ['examples/eshop/web', path => scopes([path]).jvm || scopes([path]).sdk],
   ];
@@ -1222,6 +1412,7 @@ test('every source a TypeScript test reads selects its job', () => {
     /^(?:api|compiler|core|query|backends|edge|host|extensions|migration|platform|examples?|typescript|test|documentation|skills|deploy)\//;
   const LITERAL = /['"`]([^'"`\n$]+\.[a-z]{2,5})['"`]/g;
   const TEMPLATE = /`([^`\n]*\$\{[^`\n]*\.[a-z]{2,5})`/g;
+  const DIR_TEMPLATE = /`([^`\n]*\/)\$\{[^}]+\}`/g;
   const TEST = /(?:^|\/)(?:test|e2e)\/|\.test\.[cm]?[jt]sx?$/;
   const problems = [];
   let reads = 0;
@@ -1261,26 +1452,45 @@ test('every source a TypeScript test reads selects its job', () => {
       const source = readFileSync(join(root, file), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(^|[^:])\/\/.*$/gm, '$1');
-      for (const [, literal] of source.matchAll(LITERAL)) {
-        let path = literal.startsWith('.')
-          ? join(file, '..', literal)
+      const literals = [...source.matchAll(LITERAL)].map(([, lit]) => lit);
+      for (const literal of literals) {
+        const candidates = literal.startsWith('.')
+          ? [...new Set([join(file, '..', literal), join(dir, literal)])]
           : TOP.test(literal)
-            ? literal
-            : undefined;
-        if (!path) continue;
-        // Another package's build: its sources.
-        path = path.replace(
-          /^(typescript\/[^/]+)\/dist\/.*/,
-          '$1/src/index.ts',
-        );
-        if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
-        reads++;
-        if (!runs(path)) problems.push(`${file} reads ${path}`);
+            ? [literal]
+            : [];
+        for (const rawPath of candidates) {
+          // Another package's build: its sources.
+          const path = rawPath.replace(
+            /^(typescript\/[^/]+)\/dist\/.*/,
+            '$1/src/index.ts',
+          );
+          if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
+          reads++;
+          if (!runs(path)) problems.push(`${file} reads ${path}`);
+        }
       }
       for (const [, template] of source.matchAll(TEMPLATE)) {
         for (const path of expandTemplate(file, dir, template)) {
           templateReads++;
           if (!runs(path)) problems.push(`${file} reads ${path}`);
+        }
+      }
+      for (const [, prefix] of source.matchAll(DIR_TEMPLATE)) {
+        const baseCandidates = prefix.startsWith('.')
+          ? [...new Set([join(file, '..', prefix), join(dir, prefix)])]
+          : TOP.test(prefix)
+            ? [prefix]
+            : [];
+        for (const base of baseCandidates) {
+          if (base.startsWith(`${dir}/`) || base.startsWith('..')) continue;
+          for (const literal of literals) {
+            if (literal.startsWith('.') || literal.startsWith('/')) continue;
+            const path = join(base, literal);
+            if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
+            templateReads++;
+            if (!runs(path)) problems.push(`${file} reads ${path}`);
+          }
         }
       }
     }

@@ -31,7 +31,7 @@ import {
   CONSOLE_CONFIG_PATH,
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
-} from "./config.ts";
+} from "@ahoo-wang/wow-console-kit";
 
 function jsonResponse(status: number, body: string): Response {
   return new Response(body, {

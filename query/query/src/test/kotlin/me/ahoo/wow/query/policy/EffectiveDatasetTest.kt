@@ -1,0 +1,150 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.policy
+
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.Projection
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.UnavailableDatasetQueryGateway
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+internal class EffectiveDatasetTest {
+    private val regionAttr: AccessAttribute.Single<Any, String> =
+        AccessAttribute.single("region", String::class.java)
+
+    private val dataset: QueryDataset = QueryDataset.of(AggregateType("analytics", "orders")) {
+        tenant("tenantId")
+        identity("id")
+        lineage(QueryDatasetLineage.NONE)
+        storage(InMemoryDatasetStorage.binding("orders"))
+        field("id") { types(QueryValueType.STRING) }
+        field("tenantId") { types(QueryValueType.STRING) }
+        field("region") { types(QueryValueType.STRING) }
+        field("secret") {
+            types(QueryValueType.STRING)
+            aliases("hidden")
+        }
+        field("email") { types(QueryValueType.STRING) }
+    }
+
+    @Test
+    fun `unrestricted projection allows everything with empty denied set and MatchAllFilter`() {
+        val effective = EffectiveDataset.unrestricted(dataset)
+        effective.dataset.assert().isSameAs(dataset)
+        effective.decision.assert().isSameAs(DatasetPolicyDecision.ALLOW)
+        effective.hidesGroups.assert().isFalse()
+        effective.protectsPosition.assert().isFalse()
+        effective.rowFilter.assert().isSameAs(MatchAllFilter)
+        ("secret" in effective.denied).assert().isFalse()
+        effective.requirePositionAllowed()
+    }
+
+    @Test
+    fun `EffectiveDataset enforces denied aliases, position guard, row filter, masking, and windows`() {
+        val decision = DatasetPolicyDecision.of(
+            authorized = true,
+            rowFilter = AccessPredicate.Comparison(regionAttr, AccessOperator.EQUAL, listOf("EU")),
+            columnActions = mapOf(
+                "secret" to ColumnAction.DENY,
+                "email" to ColumnAction.REDACT,
+                "id" to ColumnAction.MASK,
+            ),
+            minGroupCount = 5,
+        )
+        val effective = EffectiveDataset.of(dataset, decision)
+
+        effective.hidesGroups.assert().isTrue()
+        effective.protectsPosition.assert().isTrue()
+        ("secret" in effective.denied).assert().isTrue()
+        ("hidden" in effective.denied).assert().isTrue()
+        ("email" in effective.denied).assert().isFalse()
+        effective.rowFilter.assert().isEqualTo(EqualFilter(QueryField("region"), "EU"))
+
+        assertThrows<ReadDeniedException> { effective.requirePositionAllowed() }
+        assertThrows<ReadDeniedException> {
+            val projected = ListQuery(
+                MatchAllFilter,
+                projection = Projection(include = listOf(QueryField("hidden"))),
+            )
+            effective.admitQuery(projected)
+        }
+        assertThrows<ReadDeniedException> {
+            val windowed = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("region"), "region")),
+                metrics = listOf(
+                    AggregationMetric.Count.of("c"),
+                    AggregationMetric.Derived("share", DerivedExpression.Total("c")),
+                ),
+            )
+            effective.admitQuery(windowed)
+        }
+
+        val row = WowJson.mapper.createObjectNode().apply {
+            put("id", "ord-1")
+            put("secret", "top-secret")
+            put("email", "a@b.com")
+            put("region", "EU")
+        }
+        val applied = effective.applyRecord(row)
+        applied.has("secret").assert().isFalse()
+        applied["email"].isNull.assert().isTrue()
+        applied["id"].asString().assert().isEqualTo("***")
+        applied["region"].asString().assert().isEqualTo("EU")
+    }
+
+    @Test
+    fun `UnavailableDatasetQueryGateway returns caller EffectiveDataset and deniedColumns from one evaluation`() =
+        runTest {
+            var calls = 0
+            val resolver = DatasetPolicyResolver { _, _, _ ->
+                calls++
+                DatasetPolicyDecision.of(columnActions = mapOf("secret" to ColumnAction.DENY))
+            }
+            val gateway = UnavailableDatasetQueryGateway(
+                dataset = dataset.withUnavailable("rebuilding"),
+                policyResolver = resolver,
+            )
+            val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
+
+            val effective = gateway.effectiveDataset(caller)
+            effective.assert().isNotNull()
+            ("secret" in effective!!.denied).assert().isTrue()
+            calls.assert().isEqualTo(1)
+
+            val denied = gateway.deniedColumns(caller)
+            denied.assert().isNotNull()
+            ("hidden" in denied!!).assert().isTrue()
+            calls.assert().isEqualTo(2)
+        }
+}

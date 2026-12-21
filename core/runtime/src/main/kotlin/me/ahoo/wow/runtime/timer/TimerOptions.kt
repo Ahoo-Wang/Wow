@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.timer
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.RetryDefaults
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import kotlin.time.Duration
@@ -50,6 +51,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@Poko
 class TimerOptions @InternalWowApi constructor(
     val pollInterval: Duration = 1.seconds,
     val lookahead: Duration = 30.seconds,
@@ -93,29 +95,6 @@ class TimerOptions @InternalWowApi constructor(
         maxEarlyWait: Duration = this.maxEarlyWait,
         maxBusyRetries: Int = this.maxBusyRetries,
     ): TimerOptions = TimerOptions(
-        pollInterval,
-        lookahead,
-        retry,
-        expiresAfter,
-        batch,
-        parallelism,
-        maxFireRate,
-        claimTtl,
-        maxEarlyWait,
-        maxBusyRetries,
-    )
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TimerOptions && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "TimerOptions(pollInterval=$pollInterval, lookahead=$lookahead, retry=$retry, " +
-            "expiresAfter=$expiresAfter, batch=$batch, parallelism=$parallelism, maxFireRate=$maxFireRate, " +
-            "claimTtl=$claimTtl, maxEarlyWait=$maxEarlyWait, maxBusyRetries=$maxBusyRetries)"
-
-    private fun valueFields(): List<Any?> = listOf(
         pollInterval,
         lookahead,
         retry,

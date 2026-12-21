@@ -330,6 +330,52 @@ describe("the shop when a read of another service does not answer (#9107)", () =
     expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("reloads categories on retry even if categories is still loading when products fail", async () => {
+    let down = true;
+    let releaseInitialCategories: () => void = () => {};
+    let categoryCalls = 0;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } },
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { total: 1, exact: true, list: [MUG] } },
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
+    ]);
+    const slowFirstCategories: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/eshop-catalog/category/snapshot/query") && ++categoryCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseInitialCategories = resolve;
+          init?.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+      return transport(input, init);
+    };
+    renderShop("/", ALICE, slowFirstCategories);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The catalog service did not answer");
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    releaseInitialCategories();
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("the shop's categories past one answer (#9120)", () => {

@@ -17,6 +17,7 @@ import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * How a governed joined source's access policy composes with a wide-table dataset's rows.
@@ -63,6 +64,7 @@ enum class DatasetAccessSourceRole {
  * `__access_<a>_` column prefix and raw column name inlined in the compiled view, dependent exposed dataset columns,
  * and optional declarative Layer 1 [accessRule] IR for zero-RPC local evaluation.
  */
+@Poko
 class QueryDatasetAccessSource @InternalWowApi constructor(
     val alias: String,
     val aggregate: AggregateType,
@@ -90,31 +92,6 @@ class QueryDatasetAccessSource @InternalWowApi constructor(
             }
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryDatasetAccessSource && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "QueryDatasetAccessSource(alias=$alias, aggregate=$aggregate, role=$role, mode=$mode, " +
-            "allowUnmatched=$allowUnmatched, accessColumnPrefix=$accessColumnPrefix, " +
-            "rawAccessColumn=$rawAccessColumn, dependentColumns=$dependentColumns, " +
-            "accessRule=$accessRule, ownership=$ownership, service=$service)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        alias,
-        aggregate,
-        role,
-        mode,
-        allowUnmatched,
-        accessColumnPrefix,
-        rawAccessColumn,
-        dependentColumns,
-        accessRule,
-        ownership,
-        service,
-    )
 
     companion object {
         /** A [QueryDatasetAccessSource] of the given values. */

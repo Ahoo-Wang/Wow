@@ -16,6 +16,7 @@ package me.ahoo.wow.api.client
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.WaitPlan
@@ -50,6 +51,7 @@ import kotlin.time.toKotlinDuration
  * the entries that take a command build it with (`context.call(command, id) { ... }`, `client.wait(command, id)`), or with
  * [of], [builder] or [to]; the constructor is internal to Wow. Fields may be added.
  */
+@Poko
 class CommandRequest<C : Any> @InternalWowApi constructor(
     val command: C,
     val aggregateId: String? = null,
@@ -92,18 +94,10 @@ class CommandRequest<C : Any> @InternalWowApi constructor(
     fun toBuilder(): Builder<C> = Builder(command).aggregateId(aggregateId).type(type).targetScope(targetScope)
         .wait(wait).timeout(timeout).requestId(requestId).expectedVersion(expectedVersion)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandRequest<*> && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // The command named by its class alone: its body holds the command's write-only values and the domain's data.
     override fun toString(): String =
         "CommandRequest(command=${command.javaClass.name}, aggregateId=$aggregateId, type=$type, targetScope=$targetScope, " +
             "wait=$wait, timeout=$timeout, requestId=$requestId, expectedVersion=$expectedVersion)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(command, aggregateId, type, targetScope, wait, timeout, requestId, expectedVersion)
 
     /**
      * Builds a [CommandRequest], one setter per field; [build] checks it as the constructor does. It is also the

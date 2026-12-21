@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * A bounded count of the matches of [filter].
@@ -27,6 +28,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * val query = CountQuery.of(EqualFilter.of(QueryField("state.status"), value), limit = 1000)
  * ```
  */
+@Poko
 class CountQuery @InternalWowApi constructor(
     override val filter: FilterExpression = MatchAllFilter,
     val limit: Int? = null,
@@ -38,15 +40,6 @@ class CountQuery @InternalWowApi constructor(
     }
 
     override fun withFilter(newFilter: FilterExpression): CountQuery = CountQuery(newFilter, limit)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CountQuery && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "CountQuery(filter=$filter, limit=$limit)"
-
-    private fun valueFields(): List<Any?> = listOf(filter, limit)
 
     companion object {
         /** A [CountQuery] of the given values. */

@@ -19,7 +19,7 @@ import {
 import { OVERVIEW_WORDS } from "./overview.ts";
 import { PARKED_WORDS } from "./parked.ts";
 import { PARKED_ACTION_WORDS } from "./parkedActions.ts";
-import { scoped, type Locale, type Words } from "./words.ts";
+import { scoped, type Locale, type Words } from "@ahoo-wang/wow-console-kit";
 
 /** Each file's words, under the scope its keys are written in. */
 const WORDS: Readonly<Record<string, Words>> = {

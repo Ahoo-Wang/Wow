@@ -13,15 +13,15 @@
 
 import { Languages, UserRound } from "lucide-react";
 import { Link, NavLink, Outlet } from "react-router";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
+  Badge,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { isOperator, OPERATOR_ROLE } from "@/services/caller.ts";
 import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";

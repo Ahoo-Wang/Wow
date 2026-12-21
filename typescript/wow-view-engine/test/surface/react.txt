@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 126 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — 125 names, from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -37,11 +37,15 @@ type  LeaveGuardState
 type  ManagedInstanceAbilities
 type  ManagedWording
 type  MetricRemoval
+type  MountedAnalysisSurface
+type  MountedDashboardSurface
+type  MountedRecordSurface
+type  MountedSurfaceBase
+type  MountedViewSurface
 type  NewViewOptions
 type  OpenViewOptions
 type  OpenViewState
 type  PendingAction
-type  PendingActionFormOptions
 type  PendingFieldOptions
 value PreferencesUnread
 type  QuestionEditing
@@ -50,13 +54,10 @@ type  RecordActionTable
 type  RecordActionsController
 type  RecordActionsOptions
 type  RecordBulkActionContext
-type  RecordDetailBridgeHandle
 type  RecordDetailControl
 type  RecordDetailPlacement
-type  RecordDetailReport
 type  RecordDetailSection
 type  RecordDetailSectionContext
-type  RecordDetailStatus
 type  RecordExportController
 type  RecordExportExtent
 type  RecordExportExtents
@@ -70,7 +71,6 @@ type  RecordRowActionContext
 type  RecordTableController
 type  RecoveredWrite
 type  RefreshController
-type  ReportRecordDetail
 type  RowActionView
 type  SaveAbilities
 type  SaveCommandState
@@ -78,12 +78,16 @@ type  SaveCommands
 type  SettledWrite
 type  SnapshotOf
 type  SplitOption
-type  SurfaceCapabilitiesOverlay
+type  SurfaceDetailBridge
+type  SurfaceExploreBridge
+type  SurfaceHostContextData
+type  SurfaceHostDatasetSummary
+type  SurfaceHostRole
+value SurfaceScope
+type  SurfaceScopeProps
+type  SurfaceSwitchResult
 type  ToggleSelectionOptions
 type  ToggleSortOptions
-value ToolRegistryContext
-value ToolSurfaceScope
-type  ToolSurfaceScopeProps
 type  UseDatasetsOptions
 type  UseViewListOptions
 type  ViewListPreferences
@@ -94,6 +98,8 @@ type  ViewManagerController
 type  ViewManagerOptions
 type  ViewOrigin
 type  ViewRuntimeStore
+type  ViewSurfaceHost
+value ViewSurfaceHostContext
 type  WorkbenchController
 type  WorkbenchOptions
 value browserRuntimeEnvironment
@@ -101,7 +107,6 @@ value documentVisibility
 value isPreferencesUnread
 value useAnalysisEditor
 value useAnalysisResult
-value useAttachSurfaceCapabilities
 value useCreateViewEngine
 value useDashboard
 value useDatasets
@@ -110,19 +115,13 @@ value useFilterEditor
 value useLeaveGuard
 value useOpenView
 value useRecordActions
-value useRecordDetailBridge
 value useRecordExport
 value useRecordKanban
 value useRecordTable
-value useRegisterDashboard
-value useRegisterForm
-value useRegisterPendingActionForm
-value useRegisterSurface
-value useRegisterWorkbench
-value useReportRecordDetail
+value useRegisterMountedActionController
+value useRegisterMountedSurface
 value useSaveCommands
-value useScopedToolRegistry
-value useToolRegistry
+value useSurfaceHost
 value useViewList
 value useViewManager
 value useViewRuntime

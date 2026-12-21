@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -44,6 +45,7 @@ import me.ahoo.wow.spi.timer.TimerStore
  * snapshot targets the host configures, is internal to Wow.
  */
 @WowSpi
+@Poko
 class ContextBackends @InternalWowApi constructor(
     val log: EventLog,
     val checkpoints: CheckpointStore,
@@ -130,17 +132,9 @@ class ContextBackends @InternalWowApi constructor(
         snapshotTails,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ContextBackends && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     override fun toString(): String =
         "ContextBackends(log=$log, checkpoints=$checkpoints, leases=$leases, ledger=$ledger, snapshots=$snapshots, " +
             "reservations=$reservations, timers=$timers, store=$store, groups=$groups, stores=$stores)"
-
-    private fun valueFields(): List<Any?> =
-        listOf(log, checkpoints, leases, ledger, snapshots, reservations, timers, store, groups, stores, snapshotTails)
 
     companion object {
         /** The name of the store of a context's default log group when the host names none. */
@@ -242,6 +236,7 @@ class SnapshotTailReaders @InternalWowApi constructor(
  * internal to Wow.
  */
 @WowSpi
+@Poko
 class LogGroupBackends @InternalWowApi constructor(
     val store: String,
     val types: Set<AggregateType>,
@@ -267,17 +262,6 @@ class LogGroupBackends @InternalWowApi constructor(
         timers: TimerStore? = this.timers,
         reservations: ReservationStore? = this.reservations,
     ): LogGroupBackends = LogGroupBackends(store, types, log, checkpoints, ledger, timers, reservations)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LogGroupBackends && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "LogGroupBackends(store=$store, types=$types, log=$log, checkpoints=$checkpoints, ledger=$ledger, " +
-            "timers=$timers, reservations=$reservations)"
-
-    private fun valueFields(): List<Any?> = listOf(store, types, log, checkpoints, ledger, timers, reservations)
 }
 
 /** Opens the [ContextBackends] of each bounded context the node hosts; the host closes what it opened. */

@@ -20,6 +20,9 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -101,7 +104,7 @@ class UnprobedClassesTest {
         warningsOf(WnCoded::class.java).assert().containsExactly(
             "The build could not probe ${WnCoded::class.java.name} by a snapshot round trip: its constructor's " +
                 "parameter code (${UpCode::class.java.name}) has no value the build can make. The checks that a " +
-                "snapshot holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves " +
+                "snapshot or the event log holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves " +
                 "out for some values, one @JsonSetter(nulls) skips) went only as far as the build can tell without one.",
         )
     }

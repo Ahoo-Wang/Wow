@@ -20,6 +20,13 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
+import me.ahoo.wow.manifest.tools.schema.QueryAliasPlaces
+import me.ahoo.wow.manifest.tools.schema.QueryIndexes
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SensitiveLeaves
+import me.ahoo.wow.manifest.tools.schema.UnmaskableSensitives
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory

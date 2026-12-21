@@ -136,6 +136,8 @@ abstract class EventQueryFixtures internal constructor() {
                                 schema = Manifest.schemaRef("tck.ItemAdded")
                             ),
                             EventManifest("OrderPaid", revision = 2, schema = Manifest.schemaRef("tck.OrderPaid")),
+                            EventManifest("ItemLabelled", schema = Manifest.schemaRef("tck.ItemLabelled")),
+                            EventManifest("ItemTagged", schema = Manifest.schemaRef("tck.ItemTagged")),
                         ),
                         retired = listOf("LegacyNoted"),
                         access = listOf(
@@ -165,6 +167,14 @@ abstract class EventQueryFixtures internal constructor() {
                 "properties" to mapOf("sku" to mapOf("type" to "string"), "qty" to mapOf("type" to "integer")),
             ),
             "tck.OrderPaid" to mapOf("type" to "object", "properties" to mapOf("amount" to mapOf("type" to "integer"))),
+            // `meta.tag` a string in one, and below a free object in the other (#10159, #10196).
+            "tck.ItemLabelled" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "meta" to mapOf("type" to "object", "properties" to mapOf("tag" to mapOf("type" to "string"))),
+                ),
+            ),
+            "tck.ItemTagged" to mapOf("type" to "object", "properties" to mapOf("meta" to mapOf("type" to "object"))),
         ),
     )
 

@@ -1,0 +1,284 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  defineConfirmedTool,
+  type ConfirmedPlanOutcome,
+  type ConfirmedToolSpec,
+} from '../../src/core/confirmedTool.js';
+import type {
+  ToolCallContext,
+  ToolJsonObject,
+} from '../../src/core/contract.js';
+
+function ctx(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
+  return {
+    signal: new AbortController().signal,
+    ...overrides,
+  };
+}
+
+describe('defineConfirmedTool', () => {
+  it('runs precheck, confirmation, anti-TOCTOU verification, callerEpoch check, and execute', async () => {
+    let clock = 1000;
+    let liveVersion = 'v1';
+    let epoch = 0;
+    let enabled = true;
+    const executed = vi.fn(
+      (
+        _args: ToolJsonObject,
+        _c: ToolCallContext,
+        plan: { id: string; version: string },
+      ) => ({
+        ok: true,
+        ran: `${plan.id}@${plan.version}`,
+      }),
+    );
+
+    const spec: ConfirmedToolSpec<
+      ToolJsonObject,
+      { id: string; version: string },
+      { id: string; version: string }
+    > = {
+      name: 'demo_write',
+      title: 'Demo Write',
+      description: 'Demo confirmed write.',
+      domain: 'view',
+      risk: 'confirm',
+      parameters: { type: 'object', properties: { id: { type: 'string' } } },
+      now: () => clock,
+      abortedMessage: 'aborted',
+      abortedHint: 'retry',
+      staleMissingMessage: 'missing snapshot',
+      staleChangedMessage: 'changed snapshot',
+      staleHint: 'reconfirm',
+      beforeExecute: () =>
+        enabled
+          ? undefined
+          : { ok: false, code: 'forbidden', message: 'disabled' },
+      afterConfirmedAt: args =>
+        args.blocked === true
+          ? { ok: false, code: 'forbidden', message: 'blocked' }
+          : undefined,
+      plan: (args): ConfirmedPlanOutcome<{ id: string; version: string }> => {
+        if (typeof args.id !== 'string') {
+          return {
+            ok: false,
+            code: 'invalid_arguments',
+            message: 'id required',
+            hint: 'pass id',
+          };
+        }
+        return { ok: true, plan: { id: args.id, version: liveVersion } };
+      },
+      fallbackKey: (_args, plan) => `demo#${plan.id}#${plan.version}`,
+      freeze: plan => ({ ...plan }),
+      callerEpochOf: () => epoch,
+      prompt: plan => ({ title: `Write ${plan.id}`, lines: [] }),
+      unavailablePrompt: reason => ({
+        title: `Unavailable: ${reason}`,
+        lines: [],
+      }),
+      matches: (frozen, plan) =>
+        frozen.id === plan.id && frozen.version === plan.version,
+      execute: executed,
+    };
+
+    const tool = defineConfirmedTool(spec);
+
+    // Default precheck delegates to plan()
+    expect(await tool.precheck!({})).toEqual({
+      allowed: false,
+      reason: 'id required',
+    });
+    expect(await tool.precheck!({ id: 'a' })).toEqual({ allowed: true });
+
+    // Unavailable prompt when plan fails during confirmation
+    const unavail = await tool.confirmation!({}, ctx({ callId: 'c0' }));
+    expect(unavail.title).toBe('Unavailable: id required');
+
+    // Aborted signal fails immediately
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ signal: aborted.signal })),
+    ).toMatchObject({
+      ok: false,
+      code: 'aborted',
+      hint: 'retry',
+      hints: ['retry'],
+    });
+
+    // beforeExecute runs before confirmedAt
+    enabled = false;
+    expect(await tool.execute({ id: 'a' }, ctx())).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      message: 'disabled',
+    });
+    enabled = true;
+
+    // Missing confirmedAt fails
+    expect(await tool.execute({ id: 'a' }, ctx())).toMatchObject({
+      ok: false,
+      code: 'confirmation_required',
+    });
+
+    // afterConfirmedAt runs after confirmedAt
+    expect(
+      await tool.execute(
+        { id: 'a', blocked: true },
+        ctx({ confirmedAt: 1000 }),
+      ),
+    ).toMatchObject({ ok: false, code: 'forbidden', message: 'blocked' });
+
+    // Plan failure during execute returns structured error
+    expect(await tool.execute({}, ctx({ confirmedAt: 1000 }))).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: 'id required',
+      hint: 'pass id',
+    });
+
+    // Missing snapshot -> stale_confirmation with missing message
+    expect(
+      await tool.execute(
+        { id: 'a' },
+        ctx({ callId: 'missing', confirmedAt: 1000 }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing snapshot',
+    });
+
+    // Happy path with callId
+    const prompt = await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c1' }));
+    expect(prompt.title).toBe('Write a');
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ callId: 'c1', confirmedAt: 1001 })),
+    ).toEqual({ ok: true, ran: 'a@v1' });
+    expect(executed).toHaveBeenCalledTimes(1);
+
+    // confirmedAt < shownAt -> stale_confirmation
+    clock = 2000;
+    await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c2' }));
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ callId: 'c2', confirmedAt: 1999 })),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'changed snapshot',
+    });
+
+    // callerEpoch change -> stale_confirmation
+    await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c3' }));
+    epoch = 1;
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ callId: 'c3', confirmedAt: 2001 })),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'changed snapshot',
+    });
+
+    // Live version drift -> stale_confirmation
+    await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c4' }));
+    liveVersion = 'v2';
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ callId: 'c4', confirmedAt: 2002 })),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'changed snapshot',
+    });
+
+    // discardConfirmation with callId removes snapshot
+    await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c5' }));
+    await tool.discardConfirmation!({ id: 'a' }, ctx({ callId: 'c5' }));
+    expect(
+      await tool.execute({ id: 'a' }, ctx({ callId: 'c5', confirmedAt: 2003 })),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing snapshot',
+    });
+
+    // No-callId bounded shownByArgs tracking and discard even after version drift
+    for (let i = 0; i < 18; i++) {
+      await tool.confirmation!({ id: `item-${i}` }, ctx());
+    }
+    liveVersion = 'v3';
+    await tool.discardConfirmation!({ id: 'item-17' }, ctx());
+    liveVersion = 'v2';
+    expect(
+      await tool.execute({ id: 'item-17' }, ctx({ confirmedAt: 2004 })),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing snapshot',
+    });
+  });
+
+  it('supports replanOnExecute: false with liveCallerEpoch invalidation and fallback discard', async () => {
+    let epoch = 0;
+    const tool = defineConfirmedTool<ToolJsonObject, string, string>({
+      name: 'frozen_export',
+      title: 'Frozen Export',
+      description: 'Delivers frozen payload.',
+      domain: 'view',
+      risk: 'destructive',
+      parameters: { type: 'object', properties: {} },
+      requireConfirmedAt: false,
+      replanOnExecute: false,
+      abortedMessage: 'aborted',
+      staleMissingMessage: 'missing export',
+      staleChangedMessage: 'caller changed',
+      staleHint: 're-export',
+      plan: () => ({ ok: true, plan: 'csv-data' }),
+      fallbackKey: () => 'export#key',
+      fallbackKeyWithoutPlan: () => 'export#key',
+      freeze: plan => plan,
+      callerEpochOf: () => epoch,
+      liveCallerEpoch: () => epoch,
+      prompt: () => ({ title: 'Export', lines: [] }),
+      unavailablePrompt: reason => ({ title: reason, lines: [] }),
+      execute: (_args, _ctx, _plan, frozen) => ({ ok: true, data: frozen }),
+    });
+
+    await tool.confirmation!({}, ctx());
+    expect(await tool.execute({}, ctx())).toEqual({
+      ok: true,
+      data: 'csv-data',
+    });
+
+    // Caller switch invalidates frozen export
+    await tool.confirmation!({}, ctx({ callId: 'e1' }));
+    epoch = 1;
+    expect(await tool.execute({}, ctx({ callId: 'e1' }))).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'caller changed',
+    });
+
+    // Discard without callId clears fallback key
+    await tool.confirmation!({}, ctx());
+    await tool.discardConfirmation!({}, ctx());
+    expect(await tool.execute({}, ctx())).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing export',
+    });
+  });
+});

@@ -211,6 +211,7 @@ export function analysisProbeLimit(
  * something draws it, so a bar chart or a plain table costs one query as
  * before, and a dashboard of them no more than it did.
  */
+/** Reports whether `config` asks for whole-series totals or shares. */
 export function asksForWhole(config: AnalysisViewConfig): boolean {
   // Without a dimension the answer is already the whole — one row over
   // every record in the range — and asking again would be the same query.

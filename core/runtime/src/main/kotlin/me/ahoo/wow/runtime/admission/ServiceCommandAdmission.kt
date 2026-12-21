@@ -205,7 +205,8 @@ internal class ServiceCommandAdmission(
      * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
      * caller, which is no caller's request. A command with no caller is admitted: null. A caller [Caller] itself
      * refuses (a blank tenant or subject, a service with no subject) is the sender's mistake, refused with
-     * [FrameworkCodes.COMMAND_MALFORMED] and its own message, as the command's build refuses it (#8089).
+     * [FrameworkCodes.COMMAND_MALFORMED] and its own message, as the command's build refuses it (#8089). So is a marked
+     * record whose caller is a service acting as itself: only a caller's request is relayed, so no node writes one.
      */
     suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
         val caller = try {
@@ -214,7 +215,12 @@ internal class ServiceCommandAdmission(
             val message = refused.message ?: "Its caller is refused."
             return CallerRefusal(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
         } ?: return null
-        callPermitRefusal(model, type, wire, caller)?.let { return it }
+        if (wire.relayed && caller.service) {
+            val message = "It is marked as a caller's request a service relayed, and its caller ${caller.subject} is a " +
+                "service acting as itself."
+            return CallerRefusal(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
+        }
+        callPermitRefusal(model, type, caller)?.let { return it }
         if (wire.relayed) {
             // The port's refusals of the caller before admission, in its order (Authenticator, #7786).
             (Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller))?.let {
@@ -341,10 +347,9 @@ internal class ServiceCommandAdmission(
     private fun callPermitRefusal(
         model: AggregateModel<*>,
         type: CommandType,
-        wire: CommandWire,
         caller: Caller,
     ): CallerRefusal? {
-        if (wire.relayed || !caller.service || isOwnService(caller)) {
+        if (!caller.service || isOwnService(caller)) {
             return null
         }
         val reason = callPermits.refusal(caller, model.type.context, model.type.name, commandNameOf(type))

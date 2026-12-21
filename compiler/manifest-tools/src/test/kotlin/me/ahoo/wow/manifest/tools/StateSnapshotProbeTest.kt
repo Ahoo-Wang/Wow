@@ -20,7 +20,10 @@ import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
+import me.ahoo.wow.manifest.tools.probe.StateSnapshotProbe
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.type.TypeBindings
@@ -728,8 +731,10 @@ class StateSnapshotProbeTest {
         // No property of Jackson's reaches it: a snapshot loses it, though the probe cannot build the state (#9838).
         found["unseen"].assert().isEqualTo(Why.UNPROBED)
 
+        // Its class's ignorals write it and do not read it back (#10025).
         UnheldStateMembers.problems("s", StaticAllowGettersState::class.java, WrittenModels())
-            .assert().isEmpty()
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("allowed" to Why.UNREAD))
         UnheldStateMembers.problems("s", StaticExcludedState::class.java, WrittenModels())
             .associate { it.name to it.why }
             .assert().isEqualTo(mapOf("dropped" to Why.EXCLUDED))

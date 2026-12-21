@@ -24,7 +24,6 @@ export default defineConfig({
         errors: 'src/errors.ts',
         testing: 'src/testing.ts',
         routes: 'src/routes.ts',
-        tools: 'src/tools.ts',
       },
       formats: ['es'],
       name: 'WowClient',

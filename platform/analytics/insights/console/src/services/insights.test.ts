@@ -13,7 +13,7 @@
 
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_CONSOLE_CONFIG, loadConsoleConfig } from "./config.ts";
+import { DEFAULT_CONSOLE_CONFIG, loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
 import { createInsightsServices, INSIGHTS_DASHBOARD_ID } from "./insights.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {

@@ -15,6 +15,7 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -58,6 +59,7 @@ class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateTyp
  * [owner] and the [space]; and, when its rows are an aggregate's, the [access] of that aggregate. A dataset either
  * names its tenant column or declares that it is tenantless, never both.
  */
+@Poko
 class QueryDatasetScope @InternalWowApi constructor(
     val tenant: QueryField<*>? = null,
     val owner: QueryField<*>? = null,
@@ -103,17 +105,6 @@ class QueryDatasetScope @InternalWowApi constructor(
             accessSources: List<QueryDatasetAccessSource> = emptyList(),
         ): QueryDatasetScope = QueryDatasetScope(tenant, owner, space, tenantless, access, accessSources.toList())
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QueryDatasetScope && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "QueryDatasetScope(tenant=$tenant, owner=$owner, space=$space, tenantless=$tenantless, access=$access, " +
-            "accessSources=$accessSources)"
-
-    private fun valueFields(): List<Any?> = listOf(tenant, owner, space, tenantless, access, accessSources)
 }
 
 /**

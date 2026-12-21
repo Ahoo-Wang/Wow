@@ -129,24 +129,22 @@ export function singleCopyProbe(entries) {
       }
       if (!(storeError instanceof ViewStoreError) || storeError.code !== 'FORBIDDEN')
         failures.push('WowViewStore did not recognize CJS WowProblemError: got ' + storeError?.constructor?.name + ' ' + storeError?.code);
-      const registryCjs = require('@ahoo-wang/wow-view-engine/tool-registry');
-      const registryEsm = await import('@ahoo-wang/wow-view-engine/tool-registry');
-      const reactCjs = require('@ahoo-wang/wow-view-engine/react');
-      const reactEsm = await import('@ahoo-wang/wow-view-engine/react');
-      const toolsCjs = require('@ahoo-wang/wow-view-engine/tools');
-      const toolsEsm = await import('@ahoo-wang/wow-view-engine/tools');
-      if (!Object.is(registryCjs.ToolRegistryContext, reactCjs.ToolRegistryContext))
-        failures.push('ToolRegistryContext differs between CJS /tool-registry and CJS /react');
-      if (!Object.is(registryEsm.ToolRegistryContext, reactEsm.ToolRegistryContext))
-        failures.push('ToolRegistryContext differs between ESM /tool-registry and ESM /react');
-      if (!Object.is(registryCjs.ToolRegistryContext, reactEsm.ToolRegistryContext))
-        failures.push('ToolRegistryContext differs between CJS /tool-registry and ESM /react');
-      if (!Object.is(registryEsm.useToolRegistry, reactEsm.useToolRegistry))
-        failures.push('useToolRegistry differs between ESM /tool-registry and ESM /react');
-      if (!Object.is(registryEsm.createViewToolRegistry, toolsEsm.createViewToolRegistry))
-        failures.push('createViewToolRegistry differs between ESM /tool-registry and ESM /tools');
-      if (!Object.is(registryCjs.createViewToolRegistry, toolsCjs.createViewToolRegistry))
-        failures.push('createViewToolRegistry differs between CJS /tool-registry and CJS /tools');
+      const aiRootCjs = require('@ahoo-wang/wow-ai-tools');
+      const aiRootEsm = await import('@ahoo-wang/wow-ai-tools');
+      const registryCjs = require('@ahoo-wang/wow-ai-tools/registry');
+      const registryEsm = await import('@ahoo-wang/wow-ai-tools/registry');
+      const viewToolsCjs = require('@ahoo-wang/wow-ai-tools/view');
+      const viewToolsEsm = await import('@ahoo-wang/wow-ai-tools/view');
+      if (!Object.is(registryCjs.ToolRegistryContext, registryEsm.ToolRegistryContext))
+        failures.push('ToolRegistryContext differs between CJS and ESM /registry');
+      if (!Object.is(registryEsm.createViewToolRegistry, viewToolsEsm.createViewToolRegistry))
+        failures.push('createViewToolRegistry differs between ESM /registry and ESM /view');
+      if (!Object.is(registryCjs.createViewToolRegistry, viewToolsCjs.createViewToolRegistry))
+        failures.push('createViewToolRegistry differs between CJS /registry and CJS /view');
+      if (!Object.is(aiRootEsm.redactSensitiveValues, registryEsm.redactSensitiveValues))
+        failures.push('redactSensitiveValues differs between ESM root and ESM /registry');
+      if (!Object.is(aiRootCjs.redactSensitiveValues, viewToolsEsm.redactSensitiveValues))
+        failures.push('redactSensitiveValues differs between CJS root and ESM /view');
       if (failures.length > 0) throw new Error(failures.join('; '));
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;

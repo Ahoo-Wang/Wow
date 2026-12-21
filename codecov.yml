@@ -54,6 +54,7 @@ coverage:
           - typescript-wow-generator
           - typescript-wow-view-engine
           - typescript-wow-view-store
+          - typescript-wow-ai-tools
     project:
       default:
         informational: true
@@ -67,6 +68,7 @@ coverage:
           - typescript-wow-generator
           - typescript-wow-view-engine
           - typescript-wow-view-store
+          - typescript-wow-ai-tools
 # The JVM coverage (ci.yml): the `jvm-unit` flag is the check shards' reports (every module's unit tests), the
 # `integration` flag the integration shards' (their container-backed tests). The reports name each source file by
 # its repository path (test/code-coverage-report).
@@ -128,6 +130,8 @@ flag_management:
     - name: typescript-wow-view-engine
       after_n_builds: 1
     - name: typescript-wow-view-store
+      after_n_builds: 1
+    - name: typescript-wow-ai-tools
       after_n_builds: 1
     - name: v10
       carryforward: false
@@ -383,3 +387,9 @@ component_management:
         - typescript/wow-view-store/src/**
       flag_regexes:
         - "^typescript-wow-view-store$"
+    - component_id: wow-ai-tools
+      name: wow-ai-tools
+      paths:
+        - typescript/wow-ai-tools/src/**
+      flag_regexes:
+        - "^typescript-wow-ai-tools$"

@@ -21,13 +21,13 @@ import {
 } from '../runtime/index.js';
 import { drawnResultIssues } from '../runtime/execute.js';
 import {
+  type MountedViewSurface,
   useAnalysisEditor,
   useOpenView,
-  useRegisterSurface,
-  useToolRegistry,
+  useRegisterMountedSurface,
+  useSurfaceHost,
   useViewRuntime,
 } from '../react/index.js';
-import type { SurfaceToolBinding } from '../tools/types.js';
 import { useIsInDetailLayer } from './record/RecordDetail.js';
 import { Button } from './components/button.js';
 import { analysisIssueNamer } from './analysis/issueNames.js';
@@ -194,17 +194,17 @@ function EmbeddedData({
   } = props;
   const data = runtime as ViewRuntime<DataViewConfig>;
   const state = useViewRuntime(data);
-  const toolRegistry = useToolRegistry();
+  const surfaceHost = useSurfaceHost();
   const inDetailLayer = useIsInDetailLayer();
   const surfaceUid = useId();
-  const engineForTools = props.engine;
-  const surfaceBinding = useMemo<SurfaceToolBinding | null>(() => {
-    if (!toolRegistry || !engineForTools) return null;
+  const engineForHost = props.engine;
+  const surfaceBinding = useMemo<MountedViewSurface | null>(() => {
+    if (!surfaceHost || !engineForHost) return null;
     const surfaceRole: 'modal' | 'embed' = inDetailLayer ? 'modal' : 'embed';
     const base = {
       targetId: `embed:${data.definition.id}:${surfaceUid}`,
       surfaceRole,
-      engine: engineForTools,
+      engine: engineForHost,
       // An embedded view has no save: its draft is never work to lose.
       unsavedWork: () => false,
       ...(props.messages ? { textWords: props.messages } : {}),
@@ -225,8 +225,8 @@ function EmbeddedData({
       ? { ...base, kind: 'record', runtime: data }
       : null;
   }, [
-    toolRegistry,
-    engineForTools,
+    surfaceHost,
+    engineForHost,
     data,
     runtime,
     surfaceUid,
@@ -234,7 +234,7 @@ function EmbeddedData({
     props.messages,
     onNavigate,
   ]);
-  useRegisterSurface(surfaceBinding, toolRegistry);
+  useRegisterMountedSurface(surfaceBinding, surfaceHost);
   const messages = useViewMessages();
   const reading = useBindings()(data.definition.id)?.detail;
   const interactive = interaction === 'interactive';

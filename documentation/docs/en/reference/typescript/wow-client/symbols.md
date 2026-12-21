@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 178 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -37,6 +37,7 @@ Every name `@ahoo-wang/wow-client` exports — 178 — with its kind and the fir
 | `CommandRef` | interface | The aggregate a command names: an `AggregateRef` whose `id` is null while admission has not chosen it, as for a creation that leaves its id to the server and was refused before one was chosen. | — |
 | `CommandRejectedError` | class | The command was rejected: its result's status is `rejected`, decided by its aggregate (a business outcome with the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids). | — |
 | `CommandRequest` | interface | One command a `CommandClient` sends, and how: the TypeScript `CommandRequest` of Kotlin's `me.ahoo.wow.api.client`, with the same fields. | — |
+| `CommandRequestPreview` | interface | Resolved HTTP method, target URL, and JSON body that a command request would send. | — |
 | `CommandResult` | interface | The one outward result of a command: what it reached at one hop of its wait chain. | — |
 | `CommandResultStatus` | type, const | A `CommandResultStatus` value. | — |
 | `CommandResultStream` | type | The results of a command's event stream (`Accept: text/event-stream`), one per hop, each event named by its stage. | — |
@@ -153,7 +154,7 @@ Every name `@ahoo-wang/wow-client` exports — 178 — with its kind and the fir
 | `WaitPlan` | class | How far a command is waited for, and for how long: the hops, in order, and a timeout in milliseconds. | — |
 | `WowClientDefaults` | type | Default `WowClientOptions` attached to a `Fetcher`, applied underneath any explicit per-client options passed to a client constructor. | — |
 | `WowClientOptions` | interface | How a client reaches its service. | — |
-| `WowHeaders` | const | The request headers of a Wow service's public port. | — |
+| `WowHeaders` | const | The request and response headers of a Wow service's public port. | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
 | `buildAggregateEventLogQuery` | function | Builds a paged `EventStream` query for aggregate audit and operation log views (`POST /{context}/{aggregate}/events/query`), applying optional aggregate, event-name (`element-match`), operator, and `commitTime` filters and sorting by `commitTime` then `version`. | — |
 | `createAggregateEventLogQuery` | function | Creates a reusable aggregate event-log query handle over an `EventQueryClient` (or any `EventLogQuerySource`), applying default parameters and flattening returned `EventStream` commits. | — |
@@ -179,6 +180,7 @@ Every name `@ahoo-wang/wow-client` exports — 178 — with its kind and the fir
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
 | `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
+| `previewCommandRequest` | function | Resolves the HTTP method, target URL, and JSON body that `request` would send against `command` without issuing any network call. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readAllPages` | function | Collects all records matching `query` across pages into an array, narrowing each record to `query.projection.include` (`Projected`). | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |

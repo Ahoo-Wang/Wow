@@ -30,8 +30,11 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -41,23 +44,24 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resumeWithException
 
 /**
- * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 [client]:
+ * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 `client`:
  *
  * - the sources are the tables and views of [databases] that `system.tables` lists, but for the materialized views
  *   (their data is in the tables they write `TO`), ClickHouse's dot-prefixed internal or temporary tables (such as
  *   `.inner.*`, `.inner_id.*`, `.tmp.inner_id.*`), and `wow_catalog` itself;
  * - a table's columns are `system.columns`', in order;
  * - the `wow_catalog` rows of a table are those of format 1 in its database's `wow_catalog`, the last each account
- *   wrote of one content ([lastRows]): a row written again is one row, and no account's row hides another's. A database
- *   without `wow_catalog` has none.
- *   Its rows are read only from a table whose `writer` is `MATERIALIZED currentUser()` on a `ReplacingMergeTree`,
- *   as the ClickHouse sink creates it: the column is what makes a row say who inserted it, which the trust rules
- *   read. A `wow_catalog` of another shape is refused, naming it ([catalogRows]).
+ *   wrote of one content ([ClickHouseCatalogProtocol.lastRowsSql]): a row written again is one row, and no account's
+ *   row hides another's. A database without `wow_catalog` has none. Its rows are read only from a table whose `writer`
+ *   is `MATERIALIZED currentUser()` on a `ReplacingMergeTree`, as the ClickHouse sink creates it: the column is what
+ *   makes a row say who inserted it, which the trust rules read. A `wow_catalog` of another shape is refused, naming
+ *   it ([catalogRows]).
  *
  * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], under settings that keep the ClickHouse user's
- * profile from leaving rows out, answering earlier ones or writing them otherwise ([READ]): a row left out may be the one
- * that says an access policy decides a table's rows.
+ * profile from leaving rows out, answering earlier ones or writing them otherwise ([READ]): a row left out may be the
+ * one that says an access policy decides a table's rows.
  */
+@OptIn(InternalWowApi::class)
 class ClickHouseWarehouseCatalog(
     private val client: Client,
     override val connection: String,
@@ -78,7 +82,7 @@ class ClickHouseWarehouseCatalog(
         val policyChecked: Boolean = false,
     ) {
         val hasAllOptionalColumns: Boolean
-            get() = state == CatalogState.TRUSTWORTHY && OPTIONAL_ACCESS_COLUMNS.all { it in columns }
+            get() = state == CatalogState.TRUSTWORTHY && ClickHouseCatalogProtocol.hasAllOptionalColumns(columns)
     }
 
     private data class TrustworthyCatalog(
@@ -106,7 +110,7 @@ class ClickHouseWarehouseCatalog(
             "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
             "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
             "ON columns.table = system.tables.name " +
-            "WHERE database = {database:String} AND $SOURCE_TABLES ORDER BY name",
+            "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
         mapOf("database" to database),
     ).map {
         WarehouseTableInfo(it.text("name"), it.text("uuid"), it.text("engine"), it.text("modified"), it.text("columns"))
@@ -116,7 +120,8 @@ class ClickHouseWarehouseCatalog(
         val parameters = mapOf("database" to database, "table" to table)
         val info = rows(
             "SELECT toString(uuid) AS uuid, engine FROM system.tables " +
-                "WHERE database = {database:String} AND name = {table:String} AND $SOURCE_TABLES",
+                "WHERE database = {database:String} AND name = {table:String} " +
+                "AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER}",
             parameters,
         ).firstOrNull() ?: return null
         val columns = rows(
@@ -130,13 +135,13 @@ class ClickHouseWarehouseCatalog(
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
         val check = ensureTrustworthyCatalog(database) ?: return emptyList()
         val initial = queryCatalogRows(database, table, check.columns)
-        if (OPTIONAL_ACCESS_COLUMNS.all { it in check.columns }) {
+        if (ClickHouseCatalogProtocol.hasAllOptionalColumns(check.columns)) {
             observedMaxWrittenAt.remove(database)
             return initial
         }
         val maxWrittenAt = initial.asSequence().map(CatalogRow::writtenAt).filter(String::isNotBlank).maxOrNull()
         val sawNewerWrite = recordNewerWrittenAt(database, maxWrittenAt)
-        val hasPolicyRow = initial.any { it.access == POLICY_ACCESS }
+        val hasPolicyRow = initial.any { it.access == ClickHouseCatalog.ACCESS_POLICY }
         if (!check.fromCache) {
             if (hasPolicyRow) {
                 markPolicyChecked(database)
@@ -158,12 +163,15 @@ class ClickHouseWarehouseCatalog(
     ): List<CatalogRow> {
         catalogStates.remove(database)
         val refreshed = ensureTrustworthyCatalog(database) ?: return emptyList()
-        if (OPTIONAL_ACCESS_COLUMNS.all { it in refreshed.columns }) {
+        if (ClickHouseCatalogProtocol.hasAllOptionalColumns(refreshed.columns)) {
             observedMaxWrittenAt.remove(database)
         } else if (hasPolicyRow) {
             markPolicyChecked(database)
         }
-        return if (optionalColumnsOf(refreshed.columns) != optionalColumnsOf(previousColumns)) {
+        return if (
+            ClickHouseCatalogProtocol.optionalColumnsOf(refreshed.columns) !=
+            ClickHouseCatalogProtocol.optionalColumnsOf(previousColumns)
+        ) {
             queryCatalogRows(database, table, refreshed.columns)
         } else {
             initial
@@ -209,49 +217,23 @@ class ClickHouseWarehouseCatalog(
         local?.let { Spread(whole, it) }
     }
 
-    /**
-     * The rows of [database]'s `wow_catalog` with their [columns], the last written of each table, content and writer.
-     * Not `FINAL`, which keeps one of each sorting key: a table the sink created before its key held the writer answers
-     * with one account's row in place of another's. Of rows written at the same time, one that says a policy comes first,
-     * and one that says the default rule last;
-     * the rest of the order only makes the answer the same each time.
-     */
-    private fun lastRows(database: String, columns: String): String =
-        "(SELECT $columns, $WRITER FROM ${identifier(database)}.$CATALOG WHERE `database` = {database:String} " +
-            "ORDER BY written_at DESC, access = 'default', access = '', table_uuid, columns_hash " +
-            "LIMIT 1 BY `table`, fingerprint, $WRITER)"
-
     private suspend fun queryCatalogRows(
         database: String,
         table: String,
         columns: Set<String>,
-    ): List<CatalogRow> {
-        val plain = (
-            listOf(
-                "`database`", "`table`", "role", "service", "context", "aggregate", "ownership", "tenant_column",
-                "owner_column", "space_column", "sensitive", "`references`", "event_revisions", "fingerprint",
-                "columns_hash", "access", DECLARED_PATHS,
-            ) + optionalColumnsOf(columns)
-            ).joinToString()
-        return try {
-            rows(
-                "SELECT $plain, $WRITER, toString(c.table_uuid) AS table_uuid, toString(c.written_at) AS written_at " +
-                    "FROM ${lastRows(database, "$plain, format, table_uuid, written_at")} AS c " +
-                    // A table renamed since has its row under its old name, by the uuid it kept.
-                    "WHERE format = $FORMAT AND (`table` = {table:String} OR " +
-                    "c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid IN (SELECT uuid FROM system.tables " +
-                    "WHERE database = {database:String} AND name = {table:String}))",
-                mapOf("database" to database, "table" to table),
-            ).map(::catalogRowOf)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
-            failure: Exception,
-        ) {
-            catalogStates.remove(database)
-            throw failure
-        }
+    ): List<CatalogRow> = try {
+        rows(
+            ClickHouseCatalogProtocol.catalogRowsSql(database, columns),
+            mapOf("database" to database, "table" to table),
+        ).map(::catalogRowOf)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
+        failure: Exception,
+    ) {
+        catalogStates.remove(database)
+        throw failure
     }
 
     override suspend fun catalogChanges(database: String): Map<String, String> {
@@ -260,10 +242,7 @@ class ClickHouseWarehouseCatalog(
         }
         return try {
             val read = rows(
-                // Every row counts, not the last alone: what one writer says of a table stands beside another's.
-                "SELECT `table`, toString(max(written_at)) AS written_at, " +
-                    "toString(sum(cityHash64(c.writer, c.fingerprint, c.access, c.written_at))) AS `rows` " +
-                    "FROM ${lastRows(database, "`table`, fingerprint, access, written_at")} AS c GROUP BY `table`",
+                ClickHouseCatalogProtocol.catalogChangesSql(database),
                 mapOf("database" to database),
             )
             val changes = read.associate { it.text("table") to it.text("written_at") }
@@ -314,7 +293,7 @@ class ClickHouseWarehouseCatalog(
         }
         return try {
             val engineRow = rows(
-                "SELECT engine FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
+                ClickHouseCatalogProtocol.ENGINE_PROBE_SQL,
                 mapOf("database" to database),
             ).firstOrNull()
             if (engineRow == null) {
@@ -323,24 +302,18 @@ class ClickHouseWarehouseCatalog(
             }
             val engine = engineRow.text("engine")
             val columnRows = rows(
-                "SELECT name, default_kind, default_expression FROM system.columns " +
-                    "WHERE database = {database:String} AND table = '$CATALOG'",
+                ClickHouseCatalogProtocol.COLUMNS_PROBE_SQL,
                 mapOf("database" to database),
             )
-            val writer = columnRows.singleOrNull { it.text("name") == WRITER }
+            val writer = columnRows.singleOrNull { it.text("name") == ClickHouseCatalog.WRITER }
                 ?: columnRows.singleOrNull { it.text("name").isEmpty() }
-            val kind = writer?.text("default_kind").orEmpty()
-            val expression = writer?.text("default_expression").orEmpty()
-            check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
-                val found = when {
-                    writer == null -> "no `$WRITER` column"
-                    kind.isEmpty() -> "a plain `$WRITER` column"
-                    else -> "`$WRITER` $kind $expression"
-                }
-                "${identifier(database)}.$CATALOG is not read: the analytics catalog reads one whose `$WRITER` is " +
-                    "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
-                    "this one has $found on $engine."
-            }
+            ClickHouseCatalogProtocol.verifyTrustworthy(
+                database = database,
+                engine = engine,
+                hasWriterColumn = writer != null,
+                writerKind = writer?.text("default_kind").orEmpty(),
+                writerExpression = writer?.text("default_expression").orEmpty(),
+            )
             val columns = columnRows.mapTo(linkedSetOf()) { it.text("name") }
             cacheState(database, CatalogState.TRUSTWORTHY, columns)
             TrustworthyCatalog(columns = columns, fromCache = false, policyChecked = false)
@@ -359,7 +332,7 @@ class ClickHouseWarehouseCatalog(
         freshEntry(database)?.let { return it.state != CatalogState.ABSENT }
         return try {
             val present = rows(
-                "SELECT name FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
+                ClickHouseCatalogProtocol.EXISTS_PROBE_SQL,
                 mapOf("database" to database),
             ).isNotEmpty()
             cacheState(database, if (present) CatalogState.PRESENT else CatalogState.ABSENT)
@@ -388,9 +361,6 @@ class ClickHouseWarehouseCatalog(
             catalogStates[database] = CachedCatalogState(state, clock(), columns)
         }
     }
-
-    private fun optionalColumnsOf(columns: Set<String>): List<String> =
-        OPTIONAL_ACCESS_COLUMNS.filter { it in columns }
 
     private fun recordNewerWrittenAt(database: String, writtenAt: String?): Boolean {
         if (writtenAt == null) {
@@ -439,59 +409,14 @@ class ClickHouseWarehouseCatalog(
     internal companion object {
         /** The engine type of a ClickHouse connection. */
         const val ENGINE: String = "clickhouse"
-        const val CATALOG: String = "wow_catalog"
-        const val FORMAT: Int = 1
-
-        /** The uuid of every table of a database that gives its tables none. */
-        private const val NO_UUID = "00000000-0000-0000-0000-000000000000"
+        const val CATALOG: String = ClickHouseCatalog.TABLE
+        const val FORMAT: Int = ClickHouseCatalog.FORMAT
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
-        private const val WRITER = "writer"
-        private const val DECLARED_PATHS = "declared_paths"
-        private const val ACCESS_ATTRIBUTES = "access_attributes"
-        private const val ACCESS_POLICY_MODE = "access_policy_mode"
-        private const val ACCESS_POLICY_DIGEST = "access_policy_digest"
-        private const val ACCESS_POLICY_RULE = "access_policy_rule"
-        private const val POLICY_ACCESS = "policy"
-        private val OPTIONAL_ACCESS_COLUMNS: List<String> = listOf(
-            ACCESS_ATTRIBUTES,
-            ACCESS_POLICY_MODE,
-            ACCESS_POLICY_DIGEST,
-            ACCESS_POLICY_RULE,
-        )
 
-        /**
-         * What every read sends, whatever the profile says: a read over a limit fails rather than answer part of the
-         * rows, none is answered from the query cache, `FINAL` is asked for by no setting, no limit or filter is added,
-         * and a tuple is written with its names, by which [catalogRowOf] reads it.
-         */
-        internal val READ: Map<String, String> = listOf(
-            "read_overflow_mode",
-            "read_overflow_mode_leaf",
-            "group_by_overflow_mode",
-            "sort_overflow_mode",
-            "distinct_overflow_mode",
-            "set_overflow_mode",
-            "join_overflow_mode",
-            "transfer_overflow_mode",
-            "result_overflow_mode",
-            "timeout_overflow_mode",
-            "timeout_overflow_mode_leaf",
-        ).associateWith { "throw" } + mapOf(
-            "use_query_cache" to "0",
-            "final" to "0",
-            "limit" to "0",
-            "offset" to "0",
-            "additional_table_filters" to "{}",
-            "additional_result_filter" to "",
-            "output_format_json_named_tuples_as_objects" to "1",
-        )
-        private const val MATERIALIZED = "MATERIALIZED"
-        private const val WRITER_EXPRESSION = "currentUser()"
-        private const val REPLACING_ENGINE = "ReplacingMergeTree"
-        private const val SOURCE_TABLES =
-            "engine != 'MaterializedView' AND name != '$CATALOG' AND NOT startsWith(name, '.')"
+        /** Profile-hardening settings applied to every metadata and `wow_catalog` read. */
+        internal val READ: Map<String, String> = ClickHouseCatalogProtocol.READ_SETTINGS
         private val json: JsonMapper = JsonMapper.builder().build()
         private val logger = KotlinLogging.logger {}
 
@@ -509,7 +434,7 @@ class ClickHouseWarehouseCatalog(
                 }
             }
 
-        fun identifier(name: String): String = "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`"
+        fun identifier(name: String): String = ClickHouseCatalogProtocol.identifier(name)
 
         private fun JsonNode.text(name: String): String = get(name)?.asString().orEmpty()
 
@@ -535,19 +460,19 @@ class ClickHouseWarehouseCatalog(
             fingerprint = row.text("fingerprint"),
             columnsHash = row.text("columns_hash"),
             writtenAt = row.text("written_at"),
-            writer = row.text("writer"),
+            writer = row.text(ClickHouseCatalog.WRITER),
             access = row.text("access"),
-            declaredPaths = row.required(DECLARED_PATHS).values().map { it.asString() },
-            accessAttributes = row[ACCESS_ATTRIBUTES]?.values()?.map {
+            declaredPaths = row.required(ClickHouseCatalog.DECLARED_PATHS).values().map { it.asString() },
+            accessAttributes = row[ClickHouseCatalog.ACCESS_ATTRIBUTES]?.values()?.map {
                 SourceAccessAttribute(
                     name = it.text("name"),
                     type = it.text("type"),
                     multiple = it["multiple"]?.booleanValue() == true,
                 )
             }.orEmpty(),
-            accessPolicyMode = row.text(ACCESS_POLICY_MODE),
-            accessPolicyDigest = row.text(ACCESS_POLICY_DIGEST),
-            accessPolicyRule = row.text(ACCESS_POLICY_RULE),
+            accessPolicyMode = row.text(ClickHouseCatalog.ACCESS_POLICY_MODE),
+            accessPolicyDigest = row.text(ClickHouseCatalog.ACCESS_POLICY_DIGEST),
+            accessPolicyRule = row.text(ClickHouseCatalog.ACCESS_POLICY_RULE),
         )
 
         /**

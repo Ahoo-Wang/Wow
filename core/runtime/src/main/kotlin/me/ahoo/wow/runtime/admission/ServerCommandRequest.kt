@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
@@ -56,6 +57,7 @@ import tools.jackson.databind.JsonNode
  *
  * Fields may be added: construct a request with [of], naming the facts it has; the constructor is internal to Wow.
  */
+@Poko
 class ServerCommandRequest @InternalWowApi constructor(
     val context: String,
     val aggregate: String,
@@ -116,22 +118,7 @@ class ServerCommandRequest @InternalWowApi constructor(
         frameworkRequestId,
     )
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is ServerCommandRequest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its body as a CommandBody names it, never a value: it holds the write-only values the caller sent.
-    override fun toString(): String =
-        "ServerCommandRequest(context=$context, aggregate=$aggregate, command=$command, body=$body, " +
-            "caller=$caller, aggregateId=$aggregateId, targetScope=$targetScope, requestId=$requestId, " +
-            "expectedVersion=$expectedVersion, headers=$headers, wait=$wait, trace=$trace, call=$call, " +
-            "tenantId=$tenantId, frameworkRequestId=$frameworkRequestId)"
-
-    private fun valueFields(): List<Any?> = listOf(
-        context, aggregate, command, body, caller, aggregateId, targetScope, requestId, expectedVersion, headers, wait,
-        trace, call, tenantId, frameworkRequestId
-    )
 
     companion object {
         /**
@@ -206,16 +193,10 @@ sealed interface CommandBody {
     }
 
     /** A parsed JSON document. */
+    @Poko
     class Tree @InternalWowApi constructor(val node: JsonNode) : CommandBody {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Tree && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         // Its size alone: the document holds the write-only values the caller sent.
         override fun toString(): String = "Tree(size=${node.size()})"
-
-        private fun valueFields(): List<Any?> = listOf(node)
 
         companion object {
             /** A Tree of the given fields; parameters added later come last, with a default. */
@@ -228,16 +209,10 @@ sealed interface CommandBody {
      * The command object itself: admission takes it as it is, without decoding it, and checks it as it
      * checks a decoded body; it must be of the command type the request names.
      */
+    @Poko
     class Value @InternalWowApi constructor(val command: Any) : CommandBody {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Value && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
         // The command named by its class alone: it holds the command's write-only values.
         override fun toString(): String = "Value(command=${command.javaClass.name})"
-
-        private fun valueFields(): List<Any?> = listOf(command)
 
         companion object {
             /** A Value of the given fields; parameters added later come last, with a default. */
@@ -385,18 +360,9 @@ class CallContext @InternalWowApi constructor(
  * without one ([ServerCommandRequest.frameworkRequestId]).
  */
 @InternalWowApi
+@Poko
 class CallRequest(
     val crossScope: Boolean = false,
     val target: TargetScope? = null,
     val frameworkRequestId: Boolean = false,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CallRequest && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CallRequest(crossScope=$crossScope, target=$target, frameworkRequestId=$frameworkRequestId)"
-
-    private fun valueFields(): List<Any?> = listOf(crossScope, target, frameworkRequestId)
-}
+)

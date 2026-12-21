@@ -25,3 +25,11 @@ data class CreateBrand(@field:NotBlank val name: String)
 /** Renames the brand; the new name is unique too. */
 @Summary("Rename a brand")
 data class RenameBrand(@field:NotBlank val name: String)
+
+/** Deletes the brand and gives its name up, so that another brand may take it; [RestoreBrand] takes both back. */
+@Summary("Remove a brand")
+data object RemoveBrand
+
+/** Restores a removed brand with its name, unless another brand took the name meanwhile. */
+@Summary("Restore a removed brand")
+data object RestoreBrand

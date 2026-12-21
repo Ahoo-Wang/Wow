@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -44,6 +45,7 @@ import me.ahoo.wow.spi.auth.Authorization
  * which its intake authorizes (#7739), carrying the attributes the relaying node resolved, roles included, as that
  * service states them. An authorizer that decides by what a credential proves, such as CoSec's, denies such a caller.
  */
+@Poko
 class CommandAction @InternalWowApi constructor(
     val type: CommandType,
     val ref: AggregateRef,
@@ -83,16 +85,6 @@ class CommandAction @InternalWowApi constructor(
     fun commandIs(commandClass: Class<*>): Boolean = commandClass.isAssignableFrom(type.type)
 
     private fun isIn(set: SystemCommandSet): Boolean = type.type in set || type.name in set.actions
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandAction && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CommandAction(type=$type, ref=$ref, scope=$scope, creation=$creation, vouched=$vouched)"
-
-    private fun valueFields(): List<Any?> = listOf(type, ref, scope, creation, vouched)
 
     companion object {
         /** A CommandAction of the given fields; parameters added later come last, with a default. */
@@ -278,6 +270,7 @@ fun interface CommandValidator {
  * - [caller] is the request's caller, with its claims, when the command carries one: a command a request admitted,
  *   here, on a peer or through a command topic; null for a saga's derived command, a timer's and an older writer's.
  */
+@Poko
 class CommandCandidate @InternalWowApi constructor(
     val type: CommandType,
     val body: Any,
@@ -286,16 +279,9 @@ class CommandCandidate @InternalWowApi constructor(
     val operator: Operator?,
     val caller: Caller?,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandCandidate && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String =
         "CommandCandidate(type=$type, ref=$ref, scope=$scope, operator=$operator, caller=$caller)"
-
-    private fun valueFields(): List<Any?> = listOf(type, body, ref, scope, operator, caller)
 
     /** This CommandCandidate with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

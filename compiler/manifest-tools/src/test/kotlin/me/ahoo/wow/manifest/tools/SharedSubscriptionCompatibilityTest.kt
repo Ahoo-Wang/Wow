@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.SubscriptionStart
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.codegen.ContractSources
 import org.junit.jupiter.api.Test
 
 /** `checkWowManifest` compatibility rules and `ContractSources.Wait` generation for shared saga subscriptions (#7453). */

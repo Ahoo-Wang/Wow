@@ -14,8 +14,10 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import java.time.LocalTime
 
+@Poko
 class TodayFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -35,15 +37,6 @@ class TodayFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): TodayFilter = TodayFilter(field, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TodayFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "TodayFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
-
     companion object {
         /** A [TodayFilter] of the given values. */
         @JvmStatic
@@ -55,6 +48,7 @@ class TodayFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class BeforeTodayFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val time: String,
@@ -81,15 +75,6 @@ class BeforeTodayFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): BeforeTodayFilter = BeforeTodayFilter(field, time, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is BeforeTodayFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "BeforeTodayFilter(field=$field, time=$time, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, time, timeZone)
-
     companion object {
         /** A [BeforeTodayFilter] of the given values. */
         @JvmStatic
@@ -102,6 +87,7 @@ class BeforeTodayFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class TomorrowFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -121,15 +107,6 @@ class TomorrowFilter @InternalWowApi constructor(
         timeZone: String? = this.timeZone,
     ): TomorrowFilter = TomorrowFilter(field, timeZone)
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TomorrowFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "TomorrowFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
-
     companion object {
         /** A [TomorrowFilter] of the given values. */
         @JvmStatic
@@ -141,6 +118,7 @@ class TomorrowFilter @InternalWowApi constructor(
     }
 }
 
+@Poko
 class YesterdayFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     override val timeZone: String? = null,
@@ -157,15 +135,6 @@ class YesterdayFilter @InternalWowApi constructor(
         field: QueryField<*> = this.field,
         timeZone: String? = this.timeZone,
     ): YesterdayFilter = YesterdayFilter(field, timeZone)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is YesterdayFilter && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "YesterdayFilter(field=$field, timeZone=$timeZone)"
-
-    private fun valueFields(): List<Any?> = listOf(field, timeZone)
 
     companion object {
         /** A [YesterdayFilter] of the given values. */
