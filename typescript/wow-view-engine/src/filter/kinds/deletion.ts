@@ -16,7 +16,11 @@ import {
   filter,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition, FilterTree } from '../../model/index.js';
+import type {
+  FieldDefinition,
+  FilterNode,
+  FilterTree,
+} from '../../model/index.js';
 import type { FilterSummaryItem } from '../describe.js';
 import {
   isBlankLeafValue,
@@ -24,7 +28,7 @@ import {
   type FieldKind,
   type FieldKindRegistry,
 } from '../fieldKind.js';
-import { isFilterLeaf, walkFilter } from '../tree.js';
+import { isFilterGroup, isFilterNode } from '../tree.js';
 import { DELETION_TEXT } from '../operatorWords.js';
 import { FilterOperators } from '../../model/index.js';
 
@@ -118,7 +122,7 @@ export function impliedDeletion(
       tree =>
         tree !== null &&
         tree !== undefined &&
-        saysDeletion(tree, field, kind, kinds),
+        saysDeletion(tree, fields, field, kinds),
     );
     if (answered) return [];
     return [
@@ -138,17 +142,35 @@ export function impliedDeletion(
 
 function saysDeletion(
   tree: FilterTree,
+  fields: readonly FieldDefinition[],
   field: FieldDefinition,
-  kind: FieldKind,
   kinds: FieldKindRegistry,
 ): boolean {
-  for (const { node } of walkFilter(tree)) {
-    if (
-      isFilterLeaf(node) &&
-      node.field === field.name &&
-      !isBlankLeafValue(node.value, node.operator, field, kind, kinds)
-    )
-      return true;
-  }
-  return false;
+  const byName = new Map(fields.map(entry => [entry.name, entry]));
+  // What compiles to nothing (`compileGroup`): a blank leaf, by its own
+  // field's kind, and a group of nothing else.
+  const empty = (node: FilterNode): boolean => {
+    if (isFilterGroup(node))
+      return node.children.filter(isFilterNode).every(empty);
+    const own = byName.get(node.field);
+    const ownKind = own && kinds.get(own.kind);
+    return (
+      !!own &&
+      !!ownKind &&
+      isBlankLeafValue(node.value, node.operator, own, ownKind, kinds)
+    );
+  };
+  // Where Wow reads one (`QueryModelProfile.defaultScope`), on what is sent:
+  // the root and down its AND chain, a group of one operand being sent as
+  // that operand, save a `nor`; under OR or NOR the server still adds the
+  // default (#9923).
+  const answers = (node: FilterNode): boolean => {
+    if (!isFilterGroup(node)) return node.field === field.name && !empty(node);
+    const kept = node.children
+      .filter(isFilterNode)
+      .filter(child => !empty(child));
+    if (kept.length === 1 && node.op !== 'nor') return answers(kept[0]);
+    return node.op === 'and' && kept.some(answers);
+  };
+  return answers(tree);
 }

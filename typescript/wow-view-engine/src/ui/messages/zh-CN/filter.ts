@@ -169,6 +169,8 @@ export const filterZhCN = {
   'label.relative.window.future': '未来 {amount} {unit}',
   'label.relative.instant.past': '{amount} {unit}前',
   'label.relative.instant.future': '{amount} {unit}后',
+  'label.relative.edge.past': '过去 {amount} {unit}的起点',
+  'label.relative.edge.future': '未来 {amount} {unit}的终点',
 
   // 相对日期控件的两套闭合集合，措辞与 wow 的查询语言一致。
   'label.relative.unit.hour': '小时',

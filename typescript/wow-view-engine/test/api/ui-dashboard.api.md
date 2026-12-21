@@ -3426,6 +3426,8 @@ const enCatalogue: {
     'label.relative.window.future': string;
     'label.relative.instant.past': string;
     'label.relative.instant.future': string;
+    'label.relative.edge.past': string;
+    'label.relative.edge.future': string;
     'label.relative.unit.hour': string;
     'label.relative.unit.hour-one': string;
     'label.relative.unit.day': string;
@@ -4157,7 +4159,7 @@ type FilterSummaryValue =
 *
 * The two are different conditions over the same stored value — `BETWEEN`
 * asks for the span, `GTE` and `LTE` compare against its far edge — and
-* saying "in the last 7 days" where "7 days ago" was meant is the summary
+* saying "in the last 7 days" where its far edge was meant is the summary
 * describing a query that did not run. It is not the operator restated:
 * `direction` already says which side of now, `operator` already says
 * which way the comparison runs, and a kind offering `LT` would leave a

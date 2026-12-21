@@ -106,7 +106,7 @@ function summaryWords(
   // where the time falls, as one period is: 「下单时间 介于 最近 7 天」 put a
   // relation that wants two ends before a phrase that is one span, and the
   // editor beside it said 「过去」 (second review R1-P1-8). A bound compared
-  // against (「≥ 7 天前」) keeps its operator.
+  // against (「≥ 过去 7 天的起点」, 「≥ 6 小时前」) keeps its operator.
   if (
     (value.kind === 'relative' && value.bound === 'window') ||
     (value.kind === 'preset' &&
@@ -324,8 +324,12 @@ function summaryValue(
     case 'relative':
       // A span, or the moment at the end of it — the same stored value, two
       // different conditions, and the phrase has to say which.
+      // A window of days or longer is whole days (D39): its far edge is the
+      // start of the first of them, or the end of the last (#9921).
       return messages.label(
-        `label.relative.${value.bound}.${value.direction}`,
+        value.bound === 'instant' && value.unit !== 'hour'
+          ? `label.relative.edge.${value.direction}`
+          : `label.relative.${value.bound}.${value.direction}`,
         {
           amount: valueText(value.amount, messages, undefined, context.locale),
           // The unit agrees with the amount: 「last 1 day」, 「last 30 days」.

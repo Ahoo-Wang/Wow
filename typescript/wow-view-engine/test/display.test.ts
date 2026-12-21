@@ -1067,8 +1067,12 @@ describe('summaryText', () => {
 
     expect(relative('window', 'past')).toBe('Created in the last 7 days');
     expect(relative('window', 'future')).toBe('Created in the next 7 days');
-    expect(relative('instant', 'past')).toBe('Created at most 7 days ago');
-    expect(relative('instant', 'future')).toBe('Created at most 7 days ahead');
+    expect(relative('instant', 'past')).toBe(
+      'Created at most the start of the last 7 days',
+    );
+    expect(relative('instant', 'future')).toBe(
+      'Created at most the end of the next 7 days',
+    );
   });
 
   /**

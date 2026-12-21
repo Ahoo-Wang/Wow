@@ -782,11 +782,11 @@ describe('date kinds', () => {
     const last = { type: 'relative', amount: 7, unit: 'day' };
 
     expect(describe_(FilterOperator.GTE, last)).toBe(
-      'Value on or after 7 days ago',
+      'Value on or after the start of the last 7 days',
     );
     expect(
       describe_(FilterOperator.LTE, { ...last, direction: 'future' }),
-    ).toBe('Value on or before 7 days ahead');
+    ).toBe('Value on or before the end of the next 7 days');
     expect(
       describe_(FilterOperator.LTE, { type: 'preset', preset: 'lastMonth' }),
     ).toBe('Value on or before last month');

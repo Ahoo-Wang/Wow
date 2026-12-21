@@ -797,7 +797,7 @@ describe('the applied badge in another language', () => {
         },
       }),
       when({
-        text: 'Created on or before 7 days ago',
+        text: 'Created on or before the start of the last 7 days',
         path: ['children', 1],
         operator: FilterOperator.LTE,
         value: {
@@ -809,7 +809,7 @@ describe('the applied badge in another language', () => {
         },
       }),
       when({
-        text: 'Created on or after 7 days ahead',
+        text: 'Created on or after the end of the next 7 days',
         path: ['children', 2],
         operator: FilterOperator.GTE,
         value: {
@@ -823,8 +823,8 @@ describe('the applied badge in another language', () => {
     ]);
 
     expect(screen.getByText('创建时间 在 过去 7 天')).toBeDefined();
-    expect(screen.getByText('创建时间 小于等于 7 天前')).toBeDefined();
-    expect(screen.getByText('创建时间 大于等于 7 天后')).toBeDefined();
+    expect(screen.getByText('创建时间 小于等于 过去 7 天的起点')).toBeDefined();
+    expect(screen.getByText('创建时间 大于等于 未来 7 天的终点')).toBeDefined();
   });
 
   /**
@@ -847,7 +847,7 @@ describe('the applied badge in another language', () => {
         value: { ...relative(12, 'month'), bound: 'window' },
       }),
       when({
-        text: 'Created on or before 3 months ago',
+        text: 'Created on or before the start of the last 3 months',
         path: ['children', 1],
         operator: FilterOperator.LTE,
         value: { ...relative(3, 'month'), bound: 'instant' },
@@ -861,7 +861,9 @@ describe('the applied badge in another language', () => {
     ]);
 
     expect(screen.getByText('创建时间 在 过去 12 个月')).toBeDefined();
-    expect(screen.getByText('创建时间 小于等于 3 个月前')).toBeDefined();
+    expect(
+      screen.getByText('创建时间 小于等于 过去 3 个月的起点'),
+    ).toBeDefined();
     expect(screen.getByText('创建时间 在 过去 2 个季度')).toBeDefined();
   });
 

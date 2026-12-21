@@ -74,7 +74,8 @@ export function compares(
 
 /**
  * A Wow source answers only the records that are not deleted unless the
- * query carries a `DELETION` filter of its own — that reading is the
+ * query carries a `DELETION` filter of its own at the root or down its AND
+ * chain (`QueryModelProfile.defaultScope`) — that reading is the
  * source's, not the caller's. A document without a `deleted` flag is not
  * deleted (`$ne: true`), where `wow-mongo` asks `deleted == false` of
  * snapshots that always carry the flag.
@@ -89,9 +90,9 @@ function mentionsDeletion(filter: Filter): boolean {
   switch (filter.op) {
     case FilterOperator.DELETION:
       return true;
+    // As Wow reads it: the root and its AND chain; a deletion condition
+    // under OR or NOR leaves the default in force (#9923).
     case FilterOperator.AND:
-    case FilterOperator.OR:
-    case FilterOperator.NOR:
       return filter.operands.some(mentionsDeletion);
     default:
       return false;
