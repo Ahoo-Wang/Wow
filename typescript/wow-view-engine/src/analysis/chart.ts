@@ -100,6 +100,13 @@ export interface PieData {
    * has one.
    */
   omitted?: number;
+  /**
+   * How many rows have a number not above zero: no part of a whole is
+   * negative or nothing, so such a group is no slice and is counted, as a
+   * treemap's tile is, and the slices' shares are of the slices above zero
+   * (#9933). Absent when there is none.
+   */
+  notAboveZero?: number;
 }
 
 /** What a heatmap draws: a value per cell of two groups. */

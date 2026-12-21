@@ -91,22 +91,41 @@ export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
 
 /**
  * A result whose every group was left out of a pie for want of a number
- * (#7900): there were groups, so the empty state's 「没有符合条件的组」 would
+ * (#7900) or for a number not above zero (#9933): there were groups, so the empty state's 「没有符合条件的组」 would
  * be false, and a pie of no slice is no drawing. It says what the pie's own
  * note over its legend says, and offers no way out: the range is not what
  * left the pie empty.
  */
-export function AnalysisUnmeasured({ count }: { count: number }) {
+export function AnalysisUnmeasured({
+  count,
+  notAboveZero = 0,
+}: {
+  count: number;
+  notAboveZero?: number;
+}) {
   const messages = useViewMessages();
+  const said = [
+    ...(count > 0
+      ? [messages.label('label.chart.pie.omitted', { count })]
+      : []),
+    ...(notAboveZero > 0
+      ? [
+          messages.label('label.chart.pie.not-above-zero', {
+            count: notAboveZero,
+          }),
+        ]
+      : []),
+  ];
   return (
     <Empty data-slot="analysis-unmeasured">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <SigmaIcon />
         </EmptyMedia>
-        <EmptyTitle>
-          {messages.label('label.chart.pie.omitted', { count })}
-        </EmptyTitle>
+        <EmptyTitle>{said[0]}</EmptyTitle>
+        {said[1] !== undefined && (
+          <EmptyDescription>{said[1]}</EmptyDescription>
+        )}
       </EmptyHeader>
     </Empty>
   );

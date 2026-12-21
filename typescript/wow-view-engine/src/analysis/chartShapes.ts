@@ -80,7 +80,10 @@ export function withUnfinished<
  * A pie's slices, one per row with a number: a group nothing measured — a
  * sum the projection read as null, out of the question's dates or of
  * several currencies — is no slice, and is counted rather than drawn as 0
- * (`PieData.omitted`), as a map's region is.
+ * (`PieData.omitted`), as a map's region is. A number not above zero is
+ * no part of a whole either: no slice, counted apart (`PieData.notAboveZero`),
+ * as a treemap's tile is, so the shares are of the slices above zero in the
+ * drawing and in whatever reads the shape (#9933).
  *
  * A pie folds its tail into "other" at `maxSlices`, and at the palette's size
  * when nothing says otherwise — and never past it. The palette holds
@@ -98,11 +101,17 @@ export function shapePie(
   read: RowReader,
 ): PieData {
   const measured = measuredRows(rows, [spec.value], read);
-  const slices: PieSlice[] = measured.drawn.map(({ row, values }) => ({
-    category: row[spec.category],
-    value: values[0],
-  }));
-  const omitted = withOmitted(measured.omitted);
+  const slices: PieSlice[] = measured.drawn
+    .filter(({ values }) => values[0] > 0)
+    .map(({ row, values }) => ({
+      category: row[spec.category],
+      value: values[0],
+    }));
+  const notAboveZero = measured.drawn.length - slices.length;
+  const omitted = {
+    ...withOmitted(measured.omitted),
+    ...(notAboveZero > 0 ? { notAboveZero } : {}),
+  };
   const cap = Math.min(spec.maxSlices ?? CHART_COLOR_SLOTS, CHART_COLOR_SLOTS);
   if (slices.length <= cap) return { type: 'pie', slices, ...omitted };
 
