@@ -338,10 +338,10 @@ public final class me/ahoo/wow/test/ProcessorSpecsKt {
 
 public final class me/ahoo/wow/test/RouteCallsKt {
 	public static final fun answeringCommandClient (Lkotlin/jvm/functions/Function2;)Lme/ahoo/wow/test/AnsweringCommandClient;
-	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;)Lme/ahoo/wow/api/route/RouteCall;
-	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;)Lme/ahoo/wow/api/route/RouteCall;
-	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
-	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
+	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;Lme/ahoo/wow/api/caller/PlatformRoles;)Lme/ahoo/wow/api/route/RouteCall;
+	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;Lme/ahoo/wow/api/caller/PlatformRoles;)Lme/ahoo/wow/api/route/RouteCall;
+	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;Lme/ahoo/wow/api/caller/PlatformRoles;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
+	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;Lme/ahoo/wow/api/caller/PlatformRoles;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
 }
 
 public final class me/ahoo/wow/test/ScheduleSpec {

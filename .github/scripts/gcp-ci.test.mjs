@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import {
   BUDGET_GUARD_VARIABLES,
+  CACHE_WRITE_WORKFLOW,
   CACHE_WRITE_WORKFLOW_PATH,
   JOB_GUARD_HOOK_PATH,
   RUNNER_PROFILES,
@@ -21,6 +22,7 @@ import {
   buildJobGuardScript,
   buildStartupScript,
   cachePolicyForJob,
+  fetchRead,
   countActiveForLabel,
   countBootingByLabel,
   createGitHubAppJwt,
@@ -173,6 +175,18 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
     internalCacheUrl: urls.cacheReadUrl,
     push: false,
   });
+  // Whatever name a run carries, ci.yml's path reads the cache, and a read workflow's name at another path does not.
+  assert.deepEqual(
+    cachePolicyForJob(sameRepoRun({ name: 'Renamed workflow' }), urls),
+    cachePolicyForJob(sameRepoRun(), urls),
+  );
+  assert.equal(
+    cachePolicyForJob(
+      sameRepoRun({ name: 'CI', path: '.github/workflows/spoofed.yml' }),
+      urls,
+    ).internalCacheUrl,
+    '',
+  );
 
   // Trusted GCP Cache Warm push/schedule/workflow_dispatch on main gets writer tag and write URL.
   for (const event of ['push', 'schedule', 'workflow_dispatch']) {
@@ -209,7 +223,8 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
     },
   );
 
-  // A workflow with a spoofed name at a different path NEVER receives the writer tag.
+  // A workflow with a spoofed name at a different path NEVER receives the writer tag, nor the read
+  // cache: a workflow reads the cache by its file, not its name.
   assert.deepEqual(
     cachePolicyForJob(
       sameRepoRun({
@@ -222,7 +237,7 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
     ),
     {
       tags: ['wow-ci-runner'],
-      internalCacheUrl: urls.cacheReadUrl,
+      internalCacheUrl: '',
       push: false,
     },
   );
@@ -419,6 +434,11 @@ test('CI workflows opt in to GCP runners only via repository variables and isola
   );
   assert.equal(RUNNER_PROFILES['gcp-c3d-16-nocache'].noCache, true);
 
+  // The cache writer is known by its file and its name both: the name the dispatcher checks is the file's.
+  assert.match(
+    readFileSync(join(ROOT, CACHE_WRITE_WORKFLOW_PATH), 'utf8'),
+    new RegExp(`^name: ${CACHE_WRITE_WORKFLOW}$`, 'm'),
+  );
   // gcp-cache-warm.yml never runs on pull_request, holds no secrets, disables Actions cache.
   assert.ok(!triggersOf('gcp-cache-warm.yml').includes('pull_request'));
   const warm = workflowJobs('gcp-cache-warm.yml').warm;
@@ -641,7 +661,10 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
         `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH.replace(/\//g, '\\/')}`,
       ),
     );
-    assert.match(startup, /EXPECTED_WORKFLOW="GCP Cache Warm"/);
+    assert.match(
+      startup,
+      /EXPECTED_WORKFLOW_PATH="\.github\/workflows\/gcp-cache-warm\.yml"/,
+    );
     assert.match(startup, /CACHE_PUSH="true"/);
     assert.match(
       startup,
@@ -709,7 +732,7 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
 
     const writerGuard = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
-      expectedWorkflow: 'GCP Cache Warm',
+      expectedWorkflowPath: '.github/workflows/gcp-cache-warm.yml',
       cachePush: true,
       hasCacheRead: true,
     });
@@ -787,7 +810,7 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
 
     const ciGuard = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
-      expectedWorkflow: 'CI',
+      expectedWorkflowPath: '.github/workflows/ci.yml',
       cachePush: false,
       hasCacheRead: true,
     });
@@ -799,7 +822,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70002',
         GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_EVENT_PATH: sameRepoEventPath,
-        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -811,7 +835,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70003',
         GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_EVENT_PATH: forkEventPath,
-        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -823,7 +848,8 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_RUN_ID: '70004',
         GITHUB_EVENT_NAME: 'pull_request_target',
         GITHUB_EVENT_PATH: sameRepoEventPath,
-        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/pull/1/merge',
       }).status,
       0,
     );
@@ -834,7 +860,62 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
         GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
         GITHUB_RUN_ID: '70005',
         GITHUB_EVENT_NAME: 'push',
-        GITHUB_WORKFLOW: 'Documentation Build and Deploy',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main',
+      }).status,
+      0,
+    );
+
+    // The guard reads the workflow file, which no workflow name or run-name changes.
+    const ciGuardNoCache = buildJobGuardScript({
+      allowedRepository: 'Ahoo-Wang/Wow',
+      expectedWorkflowPath: '.github/workflows/ci.yml',
+      cachePush: false,
+      hasCacheRead: false,
+    });
+    const dispatch = ref =>
+      runGuard(ciGuardNoCache, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70006',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF: ref,
+      }).status;
+    assert.equal(
+      dispatch('Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main'),
+      0,
+    );
+    // Another workflow file, the same path in another repository, or no ref at all is refused.
+    assert.notEqual(
+      dispatch(
+        'Ahoo-Wang/Wow/.github/workflows/docs-deploy.yml@refs/heads/main',
+      ),
+      0,
+    );
+    assert.notEqual(
+      dispatch('attacker/Wow/.github/workflows/ci.yml@refs/heads/main'),
+      0,
+    );
+    assert.notEqual(dispatch(''), 0);
+    // A workflow file whose name holds '@' is its own file, not ci.yml.
+    assert.notEqual(
+      dispatch('Ahoo-Wang/Wow/.github/workflows/ci.yml@evil.yml@refs/heads/x'),
+      0,
+    );
+    // A VM bound to no workflow file (a path the dispatcher did not get) runs nothing.
+    const unbound = buildJobGuardScript({
+      allowedRepository: 'Ahoo-Wang/Wow',
+      expectedWorkflowPath: 'CI"; touch /tmp/x; "',
+      cachePush: false,
+      hasCacheRead: false,
+    });
+    assert.ok(!unbound.includes('touch /tmp/x'));
+    assert.notEqual(
+      runGuard(unbound, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main',
       }).status,
       0,
     );
@@ -1281,6 +1362,351 @@ test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued 
   } finally {
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+/**
+ * A dispatcher over stubbed APIs: `zones` answers a zone's instance list by its page token, `runs` a status's runs and
+ * `jobs` a run's jobs, each by its page (an HTTP status in place of a body fails the read). `launched` is what it
+ * launched; `call` posts to it.
+ */
+async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const launched = [];
+  const realFetch = globalThis.fetch;
+  const answer = body =>
+    typeof body === 'number'
+      ? new Response('{}', { status: body })
+      : new Response(JSON.stringify(body), { status: 200 });
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = new URL(String(url));
+    const page = Number(u.searchParams.get('page'));
+    const listed = (key, items) =>
+      answer(typeof items === 'number' ? items : { [key]: items });
+    if (u.host === 'oauth2.googleapis.com')
+      return answer({
+        email: 'reconcile@wow-ci.iam.gserviceaccount.com',
+        email_verified: 'true',
+      });
+    if (u.host === 'metadata.google.internal')
+      return answer({ access_token: 'gcp' });
+    if (u.pathname.endsWith('/access_tokens')) return answer({ token: 'gh' });
+    if (u.pathname.endsWith('/generate-jitconfig'))
+      return answer({ encoded_jit_config: 'JIT' });
+    const jobsOf = /\/actions\/runs\/(\d+)\/jobs$/.exec(u.pathname);
+    // A run's jobs are read 30 a page (#8296): another page size is refused here.
+    if (jobsOf && u.searchParams.get('per_page') !== '30') return answer(400);
+    if (jobsOf) return listed('jobs', jobs(Number(jobsOf[1]), page));
+    if (u.pathname.endsWith('/actions/runs'))
+      return listed('workflow_runs', runs(u.searchParams.get('status'), page));
+    if (/\/actions\/runs\/\d+$/.test(u.pathname)) return answer(TRUSTED_RUN(1));
+    if (u.host === 'compute.googleapis.com') {
+      if (opts.method === 'POST') {
+        launched.push(JSON.parse(opts.body).name);
+        return answer({ name: '' });
+      }
+      if (u.searchParams.get('filter')?.includes('status="TERMINATED"'))
+        return answer({ items: [] });
+      const zone = /\/zones\/([^/]+)\//.exec(u.pathname)[1];
+      return answer(zones(zone, u.searchParams.get('pageToken')));
+    }
+    return answer({});
+  };
+  const server = createServer({
+    projectId: 'wow-ci',
+    region: 'us-central1',
+    runnerZones: ['us-central1-a', 'us-central1-b'],
+    subnetwork: 'subnetwork',
+    runnerSaEmail: 'runner@wow-ci.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    githubWebhookSecret: 'secret',
+    budgetInvokerSaEmail: '',
+    reconcileInvokerSaEmail: 'reconcile@wow-ci.iam.gserviceaccount.com',
+    budgetDisableThreshold: 0.9,
+    maxConcurrentRunners: 4,
+    readRetryDelaysMs: [0, 0],
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const post = async (path, headers, body) => {
+    const response = await realFetch(
+      `http://127.0.0.1:${server.address().port}${path}`,
+      { method: 'POST', headers, body },
+    );
+    return { status: response.status, text: await response.text() };
+  };
+  return {
+    launched,
+    reconcile: () => post('/reconcile', { authorization: 'Bearer token' }),
+    queued: job => {
+      const body = JSON.stringify({
+        action: 'queued',
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        workflow_job: job,
+      });
+      return post(
+        '/webhook',
+        {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', 'secret').update(body).digest('hex')}`,
+        },
+        body,
+      );
+    },
+    close: async () => {
+      globalThis.fetch = realFetch;
+      await new Promise(resolve => server.close(resolve));
+    },
+  };
+}
+
+const TRUSTED_RUN = id => ({
+  id,
+  name: 'CI',
+  path: '.github/workflows/ci.yml',
+  event: 'pull_request',
+  head_branch: 'feat/test',
+  created_at: new Date(Date.parse('2026-12-20T00:00:00Z') + id * 1000),
+  repository: { full_name: 'Ahoo-Wang/Wow' },
+  head_repository: { full_name: 'Ahoo-Wang/Wow' },
+});
+const vm = name => ({
+  name,
+  status: 'RUNNING',
+  creationTimestamp: new Date().toISOString(),
+  labels: { 'wow-ci-runner': 'true', 'wow-ci-profile': 'gcp-c3d-16' },
+});
+const queuedJob = id => ({ id, status: 'queued', labels: ['gcp-c3d-16'] });
+
+test('the dispatcher launches nothing while it cannot count its runners, and counts every page of a zone (#9983)', async () => {
+  let failing = true;
+  const dispatcher = await dispatcherOver({
+    // Four in the first zone, over two pages; the second zone answers 429 at first.
+    zones: (zone, token) =>
+      zone === 'us-central1-b'
+        ? failing
+          ? 429
+          : { items: [] }
+        : token
+          ? { items: [vm('wow-ci-job-3'), vm('wow-ci-job-4')] }
+          : {
+              items: [vm('wow-ci-job-1'), vm('wow-ci-job-2')],
+              nextPageToken: 'next',
+            },
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => [queuedJob(11), queuedJob(12), queuedJob(13), queuedJob(14)],
+  });
+  try {
+    const job = { ...queuedJob(11), run_id: 1, workflow_name: 'CI' };
+    for (const expected of ['unknown', 'cap']) {
+      const answer = await dispatcher.queued(job);
+      assert.deepEqual(
+        answer,
+        { status: 202, text: 'queued for drain' },
+        expected,
+      );
+      const reconciled = await dispatcher.reconcile();
+      assert.equal(reconciled.status, 200, expected);
+      assert.equal(JSON.parse(reconciled.text).drained, 0, expected);
+      assert.deepEqual(dispatcher.launched, [], expected);
+      failing = false;
+    }
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('the drain reads every run and job, the oldest first, and launches nothing on a list cut short (#9983)', async () => {
+  let cut = 0;
+  const dispatcher = await dispatcherOver({
+    zones: zone =>
+      zone === 'us-central1-a'
+        ? { items: [vm('wow-ci-job-1'), vm('wow-ci-job-2')] }
+        : { items: [] },
+    // Two machines are busy with jobs of the oldest run, which is on the second page, its jobs on theirs too.
+    runs: (status, page) => {
+      if (status === 'in_progress')
+        return page === 1
+          ? Array.from({ length: 100 }, (_, i) => TRUSTED_RUN(1000 - i))
+          : cut || [TRUSTED_RUN(1)];
+      return [];
+    },
+    jobs: (run, page) => {
+      if (run === 1000) return [queuedJob(2001)];
+      if (run !== 1) return [];
+      return page === 1
+        ? Array.from({ length: 100 }, (_, i) => ({
+            id: i,
+            status: 'completed',
+            labels: ['ubuntu-latest'],
+          }))
+        : [
+            ...['wow-ci-job-1', 'wow-ci-job-2'].map((runner_name, i) => ({
+              id: 100 + i,
+              status: 'in_progress',
+              runner_name,
+              labels: ['gcp-c3d-16'],
+            })),
+            queuedJob(1001),
+          ];
+    },
+  });
+  try {
+    cut = 502;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.deepEqual(dispatcher.launched, []);
+
+    cut = 0;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 2);
+    // Both busy machines are left out of the idle ones, so each queued job gets its own.
+    assert.deepEqual(
+      dispatcher.launched.map(name => name.replace(/-[0-9a-f]{6}$/, '')),
+      ['wow-ci-job-1001', 'wow-ci-job-2001'],
+    );
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('a list read that fails once is tried again, and one that keeps failing still launches nothing (#9983)', async () => {
+  const fails = { zone: 2, jobs: 1 };
+  const dispatcher = await dispatcherOver({
+    // The zone fails twice, both in the reaper's count, whose read is tried again and answers the third time.
+    zones: zone =>
+      zone === 'us-central1-b' && fails.zone-- > 0 ? 503 : { items: [] },
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => (fails.jobs-- > 0 ? 502 : [queuedJob(11)]),
+  });
+  try {
+    // One gateway error of a zone and of a run's jobs: each read is tried again, and the job gets its machine.
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 1);
+    assert.equal(dispatcher.launched.length, 1);
+    // A run whose jobs cannot be read could hold a busy machine: none is counted idle, nothing is launched.
+    fails.jobs = 1_000;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.equal(dispatcher.launched.length, 1);
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('a drain that cannot count its runners again before a launch launches nothing (#9983)', async () => {
+  // The zones answer until the drain has read the jobs, then fail: the count taken before each launch is unknown.
+  let jobsRead = false;
+  const dispatcher = await dispatcherOver({
+    zones: () => (jobsRead ? 503 : { items: [] }),
+    runs: (status, page) =>
+      status === 'queued' && page === 1 ? [TRUSTED_RUN(1)] : [],
+    jobs: () => {
+      jobsRead = true;
+      return [queuedJob(11), queuedJob(12)];
+    },
+  });
+  try {
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).drained, 0);
+    assert.deepEqual(dispatcher.launched, []);
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('the reaper deletes no machine while it cannot read which ones are busy (#9983)', async () => {
+  const aged = {
+    ...vm('wow-ci-job-7'),
+    creationTimestamp: new Date(Date.now() - 3_600_000).toISOString(),
+  };
+  let failing = true;
+  const dispatcher = await dispatcherOver({
+    zones: zone => ({ items: zone === 'us-central1-a' ? [aged] : [] }),
+    runs: () => (failing ? 502 : []),
+  });
+  try {
+    const unread = await dispatcher.reconcile();
+    assert.equal(unread.status, 200);
+    assert.equal(JSON.parse(unread.text).reaped, 0);
+    // Once the runs are read, and the machine is busy with none of their jobs, it is reaped.
+    failing = false;
+    assert.equal(JSON.parse((await dispatcher.reconcile()).text).reaped, 1);
+  } finally {
+    await dispatcher.close();
+  }
+});
+
+test('fetchRead tries a 5xx, a 429 or no answer again, and returns any other answer at once (#9983)', async () => {
+  const realFetch = globalThis.fetch;
+  const run = async answers => {
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      asked.push(init.signal instanceof AbortSignal);
+      const next = answers.shift();
+      if (next === 'hang')
+        return new Promise((_, reject) =>
+          init.signal.addEventListener('abort', () =>
+            reject(init.signal.reason),
+          ),
+        );
+      if (next instanceof Error) throw next;
+      return new Response('{}', { status: next });
+    };
+    try {
+      const res = await fetchRead(
+        { readRetryDelaysMs: [0, 0], readTimeoutMs: 20 },
+        'https://api.github.com/x',
+        {},
+      );
+      return {
+        status: res.status,
+        tries: asked.length,
+        bounded: asked.every(Boolean),
+      };
+    } catch (err) {
+      return { thrown: err.name, tries: asked.length };
+    }
+  };
+  try {
+    assert.deepEqual(await run([429, 200]), {
+      status: 200,
+      tries: 2,
+      bounded: true,
+    });
+    assert.deepEqual(await run([new TypeError('fetch failed'), 502, 200]), {
+      status: 200,
+      tries: 3,
+      bounded: true,
+    });
+    assert.deepEqual(await run(['hang', 200]), {
+      status: 200,
+      tries: 2,
+      bounded: true,
+    });
+    // Three failures: the last answer, or the last failure, is the caller's to refuse on.
+    assert.deepEqual(await run([503, 503, 503]), {
+      status: 503,
+      tries: 3,
+      bounded: true,
+    });
+    assert.deepEqual(
+      await run([new TypeError('a'), new TypeError('b'), new TypeError('c')]),
+      { thrown: 'TypeError', tries: 3 },
+    );
+    // A 4xx other than 429 is an answer: not tried again.
+    assert.deepEqual(await run([404]), {
+      status: 404,
+      tries: 1,
+      bounded: true,
+    });
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });
 

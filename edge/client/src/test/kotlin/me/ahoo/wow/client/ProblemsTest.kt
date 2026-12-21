@@ -121,6 +121,25 @@ class ProblemsTest {
     }
 
     @Test
+    fun `a 401's challenges should be read, every line, and carried by its exception (#10061)`() {
+        val lines = listOf("Bearer realm=\"wow\"", "Basic realm=\"wow\"")
+        val headers = HttpHeaders.of(mapOf("WWW-Authenticate" to lines)) { _, _ -> true }
+        Problems.read(401, headers, """{"status":401,"code":"wow.auth.unauthenticated"}""".toByteArray()).apply {
+            challenges.assert().isEqualTo(lines)
+            (exception("The query") as WowProblemException).challenges.assert().isEqualTo(lines)
+        }
+        // None where the answer had none, and none on a problem raised here.
+        read(401, """{"status":401}""").challenges.assert().isEmpty()
+        WowProblemException(
+            "wow.auth.unauthenticated",
+            401,
+            RetryAdvice.NONE,
+            null,
+            "No."
+        ).challenges.assert().isEmpty()
+    }
+
+    @Test
     fun `a failure of the transport should be the problem of its catalog code`() {
         val failure = java.io.IOException("refused")
         PeerProblem.of(FrameworkCodes.PEER_UNAVAILABLE, "No node.", failure).apply {

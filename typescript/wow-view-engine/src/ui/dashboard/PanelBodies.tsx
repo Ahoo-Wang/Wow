@@ -220,11 +220,7 @@ export function RecordPanel({
           {...(readOnly
             ? {}
             : {
-                move: kanbanMove(
-                  surface.controller,
-                  host?.actions,
-                  kanban.spec?.lane,
-                ),
+                move: kanbanMove(surface, kanban.spec?.lane),
               })}
         />
       ) : (

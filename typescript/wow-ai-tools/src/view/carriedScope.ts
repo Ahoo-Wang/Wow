@@ -36,10 +36,9 @@ import { formatBoundedList, toolError } from './text.js';
 
 /**
  * What a view of `definition` running `config` would refuse of `scope`, as
- * a runtime admits a scope (D17-5): a runtime leaves a refused scope out
- * and runs un-narrowed, so a tool that carries a host's scope onto another
- * dataset asks first and refuses rather than hand over one that would not
- * hold there.
+ * a runtime admits a scope (D17-5): a view opened on one it refuses asks
+ * nothing, so a tool that carries a host's scope onto another dataset asks
+ * first and refuses, rather than open a view that shows nothing.
  */
 export function carriedScopeRefusal(
   definition: DataViewDefinition,

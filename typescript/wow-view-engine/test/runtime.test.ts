@@ -815,29 +815,6 @@ describe('DataViewRuntime admission', () => {
   });
 
   /**
-   * D17-5: a condition the definition cannot take is the host's and not this
-   * view's, so it does not become an error of the config. The view runs as
-   * its author saved it, un-narrowed, and says what did not take.
-   */
-  it('leaves out a scope it refuses and runs the view without it', async () => {
-    const { runtime, source } = harness({ scopeFilter: unknownField });
-
-    expect(runtime.getSnapshot().issues).toEqual([]);
-    expect(runtime.scopeFilter).toBeNull();
-    expect(runtime.refusedScopeFilter.map(found => found.code)).toEqual([
-      'filter.field.unknown',
-    ]);
-
-    runtime.apply();
-    await nextTask();
-
-    expect(source.paged).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(runtime.getSnapshot().result?.config)).not.toContain(
-      'nope',
-    );
-  });
-
-  /**
    * A view already waiting to be fixed is not fixed by refusing the host's
    * condition too: only what the condition alone breaks is a refusal.
    */
@@ -1008,14 +985,13 @@ describe('DataViewRuntime admission', () => {
     ]);
     expect(runtime.getSnapshot().issues).toEqual([]);
 
-    // Clearing it takes the refusal with it: what is asked for is in force.
+    // Clearing it takes the refusal with it: what is asked for is in force,
+    // and the view it held asks (#9902).
     expect(runtime.setScopeFilter(null)).toEqual([]);
     await nextTask();
 
     expect(runtime.refusedScopeFilter).toEqual([]);
     expect(runtime.getSnapshot().issues).toEqual([]);
-    runtime.apply();
-    await nextTask();
     expect(source.paged).toHaveBeenCalledTimes(1);
   });
 

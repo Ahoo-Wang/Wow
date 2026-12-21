@@ -12,7 +12,11 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { columnHidden, columnPinned } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  actionsOver,
+  columnHidden,
+  columnPinned,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { RecordKey, TextResolver } from '@ahoo-wang/wow-view-engine';
 import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
 import type { RecordViewConfig } from '@ahoo-wang/wow-view-engine';
@@ -386,7 +390,7 @@ export function buildRecordInspect(options: {
   const actionsOut =
     include.has('actions') && (declaredActions || actionProvider)
       ? buildRecordActionsSummary({
-          declaredActions,
+          declaredActions: actionsOver(declaredActions, runtime),
           actionProvider,
           allRows: listed,
           selectedKeys: shownSelection,

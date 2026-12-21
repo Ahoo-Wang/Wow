@@ -44,7 +44,7 @@ export function ToShipCount() {
 |---|---|
 | `useCreateViewEngine(options)` | 为组件的生命周期建一个引擎，卸载时释放。选项只读一次：定义集合与存储不是渲染期的值 |
 | `useEngine(own?)` | 组件所画的引擎：给了 `own` 就用它，否则用上层 `ViewHost` 持有的那个；两者都没有时抛错。宿主自己放在 `ViewHost` 下的组件在这里读应用的引擎，而不必一层层传下来 |
-| `useOpenView(engine, instanceId, { scopeFilter?, opening? })` | 打开一个实例并拥有它产生的运行时：换 id 或卸载时释放前一个，打开的[异步状态](#async-state)是 `status` 与 `error`。被引擎释放的运行时（实例被删）不会交出，id 会再开一次。`scopeFilter` 从第一次查询起生效，开时读一次之后跟随，每次渲染传新对象也不会重开；定义拒绝的条件不生效，`scopeFilterIssues` 说明哪个没生效。`opening` 给仪表盘说打开在哪个页签、筛选是什么 |
+| `useOpenView(engine, instanceId, { scopeFilter?, opening? })` | 打开一个实例并拥有它产生的运行时：换 id 或卸载时释放前一个，打开的[异步状态](#async-state)是 `status` 与 `error`。被引擎释放的运行时（实例被删）不会交出，id 会再开一次。`scopeFilter` 从第一次查询起生效，开时读一次之后跟随，每次渲染传新对象也不会重开；定义拒绝的条件不生效，`scopeFilterIssues` 说明哪个没生效：打开时就被拒，视图不发查询（`runtime.scope.refused`），直到给出它能接受的条件或 `null`；后来被拒，前一个继续生效。`opening` 给仪表盘说打开在哪个页签、筛选是什么 |
 | `useViewRuntime(runtime)` | 订阅一个运行时，返回快照。运行时先提交状态再通知，没变化时返回同一个对象——正是 `useSyncExternalStore` 对存储的要求 |
 
 `useOpenView` 的 `retry()` 再开同一个 id：给可能会过去的失败（存储不可达，或服务端答了自己的错误）一条回头路。
@@ -166,6 +166,7 @@ export declare function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime
 | `refresh` | 命令之后「重读视图」在这里是什么意思：缺省是表格自己的；仪表盘的记录面板重读整块仪表盘 |
 | `also` | 表格当前页以外显示的记录——由链接打开的记录详情——它们的操作也要画，可用性也会自己变化 |
 | `onError` | 命令在某条记录上抛出的东西，原样告诉宿主——不包括操作自己的拒绝，也不包括中止 |
+| `runtime` | 记录读自的视图：操作 `needs` 的字段，视图定义此刻把它遮蔽或从不交出时，操作被拒绝并说明原因；不传则按声明对待 |
 
 `RecordActionSlots`（`global`、`bulk`、`row` 三个渲染函数）是插槽：画在声明的操作之后的宿主标记。
 
@@ -179,6 +180,7 @@ export interface RecordActionsOptions {
   environment?: Pick<RuntimeEnvironment, 'now'>;
   onError?(error: unknown, context: ActionFailureContext): void;
   refresh?(): void;
+  runtime?: { readonly definition: DataViewDefinition } | null;
   table: RecordActionTable;
 }
 

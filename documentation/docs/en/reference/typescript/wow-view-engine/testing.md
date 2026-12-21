@@ -76,13 +76,14 @@ A host's declared actions over some records, without a screen: the engine's own 
 | `changesAt(key?)` | The soonest time after `now` a record's availability flips on its own |
 | `run(id, key, input?)` | Sends one record the command as the engine would: refused with the reason (`ActionRefusedError`) where it does not take it, else the host's `run` itself |
 
-`options.now` is the moment the rules are asked at, a `Date`; the current time when left out.
+`options.now` is the moment the rules are asked at, a `Date`; the current time when left out. `options.runtime` is the view the records are read from, as the surface is given it: an action that `needs` a field is refused where the view's definition masks it or never hands it out, as on the screen.
 
 ```ts
 export declare function actionHarness(list: RecordActions, rows: readonly ActionRow[], input?: ActionHarnessOptions): ActionHarness;
 
 export interface ActionHarnessOptions {
   now?: () => Date;
+  runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
 export interface ActionHarness {

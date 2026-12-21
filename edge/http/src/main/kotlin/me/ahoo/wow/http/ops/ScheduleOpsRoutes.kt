@@ -211,11 +211,7 @@ private class ScheduleOpsHandler(
         throw notFound(missing.message ?: "Timer target not found.")
     }
 
-    private suspend fun authenticate(request: ServerRequest): Caller {
-        val caller = authenticator.authenticate(request)
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
-        return caller
-    }
+    private suspend fun authenticate(request: ServerRequest): Caller = authenticator.authenticate(request)
 
     private suspend fun authorize(caller: Caller, commandType: CommandType, ref: AggregateRef) {
         val authorization = authorizer.authorize(caller, CommandAction(commandType, ref, caller.scope, Creation.NONE))

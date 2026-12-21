@@ -169,7 +169,8 @@ object ReadRows {
         ReadCase(
             IdentityRows.SERVICE_IDENTITY,
             Allowed("acme", null, null),
-            outside = ReadColumn.PUBLIC.associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
+            // The test DSL's route call is a service route's call on the public port (#10042).
+            outside = (ReadColumn.PUBLIC + ReadColumn.TEST_DSL_ROUTE_CALL).associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
         ),
     )
 

@@ -105,6 +105,9 @@ export const viewMessages = {
   // in `{reason}` for the host.
   'runtime.query.unreachable':
     'Could not load the data: the server could not be reached.',
+  // The page's own condition, which only the page can change: not asked.
+  'runtime.scope.refused':
+    'Nothing was loaded: this page narrows the view by {fields}, which the view cannot take.',
   // The source refused the reader rather than the query (HTTP 403, Wow's
   // `…forbidden` codes): a permission, which asking again does not change,
   // so it is said as one and offers no retry.

@@ -67,6 +67,8 @@ export const viewZhCN = {
   'runtime.source.unresolved': '{source} 没有注册数据源。',
   'runtime.options.unresolved': '{source} 没有配置候选来源。',
   'runtime.query.failed': '没能加载数据：{reason}',
+  'runtime.scope.refused':
+    '没有加载数据：页面按 {fields} 收窄这个视图，而视图不接受这个条件。',
   'runtime.query.unreachable': '没能加载数据：无法连接服务端。',
   'runtime.query.forbidden': '无权限查看这些数据，请联系管理员开通。',
   'runtime.dataset.unavailable': '数据正在同步或初始化中，请稍后重试。',

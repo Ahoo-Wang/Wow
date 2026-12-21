@@ -40,6 +40,7 @@ import type {
   ViewRuntimeState,
 } from '../../runtime/index.js';
 import { withFilterMode } from '../../runtime/navigation.js';
+import { scopeHandedOn } from '../../runtime/scopeHold.js';
 import type { WorkbenchOptions } from '../useWorkbench.js';
 import { blankView } from './newView.js';
 
@@ -255,7 +256,7 @@ export function useHeldCommands({
         title: viewTitle,
         audience: 'personal',
         config,
-        scopeFilter: runtime.scopeFilter,
+        scopeFilter: scopeHandedOn(runtime),
       });
       hold({
         runtime: made,
@@ -304,7 +305,7 @@ export function useHeldCommands({
           origin: { runtime, title: state.title, conditions },
           title: viewTitle,
           config,
-          scopeFilter: runtime.scopeFilter,
+          scopeFilter: scopeHandedOn(runtime),
         });
         return;
       }

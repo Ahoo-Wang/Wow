@@ -66,6 +66,7 @@ export {
   timeFilterOf,
   withTimeBindings,
 } from './dashboard/timeBindings.js';
+export { scopeHandedOn } from './runtime/scopeHold.js';
 export {
   type DescribeFilterOptions,
   describeFilter,
@@ -123,6 +124,7 @@ export {
   runOne,
   splitFor,
 } from './runtime/actions.js';
+export { actionsOver } from './runtime/actionNeeds.js';
 export {
   type KernelContext,
   drawnResultIssues,

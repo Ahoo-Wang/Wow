@@ -373,11 +373,7 @@ private class ParkedHandler(
         }
     }
 
-    private suspend fun authenticate(request: ServerRequest): Caller {
-        val caller = authenticator.authenticate(request)
-        Negotiation.checkAcceptable(request, alsoEventStream = false)
-        return caller
-    }
+    private suspend fun authenticate(request: ServerRequest): Caller = authenticator.authenticate(request)
 
     /** The entry [body] names, once [command] on its aggregate is authorized for [caller]. */
     private suspend fun authorized(

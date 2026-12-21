@@ -23,4 +23,6 @@ export const embedMessages = {
   'label.embed.locked-name': '{filter} (set by this page)',
   // A locked filter that holds nothing narrows nothing.
   'label.embed.any': 'Any',
+  // The page has not given what it narrows the embed by: nothing is asked.
+  'label.embed.scope-waiting': 'Waiting for the page to set: {fields}',
 } satisfies Record<string, string>;

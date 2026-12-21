@@ -19,8 +19,10 @@ import { ViewSurface } from './kit/ViewSurface.js';
 import { Unopenable } from './workbench/Unopenable.js';
 import { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
 import { resolveEmbedColorMode } from './embed/options.js';
+import { ScopeWaiting } from './embed/ScopeWaiting.js';
 import {
   normalizeScopeFilter,
+  unknownScopeFields,
   type QuickScopeFilter,
 } from './embed/scopeFilter.js';
 import {
@@ -94,8 +96,9 @@ export function QuickAnalysis({
     config,
   });
   const surfaceMode = resolveEmbedColorMode(rest.colorMode);
+  const unknown = unknownScopeFields(scopeFilter);
 
-  if (quick.status === 'loading') {
+  if (quick.status === 'loading' || (quick.engine && unknown.length > 0)) {
     return (
       <ViewSurface
         colorMode={surfaceMode}
@@ -108,9 +111,13 @@ export function QuickAnalysis({
         data-embed-size={rest.size ?? 'content'}
         data-kind="analysis"
       >
-        <div data-slot="embed-opening" aria-busy="true">
-          <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
-        </div>
+        {quick.engine && unknown.length > 0 ? (
+          <ScopeWaiting engine={quick.engine} fields={unknown} />
+        ) : (
+          <div data-slot="embed-opening" aria-busy="true">
+            <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
+          </div>
+        )}
       </ViewSurface>
     );
   }

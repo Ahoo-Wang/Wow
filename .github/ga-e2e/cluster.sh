@@ -96,11 +96,70 @@ agent() {
   echo "$OTEL_AGENT_SHA256  $jar" | sha256sum -c -
 }
 
+# The base images a Dockerfile builds from, pulled first with a few tries: a registry that resets one connection
+# failed the whole night's build (#10071), where the jars above are fetched with retries. A reference made of a
+# global ARG (one declared before the first FROM) is read as its default, which is what the build uses: no
+# --build-arg is passed here. A stage name, a reference it cannot resolve that way (an ARG with no default, or
+# declared again without one; `${NAME:-x}`; a default made of another ARG) and `scratch` are left to the build.
+pull_bases() {
+  local file=$1 base attempt bases refs
+  # shellcheck disable=SC2016 # an awk program: its $ are awk's
+  bases='
+    toupper($1) == "ARG" && !from {
+      for (i = 2; i <= NF; i++) if ((eq = index($i, "=")) > 0) {
+        value = substr($i, eq + 1)
+        gsub(/^["\047]|["\047]$/, "", value)
+        arg[substr($i, 1, eq - 1)] = value
+      } else delete arg[$i]
+    }
+    toupper($1) == "FROM" {
+      from = 1
+      ref = ""
+      for (i = 2; i <= NF; i++) if ($i !~ /^--/) { ref = $i; break }
+      out = ""
+      while (match(ref, /\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr(ref, RSTART, RLENGTH)
+        gsub(/[${}]/, "", name)
+        if (!(name in arg)) break
+        out = out substr(ref, 1, RSTART - 1) arg[name]
+        ref = substr(ref, RSTART + RLENGTH)
+      }
+      print out ref
+    }
+  '
+  # Read first: under set -e an awk that fails inside a for list would only leave it empty.
+  refs=$(awk "$bases" "$file")
+  for base in $refs; do
+    case "$base" in
+    *'$'* | scratch) continue ;;
+    */* | *:* | *@*) ;;
+    *) continue ;;
+    esac
+    # Once a run: the images share their base, and a pull of a local image still asks the registry.
+    case " ${PULLED_BASES:-} " in
+    *" $base "*) continue ;;
+    esac
+    for attempt in 1 2 3; do
+      if docker pull -q "$base" >/dev/null; then
+        PULLED_BASES="${PULLED_BASES:-} $base"
+        break
+      fi
+      if [ "$attempt" = 3 ]; then
+        log "pull $base failed 3 times"
+        return 1
+      fi
+      log "pull $base failed (attempt $attempt); trying again"
+      sleep $((attempt * ${PULL_RETRY_SECONDS:-5}))
+    done
+  done
+}
+
 images() {
   local entry image context dockerfile
   for entry in "${IMAGES[@]}"; do
     IFS='|' read -r image context dockerfile <<<"$entry"
     log "image $image from $context"
+    pull_bases "$root/${dockerfile:-$context/Dockerfile}"
     if [ -z "$dockerfile" ]; then
       docker build -q -t "$image" "$root/$context"
     else

@@ -41,6 +41,9 @@ import java.util.concurrent.ConcurrentHashMap
  * its id column holds ([me.ahoo.wow.query.dataset.DatasetAccess]); a row whose aggregate has none matches no access
  * restriction.
  *
+ * A dataset with governed sources reads each row's inlined access columns, as their compiled views give them on
+ * PostgreSQL and ClickHouse: a source's record and each of its attributes ([InMemoryDatasetSources]).
+ *
  * It knows the source of each of its tables ([QueryDatasetSources]): one that holds no value a state marks sensitive,
  * unless [protect] says which of its columns do, or the [sources] it is given tell them, as a host's test gives it the
  * ClickHouse backend's own reading of the Sink's tables.
@@ -104,8 +107,14 @@ class InMemoryDatasetStorage(
         val dataset = key
         val table = dataset.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()
         require(table != null) { "Dataset [${dataset.name}] names no in-memory [$TABLE] in its storage binding." }
-        val backend = InMemoryQueryBackend(dataset.name, { rows(table) }, delay, rowAccess(dataset))
-        return QueryBackendBinding(backend, InMemoryDatasetStorageAdapter)
+        val backend = InMemoryQueryBackend(
+            dataset.name,
+            { rows(table) },
+            delay,
+            rowAccess(dataset),
+            InMemoryDatasetSources.of(dataset, table),
+        )
+        return QueryBackendBinding(backend, inMemoryDatasetStorageAdapter(dataset))
     }
 
     /** The current access record of the aggregate each row of [dataset] is of; none for a dataset bound to none. */

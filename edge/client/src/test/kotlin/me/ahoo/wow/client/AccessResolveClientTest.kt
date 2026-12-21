@@ -623,4 +623,61 @@ class AccessResolveClientTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `evicts only the oldest slice when cache reaches maxCacheEntries and closes only owned default HttpClient`() =
+        runTest {
+            val calls = AtomicInteger(0)
+            val (server, baseUrl) = startServer { _, _ ->
+                calls.incrementAndGet()
+                200 to """{"results":[{
+                    "aggregate":"docs.document",
+                    "authorized":true,
+                    "predicate":{"type":"allowed"},
+                    "policyVersion":"v1",
+                    "ttlSeconds":20
+                }]}"""
+            }
+            val sharedClient = java.net.http.HttpClient.newHttpClient()
+            try {
+                val time = TestTimeSource()
+                val req = AccessResolveRequest.of(document, "list", policyVersion = "v1")
+                AccessResolveClient(
+                    service = "insights-service",
+                    endpoints = EndpointResolver.of(emptyMap(), mapOf("docs" to URI.create(baseUrl))),
+                    identityHeaders = { mapOf("CoSec-Identity" to "token-${it.subject}") },
+                    maxCacheEntries = 4,
+                    timeSource = time,
+                ).use { owned ->
+                    val callers = (1..5).map { idx ->
+                        Caller.of(tenantId = "t-1", scope = Scope("u-$idx", "s-1"), subject = "u-$idx")
+                    }
+                    callers.take(4).forEach { caller ->
+                        owned.resolve(caller, listOf(req))
+                        time += 1.seconds
+                    }
+                    owned.cacheSize().assert().isEqualTo(4)
+
+                    // Inserting the 5th entry evicts the oldest entry (u-1), preserving hot entries (u-2..u-4).
+                    owned.resolve(callers[4], listOf(req))
+                    owned.cacheSize().assert().isEqualTo(4)
+                    val callsBeforeHit = calls.get()
+                    owned.resolve(callers[3], listOf(req))
+                    calls.get().assert().isEqualTo(callsBeforeHit)
+                }
+
+                // Closing a client with an injected HttpClient leaves the shared HttpClient usable.
+                val borrowed = AccessResolveClient(
+                    service = "insights-service",
+                    endpoints = EndpointResolver.of(emptyMap(), mapOf("docs" to URI.create(baseUrl))),
+                    identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                    httpClient = sharedClient,
+                )
+                borrowed.close()
+                borrowed.resolve(alice, listOf(req)).getValue(document).authorized.assert().isTrue()
+            } finally {
+                sharedClient.close()
+                server.stop(0)
+            }
+        }
 }

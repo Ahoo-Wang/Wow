@@ -144,7 +144,6 @@ class DatasetPolicyEnforcementTest {
                             "customer_ssn" to ColumnAction.ALLOW, // Must NOT weaken static CONFIDENTIAL!
                             "internal_margin" to ColumnAction.DENY,
                         ),
-                        minGroupCount = 2,
                     )
                 } else {
                     DatasetPolicyDecision.ALLOW
@@ -159,9 +158,16 @@ class DatasetPolicyEnforcementTest {
                     DatasetPolicyDecision.ALLOW
                 }
             }
+            val resolverKAnon = DatasetPolicyResolver { caller, _, _ ->
+                if ("k_anon" in caller.roles) {
+                    DatasetPolicyDecision.of(minGroupCount = 2)
+                } else {
+                    DatasetPolicyDecision.ALLOW
+                }
+            }
             val engine = QueryEngine.Builder(Manifest())
                 .datasets(QueryDatasets(listOf(dataset())), storageWithRows())
-                .datasetPolicyResolvers(listOf(resolverA, resolverB))
+                .datasetPolicyResolvers(listOf(resolverA, resolverB, resolverKAnon))
                 .build()
             val gw = engine.datasets[datasetType]!!
             val analystWeb = callerWithRoles("alice", "analyst", "web_only")
@@ -183,8 +189,27 @@ class DatasetPolicyEnforcementTest {
                 gw.list(ListQuery(EqualFilter(QueryField("internal_margin"), 30)), analystWeb).toList()
             }
 
-            // 4. k-anonymity (minGroupCount = 2): east+store has 1 row (dropped), east+web has 2 rows (kept).
-            val analystAllChannels = callerWithRoles("bob", "analyst")
+            // 4. k-anonymity (minGroupCount = 2): row-level reads fail closed; east+store has 1 row (dropped),
+            //    east+web has 2 rows (kept).
+            val analystKAnon = callerWithRoles("bob", "analyst", "k_anon")
+            assertThrows<ReadDeniedException> {
+                gw.single(SingleQuery(MatchAllFilter), analystKAnon)
+            }.message.assert().contains("k-anonymity")
+            assertThrows<ReadDeniedException> {
+                gw.list(ListQuery(MatchAllFilter), analystKAnon).toList()
+            }.message.assert().contains("k-anonymity")
+            assertThrows<ReadDeniedException> {
+                gw.listResult(ListQuery(MatchAllFilter), analystKAnon)
+            }
+            assertThrows<ReadDeniedException> {
+                gw.paged(PagedQuery(MatchAllFilter, pagination = Pagination(1, 2)), analystKAnon)
+            }
+            assertThrows<ReadDeniedException> {
+                gw.cursor(CursorQuery(MatchAllFilter, size = 2), analystKAnon)
+            }
+            assertThrows<ReadDeniedException> {
+                gw.stream(ListQuery(MatchAllFilter), analystKAnon).toList()
+            }
             val grouped = gw.aggregate(
                 AggregationQuery(
                     filter = MatchAllFilter,
@@ -197,16 +222,16 @@ class DatasetPolicyEnforcementTest {
                         ),
                     ),
                 ),
-                analystAllChannels,
+                analystKAnon,
             ).toList()
             grouped.map { it["ch"].asString() }.assert().containsExactly("web")
             grouped.single()["gmv"].asLong().assert().isEqualTo(300L)
             grouped.single().has("__wow_k_count").assert().isFalse()
 
             // 5. COUNT below minGroupCount is suppressed.
-            gw.count(CountQuery(EqualFilter(QueryField("channel"), "store")), analystAllChannels)
+            gw.count(CountQuery(EqualFilter(QueryField("channel"), "store")), analystKAnon)
                 .count.assert().isEqualTo(0L)
-            gw.count(CountQuery(EqualFilter(QueryField("channel"), "web")), analystAllChannels)
+            gw.count(CountQuery(EqualFilter(QueryField("channel"), "web")), analystKAnon)
                 .count.assert().isEqualTo(2L)
         }
 

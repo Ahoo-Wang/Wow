@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 112 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -50,6 +50,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 112 — with its kind an
 | `TextWords` | type | The words keys are said in: a resolver, or a catalogue by key. | — |
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
 | `actionState` | function | What one action says about one record now. | — |
+| `actionsOver` | function | `list` as it is taken over the records of `runtime`: an action that needs a field is refused where the view, as it runs now, does not hand it out. | — |
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
@@ -109,6 +110,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 112 — with its kind an
 | `runOne` | function | Sends one record the command as the engine does: asked again at the moment it goes (the state may have changed since it was picked), and refused with the reason rather than sent where it no longer takes it. | — |
 | `sameCaller` | function | `callerStays` for a command that reaches `engine` only later — one queued behind another, or one that opens a view first: the check it makes just before, refused once another is asking. | — |
 | `say` | function | `value` with every key in it said in `words`: what a label reads as where it is shown or leaves the engine. | — |
+| `scopeHandedOn` | function | The scope a view is held by, or the one in force: what is opened from it runs under, so that nothing opened from a held view is wider than its page. | — |
 | `scopeRefusal` | function | Returns the refusal reason when a requested scope filter is disallowed. | — |
 | `searchFieldOf` | function | The definition's search field — the first, where it declares several — that still searches: one narrowed to no operator (its source offers no search it can use, capabilities.md 4.2, G15) draws no search box. | — |
 | `splitBy` | function | Splits an analysis query by `field` for breakdown exploration. | — |

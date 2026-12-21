@@ -306,6 +306,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.tck.timer.TimerStoreSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.transport.TopicTransportSpec` | class | `wow-tck` |
 | `me.ahoo.wow.query.tck.AccessFilterSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetAccessSourcesSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |

@@ -445,6 +445,7 @@ export type IssuePath = (string | number)[];
 | `filter.node.invalid` | 这个条件无法读取。 |
 | `filter.operator.unsupported` | 「{field}」不支持「{operator}」。 |
 | `filter.presence.empty-is-missing` | 在这个数据源上，「{field}」为空也算没有值。 |
+| `filter.scope.blank` | 页面给「{field}」的条件没有值，照它查会显示全部记录。 |
 | `filter.tree.too-deep` | 条件的嵌套超过了 {max} 层。 |
 | `filter.tree.too-many-nodes` | 条件超过了 {max} 条。 |
 | `filter.value.duration-from-not-time` | 「{field}」存的不是时刻。 |
@@ -573,6 +574,7 @@ export type IssuePath = (string | number)[];
 | `runtime.query.too-many-nodes` | 这些条件组成的查询有 {count} 个节点，数据源最多收 {max} 个。请删掉一些条件。 |
 | `runtime.query.too-many-values` | 有一个条件列了 {count} 个值，数据源一个条件最多收 {max} 个。 |
 | `runtime.query.unreachable` | 没能加载数据：无法连接服务端。 |
+| `runtime.scope.refused` | 没有加载数据：页面按 {fields} 收窄这个视图，而视图不接受这个条件。 |
 | `runtime.source.unresolved` | {source} 没有注册数据源。 |
 | `runtime.summary.page-only` | 合计查询失败，表尾只汇总了本页的行。 |
 
