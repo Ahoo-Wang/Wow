@@ -346,7 +346,7 @@ class HostTransportTest {
                 factory.getBeanProvider(TransportProvider::class.java),
                 factory.getBeanProvider(SinkProvider::class.java),
             )
-            loaded.transport("probe-loader").assert().isNotNull()
+            loaded.transports["probe-loader"].assert().isNotNull()
         } finally {
             thread.contextClassLoader = previous
         }
@@ -358,7 +358,8 @@ class HostTransportTest {
     }
 }
 
-internal class ClassLoaderProbeTransportProvider : TransportProvider {
+class ClassLoaderProbeTransportProvider : TransportProvider {
     override val type: String = "probe-loader"
+    override fun available(config: TransportConfig): Boolean = false
     override fun open(config: TransportConfig): TopicTransport = error("not opened in test")
 }
