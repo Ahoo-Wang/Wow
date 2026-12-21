@@ -801,7 +801,7 @@
   }, {
     "name" : "wow.http.request-facts",
     "type" : "java.util.Set<java.lang.String>",
-    "description" : "The request headers copied into a command's headers, beside the standard request facts: `app_id`, the application the caller resolver authenticated, which admission records for every command of a caller, and on the public port `user_agent` and `remote_ip`; none of the three can be listed (one listed, in any case, refuses the start: no request header sets it), nor a name under `wow.` or `Wow-`, in any case, where the framework keys its own facts, and each fact is cut to 512 characters. `remote_ip` is the server's remote address, which the host takes from the gateway's `X-Forwarded-For` (`server.request.header.forwarded.strategy` is `web-server` unless the application sets it, `none` included).",
+    "description" : "The request headers copied into a command's headers, beside the standard request facts: `app_id`, the application the caller resolver authenticated, which admission records for every command of a caller, and on the public port `user_agent` and `remote_ip`; none of the three can be listed (one listed, in any case, refuses the start: no request header sets it), nor a name under `wow.` or `Wow-`, in any case, where the framework keys its own facts, and each fact is cut to 512 characters. `remote_ip` is the server's remote address (`server.request.header.forwarded.strategy` is `none` by default; set `web-server` behind a trusted gateway that overwrites `X-Forwarded-For`).",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
     "name" : "wow.internal.connect-timeout",
@@ -1016,7 +1016,7 @@
   }, {
     "name" : "wow.ops.topology.enabled",
     "type" : "me.ahoo.wow.spring.boot.WowProperties$Switch",
-    "description" : "Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs to url, to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer discovery (`wow.peers.<context>.url`, `wow.peer.discovery=dns` SRV lookup for service, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context); `false` never syncs.",
+    "description" : "Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs to url, to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer discovery (`wow.peers.<context>.url`, a contract on the class path, `wow.peer.discovery=dns` SRV lookup for service when set, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context); `false` never syncs.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
     "defaultValue" : "auto"
   }, {
@@ -1034,9 +1034,8 @@
   }, {
     "name" : "wow.ops.topology.service",
     "type" : "java.lang.String",
-    "description" : "The ops service's name (`spring.application.name`, `ops-service` by default), used by peer discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither url nor `wow.peers.<context>.url` is set.",
-    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
-    "defaultValue" : "ops-service"
+    "description" : "The ops service's name (`spring.application.name`, unset by default), used by startup topology sync peer discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither url, `wow.peers.<context>.url`, nor a contract on the class path names the ops service.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties"
   }, {
     "name" : "wow.ops.topology.timeout",
     "type" : "java.time.Duration",

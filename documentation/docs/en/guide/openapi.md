@@ -31,7 +31,7 @@ When the application has springdoc on its class path, the Wow document joins spr
 
 `wow.http.openapi.springdoc.enabled: false` turns the bridge off.
 
-Behind a proxy that serves the service under a path prefix it strips, and sends that prefix as `X-Forwarded-Prefix`, Spring Boot 4.2 ignores the header unless `server.request.header.forwarded.use-prefix: true` is set: without it, Swagger UI's URLs lack the prefix. A gateway that routes by the context prefix and keeps it, as Wow's routes expect, needs nothing.
+Behind a trusted proxy that serves the service under a path prefix it strips, and sends that prefix as `X-Forwarded-Prefix`, set `server.request.header.forwarded.strategy: web-server` (the host defaults to `none`) and `server.request.header.forwarded.use-prefix: true` (Spring Boot 4.2 ignores `X-Forwarded-Prefix` without it): without both, Swagger UI's URLs lack the prefix. A gateway that routes by the context prefix and keeps it, as Wow's routes expect, needs nothing.
 
 ## Security schemes
 

@@ -34,6 +34,9 @@ config:
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   OTEL_INSTRUMENTATION_MICROMETER_ENABLED: "true"
+  # The public port sits behind the CoSec gateway (enforced by networkPolicy.public), which overwrites
+  # X-Forwarded-For with the client's address.
+  SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
 # The database's connection: secret.yaml, an example to replace.
 envFrom:
   - secretRef:
@@ -63,7 +66,7 @@ networkPolicy:
             app.kubernetes.io/component: gateway
   internal:
     # The eShop's services (partOf: eshop) sync their static topology to the internal port on startup
-    # (wow.ops.topology.enabled: auto, found by DNS in this namespace): admitted by their platform's label.
+    # (wow.ops.topology.service: ops-service, found by DNS in this namespace): admitted by their platform's label.
     from:
       - podSelector:
           matchLabels:

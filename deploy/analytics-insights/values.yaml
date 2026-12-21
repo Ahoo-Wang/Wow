@@ -20,6 +20,9 @@ config:
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   OTEL_INSTRUMENTATION_MICROMETER_ENABLED: "true"
+  # The public port sits behind the CoSec gateway (enforced by networkPolicy.public), which overwrites
+  # X-Forwarded-For with the client's address.
+  SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
 settings:
   wow:
     bff:

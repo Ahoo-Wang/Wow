@@ -31,7 +31,7 @@ outline: deep
 
 `wow.http.openapi.springdoc.enabled: false` 关闭这个桥接。
 
-如果代理把服务挂在一个路径前缀下、转发时去掉这个前缀，并用 `X-Forwarded-Prefix` 送出它，Spring Boot 4.2 默认忽略这个头，除非设置 `server.request.header.forwarded.use-prefix: true`：不设置时，Swagger UI 的 URL 缺少这个前缀。按上下文前缀路由并保留前缀的网关（Wow 的路由正是这样设计的）无需设置。
+如果受信代理把服务挂在一个路径前缀下、转发时去掉这个前缀，并用 `X-Forwarded-Prefix` 送出它，请设置 `server.request.header.forwarded.strategy: web-server`（宿主默认为 `none`）以及 `server.request.header.forwarded.use-prefix: true`（Spring Boot 4.2 未开启时忽略 `X-Forwarded-Prefix`）：缺少任一项时，Swagger UI 的 URL 都缺少这个前缀。按上下文前缀路由并保留前缀的网关（Wow 的路由正是这样设计的）无需设置。
 
 ## 安全方案 {#security-schemes}
 

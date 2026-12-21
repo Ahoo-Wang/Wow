@@ -18,10 +18,10 @@ import me.ahoo.wow.spring.boot.http.ForwardHeadersEnvironmentPostProcessor
 import org.junit.jupiter.api.Test
 
 /**
- * The default request facts of the public port (09 §17 G-10) as a host serves them: `remote_ip` is the client the
- * gateway forwarded for, since the host makes `server.request.header.forwarded.strategy` `web-server` by default
- * (decision D303; not `framework`, under which CoSec does not start), unless the application says otherwise under
- * that key or the deprecated `server.forward-headers-strategy`; each fact is capped (review S-10).
+ * The default request facts of the public port (09 §17 G-10) as a host serves them: `remote_ip` is the connection's
+ * peer address by default, since the host makes `server.request.header.forwarded.strategy` `none` unless the
+ * application opts in to `web-server` behind a trusted gateway (not `framework`, under which CoSec does not start) or
+ * sets the deprecated `server.forward-headers-strategy`; each fact is capped (review S-10).
  */
 class HostRequestFactsTest {
     private val facts = mapOf("User-Agent" to "bank-app/1.0", "X-Forwarded-For" to "203.0.113.9")
@@ -32,21 +32,23 @@ class HostRequestFactsTest {
     }
 
     @Test
-    fun `a command records the user agent and the client the gateway forwarded for`() {
+    fun `a command records the user agent and the connection's address by default`() {
         startHost().use { host ->
             ForwardHeadersEnvironmentPostProcessor.inEffect(host.context.environment)
-                .assert().isEqualTo("server.request.header.forwarded.strategy=web-server")
+                .assert().isEqualTo("server.request.header.forwarded.strategy=none")
             host.context.environment.getProperty("server.forward-headers-strategy").assert().isNull()
             val headers = host.opened()
             headers["user_agent"].assert().isEqualTo("bank-app/1.0")
-            headers["remote_ip"].assert().isEqualTo("203.0.113.9")
+            headers["remote_ip"].assert().isEqualTo("127.0.0.1")
         }
     }
 
     @Test
-    fun `a host that says none records the connection's address`() {
-        startHost("server.request.header.forwarded.strategy" to "none").use { host ->
-            host.opened()["remote_ip"].assert().isEqualTo("127.0.0.1")
+    fun `a host that says web-server records the client the gateway forwarded for`() {
+        startHost("server.request.header.forwarded.strategy" to "web-server").use { host ->
+            ForwardHeadersEnvironmentPostProcessor.inEffect(host.context.environment)
+                .assert().isEqualTo("server.request.header.forwarded.strategy=web-server")
+            host.opened()["remote_ip"].assert().isEqualTo("203.0.113.9")
         }
     }
 

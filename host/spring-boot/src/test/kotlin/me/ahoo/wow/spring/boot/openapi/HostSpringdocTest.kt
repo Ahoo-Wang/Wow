@@ -306,15 +306,22 @@ class HostSpringdocTest {
     }
 
     @Test
-    fun `behind a proxy that strips a prefix, the document should carry it only with use-prefix`() {
-        // What guide/openapi says: Spring Boot 4.2 ignores X-Forwarded-Prefix unless use-prefix is set, under the
-        // host's web-server strategy too.
+    fun `behind a proxy that strips a prefix, the document should carry it only with web-server and use-prefix`() {
+        // What guide/openapi says: the host defaults forwarded strategy to none, and Spring Boot 4.2 also requires
+        // use-prefix under web-server before X-Forwarded-Prefix is honored.
         val forwarded = mapOf("X-Forwarded-Prefix" to "/bank-api")
         springdocHost().use { host ->
             host.get(API_DOCS, forwarded).body!!["servers"][0]["url"].asString()
                 .assert().isEqualTo("http://127.0.0.1:${host.publicPort}")
         }
         springdocHost("server.request.header.forwarded.use-prefix" to true).use { host ->
+            host.get(API_DOCS, forwarded).body!!["servers"][0]["url"].asString()
+                .assert().isEqualTo("http://127.0.0.1:${host.publicPort}")
+        }
+        springdocHost(
+            "server.request.header.forwarded.strategy" to "web-server",
+            "server.request.header.forwarded.use-prefix" to true,
+        ).use { host ->
             host.get(API_DOCS, forwarded).body!!["servers"][0]["url"].asString()
                 .assert().isEqualTo("http://127.0.0.1:${host.publicPort}/bank-api")
         }

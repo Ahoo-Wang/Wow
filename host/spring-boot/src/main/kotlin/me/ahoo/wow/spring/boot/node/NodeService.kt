@@ -62,6 +62,7 @@ import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.PEER_HTTP_CLIENT
 import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.WOW_AGGREGATE_ID_GENERATOR
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
+import me.ahoo.wow.spring.boot.http.PeerEndpoints
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.aggregateIdGenerators
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.idGeneratorLookup
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.tenants
@@ -309,29 +310,24 @@ internal class NodeService {
         val topology = properties.ops.topology
         val opsContext = topology.context
         val selfHosted = opsContext in node.hostedContexts
-        val discoverable = runBlocking { endpoints.reaches(opsContext, Port.INTERNAL) }
+        val contextDiscoverable = runBlocking { endpoints.reaches(opsContext, Port.INTERNAL) }
+        val configuredService = topology.service?.trim()?.takeIf { it.isNotEmpty() }
+        val serviceDiscoverable = !contextDiscoverable && configuredService != null &&
+            (endpoints !is PeerEndpoints || endpoints.reachesService(configuredService))
+        val discoverable = contextDiscoverable || serviceDiscoverable
         // Validate eagerly at bean creation so misconfigurations fail fast on startup; the node's own internal
         // address is bound later at INTERNAL_SERVER_PHASE, before TopologySyncer starts.
         val active = topology.isActive(selfHosted = selfHosted, discoverable = discoverable)
         val explicitUrl = topology.url?.let(TopologySyncer::stripUserInfo)
-        val resolveTargets: suspend () -> List<URI> = when {
-            explicitUrl != null -> {
-                { listOf(explicitUrl) }
-            }
-
-            selfHosted -> {
-                { listOf(URI.create("http://${node.address}")) }
-            }
-
-            else -> {
-                { endpoints.resolveAll(opsContext, Port.INTERNAL) }
-            }
-        }
-        val markUnreachable: () -> Unit = if (explicitUrl == null && !selfHosted) {
-            { endpoints.unreachable(opsContext, Port.INTERNAL) }
-        } else {
-            {}
-        }
+        val (resolveTargets, markUnreachable) = topologyTargetAccess(
+            explicitUrl = explicitUrl,
+            selfHosted = selfHosted,
+            serviceDiscoverable = serviceDiscoverable,
+            configuredService = configuredService,
+            opsContext = opsContext,
+            node = node,
+            endpoints = endpoints,
+        )
         return TopologySyncer(
             service = identity.service,
             manifest = manifest,
@@ -347,6 +343,37 @@ internal class NodeService {
             clock = clock,
             ids = globalIds,
         )
+    }
+
+    private fun topologyTargetAccess(
+        explicitUrl: URI?,
+        selfHosted: Boolean,
+        serviceDiscoverable: Boolean,
+        configuredService: String?,
+        opsContext: String,
+        node: ServiceNode,
+        endpoints: EndpointResolver,
+    ): Pair<suspend () -> List<URI>, () -> Unit> = when {
+        explicitUrl != null -> {
+            val targets: suspend () -> List<URI> = { listOf(explicitUrl) }
+            targets to {}
+        }
+
+        selfHosted -> {
+            val targets: suspend () -> List<URI> = { listOf(URI.create("http://${node.address}")) }
+            targets to {}
+        }
+
+        serviceDiscoverable -> {
+            val service = checkNotNull(configuredService)
+            val targets: suspend () -> List<URI> = { endpoints.resolveAllService(service, Port.INTERNAL) }
+            targets to { endpoints.unreachableService(service, Port.INTERNAL) }
+        }
+
+        else -> {
+            val targets: suspend () -> List<URI> = { endpoints.resolveAll(opsContext, Port.INTERNAL) }
+            targets to { endpoints.unreachable(opsContext, Port.INTERNAL) }
+        }
     }
 
     private fun webhookNotifier(webhook: WebhookProperties): WebhookNotifier =

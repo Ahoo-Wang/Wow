@@ -34,27 +34,36 @@ class ForwardHeadersEnvironmentPostProcessorTest {
     }
 
     @Test
-    fun `an application that sets neither key gets web-server under the new one`() {
+    fun `an application that sets neither key gets none under the new one`() {
         val environment = processed(emptyMap())
-        environment.getProperty(ForwardHeadersEnvironmentPostProcessor.STRATEGY).assert().isEqualTo("web-server")
+        environment.getProperty(ForwardHeadersEnvironmentPostProcessor.STRATEGY).assert().isEqualTo("none")
         environment.getProperty(ForwardHeadersEnvironmentPostProcessor.DEPRECATED_STRATEGY).assert().isNull()
     }
 
     @Test
     fun `the deprecated key in an environment variable's spelling keeps the host from setting the new one`() {
         // Spring's canonical spelling, which Environment.containsProperty does not answer to: only a binder does.
-        val environment = processed(mapOf("SERVER_FORWARDHEADERSSTRATEGY" to "none"))
+        val environment = processed(mapOf("SERVER_FORWARDHEADERSSTRATEGY" to "native"))
         environment.propertySources.contains(ForwardHeadersEnvironmentPostProcessor.SOURCE).assert().isFalse()
         ForwardHeadersEnvironmentPostProcessor.inEffect(environment).assert().startsWith(
-            "server.forward-headers-strategy=none (deprecated",
+            "server.forward-headers-strategy=native (deprecated",
         )
     }
 
     @Test
     fun `the new key in an environment variable's spelling is the application's`() {
-        val environment = processed(mapOf("SERVER_REQUEST_HEADER_FORWARDED_STRATEGY" to "none"))
+        val environment = processed(mapOf("SERVER_REQUEST_HEADER_FORWARDED_STRATEGY" to "web-server"))
         environment.propertySources.contains(ForwardHeadersEnvironmentPostProcessor.SOURCE).assert().isFalse()
         ForwardHeadersEnvironmentPostProcessor.inEffect(environment)
-            .assert().isEqualTo("server.request.header.forwarded.strategy=none")
+            .assert().isEqualTo("server.request.header.forwarded.strategy=web-server")
+        ForwardHeadersEnvironmentPostProcessor.clientAddressNotice(environment)
+            .assert().contains("overwrite X-Forwarded-For")
+    }
+
+    @Test
+    fun `client address notice explains peer address default under none`() {
+        val environment = processed(emptyMap())
+        ForwardHeadersEnvironmentPostProcessor.clientAddressNotice(environment)
+            .assert().contains("connection peer address", "web-server")
     }
 }
