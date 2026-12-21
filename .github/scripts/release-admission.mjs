@@ -361,6 +361,29 @@ export function missingFromNotes(breaking, rawNotes) {
   });
 }
 
+/**
+ * Every stable release (`x.y.z`, no pre-release suffix) must already have
+ * non-empty, non-placeholder release notes on GitHub (draft or published)
+ * before publishing — including the first stable release of a new major line
+ * where `previousReleaseTag` is `undefined` (such as `10.0.0` GA).
+ */
+export function requireStableReleaseNotes(version, rawNotes) {
+  assert.ok(
+    rawNotes !== undefined,
+    `${version}: stable releases require a GitHub release (draft or published) with release notes before publishing; create a draft release from typescript/RELEASE_NOTES_TEMPLATE.md first`,
+  );
+  const visible = rawNotes.replace(/<!--[\s\S]*?(?:-->|$)/g, '').trim();
+  assert.ok(
+    visible.length > 0,
+    `${version}: the GitHub release notes are empty (only comments or whitespace); fill in the release notes before publishing`,
+  );
+  const placeholderHeading = /(?:^|\n)##\s+What is in it\s*$/;
+  assert.ok(
+    !placeholderHeading.test(visible),
+    `${version}: the GitHub release notes still contain the unedited placeholder section "## What is in it"; replace it with actual release notes before publishing`,
+  );
+}
+
 /** Every breaking change of an x.Y.0 is named in its release notes. */
 export function requireBreakingChangesInNotes(version, breaking, notes) {
   const missing = missingFromNotes(breaking, notes ?? '');
@@ -517,6 +540,16 @@ if (
     }
   }
 
+  const isStable = parseVersion(version).prerelease === undefined;
+  const tag = ref.slice('refs/tags/'.length);
+  const notes = isStable
+    ? await fetchReleaseNotes(repo, tag, { json: fetchJson, pages })
+    : undefined;
+  if (isStable) {
+    requireStableReleaseNotes(version, notes);
+    console.log(`${version}: non-empty stable release notes verified`);
+  }
+
   const tags = execFileSync(
     'git',
     ['tag', '--merged', 'HEAD', '--list', 'v*'],
@@ -545,12 +578,7 @@ if (
     console.log(
       `${version}: ${breaking.length} breaking commit(s) since ${previous}`,
     );
-    if (parseVersion(version).prerelease === undefined) {
-      const tag = ref.slice('refs/tags/'.length);
-      const notes = await fetchReleaseNotes(repo, tag, {
-        json: fetchJson,
-        pages,
-      });
+    if (isStable) {
       const onMain = commitsSince(previous, { firstParent: true }).filter(
         commit => isBreakingCommit(commit, labelled),
       );

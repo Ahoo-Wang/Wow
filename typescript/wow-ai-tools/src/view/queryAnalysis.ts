@@ -194,10 +194,10 @@ function patchAnalysisFields(
     questionChanged = true;
   }
   if (analysisArg.having !== undefined) {
+    // Given as `undefined`, so `runtime.edit` takes it off: a member left
+    // out of the patch stays as the draft has it (#10163).
     if (analysisArg.having === null) {
-      const copy = { ...nextConfig };
-      delete copy.having;
-      nextConfig = copy;
+      nextConfig = { ...nextConfig, having: undefined };
     } else {
       nextConfig = {
         ...nextConfig,
@@ -209,9 +209,7 @@ function patchAnalysisFields(
   }
   if (analysisArg.top !== undefined) {
     if (analysisArg.top === null) {
-      const copy = { ...nextConfig };
-      delete copy.top;
-      nextConfig = copy;
+      nextConfig = { ...nextConfig, top: undefined };
     } else if (isRecordObject(analysisArg.top)) {
       const rawDir = analysisArg.top.direction;
       const dir =
