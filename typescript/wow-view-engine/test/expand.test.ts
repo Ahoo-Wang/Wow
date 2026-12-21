@@ -171,6 +171,41 @@ describe('withElements', () => {
     expect(deeper.dropped.metrics).toEqual(counted.metrics);
   });
 
+  it('takes a derived metric over a conditioned one with it, and lists both (#9908)', () => {
+    const shipped = config({
+      groups: [],
+      metrics: [
+        {
+          type: AggregationMetricType.COUNT,
+          alias: 'shipped',
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'warehouse', operator: FilterOperator.EQ, value: 'SH' },
+            ],
+          },
+        },
+        { type: AggregationMetricType.COUNT, alias: 'n' },
+        {
+          type: AggregationMetricType.DERIVED,
+          alias: 'half',
+          expression: {
+            type: DerivedExpressionType.BINARY,
+            operator: AggregationExpressionOperator.DIVIDE,
+            left: { type: DerivedExpressionType.METRIC_REF, metric: 'shipped' },
+            right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+          },
+        },
+      ],
+    });
+    const deeper = withElements(shipped, [{ path: 'items' }], chained, chain);
+    expect(deeper.metrics.map(metric => metric.alias)).toEqual(['n']);
+    expect(deeper.dropped.metrics.map(metric => metric.alias)).toEqual([
+      'shipped',
+      'half',
+    ]);
+  });
+
   it('starts from the first thing the unit can count when nothing is countable', () => {
     const uncountable = definition({
       ...chained,
