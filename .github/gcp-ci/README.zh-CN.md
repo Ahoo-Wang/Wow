@@ -28,7 +28,7 @@
 
 - **公开仓库 Fork PR 双重强隔离**：不仅 `ci.yml` 的 `scope` 阶段会将外部 Fork PR 路由回 `ubuntu-latest`，Cloud Run 调度器在签发任何 JIT Token 或创建 VM 之前也会先查询 `GET /repos/{owner}/{repo}/actions/runs/{run_id}`，凡 `head_repository` 不是 `Ahoo-Wang/Wow` 或校验失败（fail-closed）一律拒绝启动 VM；同时每台 VM 启动时均安装 `root` 只读的 `ACTIONS_RUNNER_HOOK_JOB_STARTED` 预检钩子（`/usr/local/libexec/wow-ci-job-guard.sh`），在任何用户步骤执行前校验 `GITHUB_REPOSITORY`、`GITHUB_EVENT_NAME`、`pull_request.head.repo.full_name` 以及写缓存机的精确 `GITHUB_REF`（`refs/heads/main`）与 `GITHUB_WORKFLOW_REF`，杜绝排队中的外部 Fork / 泛 `self-hosted` 任务抢占合法 VM。
 - **单次有效阅后即焚**：每个 Job 通过 GitHub App 动态签发一次性 JIT Token（`--jitconfig`），执行完毕立即关机；Cloud Run 仅在通过 GitHub Runner API 确认该 VM 已非 `busy` 后删除对应实例（并并行清扫 `TERMINATED` VM 与由 GCP `maxRunDuration` 自动删除兜底）。
-- **最小权限 IAM**：Runner VM 仅绑定 `artifactregistry.reader` 与 `logging.logWriter`，不持有任何 Compute、Secret Manager 或管理员权限。
+- **最小权限 IAM**：Runner VM 只在两个拉取镜像仓库（`dockerhub-mirror`、`ghcr-mirror`）上有 `artifactregistry.reader`，在项目上没有任何角色（不持有 Compute、Logging、Secret Manager 或管理员权限）。调度器持有自定义角色 `wowCiDispatcher`（创建、列出、删除 VM 及创建所需的权限），绑定带条件，只作用于名为 `wow-ci-job-*` 的实例与磁盘，碰不到缓存节点。
 - **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本会先清空 `~/.gradle`；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签且绑定独立 `gcp-c3d-16-cache-writer` 标签的实例放行，且调度器仅在通过 Runs API 校验为 `Ahoo-Wang/Wow` `main` 分支由 `push` / `schedule` / `workflow_dispatch` 触发的 `.github/workflows/gcp-cache-warm.yml` 时才签发。
 
 ## 三、完整部署步骤

@@ -1971,3 +1971,116 @@ test('bench-cluster shell orchestrators pass bash -n and wire Hyperdisk auto-del
   assert.match(remoteSh, /logical_name="kafka-\$\(\(i \+ 1\)\)"/);
   assert.match(remoteSh, /\$\{AUX_KIND\}:\$\{SSH_USER\}@\$\{AUX_IP\}/);
 });
+
+/** A resource block of a Terraform file, by type and name, up to its closing brace at column 0. */
+function tfResource(tf, type, name) {
+  const match = new RegExp(
+    `^resource "${type}" "${name}" \\{\\n([\\s\\S]*?)^\\}`,
+    'm',
+  ).exec(tf);
+  assert.ok(match, `no resource ${type}.${name}`);
+  return match[1];
+}
+
+test('the runner and the dispatcher hold only what they use, the dispatcher only on runner VMs', () => {
+  const tf = readFileSync(
+    join(ROOT, '.github/gcp-ci/terraform/runner-dispatcher.tf'),
+    'utf8',
+  );
+  // The runner's token is a job's: no project-wide grant, and it reads the
+  // two pull-through mirrors alone.
+  const runnerGrants = [
+    ...tf.matchAll(
+      /^resource "([\w]+)" "([\w]+)" \{\n((?:(?!^\}).*\n)*?)^\}/gm,
+    ),
+  ]
+    .filter(([, , , body]) =>
+      body.includes('${google_service_account.runner.email}'),
+    )
+    .map(([, type, name]) => `${type}.${name}`);
+  assert.deepEqual(runnerGrants.sort(), [
+    'google_artifact_registry_repository_iam_member.runner_dockerhub_mirror',
+    'google_artifact_registry_repository_iam_member.runner_ghcr_mirror',
+  ]);
+  for (const [name, repository] of [
+    ['runner_dockerhub_mirror', 'dockerhub_mirror'],
+    ['runner_ghcr_mirror', 'ghcr_mirror'],
+  ]) {
+    const body = tfResource(
+      tf,
+      'google_artifact_registry_repository_iam_member',
+      name,
+    );
+    assert.match(
+      body,
+      new RegExp(
+        `repository = google_artifact_registry_repository\\.${repository}\\.name`,
+      ),
+    );
+    assert.match(body, /role += "roles\/artifactregistry\.reader"/);
+  }
+  // Comments may name what is no longer granted.
+  const code = tf.replace(/^ *#.*\n/gm, '');
+  assert.doesNotMatch(code, /roles\/logging\.logWriter/);
+  // The dispatcher: a custom role, no predefined Compute role, bound under a
+  // condition that names the runner VMs as the dispatcher names them.
+  assert.doesNotMatch(code, /roles\/compute\./);
+  const role = tfResource(tf, 'google_project_iam_custom_role', 'dispatcher');
+  const permissions = [...role.matchAll(/^ {4}"([\w.]+)",$/gm)].map(
+    ([, permission]) => permission,
+  );
+  assert.deepEqual(permissions, [
+    'compute.disks.create',
+    'compute.images.getFromFamily',
+    'compute.images.useReadOnly',
+    'compute.instances.create',
+    'compute.instances.delete',
+    'compute.instances.get',
+    'compute.instances.list',
+    'compute.instances.setLabels',
+    'compute.instances.setMetadata',
+    'compute.instances.setServiceAccount',
+    'compute.instances.setTags',
+    'compute.subnetworks.use',
+    'compute.subnetworks.useExternalIp',
+    'compute.zoneOperations.get',
+  ]);
+  const binding = tfResource(
+    tf,
+    'google_project_iam_member',
+    'dispatcher_compute',
+  );
+  assert.match(
+    binding,
+    /role += google_project_iam_custom_role\.dispatcher\.id/,
+  );
+  const prefix = instanceNameForJob('').replace(/[0-9]*$/, '');
+  assert.equal(prefix, 'wow-ci-job-');
+  const expression = /expression += <<-EOT\n([\s\S]*?)\n {4}EOT/.exec(
+    binding,
+  )?.[1];
+  assert.equal(
+    expression?.replace(/\s+/g, ' ').trim(),
+    `(resource.type != "compute.googleapis.com/Instance" && resource.type != "compute.googleapis.com/Disk") || ` +
+      `resource.name.extract("/instances/{name}").startsWith("${prefix}") || ` +
+      `resource.name.extract("/disks/{name}").startsWith("${prefix}")`,
+  );
+  // Every grant of the dispatcher's service account is one of these, by name.
+  const dispatcherGrants = [
+    ...tf.matchAll(
+      /^resource "([\w]+)" "([\w]+)" \{\n((?:(?!^\}).*\n)*?)^\}/gm,
+    ),
+  ]
+    .filter(([, , , body]) =>
+      /member += "serviceAccount:\$\{google_service_account\.dispatcher\.email\}"/.test(
+        body,
+      ),
+    )
+    .map(([, type, name]) => `${type}.${name}`);
+  assert.deepEqual(dispatcherGrants.sort(), [
+    'google_project_iam_member.dispatcher_compute',
+    'google_secret_manager_secret_iam_member.dispatcher_app_key',
+    'google_secret_manager_secret_iam_member.dispatcher_webhook_secret',
+    'google_service_account_iam_member.dispatcher_act_as_runner',
+  ]);
+});
