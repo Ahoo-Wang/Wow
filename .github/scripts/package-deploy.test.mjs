@@ -629,7 +629,7 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
 
 /** A job given every secret of the repository: `secrets: inherit`, quoted or not. */
 const INHERIT =
-  /^[ \t]*secrets:[ \t]*(?:#.*)?\n?[ \t]*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
+  /^[ \t]*secrets:[ \t]*(?:(?:#.*)?\n[ \t]*)*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
 
 /**
  * Whether a job of `text`'s workflow holds what a release publishes with: a
@@ -724,8 +724,16 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
     'secrets: "inherit"',
     '    secrets: inherit # all of them',
     '    secrets:\n      inherit',
+    '    secrets:\n\n      inherit',
+    '    secrets: # all\n      # of them\n      inherit',
   ])
     assert.match(form, INHERIT, form);
+  for (const form of [
+    '    secrets: # not inherit\n      A: ${{ secrets.A }}',
+    '    secrets:\n      inherit: ${{ secrets.A }}',
+    '    secrets: \'inherit"',
+  ])
+    assert.doesNotMatch(form, INHERIT, form);
   const called = WORKFLOWS.filter(file =>
     triggersOf(file).includes('workflow_call'),
   );
