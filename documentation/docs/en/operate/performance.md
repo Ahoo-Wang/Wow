@@ -311,7 +311,8 @@ Fixed Kafka bus topology; compares standalone storage against 3-member MongoDB R
 - the benchmark's small events and states;
 - uniform keys unless named;
 - JDK 25, a 4 GB heap (`-Xms4g -Xmx4g`), G1;
-- 1-broker KRaft Kafka publishing on (`acks=all`), or add the single-zone replication budgets from [Distributed HA overhead](#ha-overhead) for 3-broker Kafka `RF=3`, 3-member MongoDB RS, or PostgreSQL synchronous standby (cross-zone multi-AZ latency taxes were not measured).
+- 1-broker KRaft Kafka publishing on (`acks=all`), or add the single-zone replication budgets from [Distributed HA overhead](#ha-overhead) for 3-broker Kafka `RF=3`, 3-member MongoDB RS, or PostgreSQL synchronous standby (cross-zone multi-AZ latency taxes were not measured);
+- direct Reactor Netty public command ingress active (`wow.http.direct-ingress.enabled=true`, default) for the `826f205a09` throughput figures: no `CoSecCallerResolver` (`wow-cosec`), no Spring Security or other custom `WebFilter`, no active (non-`NOOP`) `ObservationRegistry`, no `spring.webflux.base-path`, CORS, API versioning, `ForwardedHeaderTransformer`, `HttpHandlerDecoratorFactory`, or custom router/handler/exception handler ([Commands ahead of WebFlux](../reference/http#direct-ingress)). Verify at startup via the `INFO` log line `Direct Reactor Netty public command ingress enabled (...)` vs `Direct Reactor Netty public command ingress disabled: <reason>`. **Without direct ingress (not measured):** a service secured with `wow-cosec` or Spring Security, or running with observation enabled, serves commands through WebFlux and pays additional WebFlux, filter, security, or observation cost per command; the WebFlux-path throughput delta has not been measured in the committed GCP reports, so measure your secured configuration with the harness below before committing to a node count.
 
 **Your own,** on your hardware, from the repository root with Docker and a JDK 25:
 
