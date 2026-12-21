@@ -24,6 +24,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
@@ -151,7 +152,4 @@ private fun forbiddenCaller(
 }
 
 /** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */
-internal fun serviceRefused(caller: Caller): String =
-    "The caller resolved for this request is a service identity (${caller.subject}), which is taken on the " +
-        "internal port alone: a client of this port is an ordinary caller, with its roles " +
-        "(Caller.of(subject = ..., roles = ...))."
+internal fun serviceRefused(caller: Caller): String = RouteCallRefusals.serviceIdentity(caller)

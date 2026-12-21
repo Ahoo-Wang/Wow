@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
@@ -37,6 +38,7 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.route.RouteCallCommands
 import me.ahoo.wow.kernel.route.RouteCallQueries
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.call.requestIdOf
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -69,9 +71,11 @@ fun routeCall(
     queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
 ): RouteCall = TestRouteCall(
     caller = caller,
     givenTarget = target,
+    platformRoles = platformRoles,
     tenants = TenantPolicy.CALLERS,
     givenQueries = queries,
     givenCommands = commands,
@@ -93,9 +97,11 @@ fun routeCall(
     queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
 ): RouteCall = TestRouteCall(
     caller = caller,
     givenTarget = target,
+    platformRoles = platformRoles,
     tenants = TenantPolicy.CALLERS.withReserved(reserved.targets),
     givenQueries = queries,
     givenCommands = commands,
@@ -105,6 +111,7 @@ fun routeCall(
 private class TestRouteCall(
     override val caller: Caller,
     givenTarget: TargetScope?,
+    private val platformRoles: PlatformRoles,
     private val tenants: TenantPolicy,
     private val givenQueries: QueryApi?,
     private val givenCommands: CommandClient?,
@@ -117,7 +124,10 @@ private class TestRouteCall(
     private val target: TargetScope? = tenants.targetOf(caller, givenTarget)
 
     init {
-        // Admitted before anything of the call is used, as a service route refuses before its handler runs (#9864).
+        // Admitted before anything of the call is used, as a service route refuses before its handler runs, in its
+        // order: the caller (#10042), its request id (#10042), then its target (#9864).
+        RouteCallRefusals.callerOf(caller, platformRoles)?.let { throw problem(FrameworkCodes.AUTH_FORBIDDEN, it) }
+        RouteCallRefusals.requestIdOf(requestId)?.let { throw problem(FrameworkCodes.REQUEST_MALFORMED, it) }
         admitTarget()
     }
 
@@ -158,17 +168,21 @@ private class TestRouteCall(
     private fun admitTarget() {
         val named = target ?: return
         if (!caller.crossScope && !tenants.reserves(caller, named)) {
-            throw WowProblemException(
-                code = FrameworkCodes.AUTH_FORBIDDEN,
-                status = FORBIDDEN_STATUS,
-                retry = RetryAdvice.NONE,
-                retryAfter = null,
-                message = TenantPolicy.CANNOT_ACT_ELSEWHERE,
-            )
+            throw problem(FrameworkCodes.AUTH_FORBIDDEN, TenantPolicy.CANNOT_ACT_ELSEWHERE)
         }
     }
 
+    /** The node's problem of [code], `wow.request.malformed` at 400 and any other at 403, saying [message]. */
+    private fun problem(code: String, message: String): WowProblemException = WowProblemException(
+        code = code,
+        status = if (code == FrameworkCodes.REQUEST_MALFORMED) BAD_REQUEST_STATUS else FORBIDDEN_STATUS,
+        retry = RetryAdvice.NONE,
+        retryAfter = null,
+        message = message,
+    )
+
     private companion object {
+        private const val BAD_REQUEST_STATUS = 400
         private const val FORBIDDEN_STATUS = 403
     }
 }
