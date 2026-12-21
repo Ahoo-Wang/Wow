@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.inputExpression
+import me.ahoo.wow.query.filter.budgetedValueCount
 import me.ahoo.wow.query.filter.hasArithmeticExpression
 import me.ahoo.wow.query.filter.isExpensive
 import me.ahoo.wow.query.filter.isMatchAll
@@ -52,7 +53,9 @@ import kotlin.time.Duration.Companion.seconds
  * tie-breakers therefore never count, and a policy may use a gated operator.
  *
  * A limit of `0` disables that limit. Every rejection is a request [QueryViolation] whose text [label] opens, e.g.
- * `HTTP page size[0] ...`.
+ * `HTTP page size[0] ...`. [maxFilterValues] bounds one filter node: each value of a list operator (`IN`, `NOT_IN`,
+ * `CONTAINS_ALL`, `IDS`, `AGGREGATE_IDS`) and each element of an `EQ` or `NE` array operand counts as one; so does each
+ * value of a HAVING condition.
  *
  * [maxResidualGroups] is metered during execution instead: when a storage cannot run an aggregation's HAVING or
  * metric sort natively, the core reads every group to compute it, and fails once more than this many groups arrive.
@@ -280,7 +283,7 @@ class QueryBudget @InternalWowApi constructor(
         requireValid(allowExpensiveOperators || !filter.isExpensive()) {
             QueryViolation.ExpensiveOperatorDisabled(label, "query operator[${filter.operator}]", location = FILTER)
         }
-        val valueCount = filter.valueCount()
+        val valueCount = filter.budgetedValueCount()
         if (valueCount != null) {
             requireValid(maxFilterValues == 0 || valueCount <= maxFilterValues) {
                 QueryViolation.FilterTooLarge(label, "query filter values", valueCount, maxFilterValues, FILTER)
