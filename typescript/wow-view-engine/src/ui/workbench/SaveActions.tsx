@@ -189,7 +189,14 @@ export function SaveActions({
       open={copying && !switching}
       onOpenChange={setCopying}
       commands={commands}
-      title={title}
+      // A view named by a group on a withheld field offers its subject
+      // (`useFirstSaveNamed`) as the name of its first save.
+      title={
+        first
+          ? ((commands as { readonly firstSaveTitle?: string })
+              .firstSaveTitle ?? title)
+          : title
+      }
       intent={first ? 'first' : 'copy'}
       local={can.local === true}
       onSaved={saved => {

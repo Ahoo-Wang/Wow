@@ -20,14 +20,20 @@
  * back to the view or the board it came from.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  FilterNode,
-  FilterTree,
-  RecordViewConfig,
-  ViewConfig,
-  ViewKind,
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  isMaskedColumn,
+  isWithheldField,
+  type DataViewDefinition,
+  type FilterNode,
+  type ViewDefinition,
+  type FilterTree,
+  type RecordViewConfig,
+  type ViewConfig,
+  type ViewKind,
 } from '../../model/index.js';
+import { isFilterGroup, isFilterLeaf } from '../../filter/index.js';
+import type { SaveCommands } from '../useSaveCommands.js';
 import { drillFilter, narrowsTo } from '../../analysis/index.js';
 import { ranFilter } from '../ranFilter.js';
 import { defaultRecordConfig } from '../../record/index.js';
@@ -376,4 +382,47 @@ export function namedState(
   )
     return state;
   return { ...state, title: named.subject };
+}
+
+/**
+ * The commands a workbench saves with, offering a first save of a view
+ * named by a group on a withheld field (`HeldView.named`) the view's
+ * subject as its name rather than the group's value (`firstSaveTitle`).
+ */
+export function useFirstSaveNamed(
+  commands: SaveCommands,
+  held: HeldView | null,
+  definition: ViewDefinition | undefined,
+): SaveCommands & { readonly firstSaveTitle?: string } {
+  const named = held?.named;
+  const subject =
+    named &&
+    definition &&
+    definition.kind !== 'dashboard' &&
+    named.conditions.some(node => withheldIn(node, definition))
+      ? named.subject
+      : undefined;
+  return useMemo(
+    () =>
+      subject === undefined
+        ? commands
+        : { ...commands, firstSaveTitle: subject },
+    [commands, subject],
+  );
+}
+
+/** Whether a condition is on a field the definition withholds or masks. */
+function withheldIn(node: FilterNode, definition: DataViewDefinition): boolean {
+  if (isFilterGroup(node))
+    return node.children.some(child => withheldIn(child, definition));
+  if (!isFilterLeaf(node)) return false;
+  const path = node.field;
+  return (
+    isMaskedColumn(path, definition.access) ||
+    definition.fields.some(
+      field =>
+        (field.name === path || path.startsWith(`${field.name}.`)) &&
+        isWithheldField(field),
+    )
+  );
 }
