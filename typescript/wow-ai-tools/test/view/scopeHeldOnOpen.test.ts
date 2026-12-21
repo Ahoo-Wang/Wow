@@ -24,7 +24,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
-import { ordersDefinition, recordConfig } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 const unknownField = {
   op: 'and',
@@ -73,5 +73,57 @@ describe('a view opened on a scope its definition refuses', () => {
     };
     expect(asked.warnings).toEqual([expect.stringContaining('Do not retry')]);
     expect(paged).not.toHaveBeenCalled();
+  });
+
+  it('drills to other data from a held analysis under the scope it is held by', async () => {
+    const byWarehouse = analysisConfig({
+      groups: [{ field: 'warehouse', type: 'terms', alias: 'wh' }],
+      metrics: [{ type: 'count', alias: 'n' }],
+    } as never);
+    const shipments = memorySource([]);
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition({
+            views: [{ id: 'byWh', title: 'By warehouse', config: byWarehouse }],
+          }),
+          source: memorySource([{ id: '1', warehouse: 'CN' }]),
+        },
+        {
+          definition: { ...ordersDefinition(), id: 'shipments' },
+          source: shipments,
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const runtime = await engine.open('system:orders:byWh', {
+      scopeFilter: unknownField,
+    });
+    expect(runtime.getSnapshot().query.error?.code).toBe(
+      'runtime.scope.refused',
+    );
+    const navigate = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'it',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+      explore: { canBack: false, canReturnToDashboard: false, navigate },
+    } as never);
+    const tools = createViewEngineTools({ registry });
+    const answer = await tools
+      .find(tool => tool.name === 'view_explore')!
+      .execute(
+        {
+          action: 'cross_dataset_drill',
+          targetDefinitionId: 'shipments',
+          row: { wh: 'CN' },
+        },
+        { signal: new AbortController().signal },
+      );
+    expect(answer).toMatchObject({ ok: false });
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

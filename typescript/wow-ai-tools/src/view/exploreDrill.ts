@@ -42,7 +42,7 @@ import type {
   AnalysisViewRuntime,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
+import { mapFilterAcross, scopeHandedOn } from '@ahoo-wang/wow-view-engine/spi';
 import {
   admittedOn,
   carriedScopeRefusal,
@@ -234,17 +234,14 @@ export function carryFilterAndScope(
     source,
     target,
   );
-  const scope = mapFilterAcross(
-    runtime.scopeFilter,
-    sourceFields,
-    target.fields,
-    admits,
-  );
+  // A view held by a scope it cannot take hands that scope on.
+  const handed = scopeHandedOn(runtime);
+  const scope = mapFilterAcross(handed, sourceFields, target.fields, admits);
   if (scope.unmapped.length > 0) {
     return {
       error: scopeNotCarried(
         target.id,
-        whyNotCarried(scope.unmapped, runtime.scopeFilter, source, target),
+        whyNotCarried(scope.unmapped, handed, source, target),
       ),
     };
   }
