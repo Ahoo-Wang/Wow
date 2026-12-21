@@ -306,7 +306,7 @@ internal class ElasticsearchRewrites(
 
     /** How the task [status] reports ended unclean, and whether a run again may end otherwise; null for a clean end. */
     private fun endOf(status: GetTasksResponse): Ended? {
-        status.error()?.let { return Ended("failed (${it.type()}: ${it.reason()})", again = true) }
+        status.error()?.let { return Ended("failed (${it.type()})", again = true) }
         val response = status.response()?.toJson()?.asJsonObject()
             ?: return Ended("ended with no response", again = true)
         // A sliced task reports each slice's cancellation in the slice: one cancelled alone leaves the top unmarked.
@@ -321,18 +321,26 @@ internal class ElasticsearchRewrites(
         // anything else may pass the next one: a rejection, a block, a search failure (a scroll lost with its node).
         val refused = failures.firstOrNull { failure ->
             (failure as? JsonObject)?.get("id") is JsonString && statusOf(failure) == BAD_REQUEST
-        } ?: return Ended("failed on ${failures.size} documents (${failures.first()})", again = true)
+        } ?: return Ended("failed on ${failures.size} documents (${describe(failures.first())})", again = true)
         return Ended("failed on ${failures.size} documents, the first refused ${describe(refused)}", again = false)
     }
 
-    /** One bulk failure of a rewrite's response: its document's id, its status and its cause. */
+    /**
+     * One failure of a rewrite's response: a bulk failure's document id, or a search failure's index and shard, its
+     * status and its cause's type, never Elasticsearch's free-form reason, which quotes a preview of the value
+     * ([me.ahoo.wow.elasticsearch.ElasticsearchFailures]).
+     */
     private fun describe(failure: JsonValue): String {
-        val fields = failure as? JsonObject ?: return failure.toString()
+        val fields = failure as? JsonObject ?: return "an unreadable failure"
         val id = (fields["id"] as? JsonString)?.string
-        val cause = fields["cause"] as? JsonObject
+        val where = if (id != null) {
+            "document [$id]"
+        } else {
+            "shard [${fields["shard"]}] of [${(fields["index"] as? JsonString)?.string}]"
+        }
+        val cause = (fields["cause"] ?: fields["reason"]) as? JsonObject
         val type = (cause?.get("type") as? JsonString)?.string
-        val reason = (cause?.get("reason") as? JsonString)?.string
-        return "document [$id] (status ${statusOf(failure)}, $type: $reason)"
+        return "$where (status ${statusOf(failure)}, $type)"
     }
 
     private fun statusOf(failure: JsonValue): Int =

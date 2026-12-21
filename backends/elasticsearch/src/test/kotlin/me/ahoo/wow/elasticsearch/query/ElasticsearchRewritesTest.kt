@@ -75,6 +75,7 @@ import kotlin.time.TimeSource
  * once it ended clean, run again after a back-off when it did not and a run again may end otherwise, given up when a
  * document does not fit the mapping. The cluster is a mock that answers the task as each row sets it.
  */
+@Suppress("LargeClass") // One mock cluster for every way a rewrite's task ends; split, each part would rebuild it.
 @Timeout(ElasticsearchRewritesTest.TIMEOUT_SECONDS)
 class ElasticsearchRewritesTest {
     private val time = TestTimeSource()
@@ -97,7 +98,7 @@ class ElasticsearchRewritesTest {
             PagedRewriteResult(
                 updated = 5,
                 refusedCount = 1,
-                refusedSamples = listOf(RefusedDocument("8", 400, "mapper", "not a date")),
+                refusedSamples = listOf(RefusedDocument("8", 400, "mapper")),
             )
         } else {
             PagedRewriteResult(completed = false)
@@ -273,10 +274,16 @@ class ElasticsearchRewritesTest {
         val ends = listOf(
             status(response = """{"canceled":"by user request","failures":[]}"""),
             failing(gone),
-            status(response = """{"failures":[{"index":"i","id":"1","status":429,"cause":{"type":"rejected"}}]}"""),
-            status(response = null, error = ErrorCause.of { it.type("node_closed").reason("closed") }),
+            status(
+                response = """{"failures":[{"index":"i","id":"1","status":429,""" +
+                    """"cause":{"type":"rejected","reason":"$VALUE"}}]}""",
+            ),
+            status(response = null, error = ErrorCause.of { it.type("node_closed").reason(VALUE) }),
             // A scroll lost with its node, a write block, a slice cancelled alone: none is a document that misfits.
-            status(response = """{"failures":[{"index":"i","shard":0,"status":404,"reason":{"type":"missing"}}]}"""),
+            status(
+                response = """{"failures":[{"index":"i","shard":0,"status":404,""" +
+                    """"reason":{"type":"missing","reason":"$VALUE"}}]}""",
+            ),
             status(response = """{"failures":[{"index":"i","shard":0,"status":400,"reason":{"type":"query"}}]}"""),
             // A search timeout ends the task early, with no failure.
             status(response = """{"updated":1,"timed_out":true,"failures":[]}"""),
@@ -293,7 +300,8 @@ class ElasticsearchRewritesTest {
             refreshes.set(0)
             runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
             time += 10.seconds
-            look()
+            // Elasticsearch's reason quotes a preview of the value: never logged, its type is (#9828).
+            logged(Level.WARN) { look() }.joinToString().assert().doesNotContain(VALUE)
             // Not at once: after the back-off, at the next look a query makes.
             started.size.assert().isEqualTo(1)
             rewrites.owes(INDEX).assert().isTrue()
@@ -322,7 +330,9 @@ class ElasticsearchRewritesTest {
         pagedCalls.get().assert().isEqualTo(1)
         errors.single().assert()
             .contains("[$INDEX]", "[state.name]", "indexed 5 documents", "skipped 1 refused documents")
-            .contains("document [8] (status 400, mapper: not a date)")
+            .contains("document [8] (status 400, mapper)")
+            // Elasticsearch's reason quotes a preview of the value: it is never logged (#9828).
+            .doesNotContain("not a date")
             .contains("not run again", "written again", "rebuilt", "sink generation")
         time += 10.minutes()
         look()
@@ -766,7 +776,7 @@ class ElasticsearchRewritesTest {
                     PagedRewriteResult(
                         updated = 3,
                         refusedCount = 1,
-                        refusedSamples = listOf(RefusedDocument("8", 400, "mapper", "bad")),
+                        refusedSamples = listOf(RefusedDocument("8", 400, "mapper")),
                     )
                 },
             )
@@ -795,6 +805,9 @@ class ElasticsearchRewritesTest {
     private fun Int.minutes() = (this * 60).seconds
 
     internal companion object {
+        /** A value Elasticsearch's reason quotes, as a mapper error does. */
+        private const val VALUE = "value [4111-1111]"
+
         /** A query held by its look would wait for a read that never answers: a row fails at this bound. */
         const val TIMEOUT_SECONDS = 30L
 

@@ -170,7 +170,7 @@ class ElasticsearchPagedRewriteTest {
             result.refusedCount.assert().isEqualTo(2L)
             result.refusedSamples.size.assert().isEqualTo(1)
             result.describeRefused().assert()
-                .isEqualTo("document [d2] (status 400, mapper_parsing_exception: object for keyword); and 1 more")
+                .isEqualTo("document [d2] (status 400, mapper_parsing_exception); and 1 more")
             searches.size.assert().isEqualTo(3)
             searches[0].searchAfter().assert().isEmpty()
             searches[1].searchAfter().assert().isNotEmpty()
@@ -270,8 +270,8 @@ class ElasticsearchPagedRewriteTest {
         // Sample formatting without overflow omits "; and N more".
         PagedRewriteResult(
             refusedCount = 1,
-            refusedSamples = listOf(RefusedDocument("x", 400, "mapper", "bad")),
-        ).describeRefused().assert().isEqualTo("document [x] (status 400, mapper: bad)")
+            refusedSamples = listOf(RefusedDocument("x", 400, "mapper")),
+        ).describeRefused().assert().isEqualTo("document [x] (status 400, mapper)")
     }
 
     private companion object {
