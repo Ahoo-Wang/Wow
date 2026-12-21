@@ -95,18 +95,12 @@ internal object TypedEventResolver {
             problems += "$where takes a StateTypedEvent of no event type: name the event, StateTypedEvent<S, E>"
             return null
         }
-        if (declaredState != null && declaredState.isError) {
-            problems += "$where takes a StateTypedEvent of ${declaredState.render()}, which does not resolve"
+        stateProblem(where, declaredState)?.let {
+            problems += it
             return null
         }
         genericProblems(where, event, events)?.let {
             problems += it
-            return null
-        }
-        if (declaredState != null && declaredState.arguments.isNotEmpty()) {
-            // As a handler of the whole stream's (SubscriptionResolver.streamHandler): the binding names a state class.
-            problems += "$where takes a StateTypedEvent of ${declaredState.renderInFull()}: an aggregate's state takes no " +
-                "type arguments"
             return null
         }
         val state = declaredState?.declaration?.sourceName()
@@ -119,6 +113,15 @@ internal object TypedEventResolver {
             return named(where, typed, event, eventName, state, peer = true, problems)?.copy(nullableState = nullable)
         }
         return local(where, typed, event, eventName, state, events.bound, problems)
+    }
+
+    /** Why the state type argument [state] of a `StateTypedEvent` at [where] is invalid, or null when valid. */
+    private fun stateProblem(where: String, state: KSType?): String? = when {
+        state == null -> null
+        state.isError -> "$where takes a StateTypedEvent of ${state.render()}, which does not resolve"
+        state.arguments.isNotEmpty() ->
+            "$where takes a StateTypedEvent of ${state.renderInFull()}: an aggregate's state takes no type arguments"
+        else -> null
     }
 
     /**
