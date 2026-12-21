@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.subscription.Lease
@@ -32,6 +33,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -284,11 +286,97 @@ class StepOutTest {
             }
         }
 
+    @Test
+    fun `a gate closed by a step-out past its bound stays closed when its start finishes later`(): Unit =
+        runTest(timeout = 1.minutes) {
+            val store = InMemoryLeaseStore(virtualClock())
+            val startEntered = CompletableDeferred<Unit>()
+            val finishStart = CompletableDeferred<Unit>()
+            val blockPartition = AtomicReference<Int?>(null)
+            val blockingTimer = blockingTimerWork(blockPartition, startEntered, finishStart)
+            val fatal = ownership(FATAL, store, timers = listOf(blockingTimer))
+            val other = ownership(OTHER, store)
+            try {
+                other.start()
+                fatal.start()
+                delay(5.seconds)
+                val taken = other.owned.first()
+                blockPartition.set(taken)
+                other.stop()
+                withTimeout(15.seconds) { startEntered.await() }
+                fatal.pending(taken).assert().isTrue()
+                fatal.accepts(taken).assert().isFalse()
+
+                fatal.stepOut(1.seconds)
+                finishStart.complete(Unit)
+                delay(1.seconds)
+
+                fatal.accepts(taken).assert().isFalse()
+                fatal.pending(taken).assert().isFalse()
+                fatal.owned.assert().isEmpty()
+            } finally {
+                finishStart.complete(Unit)
+                other.stop()
+                fatal.stop()
+            }
+        }
+
+    @Test
+    fun `a partition whose gate is lost while starting is no longer pending`(): Unit =
+        runTest(timeout = 1.minutes) {
+            val store = InMemoryLeaseStore(virtualClock())
+            val failingRenewals = FailingRenewals(store)
+            val startEntered = CompletableDeferred<Unit>()
+            val finishStart = CompletableDeferred<Unit>()
+            val blockPartition = AtomicReference<Int?>(null)
+            val blockingTimer = blockingTimerWork(blockPartition, startEntered, finishStart)
+            val fatal = ownership(FATAL, failingRenewals, timers = listOf(blockingTimer))
+            val other = ownership(OTHER, store)
+            try {
+                other.start()
+                fatal.start()
+                delay(5.seconds)
+                val taken = other.owned.first()
+                blockPartition.set(taken)
+                other.stop()
+                withTimeout(15.seconds) { startEntered.await() }
+                fatal.pending(taken).assert().isTrue()
+
+                failingRenewals.fail = true
+                delay(10.seconds)
+
+                fatal.pending(taken).assert().isFalse()
+                fatal.accepts(taken).assert().isFalse()
+            } finally {
+                finishStart.complete(Unit)
+                other.stop()
+                fatal.stop()
+            }
+        }
+
+    private fun blockingTimerWork(
+        blockPartition: AtomicReference<Int?>,
+        startEntered: CompletableDeferred<Unit>,
+        finishStart: CompletableDeferred<Unit>,
+    ): PartitionWork = object : PartitionWork {
+        override suspend fun startPartition(partition: Int) {
+            if (blockPartition.get() == partition) {
+                startEntered.complete(Unit)
+                finishStart.await()
+            }
+        }
+
+        override suspend fun stopPartition(partition: Int) = Unit
+
+        override suspend fun stop() = Unit
+    }
+
     private fun TestScope.ownership(
         node: String,
         leases: LeaseStore,
         group: LeaseGroup = GROUP,
         membership: ServiceMembership? = null,
+        timers: List<PartitionWork> = emptyList(),
     ) = PartitionOwnership(
         group,
         node,
@@ -297,6 +385,7 @@ class StepOutTest {
         leases,
         context = StandardTestDispatcher(testScheduler),
         timeSource = testScheduler.timeSource,
+        timers = timers,
         membership = membership,
     )
 
@@ -314,6 +403,19 @@ class StepOutTest {
         override fun withZone(zone: ZoneId): Clock = this
 
         override fun instant(): Instant = Instant.ofEpochMilli(testScheduler.currentTime)
+    }
+
+    /** Renewals return empty once [fail] is set, causing held or starting gates to be marked lost. */
+    private class FailingRenewals(private val delegate: LeaseStore) : LeaseStore by delegate {
+        @Volatile
+        var fail = false
+
+        override suspend fun renew(
+            group: LeaseGroup,
+            partitions: Collection<Int>,
+            owner: String,
+            ttl: Duration,
+        ): List<Lease> = if (fail) emptyList() else delegate.renew(group, partitions, owner, ttl)
     }
 
     /** A release that waits for [release] while [hangs]. */

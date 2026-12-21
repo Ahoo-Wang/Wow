@@ -471,6 +471,7 @@ function DashboardWorkbenchBody({
                 editing={editing}
                 onEditingChange={setEditing}
                 onSaved={workbench.onSaved}
+                edited={() => board?.getSnapshot().dirty === true}
                 onNavigate={onNavigate}
                 onRenderFailure={onRenderFailure}
                 refusedFilters={board?.refusedFilters}

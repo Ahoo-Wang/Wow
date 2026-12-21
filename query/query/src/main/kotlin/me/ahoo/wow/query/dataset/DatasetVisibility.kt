@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.query.dataset
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.QueryOwnership
 
 /**
  * Which datasets a caller sees: those `GET /wow/dataset` lists, and those whose routes answer it; the
@@ -27,26 +30,44 @@ fun interface DatasetVisibility {
 
     companion object {
         /**
-         * What the scope policy lets the caller read: a tenantless dataset is seen by the callers of its tenant,
-         * the default tenant ([Caller.DEFAULT_TENANT], not the platform tenant), only (and by a cross-tenant caller
-         * that reads it), since any other tenant's queries of it match nothing; and a caller whose principal sets an
-         * owner or a space sees only the datasets with that column — or datasets bound to an aggregate via
-         * [QueryDatasetScope.access], whose rows are governed through that aggregate instead of literal owner/space
-         * columns — since its queries of any other fail closed (`UNKNOWN_FIELD`). Every query of a dataset the caller
-         * sees is restricted to its tenant, owner, space, or bound aggregate's access policy.
+         * What the scope policy lets the caller read without aggregate access policies: a tenantless dataset is seen
+         * only by callers of its fixed tenant ([Caller.DEFAULT_TENANT], not the platform tenant) or cross-tenant
+         * callers covering it, since any other tenant's queries of it match nothing; and a caller whose principal sets
+         * an owner or a space sees only datasets with that column — or datasets whose governed primary source decides
+         * their rows' owner and space — since its queries of any other fail closed (`UNKNOWN_FIELD`). A
+         * [me.ahoo.wow.query.engine.QueryEngine] resolves visibility with its [AccessPolicies] and [QueryOwnership]
+         * ([of]), so a dataset bound to an aggregate governed by a policy or owned by its tenant is visible when its
+         * queries succeed and hidden when they would fail.
          */
         @JvmField
-        val DEFAULT: DatasetVisibility = DatasetVisibility { dataset, caller ->
+        val DEFAULT: DatasetVisibility = of()
+
+        /**
+         * What the scope policy lets the caller read under [access] and [ownerships], matching
+         * [me.ahoo.wow.query.policy.ScopeQueryPolicy]: a dataset whose governed primary source decides its rows' owner
+         * and space ([AccessPolicies.primarySources]) needs no literal `owner` or `space` column; any other dataset
+         * needs the `owner` and `space` columns required by [AccessPolicies.scopeOf] for its bound aggregate (or for
+         * the dataset itself when unbound).
+         */
+        @InternalWowApi
+        fun of(
+            access: AccessPolicies = AccessPolicies.NONE,
+            ownerships: QueryOwnership = QueryOwnership.OWNERS,
+        ): DatasetVisibility = DatasetVisibility { dataset, caller ->
             val scope = dataset.scope
             val fixed = scope.fixedTenantId
             val tenant = fixed == null ||
                 caller.crossTenant?.covers(fixed) ?: (caller.tenantId == null || caller.tenantId == fixed)
-            tenant && (
-                scope.access != null ||
-                    scope.accessSources.isNotEmpty() ||
-                    (caller.principal.ownerId == null || scope.owner != null) &&
-                    (caller.principal.spaceId == null || scope.space != null)
-                )
+            if (!tenant) {
+                false
+            } else if (access.primarySources(dataset).isNotEmpty()) {
+                true
+            } else {
+                val ownerType = scope.access?.aggregate ?: dataset.name
+                val ownership = access.ownershipOrNull(ownerType) ?: ownerships.ownershipOf(ownerType)
+                val required = access.scopeOf(ownerType, ownership, caller.principal)
+                (required.ownerId == null || scope.owner != null) && (required.spaceId == null || scope.space != null)
+            }
         }
     }
 }

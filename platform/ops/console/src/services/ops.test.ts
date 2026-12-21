@@ -160,4 +160,109 @@ describe("the ops services", () => {
       noRefresh.refresh({ accessToken: "a", refreshToken: "a" }),
     ).rejects.toThrow("sign in again");
   });
+
+  it.each(["plain", "token-expired", "token-revoked"])(
+    "keep the next caller signed in when an earlier caller's request answers 401 (%s, #10137)",
+    async (kind) => {
+      let answer!: (response: Response) => void;
+      const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+        () => new Promise<Response>((resolve) => { answer = resolve; }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const tokens = new TokenStorage();
+      const callers = new CallerStore(null, tokens);
+      const services = createOpsServices(tokens, callers);
+      const aliceToken = accessToken({ sub: "alice" });
+      const bobToken = accessToken({ sub: "bob" });
+      callers.signIn(aliceToken);
+      const pending = services.history("p-1");
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${aliceToken}` });
+      // Another caller signs in before alice's request comes back 401.
+      callers.signIn(bobToken);
+      answer(
+        new Response(kind === "plain" ? "{}" : cosecProblem(kind), {
+          status: 401,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+      );
+      await expect(pending).rejects.toThrow();
+      // Bob stays signed in, no "refused" banner, and alice's request is never replayed as bob.
+      expect(callers.get()).toMatchObject({ user: "bob", via: "cosec" });
+      expect(tokens.get()?.access.token).toBe(bobToken);
+      expect(callers.signedOut()).toBeNull();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keep a renewed token or switched caller signed in when an earlier 401 arrives (#10137)", async () => {
+    let answer!: (response: Response) => void;
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+      () => new Promise<Response>((resolve) => { answer = resolve; }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    // 1. Same user renews token while an older token's request is in flight.
+    const now = Math.floor(Date.now() / 1000);
+    const oldToken = accessToken({ sub: "alice" }, now + 300);
+    const newToken = accessToken({ sub: "alice" }, now + 900);
+    callers.signIn(oldToken);
+    const first = services.history("p-1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    callers.signIn(newToken);
+    answer(new Response("{}", { status: 401 }));
+    await expect(first).rejects.toThrow();
+    expect(tokens.get()?.access.token).toBe(newToken);
+    expect(callers.signedOut()).toBeNull();
+
+    // 2. Late 401 for a headers caller does not sign out a CoSec caller (or another headers caller).
+    callers.set(VIEWER);
+    const second = services.history("p-2");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    callers.signIn(newToken);
+    answer(new Response("{}", { status: 401 }));
+    await expect(second).rejects.toThrow();
+    expect(callers.get()).toMatchObject({ user: "alice", via: "cosec" });
+    expect(callers.signedOut()).toBeNull();
+
+    // 3. Late 401 for an unauthenticated request does not sign out whoever signed in after.
+    callers.set(null);
+    const third = services.history("p-3");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    callers.set(VIEWER);
+    answer(new Response("{}", { status: 401 }));
+    await expect(third).rejects.toThrow();
+    expect(callers.get()).toEqual(VIEWER);
+    expect(callers.signedOut()).toBeNull();
+  });
+
+  it("align the caller and request credentials during another tab's sign-in broadcast (#10137)", async () => {
+    const fetch = service(200);
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(localStorage, tokens);
+    const services = createOpsServices(tokens, callers);
+    callers.set(VIEWER);
+    const bobToken = accessToken({ sub: "bob" });
+    // Intercept immediately after KeyStorage updates its cache, before CallerStore's listener runs.
+    let callerDuringGap: OpsCaller | null = null;
+    let requestDuringGap: Promise<unknown> | null = null;
+    tokens.addListener({
+      name: "probe-between-cache-and-caller",
+      order: -Number.MAX_SAFE_INTEGER,
+      handle: () => {
+        if (tokens.get()?.access.token !== bobToken) return;
+        callerDuringGap = callers.get();
+        requestDuringGap = services.history("p-1");
+      },
+    });
+    const otherTab = new TokenStorage();
+    otherTab.signIn({ accessToken: bobToken, refreshToken: bobToken });
+    await vi.waitFor(() => expect(requestDuringGap).not.toBeNull());
+    await requestDuringGap;
+    expect(callerDuringGap).toMatchObject({ user: "bob", via: "cosec" });
+    expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${bobToken}` });
+    expect(sent(fetch)).not.toHaveProperty(DevelopmentCallerHeaders.USER);
+  });
 });

@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.DeletionState
@@ -23,7 +24,13 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.admission.QueryBudget
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
+import me.ahoo.wow.query.descriptor.DatasetAccessDescriptor
 import me.ahoo.wow.query.descriptor.EnumValueDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
@@ -502,6 +509,76 @@ class QueryModelDescriptionTest {
         }
         describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy(displayComparable = true))
             .record.search!!.modes.assert().containsExactly(SearchMode.TERMS)
+    }
+
+    @Test
+    fun `a dataset with governed access sources is described as scoped while reference-only stays unscoped`() {
+        val primary = QueryDatasetAccessSource.of(
+            alias = "o",
+            aggregate = AggregateType("shop", "order"),
+            role = DatasetAccessSourceRole.PRIMARY,
+            mode = DatasetJoinAccessMode.RESTRICT,
+            accessColumnPrefix = "__access_o_",
+            rawAccessColumn = "__access_o__raw",
+        )
+        val masked = QueryDatasetAccessSource.of(
+            alias = "c",
+            aggregate = AggregateType("crm", "customer"),
+            role = DatasetAccessSourceRole.LEFT,
+            mode = DatasetJoinAccessMode.MASK_COLUMNS,
+            accessColumnPrefix = "__access_c_",
+            rawAccessColumn = "__access_c__raw",
+        )
+        val refOnly = QueryDatasetAccessSource.of(
+            alias = "r",
+            aggregate = AggregateType("ref", "country"),
+            role = DatasetAccessSourceRole.LEFT,
+            mode = DatasetJoinAccessMode.REFERENCE_ONLY,
+        )
+
+        describeDataset(listOf(primary)).access.assert().isEqualTo(DatasetAccessDescriptor(scoped = true))
+        describeDataset(listOf(masked), withSensitive = true).access.assert()
+            .isEqualTo(DatasetAccessDescriptor(scoped = true, maskedColumns = listOf("secret")))
+        describeDataset(listOf(refOnly)).access.assert().isNull()
+    }
+
+    private fun describeDataset(
+        sources: List<QueryDatasetAccessSource>,
+        withSensitive: Boolean = false,
+    ) = QueryDataset.of(AggregateType("bi", "orders")) {
+        tenant("tenant_id")
+        identity("id")
+        sources.forEach(::accessSource)
+        field("tenant_id") { types(QueryValueType.STRING) }
+        field("id") { types(QueryValueType.STRING) }
+        if (withSensitive) {
+            field("secret") { types(QueryValueType.STRING) }
+        }
+    }.let { ds ->
+        val plainRoot = objectFixture(
+            *buildList {
+                add("tenant_id" to scalarFixture())
+                add("id" to scalarFixture())
+                if (withSensitive) add("secret" to scalarFixture())
+            }.toTypedArray(),
+        )
+        val root = if (!withSensitive) {
+            plainRoot
+        } else {
+            objectFixture(
+                "tenant_id" to scalarFixture(),
+                "id" to scalarFixture(),
+                "secret" to maskedFixture(SensitivityLevel.DISPLAY),
+            )
+        }
+        val base = boundSchemaFixture(plainRoot, model = QueryModel.DATASET)
+        QueryModelSchema(
+            base.model,
+            base.capabilities,
+            LogicalQuerySchema(root),
+            base.bindings,
+            profile = DatasetQueryModelProfile(ds),
+        ).describe(QueryBudget.HTTP_DEFAULT, 100)
     }
 
     private fun maskedFixture(level: SensitivityLevel) = QueryValueSchema(

@@ -50,6 +50,7 @@ internal data class Baseline(
     val generatorRevision: Int = SchemaIntrospector.REVISION,
     val eventTombstones: Map<String, EventTombstone> = emptyMap(),
     val storedCommands: Map<String, StoredCommand> = emptyMap(),
+    val eventUpgrades: Map<String, Int> = emptyMap(),
 ) {
     init {
         require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
@@ -70,6 +71,12 @@ internal data class Baseline(
          * since (#8837): written only when one has an entry.
          */
         const val STORED_COMMANDS = "storedCommands"
+
+        /**
+         * The baseline's earliest revision a typed consumer reads of each event whose class carries its `@Upgrade`
+         * functions, below the event's revision ([EventUpgrades], #7644): written only when one has an entry.
+         */
+        const val EVENT_UPGRADES = "eventUpgrades"
 
         private val mapper = jacksonObjectMapper()
         private val OPEN = Regex("""\d+\.0\.0-.+""")
@@ -93,6 +100,7 @@ internal data class Baseline(
             val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
             val eventTombstones = EventTombstones.read(file, tree[EVENT_TOMBSTONES])
             val storedCommands = StoredCommands.read(file, tree[STORED_COMMANDS])
+            val eventUpgrades = EventUpgrades.read(file, tree[EVENT_UPGRADES])
             val manifest = try {
                 ManifestTree.read(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
@@ -100,7 +108,7 @@ internal data class Baseline(
             } catch (failure: IllegalStateException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             }
-            return Baseline(manifest, line, generatorRevision, eventTombstones, storedCommands)
+            return Baseline(manifest, line, generatorRevision, eventTombstones, storedCommands, eventUpgrades)
         }
 
         private fun readGeneratorRevision(file: File, raw: Any?): Int = when (raw) {
@@ -165,6 +173,9 @@ internal data class Baseline(
         }
         if (storedCommands.isNotEmpty()) {
             tree[STORED_COMMANDS] = StoredCommands.write(storedCommands)
+        }
+        if (eventUpgrades.isNotEmpty()) {
+            tree[EVENT_UPGRADES] = EventUpgrades.write(eventUpgrades)
         }
         return tree
     }

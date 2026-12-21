@@ -97,6 +97,8 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 要让已经写在领域模块里的升级函数随类而行，把它移到事件的伴生对象里（Java 事件类则是静态方法）：两处都写就是同一修订号的两个升级函数，编译出错。在再次提高修订号之前，先带着它发布 api（[升级部署](../operate/upgrades#move-an-upgrade-to-the-event-s-class)）。
 
+对发布事件流的聚合，`checkWowManifest` 在兼容线内不让类型化消费者能读到的、类在 api 模块中的事件的最早修订号升高：提高了修订号而升级函数留在领域模块，或把升级函数从类上拿走，都会失败（[兼容检查](./manifest#the-compatibility-check)）。升级函数全在领域模块的事件维持原样即可通过，它的下一个修订号只要把通往它的那个升级函数写在类上，也能通过。
+
 ## 重命名命令或事件 {#rename-a-command-or-an-event}
 
 命令或事件按它的名字存储和路由，名字是类的简单名，除非 `@Name` 指定了别的；它须合乎[每个名字共守的规则](./aggregates)（`[A-Za-z][A-Za-z0-9_-]*`），由编译器把关。用内核 DSL 手写的模型也这样命名；它给出的名字与类的 `@Name` 不一致，或最后一段不合这条规则时，构建模型即失败，所以日志里不会出现 Manifest 没有的名字。要重命名类，又要继续读取以旧名字写下的内容，就用 `@Alias("OldName")` 列出旧名字；挂载命令（`@MountedCommand`）与其他命令一样。不带点的值是同一聚合中的旧名字；带点的值是完整类型名 `context.aggregate.Name`，用于从另一个聚合移过来的类。

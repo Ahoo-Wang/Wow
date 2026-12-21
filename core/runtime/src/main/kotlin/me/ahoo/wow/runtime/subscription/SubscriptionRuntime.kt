@@ -225,7 +225,7 @@ class SubscriptionRuntime internal constructor(
     val isRunning: Boolean get() = running != null
 
     /** The partitions the runtime is reading now. */
-    val partitions: Set<Int> get() = running?.partitions?.keys?.toSet().orEmpty()
+    val partitions: Set<Int> get() = running?.partitions?.keys?.toCollection(HashSet()).orEmpty()
 
     /** Checks registered checkpoints against the source's head before the node opens its gateway (#8764). */
     internal suspend fun checkCheckpoints(): Unit = lifecycle.withLock { workerStarts.checkAll(subscriptions.keys) }

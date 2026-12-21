@@ -354,6 +354,7 @@ internal object SourcingResolver {
             commit = commit,
             description = Descriptions.of(event, problems),
             travelling = UpgradeResolver.travelling(event),
+            fromDependency = UpgradeResolver.fromDependency(event),
         )
 
     private const val NOTHING = "kotlin.Nothing"

@@ -62,7 +62,7 @@ class HttpQueries(
     events: Collection<QueryGateway> = emptyList(),
     val defaultListSize: Int = DEFAULT_LIST_SIZE,
     val datasets: DatasetQueryGateways = DatasetQueryGateways.NONE,
-    val datasetVisibility: DatasetVisibility = DatasetVisibility.DEFAULT,
+    datasetVisibility: DatasetVisibility? = null,
     @InternalWowApi
     val snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,
     policies: Collection<QueryGateway> = emptyList(),
@@ -83,6 +83,7 @@ class HttpQueries(
     val displayShared: Boolean,
     val datasetActions: DatasetActionsProvider? = null,
 ) {
+    val datasetVisibility: DatasetVisibility = datasetVisibility ?: DatasetVisibility.of(access)
     private val snapshots: Map<AggregateType, QueryGateway> = snapshots.associateBy { it.aggregateType }
     private val events: Map<AggregateType, QueryGateway> = events.associateBy { it.aggregateType }
     private val policies: Map<AggregateType, QueryGateway> = policies.associateBy { it.aggregateType }

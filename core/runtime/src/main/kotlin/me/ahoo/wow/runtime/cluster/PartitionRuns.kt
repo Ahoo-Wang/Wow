@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -75,6 +76,8 @@ internal class PartitionRuns(
     private val drained: suspend (Int) -> Unit = {},
     /** The node's acquisitions on [leases], held back while the store fails ([AcquisitionGate]); none in some tests. */
     private val acquisitions: AcquisitionGate? = null,
+    /** Partitions handed off by this node whose next owner has not been seen owning the lease yet (#10053). */
+    private val handedOff: MutableSet<Int> = ConcurrentHashMap.newKeySet(),
 ) {
     /**
      * Not cancellable: a lease acquired is either tracked by a gate or released. The partition's subscriptions read once
@@ -98,6 +101,7 @@ internal class PartitionRuns(
         gate.current = !gate.overdue
         // Put before the fence is asked: a fence that falls after the put sees the gate when it walks the gates, and
         // one that fell before is seen here. Either way the gate is lost, never renewed, and expires for the others.
+        handedOff.remove(partition)
         gates[partition] = gate
         closeIfFenced(gate)
         try {
@@ -194,6 +198,7 @@ internal class PartitionRuns(
                     "drop the cached states of partition $partition",
                     STATES_DROPPED_AGAIN
                 ) { partitionChanged(partition) }
+                handedOff += partition
                 gates.remove(partition, gate)
                 logger.info { "$node handed off partition $partition of ${group.display}." }
                 progressed()
@@ -265,6 +270,7 @@ internal class PartitionRuns(
     /** Forgets every partition at once, as a crash would: the gates are dropped, nothing is stopped or released. */
     fun clear() {
         gates.clear()
+        handedOff.clear()
     }
 
     private suspend fun quietly(action: String, then: String, block: suspend () -> Unit) =

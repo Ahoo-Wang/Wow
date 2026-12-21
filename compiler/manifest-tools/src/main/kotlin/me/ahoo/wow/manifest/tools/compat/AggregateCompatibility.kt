@@ -384,7 +384,8 @@ private fun Changes.compareEvent(
         }
 
         current.revision > baseline.revision -> {
-            additive("$path.revision", "revision raised from ${baseline.revision} to ${current.revision}")
+            val raised = "revision raised from ${baseline.revision} to ${current.revision}"
+            additive("$path.revision", raisedText(raised, scope, current, exposure.topics))
             // The compiler requires an @Upgrade from each earlier revision: the old records still read.
             schemaChanges.map {
                 if (it.kind == ChangeKind.ADDITIVE) {
@@ -415,6 +416,7 @@ private fun Changes.compareEvent(
         }
     }
     list += own
+    floorRaised(path, scope, baseline, current, exposure.topics)
     checkEventTombstones(path, baseline, current, scope)
     // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
     readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)

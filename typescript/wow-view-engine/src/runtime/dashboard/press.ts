@@ -31,7 +31,6 @@
 import { dequal } from 'dequal';
 import {
   filterTypeOf,
-  sameFilterType,
   AggregationGroupTypes,
   FilterOperators,
   type DashboardField,
@@ -39,17 +38,13 @@ import {
   type DashboardViewConfig,
   type ViewInstance,
   type DashboardViewPanel,
-  type FieldDefinition,
   type FilterLeaf,
-  type FilterNode,
-  type FilterTree,
   type FilterValue,
   type Issue,
   type IssuePath,
   type RecordData,
 } from '../../model/index.js';
 import {
-  filterFields,
   isDateTimeFilterValue,
   isReferenceFilterValue,
   issue,
@@ -58,6 +53,7 @@ import {
   type FieldKindRegistry,
 } from '../../filter/index.js';
 import { dayIn } from '../../filter/time.js';
+import { carriedOnto, kept, labelsOf, tree, uncarried } from './carry.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
 import { drillSpan } from '../../analysis/drill.js';
 import {
@@ -316,10 +312,8 @@ export class PanelPresses {
       return {
         refused: issue('dashboard.click.destination-unsupported', at),
       };
-    const carries = carriedOnto(
-      this.host.child(panelId)?.fields ?? [],
-      reference.fields,
-    );
+    const source = this.host.child(panelId)?.fields ?? [];
+    const carries = carriedOnto(source, reference.fields);
     const conditions: FilterLeaf[] = pressed.groups.flatMap(drilled =>
       drilled.group.field !== undefined && carries(drilled.group.field)
         ? drilled.conditions
@@ -327,6 +321,13 @@ export class PanelPresses {
     );
     const handed = this.host.handOver(panelId);
     const own = kept(handed?.filter ?? null, carries);
+    const lost = uncarried(handed?.scopeFilter ?? null, carries);
+    if (lost.length > 0)
+      return {
+        refused: issue('dashboard.click.scope-not-carried', at, {
+          fields: labelsOf(lost, source),
+        }),
+      };
     return {
       to: {
         kind: 'view',
@@ -566,43 +567,6 @@ function absoluteWindow(
     iso: { from: range.from, to: range.to },
     zone: value.timeZone ?? timeZone,
   };
-}
-
-/**
- * Whether a condition on a field of the panel's view can be carried onto
- * another view: it has a field of that name and of the same filter type.
- */
-function carriedOnto(
-  source: readonly FieldDefinition[],
-  target: readonly FieldDefinition[],
-): (field: string) => boolean {
-  const byName = new Map(target.map(field => [field.name, field]));
-  return name => {
-    const from = source.find(field => field.name === name);
-    const to = byName.get(name);
-    return !!from && !!to && sameFilterType(from.kind, to.kind);
-  };
-}
-
-/**
- * The conjuncts of a tree another view can carry: each one whose every
- * field it has (`carries`); one that names a field it lacks is left out
- * whole rather than cut down to a question it never asked.
- */
-function kept(
-  tree: FilterTree | null,
-  carries: (field: string) => boolean,
-): FilterNode[] {
-  if (!tree) return [];
-  const conjuncts = tree.op === 'and' ? tree.children : [tree];
-  return conjuncts.filter(node =>
-    filterFields({ op: 'and', children: [node] }).every(carries),
-  );
-}
-
-/** Conditions as one "all of" tree, or `null` for none. */
-function tree(children: FilterNode[]): FilterTree | null {
-  return children.length > 0 ? { op: 'and', children } : null;
 }
 
 /**

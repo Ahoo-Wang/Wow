@@ -64,10 +64,10 @@ export function createOpsServices(
   fetcher: Fetcher = new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT }),
   config: ConsoleConfig = DEFAULT_CONSOLE_CONFIG,
 ): OpsServices {
-  // A 401 signs out whoever was calling — a token the gateway or the
-  // service refused, or a caller of headers a deployment does not read —
-  // and the sign-in page says which.
-  withCoSec(fetcher, tokens, () => callers.refused());
+  // A 401 signs out only the caller whose credentials the refused request
+  // carried — a token the gateway or the service refused, or a caller of
+  // headers a deployment does not read — and the sign-in page says which.
+  withCoSec(fetcher, tokens, (exchange) => callers.refused(exchange));
   fetcher.interceptors.request.use(callerHeaders(callers.get));
   const store = config.viewStore.enabled
     ? createOpsViewStore(fetcher, callers.get, config.viewStore.basePath)

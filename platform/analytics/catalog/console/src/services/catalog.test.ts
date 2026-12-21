@@ -246,4 +246,32 @@ describe("the catalog services", () => {
       noRefresh.refresh({ accessToken: "a", refreshToken: "a" }),
     ).rejects.toThrow("sign in again");
   });
+
+  it("keep the next caller signed in when an earlier caller's request answers 401 (#10137)", async () => {
+    let answer!: (response: Response) => void;
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+      () => new Promise<Response>((resolve) => { answer = resolve; }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    const aliceToken = accessToken({ sub: "alice" });
+    const bobToken = accessToken({ sub: "bob" });
+    callers.signIn(aliceToken);
+    const pending = services.datasets.refresh();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    callers.signIn(bobToken);
+    answer(
+      new Response(cosecProblem("token-expired"), {
+        status: 401,
+        headers: { "Content-Type": "application/problem+json" },
+      }),
+    );
+    await expect(pending).rejects.toThrow();
+    expect(callers.get()).toMatchObject({ user: "bob", via: "cosec" });
+    expect(tokens.get()?.access.token).toBe(bobToken);
+    expect(callers.signedOut()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });

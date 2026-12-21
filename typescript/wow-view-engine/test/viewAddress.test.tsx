@@ -584,6 +584,58 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
     engine.dispose();
   });
 
+  it('restores Back into what is in force only, keeping the edits still pending (#9949)', async () => {
+    const { engine, liveRecord } = createEngine();
+    const { router } = renderRouted(engine, '/orders', {
+      viewsInAddress: true,
+    });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+    const only = (status: string): FilterTree => ({
+      op: 'and',
+      children: [
+        { field: 'status', operator: FilterOperators.IN, value: [status] },
+      ],
+    });
+    const rt = liveRecord('orders');
+    const inAddress = () =>
+      readAddressViews(router.state.location.search)['orders-1']?.filter;
+
+    act(() => {
+      rt.edit({ filter: only('PAID') });
+      rt.apply();
+    });
+    await waitFor(() => expect(inAddress()).toEqual(only('PAID')));
+    // An entry of its own, which Back returns to.
+    await act(async () => {
+      const { pathname, search } = router.state.location;
+      await router.navigate(`${pathname}${search}&step=1`);
+    });
+    act(() => {
+      rt.edit({ filter: only('PENDING') });
+      rt.apply();
+    });
+    await waitFor(() => expect(inAddress()).toEqual(only('PENDING')));
+    // Edits not applied yet: a condition, and the page size.
+    act(() => rt.edit({ filter: only('REFUNDED'), pageSize: 50 }));
+    const pageSize = rt.getSnapshot().applied.pageSize;
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() =>
+      expect(rt.getSnapshot().applied.filter).toEqual(only('PAID')),
+    );
+    const { applied, draft, dirty } = rt.getSnapshot();
+    // Only what the address holds is put in force…
+    expect(applied.pageSize).toBe(pageSize);
+    // …and what was still pending stays pending, marked as such.
+    expect(draft.filter).toEqual(only('REFUNDED'));
+    expect(draft.pageSize).toBe(50);
+    expect(dirty).toBe(true);
+
+    engine.dispose();
+  });
+
   it('gracefully falls back when opening a URL with malformed or stale `?views=`', async () => {
     const { engine } = createEngine();
     renderRouted(engine, '/orders?views=%7Bbroken-json', {

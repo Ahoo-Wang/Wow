@@ -212,6 +212,33 @@ describe("the CoSec sign-in", () => {
     );
     expect(new CallerStore(null).signsIn).toBe(false);
   });
+
+  it("reconciles immediately when the token storage updates ahead of the store listener (#10137)", async () => {
+    const tokens = new TokenStorage();
+    const store = new CallerStore(localStorage, tokens);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.set(ALICE);
+    listener.mockClear();
+
+    const bobToken = accessToken({ sub: "bob" });
+    let observedInGap: OpsCaller | null = null;
+    tokens.addListener({
+      name: "probe-after-cache",
+      order: -Number.MAX_SAFE_INTEGER,
+      handle: () => {
+        if (tokens.get()?.access.token === bobToken) {
+          observedInGap = store.get();
+        }
+      },
+    });
+
+    const otherTab = new TokenStorage();
+    otherTab.signIn({ accessToken: bobToken, refreshToken: bobToken });
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+    expect(observedInGap).toMatchObject({ user: "bob", via: "cosec" });
+    expect(store.get()).toMatchObject({ user: "bob", via: "cosec" });
+  });
 });
 
 describe("an engine kept over a change of caller", () => {

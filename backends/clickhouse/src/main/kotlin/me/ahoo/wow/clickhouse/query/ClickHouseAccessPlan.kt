@@ -101,7 +101,8 @@ internal class ClickHouseAccessPlan(
             remainingFilter: FilterExpression,
         ): ClickHouseAccessPlan {
             val maskedFields = linkedSetOf<String>()
-            val projections = dataset.declaration.fields.keys.map(QueryField<*>::path).map { colName ->
+            val projectedFields = dataset.declaration.fields.keys.map(QueryField<*>::path)
+            val projections = projectedFields.map { colName ->
                 val activeGuards = sources.mapNotNull { source ->
                     if (colName in source.dependentColumns) guardRefsByAlias[source.alias] else null
                 }
@@ -124,9 +125,14 @@ internal class ClickHouseAccessPlan(
             val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.CLICKHOUSE)
             val fromSource =
                 "(WITH $withClause SELECT ${projections.joinToString(", ")} FROM $baseSource WHERE $innerWhere)"
-            val effectiveTable = maskedTable(table, maskedFields)
-            val outerWhere = ClickHouseFilterCompiler(admitted, effectiveTable, parameters, access)
-                .compile(remainingFilter)
+            val effectiveTable = maskedTable(table, projectedFields.toSet(), maskedFields)
+            val outerWhere = ClickHouseFilterCompiler(
+                admitted,
+                effectiveTable,
+                parameters,
+                access,
+                allowInlinedAccess = false,
+            ).compile(remainingFilter)
             return ClickHouseAccessPlan(fromSource, effectiveTable, outerWhere, hasMaskedColumns = true)
         }
 
@@ -182,8 +188,12 @@ internal class ClickHouseAccessPlan(
             return Triple(rawName, prefix, rawColumn.nullable)
         }
 
-        private fun maskedTable(table: ClickHouseTable, maskedFields: Set<String>): ClickHouseTable {
-            val adjusted = table.columns.values.map { typed ->
+        private fun maskedTable(
+            table: ClickHouseTable,
+            projectedFields: Set<String>,
+            maskedFields: Set<String>,
+        ): ClickHouseTable {
+            val adjusted = table.columns.values.filter { it.name in projectedFields }.map { typed ->
                 if (typed.name in maskedFields && !typed.array && !typed.nullable) {
                     val wrapped = if (typed.type.startsWith("LowCardinality(")) {
                         "LowCardinality(Nullable(${typed.baseType}))"

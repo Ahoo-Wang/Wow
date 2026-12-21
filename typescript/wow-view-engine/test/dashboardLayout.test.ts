@@ -10,13 +10,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { fitsGrid } from '../src/dashboard/grid.js';
 import { describe, expect, it } from 'vitest';
 import { inRows, type DashboardPanel } from '../src/index.js';
 import {
   arrangePanel,
   bottomOf,
   compactLayout,
-  fitsGrid,
   freeSpot,
   grownLayout,
   overlaps,

@@ -391,7 +391,7 @@ class QueryEngine private constructor(
                 events,
                 policyGateways,
                 datasetGateways,
-                datasetVisibility ?: DatasetVisibility.DEFAULT,
+                datasetVisibility ?: DatasetVisibility.of(access, ownerships),
                 masks,
                 observer,
                 tenants,

@@ -38,7 +38,7 @@ import {
 } from '../model/index.js';
 import { isPlainObject } from '../filter/index.js';
 import { panelsOf, panelTab } from './panels.js';
-import { validateLayout } from './validate.js';
+import { fitsGrid, fitting } from './grid.js';
 
 /** One keyboard command: a step of one grid cell, or a size one cell bigger or smaller. */
 export type ArrangeStep =
@@ -50,22 +50,6 @@ export type ArrangeStep =
   | 'narrower'
   | 'taller'
   | 'shorter';
-
-/**
- * Whether a layout is one admission accepts: `x` and `y` non-negative
- * integers, `w` and `h` positive ones, and `x + w` inside the grid. The
- * same rule `validateDashboard` reports against, so nothing placed here can
- * come back from it as an error.
- */
-export function fitsGrid(
-  layout: unknown,
-  columns: number = DASHBOARD_GRID_COLUMNS,
-): layout is PanelLayout {
-  return (
-    isPlainObject(layout) &&
-    validateLayout(layout as unknown as PanelLayout, [], columns).length === 0
-  );
-}
 
 /** A panel's size without a place: what `inRows` lays out. */
 export type PanelSize = Pick<PanelLayout, 'w' | 'h' | 'fixedHeight'>;
@@ -158,12 +142,15 @@ export function placePanel(
   layout: PanelLayout,
   columns: number = DASHBOARD_GRID_COLUMNS,
 ): PlacedPanel[] | null {
-  const at = panels.findIndex(panel => panel.id === id);
+  const fit = fitting(panels, columns, id);
+  const at = fit.findIndex(panel => panel.id === id);
   if (at < 0 || !fitsGrid(layout, columns)) return null;
   const held: PlacedPanel = { id, ...geometry(layout) };
-  const others = [...panels];
+  const others = [...fit];
   others[at] = held;
-  return compactLayout(compactAround(others, [held], at, held));
+  const placed = compactLayout(compactAround(others, [held], at, held));
+  // Nor one that pushes another panel past the last row (#9925).
+  return placed.every(box => fitsGrid(box, columns)) ? placed : null;
 }
 
 /**
@@ -184,14 +171,15 @@ export function arrangePanel(
   step: ArrangeStep,
   columns: number = DASHBOARD_GRID_COLUMNS,
 ): PanelLayout | null {
-  const panel = panels.find(entry => entry.id === id);
+  const fit = fitting(panels, columns);
+  const panel = fit.find(entry => entry.id === id);
   // Where it rests now: the baseline a command has to differ from.
-  const resting = panel && placePanel(panels, id, panel, columns);
+  const resting = panel && placePanel(fit, id, panel, columns);
   if (!panel || !resting) return null;
-  const reach = step === 'up' || step === 'down' ? bottomOf(panels) + 1 : 1;
+  const reach = step === 'up' || step === 'down' ? bottomOf(fit) + 1 : 1;
   for (let distance = 1; distance <= reach; distance += 1) {
     const target = stepped(panel, step, distance);
-    const placed = placePanel(panels, id, target, columns);
+    const placed = placePanel(fit, id, target, columns);
     if (!placed) return null;
     if (!samePlacement(placed, resting)) return target;
   }
@@ -214,8 +202,9 @@ export function freeSpot(
 ): PanelLayout {
   const w = Math.min(Math.max(1, size.w), columns);
   const h = Math.max(1, size.h);
-  const boxes = panels.map(panel => ({ id: '', ...geometry(panel) }));
-  const bottom = bottomOf(panels);
+  const fit = fitting(panels, columns);
+  const boxes = fit.map(panel => ({ id: '', ...geometry(panel) }));
+  const bottom = bottomOf(fit);
   for (let y = Math.max(0, fromRow); y < bottom; y += 1)
     for (let x = 0; x + w <= columns; x += 1) {
       const spot = { x, y, w, h };
