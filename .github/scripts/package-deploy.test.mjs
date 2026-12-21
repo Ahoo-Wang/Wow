@@ -358,30 +358,65 @@ test('the image push reads the registries first, reuses preflight distributions,
   const imageWorkflow = workflowJobs('image-deploy.yml');
   const buildConsoles = imageWorkflow['build-consoles'];
   assert.ok(buildConsoles, 'image-deploy.yml has no build-consoles job');
-  assert.deepEqual(buildConsoles.needs, ['plan']);
+  assert.deepEqual(buildConsoles.needs, ['plan', 'console-registries']);
   // build-consoles holds no deploy secret and only reads contents.
   assert.doesNotMatch(buildConsoles.body, /secrets\.|packages:\s*write/);
-  const buildSteps = namedSteps(buildConsoles.steps);
-  const buildNames = buildSteps.map(([name]) => name);
-  const buildRead = buildNames.indexOf('Read what the registries hold');
-  assert.ok(buildRead >= 0, 'build-consoles does not read the registries');
-  assert.match(buildSteps[buildRead][1], /^ {8}id: registries$/m);
+  // The registries are read with Docker Hub's credentials in a job of their own that runs no pnpm (#9988).
+  const consoleRegistries = imageWorkflow['console-registries'];
+  assert.deepEqual(consoleRegistries.needs, ['plan']);
   assert.match(
-    buildSteps[buildRead][1],
+    consoleRegistries.body,
+    /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/,
+  );
+  assert.doesNotMatch(
+    consoleRegistries.body,
+    /pnpm|packages:\s*write|actions\/cache@/,
+  );
+  const readSteps = namedSteps(consoleRegistries.steps);
+  const consoleRead = readSteps.find(
+    ([name]) => name === 'Read what the registries hold',
+  )?.[1];
+  assert.ok(consoleRead, 'console-registries does not read the registries');
+  assert.match(consoleRead, /^ {8}id: registries$/m);
+  // Both: with one of them alone the read goes back to anonymous.
+  for (const secret of ['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'])
+    assert.match(
+      consoleRead,
+      new RegExp(`^ {10}${secret}: \\$\\{\\{ secrets\\.${secret} \\}\\}$`, 'm'),
+      secret,
+    );
+  assert.match(
+    consoleRead,
     /node \.github\/scripts\/registry-push\.mjs image "\$image" --version "\$VERSION"/,
   );
-  // Console installs, builds and packing run after the registry read and only
-  // when at least one console image needs building.
+  for (const output of [
+    'consoles',
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ])
+    assert.match(
+      consoleRegistries.body,
+      new RegExp(
+        `^ {6}${output}: \\$\\{\\{ steps\\.registries\\.outputs\\.${output} \\}\\}$`,
+        'm',
+      ),
+      `console-registries output ${output}`,
+    );
+  const buildSteps = namedSteps(buildConsoles.steps);
+  const buildNames = buildSteps.map(([name]) => name);
+  // Console installs, builds and packing run only when at least one console
+  // image needs building, as the registries read before this job said.
   for (const name of [
     'Set up pnpm',
     'Build the consoles',
     'Pack console UIs',
   ]) {
     const at = buildNames.indexOf(name);
-    assert.ok(at > buildRead, `build-consoles: ${name} runs before the read`);
+    assert.ok(at >= 0, `build-consoles: no ${name}`);
     assert.match(
       buildSteps[at][1],
-      /^ {8}if: steps\.registries\.outputs\.consoles == 'true'$/m,
+      /^ {8}if: needs\.console-registries\.outputs\.consoles == 'true'$/m,
       `build-consoles: ${name}`,
     );
   }
@@ -397,7 +432,7 @@ test('the image push reads the registries first, reuses preflight distributions,
     assert.match(
       upload,
       new RegExp(
-        `^ {8}if: steps\\.registries\\.outputs\\.${project} == 'true'$`,
+        `^ {8}if: needs\\.console-registries\\.outputs\\.${project} == 'true'$`,
         'm',
       ),
     );

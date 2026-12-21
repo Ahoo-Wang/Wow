@@ -1294,14 +1294,17 @@ jobs:
   # The proof that the binfmt and BuildKit images image-deploy.yml's push job names build both platforms the release
   # pushes (#8474): the same two pinned references, set up as that job sets them up, build .github/image-platforms for
   # linux/amd64 and linux/arm64, the arm64 RUN through the emulator binfmt installed, into the builder's cache, never
-  # pushed. Its scope (imagePlatforms) turns it on for a change to image-deploy.yml, to its Dockerfile or to this
-  # workflow: a Renovate bump of either reference is exercised here before a release meets it.
+  # pushed. Then each of the five Dockerfiles the release pushes is built the same way (#9988), over a stand-in of the
+  # install tree it copies: what the release meets first after Maven Central and npm are published, its base image's
+  # two platforms among it, is met here. Its scope (imagePlatforms) turns it on for a change to image-deploy.yml, to
+  # one of those Dockerfiles or to this workflow: a Renovate bump of a reference or a base image is exercised here
+  # before a release meets it.
   # workflow-images.test.mjs holds that the two jobs name the same references and that this one holds no secret.
   image-platforms:
     name: Image platforms
     needs: scope
     if: needs.scope.outputs.image-platforms == 'true'
-    timeout-minutes: 15
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1325,6 +1328,21 @@ jobs:
         run: |
           docker buildx build --progress plain --platform linux/amd64,linux/arm64 --output type=cacheonly \
             .github/image-platforms
+      - name: Build the released images for both platforms
+        run: |
+          for entry in \
+            platform/ops/ops-server:ops-server \
+            platform/view-store/view-store-server:view-store-server \
+            platform/analytics/catalog/server:analytics-catalog-server \
+            platform/analytics/insights/server:analytics-insights-server \
+            migration/migrate-data:migrate-data; do
+            context=${entry%%:*}
+            app=${entry#*:}
+            # The install tree the image copies, a stand-in: the release's dist build proves the application.
+            mkdir -p "$context/build/install/$app/bin"
+            printf '#!/bin/sh\n' > "$context/build/install/$app/bin/$app"
+            docker buildx build --progress plain --platform linux/amd64,linux/arm64 --output type=cacheonly "$context"
+          done
 
   storybook-build:
     name: Build Storybook
