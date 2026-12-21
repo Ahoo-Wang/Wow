@@ -31,6 +31,7 @@ import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.alternativesOrSelf
+import me.ahoo.wow.query.schema.isFreeObject
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -113,7 +114,7 @@ internal class ElasticsearchStateMappings(
         val existing = mappingResolver.refresh(index)
         if (existing.provisional) return ElasticsearchMappingReport()
         val plan = Plan(existing, payload.mergesVariants, payload.keywordLimit)
-        val properties = plan.properties(payload.path, payloadValue)
+        val properties = plan.properties(payload.path, payloadValue, ignoreFreeRoot = payload.mergesVariants)
         val persistedOwed = if (payload.rewrites) existing.owedRewrites else emptyList()
         if (plan.created.isEmpty() || !create) {
             return reportExisting(index, schema, plan, create, persistedOwed)
@@ -331,11 +332,10 @@ internal class ElasticsearchStateMappings(
         val invalid = mutableListOf<String>()
 
         /** The mapping of [value] at [path], with only what the index lacks. */
-        fun properties(path: String, value: QueryValueSchema): ObjectNode {
+        fun properties(path: String, value: QueryValueSchema, ignoreFreeRoot: Boolean = false): ObjectNode {
             val properties = nodes.objectNode()
-            objectProperties(
-                value
-            )?.forEach { (name, child) -> field("$path.$name", child)?.let { properties.set(name, it) } }
+            objectProperties(value, ignoreFreeRoot)
+                ?.forEach { (name, child) -> field("$path.$name", child)?.let { properties.set(name, it) } }
             return nodes.objectNode().also { it.set("properties", properties) }
         }
 
@@ -428,8 +428,8 @@ internal class ElasticsearchStateMappings(
             return null
         }
 
-        private fun objectProperties(value: QueryValueSchema): Map<String, QueryValueSchema>? =
-            value.mappable(mergesVariants)?.takeIf { it.kind == QueryValueKind.OBJECT }?.properties
+        private fun objectProperties(value: QueryValueSchema, ignoreFreeRoot: Boolean): Map<String, QueryValueSchema>? =
+            value.mappable(mergesVariants, ignoreFreeRoot)?.takeIf { it.kind == QueryValueKind.OBJECT }?.properties
     }
 
     internal companion object {
@@ -469,15 +469,23 @@ internal class ElasticsearchStateMappings(
 /**
  * The value one field maps: the one non-null alternative of this value; with [merge], the alternatives of the variants
  * of a union taken together when they map alike (objects as one object of all their properties, scalars of one type as
- * that scalar, arrays as an array of their items); null when they do not, or there is none.
+ * that scalar, arrays as an array of their items); null when they do not, or there is none. A free object
+ * (`{"type": "object"}`, open with no declared properties) may hold values of any JSON type under any name, so it is
+ * never merged with typed objects (#10196), unless it is a direct alternative at the payload root when
+ * [ignoreFreeRoot] holds (an undescribed or system event's body).
  */
-internal fun QueryValueSchema.mappable(merge: Boolean): QueryValueSchema? {
-    val branches = alternativesOrSelf().filter { it.kind != QueryValueKind.NULL }
+internal fun QueryValueSchema.mappable(merge: Boolean, ignoreFreeRoot: Boolean = false): QueryValueSchema? {
+    val raw = if (ignoreFreeRoot && kind == QueryValueKind.UNION) {
+        alternatives.filterNot { it.isFreeObject }
+    } else {
+        listOf(this)
+    }
+    val branches = raw.flatMap { it.alternativesOrSelf() }.filter { it.kind != QueryValueKind.NULL }
     branches.singleOrNull()?.let { return it }
     if (!merge || branches.isEmpty()) return null
     val first = branches.first()
     return when {
-        branches.all { it.kind == QueryValueKind.OBJECT && it.additionalProperties == null } ->
+        branches.all { it.isMergeableObject } ->
             QueryValueSchema(
                 QueryValueKind.OBJECT,
                 properties = branches.flatMap { it.properties.keys }.distinct().associateWith { name ->
@@ -494,6 +502,9 @@ internal fun QueryValueSchema.mappable(merge: Boolean): QueryValueSchema? {
         else -> null
     }
 }
+
+private val QueryValueSchema.isMergeableObject: Boolean
+    get() = kind == QueryValueKind.OBJECT && additionalProperties == null && !isFreeObject
 
 private fun unionOf(values: List<QueryValueSchema>): QueryValueSchema =
     values.distinct().singleOrNull() ?: QueryValueSchema(QueryValueKind.UNION, alternatives = values.distinct())

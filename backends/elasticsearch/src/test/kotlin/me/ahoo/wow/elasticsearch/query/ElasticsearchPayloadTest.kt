@@ -100,6 +100,29 @@ class ElasticsearchPayloadTest {
     }
 
     @Test
+    fun `free objects are not merged below the payload root while direct free body roots are ignored`() {
+        val tag = scalar(QueryValueType.STRING)
+        val typed = obj("tag" to tag)
+        val free = obj()
+        val closedEmpty = QueryValueSchema(QueryValueKind.OBJECT, declaredNames = emptySet())
+
+        // Below the body root, a free object leaves nested field types open, so ES skips mapping it (#10196).
+        union(typed, free).mappable(true).assert().isNull()
+        // A closed empty object holds no property and merges cleanly with a typed object.
+        union(typed, closedEmpty).mappable(true)!!.properties.keys.assert().containsExactly("tag")
+        // At the events.body root, direct free-object variants (undescribed / system events) are skipped.
+        val rootMerged = union(obj("sku" to tag), obj("qty" to scalar(QueryValueType.INTEGER)), free)
+            .mappable(true, ignoreFreeRoot = true)!!
+        rootMerged.properties.keys.assert().containsExactly("sku", "qty")
+        union(obj("sku" to tag), free).mappable(true, ignoreFreeRoot = true)!!.properties.keys
+            .assert().containsExactly("sku")
+        union(free, free).mappable(true, ignoreFreeRoot = true).assert().isNull()
+        // A root union alternative that itself contains a free object still blocks merging.
+        union(obj("sku" to tag), union(obj("foo" to tag), free), free)
+            .mappable(true, ignoreFreeRoot = true).assert().isNull()
+    }
+
+    @Test
     fun `each payload says where it lies and how its fields are added`() {
         val properties = JsonNodeFactory.instance.objectNode().put("marker", true)
         val state = ElasticsearchPayload.Root("state")

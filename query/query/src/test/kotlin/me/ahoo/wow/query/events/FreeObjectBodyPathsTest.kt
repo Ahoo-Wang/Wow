@@ -19,7 +19,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -35,14 +37,18 @@ import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
- * A free object of an event's body (`{"type": "object"}`, an `ObjectNode`) may hold any name, and a read shows what it
- * holds: a condition on a path below it is asked of that event as of one that names the path (#10159).
+ * A free object of an event's body (`{"type": "object"}`, an `ObjectNode`) may hold any JSON value at any name below
+ * it, and a read shows what it holds: a path below it leaves its type open, so comparisons, groups and presence on
+ * that path are refused (`UNSUPPORTED_CAPABILITY`) identically across stores (#10159, #10196), while an event whose
+ * whole body is a free object does not block other events' typed paths.
  */
 class FreeObjectBodyPathsTest {
     private val type = AggregateType("shop", "cart")
@@ -57,6 +63,7 @@ class FreeObjectBodyPathsTest {
                         events = listOf(
                             EventManifest("Marked", schema = Manifest.schemaRef("Marked")),
                             EventManifest("Tagged", schema = Manifest.schemaRef("Tagged")),
+                            EventManifest("Noted", schema = Manifest.schemaRef("Noted")),
                         ),
                     ),
                 ),
@@ -68,9 +75,11 @@ class FreeObjectBodyPathsTest {
                 "type" to "object",
                 "properties" to mapOf(
                     "m" to mapOf("type" to "object", "properties" to mapOf("foo" to mapOf("type" to "string"))),
+                    "note" to mapOf("type" to "string"),
                 ),
             ),
             "Tagged" to mapOf("type" to "object", "properties" to mapOf("m" to mapOf("type" to "object"))),
+            "Noted" to mapOf("type" to "object"),
         ),
     )
 
@@ -87,9 +96,10 @@ class FreeObjectBodyPathsTest {
     )
 
     private val streams = listOf(
-        stream("marked", "Marked", """{"m":{"foo":"x"}}"""),
-        stream("tagged", "Tagged", """{"m":{"foo":"x"}}"""),
+        stream("marked", "Marked", """{"m":{"foo":"x"},"note":"hi"}"""),
+        stream("tagged", "Tagged", """{"m":{"foo":5}}"""),
         stream("untagged", "Tagged", """{"m":{}}"""),
+        stream("noted", "Noted", """{"note":"ignored"}"""),
     )
 
     private fun gateway(): QueryGateway {
@@ -109,15 +119,37 @@ class FreeObjectBodyPathsTest {
             .toList().map { it["aggregateId"].asString() }.sorted()
     }
 
-    private fun foo(op: String) = ids("""{"op":"$op","field":"body.m.foo","value":"x"}""")
+    private fun unsupported(block: suspend () -> Any?) {
+        val error = assertThrows<QuerySchemaValidationException> { runBlocking { block() } }
+        error.violation?.code.assert().isEqualTo(QueryErrorCodes.UNSUPPORTED_CAPABILITY)
+    }
 
     @Test
-    fun `a path below a free object should be read on the event that holds it, as a read shows it`() {
-        foo("eq").assert().containsExactly("marked", "tagged")
-        foo("ne").assert().containsExactly("untagged")
-        ids("""{"op":"exists","field":"body.m.foo"}""").assert().containsExactly("marked", "tagged")
-        ids("""{"op":"not-exists","field":"body.m.foo"}""").assert().containsExactly("untagged")
-        ids("""{"op":"is-null","field":"body.m.foo"}""").assert().containsExactly("untagged")
+    fun `a path below a free object should be refused while its container, typed fields and reads still work`() {
+        listOf(
+            """{"op":"eq","field":"body.m.foo","value":"x"}""",
+            """{"op":"ne","field":"body.m.foo","value":"x"}""",
+            """{"op":"exists","field":"body.m.foo"}""",
+            """{"op":"not-exists","field":"body.m.foo"}""",
+            """{"op":"is-null","field":"body.m.foo"}""",
+        ).forEach { predicate -> unsupported { ids(predicate) } }
+
+        val terms = QueryJson.mapper.readValue(
+            """{"filter":{"op":"match-all"},"elements":[{"path":"events"}],""" +
+                """"groupBy":[{"type":"terms","field":"body.m.foo","alias":"foo"}],""" +
+                """"metrics":[{"type":"count","alias":"n"}]}""",
+            AggregationQuery::class.java,
+        )
+        unsupported { gateway().aggregate(terms, caller).toList() }
+
+        ids("""{"op":"exists","field":"body.m"}""").assert().containsExactly("marked", "tagged", "untagged")
+        ids("""{"op":"eq","field":"body.note","value":"hi"}""").assert().containsExactly("marked")
+
+        val taggedBody = runBlocking {
+            gateway().list(ListQuery(limit = 10), caller).toList()
+                .single { it["aggregateId"].asString() == "tagged" }["events"][0]["body"]
+        }
+        taggedBody["m"]["foo"].intValue().assert().isEqualTo(5)
     }
 
     private companion object {

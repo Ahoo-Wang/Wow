@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.tck
 
-import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
@@ -27,6 +26,7 @@ import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.TENANT
@@ -131,9 +131,9 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
     }
 
     @Test
-    fun `a free object's value of another type is answered as each store does today`() = blocking {
+    fun `matrix - a path below a free object takes no comparison, group or presence`(): Unit = blocking {
         // `meta.tag` is a string in an ItemLabelled and below a free object in an ItemTagged, which holds a number, a
-        // list, and nothing.
+        // list, and nothing (#10159, #10196).
         val fixture = given(
             listOf(
                 stream("f1", 1, T0, listOf(event("ItemLabelled", """{"meta":{"tag":"x"}}"""))),
@@ -142,19 +142,29 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                 stream("f4", 1, T0, listOf(event("ItemTagged", """{"meta":{}}"""))),
             ),
         )
-        // Each store's answer today, pinned so a change shows (#10196 asks for one rule): no row of the converged
-        // matrix, which holds one answer for every store.
-        val today = OTHER_TYPE_TODAY[matrixColumn] ?: return@blocking
         val tag = QueryField("body.meta.tag")
-        val terms = fixture.aggregate(
-            AggregationQuery(
-                elements = listOf(AggregationElement(EVENTS)),
-                groupBy = listOf(AggregationGroup.Terms(tag, "tag")),
-                metrics = listOf(AggregationMetric.Count("c")),
-            ),
-        ).map(::canonical).sorted()
-        val answer = listOf("x", "5").map { "eq $it ${fixture.keys(events(EqualFilter(tag, it)))}" } + "terms $terms"
-        answer.assert().isEqualTo(today)
+        matrixCell(FREE_OBJECT_OTHER_TYPE, matrixColumn, KNOWN, EXPECTED.getValue(FREE_OBJECT_OTHER_TYPE.key)) {
+            blocking {
+                answerOf {
+                    listOf("x", "5").map { value ->
+                        "eq $value " + outcome(answerOf { fixture.keys(events(EqualFilter(tag, value))) })
+                    } + listOf(
+                        "exists " + outcome(answerOf { fixture.keys(events(ExistsFilter(tag))) }),
+                        "terms " + outcome(
+                            answerOf {
+                                fixture.aggregate(
+                                    AggregationQuery(
+                                        elements = listOf(AggregationElement(EVENTS)),
+                                        groupBy = listOf(AggregationGroup.Terms(tag, "tag")),
+                                        metrics = listOf(AggregationMetric.Count("c")),
+                                    ),
+                                ).map(::canonical).sorted()
+                            },
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     internal companion object {
@@ -164,9 +174,12 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         /** #7899 and #7933: a tie across tenants, ordered by the aggregate id before the tenant. */
         val TIES_ACROSS_TENANTS = QueryMatrixRow("ties-across-tenants")
 
+        /** #10196: a path below a free object leaves its type open, so every store refuses it identically. */
+        val FREE_OBJECT_OTHER_TYPE = QueryMatrixRow("free-object-other-type")
+
         const val OTHER_TENANT = "tenant2"
 
-        val ROWS = listOf(STREAM_FIELDS, TIES_ACROSS_TENANTS)
+        val ROWS = listOf(STREAM_FIELDS, TIES_ACROSS_TENANTS, FREE_OBJECT_OTHER_TYPE)
 
         val FIELDS = listOf(
             EventStreamFields.OWNER_ID,
@@ -199,32 +212,18 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
             TIES_ACROSS_TENANTS.key to QueryAnswer.Rows(
                 listOf("{any:\"a-command-1\",first:\"a-command-1\",last:\"b-command-2\"}"),
             ),
+            // #10196: a path below a free object leaves its type open, so every store refuses it identically.
+            FREE_OBJECT_OTHER_TYPE.key to QueryAnswer.Rows(
+                listOf(
+                    "eq x refused ${QueryErrorCodes.UNSUPPORTED_CAPABILITY}",
+                    "eq 5 refused ${QueryErrorCodes.UNSUPPORTED_CAPABILITY}",
+                    "exists refused ${QueryErrorCodes.UNSUPPORTED_CAPABILITY}",
+                    "terms refused ${QueryErrorCodes.UNSUPPORTED_CAPABILITY}",
+                ),
+            ),
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
         val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
-
-        /**
-         * #10196: what each of Wow's stores answers today of `meta.tag`, a string in one event and below a free object
-         * in another (#10159), over records holding `"x"`, `5`, `["x"]` and nothing: `eq "x"`, `eq "5"`, and a terms
-         * group's counts. A store outside Wow is not pinned.
-         */
-        val OTHER_TYPE_TODAY: Map<String, List<String>> = mapOf(
-            "memory" to listOf("eq x [f1@1, f3@1]", "eq 5 []", "terms [{c:1,tag:5}, {c:1,tag:null}, {c:2,tag:\"x\"}]"),
-            // A typed read of a string gives none of a number or a list: both fall in the null group, and eq misses.
-            "postgres" to listOf("eq x [f1@1]", "eq 5 []", "terms [{c:1,tag:\"x\"}, {c:3,tag:null}]"),
-            // A list is a group of its own, not one of each element.
-            "mongo" to listOf(
-                "eq x [f1@1, f3@1]",
-                "eq 5 []",
-                "terms [{c:1,tag:\"x\"}, {c:1,tag:5}, {c:1,tag:[\"x\"]}, {c:1,tag:null}]",
-            ),
-            // A keyword term holds the number as text: eq "5" matches it, and its group is the string "5".
-            "elasticsearch" to listOf(
-                "eq x [f1@1, f3@1]",
-                "eq 5 [f2@1]",
-                "terms [{c:1,tag:\"5\"}, {c:1,tag:null}, {c:2,tag:\"x\"}]",
-            ),
-        )
     }
 }

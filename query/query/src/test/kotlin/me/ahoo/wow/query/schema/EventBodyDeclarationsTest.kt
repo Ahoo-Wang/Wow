@@ -123,6 +123,48 @@ class EventBodyDeclarationsTest {
     }
 
     @Test
+    fun `a root union with a free alternative declares paths below it while a plain free root declares none`() {
+        val unionManifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "cart",
+                            state = StateManifest(Manifest.schemaRef("Cart")),
+                            events = listOf(
+                                EventManifest("Flexible", schema = Manifest.schemaRef("Flexible")),
+                                EventManifest("Bare", schema = Manifest.schemaRef("Bare")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "Cart" to mapOf("type" to "object"),
+                "Flexible" to mapOf(
+                    "oneOf" to listOf(
+                        mapOf("type" to "object", "properties" to mapOf("sku" to mapOf("type" to "string"))),
+                        mapOf("type" to "object"),
+                    ),
+                ),
+                "Bare" to mapOf("type" to "object"),
+            ),
+        )
+        val compiled = runBlocking {
+            val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
+            QueryModelCompiler.of(events = EventsQuerySchemas(unionManifest))
+                .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+        }
+        val unionBodies = compiled.eventBodies!!
+        unionBodies.declaring(QueryField("sku").toPathTemplate()).assert()
+            .isEqualTo(mapOf(1 to setOf("shop.cart.Flexible")))
+        unionBodies.declaring(QueryField("other").toPathTemplate()).assert()
+            .isEqualTo(mapOf(1 to setOf("shop.cart.Flexible")))
+        compiled.field(QueryField("events.body.sku"))!!.bindings.assert().isEmpty()
+    }
+
+    @Test
     fun `the keys of a map, past the paths it keeps, are found again`() {
         (0..EventBodyDeclarations.MAX_CACHED_PATHS).forEach { key ->
             declaring("tags.k$key").keys.assert().containsExactly(1, 2)

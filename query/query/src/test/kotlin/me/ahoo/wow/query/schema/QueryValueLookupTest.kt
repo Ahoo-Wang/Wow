@@ -71,15 +71,65 @@ class QueryValueLookupTest {
     }
 
     @Test
-    fun `unknown suffix is an incomplete witness while closed missing contributes nothing`() {
-        val known = objectValue(properties = mapOf("city" to scalar()))
+    fun `unknown suffix and free objects are incomplete witnesses while closed missing contributes nothing`() {
+        val known = objectValue(properties = mapOf("city" to scalar()), declaredNames = setOf("city"))
+        val closedEmpty = objectValue(declaredNames = emptySet())
+        val free = objectValue()
         val unknown = QueryValueSchema(kind = QueryValueKind.UNKNOWN)
+
         val mixed = union(known, unknown).lookup(path("city"))
         mixed.map { it.complete }.assert().isEqualTo(listOf(true, false))
         (mixed.last().value === unknown).assert().isTrue()
-        union(known, objectValue()).lookup(path("city")).assert().hasSize(1)
+
+        val withFree = union(known, free).lookup(path("city"))
+        withFree.map { it.complete }.assert().isEqualTo(listOf(true, false))
+        withFree.last().value.kind.assert().isEqualTo(QueryValueKind.UNKNOWN)
+
+        union(known, closedEmpty).lookup(path("city")).assert().hasSize(1)
+        free.lookup(path("city")).single().complete.assert().isFalse()
+        free.lookup(path("city"), ignoreFreeRoot = true).assert().isEmpty()
+        union(known, free).lookup(path("city"), ignoreFreeRoot = true).map { it.complete }
+            .assert().isEqualTo(listOf(true, false))
         unknown.lookup(path("city", "value")).single().complete.assert().isFalse()
         unknown.lookup(QueryPathTemplate(emptyList())).single().complete.assert().isTrue()
+    }
+
+    @Test
+    fun `a variant's free body root is exempt while a free object below it witnesses unknown`() {
+        val labelled = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            variant = "shop.cart.Labelled",
+            properties = mapOf(
+                "body" to objectValue(
+                    properties = mapOf(
+                        "sku" to scalar(),
+                        "meta" to objectValue(properties = mapOf("tag" to scalar()), declaredNames = setOf("tag")),
+                    ),
+                    declaredNames = setOf("sku", "meta"),
+                ),
+            ),
+            declaredNames = setOf("body"),
+        )
+        val tagged = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            variant = "shop.cart.Tagged",
+            properties = mapOf(
+                "body" to objectValue(properties = mapOf("meta" to objectValue()), declaredNames = setOf("meta")),
+            ),
+            declaredNames = setOf("body"),
+        )
+        val undescribed = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            variant = "wow.schedule.ScheduleSet",
+            properties = mapOf("body" to objectValue()),
+            declaredNames = setOf("body"),
+        )
+        val events = objectValue(properties = mapOf("events" to array(union(labelled, tagged, undescribed))))
+
+        events.lookup(path("events", "body", "sku")).assert().hasSize(1)
+        val tagMatches = events.lookup(path("events", "body", "meta", "tag"))
+        tagMatches.map { it.complete }.assert().isEqualTo(listOf(true, false))
+        tagMatches.last().value.kind.assert().isEqualTo(QueryValueKind.UNKNOWN)
     }
 
     @Test
@@ -155,10 +205,12 @@ class QueryValueLookupTest {
     private fun objectValue(
         properties: Map<String, QueryValueSchema> = emptyMap(),
         additionalProperties: QueryValueSchema? = null,
+        declaredNames: Set<String>? = null,
     ) = QueryValueSchema(
         kind = QueryValueKind.OBJECT,
         properties = properties,
         additionalProperties = additionalProperties,
+        declaredNames = declaredNames,
     )
 
     private fun array(items: QueryValueSchema, nullable: Boolean = true) = QueryValueSchema(

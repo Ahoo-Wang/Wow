@@ -13,13 +13,26 @@
 
 package me.ahoo.wow.query.schema
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
@@ -53,6 +66,62 @@ class QueryModelSchemaTest {
         city.value.alternatives.map { it.kind }.assert().contains(QueryValueKind.UNKNOWN)
         city.bindings.assert().isEmpty()
         schema.field(QueryField("address.unknown")).assert().isNull()
+    }
+
+    private suspend fun snapshotUnionSchema(alternative: Map<String, Any?>): QueryModelSchema {
+        val type = AggregateType("shop", "order")
+        val known = mapOf("type" to "object", "properties" to mapOf("city" to mapOf("type" to "string")))
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(AggregateManifest("order", state = StateManifest(Manifest.schemaRef("Order")))),
+                ),
+            ),
+            defs = mapOf(
+                "Order" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("address" to mapOf("oneOf" to listOf(known, alternative))),
+                ),
+            ),
+        )
+        return QueryModelCompiler.of(listOf(ManifestQuerySchemaSource(manifest)))
+            .compile(QuerySchemaContext(type, QueryModel.SNAPSHOT), InMemoryQueryStorageAdapter)
+            .schema()
+    }
+
+    @Test
+    fun `a snapshot union with a free object alternative takes no comparison while a closed empty one keeps it`():
+        Unit = runBlocking {
+        val withFree = snapshotUnionSchema(mapOf("type" to "object"))
+        val city = QueryField("state.address.city")
+        val openCity = withFree.field(city)!!
+        openCity.value.kind.assert().isEqualTo(QueryValueKind.UNION)
+        openCity.value.alternatives.map { it.kind }.assert().contains(QueryValueKind.UNKNOWN)
+        openCity.bindings.assert().isEmpty()
+        withFree.field(QueryField("state.address.unknown")).assert().isNull()
+        withFree.field(QueryField("state.address"))!!.capabilities.assert().contains(QueryCapability.PRESENCE)
+        listOf(
+            { QueryAdmission.Trusted.count(CountQuery(EqualFilter(city, "Paris")), withFree) },
+            { QueryAdmission.Trusted.count(CountQuery(ExistsFilter(city)), withFree) },
+            {
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(city, "city")),
+                        metrics = listOf(AggregationMetric.Count("c")),
+                    ),
+                    withFree,
+                )
+            },
+        ).forEach { query ->
+            val error = assertThrows<QuerySchemaValidationException> { query() }
+            error.violation?.code.assert().isEqualTo(QueryErrorCodes.UNSUPPORTED_CAPABILITY)
+        }
+
+        val withClosedEmpty = snapshotUnionSchema(mapOf("type" to "object", "x-wow-class" to "shop.Empty"))
+        val closedCity = withClosedEmpty.field(city)!!
+        closedCity.value.kind.assert().isEqualTo(QueryValueKind.SCALAR)
+        closedCity.capabilities.assert().contains(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_TERMS)
     }
 
     @Test
