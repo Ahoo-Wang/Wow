@@ -206,13 +206,23 @@ class DefaultDatasetQueryGateway private constructor(
             page.copy(list = operation.applied(page.list))
         }
 
+    /**
+     * The count of [query] under the policy's k-anonymity minimum, which its admission decides: a count in
+     * `1..minGroupCount-1` answers 0, not exact. A count that stopped at a [CountQuery.limit] below the minimum is
+     * counted again up to the minimum, then cut to the limit, so a limit never turns a count the minimum lets through
+     * into 0 (#10143).
+     */
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = under(query) { operation ->
         val result = delegate.count(query, caller)
-        val min = operation.decision.minGroupCount
-        if (min != null && min > 1 && result.count in 1L until min.toLong()) {
-            CountResult(0L, exact = false)
-        } else {
-            result
+        val min = operation.decision.minGroupCount?.takeIf { it > 1 }?.toLong()
+        val limit = query.limit
+        // Stopped at a limit below the minimum: counted again up to it.
+        val again = min?.takeIf { limit != null && limit < it && !result.exact }
+        val whole = again?.let { delegate.count(CountQuery(query.filter, it.toInt()), caller) } ?: result
+        when {
+            min != null && whole.count in 1L until min -> CountResult(0L, exact = false)
+            limit != null && whole.count > limit -> CountResult(limit.toLong(), exact = false)
+            else -> whole
         }
     }
 

@@ -24,6 +24,8 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.DerivedExpression.Constant
 import me.ahoo.wow.api.query.DerivedExpression.MetricRef
@@ -260,6 +262,21 @@ class DatasetMinimumGroupTest {
             refused.message.assert().contains("fewer metrics, or fewer distinct metric filters and inputs")
             gateway(minGroupCount = null).aggregate(query, ann).toList().assert().hasSize(2)
         }
+
+    @Test
+    fun `a count limited below the minimum is counted up to it, then cut to the limit (#10143)`(): Unit = runTest {
+        val all = gateway(minGroupCount = 2)
+        // Three records match: counted up to the minimum, 2 passes it, then cut to the limit 1, not exact.
+        all.count(CountQuery(MatchAllFilter, limit = 1), ann).assert().isEqualTo(CountResult(1, exact = false))
+        // One record matches: below the minimum, whatever the limit.
+        val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
+        all.count(one, ann).assert().isEqualTo(CountResult(0, exact = false))
+        // A limit at or above the minimum, or none, is counted as asked.
+        all.count(CountQuery(MatchAllFilter, limit = 2), ann).assert().isEqualTo(CountResult(2, exact = false))
+        all.count(CountQuery(MatchAllFilter), ann).assert().isEqualTo(CountResult(3, exact = true))
+        gateway(minGroupCount = null).count(CountQuery(MatchAllFilter, limit = 1), ann).assert()
+            .isEqualTo(CountResult(1, exact = false))
+    }
 
     private companion object {
         const val DAY = 86_400_000L
