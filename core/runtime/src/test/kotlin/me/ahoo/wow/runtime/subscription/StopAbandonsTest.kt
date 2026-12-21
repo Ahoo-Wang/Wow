@@ -283,12 +283,14 @@ class StopAbandonsTest {
         val twoPartAppender = Appender(twoPartLog)
         val backing = InMemoryCheckpointStore()
         val savedPartitions = CopyOnWriteArrayList<Int>()
-        val failFirst = AtomicBoolean(true)
+        val failOnStop = AtomicBoolean(false)
         val failingCheckpoints = object : CheckpointStore by backing {
             override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
-                savedPartitions += checkpoints.first().partition
-                if (failFirst.compareAndSet(true, false)) {
-                    throw CancellationException("checkpoint save timed out")
+                if (failOnStop.get()) {
+                    savedPartitions += checkpoints.first().partition
+                    if (savedPartitions.size == 1) {
+                        throw CancellationException("checkpoint save timed out")
+                    }
                 }
                 backing.saveAll(group, checkpoints)
             }
@@ -309,6 +311,7 @@ class StopAbandonsTest {
         }
         eventually { runtime.positions().size == 2 && runtime.positions().all { it.watermark > 0 && it.inFlight == 0 } }
 
+        failOnStop.set(true)
         val thrown = assertThrows<IllegalStateException> { runtime.stop() }
         thrown.assert().isNotInstanceOf(CancellationException::class.java)
         thrown.cause.assert().isInstanceOf(CancellationException::class.java)
@@ -320,10 +323,16 @@ class StopAbandonsTest {
         runBlocking {
             val twoPartLog = InMemoryEventLog(partitions = 2)
             val twoPartAppender = Appender(twoPartLog)
+            val backing = InMemoryCheckpointStore()
+            val blockOnStop = AtomicBoolean(false)
             val entered = CompletableDeferred<Unit>()
             val saveCalls = AtomicInteger()
-            val blockingCheckpoints = object : CheckpointStore by InMemoryCheckpointStore() {
+            val blockingCheckpoints = object : CheckpointStore by backing {
                 override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+                    if (!blockOnStop.get()) {
+                        backing.saveAll(group, checkpoints)
+                        return
+                    }
                     saveCalls.incrementAndGet()
                     entered.complete(Unit)
                     CompletableDeferred<Unit>().await()
@@ -347,6 +356,7 @@ class StopAbandonsTest {
                 runtime.positions().size == 2 && runtime.positions().all { it.watermark > 0 && it.inFlight == 0 }
             }
 
+            blockOnStop.set(true)
             val stopping = async { runtime.stop() }
             withTimeout(10.seconds) { entered.await() }
             stopping.cancel()
