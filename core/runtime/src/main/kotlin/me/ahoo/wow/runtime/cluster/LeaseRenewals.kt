@@ -171,6 +171,10 @@ internal class LeaseRenewals(
      */
     private fun renewalOf(partition: Int, gate: PartitionGate, asked: TimeMark, renewed: Set<Int>?): Renewal {
         if (renewed == null) {
+            if (gate.lost) {
+                // Taken as lost while the call ran, overdue ([inTime]) or fenced: the round reports it.
+                return Renewal.LOST
+            }
             if (!loseIfOverdue(partition, gate)) {
                 return Renewal.FAILED
             }
@@ -209,7 +213,15 @@ internal class LeaseRenewals(
         val watch = CoroutineScope(currentCoroutineContext()).launch {
             while (true) {
                 delay((untilOverdue() ?: break).coerceAtLeast(MIN_WAIT))
-                loseOverdue()
+                try {
+                    loseOverdue()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+                    // The round's own check after the answer takes the overdue leases as lost then.
+                    logger.warn(failure) { "$node failed to take its overdue leases of ${group.display} as lost." }
+                    break
+                }
             }
         }
         try {

@@ -96,6 +96,26 @@ class LeaseRenewalsTest {
     }
 
     @Test
+    fun `a lease lost while its renewal ran, which then fails, is reported lost, not failed`() = runTest {
+        val clock = testScheduler.timeSource
+        val gate = PartitionGate(clock.markNow(), limit).also { it.started() }.also { it.current = true }
+        val held = AcquisitionGate(NODE, GROUP.service, options.reconcileInterval, options.leaseTtl, clock)
+        val leases = mockk<LeaseStore> {
+            // A store that gives up at the TTL, as a PostgreSQL renewal timing out does.
+            coEvery { renew(any(), any(), any(), any()) } coAnswers {
+                delay(options.leaseTtl)
+                error("The lease store timed out.")
+            }
+        }
+        val own = ConcurrentHashMap(mapOf(0 to gate))
+        LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, held) { woken++ }.renew()
+        gate.lost.assert().isTrue()
+        rounds.single().lost.assert().isEqualTo(1)
+        rounds.single().failed.assert().isEqualTo(0)
+        woken.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `a lease going overdue while a renewal blocks its thread is lost as it does`(): Unit = runBlocking {
         val short = ClusterOptions(leaseTtl = 1.seconds, renewInterval = 300.milliseconds)
         val margin = short.leaseTtl - short.renewInterval
