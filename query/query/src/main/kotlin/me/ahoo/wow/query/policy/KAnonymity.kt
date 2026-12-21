@@ -96,8 +96,11 @@ private fun AggregationMetric.computedFrom(mayBeEmpty: (QueryField<*>) -> Boolea
 
 /**
  * Whether a record may leave the root [field] empty and a metric filter can say so: its storage grants presence (a
- * column proven to hold a value does not, and needs no count) and it holds one value (a metric filter names no array).
- * A field of an element, or one this schema does not know, is not counted out.
+ * column proven to hold a value does not, and needs no count) and it holds one value. Three kinds of field are not
+ * counted out, so a record that leaves one empty is still counted among those its metric is computed from: one with an
+ * array alternative (`inMetricFilter` off), even where its storage could test it for presence, since a metric filter
+ * names no array and the added count is validated as the caller's own metrics are; a field of an element; and one this
+ * schema does not know.
  */
 internal fun QueryModelSchema.mayBeEmpty(field: QueryField<*>): Boolean {
     val known = field(definition.canonical(field)) ?: return false
