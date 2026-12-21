@@ -27,11 +27,15 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
@@ -45,6 +49,7 @@ import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.HISTORY
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
+import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.MILLIS
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
@@ -410,6 +415,50 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         rows.map { it.path("city").stringValue() }.assert().containsExactly("Beijing", "Shanghai")
         rows.map { it.get("previous").takeUnless { node -> node.isNull }?.asDouble() }.assert()
             .containsExactly(30.0, null)
+        Unit
+    }
+
+    @Test
+    fun `a metric's own filter compares a date at its millisecond, as the query's does`() = blocking {
+        val at = "2026-01-01T00:00:00.000"
+        val filters = listOf(
+            EqualFilter(CREATED_AT, "${at}500Z"),
+            EqualFilter(CREATED_AT, "2026-01-01T00:00:00Z"),
+            InFilter(CREATED_AT, listOf("2026-01-01T00:00:00.001Z")),
+            NotEqualFilter(CREATED_AT, "${at}900Z"),
+            GreaterThanFilter(CREATED_AT, "${at}200Z"),
+            LessThanOrEqualFilter(CREATED_AT, "${at}200Z"),
+        )
+        val query = AggregationQuery(
+            filter = EqualFilter(TENANT_COLUMN, "t1"),
+            metrics = filters.mapIndexed { index, filter -> AggregationMetric.Count("c$index", filter) },
+        )
+        val row = target(MILLIS).aggregate(query).single()
+        // m1 and m2 within one millisecond, m3 in the next: as a list query's filter answers.
+        filters.indices.map { row.get("c$it").asLong() }.assert().containsExactly(2L, 2L, 1L, 1L, 1L, 2L)
+        // A record on the next millisecond exactly is not within the one before, in either filter.
+        val edge = target(
+            DatasetTable(
+                name = "millis_edge",
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+                ),
+                rows = listOf("e1" to "2026-01-01T00:00:00Z", "e2" to "2026-01-01T00:00:00.001Z").map { (id, at) ->
+                    mapOf(ID to id, TENANT_COLUMN.path to "t1", CREATED_AT.path to Instant.parse(at))
+                },
+            ),
+        )
+        val first = EqualFilter(CREATED_AT, "2026-01-01T00:00:00Z")
+        edge.list(ListQuery(first, limit = 10)).map { it.path(ID).stringValue() }.assert().containsExactly("e1")
+        edge.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "t1"),
+                metrics = listOf(AggregationMetric.Count("c", first))
+            )
+        )
+            .single().get("c").asLong().assert().isEqualTo(1L)
         Unit
     }
 
