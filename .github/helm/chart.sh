@@ -16,7 +16,8 @@
 #
 #   chart.sh tools       helm-unittest and kubeconform, each checked against its SHA-256
 #   chart.sh check       helm lint --strict of every CI value set (ci/*.yaml), the unit tests (tests/), the schema's
-#                        refusals, the gateway-only statement of the deploy values (deploy/*/values.yaml), and every
+#                        refusals, the gateway-only statement and the platform's members of the deploy values
+#                        (deploy/*/values*.yaml), and every
 #                        rendered set validated by kubeconform, the CRDs' schemas included
 #   chart.sh umbrella    the chart twice in an umbrella chart (.github/helm/umbrella), with the umbrella's global values
 #   chart.sh smoke       an install on the kind cluster helm/kind-action created, with the eShop catalog's image built
@@ -112,6 +113,7 @@ check() {
   refused "podLabels.app.kubernetes.io/name is a label the chart sets itself" \
     --set 'podLabels.app\.kubernetes\.io/name=custom-label'
   stated
+  members
 }
 
 # The gateway-only statement is the operator's (#8456): off by default, where the rendered ConfigMap says what a service
@@ -137,6 +139,30 @@ stated() {
     return 1
   }
   log "every deploy values file of a service in gateway mode states the boundary ($count)"
+}
+
+# The platform's internal ports and its MongoDB admit the pods of wow-platform (partOf), with no token or password:
+# a service's deploy values (values.yaml with every values-*.yaml beside it, rendered as the chart renders them) join
+# it only for a service the platform's own services call there, listed here.
+members() {
+  local dir files values rendered joined=()
+  for dir in "$root"/deploy/*/; do
+    files=()
+    for values in "$dir"values.yaml "$dir"values-*.yaml; do
+      [ -f "$values" ] && files+=(-f "$values")
+    done
+    [ "${#files[@]}" -gt 0 ] || continue
+    # A render that fails stops the check: it is never read as a service outside the platform.
+    rendered=$(helm template members "$chart" "${files[@]}" --set service.name=members --set image.repository=members)
+    if grep -qE '^ *wow\.ahoo\.me/platform: "?wow-platform"?$' <<<"$rendered"; then
+      joined+=("$(basename "$dir")")
+    fi
+  done
+  [ "${joined[*]}" = "analytics-catalog ops view-store" ] || {
+    log "::error::the deploy values that join wow-platform are '${joined[*]}', not 'analytics-catalog ops view-store'"
+    return 1
+  }
+  log "the deploy values that join wow-platform: ${joined[*]}"
 }
 
 umbrella() {

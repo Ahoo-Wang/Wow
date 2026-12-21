@@ -21,4 +21,6 @@ helm upgrade --install analytics-insights deploy/helm/wow-service \
   -f deploy/analytics-insights/values.yaml --wait
 ```
 
+The portal's reach is its upstreams' public ports and nothing else. Each upstream's public NetworkPolicy must admit it by its service label (`wow.ahoo.me/service: analytics-insights-service`), as `deploy/analytics-catalog/values.yaml` and `deploy/view-store/values.yaml` do; a service that admits the gateway alone refuses it. The portal is in no platform's membership (`partOf: wow-insights`): the platform's internal ports and MongoDB do not admit it, and it needs neither.
+
 Customize `settings.wow.bff.datasets.upstreams` in your environment overlay to list every upstream service exposing `/wow/dataset` (for example `analytics-catalog-service` and any domain service serving its own datasets).
