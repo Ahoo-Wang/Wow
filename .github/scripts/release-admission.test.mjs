@@ -30,6 +30,7 @@ import {
   requireBreakingChangesInNotes,
   requireCompletedRun,
   requireReleaseBranch,
+  requireStableReleaseNotes,
   requireSuccessfulJob,
 } from './release-admission.mjs';
 import { NEW_BASELINES_RUN } from './ci-run.mjs';
@@ -724,4 +725,36 @@ test('fetchPages retries transient HTTP 5xx with exponential backoff and stops o
   );
   assert.equal(exhaustedAttempts, 4);
   assert.deepEqual(exhaustedDelays, [500, 1000, 2000]);
+});
+
+test('stable releases require non-empty, non-placeholder GitHub release notes even without a previous stable tag', () => {
+  assert.throws(
+    () => requireStableReleaseNotes('10.0.0', undefined),
+    /stable releases require a GitHub release/,
+  );
+  assert.throws(
+    () => requireStableReleaseNotes('10.0.0', '   \n<!-- draft -->\n'),
+    /release notes are empty/,
+  );
+  const template = readFileSync(
+    join(ROOT, '.github/release-notes/stable.md'),
+    'utf8',
+  );
+  assert.throws(
+    () => requireStableReleaseNotes('10.0.0', template),
+    /placeholder section "## What is in it"/,
+  );
+  assert.doesNotThrow(() =>
+    requireStableReleaseNotes(
+      '10.0.0',
+      '## Highlights\n\n- Wow 10.0.0 general availability.\n',
+    ),
+  );
+  // Also accept when "## What is in it" has been filled in with real content.
+  assert.doesNotThrow(() =>
+    requireStableReleaseNotes(
+      '10.0.0',
+      '## Where it is\n\n...\n\n## What is in it\n\n- Event sourcing kernel\n',
+    ),
+  );
 });

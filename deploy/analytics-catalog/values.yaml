@@ -61,3 +61,7 @@ networkPolicy:
       - podSelector:
           matchLabels:
             app.kubernetes.io/component: gateway
+      # Also admit the gateway-fronted Insights BFF (deploy/analytics-insights/values.yaml) in this namespace.
+      - podSelector:
+          matchLabels:
+            wow.ahoo.me/service: analytics-insights-service
