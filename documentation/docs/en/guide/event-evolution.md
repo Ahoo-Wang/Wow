@@ -97,7 +97,7 @@ A value newly marked `@Sensitive` was published raw in the records of the earlie
 
 To make an upgrade already written in the domain module travel, move it into the event's companion object (a static method of a Java event class): writing it in both places is two upgrades of one revision, a compile error. Release the api with it before raising a revision again ([Upgrade a Service](../operate/upgrades#move-an-upgrade-to-the-event-s-class)).
 
-For an aggregate that publishes a stream, `checkWowManifest` holds the earliest revision a typed consumer reads from rising within the line: a revision raised with its upgrade left in the domain module, or an upgrade taken off the class, fails ([The compatibility check](./manifest#the-compatibility-check)). An event whose upgrades are all in the domain module passes as it is, and its next revision passes with the upgrade to it written on the class.
+For an aggregate that publishes a stream, `checkWowManifest` holds the earliest revision a typed consumer reads of an event whose class is in its api module from rising within the line: a revision raised with its upgrade left in the domain module, or an upgrade taken off the class, fails ([The compatibility check](./manifest#the-compatibility-check)). An event whose upgrades are all in the domain module passes as it is, and its next revision passes with the upgrade to it written on the class.
 
 ## Rename a command or an event
 
