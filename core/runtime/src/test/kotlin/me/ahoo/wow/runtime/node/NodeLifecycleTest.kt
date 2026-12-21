@@ -256,7 +256,7 @@ class NodeLifecycleTest {
         val lifecycle = mockedLifecycle(linkedMapOf(BANK to bank))
         lifecycle.start(standby = true)
 
-        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, OutOfMemoryError("first oom"), 0L)
+        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, "java.lang.OutOfMemoryError", 0L)
         withContext(CoroutineExceptionHandler { _, _ -> }) {
             lifecycle.stepOut(fatal)
         }
@@ -276,7 +276,7 @@ class NodeLifecycleTest {
             linkedMapOf(BANK to mockedContext(snapshotMaintenance = ownSnapshots, accessWalking = ownWalks)),
         )
         ownLifecycle.start(standby = true)
-        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, OutOfMemoryError("oom"), 0L)
+        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, "java.lang.OutOfMemoryError", 0L)
         ownLifecycle.stepOut(fatal)
         coVerify(exactly = 1) { ownWalks.stop() }
         ownLifecycle.stop()
@@ -312,7 +312,7 @@ class NodeLifecycleTest {
         every { this@mockk.accessWalking } returns accessWalking
         every { this@mockk.backends } returns mockk(relaxed = true) {
             every { stores } returns mockk(relaxed = true) {
-                every { all } returns emptyList()
+                every { all } returns emptySet()
             }
         }
     }
