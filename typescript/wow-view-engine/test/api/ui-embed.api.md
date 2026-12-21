@@ -2335,6 +2335,7 @@ const enCatalogue: {
     'label.chart.sentence.uncertain': string;
     'label.chart.ongoing': string;
     'label.chart.ongoing.band': string;
+    'label.chart.sentence.partial': string;
     'label.chart.sentence.unfinished': string;
     'label.chart.sentence.trend-of': string;
     'label.chart.sentence.other-axis': string;
