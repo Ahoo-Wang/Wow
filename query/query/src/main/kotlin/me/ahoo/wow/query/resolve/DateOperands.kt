@@ -81,10 +81,8 @@ internal object DateOperands {
 
     /** An equality or a membership as its operands' millisecond ranges: an `or`, an `and`, or a `nor` for negation. */
     private fun equality(expression: FilterExpression): FilterExpression? = when (expression) {
-        is EqualFilter -> expression.value.instant()?.let { within(expression.field, it) }
-            ?: expression.value.canonicalDates()?.let { EqualFilter(expression.field, it) }
-        is NotEqualFilter -> expression.value.instant()?.let { NorFilter(listOf(within(expression.field, it))) }
-            ?: expression.value.canonicalDates()?.let { NotEqualFilter(expression.field, it) }
+        is EqualFilter -> equalOf(expression.field, expression.value)
+        is NotEqualFilter -> notEqualOf(expression.field, expression.value)
         is InFilter -> expression.values.instants()?.map { within(expression.field, it) }
             ?.let { ranges -> ranges.singleOrNull() ?: OrFilter(ranges) }
         is NotInFilter -> expression.values.instants()?.let { at -> NorFilter(at.map { within(expression.field, it) }) }
@@ -92,6 +90,13 @@ internal object DateOperands {
             ?.let { ranges -> ranges.singleOrNull() ?: AndFilter(ranges) }
         else -> null
     }
+
+    private fun equalOf(field: QueryField<*>, value: Any?): FilterExpression? =
+        value.instant()?.let { within(field, it) } ?: value.canonicalDates()?.let { EqualFilter(field, it) }
+
+    private fun notEqualOf(field: QueryField<*>, value: Any?): FilterExpression? =
+        value.instant()?.let { NorFilter(listOf(within(field, it))) }
+            ?: value.canonicalDates()?.let { NotEqualFilter(field, it) }
 
     /** A bound as its operand's millisecond's: `gt` and `lte` past its last instant, `gte` and `lt` at its first. */
     private fun bound(expression: FilterExpression): FilterExpression? = when (expression) {
@@ -133,13 +138,16 @@ internal object DateOperands {
     /** An array operand whose elements name instants (or null), lowered to canonical UTC millisecond text. */
     private fun Any?.canonicalDates(): List<String?>? {
         val array = this?.jsonValueOrNull()?.takeIf { it.isArray && it.size() > 0 } ?: return null
-        return array.map { element ->
+        val lowered = ArrayList<String?>(array.size())
+        for (element in array) {
             if (element == null || element.isNull) {
-                null
+                lowered += null
             } else {
-                element.takeIf { it.isString }?.stringValue()?.let(::instantOf)?.let(::floor) ?: return null
+                val instant = element.takeIf { it.isString }?.stringValue()?.let(::instantOf) ?: return null
+                lowered += floor(instant)
             }
         }
+        return lowered
     }
 
     /** The text [value] is, or that its JSON form is; null when it is none. */
