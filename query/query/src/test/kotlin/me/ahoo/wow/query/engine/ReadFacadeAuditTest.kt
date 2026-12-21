@@ -13,12 +13,17 @@
 
 package me.ahoo.wow.query.engine
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -36,6 +41,7 @@ import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 
 /**
@@ -92,6 +98,26 @@ class ReadFacadeAuditTest {
         1L,
         WowJson.mapper.readTree("""{"phone":"$PHONE","pin":"$PIN"}"""),
     )
+
+    @Test
+    fun `a cross-tenant state read and trace are logged though no observer audits`(): Unit = runBlocking {
+        val caller = QueryCaller(entry = QueryEntry.IN_PROCESS, crossTenant = CrossTenant.ALL)
+        val logger = LoggerFactory.getLogger(QueryAudit.CROSS_TENANT_LOGGER) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            // No observer audits: the facade's observer is none.
+            val facade = ReadFacade({ null }, masks)
+            facade.observed(order, StateRead.LATEST, caller) { facade.read(caller, { state() }, { it }) }
+            facade.observed(order, StateRead.TRACE, caller) { Unit }
+            facade.observed(order, StateRead.LATEST, plain) { facade.read(plain, { state() }, { it }) }
+        } finally {
+            logger.detachAppender(appender)
+        }
+        appender.list.size.assert().isEqualTo(2)
+        appender.list.all { it.level == Level.INFO }.assert().isTrue()
+        appender.list.map { it.formattedMessage }.forEach { it.assert().contains("crossTenant=*", "outcome=COMPLETE") }
+    }
 
     @Test
     fun `a revealing state read of a type with no gateway should name the fields the Manifest masked it by`(): Unit =
