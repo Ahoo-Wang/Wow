@@ -1069,6 +1069,8 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ matrix.helm }}
+          # Helm's published SHA-256 is checked, and a version without one fails here.
+          checksum-policy: required
       - name: Install helm-unittest and kubeconform
         run: .github/helm/chart.sh tools
       - name: Lint, test and validate the chart
@@ -1122,6 +1124,8 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.3
+          # Helm's published SHA-256 is checked, and a version without one fails here.
+          checksum-policy: required
       - name: Create the kind cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
