@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.DerivedExpression.Rank
 import me.ahoo.wow.api.query.DerivedExpression.Running
 import me.ahoo.wow.api.query.DerivedExpression.Total
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
@@ -164,11 +165,15 @@ class DatasetMinimumGroupTest {
             hiding.analysis.windows.assert().isEmpty()
             hiding.record.paging.assert().isEmpty()
             hiding.record.stream.resumable.assert().isFalse()
+            hiding.limits.aggregation.maxMetrics.assert().isEqualTo(AggregationQuery.MAX_METRICS - 1)
+            hiding.limits.aggregation.maxExpressionDepth.assert().isEqualTo(AggregationQuery.MAX_EXPRESSION_DEPTH - 1)
             hiding.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled")
             listOf(1, null).forEach { min ->
                 val whole = gateway(min).describe(QueryEntry.HTTP, ann)
                 whole.analysis.windows.assert().containsAll(WindowFunction.entries)
                 whole.record.paging.assert().isNotEmpty()
+                whole.limits.aggregation.maxMetrics.assert().isEqualTo(AggregationQuery.MAX_METRICS)
+                whole.limits.aggregation.maxExpressionDepth.assert().isEqualTo(AggregationQuery.MAX_EXPRESSION_DEPTH)
                 whole.metrics!!.map { it.name }.assert().containsExactly("amount", "doubled", "share", "percent")
             }
         }
@@ -296,6 +301,51 @@ class DatasetMinimumGroupTest {
             small.count(CountQuery(MatchAllFilter, limit = 1), http).assert().isEqualTo(CountResult(0, exact = false))
             val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
             small.count(one, http).assert().isEqualTo(CountResult(0, exact = false))
+        }
+
+    @Test
+    fun `descriptor metric and depth limits under a minimum group count match what admission accepts`(): Unit =
+        runTest {
+            val restricted = gateway(minGroupCount = 2)
+            val limits = restricted.describe(QueryEntry.HTTP, ann).limits.aggregation
+            val atMetricLimit = (0 until limits.maxMetrics).map { AggregationMetric.Any(QueryField("amount"), "m$it") }
+            restricted.aggregate(
+                AggregationQuery(groupBy = listOf(day), metrics = atMetricLimit, sort = listOf(byDay)),
+                ann,
+            ).toList().assert().hasSize(1)
+            val overMetricLimit = atMetricLimit + AggregationMetric.Any(QueryField("amount"), "extra")
+            assertThrows<QueryRequestException> {
+                restricted.aggregate(
+                    AggregationQuery(groupBy = listOf(day), metrics = overMetricLimit, sort = listOf(byDay)),
+                    ann,
+                ).toList()
+            }
+
+            fun nestedOr(depth: Int): HavingExpression {
+                var current: HavingExpression = HavingExpression.gte("amount", 0.0)
+                repeat(depth - 1) { current = HavingExpression.or(current, HavingExpression.gte("amount", 0.0)) }
+                return current
+            }
+            restricted.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(day),
+                    metrics = listOf(amount),
+                    having = nestedOr(limits.maxExpressionDepth),
+                    sort = listOf(byDay),
+                ),
+                ann,
+            ).toList().assert().hasSize(1)
+            assertThrows<QueryRequestException> {
+                restricted.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(day),
+                        metrics = listOf(amount),
+                        having = nestedOr(limits.maxExpressionDepth + 1),
+                        sort = listOf(byDay),
+                    ),
+                    ann,
+                ).toList()
+            }
         }
 
     private companion object {

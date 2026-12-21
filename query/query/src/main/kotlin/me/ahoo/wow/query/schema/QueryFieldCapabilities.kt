@@ -86,8 +86,8 @@ class QueryFieldCapabilities internal constructor(
     /** Whether `TERMS` may name a key for records without a value: a single-valued string field. */
     val missingKey: Boolean = QueryCapability.AGGREGATE_TERMS in granted && singleString
 
-    /** Whether callers may sort pages by the field. */
-    val sortable: Boolean = comparable && QueryCapability.SORT in granted
+    /** Whether callers may sort pages by the field: comparable, sortable storage and top level. */
+    val sortable: Boolean = comparable && QueryCapability.SORT in granted && topLevel
 
     /** Whether the field can order a cursor: cursor-sortable storage, single-valued, top level and unprotected. */
     val cursorSortable: Boolean = QueryCapability.CURSOR_SORT in granted &&

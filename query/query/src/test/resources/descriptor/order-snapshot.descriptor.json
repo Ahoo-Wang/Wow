@@ -1,6 +1,6 @@
 {
   "model" : "snapshot",
-  "version" : "sha256:02886f659d456d58227d9a62c580231affdebd8bca4bb9e9759d4ed990360e69",
+  "version" : "sha256:5ccbd62e61788ea5e2f67f1c8bc7310b08df9afd40076cf11524ce3442b3328c",
   "timeZone" : "UTC",
   "record" : {
     "identity" : "aggregateId",
@@ -668,7 +668,7 @@
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {
@@ -695,7 +695,7 @@
       "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aggregate" : {

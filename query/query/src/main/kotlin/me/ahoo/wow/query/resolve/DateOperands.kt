@@ -48,8 +48,9 @@ import java.time.temporal.ChronoUnit
  *   within one millisecond are equal. Each comparison is rewritten as a range on the raw value, from the millisecond's
  *   first instant to its last, so that no backend wraps its column in a function: `eq X` is one `between` from
  *   `floor(X)` to `floor(X) + 1 ms - 1 ns`, an element of a list compares as one, `gt X` is `gte floor(X) + 1 ms`,
- *   `lte X` is `lt floor(X) + 1 ms`, `in` an `or` of such ranges, `contains-all` an `and` of such ranges, and `ne` and
- *   `not-in` their `nor`, which, as `ne` does, holds where the field is null.
+ *   `lte X` is `lt floor(X) + 1 ms`, `in` an `or` of such ranges, `contains-all` an `and` of such ranges, `ne` and
+ *   `not-in` their `nor`, which, as `ne` does, holds where the field is null, and a whole-array `eq` or `ne` lowers
+ *   each element to its canonical UTC millisecond text (`floor`).
  */
 internal object DateOperands {
     private val DATE_TIME: DateTimeFormatter = DateTimeFormatterBuilder()
@@ -81,7 +82,9 @@ internal object DateOperands {
     /** An equality or a membership as its operands' millisecond ranges: an `or`, an `and`, or a `nor` for negation. */
     private fun equality(expression: FilterExpression): FilterExpression? = when (expression) {
         is EqualFilter -> expression.value.instant()?.let { within(expression.field, it) }
+            ?: expression.value.canonicalDates()?.let { EqualFilter(expression.field, it) }
         is NotEqualFilter -> expression.value.instant()?.let { NorFilter(listOf(within(expression.field, it))) }
+            ?: expression.value.canonicalDates()?.let { NotEqualFilter(expression.field, it) }
         is InFilter -> expression.values.instants()?.map { within(expression.field, it) }
             ?.let { ranges -> ranges.singleOrNull() ?: OrFilter(ranges) }
         is NotInFilter -> expression.values.instants()?.let { at -> NorFilter(at.map { within(expression.field, it) }) }
@@ -126,6 +129,18 @@ internal object DateOperands {
     private fun Any?.instant(): Instant? = this?.let(::textOf)?.let(::instantOf)
 
     private fun List<Any?>.instants(): List<Instant>? = map { it.instant() ?: return null }
+
+    /** An array operand whose elements name instants (or null), lowered to canonical UTC millisecond text. */
+    private fun Any?.canonicalDates(): List<String?>? {
+        val array = this?.jsonValueOrNull()?.takeIf { it.isArray && it.size() > 0 } ?: return null
+        return array.map { element ->
+            if (element == null || element.isNull) {
+                null
+            } else {
+                element.takeIf { it.isString }?.stringValue()?.let(::instantOf)?.let(::floor) ?: return null
+            }
+        }
+    }
 
     /** The text [value] is, or that its JSON form is; null when it is none. */
     fun textOf(value: Any): String? =
