@@ -16,11 +16,13 @@ package me.ahoo.wow.runtime.cluster
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -31,6 +33,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 /** The renewals of an ownership's leases on their own, against a store that misbehaves at a chosen moment of a round. */
 class LeaseRenewalsTest {
@@ -86,10 +89,37 @@ class LeaseRenewalsTest {
         gate.lost.assert().isTrue()
         woken.assert().isEqualTo(1)
         held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
-        // The round gave up the call as the lease went overdue: it reports the loss once.
-        round.isCompleted.assert().isTrue()
+        round.join()
+        // Lost once, in time: the round reports it, and the store's answer wakes nothing again.
         woken.assert().isEqualTo(1)
         rounds.single().lost.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a lease going overdue while a renewal blocks its thread is lost as it does`(): Unit = runBlocking {
+        val short = ClusterOptions(leaseTtl = 1.seconds, renewInterval = 300.milliseconds)
+        val margin = short.leaseTtl - short.renewInterval
+        val clock = TimeSource.Monotonic
+        val gate = PartitionGate(clock.markNow(), margin).also { it.started() }.also { it.current = true }
+        val own = ConcurrentHashMap(mapOf(0 to gate))
+        val held = AcquisitionGate(NODE, GROUP.service, short.reconcileInterval, short.leaseTtl, clock)
+        val leases = mockk<LeaseStore> {
+            // A store on a blocking driver: no cancellation ends the call before it answers, within the TTL.
+            coEvery { renew(any(), any(), any(), any()) } coAnswers {
+                withContext(Dispatchers.IO) { Thread.sleep(short.leaseTtl.inWholeMilliseconds) }
+                emptyList()
+            }
+        }
+        val sut = LeaseRenewals(GROUP, NODE, leases, short, clock, own, margin, { rounds += it }, held) { woken++ }
+        val round = launch(Dispatchers.Default) { sut.renew() }
+        delay(margin + 150.milliseconds)
+        round.isCompleted.assert().isFalse()
+        gate.lost.assert().isTrue()
+        woken.assert().isEqualTo(1)
+        held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+        round.join()
+        rounds.single().lost.assert().isEqualTo(1)
+        woken.assert().isEqualTo(1)
     }
 
     @Test

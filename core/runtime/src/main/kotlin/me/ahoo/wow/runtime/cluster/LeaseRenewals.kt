@@ -17,10 +17,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.subscription.Lease
@@ -126,7 +126,7 @@ internal class LeaseRenewals(
                 val partitions = held.map { it.first }
                 val renew: suspend () -> List<Lease> =
                     { leases.renew(group, partitions, node, options.leaseTtl) }
-                inTime("a renewal of ${held.size} leases of ${group.display}", renew)?.mapTo(HashSet()) { it.partition }
+                inTime("a renewal of ${held.size} leases of ${group.display}", renew).mapTo(HashSet()) { it.partition }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -199,16 +199,23 @@ internal class LeaseRenewals(
     }
 
     /**
-     * Runs a renewal ([renew], recorded on [acquisitions] as [what]) until the first lease still taking commands goes
-     * overdue ([PartitionGate.untilOverdue]): null when it has not answered by then. A store may take up to the TTL to
-     * answer; waiting for it longer would keep a partition running up to about `renewInterval` past its lease's expiry,
-     * so the round takes such a call as failed, and the overdue leases as lost ([loseIfOverdue]) as they go overdue.
+     * Runs a renewal ([renew], recorded on [acquisitions] as [what]), taking each lease that goes overdue while it runs
+     * as lost as it does ([loseOverdue]), not once the store answers: a store may take up to the TTL to answer, and one
+     * that blocks its thread (JDBC, a synchronous driver) is not given up by a cancellation, so a partition would
+     * otherwise keep running up to about `renewInterval` past its lease's expiry. A watch beside the call does it; the
+     * round neither waits for the watch nor suspends after the answer, so the answer is read as it comes.
      */
-    private suspend fun inTime(what: String, renew: suspend () -> List<Lease>): List<Lease>? {
-        val call: suspend () -> List<Lease> = { acquisitions?.recorded(what, call = renew) ?: renew() }
-        val next = untilOverdue() ?: return call()
-        return withTimeoutOrNull(next.coerceAtLeast(MIN_WAIT)) { call() } ?: null.also {
-            logger.warn { "$node got no answer to $what before one of them went overdue; retrying on the next round." }
+    private suspend fun inTime(what: String, renew: suspend () -> List<Lease>): List<Lease> {
+        val watch = CoroutineScope(currentCoroutineContext()).launch {
+            while (true) {
+                delay((untilOverdue() ?: break).coerceAtLeast(MIN_WAIT))
+                loseOverdue()
+            }
+        }
+        try {
+            return acquisitions?.recorded(what, call = renew) ?: renew()
+        } finally {
+            watch.cancel()
         }
     }
 
@@ -279,7 +286,7 @@ internal class LeaseRenewals(
         // The lines moved from the ownership keep its logger's name.
         val logger = KotlinLogging.logger(PartitionOwnership::class.java.name)
 
-        /** The shortest a round waits for a renewal's answer ([inTime]). */
+        /** The shortest a round's watch waits before it looks for overdue leases again ([inTime]). */
         val MIN_WAIT = 1.milliseconds
 
         /** Why a node steps out of a group whose renewals ended ([launchIn]). */
