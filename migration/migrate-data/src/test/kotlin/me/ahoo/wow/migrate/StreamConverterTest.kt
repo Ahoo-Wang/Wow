@@ -204,6 +204,10 @@ class StreamConverterTest {
             .endsWith("its payload has no toOwnerId, which ${Lifecycle.OWNER_TRANSFERRED} takes as ownerId.")
         val renamedAway = transfer.copy(events = listOf(event("owner_transferred", """{"newOwner":"customer-3"}""")))
         assertThrows<MigrationException> { converter(map).convert(renamedAway) }
+        // A JSON null is no value either: V10's transfer reads a string.
+        val nulled = transfer.copy(events = listOf(event("owner_transferred", """{"toOwnerId":null}""")))
+        assertThrows<MigrationException> { converter(map).convert(nulled) }.message.assert()
+            .endsWith("its payload holds null as toOwnerId, which ${Lifecycle.OWNER_TRANSFERRED} takes as ownerId.")
     }
 
     @Test
@@ -247,6 +251,11 @@ class StreamConverterTest {
         val missing = created.copy(events = listOf(created.events.first(), event("order_handed_over", "{}")))
         assertThrows<MigrationException> { converter(map).convert(missing) }.message.assert()
             .contains("event 1 (order_handed_over)", "toOwnerId", Lifecycle.OWNER_TRANSFERRED)
+        // And so does one that holds null for it.
+        val nulled = created.copy(events = listOf(event("order_handed_over", """{"toOwnerId":null}""")))
+        assertThrows<MigrationException> { converter(map).convert(nulled) }.message.assert().endsWith(
+            "its payload holds null as toOwnerId, which the lifecycle event ${Lifecycle.OWNER_TRANSFERRED} takes as ownerId.",
+        )
     }
 
     @Test
