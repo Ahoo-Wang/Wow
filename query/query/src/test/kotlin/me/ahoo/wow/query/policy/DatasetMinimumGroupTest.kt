@@ -271,6 +271,9 @@ class DatasetMinimumGroupTest {
         // One record matches: below the minimum, whatever the limit.
         val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
         all.count(one, ann).assert().isEqualTo(CountResult(0, exact = false))
+        // None matches: 0, exact, as without a minimum.
+        val none = CountQuery(EqualFilter(QueryField("order_id"), "none"), limit = 1)
+        all.count(none, ann).assert().isEqualTo(CountResult(0, exact = true))
         // A limit at or above the minimum, or none, is counted as asked.
         all.count(CountQuery(MatchAllFilter, limit = 2), ann).assert().isEqualTo(CountResult(2, exact = false))
         all.count(CountQuery(MatchAllFilter), ann).assert().isEqualTo(CountResult(3, exact = true))
