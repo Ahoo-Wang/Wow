@@ -293,6 +293,11 @@ function scopesSeen(store: ViewStore): {
         store.getPreferences(definitionId, options),
       setPreferences: (definitionId, preferences, options) =>
         store.setPreferences(definitionId, preferences, options),
+      forgetCaller() {
+        scopes.clear();
+        written.clear();
+        store.forgetCaller?.();
+      },
     },
   };
 }
@@ -464,6 +469,9 @@ function givenStore(
         }
       : {}),
     permissions: definitionId => permissions(definitionId),
+    forgetCaller: () => {
+      store.forgetCaller?.();
+    },
   };
   return { store: asking, decide, dispose };
 }
@@ -471,7 +479,10 @@ function givenStore(
 /** Every read and write of a store, each made on the one `chosen` answers. */
 function callsOver(
   chosen: (options?: ReadOptions) => Promise<ViewStore>,
-): Omit<ViewStore, 'local' | 'permissions' | 'changeAudience'> {
+): Omit<
+  ViewStore,
+  'local' | 'permissions' | 'changeAudience' | 'forgetCaller'
+> {
   return {
     list: async (definitionId, options) =>
       (await chosen(options)).list(definitionId, options),
@@ -528,6 +539,9 @@ function chosenStore(
         decided === null
           ? UNDECIDED
           : (decided.store.permissions?.(definitionId) ?? ALLOW_ALL),
+      forgetCaller: () => {
+        decided?.store.forgetCaller?.();
+      },
       ...callsOver(chosen),
     },
   };

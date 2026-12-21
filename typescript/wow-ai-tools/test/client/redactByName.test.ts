@@ -138,4 +138,33 @@ describe('redactToolValue', () => {
   ])('shows %s as it is', (_what, value) => {
     expect(redactToolValue(value as never)).toEqual(value);
   });
+
+  it('stops at MAX_REDACT_DEPTH and breaks circular references without overflowing the stack', () => {
+    let deep: Record<string, unknown> = { secret: 'hidden' };
+    for (let i = 0; i < 40; i += 1) {
+      deep = { child: deep };
+    }
+    const redactedDeep = redactToolValue(deep as never);
+    let cursor: unknown = redactedDeep;
+    for (let i = 0; i <= 24; i += 1) {
+      cursor = (cursor as Record<string, unknown>).child;
+    }
+    expect(cursor).toBe('[depth_limit]');
+
+    const cyclic: Record<string, unknown> = {
+      name: 'ok',
+      password: 'top-secret',
+    };
+    cyclic.self = cyclic;
+    const cyclicList: unknown[] = ['ok'];
+    cyclicList.push(cyclicList);
+    cyclic.list = cyclicList;
+
+    expect(redactToolValue(cyclic as never)).toEqual({
+      name: 'ok',
+      password: REDACTED_VALUE,
+      self: '[circular]',
+      list: ['ok', '[circular]'],
+    });
+  });
 });

@@ -105,6 +105,23 @@ export class ServiceRegistry {
     return [...this.services.keys()];
   }
 
+  /**
+   * Drops caller-scoped discovery caches (fetched Manifests, dataset lists,
+   * descriptors, and remembered lookup refusals) while preserving statically
+   * injected Manifests.
+   */
+  forgetCaller(): void {
+    for (const name of [...this.manifests.keys()]) {
+      if (!this.injected.has(name)) {
+        this.manifests.delete(name);
+      }
+    }
+    this.descriptors.clear();
+    this.datasetLists.clear();
+    this.unreadManifests.clear();
+    this.unreadDatasetLists.clear();
+  }
+
   /** The endpoint of the configured service `serviceName`. */
   endpointOf(serviceName: string): WowServiceEndpoint {
     const endpoint = this.services.get(serviceName);
@@ -280,10 +297,11 @@ export class ServiceRegistry {
    * service decides: an aggregate when the host injected no Manifest and
    * turned its fetch off, or when the Manifest cannot be read; a dataset
    * when its list cannot be read. A model taken so after a failed read says
-   * so ({@link ListedModel.unchecked}). A read answered 401, 403, 404 or 501
-   * (not there, or not for this caller) is not tried again for the
-   * registry's life; a failure that may pass (the network, a timeout, another
-   * 5xx) is tried again on the next call. A cancelled read rejects.
+   * so ({@link ListedModel.unchecked}). A read answered 404 or 501 (the
+   * endpoint is absent or unimplemented) is not tried again until
+   * {@link forgetCaller}; transient failures and auth refusals (401, 403, the
+   * network, a timeout, another 5xx) are tried again on the next call. A
+   * cancelled read rejects.
    *
    * @throws an error {@link formatClientError} reports as `not_found` when a
    *   list that was read does not hold the model

@@ -938,4 +938,32 @@ describe('localSource', () => {
     expect(limited.rows).toHaveLength(2);
     expect(limited.rows[0]).toEqual({ g: 'A', c: 2 });
   });
+
+  it('refuses prototype-pollution projection paths without mutating Object.prototype', async () => {
+    const malicious = JSON.parse(
+      '{"id":"1","__proto__":{"pollutedAdmin":true},"nested":{"safe":42}}',
+    ) as RecordData;
+    const source = localSource([malicious], { fullRecords: false });
+
+    const page = await source.paged({
+      filter: ALL,
+      projection: {
+        include: [
+          'id',
+          'nested.safe',
+          '__proto__.pollutedAdmin',
+          'constructor.prototype.pollutedCtor',
+        ],
+      },
+      pagination: { index: 1, size: 10 },
+    });
+
+    expect(page.list).toEqual([{ id: '1', nested: { safe: 42 } }]);
+    expect(
+      (Object.prototype as Record<string, unknown>).pollutedAdmin,
+    ).toBeUndefined();
+    expect(
+      (Object.prototype as Record<string, unknown>).pollutedCtor,
+    ).toBeUndefined();
+  });
 });

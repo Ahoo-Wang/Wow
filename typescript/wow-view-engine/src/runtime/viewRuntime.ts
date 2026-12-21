@@ -689,7 +689,11 @@ export class DataViewRuntime<
     error: unknown,
   ): void {
     // A superseded request is the normal outcome of typing; it is not an error.
-    if (isRequestSuperseded(error) || !this.isCurrent(requestId)) return;
+    if (!this.isCurrent(requestId)) return;
+    if (isRequestSuperseded(error)) {
+      this.store.setState({ query: IDLE });
+      return;
+    }
     if (error instanceof RequestQueueFullError) {
       this.failed(requestId, own, config, error);
       return;

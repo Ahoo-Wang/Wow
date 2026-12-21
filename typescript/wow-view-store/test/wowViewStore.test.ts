@@ -909,4 +909,50 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
         .some(([, init]) => (init?.method ?? 'GET') === 'GET'),
     ).toBe(true);
   });
+
+  it('clears remembered places, system versions, and write routing on forgetCaller()', async () => {
+    installFake();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const store = new WowViewStore({ fetcher: actingAs(ALICE) });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Shared view', scope: 'shared', config },
+      write(),
+    );
+
+    const capabilities = await store.capabilities();
+    const personalOnly = {
+      ...capabilities,
+      audiences: {
+        ...capabilities.audiences,
+        shared: { create: false, save: false, rename: false, delete: false },
+      },
+    };
+    // Before forgetCaller, places remembers made.id as 'shared'.
+    expect(store.permissionsFrom(personalOnly).instance(made.id)).toMatchObject(
+      {
+        save: false,
+        rename: false,
+        delete: false,
+      },
+    );
+
+    store.forgetCaller();
+
+    // After forgetCaller, places no longer holds made.id's prior 'shared' scope.
+    expect(store.permissionsFrom(personalOnly).instance(made.id)).toMatchObject(
+      {
+        save: true,
+        rename: true,
+        delete: true,
+      },
+    );
+
+    const before = fetchMock.mock.calls.length;
+    await store.rename(made.id, 'After switch', made.revision, write());
+    expect(
+      fetchMock.mock.calls
+        .slice(before)
+        .some(([, init]) => (init?.method ?? 'GET') === 'GET'),
+    ).toBe(true);
+  });
 });

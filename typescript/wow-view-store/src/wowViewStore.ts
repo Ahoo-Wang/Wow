@@ -11,13 +11,9 @@
  * limitations under the License.
  */
 
-import type { Fetcher, FetchRequestInit } from '@ahoo-wang/fetcher';
+import type { Fetcher } from '@ahoo-wang/fetcher';
 import { asc, cursorQuery, filter } from '@ahoo-wang/wow-client/dsl';
-import {
-  getWowClientOptions,
-  type CommandOptions,
-  type WowClientOptions,
-} from '@ahoo-wang/wow-client';
+import type { CommandOptions, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   isSystemInstanceId,
   ViewStoreError,
@@ -57,7 +53,10 @@ import {
   type ViewStoreCapabilities,
 } from './capabilities.js';
 import { ViewWrites, type InstanceWrite } from './viewWrites.js';
+import { clientOptions } from './clientOptions.js';
 import { scopeAt, SUMMARY_FIELDS, toSummary, type ViewRecord } from './wire.js';
+
+export { clientOptions } from './clientOptions.js';
 
 /**
  * How a V10 {@link WowViewStore} reaches the view store service: wow-client's
@@ -265,6 +264,13 @@ export class WowViewStore implements ViewStore {
    */
   permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions {
     return toViewPermissions(capabilities, id => this.places.get(id));
+  }
+
+  /** Forgets caller-scoped view scope, system revision, and write routing caches. */
+  forgetCaller(): void {
+    this.places.clear();
+    this.systemVersions.clear();
+    this.writes.forget();
   }
 
   /**
@@ -561,60 +567,6 @@ export class WowViewStore implements ViewStore {
       ...more,
     };
   }
-}
-
-/**
- * The options of the generated clients a store builds: the host's fetcher
- * (wrapped with a default `timeout` when configured), base path, default wait
- * and space header, and none of the store's own options.
- */
-export function clientOptions(
-  options: WowClientOptions & { readonly timeout?: number },
-): WowClientOptions {
-  const { fetcher, basePath, defaultWaitMs, spaceHeader, timeout } = options;
-  if (timeout !== undefined) {
-    if (
-      typeof timeout !== 'number' ||
-      !Number.isFinite(timeout) ||
-      timeout <= 0
-    )
-      throw new RangeError(
-        `A view store's timeout is a positive finite number of milliseconds: ${timeout}.`,
-      );
-  }
-  const defaults = fetcher ? getWowClientOptions(fetcher) : undefined;
-  const resolvedBasePath = basePath ?? defaults?.basePath;
-  const resolvedDefaultWaitMs = defaultWaitMs ?? defaults?.defaultWaitMs;
-  const resolvedSpaceHeader = spaceHeader ?? defaults?.spaceHeader;
-  const resolvedFetcher =
-    fetcher && timeout !== undefined
-      ? withDefaultTimeout(fetcher, timeout)
-      : fetcher;
-  return {
-    ...(resolvedFetcher === undefined ? {} : { fetcher: resolvedFetcher }),
-    ...(resolvedBasePath === undefined ? {} : { basePath: resolvedBasePath }),
-    ...(resolvedDefaultWaitMs === undefined
-      ? {}
-      : { defaultWaitMs: resolvedDefaultWaitMs }),
-    ...(resolvedSpaceHeader === undefined
-      ? {}
-      : { spaceHeader: resolvedSpaceHeader }),
-  };
-}
-
-function withDefaultTimeout(fetcher: Fetcher, timeout: number): Fetcher {
-  const wrapped = Object.create(fetcher) as Fetcher;
-  wrapped.fetch = (
-    url: string,
-    request?: FetchRequestInit,
-    options?: Parameters<Fetcher['fetch']>[2],
-  ) =>
-    fetcher.fetch(
-      url,
-      request?.timeout === undefined ? { ...request, timeout } : request,
-      options,
-    );
-  return wrapped;
 }
 
 /** A snapshot record as the store reads it. */

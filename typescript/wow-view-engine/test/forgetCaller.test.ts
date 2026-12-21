@@ -63,10 +63,12 @@ function twoCallers() {
   const store = new Proxy({} as ViewStore, {
     // Asked of whoever calls when it is called, not when it was looked up.
     get: (_, member: keyof ViewStore) =>
-      typeof stores.alice[member] === 'function'
+      typeof (stores.alice as ViewStore)[member] === 'function'
         ? (...args: unknown[]) =>
             (
-              stores[held.caller][member] as (...given: unknown[]) => unknown
+              (stores[held.caller] as ViewStore)[member] as (
+                ...given: unknown[]
+              ) => unknown
             ).apply(stores[held.caller], args)
         : undefined,
   });
@@ -606,5 +608,59 @@ describe('what the last caller leaves on its way', () => {
     expect(engine.callerEpoch).toBe(1);
     engine.forgetCaller();
     expect(engine.callerEpoch).toBe(2);
+  });
+
+  it('cancels in-flight runner queries and forwards forgetCaller to the store', async () => {
+    const queryGate = deferred<{
+      total: number;
+      exact: boolean;
+      list: Record<string, unknown>[];
+    }>();
+    let capturedSignal: AbortSignal | undefined;
+    const resolveLabels = vi.fn(async (ids: readonly (string | number)[]) =>
+      ids.map(value => ({ value, label: `alice:${value}` })),
+    );
+    const storeForget = vi.fn();
+    const baseStore = new MemoryViewStore({ instances: [mine] });
+    const store: ViewStore = Object.assign(baseStore, {
+      forgetCaller: storeForget,
+    });
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition(),
+          source: {
+            paged: (_query, opts) => {
+              capturedSignal = opts?.signal;
+              return queryGate.promise;
+            },
+            cursor: async () => ({ list: [], nextCursor: null }),
+            aggregate: async () => ({ rows: [] }),
+          },
+        },
+      ],
+      store,
+      optionSource: () =>
+        ({ search: async () => [], resolve: resolveLabels }) as never,
+    });
+
+    const view = await engine.open('orders-1');
+    view.refresh();
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(capturedSignal?.aborted).toBe(false);
+
+    engine.forgetCaller();
+
+    expect(storeForget).toHaveBeenCalledTimes(1);
+    expect(capturedSignal?.aborted).toBe(true);
+
+    queryGate.resolve({
+      total: 1,
+      exact: true,
+      list: [{ id: 'o-1', customerId: 'c-secret' }],
+    });
+    await nextTask();
+    expect(resolveLabels).not.toHaveBeenCalled();
+    expect(view.getSnapshot().result).toBeNull();
   });
 });

@@ -7312,6 +7312,7 @@ interface ViewStore {
     create(input: Omit<ViewInstance, 'id' | 'revision'>, options: WriteOptions): Promise<ViewInstance>;
     // (undocumented)
     delete(id: string, revision: string, options: WriteOptions): Promise<void>;
+    forgetCaller?(): void;
     // (undocumented)
     get(id: string, options?: ReadOptions): Promise<ViewInstance>;
     // (undocumented)

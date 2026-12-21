@@ -266,45 +266,60 @@ export function redactSensitiveValues(
 /**
  * Recursively redacts sensitive keys and explicitly confidential dotted paths
  * from a JSON tool value (object members, named-credential entries, list pairs,
- * and JSON-in-string credentials).
+ * and JSON-in-string credentials). Guards against circular references and
+ * excessive nesting depth (`MAX_REDACT_DEPTH`).
  */
 export function redactToolValue(
   value: ToolJsonValue,
   confidentialPaths?: ReadonlySet<string>,
   currentPath = '',
 ): ToolJsonValue {
-  if (typeof value === 'string') {
-    return holdsCredentialJson(value) ? REDACTED_VALUE : value;
-  }
-  if (value === null || typeof value !== 'object') {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    const withheld = credentialPairs(value);
-    return value.map((item: ToolJsonValue, at: number) =>
-      withheld.has(at)
-        ? [(item as readonly ToolJsonValue[])[0], REDACTED_VALUE]
-        : redactToolValue(item, confidentialPaths, currentPath),
-    );
-  }
-  const obj = value as ToolJsonObject;
-  const result: Record<string, ToolJsonValue> = {};
-  for (const [key, entry] of Object.entries(obj)) {
-    const childPath = currentPath === '' ? key : `${currentPath}.${key}`;
-    if (
-      entry !== null &&
-      (isSensitiveKey(key) ||
-        holdsNamedCredential(obj, key) ||
-        confidentialPaths?.has(childPath) === true)
-    ) {
-      setOwnKey(result, key, REDACTED_VALUE);
-    } else {
-      setOwnKey(
-        result,
-        key,
-        redactToolValue(entry, confidentialPaths, childPath),
-      );
+  const ancestors = new Set<object>();
+
+  const walk = (
+    current: ToolJsonValue,
+    path: string,
+    depth: number,
+  ): ToolJsonValue => {
+    if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
+    if (typeof current === 'string') {
+      return holdsCredentialJson(current) ? REDACTED_VALUE : current;
     }
-  }
-  return result;
+    if (current === null || typeof current !== 'object') {
+      return current;
+    }
+    if (ancestors.has(current)) return '[circular]';
+
+    ancestors.add(current);
+    try {
+      if (Array.isArray(current)) {
+        const withheld = credentialPairs(current);
+        return current.map((item: ToolJsonValue, at: number) =>
+          withheld.has(at)
+            ? [(item as readonly ToolJsonValue[])[0], REDACTED_VALUE]
+            : walk(item, path, depth + 1),
+        );
+      }
+      const obj = current as ToolJsonObject;
+      const result: Record<string, ToolJsonValue> = {};
+      for (const [key, entry] of Object.entries(obj)) {
+        const childPath = path === '' ? key : `${path}.${key}`;
+        if (
+          entry !== null &&
+          (isSensitiveKey(key) ||
+            holdsNamedCredential(obj, key) ||
+            confidentialPaths?.has(childPath) === true)
+        ) {
+          setOwnKey(result, key, REDACTED_VALUE);
+        } else {
+          setOwnKey(result, key, walk(entry, childPath, depth + 1));
+        }
+      }
+      return result;
+    } finally {
+      ancestors.delete(current);
+    }
+  };
+
+  return walk(value, currentPath, 0);
 }

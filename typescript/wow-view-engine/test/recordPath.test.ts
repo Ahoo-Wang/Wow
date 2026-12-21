@@ -47,4 +47,14 @@ describe('readPath', () => {
     expect(readPath(row, '')).toBe(row);
     expect(readPath(row, '..')).toBe(row);
   });
+
+  it('blocks prototype traversal and forbidden prototype-pollution segments', () => {
+    const parsed = JSON.parse('{"id":"r-1","__proto__":{"isAdmin":true}}');
+    expect(readPath(row, 'toString')).toBeUndefined();
+    expect(readPath(row, 'constructor')).toBeUndefined();
+    expect(readPath(row, 'constructor.prototype')).toBeUndefined();
+    expect(readPath(row, '__proto__.toString')).toBeUndefined();
+    expect(readPath(parsed, '__proto__.isAdmin')).toBeUndefined();
+    expect(readPath(parsed, 'id')).toBe('r-1');
+  });
 });

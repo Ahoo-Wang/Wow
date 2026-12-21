@@ -137,6 +137,7 @@ export class WowViewStore implements ViewStore {
     changeAudience(id: string, audience: ViewAudience, revision: string, options: WriteOptions): Promise<ViewInstance>;
     create(input: Omit<ViewInstance, 'id' | 'revision'>, options: WriteOptions): Promise<ViewInstance>;
     delete(id: string, revision: string, options: WriteOptions): Promise<void>;
+    forgetCaller(): void;
     get(id: string, options?: ReadOptions): Promise<ViewInstance>;
     getPreferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
     list(definitionId: string, options?: ViewListOptions): Promise<ViewListPage>;
