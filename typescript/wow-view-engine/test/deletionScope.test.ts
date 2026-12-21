@@ -59,6 +59,13 @@ const NOT_ANSWERED: [string, FilterTree][] = [
   ['under OR', { op: 'or', children: [failed, deletion(DeletionState.ALL)] }],
   ['under NOR', { op: 'nor', children: [deletion(DeletionState.ACTIVE)] }],
   [
+    'under a NOR of a NOR',
+    {
+      op: 'nor',
+      children: [{ op: 'nor', children: [deletion(DeletionState.ALL)] }],
+    },
+  ],
+  [
     'under OR inside the AND chain',
     and({ op: 'or', children: [failed, deletion(DeletionState.ALL)] }),
   ],
@@ -66,6 +73,26 @@ const NOT_ANSWERED: [string, FilterTree][] = [
 const ANSWERED: [string, FilterTree][] = [
   ['at the root', and(deletion(DeletionState.ALL))],
   ['down the AND chain', and(failed, and(deletion(DeletionState.DELETED)))],
+  // A group of one operand is sent as that operand, save a NOR.
+  ['alone under OR', { op: 'or', children: [deletion(DeletionState.DELETED)] }],
+  [
+    'under OR beside a blank condition',
+    {
+      op: 'or',
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: '' },
+        deletion(DeletionState.DELETED),
+      ],
+    },
+  ],
+  [
+    'alone under OR inside the AND chain',
+    and({ op: 'or', children: [deletion(DeletionState.ALL)] }),
+  ],
+  [
+    'in an AND alone under OR',
+    { op: 'or', children: [and(deletion(DeletionState.ALL), failed)] },
+  ],
 ];
 
 const implied = (tree: FilterTree) =>

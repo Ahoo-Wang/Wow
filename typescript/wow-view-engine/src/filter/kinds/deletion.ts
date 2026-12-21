@@ -28,7 +28,7 @@ import {
   type FieldKind,
   type FieldKindRegistry,
 } from '../fieldKind.js';
-import { isFilterLeaf } from '../tree.js';
+import { isFilterGroup, isFilterNode } from '../tree.js';
 import { DELETION_TEXT } from '../operatorWords.js';
 import { FilterOperators } from '../../model/index.js';
 
@@ -122,7 +122,7 @@ export function impliedDeletion(
       tree =>
         tree !== null &&
         tree !== undefined &&
-        saysDeletion(tree, field, kind, kinds),
+        saysDeletion(tree, fields, field, kinds),
     );
     if (answered) return [];
     return [
@@ -142,17 +142,35 @@ export function impliedDeletion(
 
 function saysDeletion(
   tree: FilterTree,
+  fields: readonly FieldDefinition[],
   field: FieldDefinition,
-  kind: FieldKind,
   kinds: FieldKindRegistry,
 ): boolean {
-  // Where Wow reads one (`QueryModelProfile.defaultScope`): the root, and
-  // down its AND chain; under OR or NOR the server still adds the default
-  // (#9923).
-  const answers = (node: FilterNode): boolean =>
-    isFilterLeaf(node)
-      ? node.field === field.name &&
-        !isBlankLeafValue(node.value, node.operator, field, kind, kinds)
-      : node.op === 'and' && node.children.some(answers);
+  const byName = new Map(fields.map(entry => [entry.name, entry]));
+  // What compiles to nothing (`compileGroup`): a blank leaf, by its own
+  // field's kind, and a group of nothing else.
+  const empty = (node: FilterNode): boolean => {
+    if (isFilterGroup(node))
+      return node.children.filter(isFilterNode).every(empty);
+    const own = byName.get(node.field);
+    const ownKind = own && kinds.get(own.kind);
+    return (
+      !!own &&
+      !!ownKind &&
+      isBlankLeafValue(node.value, node.operator, own, ownKind, kinds)
+    );
+  };
+  // Where Wow reads one (`QueryModelProfile.defaultScope`), on what is sent:
+  // the root and down its AND chain, a group of one operand being sent as
+  // that operand, save a `nor`; under OR or NOR the server still adds the
+  // default (#9923).
+  const answers = (node: FilterNode): boolean => {
+    if (!isFilterGroup(node)) return node.field === field.name && !empty(node);
+    const kept = node.children
+      .filter(isFilterNode)
+      .filter(child => !empty(child));
+    if (kept.length === 1 && node.op !== 'nor') return answers(kept[0]);
+    return node.op === 'and' && kept.some(answers);
+  };
   return answers(tree);
 }
