@@ -25,6 +25,14 @@ import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.pinReadCommitted
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.ACQUIRE
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.DELETE_EXPIRED
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.HEARTBEAT
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.LEAVE
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.MEMBERS
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.OWNERS
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.RELEASE
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.RENEW
 import me.ahoo.wow.postgres.suppressCleanup
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -238,14 +246,8 @@ class PostgresLeaseStore(
      */
     private val expired = ExpiredMembers(clock)
 
-    private class Pinned(
-        val connection: Connection,
-        val restoreAutoCommit: Boolean,
-        val originalIsolation: Int?,
-    )
-
     @Volatile
-    private var pinned: Pinned? = null
+    private var pinned: PinnedLeaseConnection? = null
     private val pinning = Mutex()
 
     /** The shortest TTL a call has given this store ([given]), in milliseconds: [Long.MAX_VALUE] until one has. */
@@ -320,7 +322,7 @@ class PostgresLeaseStore(
             closed = true
             pinned?.let { held ->
                 pinned = null
-                release(held)
+                held.release()
             }
         } finally {
             pinning.unlock()
@@ -355,7 +357,7 @@ class PostgresLeaseStore(
                 } catch (failure: SQLException) {
                     if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
                         pinned = null
-                        runCatching { release(held) }
+                        runCatching { held.release() }
                     }
                     throw failure
                 }
@@ -400,34 +402,12 @@ class PostgresLeaseStore(
         )
 
     /**
-     * Runs [block] with [connection] waiting at most [within] for a reply, when that is shorter than its own network
-     * timeout, and gives it its own back after; a connection the timeout closed keeps none.
-     */
-    private inline fun <T> bounded(connection: Connection, within: Duration?, block: () -> T): T {
-        val own = connection.networkTimeout
-        val millis = within?.inWholeMilliseconds?.coerceIn(1, Int.MAX_VALUE.toLong())?.toInt()
-        if (millis == null || own in 1..millis) {
-            return block()
-        }
-        connection.setNetworkTimeout(PostgresTimeouts.DIRECT, millis)
-        try {
-            return block()
-        } finally {
-            // A connection whose timeout cannot be given back is closed: the next operation fails on it, gives it up.
-            if (!connection.isClosed) {
-                runCatching { connection.setNetworkTimeout(PostgresTimeouts.DIRECT, own) }
-                    .onFailure { runCatching { connection.close() } }
-            }
-        }
-    }
-
-    /**
      * A connection of the pool, pinned. It is pinned before [closed] is read again, so a close that stopped waiting
      * while the pool lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to
      * the pool unused, with its original autocommit flag restored, and the operation fails as closed, its statement
      * never prepared.
      */
-    private fun borrow(): Pinned {
+    private fun borrow(): PinnedLeaseConnection {
         val connection = dataSource.connection
         var restoreAutoCommit = false
         var originalIsolation: Int? = null
@@ -437,7 +417,7 @@ class PostgresLeaseStore(
                 restoreAutoCommit = true
             }
             originalIsolation = pinReadCommitted(connection)
-            val held = Pinned(connection, restoreAutoCommit, originalIsolation)
+            val held = PinnedLeaseConnection(connection, restoreAutoCommit, originalIsolation)
             pinned = held
             if (closed) {
                 pinned = null
@@ -455,25 +435,6 @@ class PostgresLeaseStore(
             }
             suppressCleanup(failure) { connection.close() }
             throw failure
-        }
-    }
-
-    /** Restores the borrowed connection's isolation and autocommit (when still open) before returning it to the pool. */
-    private fun release(held: Pinned) {
-        var primary: Throwable? = null
-        if (!held.connection.isClosed) {
-            if (held.originalIsolation != null) {
-                primary = suppressCleanup(primary) {
-                    held.connection.transactionIsolation = held.originalIsolation
-                }
-            }
-            if (held.restoreAutoCommit) {
-                primary = suppressCleanup(primary) { held.connection.autoCommit = false }
-            }
-        }
-        primary = suppressCleanup(primary) { held.connection.close() }
-        if (primary != null) {
-            throw primary
         }
     }
 
@@ -561,45 +522,5 @@ class PostgresLeaseStore(
             )
             """.trimIndent(),
         )
-
-        /**
-         * Inserts a first lease at epoch 1, or takes over a stored one that has expired (parameter 7) or is the
-         * acquirer's. The epoch stays when the acquirer still holds it live (parameter 6) and is one more otherwise.
-         */
-        val ACQUIRE = """
-            INSERT INTO $LEASES AS l ($LEASE_COLUMNS) VALUES (?, ?, ?, ?, 1, ?)
-            ON CONFLICT (service, lease_group, partition) DO UPDATE SET
-                owner = excluded.owner,
-                epoch = CASE WHEN l.owner = excluded.owner AND l.expires_at > ? THEN l.epoch ELSE l.epoch + 1 END,
-                expires_at = excluded.expires_at
-            WHERE l.expires_at <= ? OR l.owner = excluded.owner
-            RETURNING $LEASE_COLUMNS
-        """.trimIndent()
-
-        /** Renews the live leases of every partition in the array (parameter 5) the owner holds. */
-        val RENEW = """
-            UPDATE $LEASES SET expires_at = ?
-            WHERE service = ? AND lease_group = ? AND owner = ? AND partition = ANY(?) AND expires_at > ?
-            RETURNING $LEASE_COLUMNS
-        """.trimIndent()
-
-        const val RELEASE = "UPDATE $LEASES SET expires_at = 0 " +
-            "WHERE service = ? AND lease_group = ? AND partition = ? AND owner = ? AND expires_at > ?"
-
-        const val OWNERS = "SELECT $LEASE_COLUMNS FROM $LEASES " +
-            "WHERE service = ? AND lease_group = ? AND expires_at > ? ORDER BY partition"
-
-        const val MEMBER_COLUMNS = "service, membership, node, address, expires_at, groups, wow_version"
-
-        const val HEARTBEAT = "INSERT INTO $MEMBERS_TABLE ($MEMBER_COLUMNS) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (service, membership, node) " +
-            "DO UPDATE SET address = excluded.address, expires_at = excluded.expires_at, groups = excluded.groups, " +
-            "wow_version = excluded.wow_version"
-
-        const val MEMBERS = "SELECT $MEMBER_COLUMNS FROM $MEMBERS_TABLE " +
-            "WHERE service = ? AND membership = ? AND expires_at > ? ORDER BY node"
-
-        const val LEAVE = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND membership = ? AND node = ?"
-        const val DELETE_EXPIRED = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND membership = ? AND expires_at < ?"
     }
 }

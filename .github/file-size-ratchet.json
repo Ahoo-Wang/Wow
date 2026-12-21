@@ -15,7 +15,6 @@
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresEventLogTables.kt": 732,
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresLogGroupAppender.kt": 725,
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/snapshot/PostgresSnapshotStore.kt": 833,
-    "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/subscription/PostgresLeaseStore.kt": 605,
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/timer/PostgresTimerStore.kt": 639,
     "compiler/compiler/src/main/kotlin/me/ahoo/wow/compiler/model/ModelSymbolProcessor.kt": 719,
     "compiler/compiler/src/main/kotlin/me/ahoo/wow/compiler/model/aggregate/AccessResolver.kt": 640,
