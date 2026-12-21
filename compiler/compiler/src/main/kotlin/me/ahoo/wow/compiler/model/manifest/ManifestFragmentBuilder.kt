@@ -278,6 +278,23 @@ internal object ManifestFragmentBuilder {
         }.sortedBy { it.name }
 
     /**
+     * The earliest revision a typed consumer of another context reads of each event of [aggregates] whose class comes
+     * from a dependency, the api module such a consumer depends on too ([SourcingBinding.fromDependency]), keyed
+     * `context.aggregate.Event` ([Manifest.EVENT_UPGRADES_DIRECTORY]): the start of the longest run of the `@Upgrade`
+     * functions its class carries ([SourcingBinding.travelling]) that ends at its revision, as the consumer's runtime
+     * reads it (`PeerUpgrades.floor`), the revision itself with none. An event whose class this module compiles is left
+     * out: no consumer of another context takes its class (#7644).
+     */
+    fun upgradeFloors(context: String, aggregates: List<AggregateBinding>): Map<String, Int> =
+        aggregates.flatMap { binding ->
+            binding.sourcing.filter { it.fromDependency && it.event !in SYSTEM_EVENT_NAMES }.map { event ->
+                val from = event.travelling.filter { it.event == event.event }.map { it.from }.toSet()
+                val floor = generateSequence(event.revision) { (it - 1).takeIf { earlier -> earlier in from } }.last()
+                "$context.${binding.aggregateName}.${event.eventName ?: simpleName(event.type)}" to floor
+            }
+        }.toMap(sortedMapOf())
+
+    /**
      * The routes of [command], named [name], of [binding]: by its id and, for one that may create its aggregate or is
      * unaddressed, by no id; every command of an aggregate whose id is its owner's also by no id, the caller's own; one
      * whose body holds its aggregate's id by no id alone.

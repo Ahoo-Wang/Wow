@@ -100,14 +100,21 @@ internal class ClickHouseDatasetAccess(
             table.columns.keys.any { it.startsWith(AccessColumns.PREFIX) }
     }
 
-    /** The restriction of [predicate] on [table]: direct pushdown when [hasInlinedAccess], else one semi-join. */
+    /**
+     * The restriction of [predicate] on [table]: direct pushdown when [allowInlinedAccess] and [hasInlinedAccess],
+     * else one semi-join against `_state FINAL`.
+     */
     fun compile(
         predicate: FilterExpression,
         admitted: AdmittedQuery<*>,
         table: ClickHouseTable,
         parameters: SqlParameters,
+        allowInlinedAccess: Boolean = true,
     ): String {
-        if (hasInlinedAccess(table) && AccessPredicates.hasColumns(predicate, table, AccessColumns.PREFIX)) {
+        if (allowInlinedAccess &&
+            hasInlinedAccess(table) &&
+            AccessPredicates.hasColumns(predicate, table, AccessColumns.PREFIX)
+        ) {
             val compiled = AccessPredicates(parameters, table, AccessColumns.PREFIX, RAW_COLUMN).compile(predicate)
             return "(`${RAW_COLUMN}` != '' AND ($compiled))"
         }

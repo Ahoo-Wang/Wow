@@ -78,6 +78,9 @@ class AccessPolicies private constructor(
     /** The ownership of [type], an aggregate with a policy: what the policy's default rule compares by. */
     fun ownershipOf(type: AggregateType): Ownership = aggregates.getValue(type).ownership
 
+    /** The ownership of [type] when this node hosts it; null otherwise. */
+    internal fun ownershipOrNull(type: AggregateType): Ownership? = aggregates[type]?.ownership
+
     /** Whether [type] reads by a policy of its own rather than by the default rule. */
     fun governs(type: AggregateType): Boolean = type in policies
 

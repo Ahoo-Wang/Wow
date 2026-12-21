@@ -39,6 +39,7 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.tieBreakerDirection
+import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -114,11 +115,12 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
+    private val hasMaskedSources: Boolean = dataset.scope.accessSources.any(DatasetAccessSql::isMaskSource)
 
-    /** The dataset's table, `_state`'s columns read too when the dataset needs a semi-join access check. */
+    /** The dataset's table, `_state`'s columns read too when the dataset may need a semi-join access check. */
     private suspend fun table(): ClickHouseTable {
         val resolved = metadata.table()
-        if (access != null && !access.hasInlinedAccess(resolved)) {
+        if (access != null && (!access.hasInlinedAccess(resolved) || hasMaskedSources)) {
             access.load()
         }
         return resolved
@@ -252,7 +254,13 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             access,
             query.filter
         )
-        private val filters = ClickHouseFilterCompiler(admitted, plan.effectiveTable, parameters, access)
+        private val filters = ClickHouseFilterCompiler(
+            admitted,
+            plan.effectiveTable,
+            parameters,
+            access,
+            allowInlinedAccess = !plan.hasMaskedColumns,
+        )
         private val columns = columns(query.projection)
         private val sort: List<Pair<TypedColumn, Sort.Direction>> = query.sort.map {
             filters.columnOf(it.field) to it.direction

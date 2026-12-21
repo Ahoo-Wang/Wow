@@ -206,6 +206,8 @@ internal data class SourcingBinding(
     val declaration: com.google.devtools.ksp.symbol.KSClassDeclaration? = null,
     /** The `@Upgrade` functions written on the event's class in a dependency ([UpgradeResolver.travelling]). */
     val travelling: List<UpgradeFunction> = emptyList(),
+    /** Whether the event's class comes from a dependency ([UpgradeResolver.fromDependency]). */
+    val fromDependency: Boolean = false,
 ) {
     /** Whether the function takes a sealed type, which is expanded into its subclasses. */
     val sealed: Boolean get() = declaration != null

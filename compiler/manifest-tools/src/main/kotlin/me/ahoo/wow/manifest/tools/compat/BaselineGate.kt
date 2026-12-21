@@ -55,10 +55,12 @@ internal object BaselineGate {
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
         val peers = peerContracts(classpath)
-        val result = compareForGate(recorded, builtManifest, peers, baseline, current, owner, update)
+        val floors = EventUpgrades.onClasspath(classpath)
+        val result = compareForGate(recorded, builtManifest, peers, floors, baseline, current, owner, update)
         val built = builtManifest.copy(
             eventTombstones = EventTombstones.next(recorded, builtManifest.manifest),
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
+            eventUpgrades = EventUpgrades.of(builtManifest.manifest, floors),
         )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         val (differences, text) = drift(recorded, built)
@@ -143,9 +145,18 @@ internal object BaselineGate {
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
         val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
+        val floors = EventUpgrades.onClasspath(classpath)
         // Across a revision change another generator's schemas are not compared, what goes by name is (#9835).
-        val (result, malformedReason) =
-            compareForRecord(existing, recordedBase, peers, baseline, manifest, anew, schemas = !revisionChanged)
+        val (result, malformedReason) = compareForRecord(
+            existing,
+            recordedBase,
+            peers,
+            floors,
+            baseline,
+            manifest,
+            anew,
+            schemas = !revisionChanged,
+        )
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
@@ -162,6 +173,7 @@ internal object BaselineGate {
         val recorded = recordedBase.copy(
             eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
+            eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
@@ -212,10 +224,12 @@ internal object BaselineGate {
         }
     }
 
+    @Suppress("LongParameterList") // The two sides, what they are read with, and how far to compare them.
     private fun compareForRecord(
         existing: Baseline?,
         recorded: Baseline,
         peers: List<Manifest>,
+        floors: Map<String, Int>,
         baseline: File,
         manifest: File,
         anew: Boolean,
@@ -234,6 +248,7 @@ internal object BaselineGate {
                 existing.eventTombstones.takeIf { schemas }.orEmpty(),
                 if (schemas) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
                 schemas,
+                EventFloors(existing.eventUpgrades, floors),
             ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed
@@ -321,10 +336,12 @@ internal object BaselineGate {
             "generator revision's, not its \$defs schemas; review the diff."
     }
 
+    @Suppress("LongParameterList") // The two sides, what they are read with, and what a failure names.
     private fun compareForGate(
         recorded: Baseline,
         built: Baseline,
         peers: List<Manifest>,
+        floors: Map<String, Int>,
         baseline: File,
         current: File,
         owner: String,
@@ -338,6 +355,7 @@ internal object BaselineGate {
             current.name,
             recorded.eventTombstones,
             recorded.storedCommands,
+            floors = EventFloors(recorded.eventUpgrades, floors),
         )
     } catch (malformed: MalformedSchemaException) {
         if (malformed.source != baseline.name) throw malformed

@@ -539,13 +539,14 @@ export class DashboardViewRuntime
   }
 
   /**
-   * A save is where the history starts again: the board is left as saved
-   * (「完成」), and the next building begins from it.
+   * A save is where the history starts again (「完成」), unless the board was
+   * edited while the write was out: those edits stay, and their history (#9942).
    */
   markSaved(instance: ViewInstance): void {
     if (this.disposed) return;
     this.moveBaseline(instance);
-    this.store.setState({ write: null, history: this.edits.forget() });
+    const kept = this.store.state.dirty && this.store.state.history;
+    this.store.setState({ write: null, history: kept || this.edits.forget() });
   }
 
   /**
@@ -556,10 +557,8 @@ export class DashboardViewRuntime
     if (this.disposed) return;
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     // A board moved to the other audience (设为共享／设为个人) is judged at
-    // the audience it is in now: whether a panel's view is visible where
-    // the board is depends on it (`coversScope`). Bring the panels in line
-    // in the same change so their findings and children agree with the
-    // board's own (#9132).
+    // the audience it is in now, where a panel's view may not be visible
+    // (`coversScope`): its panels follow in the same change (#9132).
     const baseline = this.store.baseline(instance);
     if (instance.scope !== this.state.scope) {
       const issues = this.admit(this.state.draft, instance.scope);

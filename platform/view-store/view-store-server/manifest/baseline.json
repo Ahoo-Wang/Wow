@@ -1106,5 +1106,9 @@
       "required" : [ "ids" ],
       "x-wow-class" : "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
     }
+  },
+  "eventUpgrades" : {
+    "view-store.view.ViewCreated" : 1,
+    "view-store.view.ViewSaved" : 1
   }
 }

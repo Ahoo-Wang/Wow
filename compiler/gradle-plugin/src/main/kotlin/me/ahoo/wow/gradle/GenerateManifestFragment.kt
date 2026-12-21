@@ -55,6 +55,15 @@ internal abstract class GenerateManifestFragment @Inject constructor(
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val fragments: ConfigurableFileCollection
 
+    /**
+     * The earliest revisions a typed consumer reads of the module's events that `wow-compiler` wrote beside its
+     * fragments, `META-INF/wow/event-upgrades/<module>.json`: copied as they are beside the completed fragments, where
+     * the service's merge and Manifest gate read its class path.
+     */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val upgrades: ConfigurableFileCollection
+
     /** The module's compiled classes and runtime class path, which the worker loads the referred classes from. */
     @get:Classpath
     abstract val classpath: ConfigurableFileCollection
@@ -90,10 +99,14 @@ internal abstract class GenerateManifestFragment @Inject constructor(
         spec.forkOptions.executable(launcher.get().executablePath.asFile.absolutePath)
     }
 
-    /** One work item per fragment, each completing it into [outputDirectory]. */
+    /** One work item per fragment, each completing it into [outputDirectory], and the [upgrades] beside them. */
     internal fun submit(queue: WorkQueue) {
         val output = outputDirectory.get().asFile
         output.deleteRecursively()
+        upgrades.files.forEach { upgrade ->
+            val name = upgrade.invariantSeparatorsPath.substringAfterLast("${DomainRole.UPGRADE_RESOURCES}/")
+            upgrade.copyTo(output.resolve("${DomainRole.UPGRADE_RESOURCES}/$name"))
+        }
         fragments.files.sortedBy { it.invariantSeparatorsPath }.forEach { fragment ->
             queue.submit(ManifestToolsWork.CompleteFragment::class.java) { parameters ->
                 parameters.fragment.set(fragment)

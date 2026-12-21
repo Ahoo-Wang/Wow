@@ -1925,6 +1925,7 @@ const enCatalogue: {
     'dashboard.click.url-unsafe': string;
     'dashboard.click.url-unknown-field': string;
     'dashboard.click.destination-unavailable': string;
+    'dashboard.click.scope-not-carried': string;
     'dashboard.click.destination-unsupported': string;
     'dashboard.click.view-unknown': string;
     'dashboard.click.view-undeclared': string;
@@ -2329,6 +2330,7 @@ const enCatalogue: {
     'dashboard.fields.too-many': string;
     'dashboard.filter.unknown': string;
     'dashboard.filter.held': string;
+    'dashboard.filter.held-unheld': string;
     'dashboard.scope.unsupported': string;
     'dashboard.grouping.kept': string;
     'dashboard.grouping.unit-duplicate': string;
@@ -2339,6 +2341,7 @@ const enCatalogue: {
     'dashboard.layout.invalid': string;
     'dashboard.layout.missing': string;
     'dashboard.layout.out-of-grid': string;
+    'dashboard.layout.out-of-rows': string;
     'dashboard.link.label-empty': string;
     'dashboard.links.too-many': string;
     'dashboard.markdown.too-long': string;
@@ -4381,7 +4384,7 @@ type FilterSummaryValue =
 *
 * The two are different conditions over the same stored value — `BETWEEN`
 * asks for the span, `GTE` and `LTE` compare against its far edge — and
-* saying "in the last 7 days" where "7 days ago" was meant is the summary
+* saying "in the last 7 days" where its far edge was meant is the summary
 * describing a query that did not run. It is not the operator restated:
 * `direction` already says which side of now, `operator` already says
 * which way the comparison runs, and a kind offering `LT` would leave a

@@ -87,8 +87,14 @@ export class FilterValues {
   private readonly candidates: FilterCandidates;
   /** The filters the host holds, by name (`hold`). */
   private held: ReadonlySet<string> = new Set();
+  /** What the host holds each held filter to, as it said it (`hold`). */
+  private heldAsked: Readonly<Record<string, FilterValue | null>> = {};
+  /** The held filters whose value the board does not take (`unheld`). */
+  private refusedHeld: ReadonlySet<string> = new Set();
   /** Whether the host holds the time grouping too. */
   private heldUnit = false;
+  /** The unit the host holds the grouping to; `null` for the default. */
+  private heldUnitAsked: AggregationDateUnitName | null = null;
   /** The reads `askLabels` asked last. */
   private labelReads?: AbortController;
 
@@ -123,19 +129,20 @@ export class FilterValues {
    * unit picked — leave them as they are. The values go in at once, as
    * admitted: what the board refuses is left out and answered, every time
    * it is asked, so a host that says the same again hears the same. Answers
-   * too whether which filters are held changed, which is what the panels'
-   * clicks read. A filter let go keeps its value and is the reader's again.
+   * too whether which filters are held, or which of them the board refuses,
+   * changed: what the panels' clicks read, and whether a wired panel runs
+   * (`unheld`). A
+   * filter let go keeps its value and is the reader's again.
    */
   hold(held: HeldFilters | null): { refused: Issue[]; moved: boolean } {
     const values = held?.values ?? {};
     const next = new Set(Object.keys(values));
     const grouping = held !== null && held.unit !== undefined;
-    const moved =
-      next.size !== this.held.size ||
-      [...next].some(name => !this.held.has(name)) ||
-      grouping !== this.heldUnit;
+    const moved = !sameNames(next, this.held) || grouping !== this.heldUnit;
     this.held = next;
+    this.heldAsked = { ...values };
     this.heldUnit = grouping;
+    this.heldUnitAsked = held?.unit ?? null;
     // What was counted under the held values is counted again under the
     // new ones.
     if (moved) this.candidates.reset();
@@ -166,13 +173,41 @@ export class FilterValues {
       this.host.kinds,
       this.fieldsOf,
     );
+    const shifted = this.refuse(refused);
     if (!dequal(filters, current)) this.commit(filters);
-    return { refused, moved };
+    return { refused, moved: moved || shifted };
   }
 
   /** Whether the host holds this filter (`hold`). */
   holds(name: string): boolean {
     return this.held.has(name);
+  }
+
+  /**
+   * Whether the board does not take the value the host holds this filter
+   * to — refused as held, or after an author's edit: a panel wired to it
+   * then does not run (`boardPanels`, #9891). A blank value is no refusal.
+   */
+  unheld(name: string): boolean {
+    return this.refusedHeld.has(name);
+  }
+
+  /**
+   * Notes which held filters `refused` names, and answers whether that
+   * changed: what is counted, and which panels run, moves with it.
+   */
+  private refuse(refused: readonly Issue[]): boolean {
+    const names = new Set(
+      refused.flatMap(({ path: [root, name] }) =>
+        root === 'filters' && typeof name === 'string' && this.held.has(name)
+          ? [name]
+          : [],
+      ),
+    );
+    if (sameNames(names, this.refusedHeld)) return false;
+    this.refusedHeld = names;
+    this.candidates.reset();
+    return true;
   }
 
   /** Whether the host holds the time grouping unit (`hold`). */
@@ -304,13 +339,38 @@ export class FilterValues {
    */
   on(config: DashboardViewConfig): DashboardFilters {
     const current = this.host.current();
-    const { filters } = admitFilters(
+    // What the host holds is asked again, so an edit taken back puts a
+    // value the edit refused back in force.
+    const { filters, refused } = admitFilters(
       config,
-      current,
+      this.asked(config, current),
       this.host.kinds,
       this.fieldsOf,
     );
+    this.refuse(refused);
     return dequal(filters, current) ? current : filters;
+  }
+
+  /** `current` with each held filter at what the host holds it to. */
+  private asked(
+    config: DashboardViewConfig,
+    current: DashboardFilters,
+  ): DashboardFilters {
+    if (this.held.size === 0 && !this.heldUnit) return current;
+    const defaults = defaultFilters(config);
+    const values = { ...current.values };
+    for (const name of this.held) {
+      const start = this.heldAsked[name] ?? defaults.values[name];
+      if (start === undefined) delete values[name];
+      else values[name] = start;
+    }
+    const asked: DashboardFilters = { ...current, values };
+    if (this.heldUnit) {
+      const unit = this.heldUnitAsked ?? defaults.unit;
+      if (unit === undefined) delete asked.unit;
+      else asked.unit = unit;
+    }
+    return asked;
   }
 
   private readonly fieldsOf = (panel: DataPanelSource) =>
@@ -354,6 +414,10 @@ export class FilterValues {
       );
       const view = binding && this.host.viewOf(panel);
       if (!binding || !view) return [];
+      // A panel stopped for a held value the board does not take is not
+      // counted without it either (`unheld`, #9891).
+      if (bindingsOf(panel).some(wire => this.unheld(wire.dashboardField)))
+        return [];
       // Counted under the condition the panel runs under (`panelScope`) —
       // the board's fixed scope and the filters the host holds, never the
       // reader's own values — so a board fixed to one
@@ -444,4 +508,8 @@ export class FilterValues {
 /** What a reader's command on a filter the host holds is answered with. */
 function heldIssue(name: string): Issue {
   return issue('dashboard.filter.held', ['filters', name], { field: name });
+}
+
+function sameNames(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every(name => b.has(name));
 }

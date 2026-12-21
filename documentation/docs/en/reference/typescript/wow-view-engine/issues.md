@@ -281,6 +281,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.click.filter-unknown` | The filter this panel’s click sets is no longer on the dashboard; pressing it opens the follow-up menu. |
 | `dashboard.click.filter-unwired` | “{filter}” is not wired to this panel, so a press cannot set it; pressing it opens the follow-up menu. |
 | `dashboard.click.invalid` | This panel’s click setting cannot be read; pressing it opens the follow-up menu. |
+| `dashboard.click.scope-not-carried` | The view a press goes to cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened. |
 | `dashboard.click.unpressable` | This panel has no groups to press — a record view, or an analysis over expanded elements — so its click setting does nothing. |
 | `dashboard.click.url-unknown-field` | The click’s address names {field}, which this panel does not group by; pressing it opens the follow-up menu. |
 | `dashboard.click.url-unsafe` | The click’s address is not http, https, mailto or inside this application; pressing it opens the follow-up menu. |
@@ -297,6 +298,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.field.required-no-default` | The filter {field} always has a value, so it needs a default to start at. |
 | `dashboard.fields.too-many` | A dashboard holds at most {max} filters. |
 | `dashboard.filter.held` | The page holds the filter {field}; it cannot be changed here. |
+| `dashboard.filter.held-unheld` | The page holds “{filter}” to a value this dashboard does not take, so this panel does not run without it. |
 | `dashboard.filter.unknown` | This dashboard has no filter {field}. |
 | `dashboard.grid.unsupported` | This dashboard is laid out on a grid that cannot be drawn here; panels are placed on {columns} columns. |
 | `dashboard.grouping.kept` | This panel keeps its own time grouping: its data cannot be grouped the way the dashboard is. |
@@ -307,6 +309,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.layout.invalid` | This panel has an unusable position or size. |
 | `dashboard.layout.missing` | This panel has no position. |
 | `dashboard.layout.out-of-grid` | This panel reaches past the {columns} columns of the grid. |
+| `dashboard.layout.out-of-rows` | Panel “{id}” reaches past row {rows}, the last a dashboard has. |
 | `dashboard.link.label-empty` | A link needs a label. |
 | `dashboard.links.too-many` | A links panel holds at most {max} links. |
 | `dashboard.markdown.too-long` | A text panel holds at most {max} characters. |
