@@ -29,14 +29,21 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
@@ -45,14 +52,17 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.SupportMode
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -109,9 +119,16 @@ class InMemoryDatasetSourcesTest {
         allowUnmatched = allowUnmatched,
         accessColumnPrefix = "__access_c_",
         rawAccessColumn = "__access_c__raw",
-        dependentColumns = setOf("customer_name"),
+        dependentColumns = setOf("customer_name", "customer_tags"),
         accessRule = customerRule,
         ownership = Ownership.OWNER,
+    )
+
+    private val reference = QueryDatasetAccessSource.of(
+        alias = "r",
+        aggregate = AggregateType("ref", "country"),
+        role = DatasetAccessSourceRole.LEFT,
+        mode = DatasetJoinAccessMode.REFERENCE_ONLY,
     )
 
     private fun datasetOf(vararg sources: QueryDatasetAccessSource): QueryDataset = QueryDataset.of(datasetType) {
@@ -127,6 +144,10 @@ class InMemoryDatasetSourcesTest {
             types(QueryValueType.STRING)
             nullable(true)
         }
+        field("customer_tags") {
+            kind(QueryValueKind.ARRAY)
+            items { types(QueryValueType.STRING) }
+        }
         sources.forEach(::accessSource)
     }
 
@@ -134,7 +155,7 @@ class InMemoryDatasetSourcesTest {
      * An order of [region] for the customer [customer] owns (none: the order has no customer), with the inlined access
      * columns a compiled view gives it.
      */
-    private fun row(id: String, region: String, customer: String?, name: String?): ObjectNode {
+    private fun row(id: String, region: String, customer: String?, name: String?, record: String? = null): ObjectNode {
         val row = WowJson.mapper.createObjectNode()
             .put("tenant_id", "t-1")
             .put("owner_id", "u-9")
@@ -143,10 +164,11 @@ class InMemoryDatasetSourcesTest {
             .put("customer_name", name)
             .put("__access_o__raw", """{"region":"$region"}""")
             .put("__access_o_region", region)
+        row.putArray("customer_tags").add("vip")
         if (customer == null) {
             row.putNull("__access_c__raw").putNull("__access_c_owner")
         } else {
-            row.put("__access_c__raw", """{"owner":"$customer"}""").put("__access_c_owner", customer)
+            row.put("__access_c__raw", record ?: """{"owner":"$customer"}""").put("__access_c_owner", customer)
         }
         return row
     }
@@ -160,6 +182,8 @@ class InMemoryDatasetSourcesTest {
         row("o3", "west", customer = "u-1", name = "Cid"),
         // Read; it has no customer.
         row("o4", "east", customer = null, name = null),
+        // Read; its customer's record is the empty text a view gives for none, so nothing of it is.
+        row("o5", "east", customer = "u-1", name = "Eve", record = ""),
     )
 
     private val caller = QueryCaller.of(
@@ -167,7 +191,11 @@ class InMemoryDatasetSourcesTest {
         QueryEntry.HTTP,
     )
 
-    private fun gatewayOf(dataset: QueryDataset): DefaultDatasetQueryGateway {
+    private fun gatewayOf(
+        dataset: QueryDataset,
+        policy: QueryPolicy = AccessQueryPolicy(AccessPolicies.NONE),
+        rows: List<ObjectNode> = this.rows,
+    ): DefaultDatasetQueryGateway {
         val storage = InMemoryDatasetStorage()
         storage.put(datasetType.name, rows)
         val datasets = QueryDatasets(listOf(dataset))
@@ -180,7 +208,7 @@ class InMemoryDatasetSourcesTest {
             dataset = dataset,
             backend = checkNotNull(storage.binding(dataset)).backend,
             schemaProvider = catalog.provider(dataset.name, QueryModel.DATASET),
-            policies = listOf(AccessQueryPolicy(AccessPolicies.NONE)),
+            policies = listOf(policy),
         )
     }
 
@@ -192,17 +220,20 @@ class InMemoryDatasetSourcesTest {
         runTest {
             val gateway = gatewayOf(datasetOf(orders, customers()))
             val read = gateway.read()
-            read.keys.assert().containsExactlyInAnyOrder("o1", "o2", "o4")
+            read.keys.assert().containsExactlyInAnyOrder("o1", "o2", "o4", "o5")
             read.getValue("o1").get("customer_name").stringValue().assert().isEqualTo("Ann")
-            read.getValue("o2").get("customer_name").isNull.assert().isTrue()
-            read.getValue("o4").get("customer_name").isNull.assert().isTrue()
+            read.getValue("o1").get("customer_tags").size().assert().isEqualTo(1)
+            listOf("o2", "o4", "o5").forEach { id ->
+                read.getValue(id).get("customer_name").isNull.assert().describedAs(id).isTrue()
+                read.getValue(id).get("customer_tags").isEmpty.assert().describedAs(id).isTrue()
+            }
             // No inlined access column is answered.
             read.values.flatMap { it.propertyNames() }.filter { it.startsWith("__access_") }.assert().isEmpty()
             // A masked value is found by no filter: it is NULL to the caller.
             gateway.read(EqualFilter(QueryField("customer_name"), "Bob")).assert().isEmpty()
             gateway.read(IsNullFilter(QueryField("customer_name"))).keys.assert()
-                .containsExactlyInAnyOrder("o2", "o4")
-            gateway.count(CountQuery(MatchAllFilter), caller).count.assert().isEqualTo(3L)
+                .containsExactlyInAnyOrder("o2", "o4", "o5")
+            gateway.count(CountQuery(MatchAllFilter), caller).count.assert().isEqualTo(4L)
             // Nor grouped by: the masked name groups with no name.
             gateway.aggregate(
                 AggregationQuery(
@@ -211,7 +242,7 @@ class InMemoryDatasetSourcesTest {
                 ),
                 caller,
             ).toList().associate { it.get("name").takeUnless { name -> name.isNull }?.stringValue() to it.get("orders").asLong() }
-                .assert().isEqualTo(mapOf("Ann" to 1L, null to 2L))
+                .assert().isEqualTo(mapOf("Ann" to 1L, null to 3L))
         }
 
     @Test
@@ -222,6 +253,84 @@ class InMemoryDatasetSourcesTest {
             gatewayOf(datasetOf(orders, customers(DatasetJoinAccessMode.RESTRICT, allowUnmatched = true))).read()
                 .keys.assert().containsExactlyInAnyOrder("o1", "o4")
         }
+
+    @Test
+    fun `each restriction a policy gives a source is read as the SQL backends read it`() = runTest {
+        suspend fun read(source: QueryDatasetAccessSource, predicate: FilterExpression) =
+            gatewayOf(datasetOf(orders, source), { _, _ -> DatasetAccess.sourceRestriction("c", predicate) }).read()
+        val all = setOf("o1", "o2", "o3", "o4", "o5")
+        val owner = QueryField(AccessValues.OWNER)
+        // RESTRICT, unmatched rows allowed: every row, or the unmatched ones alone.
+        val unmatched = customers(DatasetJoinAccessMode.RESTRICT, allowUnmatched = true)
+        read(unmatched, MatchAllFilter).keys.assert().isEqualTo(all)
+        read(unmatched, MatchNoneFilter).keys.assert().containsExactly("o4")
+        // RESTRICT: every row with a record of the source; none.
+        val matched = customers(DatasetJoinAccessMode.RESTRICT)
+        read(matched, MatchAllFilter).keys.assert().containsExactlyInAnyOrder("o1", "o2", "o3", "o5")
+        read(matched, MatchNoneFilter).keys.assert().isEmpty()
+        // MASK_COLUMNS: nothing masked; everything; what an OR and a NOR of the attributes admit.
+        fun Map<String, ObjectNode>.named() = filterValues { !it.get("customer_name").isNull }.keys
+        read(customers(), MatchAllFilter).named().assert().containsExactlyInAnyOrder("o1", "o2", "o3", "o5")
+        read(customers(), MatchNoneFilter).named().assert().isEmpty()
+        read(customers(), OrFilter(listOf(EqualFilter(owner, "u-2"), NorFilter(listOf(EqualFilter(owner, "u-1"))))))
+            .named().assert().containsExactly("o2")
+        // The primary source refusing every row: none read.
+        gatewayOf(datasetOf(orders, customers()), { _, _ -> DatasetAccess.sourceRestriction("o", MatchNoneFilter) })
+            .read().assert().isEmpty()
+        // A reference-only source restricts nothing and inlines nothing.
+        gatewayOf(datasetOf(orders, customers(), reference)).read().keys.assert()
+            .containsExactlyInAnyOrder("o1", "o2", "o4", "o5")
+    }
+
+    @Test
+    fun `an attribute is compared as PostgreSQL compares its column, and a row without the column is refused`() =
+        runTest {
+            val owner = QueryField(AccessValues.OWNER)
+            fun masking(predicate: FilterExpression, rows: List<ObjectNode>) = gatewayOf(
+                datasetOf(orders, customers()),
+                { _, _ -> DatasetAccess.sourceRestriction("c", predicate) },
+                rows,
+            )
+            // A record whose owner is NULL: it has none, so EXISTS fails and IS_NULL holds.
+            val ownerless = row("x1", "east", customer = "u-1", name = "Zed").apply { putNull("__access_c_owner") }
+            masking(ExistsFilter(owner), listOf(ownerless)).read().getValue("x1").get("customer_name").isNull
+                .assert().isTrue()
+            masking(IsNullFilter(owner), listOf(ownerless)).read().getValue("x1").get("customer_name").stringValue()
+                .assert().isEqualTo("Zed")
+            // A row without the source's record column, or without an attribute the restriction compares: refused.
+            val recordless = row("x2", "east", customer = "u-1", name = "Zed").apply { remove("__access_c__raw") }
+            assertThrows<Exception> { masking(EqualFilter(owner, "u-1"), listOf(recordless)).read() }
+                .message.assert().contains("__access_c__raw")
+            val attributeless = row("x3", "east", customer = "u-1", name = "Zed").apply { remove("__access_c_owner") }
+            assertThrows<Exception> { masking(EqualFilter(owner, "u-1"), listOf(attributeless)).read() }
+                .message.assert().contains("__access_c_owner")
+            // A masked column sorts as the NULL it is to the caller.
+            gatewayOf(datasetOf(orders, customers())).listResult(
+                ListQuery(
+                    MatchAllFilter,
+                    sort = listOf(Sort(QueryField("customer_name"), Sort.Direction.DESC)),
+                    limit = 10
+                ),
+                caller,
+            ).list.mapNotNull { it.get("customer_name").takeUnless { name -> name.isNull }?.stringValue() }
+                .assert().containsExactly("Ann")
+        }
+
+    @Test
+    fun `a masked column of a dataset is a column of the row's root`() {
+        val nested = QueryDatasetAccessSource.of(
+            alias = "c",
+            aggregate = customerType,
+            role = DatasetAccessSourceRole.LEFT,
+            mode = DatasetJoinAccessMode.MASK_COLUMNS,
+            accessColumnPrefix = "__access_c_",
+            rawAccessColumn = "__access_c__raw",
+            dependentColumns = setOf("customer.name"),
+            accessRule = customerRule,
+        )
+        assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(datasetOf(orders, nested)) }
+            .message.assert().contains("customer.name")
+    }
 
     @Test
     fun `the storage reads governed sources, and a masked column orders no cursor`() = runTest {

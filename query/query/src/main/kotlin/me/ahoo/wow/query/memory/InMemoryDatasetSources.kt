@@ -25,7 +25,6 @@ import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -40,9 +39,15 @@ import tools.jackson.databind.node.ObjectNode
  *   is `NULL` to the caller (an array an empty one);
  * - a `REFERENCE_ONLY` source restricts nothing.
  *
- * No inlined access column is answered.
+ * An attribute is compared as PostgreSQL compares its inlined column: a `NULL` one holds no value, so `EXISTS` reads
+ * whether it has one; the comparisons are the in-memory evaluator's, as for the access record of an aggregate a dataset
+ * is bound to. A row that lacks a source's inlined column it reads is refused, as the SQL backends refuse a view that
+ * lacks it, and no inlined access column is answered.
  */
-internal class InMemoryDatasetSources private constructor(private val sources: List<QueryDatasetAccessSource>) {
+internal class InMemoryDatasetSources private constructor(
+    private val table: String,
+    private val sources: List<QueryDatasetAccessSource>,
+) {
     private val governed = sources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
 
     /** Whether [name] is a column a source inlines: its record or one of its attributes. */
@@ -69,10 +74,13 @@ internal class InMemoryDatasetSources private constructor(private val sources: L
         return View(read, remaining)
     }
 
-    /** A row whose record of [source] is none, or the empty text a view gives for no record. */
-    private fun ObjectNode.unmatched(source: QueryDatasetAccessSource): Boolean =
-        get(checkNotNull(source.rawAccessColumn)).let { it == null || it.isNull }
+    /** A row with no record of [source] (`NULL`); one that lacks the column is refused. */
+    private fun ObjectNode.unmatched(source: QueryDatasetAccessSource): Boolean {
+        val raw = checkNotNull(source.rawAccessColumn)
+        return (get(raw) ?: throw DatasetAccessSql.missingAccessColumn(table, source.alias, raw)).isNull
+    }
 
+    /** A row with a record of [source]: neither `NULL` nor the empty text a view gives for none. */
     private fun ObjectNode.present(source: QueryDatasetAccessSource): Boolean =
         !unmatched(source) && get(checkNotNull(source.rawAccessColumn)).let { !(it.isString && it.stringValue().isEmpty()) }
 
@@ -118,7 +126,10 @@ internal class InMemoryDatasetSources private constructor(private val sources: L
     ): Boolean {
         val prefix = checkNotNull(source.accessColumnPrefix)
         val record = row.objectNode()
-        predicate.fields().forEach { path -> row.get(prefix + path)?.let { record.set(path, it) } }
+        predicate.fields().forEach { path ->
+            val value = row.get(prefix + path) ?: throw DatasetAccessSql.missingAccessColumn(table, source.alias, prefix + path)
+            if (!value.isNull) record.set(path, value)
+        }
         return filters.accessMatches(predicate, record)
     }
 
@@ -131,22 +142,28 @@ internal class InMemoryDatasetSources private constructor(private val sources: L
         else -> emptySet()
     }
 
-    /** Empties the column [path]: an array to an empty one, any other value to `NULL`. */
-    private fun ObjectNode.mask(path: String) {
-        val segments = path.split('.')
-        val parent = segments.dropLast(1).fold(this as JsonNode?) { node, segment -> node?.get(segment) }
-        if (parent !is ObjectNode) return
-        val name = segments.last()
-        if (parent.get(name)?.isArray == true) parent.putArray(name) else parent.putNull(name)
+    /** Empties the column [name], a dataset's columns being at the row's root: an array to an empty one, else `NULL`. */
+    private fun ObjectNode.mask(name: String) {
+        if (get(name)?.isArray == true) putArray(name) else putNull(name)
     }
 
     /** The rows a query reads, as its caller sees them, and the filter left for the evaluation. */
     class View(val rows: List<ObjectNode>, val filter: FilterExpression)
 
     companion object {
-        /** The sources of [dataset] as the in-memory storage reads them; none for a dataset that declares none. */
-        fun of(dataset: QueryDataset): InMemoryDatasetSources? =
-            dataset.scope.accessSources.takeIf { it.isNotEmpty() }?.let(::InMemoryDatasetSources)
+        /**
+         * The sources of [dataset], whose rows are those of the in-memory [table], as the storage reads them; none for
+         * a dataset that declares none. A column a source masks is a column of the row's root, as on PostgreSQL.
+         */
+        fun of(dataset: QueryDataset, table: String): InMemoryDatasetSources? {
+            val sources = dataset.scope.accessSources.takeIf { it.isNotEmpty() } ?: return null
+            maskedColumnsOf(dataset).forEach { column ->
+                require('.' !in column) {
+                    "Dataset [${dataset.name}] masks [$column], which is no column of the in-memory table [$table]'s rows."
+                }
+            }
+            return InMemoryDatasetSources("the in-memory table $table", sources)
+        }
 
         /** The columns of [dataset] a `MASK_COLUMNS` source may empty. */
         fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources

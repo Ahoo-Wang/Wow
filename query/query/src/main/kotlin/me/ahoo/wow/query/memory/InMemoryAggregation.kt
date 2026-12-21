@@ -64,7 +64,7 @@ internal class InMemoryAggregation(
     private val readings = admitted.outputReadings()
     private val keyReadings = query.groupBy.map { readings[it.alias] }
 
-    fun run(records: List<ObjectNode>, window: GroupWindow, filter: FilterExpression = query.filter): List<ObjectNode> {
+    fun run(records: List<ObjectNode>, window: GroupWindow, filter: FilterExpression): List<ObjectNode> {
         val scopes = records.map(::RecordScope).filter { filters.matches(filter, it) }.flatMap(::expand)
         // Each group under the exact values of its keys, so `1` and `1L` are one group, as are two texts of one instant
         // for a date; it shows its first record's keys.
