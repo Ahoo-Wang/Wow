@@ -160,22 +160,33 @@ class PostgresLeaseCallBoundTest {
     }
 
     @Test
-    fun `a call with no time left once it has the connection sends nothing`(): Unit = runBlocking {
-        val connection = mockk<Connection>(relaxed = true) { every { autoCommit } returns true }
-        val source = mockk<DataSource>(relaxed = true) {
-            every { getConnection() } answers {
-                Thread.sleep(300)
-                connection
+    fun `a borrow that outlasts the call's ttl fails within it and gives the late connection back unused`(): Unit =
+        runBlocking {
+            val connection = mockk<Connection>(relaxed = true) { every { autoCommit } returns true }
+            var lent = 0
+            val source = mockk<DataSource>(relaxed = true) {
+                every { getConnection() } answers {
+                    // A pool the commands have taken: it lends the first one only after the call's time.
+                    if (lent++ == 0) {
+                        Thread.sleep(1_000)
+                    }
+                    connection
+                }
             }
+            val store = PostgresLeaseStore(source)
+            val started = TimeSource.Monotonic.markNow()
+            val failure = assertThrows<StorageUnavailableException> {
+                store.renew(group, listOf(0), "node", 200.milliseconds)
+            }
+            started.elapsedNow().assert().isLessThan(800.milliseconds)
+            generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<SQLTimeoutException>().first()
+            // The connection lent late goes back to the pool as it arrives, its statement never prepared.
+            verify(timeout = 3_000) { connection.close() }
+            verify(exactly = 0) { connection.prepareStatement(any<String>()) }
+            // Nothing stayed pinned: the next call borrows again.
+            store.owners(group)
+            verify(exactly = 2) { source.connection }
         }
-        val store = PostgresLeaseStore(source)
-        assertThrows<StorageUnavailableException> { store.renew(group, listOf(0), "node", 100.milliseconds) }
-        verify(exactly = 0) { connection.prepareStatement(any<String>()) }
-        // The connection stays pinned: the next call runs on it without borrowing again.
-        store.owners(group)
-        verify(exactly = 1) { source.connection }
-        verify(exactly = 1) { connection.prepareStatement(any<String>()) }
-    }
 
     @Test
     fun `a lease call cancelled while it waits for the connection leaves it to the operation ahead`(): Unit =

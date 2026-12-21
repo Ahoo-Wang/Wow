@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.subscription
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
@@ -49,6 +50,10 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.SQLTimeoutException
 import java.time.Clock
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 import kotlin.time.Duration
@@ -79,7 +84,8 @@ import kotlin.time.TimeSource
  * behind an acquisition held by a row lock, or a read whose reply was lost, past its TTL (#9796). No call waits for
  * its reply longer than the shortest TTL this store has been given, once it has been given one (a release, a leave
  * and a read of the owners or members have no TTL of their own), so none holds the connection longer than a renewal
- * may wait. Borrowing a new connection, after one was lost, waits as the pool does. A call that runs out of its time waiting for the
+ * may wait. Borrowing a new connection, after one was lost, waits for the pool at most what is left of the call's
+ * bound; a connection the pool lends later goes back to it unused. A call that runs out of its time waiting for the
  * connection fails as transient ([SQLTimeoutException]) and leaves it to the operation ahead; one that runs out
  * waiting for its reply loses its connection (pgjdbc closes it) and fails as transient; the next operation borrows
  * another. The server may still apply its write: an autocommitted statement carries no server bound
@@ -333,7 +339,7 @@ class PostgresLeaseStore(
      * Runs [sql] on the pinned connection, the whole call taking at most [within] when given: the wait for the
      * operation ahead of it ([lockWithin]), then for its reply, with what is left and at most the [shortest] TTL
      * ([holding], [bounded]). A call with nothing left once it has the connection fails ([busy]), its statement
-     * never sent. Borrowing a connection after one was lost waits as the pool does, outside the bound.
+     * never sent. Borrowing a connection after one was lost is inside the bound ([borrow]).
      */
     private suspend fun <T> execute(
         sql: String,
@@ -345,7 +351,7 @@ class PostgresLeaseStore(
             lockWithin(within, started)
             try {
                 check(!closed) { CLOSED }
-                val held = pinned ?: borrow()
+                val held = pinned ?: borrow(within, started)
                 val left = within?.let { it - started.elapsedNow() }
                 if (left != null && !left.isPositive()) {
                     throw busy(within)
@@ -402,12 +408,58 @@ class PostgresLeaseStore(
         )
 
     /**
-     * A connection of the pool, pinned. It is pinned before [closed] is read again, so a close that stopped waiting
-     * while the pool lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to
-     * the pool unused, with its original autocommit flag restored, and the operation fails as closed, its statement
-     * never prepared.
+     * A connection of the pool, pinned, waiting for the pool at most what is left of [within] since [started] when
+     * given ([lentWithin]). It is pinned before [closed] is read again, so a close that stopped waiting while the pool
+     * lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to the pool unused
+     * and the operation fails as closed, its statement never prepared.
      */
-    private fun borrow(): PinnedLeaseConnection {
+    private fun borrow(within: Duration?, started: TimeSource.Monotonic.ValueTimeMark): PinnedLeaseConnection {
+        val held = if (within == null) lent() else lentWithin(within, started)
+        pinned = held
+        if (closed) {
+            pinned = null
+            val closing = IllegalStateException(CLOSED)
+            runCatching { held.release() }.onFailure(closing::addSuppressed)
+            throw closing
+        }
+        return held
+    }
+
+    /**
+     * [lent] on [dispatcher], waited for at most what is left of [within] since [started]: a call whose time runs out
+     * first fails as transient ([SQLTimeoutException]), holding nothing, and the connection the pool lends later goes
+     * back to it unused as it arrives.
+     */
+    private fun lentWithin(within: Duration, started: TimeSource.Monotonic.ValueTimeMark): PinnedLeaseConnection {
+        val lending = CompletableFuture.supplyAsync(::lent, dispatcher.asExecutor())
+        var taken = false
+        try {
+            val left = (within - started.elapsedNow()).inWholeMilliseconds.coerceAtLeast(0)
+            return lending.get(left, TimeUnit.MILLISECONDS).also { taken = true }
+        } catch (timeout: TimeoutException) {
+            throw SQLTimeoutException(
+                "The pool lent the lease store no connection within this call's $within.",
+                timeout,
+            )
+        } catch (failure: ExecutionException) {
+            throw failure.cause ?: failure
+        } finally {
+            if (!taken) {
+                // Lent after the call gave up: back to the pool unused. A lending that failed closed its own.
+                lending.thenAccept { late ->
+                    runCatching { late.release() }.onFailure {
+                        log.debug("Giving back a connection lent after its lease call gave up failed.", it)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A connection of the pool in autocommit at `READ COMMITTED`, with what to restore when it goes back
+     * ([PinnedLeaseConnection.release]); one that fails on the way goes back as it was.
+     */
+    private fun lent(): PinnedLeaseConnection {
         val connection = dataSource.connection
         var restoreAutoCommit = false
         var originalIsolation: Int? = null
@@ -417,13 +469,7 @@ class PostgresLeaseStore(
                 restoreAutoCommit = true
             }
             originalIsolation = pinReadCommitted(connection)
-            val held = PinnedLeaseConnection(connection, restoreAutoCommit, originalIsolation)
-            pinned = held
-            if (closed) {
-                pinned = null
-                throw IllegalStateException(CLOSED)
-            }
-            return held
+            return PinnedLeaseConnection(connection, restoreAutoCommit, originalIsolation)
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             if (!connection.isClosed) {
                 if (originalIsolation != null) {
