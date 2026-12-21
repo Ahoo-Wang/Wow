@@ -14,20 +14,22 @@
 package me.ahoo.wow.compiler.model.aggregate
 
 import com.google.devtools.ksp.getDeclaredFunctions
+import com.google.devtools.ksp.getVisibility
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
+import com.google.devtools.ksp.symbol.Visibility
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
-import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -75,7 +77,7 @@ internal object UpgradeResolver {
      * The upgrade [function], annotated `@Upgrade`; one whose `@Upgrade` has an argument without a value upgrades no
      * event, with that problem.
      */
-    fun read(function: KSFunctionDeclaration): UpgradeFunction {
+    fun read(function: KSFunctionDeclaration, travelling: Boolean = false): UpgradeFunction {
         val name = function.qualifiedName?.asString() ?: function.simpleName.asString()
         val unread = mutableListOf<String>()
         val upgrade = function.argumentsOf(Upgrade::class, unread)
@@ -100,29 +102,7 @@ internal object UpgradeResolver {
             if (function.annotations.any { it.isOf(BLOCKING) }) {
                 add("upgrade $name is annotated @Blocking: an upgrade does no I/O")
             }
-            if (function.isPrivate()) {
-                add("upgrade $name is private: the generated model calls it")
-            }
-            if (function.isKotlinProtected()) {
-                add(
-                    "upgrade $name is protected: the generated model calls it from outside the class, " +
-                        "so it is public or internal",
-                )
-            }
-            function.parentDeclaration?.unreachableDeclaration()?.let { unreachableOwner ->
-                val visibility = if (unreachableOwner.isPrivate()) "private" else "protected"
-                add(
-                    "upgrade $name is declared in $visibility ${unreachableOwner.simpleName.asString()}: " +
-                        "the generated model names it",
-                )
-            }
-            if (!isStatic(function)) {
-                add(
-                    "upgrade $name is a member of a class: it must be a top-level function, a member of an object " +
-                        "(a companion object included) or a Java static method, since the model calls it with no " +
-                        "instance",
-                )
-            }
+            addAll(placeProblems(function, name, travelling))
         }
         val binding = UpgradeBinding(
             event = event.orEmpty(),
@@ -150,18 +130,19 @@ internal object UpgradeResolver {
         return owners.flatMap { it.getDeclaredFunctions() }
             .filter { function -> function.annotations.any { it.isOf(UPGRADE) } }
             .map { function ->
-                val upgrade = read(function)
+                val upgrade = read(function, travelling = true)
                 val travelling = buildList {
-                    if (function.isModuleInternal()) {
+                    hidden(function)?.let { (declaration, visibility) ->
+                        val where = if (declaration == function) "" else " in ${declaration.simpleName.asString()}"
                         add(
-                            "upgrade ${upgrade.name} is internal to the module of $simpleName: the model of each " +
-                                "module that reads $simpleName calls it, so it is public",
+                            "upgrade ${upgrade.name} is $visibility$where, in the module of $simpleName: the model " +
+                                "of each module that reads $simpleName calls it, so it is public",
                         )
                     }
                     if (upgrade.event != null && upgrade.event != eventName) {
                         add(
                             "upgrade ${upgrade.name} upgrades ${upgrade.event} but is declared in $simpleName: put it " +
-                                "in the companion object of ${upgrade.event}",
+                                "on ${upgrade.event} itself, in its companion object (a static method of a Java class)",
                         )
                     }
                 }
@@ -169,6 +150,53 @@ internal object UpgradeResolver {
             }
             .toList()
     }
+
+    /**
+     * Why the generated model cannot call [function], named [name]: private, protected (left to [hidden] for a
+     * [travelling] one), declared in a class it cannot reach, or a member of a class.
+     */
+    private fun placeProblems(function: KSFunctionDeclaration, name: String, travelling: Boolean): List<String> =
+        buildList {
+            if (function.isPrivate()) {
+                add("upgrade $name is private: the generated model calls it")
+            }
+            if (function.isKotlinProtected() && !travelling) {
+                add(
+                    "upgrade $name is protected: the generated model calls it from outside the class, " +
+                        "so it is public or internal",
+                )
+            }
+            function.parentDeclaration?.unreachableDeclaration()?.let { unreachableOwner ->
+                val visibility = if (unreachableOwner.isPrivate()) "private" else "protected"
+                add(
+                    "upgrade $name is declared in $visibility ${unreachableOwner.simpleName.asString()}: " +
+                        "the generated model names it",
+                )
+            }
+            if (!isStatic(function)) {
+                add(
+                    "upgrade $name is a member of a class: it must be a top-level function, a member of an object " +
+                        "(a companion object included) or a Java static method, since the model calls it with no " +
+                        "instance",
+                )
+            }
+        }
+
+    /**
+     * The first declaration of [function]'s nesting chain, itself included, that another module's generated code
+     * cannot call, with its visibility in words; `private` is left to [read], which reports it.
+     */
+    private fun hidden(function: KSFunctionDeclaration): Pair<KSDeclaration, String>? =
+        generateSequence<KSDeclaration>(function) { it.parentDeclaration }
+            .map { it to it.getVisibility() }
+            .firstOrNull { (_, visibility) -> visibility != Visibility.PUBLIC && visibility != Visibility.PRIVATE }
+            ?.let { (declaration, visibility) ->
+                declaration to when (visibility) {
+                    Visibility.INTERNAL -> "internal"
+                    Visibility.JAVA_PACKAGE -> "package-private"
+                    else -> "protected"
+                }
+            }
 
     private fun isStatic(function: KSFunctionDeclaration): Boolean {
         val parent = function.parentDeclaration ?: return true

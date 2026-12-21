@@ -198,9 +198,179 @@ class TravellingUpgradesTest {
             """,
         )
         failed(compile(api, domain()).second).assert().contains(
-            "upgrade ledger.api.Entered.Companion.hidden is internal to the module of Entered: the model of each " +
+            "upgrade ledger.api.Entered.Companion.hidden is internal, in the module of Entered: the model of each " +
                 "module that reads Entered calls it, so it is public",
         )
+    }
+
+    @Test
+    fun `an upgrade in an internal companion object of an event of a dependency is a compile error`() {
+        val api = api(
+            revision = 2,
+            body = """
+            internal companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun shown(node: ObjectNode): ObjectNode = node
+            }
+            """,
+        )
+        failed(compile(api, domain()).second).assert().contains(
+            "upgrade ledger.api.Entered.Companion.shown is internal in Companion, in the module of Entered",
+        )
+    }
+
+    @Test
+    fun `a protected upgrade of an event of a dependency is a compile error that asks for a public one`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                @JvmStatic
+                protected fun guarded(node: ObjectNode): ObjectNode = node
+            }
+            """,
+        )
+        val messages = failed(compile(api, domain()).second)
+        messages.assert()
+            .contains(
+                "upgrade ledger.api.Entered.Companion.guarded is protected, in the module of Entered: the model of " +
+                    "each module that reads Entered calls it, so it is public",
+            )
+            .doesNotContain("so it is public or internal")
+    }
+
+    @Test
+    fun `a package-private static method of a Java event of a dependency is a compile error`() {
+        val api = compileLibrary(
+            SourceFile.java(
+                "Entered.java",
+                """
+                package sample;
+
+                import me.ahoo.wow.api.annotation.Revision;
+                import me.ahoo.wow.api.annotation.Upgrade;
+                import tools.jackson.databind.node.ObjectNode;
+
+                @Revision(2)
+                public record Entered(long amount) {
+                    @Upgrade(event = Entered.class, from = 1)
+                    static ObjectNode near(ObjectNode node) {
+                        return node;
+                    }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val domain = SourceFile.kotlin(
+            "Ledger.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+
+            data class Enter(val amount: Long)
+
+            @AggregateRoot
+            class Ledger(private val state: LedgerState) {
+                fun onCommand(command: Enter): Entered = Entered(command.amount)
+            }
+
+            class LedgerState(val id: String) {
+                fun onSourcing(event: Entered) {}
+            }
+            """.trimIndent(),
+        )
+        failed(compile(api, domain).second).assert().contains(
+            "upgrade sample.Entered.near is package-private, in the module of Entered: the model of each module " +
+                "that reads Entered calls it, so it is public",
+        )
+    }
+
+    @Test
+    fun `an object event of a dependency carries its own upgrade`() {
+        val api = compileLibrary(
+            SourceFile.kotlin(
+                "Cleared.kt",
+                """
+                package ledger.api
+
+                import me.ahoo.wow.api.annotation.Revision
+                import me.ahoo.wow.api.annotation.Upgrade
+                import tools.jackson.databind.node.ObjectNode
+
+                data object Clear
+
+                @Revision(2)
+                data object Cleared {
+                    @Upgrade(event = Cleared::class, from = 1)
+                    fun dropReason(node: ObjectNode): ObjectNode = node.apply { remove("reason") }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val domain = SourceFile.kotlin(
+            "Ledger.kt",
+            """
+            package sample
+
+            import ledger.api.Clear
+            import ledger.api.Cleared
+            import me.ahoo.wow.api.annotation.AggregateRoot
+
+            @AggregateRoot
+            class Ledger(private val state: LedgerState) {
+                fun onCommand(command: Clear): Cleared = Cleared
+            }
+
+            class LedgerState(val id: String) {
+                fun onSourcing(event: Cleared) {}
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compile(api, domain)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        compilation.workingDir.walkTopDown().single { it.name == "LedgerModel.kt" }.readText().assert()
+            .contains("upgrade<ledger.api.Cleared>(1) { node -> ledger.api.Cleared.dropReason(")
+    }
+
+    @Test
+    fun `an upgrade in the companion object of an event of the module is the module's, internal or not`() {
+        val source = SourceFile.kotlin(
+            "Ledger.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.Revision
+            import me.ahoo.wow.api.annotation.Upgrade
+            import tools.jackson.databind.node.ObjectNode
+
+            data class Enter(val amount: Long)
+
+            @Revision(2)
+            data class Entered(val amount: Long, val currency: String, val source: String) {
+                companion object {
+                    @Upgrade(event = Entered::class, from = 1)
+                    internal fun addFields(node: ObjectNode): ObjectNode =
+                        node.put("currency", "CNY").put("source", "unknown")
+                }
+            }
+
+            @AggregateRoot
+            class Ledger(private val state: LedgerState) {
+                fun onCommand(command: Enter): Entered = Entered(command.amount, "CNY", "app")
+            }
+
+            class LedgerState(val id: String) {
+                fun onSourcing(event: Entered) {}
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", ManifestFragmentFixtures.context, source, scenario)
+        read(result).assert().isEqualTo("Entered(amount=5, currency=CNY, source=unknown)")
+        compilation.workingDir.walkTopDown().single { it.name == "LedgerModel.kt" }.readText()
+            .split("upgrade<sample.Entered>(1)").size.assert().isEqualTo(2)
     }
 
     @Test
@@ -223,7 +393,7 @@ class TravellingUpgradesTest {
         )
         failed(compile(api, domain()).second).assert().contains(
             "upgrade ledger.api.Entered.Companion.misplaced upgrades ledger.api.Noted but is declared in Entered: " +
-                "put it in the companion object of ledger.api.Noted",
+                "put it on ledger.api.Noted itself, in its companion object (a static method of a Java class)",
         )
     }
 
