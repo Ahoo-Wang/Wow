@@ -21,7 +21,6 @@ import type {
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry } from './types.js';
-import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { blankConditionRefusal } from './filterShape.js';
@@ -47,13 +46,13 @@ import {
   scopeNotCarried,
 } from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
-import { qualifiedFields } from './redact.js';
 import {
   admitsUnshown,
-  titledByTool,
   whyNotCarried,
+  withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
+import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { waitForRuntimeQuery } from './wait.js';
 
@@ -134,7 +133,7 @@ export async function handleOpenAdHoc(
   if (blank) return toolError('invalid_arguments', blank);
   if (
     config.kind === 'record' &&
-    isSensitiveKanban(config, qualifiedFields(def.fields))
+    isSensitiveKanban(config, withheldPaths(def))
   ) {
     return toolError(
       'forbidden',
@@ -239,7 +238,7 @@ export async function handleOpenAdHoc(
             insights: chartInsightsShown(
               data.view.chart,
               config,
-              buildAnalysisExportFieldMaps(def.fields, config).redactionMap,
+              withheldAnalysisAliases(def, config),
             ),
           }
         : {}),

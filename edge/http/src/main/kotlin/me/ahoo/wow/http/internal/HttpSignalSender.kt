@@ -175,8 +175,8 @@ class HttpSignalSender(
     }
 
     private fun drop(origin: Origin, signal: WaitSignal, reason: Reason, detail: String = reason.value) {
-        val count = drops.incrementAndGet()
         observer.observed(ObservedEvent.SignalDropped(origin.node, reason))
+        val count = drops.incrementAndGet()
         val message = {
             "Dropped the signal of the ${origin.logged(signal.waitId)} ($detail); $count dropped so far."
         }

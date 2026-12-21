@@ -352,15 +352,24 @@ class PostgresDatasetJoinAccessIntegrationTest {
                     alice,
                 ).toList()
             }
+            // A sum over a NOT NULL column needs no count of its own: the column grants no IS NOT NULL test.
             val grouped = gwLayer3.aggregate(
                 AggregationQuery(
                     filter = MatchAllFilter,
                     groupBy = listOf(AggregationGroup.Terms.of(QueryField("tenant_id"), "t")),
-                    metrics = listOf(AggregationMetric.Count("n")),
+                    metrics = listOf(
+                        AggregationMetric.Count("n"),
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField("amount")),
+                            "total",
+                        ),
+                    ),
                 ),
                 alice,
             ).toList()
             grouped.single()["n"].asLong().assert().isEqualTo(2L)
+            grouped.single().propertyNames().toList().assert().containsExactlyInAnyOrder("t", "n", "total")
             gwLayer3.count(CountQuery(EqualFilter(QueryField("order_id"), "o1")), alice).count.assert().isEqualTo(0L)
         }
 }

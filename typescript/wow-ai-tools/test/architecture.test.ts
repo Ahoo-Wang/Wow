@@ -119,4 +119,28 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
     );
     expect(violations).toEqual([]);
   });
+
+  it('routes all view tools through canonical withholding predicates instead of direct isSensitiveFieldDefinition calls', () => {
+    const allowed = new Set([
+      'redact.ts',
+      'lookupModes.ts',
+      'withheldConditions.ts',
+    ]);
+    const violations = filesIn('view')
+      .filter(file => !allowed.has(file.split('/').pop() ?? ''))
+      .filter(file =>
+        /\bisSensitiveFieldDefinition\b/.test(readFileSync(file, 'utf8')),
+      );
+    expect(violations).toEqual([]);
+  });
+
+  it('routes all confirmed write tools through defineConfirmedTool instead of direct ConfirmationSnapshotStore instantiation', () => {
+    const allFiles = ['core', 'client', 'registry', 'view'].flatMap(filesIn);
+    const violations = allFiles
+      .filter(file => !file.endsWith('/core/confirmedTool.ts'))
+      .filter(file =>
+        /\bnew\s+ConfirmationSnapshotStore\b/.test(readFileSync(file, 'utf8')),
+      );
+    expect(violations).toEqual([]);
+  });
 });

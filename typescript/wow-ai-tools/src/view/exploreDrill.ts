@@ -53,12 +53,11 @@ import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from '../core/budget.js';
 import {
   admitsUnshown,
-  safeViewTitle,
   shownAcross,
-  titledByTool,
   whyNotCarried,
   withheldPaths,
 } from './withheldConditions.js';
+import { safeViewTitle, titledByTool } from './withheldTitles.js';
 import { maskedGroupRefusal } from './withheldToken.js';
 import {
   formatBoundedList,

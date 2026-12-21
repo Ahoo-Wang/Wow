@@ -21,6 +21,17 @@
     "ComparisonOperator": ["eq", "ne", "gt", "gte", "lt", "lte"],
     "AggregationFunction": ["sum", "avg", "min", "max", "stddev", "variance"],
     "AggregationGroupScope": ["element", "root"],
-    "SensitivityLevel": ["display", "confidential"]
+    "SensitivityLevel": ["display", "confidential"],
+    "RetryAdvice": ["none", "same-request", "new-request"]
+  },
+  "publicHeaders": {
+    "ETAG": "ETag",
+    "IF_MATCH": "If-Match",
+    "REBUILDING": "Wow-Rebuilding",
+    "REQUEST_ID": "Wow-Request-Id",
+    "SCOPE": "Wow-Scope",
+    "SPACE": "Wow-Space",
+    "WAIT": "Wow-Wait",
+    "WAIT_TIMEOUT": "Wow-Wait-Timeout"
   }
 }

@@ -105,7 +105,10 @@ class DateOperandsTest {
         admitted(EqualFilter(at, Instant.parse("2026-10-13T08:00:00Z")))
     }
 
-    /** A metric's own filter stays one comparison, whose operands every backend reads (#10151). */
+    /**
+     * A metric's own filter compares a date at its millisecond as the query's does (#10166), each operand as an
+     * instant every backend reads, whatever form it was sent in (#10151).
+     */
     @Test
     fun `an operand of a metric's filter in a form some backend does not read should reach a backend as its instant`() {
         fun metric(filter: FilterExpression): FilterExpression {
@@ -120,27 +123,28 @@ class DateOperandsTest {
                 "2026-10-13t00:00:00z",
                 "2026-10-13t08:00:00+08:00",
                 "2026-10-13T08:00:00+08",
-                "2026-10-12T24:00:00Z"
+                "2026-10-12T24:00:00Z",
+                "2026-10-13",
+                "2026-10-13T08:00+08:00",
             )
         forms.forEach { form ->
-            metric(EqualFilter(at, form)).assert().isEqualTo(EqualFilter(at, day))
-            metric(NotEqualFilter(at, form)).assert().isEqualTo(NotEqualFilter(at, day))
-            metric(GreaterThanFilter(at, form)).assert().isEqualTo(GreaterThanFilter(at, day))
-            metric(GreaterThanOrEqualFilter(at, form)).assert().isEqualTo(GreaterThanOrEqualFilter(at, day))
-            metric(LessThanFilter(at, form)).assert().isEqualTo(LessThanFilter(at, day))
-            metric(LessThanOrEqualFilter(at, form)).assert().isEqualTo(LessThanOrEqualFilter(at, day))
-            metric(InFilter(at, listOf(form, last))).assert().isEqualTo(InFilter(at, listOf(day, last)))
-            metric(NotInFilter(at, listOf(form, last))).assert().isEqualTo(NotInFilter(at, listOf(day, last)))
-            metric(BetweenFilter(at, form, last)).assert().isEqualTo(BetweenFilter(at, day, last))
-            metric(AndFilter(listOf(GreaterThanFilter(at, form), EqualFilter(QueryField("count"), 1)))).assert()
-                .isEqualTo(AndFilter(listOf(GreaterThanFilter(at, day), EqualFilter(QueryField("count"), 1))))
+            listOf<(String) -> FilterExpression>(
+                { EqualFilter(at, it) },
+                { NotEqualFilter(at, it) },
+                { GreaterThanFilter(at, it) },
+                { GreaterThanOrEqualFilter(at, it) },
+                { LessThanFilter(at, it) },
+                { LessThanOrEqualFilter(at, it) },
+                { InFilter(at, listOf(it, last)) },
+                { NotInFilter(at, listOf(it, last)) },
+                { BetweenFilter(at, it, last) },
+                { AndFilter(listOf(GreaterThanFilter(at, it), EqualFilter(QueryField("count"), 1))) },
+            ).forEach { of -> metric(of(form)).assert().describedAs(form).isEqualTo(metric(of(day))) }
         }
-        val instant = Instant.parse(day)
-        metric(EqualFilter(at, instant)).assert().isEqualTo(EqualFilter(at, instant))
-        // One every backend reads stays as it was sent.
-        listOf("2026-10-13", day, "2026-10-13T08:00:00+08:00", "2026-10-13T08:00+08:00", last).forEach { form ->
-            metric(EqualFilter(at, form)).assert().isEqualTo(EqualFilter(at, form))
-        }
+        // As the query's filter: the operand's millisecond, from its first instant to its last.
+        metric(EqualFilter(at, day)).assert()
+            .isEqualTo(BetweenFilter(at, day, "2026-10-13T00:00:00.000999999Z"))
+        metric(GreaterThanFilter(at, day)).assert().isEqualTo(GreaterThanOrEqualFilter(at, "2026-10-13T00:00:00.001Z"))
     }
 
     @Test

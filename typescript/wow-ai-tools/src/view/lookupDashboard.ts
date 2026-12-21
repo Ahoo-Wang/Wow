@@ -265,7 +265,7 @@ export async function lookupFromDashboardFilter(
     if (candidates) {
       const read = await withheldSafeError(
         () => candidates.search(query, { signal }),
-        { boardOf: engine },
+        { boardOf: engine, board: runtime },
         signal,
       );
       if ('error' in read) return read.error;
@@ -358,7 +358,7 @@ export async function lookupFromDashboardFilter(
   if (candidates) {
     const read = await withheldSafeError(
       () => candidates.search(query, { signal }),
-      { boardOf: engine },
+      { boardOf: engine, board: runtime },
       signal,
     );
     if ('error' in read) return read.error;

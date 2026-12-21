@@ -824,6 +824,89 @@ describe('useViewManager', () => {
     });
   });
 
+  it('puts a conflicted move again over the order another writer stored', async () => {
+    const { engine, store } = engineWith();
+    const { result } = await managed(engine);
+    const ids = result.current.list.items.map(item => item.id);
+    // The other writer turned the group around; the reader moves one row.
+    const theirs = [ids[0], ids[2], ids[1]];
+    await store.setPreferences(
+      'orders',
+      { order: theirs, defaultInstanceId: null, revision: '0' },
+      { requestId: 'other' },
+    );
+    await act(async () => {
+      await result.current.manager.moveTo(ids[2], 0);
+    });
+    await act(async () => {
+      await result.current.manager.resolveConflict(PREFERENCES_KEY, 'reload');
+    });
+    const setPreferences = vi.spyOn(store, 'setPreferences');
+    await act(async () => {
+      await expect(
+        result.current.manager.resubmit(PREFERENCES_KEY),
+      ).resolves.toBe(true);
+    });
+    // The row is already where the reader wanted it: nothing is written over.
+    expect(setPreferences).not.toHaveBeenCalled();
+    await expect(store.getPreferences('orders')).resolves.toMatchObject({
+      order: theirs,
+    });
+  });
+
+  it('puts a conflicted move again over that order though the list is not read yet', async () => {
+    const { engine, store } = engineWith();
+    const { result } = await managed(engine);
+    const ids = result.current.list.items.map(item => item.id);
+    const theirs = [ids[0], ids[2], ids[1]];
+    await act(async () => {
+      await store.setPreferences(
+        'orders',
+        { order: theirs, defaultInstanceId: null, revision: '0' },
+        { requestId: 'other' },
+      );
+      await result.current.manager.moveTo(ids[1], 1);
+      await result.current.manager.moveTo(ids[2], 0);
+      await result.current.manager.resolveConflict(PREFERENCES_KEY, 'reload');
+      // Pressed at once, before React has drawn the list read again.
+      await result.current.manager.resubmit(PREFERENCES_KEY);
+    });
+    await expect(store.getPreferences('orders')).resolves.toMatchObject({
+      order: theirs,
+    });
+  });
+
+  it('lands a conflicted move put again over the other writer’s order, and keeps what it stored', async () => {
+    const { engine, store } = engineWith();
+    const { result } = await managed(engine);
+    const ids = result.current.list.items.map(item => item.id);
+    // The other writer stores one this list has not read; the reader moves
+    // the last saved view to the top of its group.
+    const theirs = [ids[1]!, ids[0]!, 'orders-new', ids[2]!];
+    await store.setPreferences(
+      'orders',
+      { order: theirs, defaultInstanceId: null, revision: '0' },
+      { requestId: 'other' },
+    );
+    await act(async () => {
+      await result.current.manager.moveTo(ids[2]!, 0);
+    });
+    await act(async () => {
+      await result.current.manager.resolveConflict(PREFERENCES_KEY, 'reload');
+    });
+    await act(async () => {
+      await expect(
+        result.current.manager.resubmit(PREFERENCES_KEY),
+      ).resolves.toBe(true);
+    });
+    // The saved views are one group: the moved one leads it now.
+    const { order } = await store.getPreferences('orders');
+    expect(
+      order.filter(id => ids.includes(id) && !id.startsWith('system:')),
+    ).toEqual([ids[2], ids[1]]);
+    expect(order).toContain('orders-new');
+  });
+
   it('has nothing to put again where no intent was kept', async () => {
     const { engine, store } = engineWith();
     const { result } = await managed(engine);

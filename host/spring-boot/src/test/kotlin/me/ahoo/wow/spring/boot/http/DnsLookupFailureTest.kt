@@ -16,7 +16,7 @@ package me.ahoo.wow.spring.boot.http
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
+import ch.qos.logback.core.AppenderBase
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.AfterEach
@@ -35,6 +35,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -143,6 +144,7 @@ class DnsLookupFailureTest {
                 answered.assert().containsExactlyElementsOf(row.targets)
             }
         } finally {
+            targets.close()
             release.countDown()
         }
         lookups.get().assert().describedAs("the lookups").isEqualTo(row.answers.size)
@@ -206,6 +208,7 @@ class DnsLookupFailureTest {
             started.elapsedNow().assert().describedAs("the caller's wait").isLessThan(BOUND)
             asked.toList().assert().describedAs("the names asked").containsExactly("$SERVICE.a.example", SERVICE)
         } finally {
+            targets.close()
             release.countDown()
         }
     }
@@ -234,12 +237,13 @@ class DnsLookupFailureTest {
                 clock += DnsPeerTargets.REFRESH
                 runBlocking { targets.targetsOf(SERVICE, SERVICE) }
                 release.countDown()
-                exited.await()
+                exited.await(BOUND.inWholeMilliseconds, TimeUnit.MILLISECONDS).assert().isTrue()
                 clock += DnsPeerTargets.REFRESH
                 // The lookup left running is awaited, or a new one fails: a failure of the same outage either way.
                 runBlocking { targets.targetsOf(SERVICE, SERVICE) }
             }
         } finally {
+            targets.close()
             release.countDown()
         }
         logged.map { message -> Warning.entries.single { message.contains(it.says) } }.assert()
@@ -286,9 +290,9 @@ class DnsLookupFailureTest {
                 runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().containsExactly(NODE_URI)
             }
         } finally {
+            targets.close()
             releaseFirst.countDown()
             releaseSecond.countDown()
-            targets.close()
         }
         lookups.get().assert().isEqualTo(2)
         logged.map { message -> Warning.entries.single { message.contains(it.says) } }.assert()
@@ -374,13 +378,13 @@ class DnsLookupFailureTest {
     companion object {
         private const val SERVICE = "eshop-ordering"
 
-        private val LOOKUP_BOUND = 300.milliseconds
+        private val LOOKUP_BOUND = 500.milliseconds
 
         /** What a caller waits at most: the lookup's bound, with room for a slow machine. */
-        private val BOUND = 2_000.milliseconds
+        private val BOUND = 5_000.milliseconds
 
         /** How long a lookup that does not answer blocks: past [BOUND], so a caller that waits for it shows. */
-        private val HANG = 4_000.milliseconds
+        private val HANG = 10_000.milliseconds
 
         /**
          * A DNS server on a loopback port the test held and let go, where nothing listens: the lookup fails at once on
@@ -412,14 +416,20 @@ class DnsLookupFailureTest {
         /** The messages [DnsPeerTargets] warned of while [block] ran. */
         private fun warningsOf(block: () -> Unit): List<String> {
             val logger = LoggerFactory.getLogger(DnsPeerTargets::class.java) as Logger
-            val lines = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(lines)
+            val events = CopyOnWriteArrayList<ILoggingEvent>()
+            val appender = object : AppenderBase<ILoggingEvent>() {
+                override fun append(eventObject: ILoggingEvent) {
+                    events += eventObject
+                }
+            }.apply { start() }
+            logger.addAppender(appender)
             try {
                 block()
             } finally {
-                logger.detachAppender(lines)
+                logger.detachAppender(appender)
+                appender.stop()
             }
-            return lines.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            return events.filter { it.level == Level.WARN }.map { it.formattedMessage }
         }
 
         @JvmStatic

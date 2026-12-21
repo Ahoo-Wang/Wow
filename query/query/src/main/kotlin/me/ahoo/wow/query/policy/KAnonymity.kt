@@ -13,17 +13,25 @@
 
 package me.ahoo.wow.query.policy
 
+import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.aggregation.windows
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModelSchema
+import tools.jackson.databind.node.ObjectNode
 
 private const val K_COUNT_PREFIX = "_k_count"
 
@@ -51,50 +59,115 @@ internal val AggregationMetric.windowed: Boolean
 /** Plan produced by [enforceKAnonymity] for an [AggregationQuery]. */
 internal data class KAnonymityPlan(
     val query: AggregationQuery,
-    /** Alias holding the bucket row count for post-query suppression when ungrouped, or `null`. */
+    /** Alias of the count of the group's records, which [hides] judges in every row, or `null`. */
     val countAlias: String? = null,
-    /** Synthetic metric alias added by enforcement that must be stripped from emitted buckets, or `null`. */
-    val stripAlias: String? = null,
-)
+    /** Aliases of the counts of the records each metric is computed from ([computedFrom]), one per distinct set. */
+    val filteredCountAliases: List<String> = emptyList(),
+    /** Synthetic metric aliases added by enforcement that must be stripped from emitted buckets. */
+    val stripAliases: List<String> = emptyList(),
+) {
+    /**
+     * Whether [row] answers for fewer records than [minimum]: its count is below it, or a metric is computed from 1
+     * to [minimum] less 1 of its records (none is no record's value).
+     */
+    fun hides(row: ObjectNode, minimum: Long): Boolean {
+        val count = countAlias?.let { row.get(it)?.asLong() }
+        if (count != null && count < minimum) return true
+        return filteredCountAliases.any { alias -> row.get(alias)?.asLong()?.let { it in 1 until minimum } == true }
+    }
+}
 
 /**
- * Enforces k-anonymity (`minGroupCount > 1`) on [query]: reuses an existing unfiltered `COUNT` metric when
- * present (avoiding extra work and `MAX_METRICS` overflow, and keeping the user's metric intact), otherwise
- * appends a synthetic non-colliding count metric to strip from emitted buckets (or rejects cleanly with 400 when
- * already at [AggregationQuery.MAX_METRICS]).
+ * The records this metric is computed from: those its own filter holds ([AggregationMetric.filter]) and, for a value
+ * of fields, whose every field that [mayBeEmpty] holds a value, since a record that leaves one empty adds nothing to a
+ * numeric function (`SUM`, `AVG`, `MIN`, `MAX` and the others), a `PERCENTILE` or a `DISTINCT_COUNT`. A division by
+ * zero, which is empty too, is not counted out.
  */
-internal fun enforceKAnonymity(query: AggregationQuery, minGroupCount: Int?): KAnonymityPlan {
+private fun AggregationMetric.computedFrom(mayBeEmpty: (QueryField<*>) -> Boolean): FilterExpression {
+    val inputs = when (this) {
+        is AggregationMetric.Numeric -> expression.fields()
+        is AggregationMetric.Percentile -> expression.fields()
+        is AggregationMetric.DistinctCount -> expression.fields()
+        else -> emptyList()
+    }.distinct().filter(mayBeEmpty)
+    val operands = listOf(filter).filter { it !== MatchAllFilter } + inputs.map(IsNotNullFilter::of)
+    return operands.singleOrNull() ?: if (operands.isEmpty()) filter else AndFilter.of(operands)
+}
+
+/**
+ * Whether a record may leave the root [field] empty and a metric filter can say so: its storage grants presence (a
+ * column proven to hold a value does not, and needs no count) and it holds one value (a metric filter names no array).
+ * A field of an element, or one this schema does not know, is not counted out.
+ */
+internal fun QueryModelSchema.mayBeEmpty(field: QueryField<*>): Boolean {
+    val known = field(definition.canonical(field)) ?: return false
+    return known.elementAncestors?.isEmpty() == true &&
+        known.binding(QueryCapability.PRESENCE) != null &&
+        known.effective.inMetricFilter
+}
+
+private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
+    is AggregationExpression.Field -> listOf(field)
+    is AggregationExpression.Binary -> left.fields() + right.fields()
+    is AggregationExpression.DateDiff -> listOf(from, to)
+    else -> emptyList()
+}
+
+/**
+ * Enforces k-anonymity (`minGroupCount > 1`) on [query]: a count of the group's records, and one of the records each
+ * metric is computed from ([computedFrom], over the fields [mayBeEmpty] judges) per distinct set of them. A count the
+ * query declares for such a set is reused (keeping the caller's metric intact); the others are appended under
+ * non-colliding aliases stripped from emitted buckets, or the query is refused with 400 when they do not fit
+ * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count reaches the minimum and each other
+ * count is 0 or reaches it; the caller's own `HAVING`, when an `AND`, keeps its depth. [KAnonymityPlan.hides] checks
+ * each row again.
+ */
+internal fun enforceKAnonymity(
+    query: AggregationQuery,
+    minGroupCount: Int?,
+    mayBeEmpty: (QueryField<*>) -> Boolean,
+): KAnonymityPlan {
     if (minGroupCount == null || minGroupCount <= 1) return KAnonymityPlan(query)
-    val existingCount = query.metrics.firstOrNull {
-        it is AggregationMetric.Count && it.filter === MatchAllFilter
+    // With elements a metric's inputs are an element's: their counts would be of elements, as the group's is.
+    val empty: (QueryField<*>) -> Boolean = if (query.elements.isEmpty()) mayBeEmpty else { _ -> false }
+    val filters = LinkedHashSet<FilterExpression>().apply {
+        add(MatchAllFilter)
+        query.metrics.mapTo(this) { it.computedFrom(empty) }
     }
-    val countAlias: String
-    val stripAlias: String?
-    val metrics: List<AggregationMetric>
-    if (existingCount != null) {
-        countAlias = existingCount.alias
-        stripAlias = null
-        metrics = query.metrics
-    } else {
-        if (query.metrics.size >= AggregationQuery.MAX_METRICS) {
-            throw QueryRequestException(
-                message = "Aggregation query already declares ${query.metrics.size} metrics " +
-                    "(limit ${AggregationQuery.MAX_METRICS}); include an unfiltered count metric or fewer metrics.",
-                code = QueryErrorCodes.INVALID_REQUEST,
-                name = "metrics",
-                problem = QueryErrors.INVALID,
-            )
-        }
-        val existingAliases = query.metrics.mapTo(HashSet()) { it.alias } + query.groupBy.map { it.alias }
-        countAlias = generateSequence(0) { it + 1 }
-            .map { idx -> if (idx == 0) K_COUNT_PREFIX else "${K_COUNT_PREFIX}_$idx" }
-            .first { it !in existingAliases }
-        stripAlias = countAlias
-        metrics = query.metrics + AggregationMetric.Count.of(countAlias)
+    val declared = filters.associateWith { filter ->
+        query.metrics.firstOrNull { it is AggregationMetric.Count && it.filter == filter }?.alias
     }
+    val missing = declared.count { it.value == null }
+    if (query.metrics.size + missing > AggregationQuery.MAX_METRICS) {
+        throw QueryRequestException(
+            message = "Aggregation query declares ${query.metrics.size} metrics " +
+                "(limit ${AggregationQuery.MAX_METRICS}), and a minimum group count needs $missing more to count " +
+                "the records each metric is computed from: use fewer metrics, or fewer distinct metric filters " +
+                "and inputs.",
+            code = QueryErrorCodes.INVALID_REQUEST,
+            name = "metrics",
+            problem = QueryErrors.INVALID,
+        )
+    }
+    val taken = query.metrics.mapTo(HashSet()) { it.alias } + query.groupBy.map { it.alias }
+    val fresh = generateSequence(0) { it + 1 }
+        .map { idx -> if (idx == 0) K_COUNT_PREFIX else "${K_COUNT_PREFIX}_$idx" }
+        .filter { it !in taken }
+        .iterator()
+    val added = mutableListOf<AggregationMetric>()
+    val aliases = declared.map { (filter, alias) ->
+        alias ?: fresh.next().also { added += AggregationMetric.Count.of(it, filter) }
+    }
+    val countAlias = aliases.first()
+    val filteredCountAliases = aliases.drop(1)
     val combinedHaving = if (query.groupBy.isNotEmpty()) {
-        val kHaving = HavingExpression.gte(countAlias, minGroupCount.toLong())
-        query.having?.let { it and kHaving } ?: kHaving
+        val minimum = minGroupCount.toLong()
+        val noneOrEnough = filteredCountAliases.map {
+            HavingExpression.or(HavingExpression.eq(it, 0L), HavingExpression.gte(it, minimum))
+        }
+        val own = (query.having as? HavingExpression.And)?.operands ?: listOfNotNull(query.having)
+        val bounds = own + HavingExpression.gte(countAlias, minimum) + noneOrEnough
+        bounds.singleOrNull() ?: HavingExpression.and(*bounds.toTypedArray())
     } else {
         query.having
     }
@@ -102,10 +175,10 @@ internal fun enforceKAnonymity(query: AggregationQuery, minGroupCount: Int?): KA
         filter = query.filter,
         elements = query.elements,
         groupBy = query.groupBy,
-        metrics = metrics,
+        metrics = query.metrics + added,
         sort = query.sort,
         limit = query.limit,
         having = combinedHaving,
     )
-    return KAnonymityPlan(rewritten, countAlias = countAlias, stripAlias = stripAlias)
+    return KAnonymityPlan(rewritten, countAlias, filteredCountAliases, added.map { it.alias })
 }

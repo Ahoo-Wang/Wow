@@ -2121,6 +2121,9 @@ export function panelsOf(config: Pick<DashboardViewConfig, 'panels'>): readonly 
 export function panelTab(config: Pick<DashboardViewConfig, 'tabs'>, panel: Pick<DashboardPanel, 'tab'>): string | null;
 
 // @public
+export type PanelTime = (panel: DashboardViewPanel) => FieldDefinition | null | undefined;
+
+// @public
 interface ParallelData {
     metrics: string[];
     omitted: number;
@@ -2988,6 +2991,9 @@ export function withRootSearch(tree: FilterTree, field: string, text: string): F
 
 // @public
 export function withScopeFilter<C extends DataViewConfig>(config: C, scope: FilterTree | null): C;
+
+// @public
+export function withTimeBindings(config: DashboardViewConfig, timeOf: PanelTime): DashboardViewConfig;
 
 // @public
 export function wordReferences(text: string, word: (fn: MetricFunction, label: string, condition?: Pick<MetricCondition, 'value'>) => string): string;

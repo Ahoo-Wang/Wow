@@ -34,9 +34,11 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.childFilters
@@ -133,11 +135,29 @@ internal data class PreviousStep(
                 operand is FieldPredicate && operand.field == field -> shift(operand, temporal) ?: return null
                 // An AND within the AND is the same one: the events model holds each body condition in its own.
                 operand is AndFilter -> shift(operand, temporal, field) ?: return null
+                // A date's `in`, `ne` and `not-in`, lowered to its milliseconds' ranges (#10166).
+                operand.isSetOn(field) -> shiftSet(operand, temporal) ?: return null
                 operand.conditions(field) -> return null
                 else -> operand
             }
         }
         return if (filter is AndFilter) AndFilter(shifted) else shifted.single()
+    }
+
+    /** Whether this is an `or` or a `nor` of conditions on [field] alone. */
+    private fun FilterExpression.isSetOn(field: QueryField<*>): Boolean = setOperands()
+        ?.let { operands -> operands.isNotEmpty() && operands.all { it is FieldPredicate && it.field == field } } == true
+
+    private fun FilterExpression.setOperands(): List<FilterExpression>? = when (this) {
+        is OrFilter -> operands
+        is NorFilter -> operands
+        else -> null
+    }
+
+    /** [set], an `or` or a `nor` of conditions on the field, with each moved back; `null` when one cannot be. */
+    private fun shiftSet(set: FilterExpression, temporal: Temporal?): FilterExpression? {
+        val shifted = checkNotNull(set.setOperands()).map { shift(it as FieldPredicate, temporal) ?: return null }
+        return if (set is OrFilter) OrFilter(shifted) else NorFilter(shifted)
     }
 
     /**

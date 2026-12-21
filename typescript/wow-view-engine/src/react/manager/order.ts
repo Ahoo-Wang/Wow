@@ -157,3 +157,13 @@ export function planMoveTo(
   });
   return { order, visible: shown };
 }
+
+/** `ids` in the order another writer stored, what it does not name after it. */
+export function ranked(
+  ids: readonly string[],
+  order: readonly string[],
+): string[] {
+  const held = new Set(ids);
+  const named = order.filter(id => held.delete(id));
+  return [...named, ...held];
+}
