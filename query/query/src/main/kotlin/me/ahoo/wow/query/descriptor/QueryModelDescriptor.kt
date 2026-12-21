@@ -197,6 +197,11 @@ data class AnalysisDescriptor(
     val expressions: Boolean,
     val having: HavingDescriptor,
     val sort: AnalysisSortDescriptor,
+    /**
+     * Whether a `DATE_HISTOGRAM` group may be `dense`, every bucket of its range returned. A `DATE_PART` group may be
+     * dense wherever a field's `aggregate.groups` lists `DATE_PART`, whatever this says: the engine fills its fixed
+     * domain itself, on every storage.
+     */
     val dense: Boolean,
     /** The calendar units a `DATE_HISTOGRAM` group may bucket by. */
     val dateUnits: List<AggregationDateUnit>,

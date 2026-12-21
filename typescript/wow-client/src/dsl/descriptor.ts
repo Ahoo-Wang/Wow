@@ -293,8 +293,9 @@ export interface AnalysisDescriptor {
   /** What result rows may be sorted by. */
   sort: AnalysisSortDescriptor;
   /**
-   * Whether a date histogram or a date part group may fill its empty
-   * buckets (`dense`).
+   * Whether a date histogram group may fill its empty buckets (`dense`). A
+   * date part group may be dense wherever a field lists `date-part`: the
+   * engine fills it on every storage.
    */
   dense: boolean;
   /** The calendar units a `DATE_HISTOGRAM` group may bucket by. */

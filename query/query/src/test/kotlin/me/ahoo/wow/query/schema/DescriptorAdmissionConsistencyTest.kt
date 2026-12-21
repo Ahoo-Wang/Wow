@@ -347,17 +347,32 @@ class DescriptorAdmissionConsistencyTest {
             }
         }
 
-    /** DERIVED is listed exactly where the entry admits it: an expensive metric, refused without expensive operators. */
+    /**
+     * DERIVED is listed exactly where the entry admits it (an expensive metric, refused without expensive operators);
+     * a dense DATE_PART exactly where the field lists the `date-part` group, since the core fills its fixed domain on
+     * every storage, whatever `analysis.dense` says of DATE_HISTOGRAM.
+     */
     @TestFactory
-    fun `a derived metric is listed exactly when admitted`(): List<DynamicTest> =
+    fun `a derived metric and a dense date part are listed exactly when admitted`(): List<DynamicTest> =
         schemas.flatMap { (schemaName, schema) ->
             budgets.flatMap { (budgetName, budget) ->
                 val descriptor = schema.describe(budget, defaultListSize = null)
                 val count = AggregationMetric.Count("count")
                 val derived = AggregationMetric.Derived("d", DerivedExpression.MetricRef("count"))
+                val hour = AggregationGroup.DatePart(
+                    QueryField("state.createdAt"),
+                    "h",
+                    AggregationDatePart.HOUR_OF_DAY,
+                    dense = true,
+                )
+                val datePart = descriptor.fields.first { it.path == "state.createdAt" }.aggregate?.groups
+                    ?.contains("date-part") == true
                 listOf(
                     Case("metric derived", "derived" in descriptor.analysis.metrics) {
                         aggregate(AggregationQuery(metrics = listOf(count, derived)), schema, budget)
+                    },
+                    Case("dense DATE_PART", datePart) {
+                        aggregate(AggregationQuery(groupBy = listOf(hour), metrics = listOf(count)), schema, budget)
                     },
                 ).map { test("$schemaName, $budgetName", it) }
             }
