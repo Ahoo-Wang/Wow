@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.query.schema
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.spi.json.query.EventFields
 
 /** An original value node and the path evidence used to reach it. */
 internal data class QueryValueMatch(
@@ -24,67 +26,119 @@ internal data class QueryValueMatch(
     val path: QueryPathTemplate,
 )
 
+/** Shared witness emitted when a path descends into a free object whose properties have no declared type. */
+private val UNKNOWN_VALUE = QueryValueSchema(QueryValueKind.UNKNOWN)
+
+/**
+ * Whether this value is a free JSON object (`{"type": "object"}`, an `ObjectNode`): an open object with no declared
+ * properties and no `additionalProperties`, which may hold any JSON type under any name.
+ */
+@InternalWowApi
+val QueryValueSchema.isFreeObject: Boolean
+    get() = kind == QueryValueKind.OBJECT &&
+        properties.isEmpty() &&
+        unqueried.isEmpty() &&
+        additionalProperties == null &&
+        declaredNames == null
+
 /**
  * Looks up a logical path. Symbolic keys select only the map default; named overrides
  * are separate concrete paths. Logical key slots follow path order, unlike physical templates.
  * An incomplete match witnesses an unknown suffix, never a binding for that suffix.
+ *
+ * A free object ([isFreeObject]) may hold any JSON value at any name below it, so descending into one witnesses an
+ * incomplete [QueryValueKind.UNKNOWN] match just as an opaque value does (#10196): a path another branch types beside
+ * it then takes no comparison, sort, aggregation or presence, while a path no branch types stays unknown. An event
+ * variant's body root (`variant != null`, property `body`, or [ignoreFreeRoot] when looking up directly on a body) is
+ * exempt when the whole body is a free object (an undescribed or system event, which the events guard excludes).
  *
  * A name the schema marks write-only is no field and no map's key (#7711). Where a union's alternatives are read
  * one beside the other (the events model's bodies, one per event), a name that any alternative removes at its
  * position is no field of any of them, as [QuerySchemaMerger]'s patch refuses it: a stored value does not say which
  * alternative reads it, so a condition on the name would compare the value the removing alternative never answers.
  */
-@Suppress("CyclomaticComplexMethod") // Exhaustive traversal of the six value shapes.
-internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMatch> {
+internal fun QueryValueSchema.lookup(
+    path: QueryPathTemplate,
+    ignoreFreeRoot: Boolean = false,
+): List<QueryValueMatch> {
     require(path.hasOrderedKeys) { "Logical path key slots must follow path order." }
-    val logicalPath = ArrayList<QueryPathSegment>()
-    val keys = ArrayList<QueryPathSegment>()
-    val ancestors = ArrayList<QueryPathTemplate>()
-    var removed = false
-    val matches = buildList {
-        fun visit(value: QueryValueSchema, offset: Int) {
-            if (offset == path.segments.size || value.kind == QueryValueKind.UNKNOWN) {
-                add(
-                    QueryValueMatch(
-                        value = value,
-                        keys = java.util.List.copyOf(keys),
-                        elementAncestors = java.util.List.copyOf(ancestors),
-                        complete = offset == path.segments.size,
-                        path = if (ancestors.isEmpty()) path else QueryPathTemplate(logicalPath),
-                    ),
-                )
-                return
-            }
-            val segment = path.segments[offset]
-            when (value.kind) {
-                QueryValueKind.UNION -> value.alternatives.forEach { visit(it, offset) }
-                QueryValueKind.ARRAY -> {
-                    ancestors.add(QueryPathTemplate(logicalPath))
-                    logicalPath.add(QueryPathSegment.Item)
-                    visit(checkNotNull(value.items), if (segment == QueryPathSegment.Item) offset + 1 else offset)
-                    logicalPath.removeAt(logicalPath.lastIndex)
-                    ancestors.removeAt(ancestors.lastIndex)
-                }
-                QueryValueKind.OBJECT -> {
-                    if (segment == QueryPathSegment.Item) return
-                    if ((segment as? QueryPathSegment.Property)?.name in value.removedNames) {
-                        removed = true
-                        return
-                    }
-                    val named = (segment as? QueryPathSegment.Property)?.let { value.properties[it.name] }
-                    val child = named ?: value.additionalProperties ?: return
-                    logicalPath.add(segment)
-                    if (named == null) keys.add(segment)
-                    visit(child, offset + 1)
-                    if (named == null) keys.removeAt(keys.lastIndex)
-                    logicalPath.removeAt(logicalPath.lastIndex)
-                }
-                else -> Unit
-            }
-        }
-        visit(this@lookup, 0)
+    return QueryValueLookupWalk(path).run(this, ignoreFreeRoot)
+}
+
+private class QueryValueLookupWalk(private val path: QueryPathTemplate) {
+    private val logicalPath = ArrayList<QueryPathSegment>()
+    private val keys = ArrayList<QueryPathSegment>()
+    private val ancestors = ArrayList<QueryPathTemplate>()
+    private val matches = ArrayList<QueryValueMatch>()
+    private var removed = false
+
+    fun run(root: QueryValueSchema, ignoreFreeRoot: Boolean): List<QueryValueMatch> {
+        visit(root, 0, ignoreFree = ignoreFreeRoot)
+        return if (removed) emptyList() else matches
     }
-    return if (removed) emptyList() else matches
+
+    private fun record(value: QueryValueSchema, complete: Boolean) {
+        matches.add(
+            QueryValueMatch(
+                value = value,
+                keys = java.util.List.copyOf(keys),
+                elementAncestors = java.util.List.copyOf(ancestors),
+                complete = complete,
+                path = if (ancestors.isEmpty()) path else QueryPathTemplate(logicalPath),
+            ),
+        )
+    }
+
+    private fun visit(value: QueryValueSchema, offset: Int, ignoreFree: Boolean) {
+        if (offset == path.segments.size || value.kind == QueryValueKind.UNKNOWN) {
+            record(value, offset == path.segments.size)
+            return
+        }
+        val segment = path.segments[offset]
+        when (value.kind) {
+            QueryValueKind.UNION -> value.alternatives.forEach { visit(it, offset, ignoreFree = false) }
+            QueryValueKind.ARRAY -> visitArray(value, segment, offset)
+            QueryValueKind.OBJECT -> visitObject(value, segment, offset, ignoreFree)
+            else -> Unit
+        }
+    }
+
+    private fun visitArray(value: QueryValueSchema, segment: QueryPathSegment, offset: Int) {
+        ancestors.add(QueryPathTemplate(logicalPath))
+        logicalPath.add(QueryPathSegment.Item)
+        visit(
+            checkNotNull(value.items),
+            if (segment == QueryPathSegment.Item) offset + 1 else offset,
+            ignoreFree = false,
+        )
+        logicalPath.removeAt(logicalPath.lastIndex)
+        ancestors.removeAt(ancestors.lastIndex)
+    }
+
+    private fun visitObject(
+        value: QueryValueSchema,
+        segment: QueryPathSegment,
+        offset: Int,
+        ignoreFree: Boolean,
+    ) {
+        if (segment == QueryPathSegment.Item) return
+        val property = (segment as? QueryPathSegment.Property)?.name
+        if (property in value.removedNames) {
+            removed = true
+            return
+        }
+        val named = property?.let { value.properties[it] }
+        val child = named ?: value.additionalProperties
+        if (child == null) {
+            if (value.isFreeObject && !ignoreFree) record(UNKNOWN_VALUE, complete = false)
+            return
+        }
+        logicalPath.add(segment)
+        if (named == null) keys.add(segment)
+        visit(child, offset + 1, ignoreFree = value.variant != null && property == EventFields.BODY)
+        if (named == null) keys.removeAt(keys.lastIndex)
+        logicalPath.removeAt(logicalPath.lastIndex)
+    }
 }
 
 /** Visits each real node once per tree position, retaining union branches at the same path. */
