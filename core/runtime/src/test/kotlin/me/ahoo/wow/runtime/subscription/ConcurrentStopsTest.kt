@@ -205,7 +205,8 @@ class ConcurrentStopsTest {
         checkpoints.cancelling = setOf(cancelled)
         checkpoints.saves.clear()
         val thrown = runCatching { runtime.stop() }.exceptionOrNull()
-        thrown.assert().isInstanceOf(CancellationException::class.java)
+        thrown.assert().isInstanceOf(IllegalStateException::class.java)
+        thrown?.cause.assert().isInstanceOf(CancellationException::class.java)
         checkpoints.saves.map { it.partition }.toSet().assert().containsExactly(1 - cancelled)
         checkpoints.cancelling = emptySet()
     }

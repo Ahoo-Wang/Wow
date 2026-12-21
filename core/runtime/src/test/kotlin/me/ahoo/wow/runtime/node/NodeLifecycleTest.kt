@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.Deposit
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
@@ -269,7 +270,7 @@ class NodeLifecycleTest {
     @Test
     fun `stepOut quietly should pass a step's cancellation and stop on the bound's (#10056)`(): Unit = runBlocking {
         val ownSnapshots = mockk<SnapshotMaintenance>(relaxed = true) {
-            coEvery { stop() } throws CancellationException("snapshot store timed out")
+            coEvery { stop() } throws CancellationException("snapshot store timed out") andThen Unit
         }
         val ownWalks = mockk<AccessWalking>(relaxed = true)
         val ownLifecycle = mockedLifecycle(
@@ -281,17 +282,30 @@ class NodeLifecycleTest {
         coVerify(exactly = 1) { ownWalks.stop() }
         ownLifecycle.stop()
 
+        val releaseHanging = CompletableDeferred<Unit>()
         val hangingSnapshots = mockk<SnapshotMaintenance>(relaxed = true) {
-            coEvery { stop() } coAnswers { CompletableDeferred<Unit>().await() }
+            coEvery { stop() } coAnswers { releaseHanging.await() }
         }
         val skippedWalks = mockk<AccessWalking>(relaxed = true)
-        val bounded = fastNodeOptions().copyWith(cluster = fastOptions(reconcileTimeout = 50.milliseconds))
+        val bounded = fastNodeOptions().copyWith(
+            cluster = ClusterOptions(
+                leaseTtl = 30.milliseconds,
+                renewInterval = 10.milliseconds,
+                memberTtl = 30.milliseconds,
+                heartbeatInterval = 10.milliseconds,
+                reconcileInterval = 10.milliseconds,
+                routeRefreshInterval = 10.milliseconds,
+                drainTimeout = 20.milliseconds,
+                reconcileTimeout = 50.milliseconds,
+            ),
+        )
         val boundedContext = mockedContext(snapshotMaintenance = hangingSnapshots, accessWalking = skippedWalks)
         val boundedLifecycle = mockedLifecycle(linkedMapOf(BANK to boundedContext), options = bounded)
         boundedLifecycle.start(standby = true)
         boundedLifecycle.stepOut(fatal)
         coVerify(exactly = 1) { hangingSnapshots.stop() }
         coVerify(exactly = 0) { skippedWalks.stop() }
+        releaseHanging.complete(Unit)
         boundedLifecycle.stop()
     }
 
