@@ -44,7 +44,7 @@ import {
   openedPanelRefusal,
   withheldOnBoard,
 } from './withheldBoard.js';
-import { holdsShownMask, maskedDefaultRefusal } from './withheldToken.js';
+import { hiddenDefaultRefusal, holdsShownMask } from './withheldToken.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -462,7 +462,7 @@ export function createDashboardControlTool(
         if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
           return discardRefusal('Reverting the dashboard', binding.targetId);
         }
-        const masked = maskedDefaultRefusal(args, name =>
+        const masked = hiddenDefaultRefusal(args, name =>
           hidesFilter(name, binding.runtime, binding.engine),
         );
         if (masked) return masked;

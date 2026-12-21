@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ToolJsonObject } from '../../src/core/contract.js';
+import type { ToolJsonObject, ToolJsonValue } from '../../src/core/contract.js';
 import type {
   AnalysisViewConfig,
   DashboardField,
@@ -523,5 +523,34 @@ describe('a board’s filter wired to a withheld field', () => {
         },
       }),
     ).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+
+  it('takes no default from a tool, whatever the value, and answers alike', async () => {
+    const { call, runtime } = await openBoard(withDefault());
+    const update = (defaultValue: ToolJsonValue) =>
+      call('dashboard_control', {
+        action: 'manage_filter',
+        filterSpec: { op: 'update', name: 'who', defaultValue },
+      });
+    const answers = [
+      await update([PHONE]),
+      await update(['13900000000']),
+      await update(null),
+    ];
+    for (const answer of answers)
+      expect(answer).toMatchObject({ ok: false, code: 'forbidden' });
+    // The stored value and another are refused in the same words.
+    expect(answers[0]).toEqual(answers[1]);
+    const who = runtime
+      .getSnapshot()
+      .draft.fields?.find(field => field.name === 'who');
+    expect(who?.default).toEqual([PHONE]);
+    // What is not the default is still the tool's to change.
+    expect(
+      await call('dashboard_control', {
+        action: 'manage_filter',
+        filterSpec: { op: 'update', name: 'who', required: true },
+      }),
+    ).toMatchObject({ ok: true });
   });
 });

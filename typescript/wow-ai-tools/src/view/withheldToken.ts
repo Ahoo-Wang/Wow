@@ -99,16 +99,24 @@ export const MASKED_SEARCH: ToolJsonObject = toolError(
   },
 );
 
-/** Refuses `manage_filter` when `defaultValue` is `[REDACTED]` on a hidden filter. */
-export function maskedDefaultRefusal(
+/**
+ * Refuses `manage_filter` giving `defaultValue` to a filter that hides its
+ * value: the mask is no value, and any other default — `null` included — is
+ * the user's to set, refused in the same words whatever it is.
+ */
+export function hiddenDefaultRefusal(
   args: ToolJsonObject,
   hides: (name: string) => boolean,
 ): ToolJsonObject | undefined {
   const spec = args.filterSpec;
-  return isRecordObject(spec) &&
-    holdsShownMask(spec.defaultValue) &&
-    typeof spec.name === 'string' &&
-    hides(spec.name)
+  if (
+    !isRecordObject(spec) ||
+    spec.defaultValue === undefined ||
+    typeof spec.name !== 'string' ||
+    !hides(spec.name)
+  )
+    return undefined;
+  return holdsShownMask(spec.defaultValue)
     ? toolError(
         'invalid_arguments',
         'filterSpec.defaultValue was given the mask a withheld value is shown as, not a value.',
@@ -116,7 +124,13 @@ export function maskedDefaultRefusal(
           hint: 'Leave defaultValue out to keep the one set, or pass the value the user gives.',
         },
       )
-    : undefined;
+    : toolError(
+        'forbidden',
+        `Filter "${spec.name}" hides its value: its default is the user's to set.`,
+        {
+          hint: 'Leave defaultValue out, or ask the user to set the default in the interface.',
+        },
+      );
 }
 
 /** Refuses drilling or pressing a row whose withheld group value is `[REDACTED]`. */
