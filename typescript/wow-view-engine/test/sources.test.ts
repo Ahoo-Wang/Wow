@@ -22,13 +22,16 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  MemoryViewStore,
+  ViewEngine,
+  defaultAnalysisConfig,
   localSource,
   scopedSource,
   snapshotSource,
   type RecordData,
   type ViewSource,
 } from '../src/index.js';
-import { deferred } from './fixtures.js';
+import { deferred, ordersDefinition } from './fixtures.js';
 
 const ALL = filter.matchAll();
 
@@ -337,6 +340,266 @@ describe('localSource', () => {
       { type: 'CUSTOM', members: 12 },
       { type: 'SYSTEM', members: 5 },
     ]);
+  });
+
+  it.each([
+    ['is-empty-string', filter.isEmptyString('name'), ['1']],
+    ['is-not-empty-string', filter.isNotEmptyString('name'), ['2']],
+  ])('tells a blank text from none: %s', async (_op, asked, ids) => {
+    const source = localSource([
+      { id: '1', name: '' },
+      { id: '2', name: 'x' },
+      { id: '3', name: null },
+      { id: '4' },
+    ]);
+    const page = await source.paged({ filter: asked });
+    expect(page.list.map(row => (row as RecordData).id)).toEqual(ids);
+  });
+
+  it('takes a first and a last value by the field that orders them', async () => {
+    const source = localSource([
+      { at: 2, stock: 20 },
+      { at: 3, stock: 30 },
+      { at: 1, stock: 10 },
+      { stock: 99 },
+    ]);
+    const { rows } = await source.aggregate({
+      metrics: [
+        aggregation.first('stock', 'opening', { orderBy: 'at' }),
+        aggregation.last('stock', 'closing', { orderBy: 'at' }),
+      ],
+    });
+    expect(rows).toEqual([{ opening: 10, closing: 30 }]);
+  });
+
+  it('groups what has no value under the key the query gives it', async () => {
+    const definition = ordersDefinition();
+    const source = localSource([
+      { id: '1', warehouse: 'CN' },
+      { id: '2', warehouse: null },
+      { id: '3' },
+    ]);
+    const { rows } = await source.aggregate({
+      groupBy: [{ ...byName, field: 'warehouse', missingKey: '-' } as never],
+      metrics: [count],
+    });
+    // In the server's order: each group ascending.
+    expect(rows).toEqual([
+      { name: '-', n: 2 },
+      { name: 'CN', n: 1 },
+    ]);
+    // The engine's own first analysis asks so of every text field.
+    const engine = new ViewEngine({
+      resources: [{ definition, source }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = engine.create('orders', {
+      title: 'By warehouse',
+      audience: 'personal',
+      config: defaultAnalysisConfig(definition, engine.limits),
+    });
+    runtime.apply();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+  });
+
+  it.each([
+    ['below', filter.lt('a', 5), ['2']],
+    ['at most', filter.lte('a', 5), ['2']],
+    ['above', filter.gt('a', 5), ['3']],
+    ['between', filter.between('a', 0, 5), ['2']],
+  ])(
+    'holds no value, and a number kept as text, to the range asked: %s',
+    async (_what, asked, ids) => {
+      const source = localSource([
+        { id: '1', a: null },
+        { id: '2', a: 4 },
+        { id: '3', a: '12.50' },
+        { id: '4' },
+      ]);
+      const page = await source.paged({ filter: asked });
+      expect(page.list.map(row => (row as RecordData).id)).toEqual(ids);
+    },
+  );
+
+  it('keeps text of digits text, and compares a number kept as text with a number', async () => {
+    const source = localSource([
+      { id: '1', code: '9', amount: '12.50' },
+      { id: '2', code: '10', amount: 4 },
+      { id: '3', code: '1a', amount: null },
+    ]);
+    const ids = async (query: object) =>
+      (await source.paged({ filter: ALL, ...query })).list.map(
+        row => (row as RecordData).id,
+      );
+    expect(await ids({ sort: [{ field: 'code', direction: 'asc' }] })).toEqual([
+      '2',
+      '3',
+      '1',
+    ]);
+    expect(
+      await ids({ filter: { op: 'gt', field: 'code', value: '5' } }),
+    ).toEqual(['1']);
+    expect(
+      await ids({ filter: { op: 'eq', field: 'amount', value: 12.5 } }),
+    ).toEqual(['1']);
+    expect(
+      await ids({ filter: { op: 'in', field: 'amount', values: [12.5, 4] } }),
+    ).toEqual(['1', '2']);
+    expect(
+      await ids({ filter: { op: 'ne', field: 'amount', value: 12.5 } }),
+    ).toEqual(['2', '3']);
+  });
+
+  it('reads a time before or after now by its offset', async () => {
+    const now = Date.now();
+    const source = localSource([{ id: '1', t: now - 10 * 60_000 }]);
+    const ids = async (op: string, offset: string) =>
+      (
+        await source.paged({ filter: { op, field: 't', offset } as never })
+      ).list.map(row => (row as RecordData).id);
+    expect(await ids('before-now', 'PT0S')).toEqual(['1']);
+    expect(await ids('before-now', '-PT30M')).toEqual([]);
+    expect(await ids('after-now', '-PT30M')).toEqual(['1']);
+    expect(await ids('after-now', 'P1DT2H')).toEqual([]);
+    await expect(ids('before-now', 'P1M')).rejects.toThrow(
+      'localSource does not answer',
+    );
+  });
+
+  it('searches the fields it is given for one term or a phrase, and refuses the rest', async () => {
+    const source = localSource([{ id: '1', name: 'Red apple pie' }]);
+    const ids = async (search: object) =>
+      (
+        await source.paged({ filter: { op: 'search', ...search } as never })
+      ).list.map(row => (row as RecordData).id);
+    expect(await ids({ query: 'apple', fields: ['name'] })).toEqual(['1']);
+    expect(
+      await ids({ query: 'red apple', fields: ['name'], mode: 'phrase' }),
+    ).toEqual(['1']);
+    for (const search of [
+      { query: 'apple' },
+      { query: 'apple red', fields: ['name'] },
+    ])
+      await expect(ids(search)).rejects.toThrow('localSource does not answer');
+  });
+
+  it('answers a group of rows as the server does when the query names no limit or order', async () => {
+    const source = localSource(
+      Array.from({ length: 150 }, (_, i) => ({ k: 150 - i })),
+    );
+    const { rows } = await source.aggregate({
+      groupBy: [{ type: AggregationGroupType.TERMS, field: 'k', alias: 'k' }],
+      metrics: [aggregation.count('n')],
+    } as never);
+    expect(rows).toHaveLength(100);
+    expect((rows as { k: number }[]).slice(0, 3).map(row => row.k)).toEqual([
+      1, 2, 3,
+    ]);
+  });
+
+  it('shares the next load though one let go ends during it', async () => {
+    const gates = [deferred<RecordData[]>(), deferred<RecordData[]>()];
+    const loader = vi.fn(() => gates[loader.mock.calls.length - 1]!.promise);
+    const source = localSource(loader, { cache: true });
+    const left = new AbortController();
+    const first = source.paged({ filter: ALL }, { signal: left.signal });
+    await Promise.resolve();
+    left.abort();
+    await expect(first).rejects.toThrow();
+    const second = source.paged({ filter: ALL });
+    await Promise.resolve();
+    gates[0]!.resolve([{ id: 'old' }]);
+    await new Promise(resolve => setTimeout(resolve));
+    const third = source.paged({ filter: ALL });
+    gates[1]!.resolve([{ id: 'new' }]);
+    expect((await second).list).toEqual([{ id: 'new' }]);
+    expect((await third).list).toEqual([{ id: 'new' }]);
+    expect((await source.paged({ filter: ALL })).list).toEqual([{ id: 'new' }]);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  const byDay = {
+    type: AggregationGroupType.DATE_HISTOGRAM,
+    field: 'at',
+    alias: 'day',
+    unit: 'DAY',
+  };
+  const count = aggregation.count('n');
+  const byName = {
+    type: AggregationGroupType.TERMS,
+    field: 'name',
+    alias: 'name',
+  };
+  const unknown = { op: 'NOT_YET_KNOWN', field: 'name' };
+  it.each([
+    ['an unknown operator', { filter: unknown, metrics: [count] }],
+    [
+      'one inside a nor',
+      { filter: { op: 'NOR', operands: [unknown] }, metrics: [count] },
+    ],
+    [
+      'one of a metric’s own filter',
+      { metrics: [{ ...count, filter: unknown }] },
+    ],
+    ['an operator of no field', { filter: { op: 'X' }, metrics: [count] }],
+    ['a date histogram', { groupBy: [byDay], metrics: [count] }],
+    [
+      'a group by a computed value',
+      {
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            alias: 'x',
+            expression: aggregation.field('name'),
+          },
+        ],
+        metrics: [count],
+      },
+    ],
+    [
+      'a having',
+      {
+        groupBy: [byName],
+        metrics: [count],
+        having: aggregation.having.gt('n', 3),
+      },
+    ],
+    ['elements', { elements: [{ path: 'lines' }], metrics: [count] }],
+    [
+      'a percentile',
+      {
+        metrics: [
+          aggregation.percentile(aggregation.field('at'), 'p', {
+            percentile: 95,
+          }),
+        ],
+      },
+    ],
+    [
+      'a standard deviation',
+      { metrics: [aggregation.stddev(aggregation.field('at'), 's')] },
+    ],
+    [
+      'a computed value',
+      {
+        metrics: [
+          aggregation.sum(
+            {
+              type: 'CONSTANT',
+              value: 1,
+            } as never,
+            's',
+          ),
+        ],
+      },
+    ],
+  ])('refuses what it does not work out: %s', async (_what, query) => {
+    const source = localSource([{ at: 1, name: 'x' }]);
+    await expect(source.aggregate(query as never)).rejects.toThrow(
+      'localSource does not answer',
+    );
   });
 
   it('aggregates exact-text numbers in SUM, AVG, MIN and MAX (#9154)', async () => {

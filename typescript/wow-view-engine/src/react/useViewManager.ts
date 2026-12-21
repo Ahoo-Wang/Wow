@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   audienceOf,
   type ViewAudience,
@@ -31,6 +31,7 @@ import { UNSENT } from './writes.js';
 import {
   groupIndexOf,
   planMoveTo,
+  ranked,
   sameOrder,
   type OptimisticOrder,
 } from './manager/order.js';
@@ -303,6 +304,12 @@ export function useViewManager(
     [audiences, current],
   );
 
+  // The rows of now for a move put again, which a press asks for much later.
+  const latest = useRef({ audiences, full, rendered });
+  useEffect(() => {
+    latest.current = { audiences, full, rendered };
+  }, [audiences, full, rendered]);
+
   const moveTo = useCallback(
     (id: string, index: number) => {
       const { visible, order: from } = current();
@@ -318,12 +325,29 @@ export function useViewManager(
       // The whole order goes, not the one pair that moved: the server holds
       // a list, not a diff.
       const put = () => engine.reorder(definitionId, planned.order);
+      // Put again after a conflict, the move is planned over the order read
+      // since: the one planned here would take the other writer's back.
+      // The list on screen may not have caught up with that order yet.
+      const again = async () => {
+        const { order } = await engine.preferences(definitionId);
+        const rows = latest.current;
+        // Over the stored order joined with the rows: an id the other
+        // writer stored that the list has not read keeps its place.
+        const next = planMoveTo(
+          ranked(rows.rendered, order),
+          ranked([...new Set([...order, ...rows.full])], order),
+          rows.audiences,
+          id,
+          index,
+        );
+        if (next) await engine.reorder(definitionId, next.order);
+      };
       const landed = run(
         PREFERENCES_KEY,
         preferencesIntent({ order: planned.order }),
         'view.preferences.failed',
         put,
-        { again: put },
+        { again },
       );
       void landed.then(ok => {
         // A move that never landed leaves the list where it was, so the
