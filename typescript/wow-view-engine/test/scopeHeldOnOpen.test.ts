@@ -19,7 +19,8 @@ import {
   type FilterTree,
   type RecordViewRuntime,
 } from '../src/index.js';
-import { scopeHandedOn } from '../src/runtime/scopeHold.js';
+import { blankScopeIssues } from '../src/runtime/scope.js';
+import { ScopeHold, scopeHandedOn } from '../src/runtime/scopeHold.js';
 import {
   ordersDefinition,
   recordConfig,
@@ -43,13 +44,19 @@ describe('a view opened on a scope its definition refuses', () => {
   };
 
   /** A view made under `scopeFilter`, as the engine opens one: applied at once. */
-  function openedOn({ scopeFilter }: { scopeFilter: FilterTree }) {
+  function openedOn({
+    scopeFilter,
+    definition = ordersDefinition(),
+  }: {
+    scopeFilter: FilterTree;
+    definition?: ReturnType<typeof ordersDefinition>;
+  }) {
     const source = testSource({
       cursor: vi.fn(() => Promise.reject(new Error('not asked'))),
       aggregate: vi.fn(() => Promise.reject(new Error('not asked'))),
     });
     const engine = new ViewEngine({
-      resources: resourcesOf([ordersDefinition()], () => source),
+      resources: resourcesOf([definition], () => source),
       store: new MemoryViewStore(),
     });
     const runtime = engine.create('orders', {
@@ -140,6 +147,75 @@ describe('a view opened on a scope its definition refuses', () => {
       expect(source.aggregate).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    [
+      'one nested past every limit',
+      () => {
+        let tree: unknown = {
+          op: 'and',
+          children: [{ field: 'warehouse', operator: 'eq', value: '' }],
+        };
+        for (let i = 0; i < 20_000; i += 1)
+          tree = { op: 'and', children: [tree] };
+        return tree;
+      },
+    ],
+  ])('refuses at once a scope of no shape: %s', (_what, scope) => {
+    const { runtime } = openedOn({ scopeFilter: scope() as FilterTree });
+    expect(runtime.refusedScopeFilter.map(found => found.code).join()).toMatch(
+      /filter\.tree\./,
+    );
+    expect(runtime.getSnapshot().query.error?.code).toBe(
+      'runtime.scope.refused',
+    );
+  });
+
+  it.each([[''], [null], [[]]])(
+    'is held by an enum field narrowed to no value: %j',
+    value => {
+      const base = ordersDefinition();
+      const { runtime, source } = openedOn({
+        scopeFilter: {
+          op: 'and',
+          children: [{ field: 'state', operator: 'eq', value }],
+        } as unknown as FilterTree,
+        definition: {
+          ...base,
+          fields: [
+            ...base.fields,
+            {
+              name: 'state',
+              label: 'State',
+              kind: 'enum',
+              options: [{ value: 'OPEN', label: 'Open' }],
+            },
+          ],
+        } as typeof base,
+      });
+      expect(runtime.refusedScopeFilter.map(found => found.code)).toEqual([
+        'filter.scope.blank',
+      ]);
+      runtime.apply();
+      expect(source.paged).not.toHaveBeenCalled();
+    },
+  );
+
+  it('walks no scope that holds itself to judge or name it', () => {
+    const loop = { op: 'and', children: [] as unknown[] };
+    loop.children.push(loop);
+    const { runtime } = openedOn({ scopeFilter: warehouseCN });
+    const engine = { kinds: runtime.kinds, limits: runtime.limits };
+    expect(
+      blankScopeIssues(loop as unknown as FilterTree, {
+        definition: ordersDefinition(),
+        ...engine,
+      }),
+    ).toEqual([]);
+    expect(
+      new ScopeHold(loop as unknown as FilterTree, () => []).issue?.params,
+    ).toEqual({ fields: 'scopeFilter' });
+  });
 
   it('takes a scope of an operator that asks without a value', async () => {
     const { runtime, source } = openedOn({

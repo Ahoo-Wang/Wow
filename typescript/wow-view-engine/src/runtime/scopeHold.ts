@@ -21,10 +21,13 @@ import {
   isFilterGroup,
   isFilterLeaf,
   issue,
-  walkFilter,
+  walkFilterShape,
 } from '../filter/index.js';
 import { dequal } from 'dequal';
 import type { ViewQueryState } from './viewRuntimeTypes.js';
+
+/** The most nodes of a refused scope walked to name its fields. */
+const NAMED_NODES = 1_000;
 
 /** What a refused scope is called where none of its conditions can be read. */
 const SCOPE = 'scopeFilter';
@@ -81,11 +84,18 @@ export class ScopeHold {
   get issue(): Issue | null {
     const { refused } = this;
     if (!refused) return null;
-    const named = isFilterGroup(refused)
-      ? [...walkFilter(refused)].flatMap(({ node }) =>
-          isFilterLeaf(node) ? [this.labelOf(node.field)] : [],
-        )
-      : [];
+    const named: string[] = [];
+    let nodes = 0;
+    // A tree past every limit, or one holding itself, names itself too.
+    for (const { node, depth } of isFilterGroup(refused)
+      ? walkFilterShape(refused)
+      : []) {
+      if ((nodes += 1) > NAMED_NODES || depth > NAMED_NODES) {
+        named.length = 0;
+        break;
+      }
+      if (isFilterLeaf(node)) named.push(this.labelOf(node.field));
+    }
     // A tree of no condition that can be read names itself.
     return issue('runtime.scope.refused', [], {
       fields: listParam(named.length > 0 ? [...new Set(named)] : [SCOPE]),

@@ -29,7 +29,9 @@ import {
   issue,
   mergeFilters,
   operatorsOf,
+  readFilter,
   walkFilter,
+  walkFilterShape,
 } from '../filter/index.js';
 import { validateDataConfig, type KernelContext } from './execute.js';
 
@@ -143,19 +145,40 @@ function identity(found: Issue): string {
  */
 export function blankScopeIssues(
   scope: FilterTree | null,
-  { definition, kinds }: Pick<KernelContext, 'definition' | 'kinds'>,
+  {
+    definition,
+    kinds,
+    limits,
+  }: Pick<KernelContext, 'definition' | 'kinds' | 'limits'>,
 ): Issue[] {
   if (!scope || !isFilterGroup(scope)) return NO_REFUSAL;
+  // A tree past the limits, or holding itself, is the admission's to refuse:
+  // it is not walked further here.
+  let nodes = 0;
+  for (const { depth } of walkFilterShape(scope))
+    if ((nodes += 1) > limits.maxFilterNodes || depth > limits.maxFilterDepth)
+      return NO_REFUSAL;
   const fields = new Map(definition.fields.map(field => [field.name, field]));
   const found: Issue[] = [];
-  for (const { node, path } of walkFilter(scope)) {
+  // Read as the kinds read it: an enum's `eq` is an `in`.
+  let read: FilterTree;
+  try {
+    read = readFilter(definition.fields, scope, kinds);
+  } catch {
+    return NO_REFUSAL;
+  }
+  for (const { node, path } of walkFilter(read)) {
     if (!isFilterLeaf(node)) continue;
     const field = fields.get(node.field);
     const kind = field ? kinds.get(field.kind) : undefined;
     // Any other leaf is refused by what admits the scope.
     if (!field || !kind || !operatorsOf(field, kind).includes(node.operator))
       continue;
-    if (isBlankLeafValue(node.value, node.operator, field, kind, kinds))
+    if (
+      isBlank(() =>
+        isBlankLeafValue(node.value, node.operator, field, kind, kinds),
+      )
+    )
       found.push(
         issue('filter.scope.blank', ['scopeFilter', ...path], {
           field: node.field,
@@ -163,6 +186,15 @@ export function blankScopeIssues(
       );
   }
   return found.length > 0 ? found : NO_REFUSAL;
+}
+
+/** A kind of the host's that fails is reported by the admission, not here. */
+function isBlank(ask: () => boolean): boolean {
+  try {
+    return ask();
+  } catch {
+    return false;
+  }
 }
 
 /**
