@@ -540,7 +540,7 @@ class TravellingUpgradesTest {
     }
 
     @Test
-    fun `no floor is listed for a chain whose last upgrade stayed in the domain module`() {
+    fun `the floor of a chain whose last upgrade stayed in the domain module is the revision`() {
         val api = api(
             revision = 3,
             body = """
@@ -558,14 +558,11 @@ class TravellingUpgradesTest {
         )
         val (compilation, result) = compile(api, domain)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        floors(compilation).assert().isNull()
-        val fragment = compilation.workingDir.walkTopDown()
-            .any { it.invariantSeparatorsPath.endsWith("META-INF/wow/manifest/shop.json") }
-        fragment.assert().isTrue()
+        floors(compilation).assert().isEqualTo("""{"shop.ledger.Entered":3}""")
     }
 
     @Test
-    fun `no floor is listed for a chain written in the domain module alone`() {
+    fun `the floor of a chain written in the domain module alone is the revision`() {
         val domain = domain(
             """
             @Upgrade(event = Entered::class, from = 1)
@@ -574,6 +571,54 @@ class TravellingUpgradesTest {
         )
         val (compilation, result) = compile(api(revision = 2, body = ""), domain)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        floors(compilation).assert().isNull()
+        floors(compilation).assert().isEqualTo("""{"shop.ledger.Entered":2}""")
     }
+
+    @Test
+    fun `no floor is listed for an event whose class the module compiles`() {
+        val (compilation, result) = compileModelAgainst(
+            "generate",
+            emptyList(),
+            ManifestFragmentFixtures.context,
+            ownLedger,
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        floors(compilation).assert().isNull()
+        val fragment = compilation.workingDir.walkTopDown()
+            .any { it.invariantSeparatorsPath.endsWith("META-INF/wow/manifest/shop.json") }
+        fragment.assert().isTrue()
+    }
+
+    /** The ledger with its event compiled in the module itself, at revision 2 with its upgrade beside it. */
+    private val ownLedger = SourceFile.kotlin(
+        "OwnLedger.kt",
+        """
+        package sample
+
+        import me.ahoo.wow.api.annotation.AggregateRoot
+        import me.ahoo.wow.api.annotation.Revision
+        import me.ahoo.wow.api.annotation.Upgrade
+        import tools.jackson.databind.node.ObjectNode
+
+        data class Enter(val amount: Long)
+
+        @Revision(2)
+        data class Entered(val amount: Long, val currency: String) {
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+            }
+        }
+
+        @AggregateRoot
+        class Ledger(private val state: LedgerState) {
+            fun onCommand(command: Enter): Entered = Entered(command.amount, "CNY")
+        }
+
+        class LedgerState(val id: String) {
+            var total = 0L
+            fun onSourcing(event: Entered) { total += event.amount }
+        }
+        """.trimIndent(),
+    )
 }

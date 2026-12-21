@@ -114,15 +114,20 @@ internal object UpgradeResolver {
     }
 
     /**
+     * Whether [event]'s class comes from a dependency, its api module, and not from this module's sources: a consumer
+     * of another context that depends on that module takes the class too.
+     */
+    fun fromDependency(event: KSClassDeclaration): Boolean =
+        event.origin == Origin.KOTLIN_LIB || event.origin == Origin.JAVA_LIB
+
+    /**
      * The `@Upgrade` functions written on [event]'s own class when the class comes from a dependency, its api module:
      * in its companion object, in the class itself when it is an `object`, or as a static method of a Java class.
      * They travel with the event to every module that reads it, so each is public and upgrades [event] itself; one in
      * a class of this module is read with the module's other upgrades.
      */
     fun travelling(event: KSClassDeclaration): List<UpgradeFunction> {
-        if (event.origin != Origin.KOTLIN_LIB && event.origin != Origin.JAVA_LIB) {
-            return emptyList()
-        }
+        if (!fromDependency(event)) return emptyList()
         val eventName = event.sourceName()
         val simpleName = event.simpleName.asString()
         val owners = sequenceOf(event) + event.declarations.filterIsInstance<KSClassDeclaration>()

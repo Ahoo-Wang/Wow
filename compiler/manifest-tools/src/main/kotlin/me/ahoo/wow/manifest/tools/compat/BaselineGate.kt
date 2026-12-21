@@ -55,12 +55,12 @@ internal object BaselineGate {
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
         val peers = peerContracts(classpath)
-        val floors = EventUpgrades.of(builtManifest.manifest, EventUpgrades.onClasspath(classpath))
+        val floors = EventUpgrades.onClasspath(classpath)
         val result = compareForGate(recorded, builtManifest, peers, floors, baseline, current, owner, update)
         val built = builtManifest.copy(
             eventTombstones = EventTombstones.next(recorded, builtManifest.manifest),
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
-            eventUpgrades = floors,
+            eventUpgrades = EventUpgrades.of(builtManifest.manifest, floors),
         )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         val (differences, text) = drift(recorded, built)
@@ -145,7 +145,7 @@ internal object BaselineGate {
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
         val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
-        val floors = EventUpgrades.of(recordedBase.manifest, EventUpgrades.onClasspath(classpath))
+        val floors = EventUpgrades.onClasspath(classpath)
         // Across a revision change another generator's schemas are not compared, what goes by name is (#9835).
         val (result, malformedReason) = compareForRecord(
             existing,
@@ -173,7 +173,7 @@ internal object BaselineGate {
         val recorded = recordedBase.copy(
             eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
-            eventUpgrades = floors,
+            eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)

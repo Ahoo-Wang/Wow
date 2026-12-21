@@ -14,12 +14,14 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.compat.EventFloors
@@ -42,10 +44,19 @@ import java.util.zip.ZipOutputStream
  * then gates its second.
  */
 class EventUpgradeFloorsTest {
-    /** One release of `ItemAdded`: its revision, and the floor its class's upgrades give, null for none. */
-    class Release(val revision: Int, val floor: Int? = null, val published: Boolean = true) {
+    /**
+     * One release of `ItemAdded`: its revision, the floor its class's upgrades give (its revision with none), whether
+     * its aggregate publishes a stream, and whether the service compiles its class ([own]), which no consumer of
+     * another context takes, rather than taking it from its api module.
+     */
+    class Release(
+        val revision: Int,
+        val floor: Int? = null,
+        val published: Boolean = true,
+        val own: Boolean = false,
+    ) {
         override fun toString(): String = "revision $revision" + (floor?.let { ", floor $it" } ?: "") +
-            (if (published) "" else ", no stream")
+            (if (published) "" else ", no stream") + (if (own) ", own class" else "")
     }
 
     private val owner = "project ':shop-server'"
@@ -73,7 +84,7 @@ class EventUpgradeFloorsTest {
     private fun Build.build(release: Release, version: String = VERSION) {
         ManifestJson.write(release.manifest(version), current)
         classes.deleteRecursively()
-        release.floor?.let { floors(classes, mapOf(ITEM_ADDED to it)) }
+        if (!release.own) floors(classes, mapOf(ITEM_ADDED to (release.floor ?: release.revision)))
     }
 
     private fun floors(entry: File, floors: Map<String, Any?>) {
@@ -157,6 +168,18 @@ class EventUpgradeFloorsTest {
         build.recordReport.readText().assert().contains(
             "ADDITIVE $EVENT.revision: revision raised from 2 to 3. A typed consumer on the JVM with this api reads " +
                 "its records from revision 1 on. A consumer generated from the Manifest reads revision 3 alone",
+        )
+    }
+
+    @Test
+    fun `the report says only what a generated consumer reads of an event whose class the service compiles`(
+        @TempDir directory: File,
+    ) {
+        val build = releases(directory, Release(1, own = true), Release(2, own = true))
+        build.record()
+        build.recordReport.readText().assert().contains(
+            "ADDITIVE $EVENT.revision: revision raised from 1 to 2. A consumer generated from the Manifest reads " +
+                "revision 2 alone\n",
         )
     }
 
@@ -256,8 +279,13 @@ class EventUpgradeFloorsTest {
     @Test
     fun `the refusal names a nested class by its source name, and an event of no class as such`() {
         val published = BASELINE.itemAdded { it.copyWith(revision = 2) }
-        val nested = published.itemAdded { it.copyWith(schema = Manifest.schemaRef("shop.Cart\$ItemAdded")) }
-        val floors = EventFloors(emptyMap(), emptyMap())
+        // The class its schema names, not the schema's key, which is the event's name in its contract.
+        val nested = published.def(
+            "shop.ItemAdded",
+            published.defs.getValue("shop.ItemAdded").let { it as Map<*, *> }
+                .mapKeys { it.key.toString() } + (CLASS_KEYWORD to "shop.Cart\$ItemAdded"),
+        )
+        val floors = EventFloors(emptyMap(), mapOf(ITEM_ADDED to 2))
         fun refusal(current: Manifest) = ManifestCompatibility.compare(
             BASELINE,
             current,
@@ -313,6 +341,9 @@ class EventUpgradeFloorsTest {
             // An aggregate that publishes no stream has no typed consumer of its events.
             Arguments.of(Release(1, published = false), Release(2, published = false)),
             Arguments.of(Release(2, floor = 1, published = false), Release(2, published = false)),
+            // A class the service compiles, which no consumer of another context takes: a one-module service.
+            Arguments.of(Release(1, own = true), Release(2, own = true)),
+            Arguments.of(Release(2, floor = 1), Release(3, own = true)),
         )
 
         /** D635 §6.2's rows the gate refuses, each passing on `main`. */

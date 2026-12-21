@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import tools.jackson.core.JacksonException
@@ -27,9 +28,14 @@ import java.util.zip.ZipFile
  * The earliest revision a typed consumer on the JVM with the service's api reads of each of its events, keyed
  * `context.aggregate.Event`, as [baseline] recorded it ([Baseline.EVENT_UPGRADES]) and as the build's class path
  * lists it now ([current], [EventUpgrades.onClasspath]): the start of the run of `@Upgrade` functions the event's class
- * carries that ends at its revision (#7644). An event with none is read at its revision alone.
+ * carries that ends at its revision (#7644). An event the baseline has no entry for was read at its revision alone.
+ * The class path lists every event whose class the service takes from a dependency, its api module; one it does not
+ * list has its class compiled in the service, which no consumer of another context takes ([judges]).
  */
 internal class EventFloors(val baseline: Map<String, Int>, val current: Map<String, Int>) {
+    /** Whether a consumer of another context may take the class of the event [key]: its api module lists it. */
+    fun judges(key: String): Boolean = key in current
+
     fun baselineOf(key: String, event: EventManifest): Int = floorOf(baseline, key, event)
 
     fun currentOf(key: String, event: EventManifest): Int = floorOf(current, key, event)
@@ -136,8 +142,8 @@ internal object EventUpgrades {
  * [baseline]'s: breaking (#7644). A consumer on the JVM with the service's api reads a record published at an earlier
  * revision through the `@Upgrade` functions the event's class carries; one moved back to the domain module, or never
  * written there, leaves the records it read unread, and the consumer parks them for good. A service that does not
- * publish the aggregate has no such consumer. Without [Changes.floors] (the public comparison, which reads no class
- * path), nothing is judged.
+ * publish the aggregate has no such consumer, and neither has an event whose class the service compiles. Without
+ * [Changes.floors] (the public comparison, which reads no class path), nothing is judged.
  */
 internal fun Changes.floorRaised(
     path: String,
@@ -147,7 +153,7 @@ internal fun Changes.floorRaised(
     topics: List<String>,
 ) {
     val floors = floors ?: return
-    if (topics.isEmpty()) return
+    if (topics.isEmpty() || !floors.judges("$scope.${current.name}")) return
     val was = floors.baselineOf("$scope.${baseline.name}", baseline)
     val now = floors.currentOf("$scope.${current.name}", current)
     if (now <= was) return
@@ -157,7 +163,8 @@ internal fun Changes.floorRaised(
         "the earliest revision a typed consumer on the JVM reads of the event ${current.name}, which the published " +
             "stream ${topics.joinToString(", ")} carries, raised from $was to $now: a consumer that takes this api " +
             "parks its records published at $from for good, as nothing on the event's class upgrades them. Write " +
-            "the @Upgrade functions of ${current.name} from $from in the companion object of ${classOf(current)} " +
+            "the @Upgrade functions of ${current.name} from $from in the companion object of " +
+            "${schemaClassName(current.schema, schemas.currentDefs)?.replace('$', '.') ?: "the event's class"} " +
             "(a static method of a Java class), in its api module, not in the domain module",
     )
 }
@@ -174,10 +181,9 @@ internal fun Changes.raisedText(
 ): String {
     val floors = floors ?: return description
     if (topics.isEmpty()) return description
-    val floor = floors.currentOf("$scope.${current.name}", current)
-    return "$description. A typed consumer on the JVM with this api reads its records from revision $floor on. A " +
-        "consumer generated from the Manifest reads revision ${current.revision} alone"
+    val generated = "A consumer generated from the Manifest reads revision ${current.revision} alone"
+    val key = "$scope.${current.name}"
+    if (!floors.judges(key)) return "$description. $generated"
+    return "$description. A typed consumer on the JVM with this api reads its records from revision " +
+        "${floors.currentOf(key, current)} on. $generated"
 }
-
-private fun classOf(event: EventManifest): String =
-    event.schema.takeIf(Manifest::isSchemaRef)?.let(Manifest::schemaKey)?.replace('$', '.') ?: "the event's class"
