@@ -146,6 +146,7 @@ class QueryBudgetTest {
         budget.check(ListQuery(EqualFilter(tags, atLimit), limit = 1))
         budget.check(ListQuery(NotEqualFilter(tags, atLimit), limit = 1))
         budget.check(ListQuery(EqualFilter(QueryField("name"), "a"), limit = 1))
+        budget.check(ListQuery(EqualFilter(tags, JsonNodeFactory.instance.textNode("a")), limit = 1))
         budget(maxFilterValues = 0, allowExpensiveOperators = true)
             .check(ListQuery(EqualFilter(tags, overLimit), limit = 1))
         listOf(
