@@ -733,6 +733,7 @@ interface CartesianData {
     derived?: DerivedLine[];
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
+    partial?: unknown[];
     points: {
         x: unknown;
         values: Record<string, number | null>;

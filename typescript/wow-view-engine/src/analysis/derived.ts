@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { trendLine } from './trend.js';
 import type {
   AggregationDateUnitName,
   AnalysisViewConfig,
@@ -215,6 +216,7 @@ export function derivedValues(
   values: readonly number[],
   kind: DerivedKind,
   window: number,
+  whole?: readonly boolean[],
 ): (number | null)[] {
   switch (kind) {
     case 'cumulative': {
@@ -239,31 +241,12 @@ export function derivedValues(
       });
     }
     case 'trend':
-      return trendLine(values);
+      return trendLine(values, whole);
     case 'previous':
     case 'previous-year':
       // Outside the rows: only the source knows it (D88, `unsupported`).
       return values.map(() => null);
   }
-}
-
-/**
- * The least-squares line through the points, the buckets one step apart —
- * which they are, the axis being a timeline. It has no intercept of its
- * own to say, only a height at each bucket.
- */
-function trendLine(values: readonly number[]): number[] {
-  const n = values.length;
-  const meanX = (n - 1) / 2;
-  const meanY = values.reduce((sum, value) => sum + value, 0) / n;
-  let across = 0;
-  let spread = 0;
-  values.forEach((value, index) => {
-    across += (index - meanX) * (value - meanY);
-    spread += (index - meanX) ** 2;
-  });
-  const slope = spread === 0 ? 0 : across / spread;
-  return values.map((_value, index) => meanY + slope * (index - meanX));
 }
 
 /**
@@ -545,6 +528,7 @@ export function deriveLines(
           data.points.map(point => point.values[derived.metric] as number),
           derived.kind,
           window ?? 0,
+          data.points.map(point => !data.partial?.includes(point.x)),
         );
     lines.push({
       key: derivedKey(derived, window),
