@@ -355,6 +355,8 @@ export const filterMessages = {
   'filter.field.duplicate-in-group':
     '{field} is already a condition in this group. Nest a group to ask it something else.',
   'filter.field.unknown': 'The field {field} no longer exists.',
+  'filter.scope.blank':
+    'The page narrows {field} to no value, which would show every record.',
   'filter.group.unknown-operator': 'A condition group must be AND or OR.',
   'filter.kind.unregistered': 'No editor is registered for the {kind} type.',
   'filter.kind.unknown-editor':

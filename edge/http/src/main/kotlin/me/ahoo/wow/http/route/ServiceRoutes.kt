@@ -36,10 +36,10 @@ import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
-import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.kernel.route.RouteCallCommands
 import me.ahoo.wow.kernel.route.RouteCallQueries
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.ContextManifest
@@ -52,7 +52,6 @@ import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.RouteCallRequests
-import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
@@ -290,12 +289,7 @@ internal class ServiceRouteHandling(
      */
     private fun requestIdOf(request: ServerRequest): String {
         val id = headers.requestId(request, options.requestIdHeaders) ?: return ids.next()
-        val invalid = when {
-            id.isBlank() -> "A request id, when given, is not blank."
-            DerivedIds.isFrameworkRequestId(id) ->
-                "A request id never starts with ${DerivedIds.PREFIX}: the framework gives those to its own commands."
-            else -> AggregateIds.oversized("request id", id)
-        }
+        val invalid = RouteCallRefusals.requestIdOf(id)
         if (invalid != null) {
             throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid)
         }

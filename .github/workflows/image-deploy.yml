@@ -65,6 +65,17 @@ on:
       migrate-data-sha256:
         type: string
         required: true
+    # Each secret it reads but the job's own token, passed by name: a called
+    # workflow gets no other (package-deploy.yml, #8453).
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
+      ALIYUN_CR_USERNAME:
+        required: true
+      ALIYUN_CR_TOKEN:
+        required: true
 
 permissions: {}
 
@@ -126,16 +137,69 @@ jobs:
           REF: ${{ github.ref }}
         run: node .github/scripts/release-plan.mjs
 
+  # Reads which console images the registries lack, with the Docker Hub
+  # credentials the push job reads with (#8854): read anonymously, Docker Hub's
+  # rate limit failed every image push here (#9988). It runs no pnpm, so the
+  # credentials never sit beside a package's install script; build-consoles
+  # takes its answers.
+  console-registries:
+    needs: plan
+    name: Read the console images' registries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      consoles: ${{ steps.registries.outputs.consoles }}
+      ops-server: ${{ steps.registries.outputs.ops-server }}
+      analytics-catalog-server: ${{ steps.registries.outputs.analytics-catalog-server }}
+      analytics-insights-server: ${{ steps.registries.outputs.analytics-insights-server }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: Read what the registries hold
+        id: registries
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          consoles=false
+          for entry in \
+            wow-ops-server:ops-server \
+            wow-analytics-catalog-server:analytics-catalog-server \
+            wow-analytics-insights-server:analytics-insights-server; do
+            image=${entry%%:*}
+            project=${entry#*:}
+            out=$(GITHUB_OUTPUT='' node .github/scripts/registry-push.mjs image "$image" --version "$VERSION")
+            printf '%s\n' "$out"
+            build=$(awk -F= '$1 == "build" { print $2 }' <<<"$out")
+            echo "${project}=${build}" >> "$GITHUB_OUTPUT"
+            if [ "$build" = true ]; then
+              consoles=true
+            fi
+          done
+          echo "consoles=${consoles}" >> "$GITHUB_OUTPUT"
+
   # Builds the console static UIs once in a single cache-free, credential-free
   # job so pnpm stays isolated from both package-deploy.yml's signing key and
   # the registry credentials here. The JVM server distributions themselves come
   # straight from package-deploy.yml's preflight job (built once with
   # --no-build-cache alongside the Maven artifacts, #8444), so no Gradle runs
-  # here. Reads the registries first and builds only the console UIs whose
-  # images are not yet on GHCR, so a re-run that only finishes registry copies
-  # builds nothing.
+  # here. Builds only the console UIs whose images are not yet on GHCR
+  # (console-registries), so a re-run that only finishes registry copies builds
+  # nothing.
   build-consoles:
-    needs: plan
+    needs: [plan, console-registries]
     name: Build consoles
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -166,43 +230,22 @@ jobs:
           node-version: 24.24.0
           package-manager-cache: false
 
-      # A version, once pushed, is never replaced by other bytes (#8453). Check
-      # the console images anonymously before installing pnpm so a re-run that
-      # only finishes copies builds nothing.
-      - name: Read what the registries hold
-        id: registries
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          consoles=false
-          for entry in \
-            wow-ops-server:ops-server \
-            wow-analytics-catalog-server:analytics-catalog-server \
-            wow-analytics-insights-server:analytics-insights-server; do
-            image=${entry%%:*}
-            project=${entry#*:}
-            out=$(GITHUB_OUTPUT='' node .github/scripts/registry-push.mjs image "$image" --version "$VERSION")
-            printf '%s\n' "$out"
-            build=$(awk -F= '$1 == "build" { print $2 }' <<<"$out")
-            echo "${project}=${build}" >> "$GITHUB_OUTPUT"
-            if [ "$build" = true ]; then
-              consoles=true
-            fi
-          done
-          echo "consoles=${consoles}" >> "$GITHUB_OUTPUT"
-
+      # A version, once pushed, is never replaced by other bytes (#8453):
+      # console-registries read the registries, and pnpm is set up only when a
+      # console image is missing, so a re-run that only finishes copies builds
+      # nothing.
       - name: Set up pnpm
-        if: steps.registries.outputs.consoles == 'true'
+        if: needs.console-registries.outputs.consoles == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The consoles the ops and analytics catalog servers serve from their
       # distributions' ui/. Built once in one workspace install.
       - name: Build the consoles
-        if: steps.registries.outputs.consoles == 'true'
+        if: needs.console-registries.outputs.consoles == 'true'
         env:
-          BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
-          BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
-          BUILD_INSIGHTS: ${{ steps.registries.outputs.analytics-insights-server }}
+          BUILD_OPS: ${{ needs.console-registries.outputs.ops-server }}
+          BUILD_CATALOG: ${{ needs.console-registries.outputs.analytics-catalog-server }}
+          BUILD_INSIGHTS: ${{ needs.console-registries.outputs.analytics-insights-server }}
         run: |
           pnpm install --frozen-lockfile
           if [ "$BUILD_OPS" = true ]; then
@@ -220,11 +263,11 @@ jobs:
       # the preflight distribution's ui/ directory.
       - name: Pack console UIs
         id: pack
-        if: steps.registries.outputs.consoles == 'true'
+        if: needs.console-registries.outputs.consoles == 'true'
         env:
-          BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
-          BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
-          BUILD_INSIGHTS: ${{ steps.registries.outputs.analytics-insights-server }}
+          BUILD_OPS: ${{ needs.console-registries.outputs.ops-server }}
+          BUILD_CATALOG: ${{ needs.console-registries.outputs.analytics-catalog-server }}
+          BUILD_INSIGHTS: ${{ needs.console-registries.outputs.analytics-insights-server }}
         run: |
           mkdir -p "${RUNNER_TEMP}/consoles"
           pack_ui() {
@@ -242,7 +285,7 @@ jobs:
 
       - name: Upload ops-server console UI
         id: upload-ops-server-ui
-        if: steps.registries.outputs.ops-server == 'true'
+        if: needs.console-registries.outputs.ops-server == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-ops-server
@@ -253,7 +296,7 @@ jobs:
 
       - name: Upload analytics-catalog-server console UI
         id: upload-analytics-catalog-server-ui
-        if: steps.registries.outputs.analytics-catalog-server == 'true'
+        if: needs.console-registries.outputs.analytics-catalog-server == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-analytics-catalog-server
@@ -264,7 +307,7 @@ jobs:
 
       - name: Upload analytics-insights-server console UI
         id: upload-analytics-insights-server-ui
-        if: steps.registries.outputs.analytics-insights-server == 'true'
+        if: needs.console-registries.outputs.analytics-insights-server == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-analytics-insights-server

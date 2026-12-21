@@ -394,9 +394,9 @@ describe('EmbeddedView', () => {
   /**
    * The same refusal on the first open (D17-5). It used to go into the first
    * admission with the config, so the screen named the *view* as the thing to
-   * fix — a view that was fine — and showed nothing at all, while the very
-   * same condition refused a moment later said it was the page's and left the
-   * result up.
+   * fix, a view that was fine. It is the page's condition on either day; on
+   * the first open nothing was asked yet, and what stands in the place of the
+   * result says so (#9902).
    */
   it('says the same when the narrowing it opens with is refused', async () => {
     const { engine, source } = setup();
@@ -418,12 +418,14 @@ describe('EmbeddedView', () => {
     // The view is not what needs fixing, and a host cannot fix somebody
     // else's saved config anyway.
     expect(screen.queryByText(/needs fixing/i)).toBeNull();
-    // And the wider result is on screen, as it is for a narrowing refused
-    // later: the page not getting the range it asked for is no reason to
-    // withhold what the view does say — that is what the alert is for.
-    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
-    for (const [query] of vi.mocked(source.paged).mock.calls)
-      expect(JSON.stringify(query.filter)).not.toContain('nope');
+    // Which condition and why, once, where the result would be: no query,
+    // no rows of everyone's, and nothing drawn as still loading.
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toContain('nope');
+    expect(screen.queryByRole('row')).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    expect(source.paged).not.toHaveBeenCalled();
   });
 
   /**
@@ -529,10 +531,11 @@ describe('EmbeddedView', () => {
     const { rerender } = render(
       embed({
         op: 'and',
-        children: [{ field: 'nope', operator: FilterOperator.EQ, value: 'x' }],
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'HK' },
+        ],
       }),
     );
-    expect(await screen.findByText(/could not narrow/i)).toBeTruthy();
     await waitFor(() => expect(pending).toHaveLength(1));
 
     rerender(
@@ -544,11 +547,8 @@ describe('EmbeddedView', () => {
       }),
     );
     await waitFor(() => expect(pending).toHaveLength(2));
-    await waitFor(() =>
-      expect(screen.queryByText(/could not narrow/i)).toBeNull(),
-    );
 
-    // The un-narrowed answer comes back last, and answers nothing anyone
+    // The answer to the first comes back last, and answers nothing anyone
     // asked for now: the narrowed rows are what stays on screen.
     await act(async () => {
       pending[1]({

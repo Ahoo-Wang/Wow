@@ -60,6 +60,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -359,12 +360,16 @@ class ClickHouseInlinedAccessSqlTest {
         stmt.sql.assert()
             .contains("`__access_o_department` IN (")
             .contains(
-                "if(ifNull((isNotNull(`__access_c__raw`) AND `__access_c__raw` != '' AND (`__access_c_region` IN (",
+                "WITH ifNull((isNotNull(`__access_c__raw`) AND `__access_c__raw` != '' " +
+                    "AND (`__access_c_region` IN (",
             )
-            .contains("`vip_level`, NULL) AS `vip_level`")
-            .contains("`tags`, emptyArrayString()) AS `tags`")
+            .contains("AS `_wow_g_0`")
+            .contains("if(`_wow_g_0`, `vip_level`, NULL) AS `vip_level`")
+            .contains("if(`_wow_g_0`, `tags`, emptyArrayString()) AS `tags`")
             .contains("`vip_level` = ")
             .doesNotContain("IN (SELECT")
+        // Guard expression is computed once in WITH, never duplicated across the 2 masked columns.
+        Regex("`__access_c_region` IN").findAll(stmt.sql).count().assert().isEqualTo(1)
     }
 
     @Test
@@ -411,6 +416,33 @@ class ClickHouseInlinedAccessSqlTest {
             .doesNotContain("isNull(`__access_c__raw`) OR")
         compileRestrict(false, MatchAllFilter).assert().contains("isNotNull(`__access_c__raw`)")
         compileRestrict(false, MatchNoneFilter).assert().isEqualTo("0")
+
+        // Empty predicatesByAlias (e.g., unrestricted / service caller) still enforces LEFT + RESTRICT allowUnmatched=false.
+        val restrictDataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                alias = "c",
+                aggregate = customerType,
+                role = DatasetAccessSourceRole.LEFT,
+                mode = DatasetJoinAccessMode.RESTRICT,
+                allowUnmatched = false,
+                accessColumnPrefix = "__access_c_",
+                rawAccessColumn = "__access_c__raw",
+                dependentColumns = setOf("vip_level"),
+            ),
+        )
+        val noSourceRestrictions = admitList(
+            dataset = restrictDataset,
+            schema = schemaOf(restrictDataset, wideTable),
+            policyFilter = MatchAllFilter,
+        )
+        ClickHouseAccessPlan.of(
+            restrictDataset,
+            noSourceRestrictions,
+            wideTable,
+            wideTable.qualifiedName,
+            SqlParameters(),
+            null,
+        ).where.assert().contains("isNotNull(`__access_c__raw`)")
     }
 
     @Test
@@ -558,5 +590,36 @@ class ClickHouseInlinedAccessSqlTest {
         AccessPredicates.hasColumns(allOperators, wideTable, "__access_o_").assert().isTrue()
         AccessPredicates.hasColumns(EqualFilter(QueryField("unknown_attr"), "x"), wideTable, "__access_o_")
             .assert().isFalse()
+    }
+
+    @Test
+    fun `AccessPredicates handles Int operands, cross-type mismatches, unsupported operands, and ContainsAllFilter`() {
+        val typedTable = ClickHouseTable(
+            database = "bi",
+            name = "ds_typed",
+            engine = "View",
+            columns = listOf(
+                ClickHouseColumn("__access_o__raw", "String"),
+                ClickHouseColumn("__access_o_department", "Nullable(String)"),
+                ClickHouseColumn("__access_o_level", "Nullable(Int64)"),
+                ClickHouseColumn("__access_o_active", "Nullable(Bool)"),
+                ClickHouseColumn("__access_o_groups", "Array(String)"),
+            ),
+        )
+        val predicates = AccessPredicates(SqlParameters(), typedTable, "__access_o_", "__access_o__raw")
+        predicates.compile(EqualFilter(QueryField("level"), 3)).assert().contains("`__access_o_level` IN ({p")
+        predicates.compile(EqualFilter(QueryField("level"), "not-a-number")).assert().isEqualTo("0")
+        predicates.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("0")
+        assertThrows<QuerySchemaValidationException> {
+            predicates.compile(EqualFilter(QueryField("department"), null))
+        }.message.assert().contains("[null]")
+        assertThrows<QuerySchemaValidationException> {
+            predicates.compile(EqualFilter(QueryField("level"), 1.5))
+        }.message.assert().contains("[Double]")
+        predicates.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
+            .contains("hasAll(`__access_o_groups`")
+        predicates.compile(ContainsAllFilter(QueryField("groups"), listOf(1L))).assert().isEqualTo("0")
+        predicates.compile(ContainsAllFilter(QueryField("department"), listOf("sales"))).assert()
+            .contains("`__access_o_department` = {p")
     }
 }

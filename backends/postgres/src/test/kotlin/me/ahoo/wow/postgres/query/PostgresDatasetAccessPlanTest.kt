@@ -416,6 +416,7 @@ class PostgresDatasetAccessPlanTest {
             .contains("\"__access_o_groups\" @> ?")
             .contains("unnest(\"__access_o_groups\")")
             .contains("cardinality(\"__access_o_groups\") = 0")
+            .contains("jsonb_exists(\"__access_o__raw\"::jsonb, ?)")
             .contains("NOT COALESCE(")
 
         val brokenTable = PostgresDatasetTable(
@@ -511,13 +512,25 @@ class PostgresDatasetAccessPlanTest {
         PostgresDatasetAccessPlan.of(dataset, openAdmitted, wideTable, SqlParameters())
             .hasMaskedColumns.assert().isFalse()
 
-        // Direct PostgresAccessPredicates edge branches: MatchAll, MatchNone, null EQ, unsupported filter.
+        // Direct PostgresAccessPredicates edge branches: MatchAll, MatchNone, null EQ, ExistsFilter, type safety.
         val rawCol = wideTable.column("__access_o__raw")
         val direct = PostgresAccessPredicates(SqlParameters(), wideTable, "__access_o_", rawCol)
         direct.compile(MatchAllFilter).assert().isEqualTo("TRUE")
         direct.compile(MatchNoneFilter).assert().isEqualTo("FALSE")
         val nullEq = direct.compile(EqualFilter(QueryField("department"), null))
         nullEq.assert().isEqualTo("\"__access_o_department\" IS NULL")
+        direct.compile(ExistsFilter(QueryField("department"))).assert()
+            .contains("CASE WHEN \"__access_o__raw\" IS NOT NULL AND \"__access_o__raw\" <> ''")
+            .contains("jsonb_exists(\"__access_o__raw\"::jsonb, ?)")
+        direct.compile(EqualFilter(QueryField("level"), "not-a-number")).assert().isEqualTo("FALSE")
+        direct.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("FALSE")
+        direct.compile(InFilter(QueryField("level"), listOf("bad", true))).assert().isEqualTo("FALSE")
+        direct.compile(StartsWithFilter(QueryField("level"), "1")).assert().isEqualTo("FALSE")
+        direct.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
+            .contains("\"__access_o_groups\" @> ?")
+        direct.compile(ContainsAllFilter(QueryField("groups"), listOf(1L))).assert().isEqualTo("FALSE")
+        direct.compile(ContainsAllFilter(QueryField("department"), listOf("sales"))).assert()
+            .contains("(\"__access_o_department\" COLLATE \"C\") = ?")
         assertThrows<RuntimeException> { direct.compile(TenantIdFilter("t1")) }
     }
 }

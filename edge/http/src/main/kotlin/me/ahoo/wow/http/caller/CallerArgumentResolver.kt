@@ -20,6 +20,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.suspendMonoOrEmpty
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.BindingContext
@@ -97,11 +98,7 @@ class CallerArgumentResolver(
     }
 
     private fun forbidden(exchange: ServerWebExchange, caller: Caller, options: WowHttpOptions): String? {
-        if (caller.service) {
-            return serviceRefused(caller)
-        }
-        Caller.reservedSubjectRefusal(caller)?.let { return it }
-        options.platformRoles.refusalOf(caller)?.let { return it }
+        RouteCallRefusals.callerOf(caller, options.platformRoles)?.let { return it }
         val space = exchange.request.headers.getFirst(options.spaceHeader)
         return "The caller does not act in space '${space?.trim()}'."
             .takeIf { space != null && space.trim() != caller.scope.spaceId }

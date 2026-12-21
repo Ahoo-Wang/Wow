@@ -445,6 +445,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `filter.node.invalid` | This condition could not be read. |
 | `filter.operator.unsupported` | {field} does not support “{operator}”. |
 | `filter.presence.empty-is-missing` | On this source, an empty value of {field} counts as no value. |
+| `filter.scope.blank` | The page narrows {field} to no value, which would show every record. |
 | `filter.tree.too-deep` | The conditions nest deeper than {max} levels. |
 | `filter.tree.too-many-nodes` | The conditions exceed {max} entries. |
 | `filter.value.duration-from-not-time` | {field} holds no time. |
@@ -573,6 +574,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.too-many-nodes` | These conditions make a query of {count} parts; the source takes at most {max}. Remove some conditions. |
 | `runtime.query.too-many-values` | One condition lists {count} values; the source takes at most {max} in one condition. |
 | `runtime.query.unreachable` | Could not load the data: the server could not be reached. |
+| `runtime.scope.refused` | Nothing was loaded: this page narrows the view by {fields}, which the view cannot take. |
 | `runtime.source.unresolved` | No source is registered for {source}. |
 | `runtime.summary.page-only` | The totals query failed, so the summary adds up only the rows on this page. |
 

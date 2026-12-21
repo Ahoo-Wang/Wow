@@ -247,17 +247,20 @@ internal class AggregateAnalyzer(
     }
 
     /**
-     * The upgrades of the aggregate's events, from the module's `@Upgrade` functions; the problems of
-     * their chains, a missing chain included, go to [problems].
+     * The upgrades of the aggregate's events, from the module's `@Upgrade` functions and those written on an event's
+     * class in a dependency; the problems of their chains, a missing chain included, go to [problems].
      */
     private fun upgradeBindings(
         sourcing: List<SourcingBinding>,
         problems: MutableList<String>,
     ): List<UpgradeBinding> = sourcing.flatMap { event ->
+        val (travelling, misplaced) = event.travelling.partition { it.event == event.event }
+        problems += misplaced.flatMap { it.problems }
         val functions = upgrades.filter { it.event == event.event }
         claimedUpgrades += functions
-        problems += UpgradeResolver.chainProblems(AliasCheck.simpleName(event.type), event.revision, functions)
-        functions.sortedBy { it.from }.map { it.binding.copy(event = event.event) }
+        val chain = functions + travelling
+        problems += UpgradeResolver.chainProblems(AliasCheck.simpleName(event.type), event.revision, chain)
+        chain.sortedBy { it.from }.map { it.binding.copy(event = event.event) }
     }
 
     private fun KSClassDeclaration.joinedSimpleName(): String =

@@ -24,15 +24,23 @@ import kotlin.reflect.KClass
  * The function takes the payload as a Jackson `JsonNode` or `ObjectNode` (`tools.jackson.databind`) and returns the
  * upgraded one as either; it is pure, does no I/O and does not suspend. Since the generated model calls it with no
  * instance, it is a top-level function, or a member of an `object` (a companion object included) or a Java static
- * method, in the same module as the aggregate, and not private. A member of the aggregate root or of its state is not
- * accepted: put it in their companion object.
+ * method, and not private. A member of the aggregate root or of its state is not accepted: put it in their companion
+ * object.
+ *
+ * It is written in one of two places. On the event's own class, in its companion object (or in the event itself when
+ * it is an `object`, or as a static method of a Java class): the function is then in the event's api module and
+ * travels with the event to every module that depends on it, so it is public and upgrades that event alone. Or in
+ * the aggregate's module, anywhere: the function then upgrades the service's own records only. One chain may take
+ * its upgrades from both places, but one revision has one upgrade.
  *
  * ```kotlin
  * @Revision(2)
- * data class ItemAdded(val productId: String, val quantity: Int)
- *
- * @Upgrade(event = ItemAdded::class, from = 1)
- * fun quantityDefaultsToOne(node: ObjectNode): ObjectNode = node.put("quantity", 1)
+ * data class ItemAdded(val productId: String, val quantity: Int) {
+ *     companion object {
+ *         @Upgrade(event = ItemAdded::class, from = 1)
+ *         fun quantityDefaultsToOne(node: ObjectNode): ObjectNode = node.put("quantity", 1)
+ *     }
+ * }
  * ```
  *
  * @param event the event class.

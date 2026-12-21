@@ -206,6 +206,9 @@ class DatasetBffAutoConfigurationTest {
                     val body = """{"status":401,"title":"Unauthorized","code":"up.expired","detail":"Expired."}"""
                         .toByteArray()
                     it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                    // Its challenges, every line, whatever the case of the header's name (#10061).
+                    it.responseHeaders.add("www-authenticate", "Bearer realm=\"a\"")
+                    it.responseHeaders.add("WWW-Authenticate", "Basic realm=\"b\", Digest realm=\"c\"")
                     it.sendResponseHeaders(401, body.size.toLong())
                     it.responseBody.write(body)
                 }
@@ -227,6 +230,9 @@ class DatasetBffAutoConfigurationTest {
                     .exchange()
                     .expectStatus().isUnauthorized
                     .expectHeader().doesNotExist(HttpHeaders.ETAG)
+                    .expectHeader().values(HttpHeaders.WWW_AUTHENTICATE) {
+                        it.assert().containsExactly("Bearer realm=\"a\"", "Basic realm=\"b\", Digest realm=\"c\"")
+                    }
                     .expectBody()
                     .returnResult()
                     .responseBody!!

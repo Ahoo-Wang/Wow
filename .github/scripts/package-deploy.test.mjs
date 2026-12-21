@@ -74,9 +74,13 @@ test('the job that signs installs nothing from npm, before or while it signs', (
 });
 
 test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-deploy's pinned npm", () => {
+  // `chart` and `images` pass the registries' credentials to the workflows
+  // they call, and run no step of their own here.
   assert.deepEqual(holders.sort(), [
     'central-deploy',
+    'chart',
     'github-deploy',
+    'images',
     'npm-deploy',
     'preflight',
   ]);
@@ -358,30 +362,65 @@ test('the image push reads the registries first, reuses preflight distributions,
   const imageWorkflow = workflowJobs('image-deploy.yml');
   const buildConsoles = imageWorkflow['build-consoles'];
   assert.ok(buildConsoles, 'image-deploy.yml has no build-consoles job');
-  assert.deepEqual(buildConsoles.needs, ['plan']);
+  assert.deepEqual(buildConsoles.needs, ['plan', 'console-registries']);
   // build-consoles holds no deploy secret and only reads contents.
   assert.doesNotMatch(buildConsoles.body, /secrets\.|packages:\s*write/);
-  const buildSteps = namedSteps(buildConsoles.steps);
-  const buildNames = buildSteps.map(([name]) => name);
-  const buildRead = buildNames.indexOf('Read what the registries hold');
-  assert.ok(buildRead >= 0, 'build-consoles does not read the registries');
-  assert.match(buildSteps[buildRead][1], /^ {8}id: registries$/m);
+  // The registries are read with Docker Hub's credentials in a job of their own that runs no pnpm (#9988).
+  const consoleRegistries = imageWorkflow['console-registries'];
+  assert.deepEqual(consoleRegistries.needs, ['plan']);
   assert.match(
-    buildSteps[buildRead][1],
+    consoleRegistries.body,
+    /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/,
+  );
+  assert.doesNotMatch(
+    consoleRegistries.body,
+    /pnpm|packages:\s*write|actions\/cache@/,
+  );
+  const readSteps = namedSteps(consoleRegistries.steps);
+  const consoleRead = readSteps.find(
+    ([name]) => name === 'Read what the registries hold',
+  )?.[1];
+  assert.ok(consoleRead, 'console-registries does not read the registries');
+  assert.match(consoleRead, /^ {8}id: registries$/m);
+  // Both: with one of them alone the read goes back to anonymous.
+  for (const secret of ['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'])
+    assert.match(
+      consoleRead,
+      new RegExp(`^ {10}${secret}: \\$\\{\\{ secrets\\.${secret} \\}\\}$`, 'm'),
+      secret,
+    );
+  assert.match(
+    consoleRead,
     /node \.github\/scripts\/registry-push\.mjs image "\$image" --version "\$VERSION"/,
   );
-  // Console installs, builds and packing run after the registry read and only
-  // when at least one console image needs building.
+  for (const output of [
+    'consoles',
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ])
+    assert.match(
+      consoleRegistries.body,
+      new RegExp(
+        `^ {6}${output}: \\$\\{\\{ steps\\.registries\\.outputs\\.${output} \\}\\}$`,
+        'm',
+      ),
+      `console-registries output ${output}`,
+    );
+  const buildSteps = namedSteps(buildConsoles.steps);
+  const buildNames = buildSteps.map(([name]) => name);
+  // Console installs, builds and packing run only when at least one console
+  // image needs building, as the registries read before this job said.
   for (const name of [
     'Set up pnpm',
     'Build the consoles',
     'Pack console UIs',
   ]) {
     const at = buildNames.indexOf(name);
-    assert.ok(at > buildRead, `build-consoles: ${name} runs before the read`);
+    assert.ok(at >= 0, `build-consoles: no ${name}`);
     assert.match(
       buildSteps[at][1],
-      /^ {8}if: steps\.registries\.outputs\.consoles == 'true'$/m,
+      /^ {8}if: needs\.console-registries\.outputs\.consoles == 'true'$/m,
       `build-consoles: ${name}`,
     );
   }
@@ -397,7 +436,7 @@ test('the image push reads the registries first, reuses preflight distributions,
     assert.match(
       upload,
       new RegExp(
-        `^ {8}if: steps\\.registries\\.outputs\\.${project} == 'true'$`,
+        `^ {8}if: needs\\.console-registries\\.outputs\\.${project} == 'true'$`,
         'm',
       ),
     );
@@ -623,6 +662,10 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
   .filter(file => /\.ya?ml$/.test(file))
   .sort();
 
+/** A job given every secret of the repository: `secrets: inherit`, quoted or not. */
+const INHERIT =
+  /^[ \t]*secrets:[ \t]*(?:(?:#.*)?\n[ \t]*)*(['"]?)inherit\1[ \t]*(?:#.*)?$/m;
+
 /**
  * Whether a job of `text`'s workflow holds what a release publishes with: a
  * deploy secret (`secrets.X` or `secrets['X']`), the inherited secrets, npm's
@@ -631,9 +674,10 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
  */
 function publishes(text, body) {
   if (
-    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)|secrets:\s*inherit/.test(
+    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/.test(
       body,
-    )
+    ) ||
+    INHERIT.test(body)
   )
     return true;
   if (
@@ -684,4 +728,127 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
         upstream(name).has('admission'),
         `${name} does not wait for admission`,
       );
+});
+
+test('a called workflow is given by name the secrets it reads, and no other: no workflow passes them all', () => {
+  const text = file =>
+    readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+  // The secrets a workflow reads, `secrets.X` or `secrets['X']`, but the job's
+  // own token, which every job has.
+  const reads = file =>
+    [
+      ...new Set(
+        [
+          ...text(file).matchAll(
+            /secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])/g,
+          ),
+        ].map(([, dotted, quoted]) => dotted ?? quoted),
+      ),
+    ]
+      .filter(name => name !== 'GITHUB_TOKEN')
+      .sort();
+  for (const file of WORKFLOWS)
+    assert.doesNotMatch(
+      text(file),
+      INHERIT,
+      `${file} passes every secret to the workflow it calls`,
+    );
+  for (const form of [
+    'secrets: inherit',
+    "secrets: 'inherit'",
+    'secrets: "inherit"',
+    '    secrets: inherit # all of them',
+    '    secrets:\n      inherit',
+    '    secrets:\n\n      inherit',
+    '    secrets: # all\n      # of them\n      inherit',
+  ])
+    assert.match(form, INHERIT, form);
+  for (const form of [
+    '    secrets: # not inherit\n      A: ${{ secrets.A }}',
+    '    secrets:\n      inherit: ${{ secrets.A }}',
+    '    secrets: \'inherit"',
+  ])
+    assert.doesNotMatch(form, INHERIT, form);
+  const called = WORKFLOWS.filter(file =>
+    triggersOf(file).includes('workflow_call'),
+  );
+  assert.deepEqual(called, ['chart-deploy.yml', 'image-deploy.yml']);
+  for (const file of called) {
+    // What its workflow_call declares, each required.
+    const on = /^on:\n((?:(?: .*)?\n)+)/m.exec(text(file))?.[1] ?? '';
+    const declared = /^ {4}secrets:\n((?: {6,}.*\n)+)/m.exec(on)?.[1] ?? '';
+    const names = [...declared.matchAll(/^ {6}([A-Za-z_]\w*):/gm)].map(
+      ([, name]) => name,
+    );
+    assert.deepEqual([...names].sort(), reads(file), `${file} declares`);
+    for (const name of names)
+      assert.match(
+        declared,
+        new RegExp(`^ {6}${name}:\\n {8}required: true$`, 'm'),
+        `${file} requires ${name}`,
+      );
+    // What the job of package-deploy.yml that calls it passes: each by its
+    // own name, and nothing else.
+    const callers = Object.entries(jobs).filter(([, job]) =>
+      new RegExp(
+        `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
+        'm',
+      ).test(job.body),
+    );
+    assert.ok(callers.length > 0, `package-deploy.yml calls ${file}`);
+    for (const [caller, { body }] of callers) {
+      const passed = /^ {4}secrets:\n((?: {6}.*\n)+)/m.exec(body)?.[1] ?? '';
+      assert.deepEqual(
+        [...passed.matchAll(/^ {6}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)].map(
+          ([, to, from]) => `${to}=${from}`,
+        ),
+        names.map(name => `${name}=${name}`),
+        `${caller} passes ${file}`,
+      );
+      assert.equal(
+        passed.split('\n').filter(Boolean).length,
+        names.length,
+        `${caller} passes ${file} only these`,
+      );
+    }
+  }
+});
+
+test('every Helm a workflow installs is checked against its published SHA-256, and none is installed without one', () => {
+  let steps = 0;
+  for (const file of WORKFLOWS) {
+    const lines = readFileSync(
+      join(ROOT, '.github/workflows', file),
+      'utf8',
+    ).split('\n');
+    lines.forEach((line, index) => {
+      if (!/setup-helm/i.test(line.replace(/#.*/, ''))) return;
+      // One spelling is read; any other use of the action fails here instead of passing unread.
+      const key = line.search(
+        /(?<=^ *(?:- )?)uses: azure\/setup-helm@[0-9a-f]{40}(?: #.*)?$/,
+      );
+      assert.ok(
+        key >= 0,
+        `${file}:${index + 1}: an azure/setup-helm step this row cannot read`,
+      );
+      steps += 1;
+      // The step's other keys: the lines after it indented at least as far; its inputs: those under its `with:`.
+      const step = [];
+      for (const next of lines.slice(index + 1)) {
+        if (next.trim() && next.search(/\S/) < key) break;
+        step.push(next);
+      }
+      const at = step.findIndex(next => next === `${' '.repeat(key)}with:`);
+      const inputs = [];
+      for (const next of at < 0 ? [] : step.slice(at + 1)) {
+        if (next.trim() && next.search(/\S/) <= key) break;
+        inputs.push(next);
+      }
+      assert.ok(
+        inputs.includes(`${' '.repeat(key + 2)}checksum-policy: required`),
+        `${file}:${index + 1}: azure/setup-helm without checksum-policy: required`,
+      );
+    });
+  }
+  assert.ok(steps >= 4, `${steps} Helm installs found`);
 });

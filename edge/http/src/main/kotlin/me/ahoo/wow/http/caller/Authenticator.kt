@@ -25,6 +25,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.kernel.route.RouteCallRefusals
 import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
@@ -161,20 +162,16 @@ private fun forbiddenCaller(
     internalPort: Boolean,
     platformRoles: PlatformRoles,
 ): String? {
-    if (caller.service && !internalPort) {
-        return serviceRefused(caller)
+    // A service identity off the internal port; then, on any port, a subject the framework reserves for its own, in any
+    // letter case (#7364), and a platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
+    // The test DSL's route call reads the same rule (#10042).
+    val refused = if (internalPort) {
+        Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller)
+    } else {
+        RouteCallRefusals.callerOf(caller, platformRoles)
     }
-    // A subject the framework reserves for its own, in any letter case (#7364).
-    Caller.reservedSubjectRefusal(caller)?.let { return it }
-    // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
-    platformRoles.refusalOf(caller)?.let { return it }
+    refused?.let { return it }
     val trimmed = spaceHeaderValue?.trim()
     return "The caller does not act in space '$trimmed'."
         .takeIf { trimmed != null && trimmed != caller.scope.spaceId }
 }
-
-/** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */
-internal fun serviceRefused(caller: Caller): String =
-    "The caller resolved for this request is a service identity (${caller.subject}), which is taken on the " +
-        "internal port alone: a client of this port is an ordinary caller, with its roles " +
-        "(Caller.of(subject = ..., roles = ...))."

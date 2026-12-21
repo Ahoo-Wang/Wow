@@ -23,12 +23,17 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -121,6 +126,26 @@ internal class EffectiveDatasetTest {
         applied["email"].isNull.assert().isTrue()
         applied["id"].asString().assert().isEqualTo("***")
         applied["region"].asString().assert().isEqualTo("EU")
+    }
+
+    @Test
+    fun `EffectiveDataset rejects row-level queries fail-closed under k-anonymity`() {
+        val effective = EffectiveDataset.of(dataset, DatasetPolicyDecision.of(minGroupCount = 5))
+
+        assertThrows<ReadDeniedException> { effective.admitQuery(SingleQuery(MatchAllFilter)) }
+            .message.assert().contains("k-anonymity")
+        assertThrows<ReadDeniedException> { effective.admitQuery(ListQuery(MatchAllFilter)) }
+        assertThrows<ReadDeniedException> {
+            effective.admitQuery(PagedQuery(MatchAllFilter, pagination = Pagination(1, 10)))
+        }
+        assertThrows<ReadDeniedException> { effective.admitQuery(CursorQuery(MatchAllFilter, size = 10)) }
+        effective.admitQuery(CountQuery(MatchAllFilter))
+        effective.admitQuery(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("region"), "region")),
+                metrics = listOf(AggregationMetric.Count.of("c")),
+            ),
+        )
     }
 
     @Test
