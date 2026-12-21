@@ -239,10 +239,7 @@ public final class JavaEventRetentionFixtures {
         }
 
         public Long getTotal() {
-            if (Long.valueOf(2L).equals(total)) {
-                throw new IllegalStateException("boom");
-            }
-            return total;
+            throw new IllegalStateException("boom");
         }
 
         public Long rawTotal() {
