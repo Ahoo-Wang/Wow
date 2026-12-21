@@ -16,10 +16,7 @@ import type {
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
-import {
-  scopeHandedOn,
-  type TextWords,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { scopeHandedOn, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewRuntime,
   ViewNavigation,

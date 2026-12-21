@@ -74,7 +74,7 @@ describe('a view opened on a scope its definition refuses', () => {
    * The view asks nothing until the host gives one it can take, for its
    * answer would be wider than the page says.
    */
-  it.each([
+  it.each<[string, FilterTree, string, string]>([
     ['a field it has not', unknownField, 'filter.field.unknown', 'nope'],
     [
       'an operator in another case',
@@ -106,7 +106,7 @@ describe('a view opened on a scope its definition refuses', () => {
           } as unknown as FilterTree,
           'filter.scope.blank',
           'Warehouse',
-        ] as const,
+        ] as [string, FilterTree, string, string],
     ),
   ])(
     'is held by a scope it refuses on open: %s',
