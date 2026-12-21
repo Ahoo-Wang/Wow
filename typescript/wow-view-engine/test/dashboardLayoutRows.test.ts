@@ -25,12 +25,7 @@ import {
   type DashboardPanel,
   type PanelLayout,
 } from '../src/index.js';
-import {
-  arrangePanel,
-  fitsGrid,
-  freeSpot,
-  placePanel,
-} from '../src/dashboard/layout.js';
+import { fitsGrid, freeSpot, placePanel } from '../src/dashboard/layout.js';
 import { dashboardConfig } from './fixtures.js';
 
 function note(id: string, layout: PanelLayout): DashboardPanel {
@@ -74,25 +69,35 @@ describe('the rows a board has (#9925)', () => {
     expect(placePanel(panels, 'a', past)).toBeNull();
   });
 
-  it('places among the panels it takes, never walking down to one past the last row', () => {
-    // On `main` each of these walked the far panel up row by row (at
-    // `y: 1e12` a gesture did not return) and placed it among the rest.
-    const far = { id: 'far', x: 6, y: 20_000, w: 6, h: 4 };
-    const panels = [{ id: 'a', x: 0, y: 0, w: 6, h: 4 }, far];
-    expect(arrangePanel(panels, 'a', 'right')).toEqual({
-      x: 1,
-      y: 0,
-      w: 6,
-      h: 4,
-    });
-    expect(placePanel(panels, 'a', { x: 6, y: 0, w: 6, h: 4 })).toEqual([
-      { id: 'a', x: 6, y: 0, w: 6, h: 4 },
+  // On `main` each placement took a stored panel past the last row in: it
+  // floated up among the rest (at `y: 1e12` a gesture did not return).
+  const far = { id: 'far', x: 0, y: 20_000, w: 24, h: 4 };
+  const a = { id: 'a', x: 0, y: 0, w: 24, h: 4 };
+
+  it('places a panel among the panels it takes', () => {
+    expect(placePanel([a, far], 'a', { x: 0, y: 0, w: 12, h: 4 })).toEqual([
+      { id: 'a', x: 0, y: 0, w: 12, h: 4 },
     ]);
-    expect(freeSpot(panels, { w: 6, h: 4 }, 24, 4)).toEqual({
+  });
+
+  it('finds the first free spot at the end of the panels it takes', () => {
+    expect(freeSpot([a, far], { w: 24, h: 4 }, 24, 100)).toEqual({
       x: 0,
       y: 4,
-      w: 6,
+      w: 24,
       h: 4,
     });
+  });
+
+  it('makes no placement that pushes another panel past the last row', () => {
+    const tall = { id: 'tall', x: 0, y: 0, w: 24, h: 9996 };
+    const note = { id: 'note', x: 0, y: 9996, w: 24, h: 4 };
+    // Put on top, 5 rows high, it would push the tall one to end at 10,001.
+    expect(
+      placePanel([tall, note], 'note', { x: 0, y: 0, w: 24, h: 5 }),
+    ).toBeNull();
+    expect(
+      placePanel([tall, note], 'note', { x: 0, y: 0, w: 24, h: 4 }),
+    ).not.toBeNull();
   });
 });

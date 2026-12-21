@@ -164,7 +164,9 @@ export function placePanel(
   const held: PlacedPanel = { id, ...geometry(layout) };
   const others = [...fit];
   others[at] = held;
-  return compactLayout(compactAround(others, [held], at, held));
+  const placed = compactLayout(compactAround(others, [held], at, held));
+  // Nor one that pushes another panel past the last row (#9925).
+  return placed.every(box => fitsGrid(box, columns)) ? placed : null;
 }
 
 /**
