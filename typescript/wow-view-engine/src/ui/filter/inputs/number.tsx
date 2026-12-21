@@ -11,13 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { NumberField as NumberFieldPrimitive } from '@base-ui/react';
 import { XIcon } from 'lucide-react';
 import { cn } from 'cn';
@@ -45,13 +39,13 @@ import {
   type ControlChromeProps,
 } from '../../kit/pills.js';
 import { ValueChips } from './chips.js';
+import { DigitsInput, readDigits } from './digits.js';
 import {
+  decimalMarkOf,
   digitsOf,
   groupMarkOf,
-  integerDigits,
-  integerOf,
+  localeNumberText,
   parseNumber,
-  withoutGrouping,
 } from './numberText.js';
 import { RangeRow, type ValueProps } from './shared.js';
 
@@ -68,6 +62,15 @@ import { RangeRow, type ValueProps } from './shared.js';
  * stepping a number field owes (D16) — the role description in the
  * surface's words, where the primitive's own is English. The box itself is the vendored `Input`,
  * rendered through the primitive so it looks like every other field here.
+ *
+ * The primitive's parser reads what it can out of any text — every group
+ * mark left out wherever it stands, the last `.` kept, `%` a hundredth —
+ * and holds the number to the safe integer range (#9960). So the text is
+ * read again before its number is taken: one that is no number as the
+ * surface language writes it (`localeNumberText`), or one past the safe
+ * integer range, is not sent; the condition keeps its value and the box
+ * says it is invalid until its text is a number again or it is left, and
+ * left, it shows the number the condition holds.
  *
  * Chromeless by default, because a condition pill is the field around it
  * (D12). The analysis editor's row limit is the same control standing on
@@ -111,11 +114,24 @@ export function NumberInput({
 }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
+  // The box holds text that is no number of the surface language's.
+  const [refused, setRefused] = useState(false);
   return (
     <NumberFieldPrimitive.Root
       id={id}
       value={numberOrBlank(value)}
-      onValueChange={next => onNumber(next)}
+      onValueChange={(next, details) => {
+        if (refusedText(details.reason, details.event, locale)) {
+          details.cancel();
+          // Left, the box is no longer marked (`onBlur`): that render has
+          // the primitive show the number in force again, its text being
+          // its own to set once the box is left.
+          if (details.reason !== 'input-blur') setRefused(true);
+          return;
+        }
+        setRefused(false);
+        onNumber(next);
+      }}
       locale={locale}
       disabled={disabled}
       // The primitive's root is a wrapper with nothing of its own to draw,
@@ -125,11 +141,18 @@ export function NumberInput({
     >
       <NumberFieldPrimitive.Input
         aria-roledescription={messages.label('label.filter.number-field')}
+        onChange={event => {
+          // A sign alone or nothing is no number yet, and no mistake: the
+          // primitive reads it as no change, so the mark is lifted here.
+          if (/^\s*[-−－+＋]?\s*$/.test(event.currentTarget.value))
+            setRefused(false);
+        }}
+        onBlur={() => setRefused(false)}
         render={
           <PillInput
             ref={inputRef}
             aria-label={label}
-            aria-invalid={invalid}
+            aria-invalid={invalid || refused || undefined}
             aria-required={required}
             aria-describedby={describedBy}
             chrome={chrome}
@@ -203,30 +226,38 @@ export function NumberValue({
 }
 
 /** The props of a number box, whichever one the field takes. */
-type NumberBoxProps = Omit<Parameters<typeof NumberInput>[0], 'onNumber'> & {
+export type NumberBoxProps = Omit<
+  Parameters<typeof NumberInput>[0],
+  'onNumber'
+> & {
   onNumber(value: NumberValue | null): void;
 };
 
 /**
- * The box a number of this field is typed in (#9015). A field the source
- * reads exactly as whole numbers — an id, a counter, where a value past
- * 2^53 is the real case and grouping is noise — takes an integer's digits
- * (`DigitsInput`). Any other field, one read exactly as decimals included,
- * is the number field, as ever. On a field read exactly a value its box
- * cannot show as it is — a text a double cannot hold — is shown as it is,
- * read-only, until it is cleared (`HeldNumber`); on one that is not, the
- * number field shows the number the text is sent as.
+ * The box a number of this field is typed in (#9015, #9959). A field the
+ * source reads exactly takes a digits box (`DigitsInput`): an integer's
+ * digits where it reads whole numbers — an id, a counter, where a value
+ * past 2^53 is the real case and grouping is noise — a decimal's where it
+ * reads decimals, so a typed value is sent as the text it is wherever a
+ * double would hold another. Any other field is the number field. On a
+ * field read exactly a value its box cannot show as it is — a fraction in
+ * an integer's box — is shown as it is, read-only, until it is cleared
+ * (`HeldNumber`); on one that is not, the number field shows the number
+ * the text is sent as.
  */
 export function FieldNumberInput({
   exactNumbers,
   ...props
 }: NumberBoxProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {
-  const integer = exactNumbers === 'integer';
-  const held = integer
-    ? integerDigits(digitsOf(props.value)) === undefined
-    : exactNumbers === 'decimal' &&
-      isExactNumberText(props.value) &&
-      !doubleHolds(props.value);
+  const exact = exactNumbers === 'integer' || exactNumbers === 'decimal';
+  // Every value is shown in ASCII digits with a `.` before it reaches the
+  // box, so the decimal box's grammar is read with that mark here.
+  const held =
+    exact &&
+    readDigits(
+      digitsOf(props.value),
+      exactNumbers === 'decimal' ? '.' : undefined,
+    ) === undefined;
   // A held value cleared: the box that takes its place takes the focus.
   const box = useRef<HTMLInputElement | null>(null);
   const refocus = useRef(false);
@@ -245,16 +276,16 @@ export function FieldNumberInput({
         }}
       />
     );
-  return integer ? (
-    <DigitsInput {...props} inputRef={box} />
+  return exact ? (
+    <DigitsInput {...props} grammar={exactNumbers} inputRef={box} />
   ) : (
     <NumberInput {...props} inputRef={box} />
   );
 }
 
 /**
- * A value the field's box cannot show as it is — a text a double cannot
- * hold in the number field, a fraction in an integer's digits box — shown
+ * A value the field's box cannot show as it is — a fraction in an
+ * integer's digits box — shown
  * as it is, read-only: never a rounded number while the condition holds
  * another. Cleared, by its × or by Delete or Backspace, the field's box
  * takes its place and the focus.
@@ -312,132 +343,45 @@ function HeldNumber({
   );
 }
 
-const noChange = () => () => {};
-
-/** Whether this is an iPhone or iPad, whose number keypad has no minus. */
-function iOS(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return (
-    /iP(hone|ad|od)/.test(navigator.userAgent) ||
-    (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
+/**
+ * Whether the text a change of the number field was read from is refused
+ * (#9960): no number as the surface language writes it, or past the safe
+ * integer range the primitive would clamp it to. A change not typed,
+ * pasted or left in the box — a step, a clear — is not read.
+ */
+function refusedText(
+  reason: string,
+  event: Event | undefined,
+  locale: string | undefined,
+): boolean {
+  if (!['input-change', 'input-paste', 'input-blur'].includes(reason))
+    return false;
+  const text = typedText(event);
+  if (text === undefined) return false;
+  const read = localeNumberText(
+    text,
+    groupMarkOf(locale),
+    decimalMarkOf(locale),
   );
+  return read === undefined || Math.abs(Number(read)) > Number.MAX_SAFE_INTEGER;
 }
 
 /**
- * The digits box of an integer field the source reads exactly (#9015). It
- * holds an integer's digits and nothing else (`integerDigits`): an
- * optional leading minus and decimal digits of any script. A value a
- * double holds is given as the `number`, one it cannot hold as its exact
- * text, which the source writes as the number it spells. A key that would
- * make it anything else is refused, and the box keeps its text exactly as
- * it was; a paste has its white space and the surface language's group
- * mark left out first, and is refused whole if anything else is left. A
- * minus alone keeps the value in force, an empty box is no value, as the
- * number field has them. An input method's text is read once composed, by
- * the same rule. It neither steps nor groups, and shows a value from
- * outside in ASCII digits. The text being typed belongs to the value it was
- * typed over, as `ValueChips` keeps its entry: a value replaced from
- * outside shows itself.
+ * The text a change of the number field was read from: the box's on a
+ * change or on leaving it; on a paste, which the primitive splices in
+ * itself before the box holds it, the box's with the pasted text in place
+ * of the selection, as the primitive splices it.
  */
-function DigitsInput({
-  value,
-  onNumber,
-  label,
-  disabled,
-  invalid,
-  chrome,
-  className,
-  placeholder,
-  describedBy,
-  id,
-  required,
-  inputRef,
-}: NumberBoxProps) {
-  const messages = useViewMessages();
-  const { locale } = useSurfaceDisplay();
-  // On the server there is no device to ask, so the first paint says nothing.
-  const onIOS = useSyncExternalStore(noChange, iOS, () => false);
-  const [draft, setDraft] = useState<{ text: string; over: unknown } | null>(
-    null,
-  );
-  const text =
-    draft !== null && Object.is(draft.over, value)
-      ? draft.text
-      : digitsOf(value);
-  // What the box holds after an edit, read: refused (`false`) when it is no
-  // integer's digits, and the box keeps the text it had.
-  const take = (raw: string, pasted = false): boolean => {
-    const shown = pasted ? withoutGrouping(raw, groupMarkOf(locale)) : raw;
-    const digits = integerDigits(shown);
-    if (digits === undefined) return false;
-    const next = integerOf(digits);
-    if (next === undefined) {
-      // A minus alone is no number yet: the value in force stays.
-      if (digits !== '-') return false;
-      setDraft({ text: shown, over: value });
-      return true;
-    }
-    setDraft({ text: shown, over: next });
-    if (!Object.is(next, value)) onNumber(next);
-    return true;
-  };
-  // An input method's text not yet composed, and what the box held before.
-  const composing = useRef<{ text: string; over: unknown } | null>(null);
-  return (
-    <PillInput
-      ref={inputRef}
-      id={id}
-      type="text"
-      // The number keypad of an iPhone has no minus, so there a negative
-      // number is typed on the text keyboard, as the number field does.
-      inputMode={onIOS ? 'text' : 'numeric'}
-      autoComplete="off"
-      autoCorrect="off"
-      spellCheck={false}
-      aria-roledescription={messages.label('label.filter.number-field')}
-      aria-label={label}
-      aria-invalid={invalid}
-      aria-required={required}
-      aria-describedby={describedBy}
-      chrome={chrome}
-      className={className}
-      disabled={disabled}
-      placeholder={placeholder ?? messages.label('label.filter.not-set')}
-      value={text}
-      onBlur={event => {
-        // Left before the composition ended: what was composed is typed.
-        if (composing.current !== null) {
-          composing.current = null;
-          take(event.currentTarget.value);
-        }
-        setDraft(null);
-      }}
-      onCompositionStart={() => {
-        composing.current = { text, over: value };
-      }}
-      onCompositionEnd={event => {
-        const before = composing.current;
-        composing.current = null;
-        // Composed text that is no integer's digits is refused as a key
-        // is: the box holds what it held before the composition.
-        if (!take(event.currentTarget.value)) setDraft(before);
-      }}
-      onChange={event => {
-        const raw = event.currentTarget.value;
-        const { inputType, isComposing } = event.nativeEvent as InputEvent;
-        // An input method's text is read once it is composed: half of it
-        // may be no number yet, and refusing it would undo the composition.
-        if (isComposing || composing.current !== null) {
-          setDraft({ text: raw, over: value });
-          return;
-        }
-        take(
-          raw,
-          inputType === 'insertFromPaste' || inputType === 'insertFromDrop',
-        );
-      }}
-    />
-  );
+function typedText(event: Event | undefined): string | undefined {
+  const box = event?.target;
+  if (!(box instanceof HTMLInputElement)) return undefined;
+  const text = box.value;
+  if (event?.type !== 'paste') return text;
+  const pasted =
+    (event as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
+  const start = box.selectionStart ?? text.length;
+  const end = box.selectionEnd ?? text.length;
+  return text.slice(0, start) + pasted + text.slice(end);
 }
 
 /** The two ends of a `BETWEEN`, either of which may still be blank. */

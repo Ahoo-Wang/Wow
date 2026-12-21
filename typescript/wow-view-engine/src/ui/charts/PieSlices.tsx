@@ -44,7 +44,8 @@ import type { ChartTheme } from './theme.js';
  * slice with its share. The labels outside the slices are written whole or
  * not at all, as the plot's size allows (`pieFit`): the legend holds every
  * share either way. When the rows are the first groups of more, or some
- * groups were left out for want of a number (`omitted`), the lead also says
+ * groups were left out for want of a number (`omitted`) or for a number not
+ * above zero (`notAboveZero`), the lead also says
  * the shares are of the groups drawn: the rest is not on the pie, and a share
  * read as of the whole would be wrong by exactly it.
  *
@@ -189,17 +190,11 @@ export function PieSlices({
   // The shares are of the slices drawn when rows were cut or groups left
   // out: said in the legend's lead, or — with no lead to say it in — as a
   // note, so the slices' shares never go without their basis (#7970).
-  const partBasis = cutShort === true || (data.omitted ?? 0) > 0;
+  const leftOut = leftOutNotes(data, messages);
+  const partBasis = cutShort === true || leftOut.length > 0;
   const leadSays = listed !== undefined && measure !== undefined;
   const basis = messages.label('label.chart.share-basis');
-  // The groups left out for want of a number are said above the legend, as
-  // a cartesian chart's gaps are, and above the plot when there is none.
-  const notes = [
-    ...(partBasis && !leadSays ? [basis] : []),
-    ...(data.omitted
-      ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
-      : []),
-  ];
+  const notes = [...(partBasis && !leadSays ? [basis] : []), ...leftOut];
   const at = listed ?? (notes.length > 0 ? 'top' : undefined);
   const entries = slices.map(slice => ({
     key: slice.key,
@@ -259,4 +254,27 @@ export function PieSlices({
       }}
     />
   );
+}
+
+/**
+ * The groups a pie left out, each cause said apart — for want of a number,
+ * and for a number not above zero (#9933) — above the legend, as a
+ * cartesian chart's gaps are, and above the plot when there is none.
+ */
+function leftOutNotes(
+  data: PieData,
+  messages: ReturnType<typeof useViewMessages>,
+): string[] {
+  return [
+    ...(data.omitted
+      ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
+      : []),
+    ...(data.notAboveZero
+      ? [
+          messages.label('label.chart.pie.not-above-zero', {
+            count: data.notAboveZero,
+          }),
+        ]
+      : []),
+  ];
 }

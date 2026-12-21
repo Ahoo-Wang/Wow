@@ -17,7 +17,7 @@ import type {
   FilterValue,
   RecordData,
 } from '@ahoo-wang/wow-view-engine';
-import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import { filterTypeOf, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
 import { maskedPressRefusal, withheldClickRefusal } from './withheldPress.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
@@ -44,7 +44,7 @@ import {
   openedPanelRefusal,
   withheldOnBoard,
 } from './withheldBoard.js';
-import { holdsShownMask, maskedDefaultRefusal } from './withheldToken.js';
+import { hiddenDefaultRefusal, holdsShownMask } from './withheldToken.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 export { DASHBOARD_EDIT_ACTIONS };
@@ -462,13 +462,19 @@ export function createDashboardControlTool(
         if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
           return discardRefusal('Reverting the dashboard', binding.targetId);
         }
-        const masked = maskedDefaultRefusal(args, name =>
-          hidesFilter(name, binding.runtime, binding.engine),
-        );
-        if (masked) return masked;
         const lost =
           lostWireRefusal(binding, action, args) ??
-          withheldClickRefusal(binding, action, args);
+          withheldClickRefusal(binding, action, args) ??
+          hiddenDefaultRefusal(
+            args,
+            name => hidesFilter(name, binding.runtime, binding.engine),
+            name =>
+              filterTypeOf(
+                binding.runtime
+                  .getSnapshot()
+                  .draft.fields?.find(field => field?.name === name)?.kind,
+              ) ?? undefined,
+          );
         if (lost) return lost;
         const resolver = buildTextResolver(
           binding.textWords ?? deps.textWords,

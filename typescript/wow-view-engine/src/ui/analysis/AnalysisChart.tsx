@@ -233,9 +233,13 @@ function family(
   // that instead — there were groups, and 「没有符合条件的组」 would be
   // false (#7900). Said here rather than in the family, which would
   // otherwise reach into the analysis folder that draws it.
+  // A group not above zero is left out too, and said the same way (#9933).
   if (data.type === 'pie' && data.slices.length === 0)
-    return data.omitted ? (
-      <AnalysisUnmeasured count={data.omitted} />
+    return data.omitted || data.notAboveZero ? (
+      <AnalysisUnmeasured
+        count={data.omitted ?? 0}
+        notAboveZero={data.notAboveZero ?? 0}
+      />
     ) : (
       <AnalysisEmpty />
     );

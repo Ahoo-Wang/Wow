@@ -278,6 +278,8 @@ export const chartZhCN = {
   'label.chart.scatter.omitted-one': '1 组缺少数值，没有画出',
   'label.chart.pie.omitted': '{count} 组没有数值，没有画出',
   'label.chart.pie.omitted-one': '1 组没有数值，没有画出',
+  'label.chart.pie.not-above-zero': '{count} 组不是正数，没有画出',
+  'label.chart.pie.not-above-zero-one': '1 组不是正数，没有画出',
   'label.chart.gauge.above': '数值超出刻度终点',
   'label.chart.gauge.below': '数值低于刻度起点',
   'label.chart.gauge.reached': '达成目标的 {share}',

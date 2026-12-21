@@ -13,9 +13,10 @@
 
 /*
  * A number's text on a field the source reads exactly (#9015): what the
- * digits box of an integer field takes, and what a list or a board option
- * takes. Neither reads a language's number: the box takes an integer's
- * digits and nothing else, a list one grammar, a JSON number's.
+ * digits box of an integer or a decimal field takes, and what a list or a
+ * board option takes. Neither reads a language's number: the box takes an
+ * integer's digits, or a decimal's with the language's decimal mark
+ * (#9959), and nothing else, a list one grammar, a JSON number's.
  */
 
 import { doubleHolds, isExactNumberText } from '../../../model/index.js';
@@ -52,22 +53,79 @@ export function groupMarkOf(locale: string | undefined): string {
   );
 }
 
+/** The surface language's decimal mark, as Intl writes a number. */
+export function decimalMarkOf(locale: string | undefined): string {
+  return (
+    new Intl.NumberFormat(locale)
+      .formatToParts(1.5)
+      .find(part => part.type === 'decimal')?.value ?? '.'
+  );
+}
+
+/** `mark` as a regular expression matches it, character for character. */
+function literal(mark: string): string {
+  return mark.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * Pasted text as the digits box keeps it: white space left out, and the
  * surface language's group mark too where it groups — one to three digits,
  * then groups of two or three, the last of three (`1,234,567`,
- * `12,34,567`). A mark that groups nothing (`1,5`, `12.50`) stays, so the
- * paste is refused rather than read as another number.
+ * `12,34,567`), before the fraction where the box takes a `decimal` mark.
+ * A mark that groups nothing (`1,5`, `12.50`) stays, so the paste is
+ * refused rather than read as another number.
  */
-export function withoutGrouping(text: string, group: string): string {
+export function withoutGrouping(
+  text: string,
+  group: string,
+  decimal = '',
+): string {
   const spaced = text.replace(/\s/gu, '');
   if (group === '') return spaced;
-  const mark = group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const mark = literal(group);
+  const fraction = decimal === '' ? '' : `(?:${literal(decimal)}\\p{Nd}*)?`;
   const grouped = new RegExp(
-    `^[-\\u2212\\uFF0D]?\\p{Nd}{1,3}(?:${mark}\\p{Nd}{2,3})*${mark}\\p{Nd}{3}$`,
+    `^[-\\u2212\\uFF0D]?\\p{Nd}{1,3}(?:${mark}\\p{Nd}{2,3})*${mark}\\p{Nd}{3}${fraction}$`,
     'u',
   );
   return grouped.test(spaced) ? spaced.split(group).join('') : spaced;
+}
+
+/**
+ * A number field's text read in the surface language (#9960), as a JSON
+ * number's text, or `undefined` when it is not one written as that
+ * language writes numbers: an optional leading sign — a plus, which the
+ * number field has always taken, or a minus as `integerDigits` takes it —
+ * digits of any script, the language's `group` mark only where
+ * it groups (as `withoutGrouping` says; any white space standing for a
+ * group mark that is one), and at most one `decimal` mark of the language,
+ * which may still wait for its digits. `1,5`, `1.2.3` and `12%` in `en`,
+ * `1.5` in `de`, are no number of theirs rather than another number.
+ */
+export function localeNumberText(
+  text: string,
+  group: string,
+  decimal: string,
+): string | undefined {
+  let read = asciiDigits(
+    text
+      .trim()
+      .replace(/^[+＋](?![-−－])/, '')
+      .replace(/^[−－]/, '-'),
+  );
+  if (/^\s$/u.test(group)) read = read.replace(/\s/gu, group);
+  const mark = literal(group);
+  const grouped =
+    group === '' ? '' : `|\\d{1,3}(?:${mark}\\d{2,3})*${mark}\\d{3}`;
+  const written = new RegExp(
+    `^(-?)(\\d+${grouped})?(?:${literal(decimal)}(\\d*))?$`,
+  ).exec(read);
+  if (!written) return undefined;
+  const [, sign = '', whole = '', fraction = ''] = written;
+  const digits = group === '' ? whole : whole.split(group).join('');
+  if (digits === '' && fraction === '') return undefined;
+  const integer = digits.replace(/^0+(?=\d)/, '') || '0';
+  return `${sign}${integer}${fraction === '' ? '' : `.${fraction}`}`;
 }
 
 /**
@@ -82,14 +140,33 @@ export function integerDigits(text: string): string | undefined {
 }
 
 /**
- * An integer's digits as the value they are: `null` for none, the `number`
- * a double holds, else the exact text; `undefined` for a minus alone, or
- * past the digits a number's text may have (`isExactNumberText`).
+ * What a decimal field's digits box holds, read (#9959): an optional
+ * leading minus, as `integerDigits` takes it, decimal digits of any script
+ * and at most one decimal mark, the surface language's (`decimal`), as
+ * ASCII with the mark written `.`; `undefined` for anything else — another
+ * language's mark, a group mark, an exponent, a plus sign, a space.
  */
-export function integerOf(digits: string): NumberValue | null | undefined {
+export function decimalDigits(
+  text: string,
+  decimal: string,
+): string | undefined {
+  const signed = text.replace(/^[−－]/, '-');
+  if (decimal !== '.' && signed.includes('.')) return undefined;
+  const read = asciiDigits(signed.split(decimal).join('.'));
+  return /^-?\d*(?:\.\d*)?$/.test(read) ? read : undefined;
+}
+
+/**
+ * Digits the box holds as the value they are: `null` for none, the
+ * `number` a double holds, else the exact text; `undefined` for no number
+ * yet — a minus alone, a decimal mark with no digit after it — or past the
+ * digits a number's text may have (`isExactNumberText`).
+ */
+export function exactValueOf(digits: string): NumberValue | null | undefined {
   if (digits.length === 0) return null;
-  // `007` is 7: a JSON number has no leading zeros.
-  const text = digits.replace(/^(-?)0+(?=\d)/, '$1');
+  // `007` is 7 and `.5` is 0.5: a JSON number has one digit before its
+  // point, and no leading zeros.
+  const text = digits.replace(/^(-?)\./, '$10.').replace(/^(-?)0+(?=\d)/, '$1');
   if (!isExactNumberText(text)) return undefined;
   return doubleHolds(text) ? Number(text) : text;
 }

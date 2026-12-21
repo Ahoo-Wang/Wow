@@ -20,7 +20,10 @@ import {
   asciiDigits,
   groupMarkOf,
   integerDigits,
-  integerOf,
+  localeNumberText,
+  decimalDigits,
+  decimalMarkOf,
+  exactValueOf,
   parseNumber,
   withoutGrouping,
 } from '../src/ui/filter/inputs/numberText.js';
@@ -178,12 +181,96 @@ describe('the digits box of an integer field', () => {
   });
 
   it('reads the digits as the number a double holds, else their text', () => {
-    expect(integerOf('')).toBeNull();
-    expect(integerOf('-')).toBeUndefined();
-    expect(integerOf('007')).toBe(7);
-    expect(integerOf('-0042')).toBe(-42);
-    expect(integerOf('9007199254740993')).toBe('9007199254740993');
-    expect(integerOf('9'.repeat(300))).toBe('9'.repeat(300));
-    expect(integerOf('9'.repeat(301))).toBeUndefined();
+    expect(exactValueOf('0.12345678901234567891')).toBe(
+      '0.12345678901234567891',
+    );
+    expect(exactValueOf('-12.50')).toBe(-12.5);
+    expect(exactValueOf('.5')).toBe(0.5);
+    for (const draft of ['1.', '.', '-.'])
+      expect(exactValueOf(draft)).toBeUndefined();
+    expect(exactValueOf('')).toBeNull();
+    expect(exactValueOf('-')).toBeUndefined();
+    expect(exactValueOf('007')).toBe(7);
+    expect(exactValueOf('-0042')).toBe(-42);
+    expect(exactValueOf('9007199254740993')).toBe('9007199254740993');
+    expect(exactValueOf('9'.repeat(300))).toBe('9'.repeat(300));
+    expect(exactValueOf('9'.repeat(301))).toBeUndefined();
+  });
+});
+
+describe('the digits box of a decimal field (#9959)', () => {
+  it("names the surface language's decimal mark", () => {
+    expect(decimalMarkOf('en')).toBe('.');
+    expect(decimalMarkOf('de-DE')).toBe(',');
+    expect(decimalMarkOf('ar-EG')).toBe('٫');
+  });
+
+  it('takes a leading minus, digits and one decimal mark of the language, written as a point', () => {
+    expect(decimalDigits('-١٢٫٥', '٫')).toBe('-12.5');
+    expect(decimalDigits('\u22121,5', ',')).toBe('-1.5');
+    expect(decimalDigits('12.', '.')).toBe('12.');
+    expect(decimalDigits('', '.')).toBe('');
+    expect(decimalDigits('-', '.')).toBe('-');
+    for (const [text, mark] of [
+      ['1.5', ','],
+      ['1,5', '.'],
+      ['1.2.3', '.'],
+      ['1,2,3', ','],
+      ['1e3', '.'],
+      ['+5', '.'],
+      ['12%', '.'],
+      ['1 000', '.'],
+      ['１．５', '.'],
+    ] as const)
+      expect(decimalDigits(text, mark)).toBeUndefined();
+  });
+
+  it('leaves out the grouping of a pasted decimal before its fraction', () => {
+    expect(withoutGrouping('9,007,199.25', ',', '.')).toBe('9007199.25');
+    expect(withoutGrouping('1.234,5', '.', ',')).toBe('1234,5');
+    expect(withoutGrouping('1,234.5', ',')).toBe('1,234.5');
+    for (const text of ['1,5', '1,23.5', '1,234.5,6'])
+      expect(withoutGrouping(text, ',', '.')).toBe(text);
+  });
+});
+
+describe("a number field's text in the surface language (#9960)", () => {
+  it('reads digits, the grouping withoutGrouping takes and one decimal mark, as a JSON number', () => {
+    expect(localeNumberText('1,234.5', ',', '.')).toBe('1234.5');
+    expect(localeNumberText(' -1.234,5 ', '.', ',')).toBe('-1234.5');
+    expect(localeNumberText('12,34,567', ',', '.')).toBe('1234567');
+    expect(localeNumberText('1234567', ',', '.')).toBe('1234567');
+    expect(localeNumberText('\u22121.', ',', '.')).toBe('-1');
+    expect(localeNumberText('.5', ',', '.')).toBe('0.5');
+    expect(localeNumberText('١٬٢٣٤٫٥', '٬', '٫')).toBe('1234.5');
+    expect(localeNumberText('1 234,5', '\u202F', ',')).toBe('1234.5');
+    expect(localeNumberText('007', ',', '.')).toBe('7');
+    // A plus sign is no mistake: the number field took it on main.
+    expect(localeNumberText('+5', ',', '.')).toBe('5');
+    expect(localeNumberText('+-5', ',', '.')).toBeUndefined();
+  });
+
+  it('refuses a misplaced group or decimal mark, and anything else', () => {
+    for (const [text, group, decimal] of [
+      ['1,5', ',', '.'],
+      ['1.2.3', ',', '.'],
+      ['12%', ',', '.'],
+      ['1.5', '.', ','],
+      ['1,234,5', ',', '.'],
+      ['1e3', ',', '.'],
+      ['-', ',', '.'],
+      ['.', ',', '.'],
+      ['', ',', '.'],
+    ] as const)
+      expect(localeNumberText(text, group, decimal)).toBeUndefined();
+  });
+});
+
+describe('a number’s text in a language that groups nothing', () => {
+  it('reads the digits whole, and no digit at all as no number', () => {
+    expect(localeNumberText('1234.5', '', '.')).toBe('1234.5');
+    expect(localeNumberText('1,234', '', '.')).toBeUndefined();
+    expect(localeNumberText('.', ',', '.')).toBeUndefined();
+    expect(localeNumberText('-', ',', '.')).toBeUndefined();
   });
 });
