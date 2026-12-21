@@ -381,8 +381,16 @@ function normalizeAnalysisChart(
     typeof rawChart.type === 'string' &&
     CHART_TYPES.includes(rawChart.type as ChartType)
   ) {
-    const familyKey = CHART_FAMILY[rawChart.type as ChartType];
-    if (rawChart[familyKey] === undefined || rawChart[familyKey] === null) {
+    const familyKey = Object.prototype.hasOwnProperty.call(
+      CHART_FAMILY,
+      rawChart.type,
+    )
+      ? CHART_FAMILY[rawChart.type as ChartType]
+      : undefined;
+    if (
+      familyKey !== undefined &&
+      (rawChart[familyKey] === undefined || rawChart[familyKey] === null)
+    ) {
       const cleanedChart = { ...rawChart };
       delete cleanedChart[familyKey];
       return fit(cleanedChart as unknown as ChartSpec);

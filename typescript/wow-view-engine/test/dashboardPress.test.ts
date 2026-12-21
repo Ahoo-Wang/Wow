@@ -703,4 +703,91 @@ describe('a mapping from one of this board’s filters (D23 Q17, 2026-09-23)', (
       'dashboard.click.board-source-unknown',
     );
   });
+
+  it('hands a one-day filter’s closed day onto a target board’s date filter (#10107)', async () => {
+    const base = board(
+      view('chart', 'by-warehouse', fromOwn({ period: { filter: 'created' } })),
+    );
+    const { runtime } = await harness({
+      ...base,
+      fields: base.fields.map(field =>
+        field.name === 'created'
+          ? {
+              ...field,
+              oneDay: true,
+              default: { type: 'absolute', from: '2026-09-21' },
+            }
+          : field,
+      ),
+    });
+    // Default held in runtime state is already closed.
+    expect(runtime.getSnapshot().filters.values.created).toEqual({
+      type: 'absolute',
+      from: '2026-09-21',
+      to: '2026-09-21',
+    });
+    // Address value written without `to` is also closed before reaching another board.
+    expect(
+      runtime.setFilters({
+        values: { created: { type: 'absolute', from: '2026-09-22' } },
+      }),
+    ).toEqual([]);
+    const went = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(went && 'to' in went && went.to).toMatchObject({
+      kind: 'dashboard',
+      filters: {
+        values: {
+          period: { type: 'absolute', from: '2026-09-22', to: '2026-09-22' },
+        },
+      },
+    });
+  });
+
+  it('fills a URL template’s date bucket on the panel’s clock rather than UTC (#10105)', async () => {
+    const store = new MemoryViewStore({ instances: views });
+    const engine = new ViewEngine({
+      resources: resourcesOf([orders(), overviewDefinition()], () =>
+        testSource({
+          aggregate: async () => ({
+            rows: [{ createdAt: '2026-01-10', orders: 5 }],
+          }),
+        }),
+      ),
+      store,
+      environment: {
+        ...testEnvironment().environment,
+        timeZone: 'Asia/Shanghai',
+      },
+    });
+    const saved = await store.create(
+      {
+        definitionId: 'overview',
+        title: 'Zoned URL',
+        scope: 'shared',
+        config: board(
+          view('by-day-panel', 'by-day', {
+            click: {
+              kind: 'url',
+              url: 'https://example.com/day?at={{createdAt}}',
+            },
+          }),
+        ),
+      },
+      { requestId: 'zoned-url' },
+    );
+    const runtime = await engine.open(saved.id);
+    await nextTask();
+    if (!(runtime instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+    await runtime.ready();
+    runtime.apply();
+    await nextTask();
+    const went = await runtime.destination('by-day-panel', {
+      createdAt: '2026-01-10',
+    });
+    expect(went && 'to' in went && went.to).toEqual({
+      kind: 'url',
+      url: 'https://example.com/day?at=2026-01-09T16%3A00%3A00.000Z',
+    });
+  });
 });

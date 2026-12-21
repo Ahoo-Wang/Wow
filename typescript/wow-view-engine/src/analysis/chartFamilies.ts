@@ -17,7 +17,8 @@ import type {
   ChartSpec,
   ChartType,
 } from '../model/index.js';
-import { CHART_FAMILY, MAX_CHART_LEVELS } from '../model/index.js';
+import { MAX_CHART_LEVELS } from '../model/index.js';
+import { chartFamilyOf } from './chartSkeleton.js';
 
 /**
  * What a chart family is, in one place (phase-2 review E1). A family is the
@@ -503,9 +504,12 @@ export function seriesMark(
  */
 export function chartMarks(chart: ChartSpec): SeriesMark[] {
   // A waterfall's steps are bars, and write their values as bars do.
-  if (CHART_FAMILY[chart.type] === 'waterfall') return ['bar'];
-  if (CHART_FAMILY[chart.type] !== 'cartesian') return [];
-  const series = chart.cartesian?.series ?? [];
+  const family = chartFamilyOf(chart.type);
+  if (family === 'waterfall') return ['bar'];
+  if (family !== 'cartesian') return [];
+  const series = Array.isArray(chart.cartesian?.series)
+    ? chart.cartesian.series
+    : [];
   return chart.type === 'combo' && series.length > 0
     ? series.map(one => seriesMark(chart.type, one))
     : [seriesMark(chart.type)];
@@ -527,7 +531,9 @@ export function valueLabelsOn(
   mark?: SeriesMark,
 ): boolean {
   if (!chart) return false;
-  const family = familyOf(chart.type);
+  const familyKey = chartFamilyOf(chart.type);
+  if (!familyKey) return false;
+  const family = CHART_FAMILIES[familyKey];
   if (!family.labels) return false;
   if (chart.labels !== undefined) return chart.labels;
   const unasked = family.labelsByDefault;
@@ -559,7 +565,7 @@ export function peaksOnlyLabels(
 ): boolean {
   return (
     chart !== undefined &&
-    CHART_FAMILY[chart.type] === 'cartesian' &&
+    chartFamilyOf(chart.type) === 'cartesian' &&
     chart.labels === undefined &&
     chartMarks(chart).includes('bar') &&
     categories >= PEAKS_ONLY_FROM
@@ -568,5 +574,6 @@ export function peaksOnlyLabels(
 
 /** The traits of the family a chart type belongs to. */
 export function familyOf(type: ChartType): ChartFamilyTraits {
-  return CHART_FAMILIES[CHART_FAMILY[type]];
+  const family = chartFamilyOf(type);
+  return CHART_FAMILIES[family ?? 'cartesian'];
 }

@@ -25,6 +25,8 @@ import type {
   FilterTree,
 } from '../model/index.js';
 import {
+  isFilterGroup,
+  isFilterLeaf,
   readInstant,
   resolveDateTimeBound,
   resolveDateTimeRange,
@@ -359,12 +361,12 @@ export function appliedWindow(
 function* andedLeaves(
   node: FilterNode,
 ): Generator<Extract<FilterNode, { field: string }>> {
-  if ('children' in node) {
+  if (isFilterGroup(node)) {
     if (node.op !== 'and') return;
     for (const child of node.children) yield* andedLeaves(child);
     return;
   }
-  yield node;
+  if (isFilterLeaf(node)) yield node;
 }
 
 function instant(iso: string): number | null {

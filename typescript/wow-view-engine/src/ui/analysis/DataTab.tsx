@@ -19,8 +19,8 @@ import {
   stageValues,
   withStageOrder,
 } from '../../analysis/index.js';
+import { chartFamilyOf } from '../../analysis/chartSkeleton.js';
 import {
-  CHART_FAMILY,
   METRIC_AGAINST,
   METRIC_HEADLINES,
   type ChartFamily,
@@ -61,7 +61,8 @@ import {
  * changes the one that is not to their liking.
  */
 export function DataTab(props: OptionsPageProps) {
-  const Page = DATA_PAGES[CHART_FAMILY[props.chart.type]];
+  const family = chartFamilyOf(props.chart.type);
+  const Page = family ? DATA_PAGES[family] : undefined;
   return Page ? <Page {...props} /> : null;
 }
 

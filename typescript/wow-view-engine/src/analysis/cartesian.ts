@@ -308,7 +308,7 @@ export function shapeCartesian(
   // its colours repeat — a whole handed in for any other split included.
   const data =
     splitWhole && splitFoldable(config)
-      ? foldOther(shaped, config, splitWhole, numericMetrics)
+      ? foldOther(shaped, config, splitWhole, numericMetrics, readOff)
       : shaped;
   const crowded = data.series.length > CHART_COLOR_SLOTS;
   // 「其他」 is each category's whole less the series kept: read off the

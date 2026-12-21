@@ -13,13 +13,14 @@
 
 import {
   CHART_COLOR_SLOTS,
-  CHART_FAMILY,
   type AnalysisViewConfig,
   type DataViewDefinition,
   type RecordData,
   type RuntimeLimits,
 } from '../model/index.js';
+import { isPlainObject } from '../filter/index.js';
 import type { CartesianData } from './cartesian.js';
+import { chartFamilyOf } from './chartSkeleton.js';
 import {
   metricReader,
   orNull,
@@ -62,7 +63,12 @@ import { narrowsGroups } from './top.js';
  */
 export function splitFoldable(config: AnalysisViewConfig): boolean {
   const spec = config.chart.cartesian;
-  if (CHART_FAMILY[config.chart.type] !== 'cartesian' || !spec) return false;
+  if (
+    chartFamilyOf(config.chart.type) !== 'cartesian' ||
+    !isPlainObject(spec) ||
+    !Array.isArray(spec.series)
+  )
+    return false;
   const metric = spec.series[0]?.metric;
   if (
     spec.splitBy === undefined ||
@@ -183,6 +189,7 @@ export function foldOther(
   config: AnalysisViewConfig,
   whole: readonly RecordData[],
   numericMetrics?: Iterable<string>,
+  readOff?: ReadonlyMap<string, ReadonlyMap<string, RecordData>>,
 ): CartesianData {
   const x = config.chart.cartesian?.x;
   const metric = data.series[0]?.metric;
@@ -232,11 +239,20 @@ export function foldOther(
       entry => point.filled?.includes(entry.key) === true,
     );
     const total = totals.get(seriesKey(point.x));
-    const parts = series.map(entry => point.values[entry.key]);
+    const xKey = seriesKey(point.x);
+    const parts = series.map(entry => {
+      const value = point.values[entry.key];
+      if (typeof value !== 'number') return value;
+      if (point.filled?.includes(entry.key) === true) return value;
+      const raw = readOff?.get(entry.key)?.get(xKey)?.[metric];
+      return isExactNumberText(raw) ? raw : value;
+    });
     values[OTHER_SERIES_KEY] = empty
       ? 0
       : (typeof total === 'number' || isExactNumberText(total)) &&
-          parts.every(part => typeof part === 'number')
+          parts.every(
+            part => typeof part === 'number' || isExactNumberText(part),
+          )
         ? remainder(total, parts)
         : null;
     const filled = [
@@ -272,7 +288,7 @@ export function foldOther(
  */
 function remainder(
   total: number | `${number}`,
-  parts: readonly number[],
+  parts: readonly (number | `${number}`)[],
 ): number {
   // In exact decimals over the numbers as written — the row's exact text
   // where it has one — so an amount of eleven digits keeps its cents and
@@ -282,13 +298,16 @@ function remainder(
   const exact = taken === null ? null : exactDecimalDiff(total, taken);
   const rest =
     exact === null
-      ? parts.reduce((left, part) => left - part, whole)
+      ? parts.reduce<number>((left, part) => left - Number(part), whole)
       : Number(exact);
   // A whole the row holds as exact text carries no residue. One a double
   // sum gave carries that sum's: a few units in the last place of the
   // largest number in it, never a rest anyone measured (#9906).
   if (typeof total === 'string') return rest;
-  const scale = Math.max(Math.abs(whole), ...parts.map(Math.abs));
+  const scale = Math.max(
+    Math.abs(whole),
+    ...parts.map(part => Math.abs(Number(part))),
+  );
   return Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
     ? 0
     : rest;

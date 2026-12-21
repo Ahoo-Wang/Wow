@@ -11,11 +11,8 @@
  * limitations under the License.
  */
 
-import {
-  CHART_FAMILY,
-  type ChartSpec,
-  type ChartType,
-} from '../model/index.js';
+import type { ChartSpec, ChartType } from '../model/index.js';
+import { chartFamilyOf, chartSkeletonIssues } from './chartSkeleton.js';
 import { familyRules } from './familyRules.js';
 
 /**
@@ -28,6 +25,10 @@ import { familyRules } from './familyRules.js';
  * the family has not been filled yet.
  */
 export function leadMetric(chart: ChartSpec): string | undefined {
+  if (
+    chartSkeletonIssues(chart as unknown as Record<string, unknown>).length > 0
+  )
+    return undefined;
   return familyRules(chart.type)?.lead(chart);
 }
 
@@ -62,12 +63,17 @@ export function switchChartType(chart: ChartSpec, type: ChartType): ChartSpec {
   // `undefined` rather than left out: a redraw hands this to
   // `updateChart` as a patch, which takes a member given as `undefined` out
   // and keeps one left out.
+  const targetFamily = chartFamilyOf(type);
   const next: ChartSpec =
-    CHART_FAMILY[type] === CHART_FAMILY[chart.type] ||
-    chart.legend === undefined
+    targetFamily === chartFamilyOf(chart.type) || chart.legend === undefined
       ? { ...chart, type }
       : { ...chart, type, legend: undefined };
   const lead = leadMetric(chart);
   if (lead === undefined || lead === '' || type === chart.type) return next;
-  return familyRules(type)?.carry(chart, next, lead) ?? next;
+  const target =
+    targetFamily &&
+    chartSkeletonIssues(next as unknown as Record<string, unknown>).length > 0
+      ? { ...next, [targetFamily]: undefined }
+      : next;
+  return familyRules(type)?.carry(target, target, lead) ?? target;
 }

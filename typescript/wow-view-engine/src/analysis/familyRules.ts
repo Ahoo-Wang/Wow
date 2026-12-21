@@ -12,8 +12,6 @@
  */
 
 import {
-  CHART_FAMILY,
-  CHART_TYPES,
   DEFAULT_APPROXIMATE_METRICS,
   type AnalysisViewConfig,
   type ChartFamily,
@@ -23,6 +21,7 @@ import {
   type RecordData,
   AggregationMetricTypes,
 } from '../model/index.js';
+import { chartFamilyOf } from './chartSkeleton.js';
 import type { ChartData, ShapeContext } from './chart.js';
 import type { ChartContext } from './chartRefs.js';
 import { shapeBoxplot } from './boxplot.js';
@@ -564,7 +563,6 @@ export const FAMILY_RULES = Object.freeze({
 export function familyRules(
   type: ChartType,
 ): FamilyRules<ChartFamily> | undefined {
-  return CHART_TYPES.includes(type)
-    ? FAMILY_RULES[CHART_FAMILY[type]]
-    : undefined;
+  const family = chartFamilyOf(type);
+  return family ? FAMILY_RULES[family] : undefined;
 }

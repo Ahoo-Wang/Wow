@@ -38,8 +38,22 @@ import {
   type AnalysisHavingExpression,
   type AnalysisMetric,
   type AnalysisViewConfig,
+  type ChartSpec,
   DEFAULT_RUNTIME_LIMITS,
 } from '../src/index.js';
+import {
+  fitCharts,
+  fitChartSlots,
+  switchChartType,
+} from '../src/analysis/index.js';
+import {
+  chartMarks,
+  familyOf,
+  peaksOnlyLabels,
+  valueLabelsOn,
+} from '../src/analysis/chartFamilies.js';
+import { familyRules } from '../src/analysis/familyRules.js';
+import { splitFoldable } from '../src/analysis/splitOther.js';
 import { validateChart } from '../src/analysis/validateChart.js';
 import {
   analysisContext as context,
@@ -480,5 +494,84 @@ describe('a stored chart whose family object is malformed (#9909)', () => {
     expect(codes(chartOf({ type: 'constructor', cartesian: {} }))).toContain(
       'chart.type.unknown',
     );
+  });
+
+  it('never throws in compileAnalysis, fitCharts, fitChartSlots, switchChartType, or family helpers on malformed families or prototype keys (#10105)', () => {
+    const def = definition();
+    const offeredWindows = {
+      ...def,
+      analysis: {
+        ...def.analysis!,
+        windows: ['RUNNING', 'TOTAL', 'PREVIOUS'] as const,
+      },
+    };
+    const brokenDerived = config({
+      layout: 'table',
+      chart: {
+        type: 'pie',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders' }],
+          derived: [null],
+        },
+      } as unknown as ChartSpec,
+    });
+    expect(() =>
+      compileAnalysis(offeredWindows as never, brokenDerived, {
+        kinds: builtinFieldKindRegistry,
+        context,
+      }),
+    ).not.toThrow();
+
+    const brokenFunnel = config({
+      chart: {
+        type: 'bar',
+        funnel: { stages: { from: 'group', order: {} } },
+      } as unknown as ChartSpec,
+    });
+    expect(() =>
+      fitCharts({
+        groups: brokenFunnel.groups,
+        metrics: brokenFunnel.metrics,
+        chart: brokenFunnel.chart,
+      }),
+    ).not.toThrow();
+
+    const malformedBar = {
+      type: 'bar',
+      cartesian: { x: 'wh', series: 'not-a-list' },
+    } as unknown as ChartSpec;
+    expect(
+      fitChartSlots(malformedBar, brokenFunnel.groups, brokenFunnel.metrics),
+    ).toMatchObject({
+      type: 'bar',
+      cartesian: { x: 'wh', series: [{ metric: 'orders' }] },
+    });
+
+    const malformedMetric = {
+      type: 'metric',
+      metric: null,
+    } as unknown as ChartSpec;
+    expect(() =>
+      fitChartSlots(malformedMetric, brokenFunnel.groups, brokenFunnel.metrics),
+    ).not.toThrow();
+
+    expect(() => switchChartType(malformedBar, 'pie')).not.toThrow();
+
+    const validBar: ChartSpec = {
+      type: 'bar',
+      cartesian: { x: 'wh', series: [{ metric: 'orders' }] },
+    };
+    expect(switchChartType(validBar, 'constructor' as never)).toMatchObject({
+      type: 'constructor',
+    });
+    expect(familyRules('constructor' as never)).toBeUndefined();
+
+    const ctorChart = { type: 'constructor' } as unknown as ChartSpec;
+    expect(chartMarks(ctorChart)).toEqual([]);
+    expect(valueLabelsOn(ctorChart)).toBe(false);
+    expect(peaksOnlyLabels(ctorChart, 20)).toBe(false);
+    expect(familyOf('constructor' as never)).toBeDefined();
+    expect(splitFoldable(config({ chart: ctorChart }))).toBe(false);
   });
 });
