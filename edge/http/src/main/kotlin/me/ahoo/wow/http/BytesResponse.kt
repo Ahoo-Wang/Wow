@@ -53,6 +53,8 @@ internal fun problemBytesResponse(
     body: ByteArray,
     extraHeaderName: String? = null,
     extraHeaderValue: String? = null,
+    secondHeaderName: String? = null,
+    secondHeaderValue: String? = null,
 ): ServerResponse = BytesServerResponse(
     statusCode = statusCode,
     contentType = MediaType.APPLICATION_PROBLEM_JSON,
@@ -60,6 +62,8 @@ internal fun problemBytesResponse(
     body = body,
     extraHeaderName = extraHeaderName,
     extraHeaderValue = extraHeaderValue,
+    secondHeaderName = secondHeaderName,
+    secondHeaderValue = secondHeaderValue,
 )
 
 internal class BytesServerResponse(
@@ -69,11 +73,13 @@ internal class BytesServerResponse(
     private val body: ByteArray,
     private val extraHeaderName: String? = null,
     private val extraHeaderValue: String? = null,
+    private val secondHeaderName: String? = null,
+    private val secondHeaderValue: String? = null,
 ) : ServerResponse {
     override fun statusCode(): HttpStatusCode = statusCode
 
     override fun headers(): HttpHeaders {
-        if (extraHeaderName == null) {
+        if (extraHeaderName == null && secondHeaderName == null) {
             if (contentType === MediaType.APPLICATION_JSON) return JSON_HEADERS
             if (contentType === MediaType.APPLICATION_PROBLEM_JSON) return PROBLEM_JSON_HEADERS
         }
@@ -81,6 +87,9 @@ internal class BytesServerResponse(
         headers.contentType = contentType
         if (extraHeaderName != null && extraHeaderValue != null) {
             headers.set(extraHeaderName, extraHeaderValue)
+        }
+        if (secondHeaderName != null && secondHeaderValue != null) {
+            headers.set(secondHeaderName, secondHeaderValue)
         }
         return HttpHeaders.readOnlyHttpHeaders(headers)
     }
@@ -94,6 +103,9 @@ internal class BytesServerResponse(
         headers.set(HttpHeaders.CONTENT_TYPE, contentTypeValue)
         if (extraHeaderName != null && extraHeaderValue != null) {
             headers.set(extraHeaderName, extraHeaderValue)
+        }
+        if (secondHeaderName != null && secondHeaderValue != null) {
+            headers.set(secondHeaderName, secondHeaderValue)
         }
         headers.contentLength = body.size.toLong()
         if (exchange.request.method == HttpMethod.HEAD || body.isEmpty()) {

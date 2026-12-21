@@ -56,6 +56,9 @@ object ArchitectureRules {
     /** A service's peers through a Spring Cloud registry, and a client's endpoints through its LoadBalancer (D396). */
     val SPRING_CLOUD = WowProject("spring-cloud", "extensions/spring-cloud")
 
+    /** Passive mismatch-hint partition affinity plugin for Spring Cloud Gateway (decision D654; incubating). */
+    val GATEWAY_AFFINITY = WowProject("gateway-affinity", "extensions/gateway-affinity")
+
     /** 9.x wow-models ported (decision D187): capability interfaces and the reusable Tree aggregate. */
     val MODELS = WowProject("models", "extensions/models")
     val MIGRATE_DATA = WowProject("migrate-data", "migration/migrate-data")
@@ -158,7 +161,7 @@ object ArchitectureRules {
     val MODULES = listOf(
         ANNOTATIONS, API, MANIFEST, QUERY_API, SPI, KERNEL, RUNTIME, REACTOR, QUERY, POSTGRES, MONGO, KAFKA, CLICKHOUSE, ELASTICSEARCH,
         OPENAPI, HTTP, CLIENT, COSEC, OBSERVABILITY, SPRING_BOOT, COSID, COCACHE_API, COCACHE,
-        SPRING_CLOUD, MODELS, MIGRATE_DATA, COMPILER, GRADLE_PLUGIN, MANIFEST_TOOLS,
+        SPRING_CLOUD, GATEWAY_AFFINITY, MODELS, MIGRATE_DATA, COMPILER, GRADLE_PLUGIN, MANIFEST_TOOLS,
     ) + TEST_MODULES + PLATFORM_MODULES
 
     /** The eShop's five contexts (decision D158), each an `-api`, a `-domain` and a `-server` project. */
@@ -315,6 +318,8 @@ object ArchitectureRules {
             "eshop-catalog-domain",
             "eshop-catalog-api",
         ),
+        // Incubating SCG partition affinity plugin (decision D654): depends on :spi's Partitioner alone.
+        GATEWAY_AFFINITY to setOf("spi"),
         // Domain code's API only (decision D187); the compiler only for the tests, which compile a sample tree.
         MODELS to setOf("api", "compiler"),
         // The event log on either first-class backend, which the import writes to; runtime for the
@@ -418,7 +423,10 @@ object ArchitectureRules {
      * domains and the analytics catalog) plus `:bom`.
      */
     val RELEASE_PROJECTS: Set<String> =
-        (MODULES - SIMULATION - OPS_DOMAIN - VIEW_STORE_DOMAIN - ANALYTICS_CATALOG_API - ANALYTICS_CATALOG_DOMAIN)
+        (
+            MODULES - SIMULATION - OPS_DOMAIN - VIEW_STORE_DOMAIN - ANALYTICS_CATALOG_API -
+                ANALYTICS_CATALOG_DOMAIN - GATEWAY_AFFINITY
+            )
             .map { it.name }.toSet() + "bom"
 
     /** The projects whose artifactId is not `wow-<name>` (the root build's `artifactIds`), by artifact. */

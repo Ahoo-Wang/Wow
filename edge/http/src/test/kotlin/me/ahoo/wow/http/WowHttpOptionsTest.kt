@@ -27,6 +27,9 @@ class WowHttpOptionsTest {
         WowHttpOptions().copyWith(openApiEndpoint = false).assert().isEqualTo(WowHttpOptions(openApiEndpoint = false))
         WowHttpOptions().copyWith(clientFacts = false).clientFacts.assert().isFalse()
         (WowHttpOptions() == WowHttpOptions(clientFacts = false)).assert().isFalse()
+        WowHttpOptions().routeHint.assert().isFalse()
+        WowHttpOptions().copyWith(routeHint = true).routeHint.assert().isTrue()
+        (WowHttpOptions() == WowHttpOptions(routeHint = true)).assert().isFalse()
     }
 
     @Test

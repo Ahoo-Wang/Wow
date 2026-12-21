@@ -41,6 +41,7 @@ import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.RoutingHintSlot
 import org.springframework.http.MediaType
 import reactor.core.publisher.Mono
 import reactor.core.publisher.MonoSink
@@ -85,6 +86,7 @@ class FastCommandHandler(
     private val requestHeaders = RequestHeaders(statuses, publicPort = true, clientFacts = options.clientFacts)
     private val admission = PublicCommandAdmission(gateway, statuses, requestHeaders, options)
     private val routes = CompiledCommandRoutes.compile(manifest)
+    private val routeHint: Boolean = options.routeHint
 
     private val effectiveDirectCaller: ((NettyHttpHeaders) -> Caller?)? = when {
         directCaller != null -> directCaller
@@ -231,9 +233,11 @@ class FastCommandHandler(
             return
         }
 
-        val job = scope.launch(extraContext, start = CoroutineStart.UNDISPATCHED) {
+        val hintSlot = if (routeHint) RoutingHintSlot() else null
+        val launchContext = if (hintSlot == null) extraContext else extraContext + hintSlot
+        val job = scope.launch(launchContext, start = CoroutineStart.UNDISPATCHED) {
             try {
-                sink.success(resultResponse(gateway.execute(command), admitted.hasIfMatch))
+                sink.success(resultResponse(gateway.execute(command), admitted.hasIfMatch, hintSlot?.value))
             } catch (cancel: CancellationException) {
                 if (!cancelled.get()) sink.error(cancel)
             } catch (failure: Exception) {
@@ -256,7 +260,9 @@ class FastCommandHandler(
     ): Mono<Void> = Mono.create<ExecutionOutcome> { sink ->
         val cancelled = AtomicBoolean(false)
         val extraContext = contextContributor(headers)
-        val job = scope.launch(extraContext, start = CoroutineStart.UNDISPATCHED) {
+        val hintSlot = if (routeHint) RoutingHintSlot() else null
+        val launchContext = if (hintSlot == null) extraContext else extraContext + hintSlot
+        val job = scope.launch(launchContext, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val adapter = NettyServerRequestAdapter(request, target.idVariable, aggregateId)
                 val caller = try {
@@ -277,7 +283,7 @@ class FastCommandHandler(
                     remoteAddress = request.remoteAddress(),
                     bodyBytes = bodyBytes,
                 )
-                sink.success(resultResponse(gateway.execute(command), admitted.hasIfMatch))
+                sink.success(resultResponse(gateway.execute(command), admitted.hasIfMatch, hintSlot?.value))
             } catch (cancel: CancellationException) {
                 if (!cancelled.get()) sink.error(cancel)
             } catch (failure: Exception) {
@@ -298,20 +304,34 @@ class FastCommandHandler(
         }
     }
 
-    private fun resultResponse(result: CommandResult, ifMatch: Boolean): PreparedResponse {
+    private fun resultResponse(result: CommandResult, ifMatch: Boolean, routeHint: String? = null): PreparedResponse {
         if (result.status != CommandResult.Status.SUCCEEDED) {
-            return problemResponse(statuses.problemOf(result, ifMatch))
+            val unavailableHint = if (this.routeHint && CommandHandler.isNodeUnavailable(result)) {
+                RoutingHintSlot.UNAVAILABLE_VALUE
+            } else {
+                null
+            }
+            return problemResponse(statuses.problemOf(result, ifMatch), unavailableHint)
         }
-        val status = if (result.hop.stage == Stage.ACCEPTED) HttpResponseStatus.ACCEPTED else HttpResponseStatus.OK
-        return PreparedResponse(status, APPLICATION_JSON, bytes = null, result = result, retryAfterSeconds = null)
+        val accepted = result.hop.stage == Stage.ACCEPTED
+        val status = if (accepted) HttpResponseStatus.ACCEPTED else HttpResponseStatus.OK
+        return PreparedResponse(
+            status = status,
+            contentType = APPLICATION_JSON,
+            bytes = null,
+            result = result,
+            retryAfterSeconds = null,
+            routeHint = if (accepted) null else routeHint,
+        )
     }
 
-    private fun problemResponse(problem: Problem): PreparedResponse = PreparedResponse(
+    private fun problemResponse(problem: Problem, routeHint: String? = null): PreparedResponse = PreparedResponse(
         status = HttpResponseStatus.valueOf(problem.status),
         contentType = APPLICATION_PROBLEM_JSON,
         bytes = problem.body(),
         result = null,
         retryAfterSeconds = problem.retryAfterHeader,
+        routeHint = routeHint,
     )
 
     private fun sendProblem(response: HttpServerResponse, problem: Problem): Mono<Void> =
@@ -351,6 +371,9 @@ class FastCommandHandler(
         if (prepared.retryAfterSeconds != null) {
             headers.set(HttpHeaderNames.RETRY_AFTER, prepared.retryAfterSeconds.toString())
         }
+        if (prepared.routeHint != null) {
+            headers.set(WOW_ROUTE_HINT, prepared.routeHint)
+        }
         SecurityHeaders.setDefaults(headers)
         response.sendObject(buf).then()
     } catch (error: Throwable) {
@@ -368,6 +391,7 @@ class FastCommandHandler(
         val bytes: ByteArray?,
         val result: CommandResult?,
         val retryAfterSeconds: Long?,
+        val routeHint: String? = null,
     ) : ExecutionOutcome
 
     private class MatchedSlot {
@@ -395,5 +419,6 @@ class FastCommandHandler(
         private const val INITIAL_RESPONSE_CAPACITY = 256
         private val APPLICATION_JSON = AsciiString.cached(MediaType.APPLICATION_JSON_VALUE)
         private val APPLICATION_PROBLEM_JSON = AsciiString.cached(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+        private val WOW_ROUTE_HINT = AsciiString.cached(RoutingHintSlot.HEADER)
     }
 }

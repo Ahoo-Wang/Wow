@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.client.PeerMode
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.internal.InternalPortSettings
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.subscription.RetryPolicy
@@ -136,6 +138,9 @@ class HttpProperties {
     /** The operator's routes of the node: its parked entries and its subscriptions. */
     var ops: HttpOps = HttpOps()
 
+    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    var routeHint: RouteHint = RouteHint()
+
     @InternalWowApi
     class HttpOps {
         /**
@@ -144,6 +149,38 @@ class HttpProperties {
          * (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules`.
          */
         var enabled: Boolean = false
+    }
+
+    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    @InternalWowApi
+    class RouteHint {
+        /**
+         * Whether the public port attaches the `Wow-Route-Hint` response header on forwarded `200 OK` command
+         * responses so an upstream partition-aware gateway can learn the authoritative partition owner. Off by
+         * default; turn it on only behind a gateway that strips `Wow-Route-Hint` from responses before returning them
+         * to external clients.
+         */
+        var enabled: Boolean = false
+    }
+
+    /** Builds [WowHttpOptions] from these properties, logging a startup guardrail warning when `routeHint` is on. */
+    internal fun toOptions(): WowHttpOptions {
+        if (routeHint.enabled) {
+            httpPropertiesLogger.warn {
+                "Passive routing hints (wow.http.route-hint.enabled=true) are enabled on the public port: ensure an " +
+                    "upstream gateway unconditionally strips Wow-Route-Hint from responses before returning them to " +
+                    "external clients so internal node identifiers and partition counts are not exposed."
+            }
+        }
+        return WowHttpOptions(
+            requestFacts = requestFactNames(),
+            errorStatuses = errorStatuses(),
+            manifestEndpoint = manifest.enabled,
+            openApiEndpoint = openapi.enabled,
+            clientFacts = clientFacts.enabled,
+            opsEndpoints = ops.enabled,
+            routeHint = routeHint.enabled,
+        )
     }
 
     /** The client address and `User-Agent` of each command, recorded as request facts. */
@@ -226,6 +263,8 @@ class HttpProperties {
         var applicationGroup: String? = null
     }
 }
+
+private val httpPropertiesLogger = KotlinLogging.logger {}
 
 private const val NEAREST_CODES = 3
 

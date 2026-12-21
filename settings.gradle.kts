@@ -154,6 +154,9 @@ project(":cocache").projectDir = file("extensions/cocache")
 // 9.x wow-models' capabilities and reusable Tree aggregate, ported (decision D187, P.8); artifact wow-models.
 include(":spring-cloud")
 project(":spring-cloud").projectDir = file("extensions/spring-cloud")
+// Passive mismatch-hint partition affinity plugin for Spring Cloud Gateway (decision D654); artifact wow-gateway-affinity.
+include(":gateway-affinity")
+project(":gateway-affinity").projectDir = file("extensions/gateway-affinity")
 include(":models")
 project(":models").projectDir = file("extensions/models")
 include(":migrate-data")

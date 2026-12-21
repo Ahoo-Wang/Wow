@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.reactor.ReactorContext
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -49,6 +50,7 @@ import me.ahoo.wow.http.withKeepAlive
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.RoutingHintSlot
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
@@ -323,12 +325,24 @@ internal class CommandHandler(
     }
 
     private suspend fun execute(command: ServerCommandRequest, ifMatch: Boolean): ServerResponse {
-        val result = gateway.execute(command)
-        if (result.status != CommandResult.Status.SUCCEEDED) {
-            return statuses.problemOf(result, ifMatch).toResponse()
+        val hintSlot = if (!internal && options.routeHint) RoutingHintSlot() else null
+        val result = if (hintSlot != null) {
+            withContext(hintSlot) { gateway.execute(command) }
+        } else {
+            gateway.execute(command)
         }
-        val status = if (result.hop.stage == Stage.ACCEPTED) HttpStatus.ACCEPTED else HttpStatus.OK
-        return jsonBytesResponse(status, HttpJson.write(result))
+        if (result.status != CommandResult.Status.SUCCEEDED) {
+            return problemResponse(result, ifMatch)
+        }
+        val accepted = result.hop.stage == Stage.ACCEPTED
+        val status = if (accepted) HttpStatus.ACCEPTED else HttpStatus.OK
+        val hint = if (accepted) null else hintSlot?.value
+        return jsonBytesResponse(
+            status,
+            HttpJson.write(result),
+            extraHeaderName = if (hint != null) RoutingHintSlot.HEADER else null,
+            extraHeaderValue = hint,
+        )
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // produce: the results of one collection, handed to the response.
@@ -344,7 +358,7 @@ internal class CommandHandler(
             check(accepted.isCompleted) { "The command's results ended without one." }
         } else if (first.isAdmissionRefusal) {
             results.cancel()
-            return statuses.problemOf(first, ifMatch).respond()
+            return problemResponse(first, ifMatch)
         }
         val events = flow {
             first?.let { emit(it) }
@@ -363,7 +377,29 @@ internal class CommandHandler(
         }
     }
 
+    private fun problemResponse(result: CommandResult, ifMatch: Boolean): ServerResponse {
+        val problem = statuses.problemOf(result, ifMatch)
+        return if (!internal && options.routeHint && isNodeUnavailable(result)) {
+            problem.toResponse(RoutingHintSlot.HEADER, RoutingHintSlot.UNAVAILABLE_VALUE)
+        } else {
+            problem.toResponse()
+        }
+    }
+
     companion object {
+        /**
+         * Whether [result] is a node-level lifecycle `503` refusal (`standby`, `starting`, or `closing`), as opposed
+         * to transient storage unavailability or domain failures.
+         */
+        internal fun isNodeUnavailable(result: CommandResult): Boolean = when (result.error?.code) {
+            FrameworkCodes.NODE_STANDBY,
+            FrameworkCodes.NODE_STARTING,
+            FrameworkCodes.NODE_CLOSING,
+            -> true
+
+            else -> false
+        }
+
         /**
          * Why a request of [target], a built-in aggregate's system command, is refused on a node without an
          * authorizer: on the public port, or as a caller's request through a call on the [internal] port.

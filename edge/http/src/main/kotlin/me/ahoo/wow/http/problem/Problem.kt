@@ -115,13 +115,18 @@ class Problem @InternalWowApi constructor(
     suspend fun respond(): ServerResponse = toResponse()
 
     /** Synchronous counterpart of [respond] for hot-path filters and pre-serialized responses. */
-    internal fun toResponse(): ServerResponse {
+    internal fun toResponse(
+        extraHeaderName: String? = null,
+        extraHeaderValue: String? = null,
+    ): ServerResponse {
         val retryAfterSeconds = retryAfterHeader
         return problemBytesResponse(
             statusCode = HttpStatusCode.valueOf(status),
             body = body(),
             extraHeaderName = if (retryAfterSeconds != null) HttpHeaders.RETRY_AFTER else null,
             extraHeaderValue = retryAfterSeconds?.toString(),
+            secondHeaderName = extraHeaderName,
+            secondHeaderValue = extraHeaderValue,
         )
     }
 
