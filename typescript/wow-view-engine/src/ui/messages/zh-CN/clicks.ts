@@ -104,7 +104,7 @@ export const clicksZhCN = {
   'dashboard.click.destination-unavailable':
     '点击时要去的视图已被删除，或你没有权限打开它。',
   'dashboard.click.scope-not-carried':
-    '点击时要去的视图没有 {fields}，无法沿用本页对仪表盘的限定，打开会看到比仪表盘更多的数据，所以不打开。',
+    '点击时要去的视图无法像这块仪表盘这样按 {fields} 限定，打开会看到比仪表盘更多的数据，所以不打开。',
   'dashboard.click.destination-unsupported':
     '去视图时只能选记录视图或分析视图；要去仪表盘，选「仪表盘」。',
   'dashboard.click.view-unknown':

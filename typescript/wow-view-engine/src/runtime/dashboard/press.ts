@@ -53,7 +53,7 @@ import {
   type FieldKindRegistry,
 } from '../../filter/index.js';
 import { dayIn } from '../../filter/time.js';
-import { carriedOnto, kept, tree, uncarried } from './carry.js';
+import { carriedOnto, kept, labelsOf, tree, uncarried } from './carry.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
 import { drillSpan } from '../../analysis/drill.js';
 import {
@@ -312,10 +312,8 @@ export class PanelPresses {
       return {
         refused: issue('dashboard.click.destination-unsupported', at),
       };
-    const carries = carriedOnto(
-      this.host.child(panelId)?.fields ?? [],
-      reference.fields,
-    );
+    const source = this.host.child(panelId)?.fields ?? [];
+    const carries = carriedOnto(source, reference.fields);
     const conditions: FilterLeaf[] = pressed.groups.flatMap(drilled =>
       drilled.group.field !== undefined && carries(drilled.group.field)
         ? drilled.conditions
@@ -327,7 +325,7 @@ export class PanelPresses {
     if (lost.length > 0)
       return {
         refused: issue('dashboard.click.scope-not-carried', at, {
-          fields: lost.join(', '),
+          fields: labelsOf(lost, source),
         }),
       };
     return {

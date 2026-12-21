@@ -26,6 +26,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   type DashboardPanel,
+  type FilterTree,
   type ViewInstance,
 } from '../src/index.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
@@ -81,7 +82,7 @@ const views: ViewInstance[] = [
   },
 ];
 
-async function harness(target: string) {
+async function harness(target: string, fixed?: FilterTree) {
   const panel = {
     id: 'chart',
     kind: 'view',
@@ -99,6 +100,7 @@ async function harness(target: string) {
       { name: 'stage', label: 'Stage', kind: 'string' },
     ],
     panels: [panel],
+    ...(fixed ? { fixed } : {}),
   });
   const store = new MemoryViewStore({ instances: views });
   const engine = new ViewEngine({
@@ -131,7 +133,7 @@ describe('a press that opens a view the held scope cannot be carried onto (#9891
     const pressed = await runtime.destination('chart', { warehouse: 'CN' });
     expect(pressed && 'refused' in pressed && pressed.refused).toMatchObject({
       code: 'dashboard.click.scope-not-carried',
-      params: { fields: 'warehouse' },
+      params: { fields: 'Warehouse' },
     });
   });
 
@@ -141,7 +143,19 @@ describe('a press that opens a view the held scope cannot be carried onto (#9891
     const pressed = await runtime.destination('chart', { warehouse: 'CN' });
     expect(pressed && 'refused' in pressed && pressed.refused).toMatchObject({
       code: 'dashboard.click.scope-not-carried',
-      params: { fields: 'status' },
+      params: { fields: 'Status' },
+    });
+  });
+
+  it('refuses it over the board’s own fixed scope too', async () => {
+    const runtime = await harness('payments-list', {
+      op: 'and',
+      children: [{ field: 'region', operator: FilterOperator.NE, value: 'EU' }],
+    });
+    const pressed = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(pressed && 'refused' in pressed && pressed.refused).toMatchObject({
+      code: 'dashboard.click.scope-not-carried',
+      params: { fields: 'Warehouse' },
     });
   });
 

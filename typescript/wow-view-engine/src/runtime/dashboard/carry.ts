@@ -72,3 +72,13 @@ export function uncarried(
   const fields = scope ? filterFields(scope) : [];
   return [...new Set(fields.filter(field => !carries(field)))];
 }
+
+/** Fields named as the panel's view labels them, for a reader to recognise. */
+export function labelsOf(
+  names: readonly string[],
+  fields: readonly FieldDefinition[],
+): string {
+  const label = (name: string) =>
+    fields.find(field => field.name === name)?.label ?? name;
+  return names.map(label).join(', ');
+}
