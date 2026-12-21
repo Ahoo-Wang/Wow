@@ -277,11 +277,12 @@ export function useHandedRemoval(
       const { applied } = data.getSnapshot();
       if (
         backToSaved(rest, own.filter) &&
-        backToSaved(applied.filter, own.filter)
+        sameFilterTree(applied.filter, own.filter)
       )
         return { filter: own.filter, filterMode: own.filterMode };
       return {
         filter: applied.filter.op === 'and' ? rest : unwrapLoneGroup(rest),
+        ...modeOf(rest, own),
       };
     };
     return {
@@ -324,7 +325,8 @@ export function useHandedRemoval(
         }
         // Otherwise the removals as they are: the apply sheds the "all of"
         // from both trees or from neither (`shedOnApply`), by the draft.
-        if (drafted !== draft.filter) data.edit({ filter: drafted });
+        if (drafted !== draft.filter)
+          data.edit({ filter: drafted, ...modeOf(drafted, own) });
         data.apply({ filter: inForce });
       },
       clearValue(path: FilterPath) {
@@ -373,6 +375,18 @@ function heldBy(saved: FilterTree, node: FilterNode): boolean {
     isSimpleTree(saved) &&
     saved.children.some(child => sameFilterTree(child, node))
   );
+}
+
+/**
+ * The saved filter mode, where what is left of the draft is the saved tree
+ * (alone or in the "all of" around it): the editor reads it as it was saved,
+ * and nothing reads as changed once it is in force (#1882).
+ */
+function modeOf(
+  rest: FilterTree,
+  own: SavedFilter,
+): { filterMode?: SavedFilter['filterMode'] } {
+  return backToSaved(rest, own.filter) ? { filterMode: own.filterMode } : {};
 }
 
 /**

@@ -321,7 +321,7 @@ describe('shedOnApply', () => {
 
 async function opened(
   filter: FilterTree,
-  options: { autoApply?: boolean } = {},
+  options: { autoApply?: boolean; filterMode?: 'simple' | 'advanced' } = {},
 ) {
   const clock = testEnvironment();
   const source = testSource();
@@ -335,7 +335,10 @@ async function opened(
           title: 'Mine',
           scope: 'personal',
           revision: '1',
-          config: recordConfig({ filter, filterMode: 'advanced' }),
+          config: recordConfig({
+            filter,
+            filterMode: options.filterMode ?? 'advanced',
+          }),
         },
       ],
     }),
@@ -699,6 +702,26 @@ describe('a handed condition taken back', () => {
     );
     expect(runtime.getSnapshot().draft.filter).toEqual(group('and', EITHER));
     expect(waiting(runtime)).toBe(1);
+  });
+
+  it('gives a view saved in the simple editor back clean after its pill ✕ and an apply', async () => {
+    const { runtime } = await opened(EITHER, { filterMode: 'simple' });
+    const config = requireRecordConfig(runtime.getSnapshot().draft);
+    act(() =>
+      runtime.edit({
+        ...withHandedFilter(config, group('and', OVER_TEN)),
+        filterMode: 'advanced',
+      }),
+    );
+    act(() => runtime.apply());
+    await nextTask();
+    const editor = handedEditor(runtime, group('and', OVER_TEN));
+    // In the editor, not on the bar: the draft alone, then applied.
+    act(() => editor.current.clearValue([1]));
+    act(() => runtime.apply());
+    await nextTask();
+    expect(runtime.getSnapshot().draft.filterMode).toBe('simple');
+    expectOne(runtime, EITHER, false);
   });
 
   it('finds the condition of its badge while the rows on screen are older', async () => {
