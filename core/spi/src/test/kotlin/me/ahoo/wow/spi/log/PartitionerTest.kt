@@ -295,13 +295,18 @@ class PartitionerTest {
         val aggregates = fixture["aggregates"]
         aggregates.size().assert().isGreaterThan(0)
         for (entry in aggregates) {
-            val ref = AggregateType(entry["context"].stringValue(), entry["aggregate"].stringValue())
-                .ref(entry["tenant"].stringValue(), entry["id"].stringValue())
+            val context = entry["context"].stringValue()
+            val aggregate = entry["aggregate"].stringValue()
+            val tenant = entry["tenant"].stringValue()
+            val id = entry["id"].stringValue()
+            val ref = AggregateType(context, aggregate).ref(tenant, id)
             val key = entry["key"].stringValue()
             Partitioner.key(ref).assert().describedAs("key of $ref").isEqualTo(key)
             assertHashAndMix(key, entry)
             val slot = entry["slot"].intValue()
             Partitioner.slotOf(ref).assert().describedAs("slot of $key").isEqualTo(slot)
+            Partitioner.slotOf(context, aggregate, tenant, id)
+                .assert().describedAs("raw slot of $key").isEqualTo(slot)
             Partitioner.partitionOf(ref, 1).assert().describedAs("p1 of $key").isEqualTo(0)
             Partitioner.partitionOf(ref, 2).assert().describedAs("p2 of $key").isEqualTo(entry["p2"].intValue())
             Partitioner.partitionOf(ref, 8).assert().describedAs("p8 of $key").isEqualTo(entry["p8"].intValue())
@@ -313,7 +318,9 @@ class PartitionerTest {
         val requests = fixture["requests"]
         requests.size().assert().isGreaterThan(0)
         for (entry in requests) {
-            val type = AggregateType(entry["context"].stringValue(), entry["aggregate"].stringValue())
+            val context = entry["context"].stringValue()
+            val aggregate = entry["aggregate"].stringValue()
+            val type = AggregateType(context, aggregate)
             val tenant = entry["tenant"].stringValue()
             val requestId = entry["requestId"].stringValue()
             val key = entry["key"].stringValue()
@@ -321,12 +328,55 @@ class PartitionerTest {
             assertHashAndMix(key, entry)
             val slot = entry["slot"].intValue()
             Partitioner.slotOfRequest(type, tenant, requestId).assert().describedAs("slot of $key").isEqualTo(slot)
+            Partitioner.slotOfRequest(context, aggregate, tenant, requestId)
+                .assert().describedAs("raw request slot of $key").isEqualTo(slot)
             Partitioner.partitionOfRequest(type, tenant, requestId, 1).assert().isEqualTo(0)
             Partitioner.partitionOfRequest(type, tenant, requestId, 2).assert().isEqualTo(entry["p2"].intValue())
             Partitioner.partitionOfRequest(type, tenant, requestId, 8).assert().isEqualTo(entry["p8"].intValue())
             Partitioner.partitionOfRequest(type, tenant, requestId, 32).assert().isEqualTo(entry["p32"].intValue())
             Partitioner.partitionOfRequest(type, tenant, requestId, 64).assert().isEqualTo(entry["p64"].intValue())
             Partitioner.partitionOfRequest(type, tenant, requestId, 4096).assert().isEqualTo(slot)
+        }
+    }
+
+    @Test
+    fun `four-arg slotOf and slotOfRequest match reference across empty, control, multi-byte and surrogate inputs`() {
+        val parts = listOf(
+            "",
+            " ",
+            "a",
+            "\u0000",
+            "\u0001\r\n\t\u001F",
+            "a/b?c.d%20",
+            "café",
+            "straße",
+            "租户",
+            "订单-1",
+            "\uE000",
+            "\uFFFF",
+            "\uD800\uDC00",
+            "\uD83D\uDE00-1",
+            "\uD83D",
+            "\uDE00",
+        )
+        // Empty-tenant golden case that AggregateRef itself cannot represent.
+        Partitioner.slotOf("example", "cart", "", "id-1").assert().isEqualTo(763)
+        Partitioner.slotOfRequest("example", "cart", "", "request-1").assert().isEqualTo(1384)
+        for (context in listOf("", "example", "租户上下文", "\u0000ctx", "\uD83D\uDE00")) {
+            for (aggregate in listOf("", "cart", "订单", "agg\n1")) {
+                for (tenant in parts) {
+                    for (id in parts) {
+                        val aggKey = "$context.$aggregate/$tenant/$id"
+                        Partitioner.slotOf(context, aggregate, tenant, id).assert()
+                            .describedAs("slotOf($aggKey)")
+                            .isEqualTo(referenceSlot(aggKey))
+                        val reqKey = "$context.$aggregate/$tenant?$id"
+                        Partitioner.slotOfRequest(context, aggregate, tenant, id).assert()
+                            .describedAs("slotOfRequest($reqKey)")
+                            .isEqualTo(referenceSlot(reqKey))
+                    }
+                }
+            }
         }
     }
 
