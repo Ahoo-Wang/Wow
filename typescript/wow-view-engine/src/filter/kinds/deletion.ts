@@ -16,7 +16,11 @@ import {
   filter,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition, FilterTree } from '../../model/index.js';
+import type {
+  FieldDefinition,
+  FilterNode,
+  FilterTree,
+} from '../../model/index.js';
 import type { FilterSummaryItem } from '../describe.js';
 import {
   isBlankLeafValue,
@@ -24,7 +28,7 @@ import {
   type FieldKind,
   type FieldKindRegistry,
 } from '../fieldKind.js';
-import { isFilterLeaf, walkFilter } from '../tree.js';
+import { isFilterLeaf } from '../tree.js';
 import { DELETION_TEXT } from '../operatorWords.js';
 import { FilterOperators } from '../../model/index.js';
 
@@ -142,13 +146,13 @@ function saysDeletion(
   kind: FieldKind,
   kinds: FieldKindRegistry,
 ): boolean {
-  for (const { node } of walkFilter(tree)) {
-    if (
-      isFilterLeaf(node) &&
-      node.field === field.name &&
-      !isBlankLeafValue(node.value, node.operator, field, kind, kinds)
-    )
-      return true;
-  }
-  return false;
+  // Where Wow reads one (`QueryModelProfile.defaultScope`): the root, and
+  // down its AND chain; under OR or NOR the server still adds the default
+  // (#9923).
+  const answers = (node: FilterNode): boolean =>
+    isFilterLeaf(node)
+      ? node.field === field.name &&
+        !isBlankLeafValue(node.value, node.operator, field, kind, kinds)
+      : node.op === 'and' && node.children.some(answers);
+  return answers(tree);
 }

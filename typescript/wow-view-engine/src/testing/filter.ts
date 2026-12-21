@@ -89,9 +89,9 @@ function mentionsDeletion(filter: Filter): boolean {
   switch (filter.op) {
     case FilterOperator.DELETION:
       return true;
+    // As Wow reads it: the root and its AND chain; a deletion condition
+    // under OR or NOR leaves the default in force (#9923).
     case FilterOperator.AND:
-    case FilterOperator.OR:
-    case FilterOperator.NOR:
       return filter.operands.some(mentionsDeletion);
     default:
       return false;
