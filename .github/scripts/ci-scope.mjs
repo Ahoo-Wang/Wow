@@ -110,10 +110,12 @@ const VIEW_STORE_CONTRACT_PATH =
 // build, and its end-to-end suite against the ops server it is served by. Not a
 // TypeScript scope. Decided apart from RULES, by
 // The wow-service Helm chart: its lint, unit tests, schema checks and an
-// install on kind. The chart, its CI fixtures, and the workflow of the jobs.
+// install on kind. The chart, its CI fixtures, the workflow of the jobs, and
+// the services' deploy values, which its checks render (the gateway-only
+// statement, the platform's members).
 const HELM = 'helm';
 const HELM_PATH =
-  /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$)/;
+  /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$|deploy\/[^/]+\/values[^/]*\.yaml$)/;
 // The WOW_ variables the files of deploy/ set (the chart's templates, the
 // services' values) are keys the host knows: ConfigurationKeysTest, which the
 // JVM jobs run, and the architecture job runs on their behalf otherwise.

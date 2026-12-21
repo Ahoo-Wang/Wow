@@ -1518,11 +1518,14 @@ test('the chart, its CI fixtures and ci.yml run the chart jobs', () => {
     '.github/helm/umbrella/values.yaml',
     '.github/workflows/ci.yml',
     'new-directory/index.ts',
+    // The deploy values the chart's checks render.
+    'deploy/eshop-ordering/values.yaml',
+    'deploy/view-store/values-kafka.yaml',
   ])
     assert.ok(scopes([path]).helm, path);
   for (const path of [
-    'deploy/eshop-ordering/values.yaml',
     'deploy/mongodb/README.md',
+    'deploy/eshop-basket/prod/kustomization.yaml',
     '.github/ga-e2e/cluster.sh',
     '.github/workflows/package-deploy.yml',
     'host/spring-boot/src/main/kotlin/A.kt',

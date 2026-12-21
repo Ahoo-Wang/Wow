@@ -16,7 +16,8 @@
 #
 #   chart.sh tools       helm-unittest and kubeconform, each checked against its SHA-256
 #   chart.sh check       helm lint --strict of every CI value set (ci/*.yaml), the unit tests (tests/), the schema's
-#                        refusals, the gateway-only statement of the deploy values (deploy/*/values.yaml), and every
+#                        refusals, the gateway-only statement and the platform's members of the deploy values
+#                        (deploy/*/values*.yaml), and every
 #                        rendered set validated by kubeconform, the CRDs' schemas included
 #   chart.sh umbrella    the chart twice in an umbrella chart (.github/helm/umbrella), with the umbrella's global values
 #   chart.sh smoke       an install on the kind cluster helm/kind-action created, with the eShop catalog's image built
@@ -141,12 +142,20 @@ stated() {
 }
 
 # The platform's internal ports and its MongoDB admit the pods of wow-platform (partOf), with no token or password:
-# a deploy values file joins it only for a service the platform's own services call there, listed here.
+# a service's deploy values (values.yaml with every values-*.yaml beside it, rendered as the chart renders them) join
+# it only for a service the platform's own services call there, listed here.
 members() {
-  local deployed joined=()
-  for deployed in "$root"/deploy/*/values.yaml; do
-    if grep -qE '^partOf: *wow-platform *$' "$deployed"; then
-      joined+=("$(basename "$(dirname "$deployed")")")
+  local dir files values rendered joined=()
+  for dir in "$root"/deploy/*/; do
+    files=()
+    for values in "$dir"values.yaml "$dir"values-*.yaml; do
+      [ -f "$values" ] && files+=(-f "$values")
+    done
+    [ "${#files[@]}" -gt 0 ] || continue
+    # A render that fails stops the check: it is never read as a service outside the platform.
+    rendered=$(helm template members "$chart" "${files[@]}" --set service.name=members --set image.repository=members)
+    if grep -qE '^ *wow\.ahoo\.me/platform: "?wow-platform"?$' <<<"$rendered"; then
+      joined+=("$(basename "$dir")")
     fi
   done
   [ "${joined[*]}" = "analytics-catalog ops view-store" ] || {
