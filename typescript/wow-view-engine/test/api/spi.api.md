@@ -1738,12 +1738,6 @@ interface HierarchySpec {
 }
 
 // @public
-interface Holding {
-    // (undocumented)
-    readonly hold: Pick<ScopeHold, 'refused'>;
-}
-
-// @public
 export function initialInput(action: RecordAction): ActionInput;
 
 // @public
@@ -2217,9 +2211,6 @@ type QueryOperation = 'query' | 'summaries' | 'totals' | 'split' | 'record' | 'k
 export type QueryReadOperation = Exclude<QueryOperation, 'labels'>;
 
 // @public
-type QueryStatus = 'idle' | 'loading' | 'success' | 'error';
-
-// @public
 interface RadarData {
     metrics: string[];
     omitted: number;
@@ -2686,19 +2677,7 @@ interface ScatterSpec {
 // @public
 export function scopeHandedOn(runtime: {
     readonly scopeFilter: FilterTree | null;
-} & Partial<Holding>): FilterTree | null;
-
-// @public
-class ScopeHold {
-    constructor(
-    refused: FilterTree | null, fields: () => readonly FieldDefinition[]);
-    again(tree: FilterTree | null, broken: boolean, input: {
-        readonly query: ViewQueryState;
-    }): ViewQueryState | null;
-    get issue(): Issue | null;
-    query(isInvalid?: boolean): ViewQueryState;
-    refused: FilterTree | null;
-}
+}): FilterTree | null;
 
 // @public
 export function scopeRefusal(own: Issue[], merged: Issue[]): Issue[];
@@ -2957,17 +2936,6 @@ interface ViewPreferences {
     order: string[];
     // (undocumented)
     revision: string;
-}
-
-// @public
-interface ViewQueryState {
-    conditionsChanged?: true;
-    // (undocumented)
-    error?: Issue;
-    // (undocumented)
-    requestId?: string;
-    // (undocumented)
-    status: QueryStatus;
 }
 
 // @public

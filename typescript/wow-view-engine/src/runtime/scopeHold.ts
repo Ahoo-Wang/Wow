@@ -38,10 +38,12 @@ interface Holding {
  * The scope a view is held by, or the one in force: what is opened from it runs
  * under, so that nothing opened from a held view is wider than its page.
  */
-export function scopeHandedOn(
-  runtime: { readonly scopeFilter: FilterTree | null } & Partial<Holding>,
-): FilterTree | null {
-  return runtime.hold?.refused ?? runtime.scopeFilter;
+export function scopeHandedOn(runtime: {
+  readonly scopeFilter: FilterTree | null;
+}): FilterTree | null {
+  // A data view's hold is its own (`DataViewRuntime.hold`), not published.
+  const { hold } = runtime as Partial<Holding>;
+  return hold?.refused ?? runtime.scopeFilter;
 }
 
 /** No query, and none to speak of. */
