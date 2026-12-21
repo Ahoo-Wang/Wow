@@ -241,7 +241,6 @@ export function RecordParts({
   const table = useRecordTable(record);
   const stale = useStale(record);
   const kanban = useRecordKanban(record);
-  const lane = kanban.spec?.lane;
   const detail = useRecordDetail(record, {
     open: detailOptions?.open,
     onOpenChange: detailOptions?.onOpenChange,
@@ -485,7 +484,7 @@ export function RecordParts({
             onOpen={detail.open}
             emptyWayOut={wayOut}
             onEmptyAction={onEmptyAction}
-            move={kanbanMove(surface.controller, surface.rules, lane)}
+            move={kanbanMove(surface, kanban.spec?.lane)}
           />
         ) : table.layout === 'card' ? (
           <RecordCards
