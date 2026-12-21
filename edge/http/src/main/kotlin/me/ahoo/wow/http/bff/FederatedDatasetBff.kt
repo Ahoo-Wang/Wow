@@ -272,7 +272,7 @@ private class FederatedDatasetBffHandler(
             FrameworkCodes.QUERY_DATASET_NOT_FOUND,
             "Unknown dataset upstream '$upstream'.",
         ).respond()
-        val targetUri = buildProxyTarget(baseUri, parsed.suffix, request) ?: return statuses.problemOf(
+        val targetUri = buildProxyTarget(baseUri, parsed.suffix, request.uri().rawQuery) ?: return statuses.problemOf(
             FrameworkCodes.REQUEST_MALFORMED,
             "Invalid dataset proxy path.",
         ).respond()
@@ -414,7 +414,15 @@ private class FederatedDatasetBffHandler(
                     .copyWith(violations = listOf(Violation(unexpected, FrameworkCodes.QUERY_INVALID, detail))),
             )
         }
-        return params.getFirst(PeerDatasetListing.TAG_PARAM)?.takeIf { it.isNotBlank() }
+        val values = params[PeerDatasetListing.TAG_PARAM] ?: return null
+        if (values.size != 1 || values.single().isBlank()) {
+            val detail = "Query parameter '${PeerDatasetListing.TAG_PARAM}' must be a single non-blank value."
+            val violation = Violation(PeerDatasetListing.TAG_PARAM, FrameworkCodes.QUERY_INVALID, detail)
+            throw ProblemException(
+                statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail).copyWith(violations = listOf(violation)),
+            )
+        }
+        return values.single().trim()
     }
 
     private suspend fun tagged(request: ServerRequest, body: ByteArray): ServerResponse {
@@ -426,17 +434,6 @@ private class FederatedDatasetBffHandler(
             return ServerResponse.status(HttpStatus.NOT_MODIFIED).entityTag(etag).buildAndAwait()
         }
         return ServerResponse.ok().entityTag(etag).contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(body)
-    }
-
-    private fun buildProxyTarget(baseUri: URI, suffix: String, request: ServerRequest): URI? {
-        if (suffix.split('/').any(::isUnsafePathSegment)) return null
-        val rawQuery = request.uri().rawQuery?.takeIf { it.isNotEmpty() }
-        val target = buildString {
-            append(baseUri.toString().trimEnd('/'))
-            append(suffix)
-            if (rawQuery != null) append('?').append(rawQuery)
-        }
-        return URI.create(target)
     }
 
     /**
@@ -618,12 +615,25 @@ private fun parseProxyPath(prefix: String, rawPath: String?): ParsedProxyPath? {
     return ParsedProxyPath(upstream, suffix)
 }
 
+internal fun buildProxyTarget(baseUri: URI, suffix: String, rawQuery: String?): URI? {
+    if (suffix.split('/').any(::isUnsafePathSegment)) return null
+    val query = rawQuery?.takeIf { it.isNotEmpty() }
+    val base = baseUri.toString().trimEnd('/')
+    val target = if (query == null) "$base$suffix" else "$base$suffix?$query"
+    return try {
+        URI.create(target)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
 internal fun isUnsafePathSegment(rawSegment: String): Boolean {
-    if ('\\' in rawSegment || rawSegment.contains("%2f", ignoreCase = true) || rawSegment.contains("%5c", ignoreCase = true)) {
+    if (rawSegment.any { it == '\\' || it == ';' } || ENCODED_SEPARATORS.any { rawSegment.contains(it, true) }) {
         return true
     }
     val decoded = decodePercentSegment(rawSegment) ?: return true
-    return decoded == "." || decoded == ".." || '/' in decoded || '\\' in decoded
+    return decoded == "." || decoded == ".." ||
+        decoded.any { it == '/' || it == '\\' || it == ';' || it.isISOControl() }
 }
 
 private fun decodePercentSegment(segment: String): String? {
@@ -650,22 +660,11 @@ private const val HEX_RADIX = 16
 private const val HEX_SHIFT = 4
 private const val PERCENT_ESCAPE_LENGTH = 3
 private const val MAX_CAUSE_DEPTH = 16
+private val ENCODED_SEPARATORS = listOf("%2f", "%5c", "%3b")
 
 /** The statuses of an upstream that refused the caller: the caller's, not the upstream's failure (#9800). */
 private val REFUSALS = setOf(401, 403)
 private const val STREAM_BUFFER_CHUNKS = 16
-private val HOP_BY_HOP_REQUEST = setOf(
-    "host",
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "content-length",
-)
 private val HOP_BY_HOP_RESPONSE = setOf(
     "connection",
     "keep-alive",
@@ -676,4 +675,5 @@ private val HOP_BY_HOP_RESPONSE = setOf(
     "transfer-encoding",
     "upgrade",
 )
+private val HOP_BY_HOP_REQUEST = HOP_BY_HOP_RESPONSE + setOf("host", "content-length")
 private val logger = KotlinLogging.logger {}

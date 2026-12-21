@@ -277,8 +277,11 @@ class TimerRunner(
         if (batch.isEmpty()) {
             return
         }
-        quietly("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
-        batch.forEach { it.part.sending.remove(it.change.loaded.id) }
+        try {
+            quietly("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
+        } finally {
+            batch.forEach { it.part.sending.remove(it.change.loaded.id) }
+        }
         // A recurring timer's next slot goes straight back into the wheel; its claim fails if the write did not land.
         batch.forEach { offer(it.change.next) }
     }

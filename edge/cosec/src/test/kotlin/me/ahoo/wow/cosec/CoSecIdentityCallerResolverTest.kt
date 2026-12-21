@@ -164,6 +164,45 @@ class CoSecIdentityCallerResolverTest {
     }
 
     @Test
+    fun `oversized integral version or exp and duplicate headers fail closed as null`() = runTest {
+        val now = Instant.now()
+        val resolver = CoSecIdentityCallerResolver()
+
+        val overflowVersion = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"v":999999999999999999999,"sub":"alice","auth":{"exp":${now.plusSeconds(300).epochSecond}}}"""
+                .toByteArray(),
+        )
+        resolver.resolve(requestWith(overflowVersion)).assert().isNull()
+
+        val overflowExp = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"v":1,"sub":"alice","auth":{"exp":99999999999999999999999}}""".toByteArray(),
+        )
+        resolver.resolve(requestWith(overflowExp)).assert().isNull()
+
+        val missingVersion = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"sub":"alice","auth":{"exp":${now.plusSeconds(300).epochSecond}}}""".toByteArray(),
+        )
+        resolver.resolve(requestWith(missingVersion)).assert().isNull()
+
+        val nonIntegralExp = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"v":1,"sub":"alice","auth":{"exp":"${now.plusSeconds(300).epochSecond}"}}""".toByteArray(),
+        )
+        resolver.resolve(requestWith(nonIntegralExp)).assert().isNull()
+
+        val validHeader = CoSecIdentity("alice", ttl = Duration.ofMinutes(5)).header()
+        val duplicateRequest = ServerRequest.create(
+            MockServerWebExchange.from(
+                MockServerHttpRequest.post("/wow/internal/access/resolve")
+                    .header(CoSecIdentity.HEADER, validHeader)
+                    .header(CoSecIdentity.HEADER, validHeader)
+                    .build(),
+            ),
+            emptyList(),
+        )
+        resolver.resolve(duplicateRequest).assert().isNull()
+    }
+
+    @Test
     fun `parses comma-separated, scalar, and mixed attribute forms while ignoring blank keys and nested objects`() =
         runTest {
             val exp = Instant.now().plusSeconds(300).epochSecond
@@ -174,9 +213,9 @@ class CoSecIdentityCallerResolverTest {
                     "roles":["viewer", 123, " "],
                     "auth":{"exp":$exp},
                     "attributes":{
-                        "depts":"sales, ops , sales",
+                        "depts":"sales, , ops , sales",
                         "tier":3,
-                        "tags":["a", null, "b", " "],
+                        "tags":["a", null, {"nested":1}, ["inner"], "b", " "],
                         "nested":{"ignored":true},
                         "empty":null,
                         " ":"blank-key"
