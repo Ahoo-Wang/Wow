@@ -139,8 +139,8 @@ class DeclarationErrorsTest {
         val (_, result) = compileModel("generate", source)
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains(
-            "in this module, the aggregate's: the processor reads no @Upgrade of a dependency, such as the module of " +
-                "the events",
+            "in Placed's companion object (a static method of a Java class), where it travels with the event to the " +
+                "modules that read it, or in this module",
         )
     }
 }

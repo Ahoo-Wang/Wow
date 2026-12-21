@@ -13,18 +13,21 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
+import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
+import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.declaredReturn
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.resolveExpanded
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -130,6 +133,43 @@ internal object UpgradeResolver {
         return UpgradeFunction(function, event, from, binding, problems)
     }
 
+    /**
+     * The `@Upgrade` functions written on [event]'s own class when the class comes from a dependency, its api module:
+     * in its companion object, in the class itself when it is an `object`, or as a static method of a Java class.
+     * They travel with the event to every module that reads it, so each is public and upgrades [event] itself; one in
+     * a class of this module is read with the module's other upgrades.
+     */
+    fun travelling(event: KSClassDeclaration): List<UpgradeFunction> {
+        if (event.origin != Origin.KOTLIN_LIB && event.origin != Origin.JAVA_LIB) {
+            return emptyList()
+        }
+        val eventName = event.sourceName()
+        val simpleName = event.simpleName.asString()
+        val owners = sequenceOf(event) + event.declarations.filterIsInstance<KSClassDeclaration>()
+            .filter { it.isCompanionObject }
+        return owners.flatMap { it.getDeclaredFunctions() }
+            .filter { function -> function.annotations.any { it.isOf(UPGRADE) } }
+            .map { function ->
+                val upgrade = read(function)
+                val travelling = buildList {
+                    if (function.isModuleInternal()) {
+                        add(
+                            "upgrade ${upgrade.name} is internal to the module of $simpleName: the model of each " +
+                                "module that reads $simpleName calls it, so it is public",
+                        )
+                    }
+                    if (upgrade.event != null && upgrade.event != eventName) {
+                        add(
+                            "upgrade ${upgrade.name} upgrades ${upgrade.event} but is declared in $simpleName: put it " +
+                                "in the companion object of ${upgrade.event}",
+                        )
+                    }
+                }
+                UpgradeFunction(function, upgrade.event, upgrade.from, upgrade.binding, upgrade.problems + travelling)
+            }
+            .toList()
+    }
+
     private fun isStatic(function: KSFunctionDeclaration): Boolean {
         val parent = function.parentDeclaration ?: return true
         return Modifier.JAVA_STATIC in function.modifiers ||
@@ -146,12 +186,12 @@ internal object UpgradeResolver {
     fun chainProblems(simpleName: String, revision: Int, upgrades: List<UpgradeFunction>): List<String> {
         if (upgrades.isEmpty()) {
             return if (revision > 1) {
+                val from = if (revision == 2) "revision 1" else "each of the revisions ${(1 until revision).joinToString()}"
                 listOf(
-                    "event $simpleName is at revision $revision but has no @Upgrade: declare one from each of the " +
-                        "revisions ${(1 until revision).joinToString()}, as " +
+                    "event $simpleName is at revision $revision but has no @Upgrade: declare one from $from, as " +
                         "@Upgrade(event = $simpleName::class, from = 1) on a function from JsonNode to JsonNode, in " +
-                        "this module, the aggregate's: the processor reads no @Upgrade of a dependency, such as the " +
-                        "module of the events",
+                        "$simpleName's companion object (a static method of a Java class), where it travels with " +
+                        "the event to the modules that read it, or in this module",
                 )
             } else {
                 emptyList()

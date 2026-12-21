@@ -1,0 +1,309 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.compiler.model
+
+import com.tschuchort.compiletesting.JvmCompilationResult
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
+import me.ahoo.test.asserts.assert
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.junit.jupiter.api.Test
+import java.io.File
+
+/**
+ * An `@Upgrade` written on the event's own class, in a dependency (decision D635): the domain module binds it from the
+ * class path, so the upgrade travels with the event's api module to its consumers.
+ */
+@OptIn(ExperimentalCompilerApi::class)
+class TravellingUpgradesTest {
+    /** An api module holding the `Entered` event, at its [revision], with the further declarations [body] of its class. */
+    private fun api(revision: Int, body: String, extra: String = ""): File = compileLibrary(
+        SourceFile.kotlin(
+            "Entered.kt",
+            """
+            package ledger.api
+
+            import me.ahoo.wow.api.annotation.Revision
+            import me.ahoo.wow.api.annotation.Upgrade
+            import tools.jackson.databind.JsonNode
+            import tools.jackson.databind.node.ObjectNode
+
+            data class Enter(val amount: Long)
+
+            @Revision($revision)
+            data class Entered(val amount: Long, val currency: String, val source: String) {
+                $body
+            }
+
+            $extra
+            """.trimIndent(),
+        ),
+    )
+
+    /** The domain module of the ledger, sourcing `ledger.api.Entered`, with the further declarations [extra]. */
+    private fun domain(extra: String = ""): SourceFile = SourceFile.kotlin(
+        "Ledger.kt",
+        """
+        package sample
+
+        import ledger.api.Enter
+        import ledger.api.Entered
+        import me.ahoo.wow.api.annotation.AggregateRoot
+        import me.ahoo.wow.api.annotation.Upgrade
+        import tools.jackson.databind.node.ObjectNode
+
+        @AggregateRoot
+        class Ledger(private val state: LedgerState) {
+            fun onCommand(command: Enter): Entered = Entered(command.amount, "CNY", "app")
+        }
+
+        class LedgerState(val id: String) {
+            var total = 0L
+            fun onSourcing(event: Entered) { total += event.amount }
+        }
+
+        $extra
+        """.trimIndent(),
+    )
+
+    /** Reads a record of `Entered` at revision 1 through the generated model. */
+    private val scenario = SourceFile.kotlin(
+        "LedgerScenario.kt",
+        """
+        @file:OptIn(me.ahoo.wow.api.annotation.InternalWowApi::class)
+
+        package sample
+
+        import me.ahoo.wow.kernel.EventCodec
+        import me.ahoo.wow.spi.log.EventRecord
+
+        fun read(): Any = EventCodec().decode(ledgerModel("bank"), EventRecord("bank.ledger.Entered", 1, "{\"amount\":5}"))
+        """.trimIndent(),
+    )
+
+    private fun compile(api: File, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =
+        compileModelAgainst("generate", listOf(api), ManifestFragmentFixtures.context, *sources)
+
+    private fun failed(result: JvmCompilationResult): String {
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        return result.messages
+    }
+
+    private fun read(result: JvmCompilationResult): String {
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert().doesNotContain("has no @Upgrade")
+        return result.classLoader.loadClass("sample.LedgerScenarioKt").getMethod("read").invoke(null).toString()
+    }
+
+    @Test
+    fun `an upgrade in the companion object of an event of a dependency is bound`() {
+        val api = api(
+            revision = 3,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+
+                @Upgrade(event = Entered::class, from = 2)
+                @JvmStatic
+                fun addSource(node: JsonNode): JsonNode = (node as ObjectNode).put("source", "unknown")
+            }
+            """,
+        )
+        val (compilation, result) = compile(api, domain(), scenario)
+        read(result).assert().isEqualTo("Entered(amount=5, currency=CNY, source=unknown)")
+        val generated = compilation.workingDir.walkTopDown().single { it.name == "LedgerModel.kt" }.readText()
+        generated.assert()
+            .contains("upgrade<ledger.api.Entered>(1) { node -> ledger.api.Entered.Companion.addCurrency(")
+            .contains("upgrade<ledger.api.Entered>(2) { node -> ledger.api.Entered.Companion.addSource(node) }")
+    }
+
+    @Test
+    fun `a named companion object travels too`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object Upgrades {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addFields(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+            }
+            """,
+        )
+        read(compile(api, domain(), scenario).second).assert()
+            .isEqualTo("Entered(amount=5, currency=CNY, source=unknown)")
+    }
+
+    @Test
+    fun `a chain may travel in part, the rest in the domain module`() {
+        val api = api(
+            revision = 3,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 2)
+                fun addSource(node: ObjectNode): ObjectNode = node.put("source", "unknown")
+            }
+            """,
+        )
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 1)
+            fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+            """,
+        )
+        read(compile(api, domain, scenario).second).assert()
+            .isEqualTo("Entered(amount=5, currency=CNY, source=unknown)")
+    }
+
+    @Test
+    fun `an upgrade of one revision in the companion object and in the domain module is a duplicate`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun travelling(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+            }
+            """,
+        )
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 1)
+            fun local(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+            """,
+        )
+        failed(compile(api, domain).second).assert()
+            .contains("two upgrades of Entered from revision 1: sample.local, ledger.api.Entered.Companion.travelling")
+    }
+
+    @Test
+    fun `an internal upgrade of an event of a dependency is a compile error`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                internal fun hidden(node: ObjectNode): ObjectNode = node
+            }
+            """,
+        )
+        failed(compile(api, domain()).second).assert().contains(
+            "upgrade ledger.api.Entered.Companion.hidden is internal to the module of Entered: the model of each " +
+                "module that reads Entered calls it, so it is public",
+        )
+    }
+
+    @Test
+    fun `an upgrade of another event in the companion object of an event of a dependency is a compile error`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addFields(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+
+                @Upgrade(event = Noted::class, from = 1)
+                fun misplaced(node: ObjectNode): ObjectNode = node
+            }
+            """,
+            extra = """
+            @Revision(2)
+            data class Noted(val text: String)
+            """,
+        )
+        failed(compile(api, domain()).second).assert().contains(
+            "upgrade ledger.api.Entered.Companion.misplaced upgrades ledger.api.Noted but is declared in Entered: " +
+                "put it in the companion object of ledger.api.Noted",
+        )
+    }
+
+    @Test
+    fun `an upgrade's signature is checked in a dependency too`() {
+        val api = api(
+            revision = 2,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addFields(node: String): String = node
+            }
+            """,
+        )
+        failed(compile(api, domain()).second).assert().contains(
+            "upgrade ledger.api.Entered.Companion.addFields must take one JsonNode or ObjectNode",
+        )
+    }
+
+    @Test
+    fun `a static method of a Java event of a dependency is bound`() {
+        val api = compileLibrary(
+            SourceFile.java(
+                "Entered.java",
+                """
+                package ledger.api;
+
+                import me.ahoo.wow.api.annotation.Revision;
+                import me.ahoo.wow.api.annotation.Upgrade;
+                import tools.jackson.databind.node.ObjectNode;
+
+                @Revision(2)
+                public record Entered(long amount, String currency, String source) {
+                    @Upgrade(event = Entered.class, from = 1)
+                    public static ObjectNode addFields(ObjectNode node) {
+                        return node.put("currency", "CNY").put("source", "unknown");
+                    }
+                }
+                """.trimIndent(),
+            ),
+            SourceFile.java(
+                "Enter.java",
+                """
+                package ledger.api;
+
+                public record Enter(long amount) {}
+                """.trimIndent(),
+            ),
+        )
+        val domain = SourceFile.kotlin(
+            "Ledger.kt",
+            """
+            package sample
+
+            import ledger.api.Enter
+            import ledger.api.Entered
+            import me.ahoo.wow.api.annotation.AggregateRoot
+
+            @AggregateRoot
+            class Ledger(private val state: LedgerState) {
+                fun onCommand(command: Enter): Entered = Entered(command.amount(), "CNY", "app")
+            }
+
+            class LedgerState(val id: String) {
+                var total = 0L
+                fun onSourcing(event: Entered) { total += event.amount() }
+            }
+            """.trimIndent(),
+        )
+        read(compile(api, domain, scenario).second).assert()
+            .isEqualTo("Entered[amount=5, currency=CNY, source=unknown]")
+    }
+
+    @Test
+    fun `an event of a dependency above revision 1 with no upgrade names the companion object`() {
+        failed(compile(api(revision = 2, body = ""), domain()).second).assert().contains(
+            "event Entered is at revision 2 but has no @Upgrade: declare one from revision 1, as " +
+                "@Upgrade(event = Entered::class, from = 1) on a function from JsonNode to JsonNode, in Entered's " +
+                "companion object (a static method of a Java class), where it travels with the event to the " +
+                "modules that read it, or in this module",
+        )
+    }
+}

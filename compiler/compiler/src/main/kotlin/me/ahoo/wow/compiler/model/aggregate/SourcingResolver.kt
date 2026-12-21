@@ -353,6 +353,7 @@ internal object SourcingResolver {
             qualifiedName = event.qualifiedName!!.asString(),
             commit = commit,
             description = Descriptions.of(event, problems),
+            travelling = UpgradeResolver.travelling(event),
         )
 
     private const val NOTHING = "kotlin.Nothing"
