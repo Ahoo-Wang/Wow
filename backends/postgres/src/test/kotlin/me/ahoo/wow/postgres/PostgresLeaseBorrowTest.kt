@@ -16,7 +16,10 @@ package me.ahoo.wow.postgres
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
@@ -124,6 +127,26 @@ class PostgresLeaseBorrowTest {
             Thread.sleep(300)
             store.owners(group).assert().isEmpty()
             asked.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a close that stops waiting for a call still borrowing gives back what the pool lends after both`(): Unit =
+        runBlocking {
+            val connection = connection()
+            val lend = CountDownLatch(1)
+            val store = PostgresLeaseStore(pool(connection, lend, IntArray(1)), closeTimeout = 100.milliseconds)
+            val waiting = async(Dispatchers.IO) {
+                runCatching { store.renew(group, listOf(0), "node", 500.milliseconds) }
+            }
+            delay(50)
+            // The call holds the store's turn while it waits for the pool: the close stops waiting for it.
+            store.closeWithin()
+            waiting.await().exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
+            verify(exactly = 0) { connection.close() }
+            lend.countDown()
+            // Both the close and the call that gave up give it back: the pool gets it once.
+            verify(timeout = 3_000, exactly = 1) { connection.close() }
+            verify(exactly = 0) { connection.prepareStatement(any<String>()) }
         }
 
     @Test

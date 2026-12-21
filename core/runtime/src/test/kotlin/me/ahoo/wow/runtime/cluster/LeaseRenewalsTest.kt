@@ -24,10 +24,13 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -114,6 +117,35 @@ class LeaseRenewalsTest {
         rounds.single().lost.assert().isEqualTo(1)
         rounds.single().failed.assert().isEqualTo(0)
         woken.assert().isEqualTo(1)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a watch whose loss fails ends alone, and the round reads its answer`(cancelled: Boolean) = runTest {
+        val clock = testScheduler.timeSource
+        val gate = PartitionGate(clock.markNow(), limit).also { it.started() }
+        // A partition still starting takes no command: the watch does not wait for it.
+        val starting = PartitionGate(clock.markNow(), limit)
+        val leases = mockk<LeaseStore> {
+            // The store renews the starting partition's lease, not the other's, which the watch lost meanwhile.
+            coEvery { renew(any(), any(), any(), any()) } coAnswers {
+                delay(options.leaseTtl)
+                listOf(Lease(GROUP, 1, NODE, 1, 0))
+            }
+        }
+        val own = ConcurrentHashMap(mapOf(0 to gate, 1 to starting))
+        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, null) {
+            woken++
+            if (cancelled) throw CancellationException("The wake was cancelled.") else error("The wake failed.")
+        }
+        val round = launch { sut.renew() }
+        advanceTimeBy(limit + 1.milliseconds)
+        // The watch took the lease as lost before its wake failed, and ended; the round still waits for its store.
+        gate.lost.assert().isTrue()
+        round.isActive.assert().isTrue()
+        round.join()
+        round.isCancelled.assert().isFalse()
+        rounds.single().lost.assert().isEqualTo(1)
     }
 
     @Test
