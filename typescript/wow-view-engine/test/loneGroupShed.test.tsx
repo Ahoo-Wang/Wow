@@ -678,7 +678,10 @@ describe('a handed condition taken back', () => {
       }),
     ).result;
 
+    // `paid` is in force no longer: nothing to take off, and nothing runs.
+    const applies = vi.spyOn(runtime, 'apply');
     act(() => editor.current.unset([[1]]));
+    expect(applies).not.toHaveBeenCalled();
     expect(runtime.getSnapshot().applied.filter).toEqual(
       group('and', IN_CN, OVER_TEN),
     );
