@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
@@ -41,6 +42,18 @@ class ErTracedVal(val sku: String = "", val trace: ErTrace? = null)
 /** Positive control: a renamed val whose wire name is listed in `@JsonIncludeProperties`. */
 @JsonIncludeProperties("sku", "wire")
 class ErRenamedIncludedVal(val sku: String = "", @param:JsonProperty("wire") val note: String = "")
+
+/** An explicitly `@JsonIgnore`d val whose name appears in `@JsonIncludeProperties`: refused as `IGNORED`. */
+@JsonIncludeProperties("sku", "note")
+class ErIncludedIgnoredVal(val sku: String = "", @JsonIgnore val note: String = "")
+
+/** Shape 2 + 3 (#10175): an inherited val omitted when null beside a non-null default via a renamed subclass param. */
+open class ErPartialBase(
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val note: String? = "WELCOME",
+)
+
+class ErPartialSub(val sku: String = "", memo: String? = "WELCOME") : ErPartialBase(memo)
 
 /** Positive control: a non-constructor body val derived from constructor arguments under `@JsonIncludeProperties`. */
 @JsonIncludeProperties("sku")
@@ -157,6 +170,8 @@ class EventReplayRetentionTest {
         logOf(ErHarmlessNonNullVar("a").apply { note = null }).note.assert().isNull()
         logOf(ErRestoredInherited("a", 7)).total.assert().isEqualTo(7)
         logOf(JavaEventRetentionFixtures.JavaRestoredOpenTotal("a", 7L)).total.assert().isEqualTo(7L)
+        logOf(JavaEventRetentionFixtures.JavaOpenRestoredField("a").apply { note = "kept" }).note
+            .assert().isEqualTo("kept")
 
         listOf(
             ErRenamedIncludedVal::class.java,
@@ -166,6 +181,7 @@ class EventReplayRetentionTest {
             ErHarmlessNonNullVar::class.java,
             ErRestoredInherited::class.java,
             JavaEventRetentionFixtures.JavaRestoredOpenTotal::class.java,
+            JavaEventRetentionFixtures.JavaOpenRestoredField::class.java,
         ).forEach { type ->
             problemsOf(type).assert().isEmpty()
         }
@@ -181,8 +197,10 @@ class EventReplayRetentionTest {
         @JvmStatic
         fun refused(): List<Row> = listOf(
             Row(ErExcludedVal("a", "kept"), "note", "EXCLUDED") { (it as ErExcludedVal).note },
+            Row(ErIncludedIgnoredVal("a", "kept"), "note", "IGNORED") { (it as ErIncludedIgnoredVal).note },
             Row(ErTracedVal("a", ErTrace(3)), "trace", "IGNORED_TYPE") { (it as ErTracedVal).trace?.at },
             Row(ErNonNullVal("a", null), "note", "PARTIAL_INCLUDE") { (it as ErNonNullVal).note },
+            Row(ErPartialSub("a", null), "note", "PARTIAL_INCLUDE") { (it as ErPartialSub).note },
             Row(ErNonEmptyVal("a", ""), "note", "PARTIAL_INCLUDE") { (it as ErNonEmptyVal).note },
             Row(ErNonDefaultVal("a", 0), "count", "PARTIAL_INCLUDE") { (it as ErNonDefaultVal).count },
             Row(ErAsEmptyNullVal("a", null), "note", "NULLS_HANDLING") { (it as ErAsEmptyNullVal).note },
@@ -196,6 +214,11 @@ class EventReplayRetentionTest {
                 "note",
                 "PARTIAL_INCLUDE",
             ) { (it as JavaEventRetentionFixtures.JavaDefaultedNote).note },
+            Row(
+                JavaEventRetentionFixtures.JavaPrimitiveDefaultNote("a", 0),
+                "count",
+                "PARTIAL_INCLUDE",
+            ) { (it as JavaEventRetentionFixtures.JavaPrimitiveDefaultNote).count },
             Row(ErRenamedInherited("a", 5), "total", "UNREAD") { (it as ErRenamedInherited).total },
             Row(
                 JavaEventRetentionFixtures.JavaOpenIgnoredField("a").apply { note = "kept" },
