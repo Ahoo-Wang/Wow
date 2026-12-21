@@ -600,6 +600,29 @@ test("ci.yml's image-platforms job proves the images image-deploy.yml's push job
   assert.ok(!canWrite(proof.body), 'the proof holds no secret and no write');
   assert.match(proof.body, /--platform linux\/amd64,linux\/arm64/);
   assert.doesNotMatch(proof.body, /--push|type=registry|docker\/login-action/);
+  // Every Dockerfile the release pushes is built here too, before any registry is published to (#9988), and a
+  // change to one, its base image's bump included, turns the proof on.
+  // Each context with the project the release unpacks there, the name its Dockerfile copies.
+  const contexts = [
+    ...push.body.matchAll(/^\s+project: ([\w-]+)\n\s+context: ([\w./-]+)$/gm),
+  ].map(([, project, context]) => ({ project, context }));
+  assert.equal(contexts.length, 5, 'the release pushes five images');
+  for (const { project, context } of contexts) {
+    assert.ok(
+      proof.body.includes(`            ${context}:${project}`),
+      `the proof does not build ${context} as ${project}`,
+    );
+    assert.match(
+      readFileSync(`${ROOT}/${context}/Dockerfile`, 'utf8'),
+      new RegExp(`^ARG APP_NAME=${project}$`, 'm'),
+      `${context}/Dockerfile copies another project than the release unpacks`,
+    );
+    for (const file of ['Dockerfile', '.dockerignore'])
+      assert.ok(
+        scopes([`${context}/${file}`]).imagePlatforms,
+        `${context}/${file}`,
+      );
+  }
 });
 
 test('renovatebot/github-action runs the very Renovate image renovate.yml names', () => {

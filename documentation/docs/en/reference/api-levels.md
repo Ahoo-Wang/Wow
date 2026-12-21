@@ -306,6 +306,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.tck.timer.TimerStoreSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.transport.TopicTransportSpec` | class | `wow-tck` |
 | `me.ahoo.wow.query.tck.AccessFilterSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetAccessSourcesSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |

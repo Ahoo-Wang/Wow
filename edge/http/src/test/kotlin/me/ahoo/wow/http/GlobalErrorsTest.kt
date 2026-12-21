@@ -107,7 +107,7 @@ class GlobalErrorsTest {
                 result = null,
                 cause = null,
                 violations = emptyList(),
-                relayed = true,
+                relayed = true, challenges = emptyList(),
             )
         }
     }

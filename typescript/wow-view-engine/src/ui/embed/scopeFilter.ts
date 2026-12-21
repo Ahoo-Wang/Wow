@@ -12,6 +12,7 @@
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import { FilterOperators } from '../../model/index.js';
 import {
   isFilterGroupOperator,
   type FilterLeaf,
@@ -23,9 +24,13 @@ import {
  * Locked outer scope accepted by L1 direct-embed components (`<QuickAnalysis />`,
  * `<QuickTable />`):
  * - a full {@link FilterTree} (`{ op: 'and', children: [...] }`),
- * - a single {@link FilterLeaf} (`{ field, operator, value }`), or
- * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`, skipping
- *   entries whose value is `undefined`).
+ * - a single {@link FilterLeaf} (`{ field, operator, value }`, `value` left
+ *   out for an operator that takes none), or
+ * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`).
+ *
+ * A value that is `undefined` is not known yet (a customer the page is still
+ * loading): the embed queries nothing until it is. To narrow by nothing,
+ * leave the field out.
  */
 export type QuickScopeFilter =
   FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
@@ -50,20 +55,76 @@ function isFilterTree(input: QuickScopeFilter): input is FilterTree {
   );
 }
 
+/** The operators a leaf may name: every one but a group's. */
+const LEAF_OPERATORS: ReadonlySet<string> = new Set(
+  Object.values(FilterOperators).filter(
+    operator => !isFilterGroupOperator(operator),
+  ),
+);
+
+/**
+ * A leaf, read strictly: `field` and a known `operator` as strings, and no
+ * key beside them but `value`, which an operator that takes none may leave
+ * out. Anything else is a map of fields.
+ */
 function isFilterLeaf(input: QuickScopeFilter): input is FilterLeaf {
   const candidate = input as Record<string, unknown>;
-  if (
-    typeof candidate.field !== 'string' ||
-    typeof candidate.operator !== 'string' ||
-    !('value' in candidate)
-  ) {
-    return false;
-  }
-  const keys = Object.keys(candidate);
   return (
-    keys.length === 3 &&
-    keys.every(key => key === 'field' || key === 'operator' || key === 'value')
+    typeof candidate.field === 'string' &&
+    typeof candidate.operator === 'string' &&
+    LEAF_OPERATORS.has(candidate.operator) &&
+    Object.keys(candidate).every(
+      key => key === 'field' || key === 'operator' || key === 'value',
+    )
   );
+}
+
+/** The operators that ask without a value, so one left out says nothing. */
+const VALUELESS: ReadonlySet<string> = new Set([
+  FilterOperators.IS_NULL,
+  FilterOperators.IS_NOT_NULL,
+  FilterOperators.IS_EMPTY,
+  FilterOperators.IS_EMPTY_STRING,
+  FilterOperators.IS_NOT_EMPTY_STRING,
+  FilterOperators.EXISTS,
+  FilterOperators.NOT_EXISTS,
+  FilterOperators.BEFORE_NOW,
+  FilterOperators.AFTER_NOW,
+]);
+
+/** Whether a value is not known yet, or is a list that holds one. */
+function isUnknown(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && (value as unknown[]).includes(undefined))
+  );
+}
+
+/**
+ * The fields of `input` whose value is given as `undefined`: the scope is not
+ * known yet, and the view over it would be wider than the page says.
+ */
+export function unknownScopeFields(
+  input: QuickScopeFilter | null | undefined,
+): readonly string[] {
+  if (!input) return [];
+  if (isFilterTree(input))
+    return [
+      ...new Set(
+        input.children.flatMap(node =>
+          unknownScopeFields(node as QuickScopeFilter),
+        ),
+      ),
+    ];
+  if (isFilterLeaf(input))
+    return 'value' in input &&
+      isUnknown(input.value) &&
+      !VALUELESS.has(input.operator)
+      ? [input.field]
+      : [];
+  return Object.entries(input)
+    .filter(([, value]) => isUnknown(value))
+    .map(([field]) => field);
 }
 
 /**

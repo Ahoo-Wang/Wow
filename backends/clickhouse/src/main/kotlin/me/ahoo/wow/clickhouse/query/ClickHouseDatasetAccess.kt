@@ -209,12 +209,11 @@ internal class AccessPredicates(
         }
     }
 
-    /** Whether [attribute] holds every one of [values]: a single one only if they are one value. */
+    /** Whether [attribute] holds every one of [values]; a single-valued attribute matches only if every value equals it. */
     private fun holdsAll(attribute: Attribute, values: List<Any?>): String {
         val bound = operands(attribute, values)
         return when {
             bound.size < values.size -> "0"
-            bound.isEmpty() -> "1"
             attribute.multiple -> "hasAll(${attribute.column}, [${bound.joinToString(", ")}])"
             else -> bound.joinToString(" AND ", "(", ")") { "${attribute.column} = $it" }
         }
@@ -238,10 +237,22 @@ internal class AccessPredicates(
         "${attribute.column} ${if (none) "IS NULL" else "IS NOT NULL"}"
     }
 
-    /** [values] of [attribute]'s type, bound; one of another type holds of no value of it. */
-    private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values
-        .filter { TypeOf.of(it) == attribute.element }
-        .map { parameters.bind(it.toString(), attribute.element.parameter) }
+    /** [values] of [attribute]'s type, bound; a value of another valid access type holds of no value of it. */
+    private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values.mapNotNull { value ->
+        val (type, serialized) = classifyOperand(value)
+        if (type != attribute.element) return@mapNotNull null
+        parameters.bind(serialized, attribute.element.parameter)
+    }
+
+    private fun classifyOperand(value: Any?): Pair<TypeOf, String> = when (value) {
+        is String -> TypeOf.STRING to value
+        is Byte, is Short, is Int, is Long -> TypeOf.INTEGER to value.toLong().toString()
+        is Boolean -> TypeOf.BOOLEAN to value.toString()
+        else -> {
+            val typeName = value?.javaClass?.simpleName ?: "null"
+            throw QueryViolation.StorageUnsupported("an access restriction operand of type [$typeName]").rejection()
+        }
+    }
 
     private fun jsonType(attribute: Attribute): String = "JSONType($rawExpr, ${attribute.key})"
 
@@ -267,15 +278,6 @@ internal class AccessPredicates(
         ;
 
         companion object {
-            fun of(value: Any?): TypeOf = when (value) {
-                is String -> STRING
-                is Long -> INTEGER
-                is Boolean -> BOOLEAN
-                else -> throw QueryViolation.StorageUnsupported(
-                    "an access restriction's operand of type [${value?.javaClass?.simpleName ?: "null"}]",
-                ).rejection()
-            }
-
             fun ofColumn(element: String, type: String): TypeOf = entries.firstOrNull { it.parameter == element }
                 ?: throw QueryViolation.StorageUnsupported("an access column of type [$type]").rejection()
         }

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   AFTER_N_BUILDS,
+  afterNBuilds,
   codecovClients,
   flagSessions,
   flagsComplete,
@@ -237,6 +238,7 @@ test("the trend counts the flags codecov.yml's after_n_builds counts", () => {
   );
   for (const [flag, builds] of Object.entries(AFTER_N_BUILDS))
     assert.equal(codecovBuilds(codecov, flag), builds, flag);
+  assert.deepEqual(afterNBuilds(codecov), AFTER_N_BUILDS);
 });
 
 test('a report is complete once each flag has its after_n_builds distinct sessions', () => {

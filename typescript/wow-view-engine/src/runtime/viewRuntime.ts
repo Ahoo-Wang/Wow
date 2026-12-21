@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import { readSaved, readState, shapedOr } from './storedConfig.js';
+import { resultRollover } from './resultRollover.js';
+import { readSaved, readState } from './storedConfig.js';
 import { askLabels } from './labelIds.js';
 import type { ReferenceLabels } from './referenceLabels.js';
 import { dequal } from 'dequal';
@@ -30,12 +31,11 @@ import {
   shedOnApply,
   type FieldKindRegistry,
 } from '../filter/index.js';
-import { periodRollover } from '../analysis/index.js';
 import {
+  admitScoped,
   NO_REFUSAL,
   scopeRefusal,
   withScopeFilter,
-  withoutScopeModeWarning,
 } from './scope.js';
 import type { RuntimeEnvironment } from './environment.js';
 import { queryFailureReporter, viewPlace } from './failure/failures.js';
@@ -48,6 +48,7 @@ import {
   isForbiddenQuery,
 } from './failure/queryFailure.js';
 import { RefreshTimer } from './refreshTimer.js';
+import { IDLE, ScopeHold } from './scopeHold.js';
 import {
   isRequestSuperseded,
   RequestQueueFullError,
@@ -74,12 +75,9 @@ import type {
   DefinitionFor,
   ManagedViewRuntime,
   RuntimeCapabilities,
-  ViewQueryState,
   ViewRuntimeOptions,
   ViewRuntimeState,
 } from './viewRuntimeTypes.js';
-
-const IDLE: ViewQueryState = { status: 'idle' };
 
 /**
  * The runtime of a data view: an Analysis view as it is, and the shared
@@ -126,6 +124,8 @@ export class DataViewRuntime<
   private readonly candidates: ValueCandidateSources;
 
   private injectedScope: FilterTree | null = null;
+  /** The scope it was opened on and cannot take, asking nothing meanwhile. */
+  readonly hold: ScopeHold;
   /**
    * Whether `applied` merged with the scope passed admission. `apply` and
    * `setScopeFilter` only promote what did, so this is false only for the
@@ -166,7 +166,7 @@ export class DataViewRuntime<
     // that scopes a view to one customer would have its opening query go
     // out unscoped. What the definition refuses, though, is the host's
     // condition and not this view's defect, so it is left out rather than
-    // written into the view's issues (D17-5): the view runs un-narrowed and
+    // written into the view's issues: the view is held (`hold`) and
     // `refusedScopeFilter` says which condition did not take — the same answer a
     // scope refused later gets, said in the same words.
     const wanted = options.scopeFilter ?? null;
@@ -175,6 +175,7 @@ export class DataViewRuntime<
     const refusedScopeFilter = scopeRefusal(own, merged);
     const refused = refusedScopeFilter.length > 0;
     this.injectedScope = refused ? null : wanted;
+    this.hold = new ScopeHold(refused ? wanted : null, () => this.fields);
     const issues = refused ? own : merged;
     this.appliedAdmitted = !hasError(issues);
     this.store = new RuntimeStore<ViewRuntimeState<C>>({
@@ -186,7 +187,7 @@ export class DataViewRuntime<
         applied: options.config,
         issues,
         dirty: saved === null,
-        query: IDLE,
+        query: this.hold.query(hasError(issues)),
         result: null,
         selection: [],
         write: null,
@@ -205,6 +206,7 @@ export class DataViewRuntime<
       // flight, and for whatever reason of its own the kind has (`holds`).
       holding: () =>
         !this.autoRefresh ||
+        this.hold.refused !== null ||
         !this.refreshing ||
         this.state.query.status === 'loading' ||
         // Refused the reader: asking again on a clock would only be refused
@@ -229,19 +231,7 @@ export class DataViewRuntime<
    * the config that ran them. `null` for anything else.
    */
   rolloverAt(): number | null {
-    const result = this.state.result;
-    if (!result || result.data.kind !== 'analysis') return null;
-    // A draft adopted whole may be no config of its kind (#9068): not read.
-    const draft = shapedOr(this.state.draft, result.config);
-    if (draft.kind !== 'analysis' || result.config.kind !== 'analysis')
-      return null;
-    const askedAt = result.receivedAt - result.elapsedMs;
-    const left = periodRollover(
-      { ...result.config, chart: draft.chart },
-      result.data.view.rows,
-      { timeZone: this.environment.timeZone, now: new Date(askedAt) },
-    );
-    return left === undefined ? null : askedAt + left;
+    return resultRollover(this.state, this.environment.timeZone);
   }
 
   /** The definition in force: the declared one as the source narrows it now. */
@@ -292,7 +282,7 @@ export class DataViewRuntime<
   }
 
   valueCandidates(field: string): ValueCandidateSource | null {
-    return this.candidates.of(field);
+    return this.hold.refused ? null : this.candidates.of(field);
   }
 
   edit(patch: Partial<C>): void {
@@ -331,7 +321,8 @@ export class DataViewRuntime<
     const over = restyle ? {} : this.startOver();
     const drafted = shed && this.drafted(shed.draft);
     this.store.setState({ applied: next, ...drafted, ...over });
-    if (restyle) restyle();
+    if (this.hold.refused) this.setScopeFilter(this.hold.refused);
+    else if (restyle) restyle();
     else this.execute();
     if (only) this.syncAutoApply();
   }
@@ -411,26 +402,32 @@ export class DataViewRuntime<
 
   setScopeFilter(tree: FilterTree | null): Issue[] {
     if (this.disposed) return this.refusedScopeFilter;
+    const held = this.hold.refused !== null;
     // Re-injecting the same condition changes nothing, and a dashboard does
     // exactly that whenever a layout edit is applied. What is asked for is
     // what is in force, so nothing stands refused either.
-    if (dequal(tree ?? null, this.injectedScope))
+    if (!held && dequal(tree ?? null, this.injectedScope))
       return this.store.refuse(NO_REFUSAL);
     const own = this.admit(this.state.applied, null);
     const merged = this.admit(this.state.applied, tree);
     // An injected condition is admitted exactly like a user's own — but only
     // what it alone breaks keeps it out. A view already waiting to be fixed
     // is not fixed by refusing the host's condition too.
-    if (this.store.refuse(scopeRefusal(own, merged)).length > 0)
+    if (this.store.refuse(scopeRefusal(own, merged)).length > 0) {
+      const query = held && this.hold.again(tree, hasError(own), this.state);
+      if (query) this.store.setState({ query });
       return this.refusedScopeFilter;
+    }
 
     this.injectedScope = tree ?? null;
+    this.hold.refused = null;
     this.candidates.reset();
     this.appliedAdmitted = !hasError(merged);
     // The draft is judged with the scope too, so its issues move with it.
     this.store.setState({
       issues: this.admit(this.state.draft),
       ...this.startOver(),
+      ...(held ? { query: IDLE } : {}),
     });
     if (this.appliedAdmitted) this.execute();
     return this.refusedScopeFilter;
@@ -535,6 +532,7 @@ export class DataViewRuntime<
     this.appliedAdmitted = !hasError(this.admit(this.state.applied));
     this.store.setState({ issues: this.admit(this.state.draft) });
     this.store.retime();
+    if (this.hold.refused) this.setScopeFilter(this.hold.refused);
   }
 
   /**
@@ -610,11 +608,7 @@ export class DataViewRuntime<
     config: C,
     scope: FilterTree | null = this.injectedScope,
   ): Issue[] {
-    const found = withoutScopeModeWarning(
-      validateDataConfig(this.context, withScopeFilter(config, scope)),
-      config,
-      scope,
-    );
+    const found = admitScoped(this.context, config, scope);
     return this.refusal ? [this.refusal, ...found] : found;
   }
 
@@ -639,6 +633,8 @@ export class DataViewRuntime<
       quiet?: boolean;
     } = {},
   ): void {
+    if (this.hold.refused)
+      return this.store.setState({ query: this.hold.query() });
     const askedAt = options.askedAt ?? this.environment.now().getTime();
     // Both halves travel with the request: what ran, and the view's own
     // config it was merged from. `applied` may move on before the answer

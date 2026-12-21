@@ -4,15 +4,26 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { reportComplete, reportState } from './codecov-report.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  AFTER_N_BUILDS,
+  afterNBuilds,
+  reportComplete,
+  reportState,
+} from './codecov-report.mjs';
 import {
   compareTotals,
   FLAG_DROP,
   annotations,
   hasCompleteReport,
   OVERALL_DROP,
+  buildsOf,
+  findBase,
   readRuns,
   readTotals,
   table,
@@ -99,10 +110,10 @@ test('the week-old nightly is the newest one at least seven days older whose Cod
   const checked = [];
   const picked = await weekOld(
     [
-      run('25'),
       run('31', 'success'), // newer than a week: must not be checked
       run('30', 'failure'), // 7 days old, failed coverage-trend, complete report
       run('29', 'success'),
+      run('25'),
     ],
     at,
     async sha => {
@@ -210,15 +221,23 @@ test('hasCompleteReport treats 404 and incomplete uploads as false, complete rep
   }
 });
 
+/** What `readRuns` gives, all of it. */
+const runsOf = async options => {
+  const runs = [];
+  for await (const run of readRuns({ repository: 'Ahoo-Wang/Wow', ...options }))
+    runs.push(run);
+  return runs;
+};
+
 test('readRuns retries transient GitHub API errors and fails fast on 4xx (#9100)', async () => {
   const slept = [];
   let attempts = 0;
-  const runs = await readRuns({
-    repository: 'Ahoo-Wang/Wow',
+  const runs = await runsOf({
+    before: Date.parse('2026-12-13T09:30:00.123Z'),
     api: async url => {
       assert.match(
         url,
-        /\/repos\/Ahoo-Wang\/Wow\/actions\/workflows\/ci\.yml\/runs\?branch=main&event=workflow_dispatch&status=completed&per_page=100$/,
+        /\/repos\/Ahoo-Wang\/Wow\/actions\/workflows\/ci\.yml\/runs\?branch=main&event=workflow_dispatch&status=completed&created=%3C%3D2026-12-13T09%3A30%3A00Z&per_page=100&page=1$/,
       );
       attempts++;
       if (attempts === 1) throw status(502);
@@ -233,8 +252,8 @@ test('readRuns retries transient GitHub API errors and fails fast on 4xx (#9100)
 
   const refusedSlept = [];
   await assert.rejects(
-    readRuns({
-      repository: 'Ahoo-Wang/Wow',
+    runsOf({
+      before: 0,
       api: async () => {
         throw status(401);
       },
@@ -243,6 +262,248 @@ test('readRuns retries transient GitHub API errors and fails fast on 4xx (#9100)
     { status: 401 },
   );
   assert.deepEqual(refusedSlept, []);
+});
+
+test('a base is looked for past the first page of runs, no further than it is found (#9980)', async () => {
+  const at = Date.parse('2026-12-20T00:00:00Z');
+  const pages = [];
+  const search = complete =>
+    weekOld(
+      readRuns({
+        repository: 'Ahoo-Wang/Wow',
+        before: at - WEEK_MS,
+        api: async url => {
+          const page = Number(new URL(url).searchParams.get('page'));
+          pages.push(page);
+          return {
+            workflow_runs: Array.from(
+              { length: page === 3 ? 40 : 100 },
+              (_, i) => ({
+                head_sha: `${page}-${i}`,
+                created_at: '2026-12-01T00:00:00Z',
+              }),
+            ),
+          };
+        },
+        sleep: async () => {},
+      }),
+      at,
+      async sha => sha === complete,
+    );
+  assert.equal((await search('2-7')).head_sha, '2-7');
+  assert.deepEqual(pages.splice(0), [1, 2]);
+  assert.equal(await search('none'), null);
+  assert.deepEqual(pages, [1, 2, 3]);
+});
+
+test("an older report is complete by its own commit's codecov.yml, whatever today asks for (#9980)", async () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  const older = codecov.replace(
+    /(- name: integration\n\s+after_n_builds: )\d+/,
+    '$14',
+  );
+  assert.notEqual(older, codecov);
+  const asked = [];
+  const builds = await buildsOf({
+    repository: 'Ahoo-Wang/Wow',
+    sha: 'before',
+    api: async url => {
+      asked.push(url);
+      return { content: Buffer.from(older).toString('base64') };
+    },
+    sleep: async () => {},
+  });
+  assert.deepEqual(asked, [
+    'https://api.github.com/repos/Ahoo-Wang/Wow/contents/codecov.yml?ref=before',
+  ]);
+  assert.deepEqual(builds, { ...AFTER_N_BUILDS, integration: 4 });
+  // Four integration shards then, five now.
+  const report = options =>
+    hasCompleteReport({
+      sha: 'before',
+      uploadsOf: async () =>
+        Object.entries(builds).flatMap(([flag, sessions]) =>
+          Array.from({ length: sessions }, (_, i) => ({
+            flags: [flag],
+            upload_type: 'uploaded',
+            state: 'merged',
+            name: `${flag}-${i}`,
+          })),
+        ),
+      totalsWithSessionsOf: async (_, flag) => ({
+        coverage: 85,
+        sessions: builds[flag],
+      }),
+      ...options,
+    });
+  assert.equal(await report({ builds }), true);
+  assert.equal(await report({}), false);
+  await assert.rejects(
+    buildsOf({
+      repository: 'Ahoo-Wang/Wow',
+      sha: 'before',
+      api: async () => ({ content: '' }),
+      sleep: async () => {},
+    }),
+    /names no flag's after_n_builds/,
+  );
+});
+
+test('the base is judged by its own codecov.yml, is never the head, and a commit whose counts cannot be read is passed over (#9980)', async () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  // Four integration shards then, five now: complete only by its own codecov.yml.
+  const older = codecov.replace(
+    /(- name: integration\n\s+after_n_builds: )\d+/,
+    '$14',
+  );
+  const quoted = codecov.replace(
+    '- name: integration',
+    "- name: 'integration'",
+  );
+  // The head's report is complete too: only its being the head keeps it out.
+  const files = { head: older, quoted, older };
+  const builds = { ...AFTER_N_BUILDS, integration: 4 };
+  const at = Date.parse('2026-12-20T00:00:00Z');
+  const run = head_sha => ({ head_sha, created_at: '2026-12-01T00:00:00Z' });
+  const logged = [];
+  const base = await findBase({
+    runs: ['head', 'missing', 'quoted', 'older'].map(run),
+    at,
+    head: 'head',
+    repository: 'Ahoo-Wang/Wow',
+    api: async url => {
+      const sha = new URL(url).searchParams.get('ref');
+      if (!files[sha])
+        throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      return { content: Buffer.from(files[sha]).toString('base64') };
+    },
+    // Every commit holds the sessions of four integration shards.
+    uploadsOf: async () =>
+      Object.entries(builds).flatMap(([flag, sessions]) =>
+        Array.from({ length: sessions }, (_, i) => ({
+          flags: [flag],
+          upload_type: 'uploaded',
+          state: 'merged',
+          name: `${flag}-${i}`,
+        })),
+      ),
+    totalsWithSessionsOf: async (_, flag) => ({
+      coverage: 85,
+      sessions: builds[flag],
+    }),
+    sleep: async () => {},
+    log: line => logged.push(line),
+  });
+  assert.equal(base?.head_sha, 'older');
+  assert.equal(logged.length, 2, logged.join('\n'));
+  assert.match(logged[0], /^::warning::missing is passed over/);
+  assert.match(
+    logged[1],
+    /^::warning::quoted is passed over as a base: codecov.yml of quoted: codecov.yml names \d+ after_n_builds/,
+  );
+});
+
+test('a codecov.yml that cannot be read for an outage ends the search: no older week is compared instead (#9980)', async () => {
+  // An outage past the retries, or a refused token: neither says the commit has no counts.
+  for (const status of [503, 403]) {
+    const searched = [];
+    await assert.rejects(
+      findBase({
+        runs: [
+          { head_sha: 'new', created_at: '2026-12-01T00:00:00Z' },
+          { head_sha: 'old', created_at: '2026-11-30T00:00:00Z' },
+        ],
+        at: Date.parse('2026-12-20T00:00:00Z'),
+        head: 'head',
+        repository: 'Ahoo-Wang/Wow',
+        api: async url => {
+          searched.push(new URL(url).searchParams.get('ref'));
+          throw Object.assign(new Error(`HTTP ${status}`), { status });
+        },
+        uploadsOf: async () => [],
+        totalsWithSessionsOf: async () => ({}),
+        sleep: async () => {},
+      }),
+      new RegExp(`HTTP ${status}`),
+    );
+    assert.ok(!searched.includes('old'), searched.join());
+  }
+});
+
+test('a count of codecov.yml not written right after its flag throws (#9980)', () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  assert.deepEqual(afterNBuilds(codecov), AFTER_N_BUILDS);
+  for (const changed of [
+    codecov.replace('- name: integration', "- name: 'integration'"),
+    codecov.replace(
+      '- name: integration\n',
+      '- name: integration\n        # shards\n',
+    ),
+  ]) {
+    assert.notEqual(changed, codecov);
+    assert.throws(() => afterNBuilds(changed), /names \d+ after_n_builds/);
+  }
+});
+
+test('the runs are read to the last page GitHub answers, ten (#9980)', async () => {
+  const pages = [];
+  let runs = 0;
+  for await (const run of readRuns({
+    repository: 'Ahoo-Wang/Wow',
+    before: Date.parse('2026-12-13T00:00:00Z'),
+    api: async url => {
+      pages.push(Number(new URL(url).searchParams.get('page')));
+      return { workflow_runs: Array.from({ length: 100 }, () => ({})) };
+    },
+    sleep: async () => {},
+  })) {
+    assert.ok(run);
+    runs += 1;
+  }
+  assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.equal(runs, 1000);
+});
+
+test('the job fails when no nightly can be compared with (#9980)', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'coverage-trend-'));
+  try {
+    const stub = join(directory, 'stub.mjs');
+    writeFileSync(
+      stub,
+      'globalThis.fetch = async () => new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });\n',
+    );
+    const run = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        pathToFileURL(stub).href,
+        fileURLToPath(new URL('./coverage-trend.mjs', import.meta.url)),
+      ],
+      {
+        env: {
+          ...process.env,
+          HEAD_SHA: 'a'.repeat(40),
+          GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+          GITHUB_TOKEN: 't',
+          GITHUB_STEP_SUMMARY: '',
+        },
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /::error::no nightly of a week ago/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('the report is waited for, at most 20 minutes', async () => {

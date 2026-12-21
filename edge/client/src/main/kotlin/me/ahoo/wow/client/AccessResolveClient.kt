@@ -37,7 +37,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.ComparableTimeMark
@@ -165,14 +167,13 @@ class AccessResolveClient(
     private val service: String,
     private val endpoints: EndpointResolver,
     private val identityHeaders: suspend (Caller) -> Map<String, String>,
-    private val httpClient: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(DEFAULT_CONNECT_TIMEOUT.toJavaDuration())
-        .build(),
+    private val httpClient: HttpClient = defaultHttpClient(),
     private val requestTimeout: Duration = DEFAULT_REQUEST_TIMEOUT,
     private val maxCacheTtl: Duration = DEFAULT_MAX_CACHE_TTL,
     private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
     private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
-) {
+) : AutoCloseable {
+    private val ownsClient: Boolean = ownedDefaultClients.remove(httpClient) != null
     private data class CacheKey(
         val callerDigest: String,
         val aggregate: AggregateType,
@@ -498,11 +499,23 @@ class AccessResolveClient(
         null
     }
 
+    /** Closes the default [HttpClient] when this client created it; leaves an injected [HttpClient] open. */
+    override fun close() {
+        if (ownsClient) {
+            runCatching { httpClient.shutdownNow() }
+            runCatching { httpClient.close() }
+        }
+    }
+
     private fun evictExpiredOrOldest(now: ComparableTimeMark) {
         cache.entries.removeIf { (_, entry) -> now >= entry.expiresAt }
-        if (cache.size >= maxCacheEntries) {
-            cache.clear()
-        }
+        val excess = cache.size - maxCacheEntries + 1
+        if (excess <= 0) return
+        val toEvict = maxOf(excess, (maxCacheEntries / EVICT_DIVISOR).coerceAtLeast(1))
+        cache.entries
+            .sortedBy { it.value.expiresAt }
+            .take(toEvict)
+            .forEach { (key, entry) -> cache.remove(key, entry) }
     }
 
     companion object {
@@ -513,10 +526,17 @@ class AccessResolveClient(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
         private const val DEFAULT_MAX_CACHE_ENTRIES = 4096
+        private const val EVICT_DIVISOR = 4
         private val SERVICE_NAME_PATTERN = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
         private val DEFAULT_CONNECT_TIMEOUT: Duration = 2.seconds
         private val DEFAULT_REQUEST_TIMEOUT: Duration = 5.seconds
         private val DEFAULT_MAX_CACHE_TTL: Duration = 30.seconds
+        private val ownedDefaultClients = Collections.synchronizedMap(WeakHashMap<HttpClient, Boolean>())
+
+        private fun defaultHttpClient(): HttpClient = HttpClient.newBuilder()
+            .connectTimeout(DEFAULT_CONNECT_TIMEOUT.toJavaDuration())
+            .build()
+            .also { ownedDefaultClients[it] = true }
 
         /**
          * Deterministic lowercase SHA-256 hex digest of [caller]'s full identity (tenant, scope, subject, crossScope,

@@ -172,7 +172,7 @@ class DecideTimeoutTest {
             null,
             null,
             emptyList(),
-            relayed = true,
+            relayed = true, challenges = emptyList(),
         )
         queryTimedOut(problem)
     }

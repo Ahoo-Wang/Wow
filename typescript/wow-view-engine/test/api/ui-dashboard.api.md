@@ -1698,6 +1698,7 @@ const enCatalogue: {
     'label.embed.unavailable-removed': string;
     'label.embed.locked-name': string;
     'label.embed.any': string;
+    'label.embed.scope-waiting': string;
     'label.drill.board': string;
     'label.drill.away': string;
     'label.click.badge': string;
@@ -3031,6 +3032,7 @@ const enCatalogue: {
     'runtime.options.unresolved': string;
     'runtime.query.failed': string;
     'runtime.query.unreachable': string;
+    'runtime.scope.refused': string;
     'runtime.query.forbidden': string;
     'runtime.dataset.unavailable': string;
     "runtime.query.failed.invalid-json": string;
@@ -3191,6 +3193,7 @@ const enCatalogue: {
     'filter.field.reference-without-source': string;
     'filter.field.duplicate-in-group': string;
     'filter.field.unknown': string;
+    'filter.scope.blank': string;
     'filter.group.unknown-operator': string;
     'filter.kind.unregistered': string;
     'filter.kind.unknown-editor': string;

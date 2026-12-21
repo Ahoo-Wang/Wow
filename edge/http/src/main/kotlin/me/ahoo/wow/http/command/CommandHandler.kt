@@ -35,6 +35,7 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
+import me.ahoo.wow.http.caller.AcceptPolicy
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.handingOver
@@ -205,12 +206,13 @@ internal class CommandHandler(
 
     /** Admits the internal caller and `Wow-Call` header without executing a command, for excluded catch-all paths. */
     suspend fun authenticateCall(request: ServerRequest) {
-        val caller = authenticator.authenticate(request)
+        val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         headers.call(request, caller, internal)
     }
 
     suspend fun handle(request: ServerRequest, target: CommandTarget): ServerResponse {
-        val caller = authenticator.authenticate(request)
+        // Content negotiation is deferred to Negotiation.negotiateEventStream after route/permit checks.
+        val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         val call = headers.call(request, caller, internal)
         // Every request but the service's own call meets the public port's refusals, with the same answers (#7692): a
         // path that port has no route for first, before anything of the request is read, as there.

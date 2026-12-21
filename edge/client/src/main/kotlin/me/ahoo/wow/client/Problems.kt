@@ -63,6 +63,8 @@ class PeerProblem(
     val violations: List<Violation> = emptyList(),
     /** The problem's other members, those RFC 9457 and Wow do not name, each by its name. */
     val extensions: Map<String, Any?> = emptyMap(),
+    /** The answer's `WWW-Authenticate` challenges, every line; none when it had none. */
+    val challenges: List<String> = emptyList(),
 ) {
     /**
      * Whether the client sends a command answered so again itself, with its request id: never a 504, nor a gateway's
@@ -125,6 +127,7 @@ class PeerProblem(
             cause,
             violations,
             relayed = true,
+            challenges = challenges,
         )
     }
 
@@ -194,6 +197,7 @@ object Problems {
             extensions = node?.properties()?.filter { it.key !in MEMBERS }
                 ?.associate { (name, value) -> name to ClientJson.mapper.treeToValue(value, Any::class.java) }
                 .orEmpty(),
+            challenges = headers.allValues("WWW-Authenticate"),
         )
     }
 

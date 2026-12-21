@@ -194,6 +194,11 @@ export function isForbiddenQuery(found: Issue | null | undefined): boolean {
   return found?.code === 'runtime.query.forbidden';
 }
 
+/** Whether a query was not sent: the host's scope the view opened on is refused. */
+export function isScopeRefusedQuery(found: Issue | null | undefined): boolean {
+  return found?.code === 'runtime.scope.refused';
+}
+
 /** Whether a query's Issue is a temporarily unavailable / provisional dataset (409). */
 export function isDatasetUnavailableQuery(
   found: Issue | null | undefined,
