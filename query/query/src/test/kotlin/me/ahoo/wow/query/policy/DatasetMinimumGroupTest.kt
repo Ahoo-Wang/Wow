@@ -42,6 +42,7 @@ import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -92,9 +93,9 @@ class DatasetMinimumGroupTest {
 
     /** One record of 900 on the first day, two of 10 on the second, one of which has a discount of 3. */
     private fun gateway(minGroupCount: Int?): DatasetQueryGateway =
-        gateway { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }
+        gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) })
 
-    private fun gateway(policy: DatasetPolicyResolver): DatasetQueryGateway {
+    private fun gateway(policy: DatasetPolicyResolver, entryPolicy: QueryEntryPolicy? = null): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
             val rows = listOf(0L to 900, DAY to 10, DAY to 10).mapIndexed { index, (at, amount) ->
                 val discount = if (index == 1) ""","discount":3""" else ""
@@ -107,6 +108,7 @@ class DatasetMinimumGroupTest {
         return QueryEngine.Builder(Manifest())
             .datasets(QueryDatasets(listOf(dataset)), storage)
             .datasetPolicyResolvers(listOf(policy))
+            .apply { entryPolicy?.let(::entryPolicy) }
             .build().datasets[name]!!
     }
 
@@ -271,6 +273,9 @@ class DatasetMinimumGroupTest {
         // One record matches: below the minimum, whatever the limit.
         val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
         all.count(one, ann).assert().isEqualTo(CountResult(0, exact = false))
+        // Two match, below a minimum of 3: 0, though the first count stopped at the limit.
+        val two = CountQuery(EqualFilter(QueryField("amount"), 10), limit = 1)
+        gateway(minGroupCount = 3).count(two, ann).assert().isEqualTo(CountResult(0, exact = false))
         // None matches: 0, exact, as without a minimum.
         val none = CountQuery(EqualFilter(QueryField("order_id"), "none"), limit = 1)
         all.count(none, ann).assert().isEqualTo(CountResult(0, exact = true))
@@ -280,6 +285,18 @@ class DatasetMinimumGroupTest {
         gateway(minGroupCount = null).count(CountQuery(MatchAllFilter, limit = 1), ann).assert()
             .isEqualTo(CountResult(1, exact = false))
     }
+
+    @Test
+    fun `a count whose budget is below the minimum answers 0, refused or not, never the budget's refusal`(): Unit =
+        runTest {
+            val budget = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 1))
+            val small = gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 2) }, budget)
+            val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.HTTP)
+            // Three match and one: the recount up to the minimum is past the budget, and both answer alike.
+            small.count(CountQuery(MatchAllFilter, limit = 1), http).assert().isEqualTo(CountResult(0, exact = false))
+            val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
+            small.count(one, http).assert().isEqualTo(CountResult(0, exact = false))
+        }
 
     private companion object {
         const val DAY = 86_400_000L

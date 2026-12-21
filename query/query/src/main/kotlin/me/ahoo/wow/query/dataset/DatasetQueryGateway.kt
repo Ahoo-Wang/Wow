@@ -46,6 +46,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
@@ -63,6 +64,7 @@ import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QueryViolation
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 
@@ -210,7 +212,8 @@ class DefaultDatasetQueryGateway private constructor(
      * The count of [query] under the policy's k-anonymity minimum, which its admission decides: a count in
      * `1..minGroupCount-1` answers 0, not exact. A count that stopped at a [CountQuery.limit] below the minimum is
      * counted again up to the minimum, then cut to the limit, so a limit never turns a count the minimum lets through
-     * into 0 (#10143).
+     * into 0 (#10143). An entry whose count budget is below the minimum refuses that count: it answers 0, not exact, as
+     * a count below the minimum does, so neither the refusal nor its absence tells two counts below it apart.
      */
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = under(query) { operation ->
         val result = delegate.count(query, caller)
@@ -218,12 +221,20 @@ class DefaultDatasetQueryGateway private constructor(
         val limit = query.limit
         // Stopped at a limit below the minimum: counted again up to it.
         val again = min?.takeIf { limit != null && limit < it && !result.exact }
-        val whole = again?.let { delegate.count(CountQuery(query.filter, it.toInt()), caller) } ?: result
+        val whole = again?.let { recount(query, it.toInt(), caller) } ?: result
         when {
             min != null && whole.count in 1L until min -> CountResult(0L, exact = false)
             limit != null && whole.count > limit -> CountResult(limit.toLong(), exact = false)
             else -> whole
         }
+    }
+
+    /** [query] counted again up to [min]; a refusal of that limit by the entry's budget is a count below [min]. */
+    private suspend fun recount(query: CountQuery, min: Int, caller: QueryCaller): CountResult = try {
+        delegate.count(CountQuery(query.filter, min), caller)
+    } catch (refused: QueryRequestException) {
+        if (refused.violation !is QueryViolation.SizeOutOfRange) throw refused
+        CountResult(0L, exact = false)
     }
 
     override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> {
