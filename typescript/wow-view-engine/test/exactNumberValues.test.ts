@@ -20,6 +20,7 @@ import {
   asciiDigits,
   groupMarkOf,
   integerDigits,
+  localeNumberText,
   decimalDigits,
   decimalMarkOf,
   exactValueOf,
@@ -230,5 +231,35 @@ describe('the digits box of a decimal field (#9959)', () => {
     expect(withoutGrouping('1,234.5', ',')).toBe('1,234.5');
     for (const text of ['1,5', '1,23.5', '1,234.5,6'])
       expect(withoutGrouping(text, ',', '.')).toBe(text);
+  });
+});
+
+describe("a number field's text in the surface language (#9960)", () => {
+  it('reads digits, the grouping withoutGrouping takes and one decimal mark, as a JSON number', () => {
+    expect(localeNumberText('1,234.5', ',', '.')).toBe('1234.5');
+    expect(localeNumberText(' -1.234,5 ', '.', ',')).toBe('-1234.5');
+    expect(localeNumberText('12,34,567', ',', '.')).toBe('1234567');
+    expect(localeNumberText('1234567', ',', '.')).toBe('1234567');
+    expect(localeNumberText('\u22121.', ',', '.')).toBe('-1');
+    expect(localeNumberText('.5', ',', '.')).toBe('0.5');
+    expect(localeNumberText('١٬٢٣٤٫٥', '٬', '٫')).toBe('1234.5');
+    expect(localeNumberText('1 234,5', '\u202F', ',')).toBe('1234.5');
+    expect(localeNumberText('007', ',', '.')).toBe('7');
+  });
+
+  it('refuses a misplaced group or decimal mark, and anything else', () => {
+    for (const [text, group, decimal] of [
+      ['1,5', ',', '.'],
+      ['1.2.3', ',', '.'],
+      ['12%', ',', '.'],
+      ['1.5', '.', ','],
+      ['1,234,5', ',', '.'],
+      ['1e3', ',', '.'],
+      ['+5', ',', '.'],
+      ['-', ',', '.'],
+      ['.', ',', '.'],
+      ['', ',', '.'],
+    ] as const)
+      expect(localeNumberText(text, group, decimal)).toBeUndefined();
   });
 });

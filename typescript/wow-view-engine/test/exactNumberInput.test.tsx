@@ -545,6 +545,100 @@ describe('a field the source does not read exactly', () => {
   });
 });
 
+describe("a number field's text read in the surface language (#9960)", () => {
+  const invalid = (box: HTMLElement) => box.getAttribute('aria-invalid');
+
+  it('refuses a group mark that groups nothing, marks the box, and shows the number in force on leaving', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number' }, null, 'en-US');
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '1,5');
+    expect(changes).toEqual([1]);
+    expect(changes).not.toContain(15);
+    expect(box.value).toBe('1,5');
+    expect(invalid(box)).toBe('true');
+
+    await user.tab();
+    expect(box.value).toBe('1');
+    expect(invalid(box)).not.toBe('true');
+    expect(changes).toEqual([1]);
+  });
+
+  it('lifts the mark once the text is well formed again', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number' }, null, 'en-US');
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '1,5');
+    await user.keyboard('{Backspace}{Backspace}');
+    expect(box.value).toBe('1');
+    expect(invalid(box)).not.toBe('true');
+    await user.type(box, '2');
+    expect(last(changes)).toBe(12);
+  });
+
+  it('refuses a pasted text whose marks are misplaced in the language, whole', async () => {
+    const user = userEvent.setup();
+    for (const [locale, pasted, held, shown] of [
+      ['de-DE', '1.5', null, ''],
+      ['en-US', '1.2.3', 42, '42'],
+      ['en-US', '12%', 42, '42'],
+      ['en-US', '1,23', 42, '42'],
+    ] as const) {
+      cleanup();
+      const changes = editor({ input: 'number' }, held, locale);
+      const box = screen.getByLabelText('amount') as HTMLInputElement;
+      await user.tripleClick(box);
+      await user.paste(pasted);
+      expect(changes).toEqual([]);
+      expect(invalid(box)).toBe('true');
+      await user.tab();
+      expect(box.value).toBe(shown);
+      expect(changes).toEqual([]);
+    }
+  });
+
+  it('refuses a number typed past the safe integer range rather than clamping it', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number' }, null, 'en-US');
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, PAST_SAFE);
+    expect(changes).not.toContain(Number.MAX_SAFE_INTEGER);
+    expect(last(changes)).toBe(900719925474099);
+    expect(invalid(box)).toBe('true');
+    await user.tab();
+    expect(box.value).toBe('900,719,925,474,099');
+
+    await user.tripleClick(box);
+    await user.paste(`-${PAST_SAFE}`);
+    expect(last(changes)).toBe(900719925474099);
+  });
+
+  it('takes a number grouped and marked as the language writes it', async () => {
+    const user = userEvent.setup();
+    for (const [locale, pasted, read] of [
+      ['en-US', '1,234.5', 1234.5],
+      ['en-US', '1234.5', 1234.5],
+      ['en-US', '-0.25', -0.25],
+      ['de-DE', '1.234,5', 1234.5],
+      ['de-DE', '1,5', 1.5],
+      ['en-IN', '12,34,567', 1234567],
+    ] as const) {
+      cleanup();
+      const changes = editor({ input: 'number' }, null, locale);
+      const box = screen.getByLabelText('amount') as HTMLInputElement;
+      await user.click(box);
+      await user.paste(pasted);
+      expect(last(changes)).toBe(read);
+      expect(invalid(box)).not.toBe('true');
+    }
+
+    cleanup();
+    const typed = editor({ input: 'number' }, null, 'en-US');
+    await user.type(screen.getByLabelText('amount'), '1,234.5');
+    expect(last(typed)).toBe(1234.5);
+  });
+});
+
 describe('a list of numbers', () => {
   async function add(descriptor: EditorDescriptor) {
     const user = userEvent.setup();

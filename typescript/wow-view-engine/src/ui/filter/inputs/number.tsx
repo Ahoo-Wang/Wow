@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { NumberField as NumberFieldPrimitive } from '@base-ui/react';
 import { XIcon } from 'lucide-react';
 import { cn } from 'cn';
@@ -40,7 +40,13 @@ import {
 } from '../../kit/pills.js';
 import { ValueChips } from './chips.js';
 import { DigitsInput, readDigits } from './digits.js';
-import { digitsOf, parseNumber } from './numberText.js';
+import {
+  decimalMarkOf,
+  digitsOf,
+  groupMarkOf,
+  localeNumberText,
+  parseNumber,
+} from './numberText.js';
 import { RangeRow, type ValueProps } from './shared.js';
 
 /**
@@ -56,6 +62,15 @@ import { RangeRow, type ValueProps } from './shared.js';
  * stepping a number field owes (D16) — the role description in the
  * surface's words, where the primitive's own is English. The box itself is the vendored `Input`,
  * rendered through the primitive so it looks like every other field here.
+ *
+ * The primitive's parser reads what it can out of any text — every group
+ * mark left out wherever it stands, the last `.` kept, `%` a hundredth —
+ * and holds the number to the safe integer range (#9960). So the text is
+ * read again before its number is taken: one that is no number as the
+ * surface language writes it (`localeNumberText`), or one past the safe
+ * integer range, is not sent; the condition keeps its value and the box
+ * says it is invalid until its text is a number again or it is left, and
+ * left, it shows the number the condition holds.
  *
  * Chromeless by default, because a condition pill is the field around it
  * (D12). The analysis editor's row limit is the same control standing on
@@ -99,11 +114,24 @@ export function NumberInput({
 }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
+  // The box holds text that is no number of the surface language's.
+  const [refused, setRefused] = useState(false);
   return (
     <NumberFieldPrimitive.Root
       id={id}
       value={numberOrBlank(value)}
-      onValueChange={next => onNumber(next)}
+      onValueChange={(next, details) => {
+        if (refusedText(details.reason, details.event, locale)) {
+          details.cancel();
+          // Left, the box is no longer marked (`onBlur`): that render has
+          // the primitive show the number in force again, its text being
+          // its own to set once the box is left.
+          if (details.reason !== 'input-blur') setRefused(true);
+          return;
+        }
+        setRefused(false);
+        onNumber(next);
+      }}
       locale={locale}
       disabled={disabled}
       // The primitive's root is a wrapper with nothing of its own to draw,
@@ -113,11 +141,18 @@ export function NumberInput({
     >
       <NumberFieldPrimitive.Input
         aria-roledescription={messages.label('label.filter.number-field')}
+        onChange={event => {
+          // A minus alone or nothing is no number yet, and no mistake: the
+          // primitive reads it as no change, so the mark is lifted here.
+          if (/^\s*[-−－]?\s*$/.test(event.currentTarget.value))
+            setRefused(false);
+        }}
+        onBlur={() => setRefused(false)}
         render={
           <PillInput
             ref={inputRef}
             aria-label={label}
-            aria-invalid={invalid}
+            aria-invalid={invalid || refused || undefined}
             aria-required={required}
             aria-describedby={describedBy}
             chrome={chrome}
@@ -306,6 +341,47 @@ function HeldNumber({
       </InputGroupAddon>
     </InputGroup>
   );
+}
+
+/**
+ * Whether the text a change of the number field was read from is refused
+ * (#9960): no number as the surface language writes it, or past the safe
+ * integer range the primitive would clamp it to. A change not typed,
+ * pasted or left in the box — a step, a clear — is not read.
+ */
+function refusedText(
+  reason: string,
+  event: Event | undefined,
+  locale: string | undefined,
+): boolean {
+  if (!['input-change', 'input-paste', 'input-blur'].includes(reason))
+    return false;
+  const text = typedText(event);
+  if (text === undefined) return false;
+  const read = localeNumberText(
+    text,
+    groupMarkOf(locale),
+    decimalMarkOf(locale),
+  );
+  return read === undefined || Math.abs(Number(read)) > Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * The text a change of the number field was read from: the box's on a
+ * change or on leaving it; on a paste, which the primitive splices in
+ * itself before the box holds it, the box's with the pasted text in place
+ * of the selection, as the primitive splices it.
+ */
+function typedText(event: Event | undefined): string | undefined {
+  const box = event?.target;
+  if (!(box instanceof HTMLInputElement)) return undefined;
+  const text = box.value;
+  if (event?.type !== 'paste') return text;
+  const pasted =
+    (event as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
+  const start = box.selectionStart ?? text.length;
+  const end = box.selectionEnd ?? text.length;
+  return text.slice(0, start) + pasted + text.slice(end);
 }
 
 /** The two ends of a `BETWEEN`, either of which may still be blank. */

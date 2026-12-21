@@ -92,6 +92,37 @@ export function withoutGrouping(
 }
 
 /**
+ * A number field's text read in the surface language (#9960), as a JSON
+ * number's text, or `undefined` when it is not one written as that
+ * language writes numbers: an optional leading minus (as `integerDigits`
+ * takes it), digits of any script, the language's `group` mark only where
+ * it groups (as `withoutGrouping` says; any white space standing for a
+ * group mark that is one), and at most one `decimal` mark of the language,
+ * which may still wait for its digits. `1,5`, `1.2.3` and `12%` in `en`,
+ * `1.5` in `de`, are no number of theirs rather than another number.
+ */
+export function localeNumberText(
+  text: string,
+  group: string,
+  decimal: string,
+): string | undefined {
+  let read = asciiDigits(text.trim().replace(/^[−－]/, '-'));
+  if (/^\s$/u.test(group)) read = read.replace(/\s/gu, group);
+  const mark = literal(group);
+  const grouped =
+    group === '' ? '' : `|\\d{1,3}(?:${mark}\\d{2,3})*${mark}\\d{3}`;
+  const written = new RegExp(
+    `^(-?)(\\d+${grouped})?(?:${literal(decimal)}(\\d*))?$`,
+  ).exec(read);
+  if (!written) return undefined;
+  const [, sign = '', whole = '', fraction = ''] = written;
+  const digits = group === '' ? whole : whole.split(group).join('');
+  if (digits === '' && fraction === '') return undefined;
+  const integer = digits.replace(/^0+(?=\d)/, '') || '0';
+  return `${sign}${integer}${fraction === '' ? '' : `.${fraction}`}`;
+}
+
+/**
  * What an integer field's digits box holds, read: an optional leading
  * minus (the hyphen-minus, the minus sign or its full-width form) and
  * decimal digits of any script, as ASCII; `undefined` for anything else —
