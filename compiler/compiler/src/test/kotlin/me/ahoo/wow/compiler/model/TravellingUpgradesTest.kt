@@ -220,6 +220,22 @@ class TravellingUpgradesTest {
     }
 
     @Test
+    fun `an upgrade in a private companion object of an event of a dependency is a compile error`() {
+        val api = api(
+            revision = 2,
+            body = """
+            private companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun unseen(node: ObjectNode): ObjectNode = node
+            }
+            """,
+        )
+        failed(compile(api, domain()).second).assert().contains(
+            "upgrade ledger.api.Entered.Companion.unseen is declared in private Companion",
+        )
+    }
+
+    @Test
     fun `a protected upgrade of an event of a dependency is a compile error that asks for a public one`() {
         val api = api(
             revision = 2,

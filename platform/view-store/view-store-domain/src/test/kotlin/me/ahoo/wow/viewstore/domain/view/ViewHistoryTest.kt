@@ -112,6 +112,9 @@ class ViewHistoryTest {
                 JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", 5) },
             )
         }.message.assert().contains("has no kind").endsWith(": 5.")
+        assertThrows<IllegalArgumentException> {
+            ViewSaved.fromRevision1(JsonMapper.builder().build().createObjectNode())
+        }.message.assert().contains("has no kind").endsWith(": null.")
         ViewCreated.fromRevision1(
             JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", "record") },
         ).get("kind").stringValue().assert().isEqualTo("record")
