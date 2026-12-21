@@ -202,19 +202,19 @@ class DatasetAccessSourcesPolicyTest {
     }
 
     @Test
-    fun `the in-memory storage reads no governed source, so its policy fails closed instead of every query failing`() =
-        runTest {
-            val queryCaller = callerOf()
-            val policy = AccessQueryPolicy(AccessPolicies.NONE)
-            // The in-memory evaluation reads no per-alias restriction or masked column (#9819).
-            val governed = datasetOf(listOf(primarySource.copyRule(AccessRule.Allow), leftMaskSource.copyRule(null)))
-            val compiled = schemaOf(governed, datasetAccessSupport = null)
-            compiled.storage.datasetSources.assert().isEqualTo(SupportMode.NONE)
-            policy.evaluate(queryCaller, contextOf(compiled)).assert().isEqualTo(MatchNoneFilter)
-            // A dataset whose sources are references only keeps the storage's dataset access.
-            schemaOf(datasetOf(listOf(refOnlySource)), datasetAccessSupport = null).storage.datasetAccess
-                .assert().isEqualTo(SupportMode.NATIVE)
-        }
+    fun `the in-memory storage reads governed sources, so its policy restricts each source`() = runTest {
+        val queryCaller = callerOf()
+        val policy = AccessQueryPolicy(AccessPolicies.NONE)
+        // The in-memory evaluation reads each source's restriction and masks its columns (#9819).
+        val governed = datasetOf(listOf(primarySource.copyRule(AccessRule.Allow), leftMaskSource.copyRule(null)))
+        val compiled = schemaOf(governed, datasetAccessSupport = null)
+        compiled.storage.datasetSources.assert().isEqualTo(SupportMode.NATIVE)
+        val restrictions = (policy.evaluate(queryCaller, contextOf(compiled)) as AndFilter).operands
+            .mapNotNull(DatasetAccess::sourcePredicateOf).toMap()
+        restrictions.assert().isEqualTo(mapOf("o" to MatchAllFilter, "c" to MatchNoneFilter))
+        schemaOf(datasetOf(listOf(refOnlySource)), datasetAccessSupport = null).storage.datasetAccess
+            .assert().isEqualTo(SupportMode.NATIVE)
+    }
 
     private fun policiesOf(vararg policies: AccessPolicy<*>) = AccessPolicies.of(
         manifest = manifest,
