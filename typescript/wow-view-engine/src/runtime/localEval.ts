@@ -20,6 +20,7 @@ import type {
   FilterExpression,
   Projection,
 } from '@ahoo-wang/wow-client/dsl';
+import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
 import {
   AggregationExpressionTypes,
   AggregationFunctions,
@@ -27,6 +28,7 @@ import {
   AggregationMetricTypes,
   DeletionStates,
   FilterOperators,
+  SearchModes,
   SortDirections,
   StringComparisons,
   compareNumbers,
@@ -129,7 +131,7 @@ function matchFilter(row: unknown, expr: AnyFilter, nowMs: number): boolean {
       );
     }
     case FilterOperators.SEARCH:
-      return matchSearch(row, expr.fields ?? [], expr.query);
+      return matchSearch(row, expr);
     default:
       return matchFieldOp(row, expr, nowMs);
   }
@@ -142,17 +144,48 @@ function matchDeletion(row: unknown, state: string): boolean {
   return true;
 }
 
+/**
+ * A search of the fields it names, for one term or a phrase, as text found
+ * in a field. One with no fields (the backend's default fields) or of more
+ * than one term (how the index splits and weighs them) is the backend's.
+ */
 function matchSearch(
   row: unknown,
-  fields: readonly string[],
-  query: string,
+  expr: { query: string; fields?: readonly string[]; mode?: string },
 ): boolean {
-  const needle = query.trim().toLowerCase();
+  const needle = expr.query.trim().toLowerCase();
   if (needle === '') return true;
+  const fields = expr.fields ?? [];
+  if (fields.length === 0) unanswered('a search of the default fields');
+  if (expr.mode !== SearchModes.PHRASE && /\s/.test(needle))
+    unanswered('a search of more than one term');
   return fields.some(field => {
     const text = scalarText(readPath(row, field));
     return text !== '' && text.toLowerCase().includes(needle);
   });
+}
+
+const DURATION =
+  /^(-)?P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
+
+/**
+ * The milliseconds of a time filter's ISO-8601 offset, in days, hours,
+ * minutes and seconds; one in years, months or weeks is the server's.
+ */
+function offsetOf(expr: AnyFilter): number {
+  const offset = 'offset' in expr ? expr.offset : undefined;
+  const parts =
+    typeof offset === 'string' && offset !== 'P' && !offset.endsWith('T')
+      ? DURATION.exec(offset)
+      : null;
+  if (!parts) return unanswered(`the offset "${String(offset)}"`);
+  const [, minus, days, hours, minutes, seconds] = parts;
+  const ms =
+    Number(days ?? 0) * 86_400_000 +
+    Number(hours ?? 0) * 3_600_000 +
+    Number(minutes ?? 0) * 60_000 +
+    Number(seconds ?? 0) * 1_000;
+  return minus ? -ms : ms;
 }
 
 function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
@@ -164,16 +197,17 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
   const ranged = candidates.filter(item => (item ?? null) !== null);
   switch (expr.op) {
     case FilterOperators.EQ:
-      return candidates.some(item => item === expr.value);
+      return candidates.some(item => sameScalar(item, expr.value));
     case FilterOperators.NE:
-      return candidates.every(item => item !== expr.value);
+      return candidates.every(item => !sameScalar(item, expr.value));
     case FilterOperators.IN:
       return candidates.some(item =>
-        (expr.values as readonly unknown[]).includes(item),
+        (expr.values as readonly unknown[]).some(v => sameScalar(item, v)),
       );
     case FilterOperators.NOT_IN:
       return candidates.every(
-        item => !(expr.values as readonly unknown[]).includes(item),
+        item =>
+          !(expr.values as readonly unknown[]).some(v => sameScalar(item, v)),
       );
     case FilterOperators.GT:
       return ranged.some(item => compareScalar(item, expr.value) > 0);
@@ -213,9 +247,9 @@ function matchFieldOp(row: unknown, expr: AnyFilter, nowMs: number): boolean {
         (expr.values as readonly unknown[]).every(v => raw.includes(v))
       );
     case FilterOperators.BEFORE_NOW:
-      return typeof raw === 'number' && raw < nowMs;
+      return typeof raw === 'number' && raw < nowMs + offsetOf(expr);
     case FilterOperators.AFTER_NOW:
-      return typeof raw === 'number' && raw > nowMs;
+      return typeof raw === 'number' && raw > nowMs + offsetOf(expr);
     default:
       return unanswered(`the filter operator "${expr.op}"`);
   }
@@ -243,13 +277,47 @@ function isEmptyValue(raw: unknown): boolean {
   return false;
 }
 
+/**
+ * Whether two values are compared as numbers: a number with a number, or a
+ * number with one kept as exact text (`'12.50'` is above 5). Text with text
+ * stays text, as a server compares a text field of codes.
+ */
+function asNumbers(left: unknown, right: unknown): boolean {
+  return (
+    (typeof left === 'number' || typeof right === 'number') &&
+    isNumericValue(left) &&
+    isNumericValue(right)
+  );
+}
+
+/** Whether a field's value is the one asked for (`eq`, `in`). */
+function sameScalar(left: unknown, right: unknown): boolean {
+  return (
+    left === right ||
+    (asNumbers(left, right) &&
+      compareNumbers(
+        left as number | `${number}`,
+        right as number | `${number}`,
+      ) === 0)
+  );
+}
+
+/** Two values of a field measured by a number metric: numbers kept as text are numbers. */
+function compareMeasured(left: unknown, right: unknown): number {
+  return isNumericValue(left) && isNumericValue(right)
+    ? compareNumbers(left, right)
+    : compareScalar(left, right);
+}
+
 function compareScalar(left: unknown, right: unknown): number {
   if (left === right) return 0;
   if (left === null || left === undefined) return -1;
   if (right === null || right === undefined) return 1;
-  // A number may be kept as exact text: `'12.50'` is above 5.
-  if (isNumericValue(left) && isNumericValue(right))
-    return compareNumbers(left, right);
+  if (asNumbers(left, right))
+    return compareNumbers(
+      left as number | `${number}`,
+      right as number | `${number}`,
+    );
   return scalarText(left).localeCompare(scalarText(right));
 }
 
@@ -381,12 +449,20 @@ export function runAggregate(
     ...bucket.keys,
     ...computeMetrics(bucket.items, query.metrics, nowMs),
   }));
-  if (query.sort && query.sort.length > 0) {
-    resultRows = resultRows.sort((a, b) => compareRows(a, b, query.sort!));
+  // As the server: by the sort asked, then each remaining group ascending,
+  // and `DEFAULT_LIMIT` rows where the query names no limit.
+  const sort = [...(query.sort ?? [])];
+  for (const group of groups) {
+    const alias = group.alias ?? ('field' in group ? group.field : undefined);
+    if (typeof alias === 'string' && !sort.some(each => each.field === alias))
+      sort.push({ field: alias, direction: SortDirections.ASC });
   }
-  if (query.limit !== undefined && query.limit >= 0) {
-    resultRows = resultRows.slice(0, query.limit);
-  }
+  resultRows = resultRows.sort((a, b) => compareRows(a, b, sort));
+  const limit =
+    query.limit !== undefined && query.limit >= 0
+      ? query.limit
+      : AGGREGATION_LIMITS.DEFAULT_LIMIT;
+  resultRows = resultRows.slice(0, limit);
   return { rows: resultRows };
 }
 
@@ -482,11 +558,11 @@ function computeMetric(
         : nums.reduce((acc, n) => acc + n, 0) / nums.length;
     case AggregationFunctions.MIN:
       return values.reduce((best, cur) =>
-        compareScalar(cur, best) < 0 ? cur : best,
+        compareMeasured(cur, best) < 0 ? cur : best,
       );
     case AggregationFunctions.MAX:
       return values.reduce((best, cur) =>
-        compareScalar(cur, best) > 0 ? cur : best,
+        compareMeasured(cur, best) > 0 ? cur : best,
       );
     default:
       return null;

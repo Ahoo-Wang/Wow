@@ -383,9 +383,10 @@ describe('localSource', () => {
       groupBy: [{ ...byName, field: 'warehouse', missingKey: '-' } as never],
       metrics: [count],
     });
+    // In the server's order: each group ascending.
     expect(rows).toEqual([
-      { name: 'CN', n: 1 },
       { name: '-', n: 2 },
+      { name: 'CN', n: 1 },
     ]);
     // The engine's own first analysis asks so of every text field.
     const engine = new ViewEngine({
@@ -421,6 +422,82 @@ describe('localSource', () => {
       expect(page.list.map(row => (row as RecordData).id)).toEqual(ids);
     },
   );
+
+  it('keeps text of digits text, and compares a number kept as text with a number', async () => {
+    const source = localSource([
+      { id: '1', code: '9', amount: '12.50' },
+      { id: '2', code: '10', amount: 4 },
+      { id: '3', code: '1a', amount: null },
+    ]);
+    const ids = async (query: object) =>
+      (await source.paged({ filter: ALL, ...query })).list.map(
+        row => (row as RecordData).id,
+      );
+    expect(await ids({ sort: [{ field: 'code', direction: 'asc' }] })).toEqual([
+      '2',
+      '3',
+      '1',
+    ]);
+    expect(
+      await ids({ filter: { op: 'gt', field: 'code', value: '5' } }),
+    ).toEqual(['1']);
+    expect(
+      await ids({ filter: { op: 'eq', field: 'amount', value: 12.5 } }),
+    ).toEqual(['1']);
+    expect(
+      await ids({ filter: { op: 'in', field: 'amount', values: [12.5, 4] } }),
+    ).toEqual(['1', '2']);
+    expect(
+      await ids({ filter: { op: 'ne', field: 'amount', value: 12.5 } }),
+    ).toEqual(['2', '3']);
+  });
+
+  it('reads a time before or after now by its offset', async () => {
+    const now = Date.now();
+    const source = localSource([{ id: '1', t: now - 10 * 60_000 }]);
+    const ids = async (op: string, offset: string) =>
+      (
+        await source.paged({ filter: { op, field: 't', offset } as never })
+      ).list.map(row => (row as RecordData).id);
+    expect(await ids('before-now', 'PT0S')).toEqual(['1']);
+    expect(await ids('before-now', '-PT30M')).toEqual([]);
+    expect(await ids('after-now', '-PT30M')).toEqual(['1']);
+    expect(await ids('after-now', 'P1DT2H')).toEqual([]);
+    await expect(ids('before-now', 'P1M')).rejects.toThrow(
+      'localSource does not answer',
+    );
+  });
+
+  it('searches the fields it is given for one term or a phrase, and refuses the rest', async () => {
+    const source = localSource([{ id: '1', name: 'Red apple pie' }]);
+    const ids = async (search: object) =>
+      (
+        await source.paged({ filter: { op: 'search', ...search } as never })
+      ).list.map(row => (row as RecordData).id);
+    expect(await ids({ query: 'apple', fields: ['name'] })).toEqual(['1']);
+    expect(
+      await ids({ query: 'red apple', fields: ['name'], mode: 'phrase' }),
+    ).toEqual(['1']);
+    for (const search of [
+      { query: 'apple' },
+      { query: 'apple red', fields: ['name'] },
+    ])
+      await expect(ids(search)).rejects.toThrow('localSource does not answer');
+  });
+
+  it('answers a group of rows as the server does when the query names no limit or order', async () => {
+    const source = localSource(
+      Array.from({ length: 150 }, (_, i) => ({ k: 150 - i })),
+    );
+    const { rows } = await source.aggregate({
+      groupBy: [{ type: AggregationGroupType.TERMS, field: 'k', alias: 'k' }],
+      metrics: [aggregation.count('n')],
+    } as never);
+    expect(rows).toHaveLength(100);
+    expect((rows as { k: number }[]).slice(0, 3).map(row => row.k)).toEqual([
+      1, 2, 3,
+    ]);
+  });
 
   it('shares the next load though one let go ends during it', async () => {
     const gates = [deferred<RecordData[]>(), deferred<RecordData[]>()];
