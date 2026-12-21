@@ -281,6 +281,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.filter-unknown` | 这个面板点击时要设置的筛选已经不在仪表盘上，点一组会打开追问菜单。 |
 | `dashboard.click.filter-unwired` | 「{filter}」没有接到这个面板，点一组设置不了它，会打开追问菜单。 |
 | `dashboard.click.invalid` | 这个面板的「点击时」设置读不出来，点一组会打开追问菜单。 |
+| `dashboard.click.scope-not-carried` | 点击时要去的视图没有 {fields}，无法沿用本页对仪表盘的限定，打开会看到比仪表盘更多的数据，所以不打开。 |
 | `dashboard.click.unpressable` | 这个面板没有可点的组（记录视图，或展开了明细项的分析），「点击时」的设置不生效。 |
 | `dashboard.click.url-unknown-field` | 点击时去的地址用到了 {field}，这个面板不按它分组，点一组会打开追问菜单。 |
 | `dashboard.click.url-unsafe` | 点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。 |
