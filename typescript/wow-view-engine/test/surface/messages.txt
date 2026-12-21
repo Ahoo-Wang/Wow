@@ -1,4 +1,4 @@
-# Message keys — 2324.
+# Message keys — 2326.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1914,6 +1914,8 @@ label.relation.has-no-entries
 label.relation.has-none
 label.relation.is
 label.relation.is-not
+label.relative.edge.future
+label.relative.edge.past
 label.relative.instant.future
 label.relative.instant.past
 label.relative.preset.dayBeforeYesterday

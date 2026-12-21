@@ -572,22 +572,27 @@ describe('a relative value as a single bound', () => {
     );
   });
 
-  it('says which instant it compares against', () => {
+  it('says which edge it compares against, by unit (#9921)', () => {
     expect(text(FilterOperator.GTE, last)).toBe(
-      'Created on or after 7 days ago',
+      'Created on or after the start of the last 7 days',
     );
     expect(text(FilterOperator.LTE, last)).toBe(
-      'Created on or before 7 days ago',
+      'Created on or before the start of the last 7 days',
     );
     expect(text(FilterOperator.GTE, next)).toBe(
-      'Created on or after 7 days ahead',
+      'Created on or after the end of the next 7 days',
     );
     expect(text(FilterOperator.LTE, next)).toBe(
-      'Created on or before 7 days ahead',
+      'Created on or before the end of the next 7 days',
     );
     expect(text(FilterOperator.GTE, today)).toBe('Created on or after today');
     expect(text(FilterOperator.LTE, today)).toBe('Created on or before today');
     expect(text(FilterOperator.BETWEEN, last)).toBe('Created last 7 days');
+    // Hours are a distance from now: the edge is that moment.
+    const hours = { type: 'relative', amount: 6, unit: 'hour' };
+    expect(text(FilterOperator.GTE, hours)).toBe(
+      'Created on or after 6 hours ago',
+    );
   });
 
   it('names the bound an absolute value stands on', () => {

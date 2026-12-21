@@ -296,6 +296,8 @@ export const filterMessages = {
   'label.relative.window.future': 'next {amount} {unit}',
   'label.relative.instant.past': '{amount} {unit} ago',
   'label.relative.instant.future': '{amount} {unit} ahead',
+  'label.relative.edge.past': 'the start of the last {amount} {unit}',
+  'label.relative.edge.future': 'the end of the next {amount} {unit}',
   'label.relative.unit.hour': 'hours',
   'label.relative.unit.hour-one': 'hour',
   'label.relative.unit.day': 'days',

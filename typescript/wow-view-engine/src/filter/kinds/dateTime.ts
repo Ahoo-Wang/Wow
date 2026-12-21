@@ -312,11 +312,19 @@ function relativeParts(
   };
 }
 
+/** The far edge of a relative window, as `describeBound` says it. */
+function boundWords(value: DateTimeFilterValue & { type: 'relative' }): string {
+  const future = value.direction === 'future';
+  if (value.unit === 'hour')
+    return `${unitsOf(value)} ${future ? 'ahead' : 'ago'}`;
+  return `the ${future ? 'end of the next' : 'start of the last'} ${unitsOf(value)}`;
+}
+
 /**
  * The one instant a single-bound operator compares against, as a phrase.
- * It follows `resolveDateTimeBound`: a relative value is a distance from
- * now, so "on or before 7 day ago" is the bound in force, where "last 7 day"
- * would read as the window the query does not run over.
+ * It follows `resolveDateTimeBound`: a relative value stands on its window's
+ * far edge — "on or after the start of the last 7 days" — where "last 7
+ * days" would read as the window the query does not run over.
  */
 function describeBound(
   value: DateTimeFilterValue,
@@ -336,10 +344,12 @@ function describeBound(
     }
     case 'relative':
       // Not the window `BETWEEN` asks for: `resolveDateTimeBound` stands on
-      // the far edge, so this compares against the moment seven days ago,
-      // and "in the last 7 days" would name a span the query never ran over.
+      // its far edge, and "in the last 7 days" would name a span the query
+      // never ran over. A window of days or longer is whole days (D39), so
+      // that edge is the start of the last seven days, not the moment seven
+      // days ago, and says so (#9921); hours are a distance from now.
       return {
-        text: `${side} ${unitsOf(value)} ${value.direction === 'future' ? 'ahead' : 'ago'}`,
+        text: `${side} ${boundWords(value)}`,
         value: relativeParts(value, 'instant'),
       };
     case 'preset':

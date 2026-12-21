@@ -3409,6 +3409,8 @@ const enCatalogue: {
     'label.relative.window.future': string;
     'label.relative.instant.past': string;
     'label.relative.instant.future': string;
+    'label.relative.edge.past': string;
+    'label.relative.edge.future': string;
     'label.relative.unit.hour': string;
     'label.relative.unit.hour-one': string;
     'label.relative.unit.day': string;
