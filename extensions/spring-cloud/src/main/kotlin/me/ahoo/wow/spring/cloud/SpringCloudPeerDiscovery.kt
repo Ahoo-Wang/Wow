@@ -103,15 +103,18 @@ internal class SpringCloudPeerTargets(
         var read: TimeMark? = null
 
         @Volatile
+        var readValidFor: Duration = REFRESH
+
+        @Volatile
         var forced: TimeMark? = null
 
         val warned: MutableSet<Warning> = ConcurrentHashMap.newKeySet()
 
-        fun fresh(): Boolean = read?.let { it.elapsedNow() < REFRESH } == true
+        fun fresh(): Boolean = read?.let { it.elapsedNow() < readValidFor } == true
     }
 
-    /** What a peer is warned of, once. */
-    private enum class Warning { NONE, NO_PORT, OTHER_SERVICE }
+    /** What a peer is warned of, once per occurrence. */
+    private enum class Warning { NONE, NO_PORT, OTHER_SERVICE, READ_FAILED }
 
     override suspend fun targetsOf(service: String, context: String): List<URI> =
         peerOf(service, context).targets
@@ -124,8 +127,11 @@ internal class SpringCloudPeerTargets(
         if (peer.fresh()) return peer
         peer.lock.withLock {
             if (peer.fresh()) return peer
-            val instances = instancesOf(service)
+            val instances = instancesOf(peer, service)
             val resolved = instances?.let { targetsOf(peer, service, context, it) }
+            if (instances != null) {
+                peer.warned.remove(Warning.READ_FAILED)
+            }
             if (resolved != null && resolved.first.isNotEmpty()) {
                 peer.targets = resolved.first
                 peer.byNode = resolved.second
@@ -135,6 +141,7 @@ internal class SpringCloudPeerTargets(
                         "set ${peerContextKey(context)}.url."
                 }
             }
+            peer.readValidFor = if (instances == null && peer.targets.isEmpty()) FAILURE_RETRY else REFRESH
             peer.read = clock.markNow()
             return peer
         }
@@ -149,13 +156,21 @@ internal class SpringCloudPeerTargets(
 
     /** The instances of [service] in the registry; null when the read failed or timed out. */
     @Suppress("TooGenericExceptionCaught") // Whatever the registry's client fails with keeps the last targets.
-    private suspend fun instancesOf(service: String): List<ServiceInstance>? = try {
+    private suspend fun instancesOf(peer: Peer, service: String): List<ServiceInstance>? = try {
         withTimeoutOrNull(READ_TIMEOUT) { client.getInstances(service).asFlow().toList() }
-            ?: null.also { logger.debug { "Reading the instances of $service from ${client.description()} timed out." } }
+            ?: null.also {
+                val message = "Reading the instances of $service from ${client.description()} timed out."
+                if (peer.warned.add(Warning.READ_FAILED)) logger.warn { message } else logger.debug { message }
+            }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.debug(failure) { "Reading the instances of $service from ${client.description()} failed." }
+        val message = "Reading the instances of $service from ${client.description()} failed."
+        if (peer.warned.add(Warning.READ_FAILED)) {
+            logger.warn(failure) { message }
+        } else {
+            logger.debug(failure) { message }
+        }
         null
     }
 
@@ -205,6 +220,9 @@ internal class SpringCloudPeerTargets(
 
         /** How long a peer's targets are kept before they are read again, as the `dns` discovery keeps its records. */
         val REFRESH: Duration = 30.seconds
+
+        /** How long a peer with no cached targets waits after a failed registry read before retrying (#9833). */
+        val FAILURE_RETRY: Duration = 5.seconds
 
         /** How long a read of the registry may take before the last targets are kept. */
         val READ_TIMEOUT: Duration = 5.seconds

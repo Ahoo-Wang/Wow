@@ -107,16 +107,17 @@ class DockerfileFunctionalTest {
             "COPY build/install/\${APP_NAME} /stage/app",
             "*-SNAPSHOT*.jar|a-*.jar|\${APP_NAME}-*.jar) ;; \\",
             "find /stage/deps/lib -type f -exec chmod 0644 {} + && \\",
+            "chmod -R a+rX /stage/deps /stage/app && \\",
             "find /stage/deps -exec touch -d '@0' {} +",
-            "COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}",
-            "COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}",
+            "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
+            "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
             "EXPOSE 8083 9093",
             "ENV JAVA_OPTS=\"-XX:+ExitOnOutOfMemoryError\"",
             "USER 10001",
             "ENTRYPOINT [\"bin/a-server\"]",
         )
-        val depsCopy = generated.indexOf("COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}")
-        val appCopy = generated.indexOf("COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}")
+        val depsCopy = generated.indexOf("COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}")
+        val appCopy = generated.indexOf("COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}")
         (depsCopy in 0 until appCopy).assert().isTrue()
 
         // Second run is UP-TO-DATE with configuration cache reuse.
@@ -155,8 +156,8 @@ class DockerfileFunctionalTest {
                 "ARG BASE_IMAGE=example.com/jre:25@sha256:0123456789abcdef",
                 "ARG APP_NAME=alpha-service-app",
                 "*-SNAPSHOT*.jar|acme-*.jar|\${APP_NAME}-*.jar) ;; \\",
-                "COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}",
-                "COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}",
+                "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
+                "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
                 "EXPOSE 8090 9093",
                 "ENV JAVA_OPTS=\"-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError\"",
                 "ENTRYPOINT [\"bin/alpha-service-app\"]",

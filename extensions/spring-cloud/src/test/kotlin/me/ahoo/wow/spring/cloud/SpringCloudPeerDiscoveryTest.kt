@@ -305,6 +305,42 @@ class SpringCloudPeerDiscoveryTest {
         registry.reads.get().assert().isEqualTo(1)
     }
 
+    @Test
+    fun `first registry failure warns, retries sooner without targets, and warns again after recovery (#9833)`(): Unit =
+        runBlocking {
+            val logger = LoggerFactory.getLogger(SpringCloudPeerTargets::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                registry.failure = ConnectException("Registry unreachable")
+                targets.targetsOf("bank-service", "bank").assert().isEmpty()
+                registry.reads.get().assert().isEqualTo(1)
+
+                // A peer with no targets retries after FAILURE_RETRY (5s) rather than waiting the full REFRESH (30s).
+                clock += SpringCloudPeerTargets.FAILURE_RETRY
+                targets.targetsOf("bank-service", "bank").assert().isEmpty()
+                registry.reads.get().assert().isEqualTo(2)
+
+                // Only the first failure of the outage logs at WARN; consecutive failures stay at DEBUG.
+                val firstOutageWarns = appender.list.filter { it.level == Level.WARN }
+                firstOutageWarns.size.assert().isEqualTo(1)
+                firstOutageWarns.single().formattedMessage.assert().contains("bank-service", "a test registry")
+
+                // Recovery clears the failure-warning latch so a later outage warns once again.
+                clock += SpringCloudPeerTargets.FAILURE_RETRY
+                registry.failure = null
+                registry.instances = listOf(node("bank-1", "10.0.0.5:9090"))
+                targets.targetsOf("bank-service", "bank").assert().containsExactly(URI.create("http://10.0.0.5:9090"))
+
+                clock += SpringCloudPeerTargets.REFRESH
+                registry.failure = IOException("Registry down again")
+                targets.targetsOf("bank-service", "bank").assert().containsExactly(URI.create("http://10.0.0.5:9090"))
+                appender.list.count { it.level == Level.WARN }.assert().isEqualTo(2)
+            } finally {
+                logger.detachAppender(appender)
+            }
+        }
+
     private fun node(id: String, address: String) = instance(id, WowInstanceMetadata.of("bank-service", address, id))
 
     private fun instance(id: String, metadata: Map<String, String>): ServiceInstance =

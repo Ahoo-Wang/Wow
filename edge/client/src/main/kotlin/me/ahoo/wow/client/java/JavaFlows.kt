@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -43,17 +44,19 @@ internal object JavaFlows {
     fun <T> async(block: suspend () -> T): CompletableFuture<T> = scope.future { block() }
 
     /**
-     * [flow] as a sequential [Stream] read on the caller's thread: each element is asked for when the stream needs
-     * it; closing the stream (a try-with-resources) cancels the flow. A failure of the flow is thrown from the
-     * stream's terminal operation.
+     * [flow] as a sequential [Stream] read on the caller's thread: collection starts lazily on the first element read
+     * and pulls one element at a time without read-ahead buffering; always close the stream (try-with-resources) so
+     * the flow and its underlying connection are cancelled even if not fully consumed (#9832). A failure of the flow
+     * is thrown from the stream's terminal operation.
      */
     fun <T : Any> stream(flow: Flow<T>): Stream<T> {
         val collecting = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val elements = flow.buffer(STREAM_BUFFER).produceIn(collecting)
+        val elements = lazy { flow.buffer(Channel.RENDEZVOUS).produceIn(collecting) }
         val iterator = object : Iterator<T> {
             private var next: ChannelResult<T>? = null
 
-            private fun peek(): ChannelResult<T> = next ?: runBlocking { elements.receiveCatching() }.also { next = it }
+            private fun peek(): ChannelResult<T> =
+                next ?: runBlocking { elements.value.receiveCatching() }.also { next = it }
 
             override fun hasNext(): Boolean {
                 val result = peek()
@@ -69,6 +72,4 @@ internal object JavaFlows {
         return StreamSupport.stream(Spliterators.spliteratorUnknownSize(iterator, Spliterator.ORDERED), false)
             .onClose { collecting.cancel() }
     }
-
-    private const val STREAM_BUFFER = 16
 }

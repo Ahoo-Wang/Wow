@@ -72,18 +72,20 @@ class GenerateDockerfileTest {
             "COPY build/install/\${APP_NAME} /stage/app",
             "*-SNAPSHOT*.jar|shop-*.jar|\${APP_NAME}-*.jar) ;; \\",
             "find /stage/deps/lib -type f -exec chmod 0644 {} + && \\",
+            "chmod -R a+rX /stage/deps /stage/app && \\",
             "find /stage/deps -exec touch -d '@0' {} +",
             "RUN groupadd -r -g 10001 appgroup && useradd -r -u 10001 -g appgroup appuser",
-            "COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}",
-            "COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}",
+            "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
+            "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
+            "pin by digest in production",
             "EXPOSE 8080 9093",
             "ENV JAVA_OPTS=\"-XX:+ExitOnOutOfMemoryError\"",
             "USER 10001",
             "STOPSIGNAL SIGTERM",
             "ENTRYPOINT [\"bin/shop\"]",
         )
-        val depsCopy = text.indexOf("COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}")
-        val appCopy = text.indexOf("COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}")
+        val depsCopy = text.indexOf("COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}")
+        val appCopy = text.indexOf("COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}")
         (depsCopy in 0 until appCopy).assert().isTrue()
     }
 

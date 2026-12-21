@@ -185,6 +185,49 @@ class DetektPurityTest {
         detektMain.config.files.map { it.canonicalFile }.assert().contains(extraFile.get().asFile.canonicalFile)
     }
 
+    @Test
+    fun `disabledPurityRules and warning action should detect deactivated purity rules in user configs (#9833)`() {
+        val disabledBoth = """
+            style:
+              ForbiddenMethodCall:
+                active: false # turned off by generated config
+              ForbiddenImport:
+                active: false
+              MaxLineLength:
+                active: false
+        """.trimIndent()
+        DetektPurity.disabledPurityRules(disabledBoth).assert()
+            .containsExactlyInAnyOrder("ForbiddenMethodCall", "ForbiddenImport")
+
+        val activeOnly = """
+            style:
+              ForbiddenMethodCall:
+                active: true
+              # ForbiddenImport:
+              #   active: false
+              MaxLineLength:
+                active: false
+        """.trimIndent()
+        DetektPurity.disabledPurityRules(activeOnly).assert().isEmpty()
+
+        val project = domainProject("warn-disabled")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val userConfig = File(project.projectDir, "config/detekt.yml").apply {
+            parentFile.mkdirs()
+            writeText(disabledBoth)
+        }
+        val extension = project.extensions.getByType(DetektExtension::class.java)
+        extension.config.setFrom(userConfig)
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        val action = DetektPurity.WarnDisabledPurityRules(
+            project.extensions.getByType(WowExtension::class.java).detektPurity,
+            extension.config,
+        )
+        action.execute(detektMain)
+        project.extensions.getByType(WowExtension::class.java).detektPurity.set(false)
+        action.execute(detektMain)
+    }
+
     abstract class ConfigOnlyTask : DefaultTask() {
         @get:InputFiles
         abstract val config: ConfigurableFileCollection

@@ -206,25 +206,37 @@ class KafkaTransportProviderTest {
     }
 
     @Test
-    fun `a durability check refused by Kafka authorization should log a warning naming DESCRIBE_CONFIGS`(): Unit =
+    fun `durability read failures should warn naming topics unless allow-single-replica is enabled (#9833)`(): Unit =
         runBlocking {
             val durability = KafkaTransportProvider.durability(config())
+            val optedOut = KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
             val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {
-                durability.checkQuietly {
+                durability.checkQuietly(topics = setOf("wow.shop.commands")) {
                     throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 }.assert().isEmpty()
-                durability.checkQuietly { error("The broker is down.") }.assert().isEmpty()
+                durability.checkQuietly(topics = setOf("wow.shop.commands")) {
+                    error("The broker is down.")
+                }.assert().isEmpty()
+                durability.checkQuietly(timeout = 20.milliseconds, topics = setOf("wow.order.commands")) {
+                    awaitCancellation()
+                }.assert().isEmpty()
+                optedOut.checkQuietly(topics = setOf("wow.cart.commands")) {
+                    error("The broker is down.")
+                }.assert().isEmpty()
+                optedOut.checkAutoCreateQuietly { error("The broker is down.") }.assert().isEmpty()
             } finally {
                 logger.detachAppender(appender)
             }
             val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-            warnings.size.assert().isEqualTo(1)
-            warnings.single().assert().contains("DESCRIBE_CONFIGS")
-            appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
-                .assert().contains("The durability of the command topics could not be read.")
+            warnings.size.assert().isEqualTo(3)
+            warnings[0].assert().contains("DESCRIBE_CONFIGS", "wow.shop.commands")
+            warnings[1].assert().contains("wow.shop.commands", "durability was not verified")
+            warnings[2].assert().contains("wow.order.commands", "durability was not verified")
+            val infos = appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            infos.any { "wow.cart.commands" in it }.assert().isTrue()
         }
 
     @Test

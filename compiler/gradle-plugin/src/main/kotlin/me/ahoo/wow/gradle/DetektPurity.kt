@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.gradle
 
+import org.gradle.api.Action
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -87,7 +88,7 @@ internal object DetektPurity {
         val generatedDir = project.layout.buildDirectory.dir(GENERATED_DIRECTORY)
         project.tasks.configureEach { task ->
             if (task.name == DETEKT_MAIN_TASK) {
-                attach(task, purityFiles, extensionConfig, generatedDir)
+                attach(task, purityFiles, extensionConfig, generatedDir, extension.detektPurity)
             }
         }
     }
@@ -95,17 +96,23 @@ internal object DetektPurity {
     /**
      * Attaches [purityFiles] before [extensionConfig] on [task]'s `config` [ConfigurableFileCollection], preserving
      * the extension's own config files while letting user rules override Wow's purity defaults in Detekt's
-     * `CompositeConfig`. Also excludes generated sources under [generatedDir] when [task] is a [SourceTask].
+     * `CompositeConfig`. Also excludes generated sources under [generatedDir] when [task] is a [SourceTask], and
+     * warns at execution time when a user config explicitly disables `ForbiddenMethodCall` or `ForbiddenImport` while
+     * [detektPurity] is enabled (#9833).
      */
     internal fun attach(
         task: Task,
         purityFiles: Provider<FileCollection>,
         extensionConfig: ConfigurableFileCollection?,
         generatedDir: Provider<Directory>,
+        detektPurity: Provider<Boolean>? = null,
     ) {
         val taskConfig = configOf(task) ?: return
         if (extensionConfig != null) {
             taskConfig.setFrom(purityFiles, extensionConfig)
+            if (detektPurity != null) {
+                task.doFirst(WarnDisabledPurityRules(detektPurity, extensionConfig))
+            }
         } else {
             taskConfig.from(purityFiles)
         }
@@ -113,6 +120,57 @@ internal object DetektPurity {
             excludeGeneratedSources(task, generatedDir)
         }
     }
+
+    /**
+     * Returns any Wow decide-purity rule (`ForbiddenMethodCall`, `ForbiddenImport`) explicitly set `active: false` in
+     * a Detekt YAML file (#9833).
+     */
+    internal fun disabledPurityRules(yaml: String): Set<String> {
+        val disabled = LinkedHashSet<String>()
+        var currentRule: String? = null
+        var ruleIndent = -1
+        for (rawLine in yaml.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = rawLine.takeWhile { it == ' ' || it == '\t' }.length
+            if (currentRule != null && indent <= ruleIndent) {
+                currentRule = null
+                ruleIndent = -1
+            }
+            val ruleMatch = PURITY_RULE_HEADER.matchEntire(rawLine)
+            if (ruleMatch != null) {
+                currentRule = ruleMatch.groupValues[2]
+                ruleIndent = ruleMatch.groupValues[1].length
+            } else if (currentRule != null && ACTIVE_FALSE.matches(rawLine)) {
+                disabled += currentRule
+            }
+        }
+        return disabled
+    }
+
+    /** Configuration-cache safe action warning when a user detekt config disables Wow's purity rules (#9833). */
+    internal class WarnDisabledPurityRules(
+        private val detektPurity: Provider<Boolean>,
+        private val userConfig: ConfigurableFileCollection,
+    ) : Action<Task> {
+        override fun execute(task: Task) {
+            if (!detektPurity.getOrElse(true)) return
+            userConfig.files.filter { it.isFile }.forEach { file ->
+                val disabled = disabledPurityRules(file.readText(Charsets.UTF_8))
+                if (disabled.isNotEmpty()) {
+                    task.logger.warn(
+                        "Wow decide-purity detekt rules {} are set active: false in {}; re-enable them to keep " +
+                            "aggregate decide-purity checks active, or set wow { detektPurity = false } to opt out.",
+                        disabled.joinToString(),
+                        file.path,
+                    )
+                }
+            }
+        }
+    }
+
+    private val PURITY_RULE_HEADER = Regex("""^(\s*)(ForbiddenMethodCall|ForbiddenImport)\s*:\s*(?:#.*)?$""")
+    private val ACTIVE_FALSE = Regex("""^\s*active\s*:\s*false\b(?:\s*#.*)?$""")
 
     /**
      * Additively excludes generated sources under [generatedDir] from [task] without overwriting user-defined

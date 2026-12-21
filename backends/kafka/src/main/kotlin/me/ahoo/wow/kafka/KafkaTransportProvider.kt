@@ -122,7 +122,7 @@ class KafkaTransportProvider : TransportProvider {
         private val versionChecked = AtomicBoolean(false)
 
         override suspend fun warnings(topics: Set<String>): List<String> = coroutineScope {
-            val topicDurability = async { durability.checkQuietly { admin.durability(topics) } }
+            val topicDurability = async { durability.checkQuietly(topics = topics) { admin.durability(topics) } }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
             val brokerVersion = async {
                 KafkaServerVersion.checkOnce(versionChecked, CHECK_TIMEOUT) { admin.brokerVersion() }
@@ -208,21 +208,20 @@ class KafkaTransportProvider : TransportProvider {
          */
         suspend fun checkQuietly(
             timeout: Duration = CHECK_TIMEOUT,
+            topics: Set<String> = emptySet(),
             read: suspend () -> Map<String, TopicDurability>,
         ): List<String> = runQuietly(
-            what = "The durability of the command topics",
+            what = topics.takeIf { it.isNotEmpty() }?.sorted()?.joinToString()?.let { "The durability of $it" }
+                ?: "The durability of the command topics",
             grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
                 "replication factor and min.insync.replicas",
             timeout = timeout,
+            warnOnFailure = !allowSingleReplica,
             read = read,
             toWarnings = ::warnings,
         )
 
-        /**
-         * Warns when any broker has `auto.create.topics.enable=true`, within [timeout]; none in development, and none
-         * when the broker cannot be asked (logged gently as [checkQuietly] does): the check is advice, never a reason
-         * to stop.
-         */
+        /** Warns when any broker has `auto.create.topics.enable=true`, within [timeout]; advice only. */
         suspend fun checkAutoCreateQuietly(
             timeout: Duration = CHECK_TIMEOUT,
             read: suspend () -> Boolean,
@@ -230,6 +229,7 @@ class KafkaTransportProvider : TransportProvider {
             what = "The broker's ${KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE} setting",
             grant = "grant DESCRIBE_CONFIGS on the cluster so startup can verify topic auto-creation is disabled",
             timeout = timeout,
+            warnOnFailure = false,
             read = read,
             toWarnings = { enabled -> if (enabled) listOf(AUTO_CREATE_WARNING) else emptyList() },
         )
@@ -239,24 +239,28 @@ class KafkaTransportProvider : TransportProvider {
             what: String,
             grant: String,
             timeout: Duration,
+            warnOnFailure: Boolean,
             read: suspend () -> T,
             toWarnings: (T) -> List<String>,
         ): List<String> {
-            if (dev) {
-                return emptyList()
-            }
+            if (dev) return emptyList()
             val value = try {
                 withTimeout(timeout) { read() }
             } catch (timedOut: TimeoutCancellationException) {
-                logger.info("$what could not be read in {}.", timeout, timedOut)
+                if (warnOnFailure) {
+                    logger.warn("$what could not be read in {}; durability was not verified.", timeout, timedOut)
+                } else {
+                    logger.info("$what could not be read in {}.", timeout, timedOut)
+                }
                 return emptyList()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (causesOf(failure).any(KafkaFailures::isAuthFailure)) {
-                    logger.warn("$what could not be read because Kafka refused the request: $grant.", failure)
-                } else {
-                    logger.info("$what could not be read.", failure)
+                when {
+                    causesOf(failure).any(KafkaFailures::isAuthFailure) ->
+                        logger.warn("$what could not be read because Kafka refused the request: $grant.", failure)
+                    warnOnFailure -> logger.warn("$what could not be read; durability was not verified.", failure)
+                    else -> logger.info("$what could not be read.", failure)
                 }
                 return emptyList()
             }

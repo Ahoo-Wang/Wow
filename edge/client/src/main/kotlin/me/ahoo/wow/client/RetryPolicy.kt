@@ -54,7 +54,7 @@ class RetryPolicy private constructor(
     internal fun delayBefore(attempt: Int, retryAfter: Duration?): Duration? = when {
         attempt >= maxAttempts -> null
         retryAfter != null -> retryAfter.takeIf { it <= maxRetryAfter }
-        else -> (backoff * (1 shl (attempt - 1).coerceAtMost(MAX_SHIFT))).coerceAtMost(maxRetryAfter)
+        else -> backoff * (1 shl (attempt - 1).coerceAtMost(MAX_SHIFT))
     }
 
     companion object {
