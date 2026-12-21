@@ -96,7 +96,7 @@ describe('withElements', () => {
     ]);
   });
 
-  it('keeps what still names a field of the new unit, and drops a condition that does not', () => {
+  it('keeps what still names a field of the new unit, and drops a metric whose condition does not (#9908)', () => {
     const inside: AnalysisViewConfig = config({
       elements: [{ path: 'items' }],
       groups: [
@@ -134,8 +134,9 @@ describe('withElements', () => {
       { type: AggregationMetricType.COUNT, alias: 'n' },
     ]);
 
-    // Back out to the item: the item's own question stands, but the
-    // condition on the order's warehouse leaves the metric.
+    // Back out to the item: the item's own question stands, but a metric
+    // whose condition is on the order's warehouse would count every item
+    // under the analyst's label: it leaves, and is listed as dropped.
     const back = withElements(
       inside,
       withoutLevelsFrom(inside.elements!, 1),
@@ -144,17 +145,9 @@ describe('withElements', () => {
     );
     expect(back.groups).toEqual(inside.groups);
     expect(back.metrics).toEqual([
-      {
-        type: AggregationMetricType.NUMERIC,
-        alias: 'qty',
-        function: AggregationFunction.SUM,
-        expression: {
-          type: AggregationExpressionType.FIELD,
-          field: 'items.qty',
-        },
-      },
       { type: AggregationMetricType.COUNT, alias: 'n' },
     ]);
+    expect(back.dropped.metrics).toEqual([inside.metrics[0]]);
   });
 
   it('starts from the first thing the unit can count when nothing is countable', () => {

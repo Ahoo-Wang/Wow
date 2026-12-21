@@ -63,18 +63,16 @@ export function withElements(
   const groups = config.groups.filter(group =>
     groupFieldsOf(group).every(inScope),
   );
-  const kept = config.metrics.filter(metric =>
-    measuresInScope(metric, inScope),
+  // A metric whose own condition names a field outside the new unit would
+  // count every record under the label the analyst gave the condition: it
+  // leaves, and is said as dropped (#9908).
+  const metrics = config.metrics.filter(
+    metric =>
+      measuresInScope(metric, inScope) &&
+      (metric.type === AggregationMetricTypes.DERIVED ||
+        !metric.filter ||
+        filterFields(metric.filter).every(inScope)),
   );
-  const metrics = kept.map(metric => {
-    if (metric.type === AggregationMetricTypes.DERIVED || !metric.filter)
-      return metric;
-    // A condition naming a field outside the new unit asks about the wrong
-    // thing; the metric stays, its condition goes.
-    return filterFields(metric.filter).every(inScope)
-      ? metric
-      : withoutFilter(metric);
-  });
   // A derived metric that read one that left goes with it, in cascade;
   // one that read nothing before the step is not the step's to take.
   const { metrics: derivable } = withoutDangling(
@@ -237,10 +235,4 @@ function expressionFields(
     default:
       return [];
   }
-}
-
-function withoutFilter(metric: AnalysisMetric): AnalysisMetric {
-  const next = { ...metric } as AnalysisMetric & { filter?: unknown };
-  delete next.filter;
-  return next;
 }
