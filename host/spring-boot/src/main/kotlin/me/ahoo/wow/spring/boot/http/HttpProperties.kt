@@ -40,8 +40,8 @@ class HttpProperties {
      * caller, and on the public port `user_agent` and `remote_ip`; none of the three can be listed (one listed, in any
      * case, refuses the start: no request header sets it), nor a name under `wow.` or `Wow-`, in any case, where the
      * framework keys its own facts, and each fact is cut to 512 characters.
-     * `remote_ip` is the server's remote address, which the host takes from the gateway's `X-Forwarded-For`
-     * (`server.request.header.forwarded.strategy` is `web-server` unless the application sets it, `none` included).
+     * `remote_ip` is the server's remote address (`server.request.header.forwarded.strategy` is `none` by default;
+     * set `web-server` behind a trusted gateway that overwrites `X-Forwarded-For`).
      */
     var requestFacts: MutableSet<String> = LinkedHashSet()
 

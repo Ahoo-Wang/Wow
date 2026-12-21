@@ -93,7 +93,7 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 | 主题传输 | 设置了 `wow.kafka.bootstrap-servers` 时为 Kafka；开发中为 JVM 内的主题 | `wow.transport` |
 | 快照保存在哪里，以及类型的查询读取的存储 | 日志所在的存储；类型自己的存储 | `wow.snapshot.store`、`wow.aggregates.[<context>.<aggregate>].snapshot.store` 和 `.query.snapshot.store` |
 | 对端的节点 | 按其契约声明的服务命名的 DNS SRV 记录（[配置对端](../guide/calling-services#configure-a-peer-over-http)），或 Spring Cloud 的注册中心（[Spring Cloud 服务发现](./spring-cloud)） | `wow.peer.discovery`、`wow.peers.<context>.url` |
-| 网关之后的客户端地址 | 网关写入的转发头（`server.request.header.forwarded.strategy: web-server`） | `server.request.header.forwarded.strategy`（或已弃用的 `server.forward-headers-strategy`，不能两个都设） |
+| 网关之后的客户端地址 | 连接的对端地址（`server.request.header.forwarded.strategy: none`）；受信网关之后设为 `web-server` | `server.request.header.forwarded.strategy`（或已弃用的 `server.forward-headers-strategy`，不能两个都设） |
 
 ## 开发与生产 {#development-and-production}
 

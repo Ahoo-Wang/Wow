@@ -176,11 +176,7 @@ internal class NodePublicPort {
         environment: Environment,
         contracts: ObjectProvider<ContractDirectory>,
     ): WowHttpOptions {
-        val strategy = ForwardHeadersEnvironmentPostProcessor.inEffect(environment)
-        logger.info {
-            "The public port reads the client's address with $strategy: " +
-                "the gateway in front of it must overwrite X-Forwarded-For."
-        }
+        logger.info { ForwardHeadersEnvironmentPostProcessor.clientAddressNotice(environment) }
         contracts.ifAvailable?.let { directory -> warnUndeclared(properties.http, directory) }
         return configured("wow.http") {
             WowHttpOptions(

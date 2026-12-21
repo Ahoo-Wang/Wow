@@ -78,11 +78,7 @@ internal class NodePeers {
         PeerDiscoveries.load(context.classLoader, discoveries.orderedStream().toList()),
         ProviderSettingsSource(environment),
         contracts.localContexts,
-        { peer ->
-            val topologyService = properties.ops.topology.service.trim()
-                .takeIf { peer == properties.ops.topology.context && it.isNotEmpty() }
-            topologyService ?: serviceOf(contracts, peer)
-        },
+        { peer -> serviceOf(contracts, peer) },
     )
 
     /** The one HTTP client the node calls its peers with, the sagas' calls and the typed clients alike. */

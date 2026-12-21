@@ -52,9 +52,9 @@ class TopologyProperties {
     /**
      * Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs
      * to [url], to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer
-     * discovery (`wow.peers.<context>.url`, `wow.peer.discovery=dns` SRV lookup for [service], or a custom
-     * `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context);
-     * `false` never syncs.
+     * discovery (`wow.peers.<context>.url`, a contract on the class path, `wow.peer.discovery=dns` SRV lookup for
+     * [service] when set, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless
+     * this node hosts the ops context); `false` never syncs.
      */
     var enabled: Switch = Switch.AUTO
 
@@ -65,10 +65,11 @@ class TopologyProperties {
     var context: String = Ledger.OPS_CONTEXT
 
     /**
-     * The ops service's name (`spring.application.name`, `ops-service` by default), used by peer discovery (such as
-     * `wow.peer.discovery=dns` SRV lookup) when neither [url] nor `wow.peers.<context>.url` is set.
+     * The ops service's name (`spring.application.name`, unset by default), used by startup topology sync peer
+     * discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither [url], `wow.peers.<context>.url`, nor a
+     * contract on the class path names the ops service.
      */
-    var service: String = DEFAULT_SERVICE
+    var service: String? = null
 
     /** How long one sync request may take. */
     var timeout: Duration = DEFAULT_TIMEOUT
@@ -125,7 +126,7 @@ class TopologyProperties {
                 "wow.ops.topology.url",
                 null,
                 "Set wow.ops.topology.url (or wow.peers.$context.url) to the ops service's internal port URL, " +
-                    "or enable wow.peer.discovery.",
+                    "or set wow.ops.topology.service with wow.peer.discovery enabled.",
             ) { "wow.ops.topology.enabled is true, but no ops endpoint is configured or discoverable." }
         }
     }
@@ -141,7 +142,6 @@ class TopologyProperties {
     }
 
     internal companion object {
-        const val DEFAULT_SERVICE: String = "ops-service"
         val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(5)
         val DEFAULT_INITIAL_BACKOFF: Duration = Duration.ofSeconds(5)
         val DEFAULT_MAX_BACKOFF: Duration = Duration.ofSeconds(60)

@@ -273,9 +273,9 @@ class TopologySyncerTest {
     }
 
     @Test
-    fun `syncer reuses dns peer discovery for ops-service without ops contract on classpath`() {
+    fun `syncer stays quiet without ops contract or configured service, and discovers when topology service is set`() {
         val synced = CountDownLatch(1)
-        val lookedUpNames = mutableListOf<String>()
+        val lookedUpNames = CopyOnWriteArrayList<String>()
         val server = startOkServer { synced.countDown() }
         try {
             val srv = SrvLookup { name ->
@@ -297,12 +297,17 @@ class TopologySyncerTest {
                 StaticApplicationContext(),
             )
             try {
-                runBlocking { endpoints.reaches("ops", Port.INTERNAL) }.assert().isTrue()
-                val syncer = newSyncer(
-                    automatic = true,
-                    resolveTargets = { endpoints.resolveAll("ops", Port.INTERNAL) },
-                    markUnreachable = { endpoints.unreachable("ops", Port.INTERNAL) },
-                )
+                // Without an ops contract, NodePeers does not synthesize an ops target even when DNS discovery is on.
+                runBlocking { endpoints.reaches("ops", Port.INTERNAL) }.assert().isFalse()
+                val quietSyncer = nodeServiceSyncer(null, setOf("eshop-ordering"), 0, endpoints)
+                quietSyncer.start()
+                try {
+                    lookedUpNames.assert().isEmpty()
+                } finally {
+                    quietSyncer.stop()
+                }
+                // Opting in via wow.ops.topology.service discovers the ops service for topology sync only.
+                val syncer = nodeServiceSyncer(null, setOf("eshop-ordering"), 0, endpoints, service = "ops-service")
                 syncer.start()
                 try {
                     synced.await(5, TimeUnit.SECONDS).assert().isTrue()
@@ -319,7 +324,7 @@ class TopologySyncerTest {
     }
 
     @Test
-    fun `wow ops topology service overrides ops contract service in endpoint resolver and falls back when blank`() {
+    fun `wow ops topology service does not override an ops contract in endpoint resolver`() {
         val opsContract = ManifestFragment(
             source = "ops-api.jar",
             manifest = Manifest(
@@ -328,34 +333,84 @@ class TopologySyncerTest {
             ),
         )
         val contracts = ContractDirectory(sampleManifest(), listOf(opsContract))
-
-        fun lookupServiceName(configuredService: String): String {
-            val lookedUp = CopyOnWriteArrayList<String>()
-            val srv = SrvLookup { name ->
-                lookedUp += name
-                listOf(SrvRecord(0, 10, 9098, "127.0.0.1."))
-            }
-            val beans = StaticListableBeanFactory().apply {
-                addBean("dns", DnsPeerDiscovery(lookup = srv, namespaceFile = Path.of("/nonexistent/namespace")))
-            }
-            val props = WowProperties().apply { ops.topology.service = configuredService }
-            val endpoints = NodePeers().wowEndpointResolver(
-                props,
-                contracts,
-                beans.getBeanProvider(PeerDiscovery::class.java),
-                MockEnvironment().withProperty("wow.peer.dns.namespace", "shop"),
-                StaticApplicationContext(),
-            )
-            return try {
-                runBlocking { endpoints.resolveAll("ops", Port.INTERNAL) }
-                lookedUp.single()
-            } finally {
-                (endpoints as AutoCloseable).close()
-            }
+        val lookedUp = CopyOnWriteArrayList<String>()
+        val srv = SrvLookup { name ->
+            lookedUp += name
+            listOf(SrvRecord(0, 10, 9098, "127.0.0.1."))
         }
+        val beans = StaticListableBeanFactory().apply {
+            addBean("dns", DnsPeerDiscovery(lookup = srv, namespaceFile = Path.of("/nonexistent/namespace")))
+        }
+        val props = WowProperties().apply { ops.topology.service = "custom-ops" }
+        val endpoints = NodePeers().wowEndpointResolver(
+            props,
+            contracts,
+            beans.getBeanProvider(PeerDiscovery::class.java),
+            MockEnvironment().withProperty("wow.peer.dns.namespace", "shop"),
+            StaticApplicationContext(),
+        )
+        try {
+            runBlocking { endpoints.resolveAll("ops", Port.INTERNAL) }
+            lookedUp.single().assert().isEqualTo("_internal._tcp.ops-service-cluster.shop.svc")
+        } finally {
+            (endpoints as AutoCloseable).close()
+        }
+    }
 
-        lookupServiceName("custom-ops").assert().isEqualTo("_internal._tcp.custom-ops-cluster.shop.svc")
-        lookupServiceName("   ").assert().isEqualTo("_internal._tcp.ops-service-cluster.shop.svc")
+    @Test
+    fun `wow ops topology service refuses enabled sync when static discovery has no seed for it`() {
+        val staticProps = WowProperties().apply { peer.discovery = "static" }
+        val endpoints = NodePeers().wowEndpointResolver(
+            staticProps,
+            ContractDirectory(sampleManifest(), emptyList()),
+            StaticListableBeanFactory().getBeanProvider(PeerDiscovery::class.java),
+            MockEnvironment(),
+            StaticApplicationContext(),
+        )
+        try {
+            assertThrows<WowConfigurationException> {
+                nodeServiceSyncer(null, setOf("eshop-ordering"), 0, endpoints, "ops-service", WowProperties.Switch.TRUE)
+            }.key.assert().isEqualTo("wow.ops.topology.url")
+        } finally {
+            (endpoints as AutoCloseable).close()
+        }
+    }
+
+    @Test
+    fun `wow ops topology service falls back to resolveAllService and marks service unreachable on error`() {
+        val hits = AtomicInteger(0)
+        val synced = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                exchange.requestBody.readBytes()
+                if (hits.incrementAndGet() == 1) {
+                    exchange.sendResponseHeaders(503, -1)
+                    exchange.close()
+                } else {
+                    respondOk(exchange)
+                    synced.countDown()
+                }
+            }
+            start()
+        }
+        try {
+            val endpoints = mockk<EndpointResolver>(relaxed = true) {
+                coEvery { reaches("ops", Port.INTERNAL) } returns false
+                coEvery { resolveAllService("custom-ops", Port.INTERNAL) } returns
+                    listOf(URI.create("http://127.0.0.1:${server.address.port}"))
+            }
+            val syncer = nodeServiceSyncer(null, setOf("eshop-ordering"), 0, endpoints, service = "custom-ops")
+            syncer.start()
+            try {
+                synced.await(5, TimeUnit.SECONDS).assert().isTrue()
+                hits.get().assert().isEqualTo(2)
+                verify(exactly = 1) { endpoints.unreachableService("custom-ops", Port.INTERNAL) }
+            } finally {
+                syncer.stop()
+            }
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test
@@ -514,7 +569,7 @@ class TopologySyncerTest {
     @Test
     fun `topology properties validate url scheme host durations and target requirements`() {
         val props = TopologyProperties()
-        props.service.assert().isEqualTo("ops-service")
+        props.service.assert().isNull()
         props.isActive(selfHosted = false, discoverable = false).assert().isFalse()
         props.isActive(selfHosted = false, discoverable = true).assert().isTrue()
         props.isActive(selfHosted = true, discoverable = false).assert().isTrue()
@@ -664,9 +719,13 @@ private fun nodeServiceSyncer(
     hostedContexts: Set<String>,
     selfPort: Int,
     endpoints: EndpointResolver,
+    service: String? = null,
+    enabled: WowProperties.Switch = WowProperties.Switch.AUTO,
 ): TopologySyncer {
     val props = WowProperties().apply {
+        ops.topology.enabled = enabled
         ops.topology.url = explicitUrl
+        ops.topology.service = service
         ops.topology.initialBackoff = Duration.ofMillis(20)
         ops.topology.maxBackoff = Duration.ofMillis(40)
     }

@@ -21,17 +21,18 @@ import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
 
 /**
- * Reads the client behind the gateway: a gateway always sits in front of the public
- * port and overwrites `X-Forwarded-For`, so the host makes Spring Boot's `server.request.header.forwarded.strategy`
- * `web-server` by default, the public port's Reactor Netty server taking the remote address from it, and the address a
- * command records (`remote_ip`) is the client's, not the gateway's. Not `framework`: CoSec does not start under
- * Spring's forwarded-header transformer, which the client address cannot be read safely through (CoSec's `PIP-16`);
- * under `web-server` CoSec reads `X-Forwarded-For` itself, one proxy deep by default.
+ * Controls how the public port reads forwarded headers: the host sets Spring Boot's
+ * `server.request.header.forwarded.strategy` to `none` by default so a directly reached node (no gateway, a
+ * port-forward, or a misrouted Service) records the connection peer address in `remote_ip` and cannot have client
+ * `X-Forwarded-For` spoofed into event streams. Services behind a trusted gateway that overwrites `X-Forwarded-For`
+ * opt in with `server.request.header.forwarded.strategy=web-server` (not `framework`: CoSec does not start under
+ * Spring's forwarded-header transformer, which the client address cannot be read safely through, CoSec's `PIP-16`;
+ * under `web-server` CoSec reads `X-Forwarded-For` itself, one proxy deep by default).
  *
- * Whatever the application sets wins, `none` included, under either key: Spring Boot 4.2's
- * `server.request.header.forwarded.strategy`, or the deprecated `server.forward-headers-strategy` it replaces
- * (`native` is `web-server`), in any spelling Spring binds, an environment variable's too. The host then sets neither,
- * since Spring Boot does not start with both. The host logs the strategy in effect when it starts ([inEffect]).
+ * Whatever the application sets wins under either key: Spring Boot 4.2's `server.request.header.forwarded.strategy`,
+ * or the deprecated `server.forward-headers-strategy` it replaces (`native` is `web-server`), in any spelling Spring
+ * binds, an environment variable's too. The host then sets neither, since Spring Boot does not start with both. The
+ * host logs the strategy in effect when it starts ([inEffect]).
  */
 internal class ForwardHeadersEnvironmentPostProcessor : EnvironmentPostProcessor {
     override fun postProcessEnvironment(environment: ConfigurableEnvironment, application: SpringApplication) {
@@ -47,7 +48,7 @@ internal class ForwardHeadersEnvironmentPostProcessor : EnvironmentPostProcessor
 
         /** The key [STRATEGY] replaces, deprecated in Spring Boot 4.2, which still reads it. */
         const val DEPRECATED_STRATEGY: String = "server.forward-headers-strategy"
-        const val DEFAULT: String = "web-server"
+        const val DEFAULT: String = "none"
         const val SOURCE: String = "wowForwardHeaders"
 
         /** The keys of the strategy [environment] sets, as `key=value`, the deprecated one last. */
@@ -67,6 +68,18 @@ internal class ForwardHeadersEnvironmentPostProcessor : EnvironmentPostProcessor
                 "$strategy (deprecated in Spring Boot 4.2: set $STRATEGY, where native is web-server)"
             } else {
                 strategy
+            }
+        }
+
+        /** Startup log line summarizing how the public port reads client addresses under [environment]. */
+        fun clientAddressNotice(environment: Environment): String {
+            val strategy = inEffect(environment)
+            return if (strategy.contains("=none", ignoreCase = true)) {
+                "The public port reads the client's address with $strategy (connection peer address; set " +
+                    "$STRATEGY=web-server behind a trusted gateway)."
+            } else {
+                "The public port reads the client's address with $strategy: " +
+                    "the gateway in front of it must overwrite X-Forwarded-For."
             }
         }
     }

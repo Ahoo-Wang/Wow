@@ -11,7 +11,8 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 
 - 只有网关能访问公开端口。
 - 平台之外永远访问不到内部端口、Kafka 和存储：用网络策略只让平台自己的 Pod 访问它们。`deploy/` 里的网络策略覆盖 MongoDB 和 migrate-data（`deploy/mongodb/networkpolicy.yaml`、`deploy/migrate-data/networkpolicy.yaml`），chart 为每个服务生成它自己的；Kafka 和其他存储的网络策略由平台自己提供。
-- 网关自己写转发头，并去掉客户端发来的 `CoSec-Identity`；它从不把客户端发来的传下去。
+- 网关自己写转发头，并去掉客户端发来的 `CoSec-Identity`；它从不把客户端发来的传下去。网关之后的服务显式设置 `server.request.header.forwarded.strategy: web-server`（默认为 `none`）。
+- 如果公开 API 的模式不应对外公开，在网关或 Ingress 上限制 `GET /wow/openapi`，或设置 `wow.http.openapi.enabled: false`（`GET /wow/manifest` 在公开端口上默认关闭）。
 - ops 控制台与数据目录控制台的安全响应头由它们前面的网关或 Ingress 设置；服务自己不设置（[把网关放在前面](#put-the-gateway-in-front)）。
 - 调用方解析器认证发往公开端口的每个请求；CoSec 提供了一个。
 - 第一个请求到达之前，CoSec 的文档已经发布到一个以 `maxmemory-policy noeviction` 运行的 Redis。
@@ -49,7 +50,7 @@ CoSec 怎样认证请求、怎样检查客户端声明的应用和空间，见 C
 
 ## 记录客户端地址 {#record-the-client-address}
 
-每条命令记录客户端的 `User-Agent` 和地址（`user_agent`、`remote_ip`），每个都截断到 512 个字符。公开端口前面总有网关，所以宿主从网关的 `X-Forwarded-For` 取地址：除非应用自己设置，宿主把 Spring Boot 的 `server.request.header.forwarded.strategy` 设为 `web-server`，并在启动时记录生效的策略。网关必须覆盖客户端发来的这个请求头。把策略设为 `none` 则记录连接的地址。应用若设的是 Spring Boot 4.2 弃用的键 `server.forward-headers-strategy`（其中 `native` 即 `web-server`），它的取值照旧生效：这时宿主两个键都不设，因为两个键同时设置时 Spring Boot 不启动；启动日志那一行会指出应改用的键。不用 `framework`：CoSec 在它之下不启动，因为 Spring 的转发头转换器会把客户端写下的地址当作远端地址（[代理之后的客户端 IP](https://cosec.ahoo.me/integration/web#client-ip-behind-proxies)）；在 `web-server` 之下，CoSec 自己读取 `X-Forwarded-For`，信任一层代理（`cosec.authorization.remote-ip.max-trusted-index`）。
+每条命令记录客户端的 `User-Agent` 和地址（`user_agent`、`remote_ip`），每个都截断到 512 个字符。宿主默认把 Spring Boot 的 `server.request.header.forwarded.strategy` 设为 `none`，并在启动时记录生效的策略：这样直接访问的节点（没有网关，或前面的代理追加而非覆盖请求头）会记录连接的对端地址，不会被客户端伪造 `X-Forwarded-For` 写入事件流。在会覆盖 `X-Forwarded-For` 的受信网关之后（并由网络策略保证客户端无法绕过网关）部署时，显式设置 `server.request.header.forwarded.strategy: web-server`（`SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`）。应用若设的是 Spring Boot 4.2 弃用的键 `server.forward-headers-strategy`（其中 `native` 即 `web-server`），它的取值照旧生效：这时宿主两个键都不设，因为两个键同时设置时 Spring Boot 不启动；启动日志那一行会指出应改用的键。不用 `framework`：CoSec 在它之下不启动，因为 Spring 的转发头转换器会把客户端写下的地址当作远端地址（[代理之后的客户端 IP](https://cosec.ahoo.me/integration/web#client-ip-behind-proxies)）；在 `web-server` 之下，CoSec 自己读取 `X-Forwarded-For`，信任一层代理（`cosec.authorization.remote-ip.max-trusted-index`）。
 
 ## 跨站请求 {#cross-site-requests}
 
@@ -213,6 +214,8 @@ Wow 信任网关转发的身份，所以网关本身就是一条边界。每个�
 宿主看不到网络，所以启动时不检查这两条。
 
 **控制台的安全响应头由网关或 Ingress 设置。** [ops 控制台](./ops-console)和[数据目录控制台](./analytics-catalog-console)是单页应用，由各自的服务从发行包的 `ui/` 目录以静态文件提供。这两个服务都不设置安全响应头，视图存储服务和其他任何 Wow 服务也不设置：没有 `Content-Security-Policy`、`Strict-Transport-Security`、`X-Content-Type-Options`，也没有防嵌入的头（`X-Frame-Options` 或策略里的 `frame-ancestors`）。请在访问控制台的地方设置它们，也就是控制台前面的网关或 Ingress。
+
+**API 模式仅限内部使用时，不要把 `GET /wow/openapi` 暴露到公网。** `GET /wow/openapi` 在公开端口上默认打开（`wow.http.openapi.enabled: true`），方便 API 工具与 Swagger UI 开箱即用；它不包含 `@InternalCommand` 路由，而列出内部命令与完整模式的 `GET /wow/manifest` 在公开端口上默认关闭（`wow.http.manifest.enabled: false`）。在不希望对外公开 API 模式的生产部署中，请在网关或 Ingress 上拦截 `/wow/openapi`（或为该路由要求认证），或者设置 `wow.http.openapi.enabled: false`。
 
 再次发送的命令，只有带着同一个请求 ID 才是同一条命令。客户端在丢失应答后重发命令时，要带上同一个 `Wow-Request-Id`，服务会把它当作重复请求应答，而不会执行两次。CoSec 开启时，没有 `Wow-Request-Id` 的命令取请求的 `CoSec-Request-Id` 作为请求 ID；CoSec 关闭时（`wow.cosec.mode: disabled`），不读 CoSec 的任何头。CoSec 网关为它转发的每个请求设置一次这个头，请求的重试（例如 Spring Cloud Gateway 在连接重置后的重试）会再次发送同一个值，所以服务把重试当作重复请求应答。请求同时带有两者时，以 `Wow-Request-Id` 为准。
 
