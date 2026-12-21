@@ -70,6 +70,49 @@ resource "google_secret_manager_secret_iam_member" "dispatcher_app_key" {
   member    = "serviceAccount:${google_service_account.dispatcher.email}"
 }
 
+data "google_project" "this" {}
+
+# A runner VM's registration is kept in a secret of its own (`wow-ci-jit-<job>`,
+# deleted when handed, or after an hour), which only the dispatcher reads: it
+# hands it once to the VM whose identity token names it (`/registration`). The
+# runner service account has no Secret Manager access.
+resource "google_project_iam_custom_role" "dispatcher_registration_create" {
+  role_id     = "wowCiRegistrationCreate"
+  title       = "Wow CI runner registration create"
+  description = "Creates the secret that holds a runner VM's registration."
+  permissions = ["secretmanager.secrets.create"]
+}
+
+resource "google_project_iam_custom_role" "dispatcher_registrations" {
+  role_id     = "wowCiRegistrations"
+  title       = "Wow CI runner registrations"
+  description = "Stores, reads and deletes a runner VM's registration."
+  permissions = [
+    "secretmanager.secrets.delete",
+    "secretmanager.versions.access",
+    "secretmanager.versions.add",
+  ]
+}
+
+resource "google_project_iam_member" "dispatcher_registration_create" {
+  project = var.project_id
+  role    = google_project_iam_custom_role.dispatcher_registration_create.id
+  member  = "serviceAccount:${google_service_account.dispatcher.email}"
+}
+
+# The registrations' secrets alone, not the webhook secret or the App's key,
+# which the dispatcher reads by their own grants above.
+resource "google_project_iam_member" "dispatcher_registrations" {
+  project = var.project_id
+  role    = google_project_iam_custom_role.dispatcher_registrations.id
+  member  = "serviceAccount:${google_service_account.dispatcher.email}"
+  condition {
+    title       = "wow-ci-jit-secrets-only"
+    description = "Secrets named wow-ci-jit-* alone."
+    expression  = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/wow-ci-jit-\")"
+  }
+}
+
 # Dedicated identity for Cloud Scheduler periodic reconciliation (sweeps TERMINATED VMs & drains empty slots).
 resource "google_service_account" "reconcile_invoker" {
   account_id   = "wow-ci-reconcile-sa"
@@ -164,6 +207,12 @@ resource "google_cloud_run_v2_service" "dispatcher" {
       env {
         name  = "RECONCILE_INVOKER_SA_EMAIL"
         value = google_service_account.reconcile_invoker.email
+      }
+      # This service's own `/registration`, at its deterministic URL: the
+      # audience of the identity token a runner VM asks with.
+      env {
+        name  = "RUNNER_REGISTRATION_URL"
+        value = "https://wow-ci-dispatcher-${data.google_project.this.number}.${var.region}.run.app/registration"
       }
       env {
         name = "GITHUB_WEBHOOK_SECRET"

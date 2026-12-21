@@ -35,8 +35,17 @@ import {
   selectRunnerProfile,
   selectSafeCleanupTargets,
   verifyGitHubSignature,
+  GOOGLE_CERTS_URL,
+  REGISTRATION_SECRET_PREFIX,
+  registrationSecretId,
+  storeRegistration,
+  takeRegistration,
+  verifyInstanceIdentity,
 } from '../gcp-ci/dispatcher/server.mjs';
 import { triggersOf, workflowJobs } from './test-support/workflow-jobs.mjs';
+
+/** Where the runner VMs of these tests ask for their registration. */
+const REGISTRATION_URL = 'https://dispatcher.example.test/registration';
 
 test('verifyGitHubSignature validates HMAC-SHA256 in constant time', () => {
   const secret = 'test-webhook-secret';
@@ -103,7 +112,7 @@ test('buildInstanceDisks and buildStartupScript configure Local NVMe SSD Docker 
   assert.equal(standardDisks.length, 1);
 
   const lssdScript = buildStartupScript({
-    jitConfig: 'ENCODED_JIT',
+    registrationUrl: REGISTRATION_URL,
     internalCacheUrl: 'http://10.128.0.10:8080/cache/',
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-8-lssd'],
@@ -114,7 +123,7 @@ test('buildInstanceDisks and buildStartupScript configure Local NVMe SSD Docker 
   assert.match(lssdScript, /docker-compose-v2/);
 
   const nonLssdScript = buildStartupScript({
-    jitConfig: 'ENCODED_JIT',
+    registrationUrl: REGISTRATION_URL,
     internalCacheUrl: 'http://10.128.0.10:8080/cache/',
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
@@ -325,7 +334,7 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
 
 test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports parallelism bounds', () => {
   const withCache = buildStartupScript({
-    jitConfig: 'ENCODED_JIT',
+    registrationUrl: REGISTRATION_URL,
     internalCacheUrl: 'http://10.128.0.10:8080/cache/',
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
@@ -347,7 +356,7 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
   assert.doesNotMatch(withCache, /rm -rf "\$RUNNER_HOME\/\.gradle"/);
 
   const withoutCache = buildStartupScript({
-    jitConfig: 'ENCODED_JIT',
+    registrationUrl: REGISTRATION_URL,
     internalCacheUrl: '',
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
@@ -467,6 +476,7 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
     runnerZones: ['us-central1-a'],
     subnetwork: 'probe-subnetwork',
     runnerSaEmail: 'runner@probe-project.iam.gserviceaccount.com',
+    registrationUrl: REGISTRATION_URL,
     runnerImageFamily: 'wow-ci-runner',
     cacheReadUrl: 'http://10.128.0.10:8080/cache/',
     cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
@@ -487,6 +497,9 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
   const realFetch = globalThis.fetch;
 
   globalThis.fetch = async (url, init = {}) => {
+    // The runner registrations the dispatcher stores, reads and deletes.
+    if (String(url).startsWith('https://secretmanager.googleapis.com/'))
+      return new Response('{}', { status: 200 });
     const target = String(url);
     const json = (body, status = 200) =>
       new Response(JSON.stringify(body), {
@@ -1071,6 +1084,9 @@ test('POST /reconcile requires an OIDC token of its invoker for its own URL, and
   let audience = '';
 
   globalThis.fetch = async (url, opts = {}) => {
+    // The runner registrations the dispatcher stores, reads and deletes.
+    if (String(url).startsWith('https://secretmanager.googleapis.com/'))
+      return new Response('{}', { status: 200 });
     const u = String(url);
     if (u.includes('oauth2.googleapis.com/tokeninfo')) {
       if (u.includes('good-token') || u.includes('other-audience-token')) {
@@ -1121,6 +1137,7 @@ test('POST /reconcile requires an OIDC token of its invoker for its own URL, and
     runnerZones: ['us-central1-a'],
     subnetwork: 'projects/wow-ci/regions/us-central1/subnetworks/wow-ci-subnet',
     runnerSaEmail: 'wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com',
+    registrationUrl: REGISTRATION_URL,
     runnerImageFamily: 'wow-ci-runner',
     cacheReadUrl: 'http://10.128.0.10:8080/cache/',
     cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
@@ -1261,6 +1278,9 @@ test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued 
   const realFetch = globalThis.fetch;
 
   globalThis.fetch = async (url, opts = {}) => {
+    // The runner registrations the dispatcher stores, reads and deletes.
+    if (String(url).startsWith('https://secretmanager.googleapis.com/'))
+      return new Response('{}', { status: 200 });
     const u = String(url);
     if (u.includes('metadata.google.internal')) {
       return new Response(JSON.stringify({ access_token: 'gcp-tok' }), {
@@ -1320,6 +1340,7 @@ test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued 
     runnerZones: ['us-central1-a'],
     subnetwork: 'projects/wow-ci/regions/us-central1/subnetworks/wow-ci-subnet',
     runnerSaEmail: 'wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com',
+    registrationUrl: REGISTRATION_URL,
     runnerImageFamily: 'wow-ci-runner',
     cacheReadUrl: 'http://10.128.0.10:8080/cache/',
     cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
@@ -1394,6 +1415,9 @@ async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
       ? new Response('{}', { status: body })
       : new Response(JSON.stringify(body), { status: 200 });
   globalThis.fetch = async (url, opts = {}) => {
+    // The runner registrations the dispatcher stores, reads and deletes.
+    if (String(url).startsWith('https://secretmanager.googleapis.com/'))
+      return new Response('{}', { status: 200 });
     const u = new URL(String(url));
     const page = Number(u.searchParams.get('page'));
     const listed = (key, items) =>
@@ -1434,6 +1458,7 @@ async function dispatcherOver({ zones, runs = () => [], jobs = () => [] }) {
     runnerZones: ['us-central1-a', 'us-central1-b'],
     subnetwork: 'subnetwork',
     runnerSaEmail: 'runner@wow-ci.iam.gserviceaccount.com',
+    registrationUrl: REGISTRATION_URL,
     runnerImageFamily: 'wow-ci-runner',
     cacheReadUrl: 'http://10.128.0.10:8080/cache/',
     cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
@@ -1970,4 +1995,492 @@ test('bench-cluster shell orchestrators pass bash -n and wire Hyperdisk auto-del
   assert.match(remoteSh, /logical_name="kafka"/);
   assert.match(remoteSh, /logical_name="kafka-\$\(\(i \+ 1\)\)"/);
   assert.match(remoteSh, /\$\{AUX_KIND\}:\$\{SSH_USER\}@\$\{AUX_IP\}/);
+});
+
+/** An RSA key pair and a signer of Compute Engine identity tokens with it, as Google signs them. */
+function identityIssuer(kid = 'k1') {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const jwk = {
+    ...publicKey.export({ format: 'jwk' }),
+    kid,
+    alg: 'RS256',
+    use: 'sig',
+  };
+  const sign = (claims, header = { alg: 'RS256', kid, typ: 'JWT' }) => {
+    const part = value =>
+      Buffer.from(JSON.stringify(value)).toString('base64url');
+    const data = `${part(header)}.${part(claims)}`;
+    return `${data}.${crypto.sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
+  };
+  return { jwk, sign };
+}
+
+const IDENTITY_CONFIG = {
+  projectId: 'wow-ci',
+  runnerSaEmail: 'wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com',
+};
+const NOW = 1_800_000_000;
+
+/** The claims of a full-format identity token of the runner VM `name`. */
+function identityClaims(name, overrides = {}) {
+  return {
+    iss: 'https://accounts.google.com',
+    aud: REGISTRATION_URL,
+    azp: '1234',
+    email: IDENTITY_CONFIG.runnerSaEmail,
+    email_verified: true,
+    iat: NOW - 10,
+    exp: NOW + 3590,
+    google: {
+      compute_engine: {
+        project_id: 'wow-ci',
+        project_number: 42,
+        zone: 'us-central1-a',
+        instance_id: '1',
+        instance_name: name,
+      },
+    },
+    ...overrides,
+  };
+}
+
+test("a runner VM's startup script holds no registration, and asks the dispatcher for it with its identity token", () => {
+  const script = buildStartupScript({
+    registrationUrl: REGISTRATION_URL,
+    profile: RUNNER_PROFILES['gcp-c3d-16'],
+  });
+  assert.doesNotMatch(script, /ENCODED_JIT|JIT-CONFIG|encoded_jit_config/);
+  assert.ok(
+    script.includes(
+      `/instance/service-accounts/default/identity?audience=${encodeURIComponent(REGISTRATION_URL)}&format=full'`,
+    ),
+  );
+  assert.match(
+    script,
+    new RegExp(
+      `-H "Authorization: Bearer \\$IDENTITY_TOKEN" '${REGISTRATION_URL.replaceAll('.', '\\.')}'`,
+    ),
+  );
+  // Fetched before the runner starts, and the runner is given what was fetched.
+  assert.ok(script.indexOf('JIT_CONFIG=$(curl') < script.indexOf('./run.sh'));
+  assert.match(script, /\.\/run\.sh --jitconfig '\$JIT_CONFIG'"$/m);
+  for (const registrationUrl of [
+    undefined,
+    '',
+    'http://dispatcher.example.test/registration',
+    "https://x/'; id #",
+  ])
+    assert.throws(() =>
+      buildStartupScript({
+        registrationUrl,
+        profile: RUNNER_PROFILES['gcp-c3d-16'],
+      }),
+    );
+});
+
+test('a registration secret is named after its runner VM, and no other instance has one', () => {
+  assert.equal(
+    registrationSecretId('wow-ci-job-123-abcdef'),
+    `${REGISTRATION_SECRET_PREFIX}123-abcdef`,
+  );
+  for (const name of ['wow-ci-cache', 'wow-ci-job-', 'bench-node-1', ''])
+    assert.throws(() => registrationSecretId(name), /not a runner VM name/);
+});
+
+test("an identity token names a runner VM only when Google signed it for this audience, in date, to the runner's account in this project", () => {
+  const { jwk, sign } = identityIssuer();
+  const other = identityIssuer();
+  const name = 'wow-ci-job-7-a1b2c3';
+  const verify = (token, keys = [jwk]) =>
+    verifyInstanceIdentity(token, {
+      config: IDENTITY_CONFIG,
+      audience: REGISTRATION_URL,
+      keys,
+      nowSec: NOW,
+    });
+  assert.equal(verify(sign(identityClaims(name))), name);
+  assert.equal(
+    verify(sign(identityClaims(name, { iss: 'accounts.google.com' }))),
+    name,
+  );
+  const refused = {
+    'another key': [other.sign(identityClaims(name)), [jwk]],
+    'an unknown kid': [
+      sign(identityClaims(name), { alg: 'RS256', kid: 'k9' }),
+      [jwk],
+    ],
+    'no signature check (alg none)': [
+      sign(identityClaims(name), { alg: 'none', kid: 'k1' }),
+      [jwk],
+    ],
+    'a changed claim': [
+      (() => {
+        const [h, , sig] = sign(identityClaims(name)).split('.');
+        return `${h}.${Buffer.from(JSON.stringify(identityClaims('wow-ci-job-8-ffffff'))).toString('base64url')}.${sig}`;
+      })(),
+      [jwk],
+    ],
+    'another issuer': [
+      sign(identityClaims(name, { iss: 'https://evil.example' })),
+      [jwk],
+    ],
+    'another audience': [
+      sign(
+        identityClaims(name, {
+          aud: 'https://dispatcher.example.test/reconcile',
+        }),
+      ),
+      [jwk],
+    ],
+    expired: [sign(identityClaims(name, { exp: NOW - 120 })), [jwk]],
+    'issued later': [sign(identityClaims(name, { iat: NOW + 600 })), [jwk]],
+    'another account': [
+      sign(
+        identityClaims(name, {
+          email: 'someone@wow-ci.iam.gserviceaccount.com',
+        }),
+      ),
+      [jwk],
+    ],
+    'an unverified email': [
+      sign(identityClaims(name, { email_verified: false })),
+      [jwk],
+    ],
+    'another project': [
+      sign(
+        identityClaims(name, {
+          google: {
+            compute_engine: { project_id: 'elsewhere', instance_name: name },
+          },
+        }),
+      ),
+      [jwk],
+    ],
+    'a standard-format token (no instance)': [
+      sign(identityClaims(name, { google: undefined })),
+      [jwk],
+    ],
+    'an instance that is no runner VM': [
+      sign(identityClaims('wow-ci-cache')),
+      [jwk],
+    ],
+    'no token': ['', [jwk]],
+    'not a JWT': ['a.b', [jwk]],
+  };
+  for (const [why, [token, keys]] of Object.entries(refused))
+    assert.equal(verify(token, keys), null, why);
+  // No audience configured: nothing is admitted.
+  assert.equal(
+    verifyInstanceIdentity(sign(identityClaims(name)), {
+      config: IDENTITY_CONFIG,
+      audience: '',
+      keys: [jwk],
+      nowSec: NOW,
+    }),
+    null,
+  );
+});
+
+/** A Secret Manager of runner registrations, held in a Map, as `fetch`. */
+function secretManager() {
+  const secrets = new Map();
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    const method = init.method ?? 'GET';
+    calls.push(`${method} ${u.pathname}${u.search}`);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status });
+    const created = /^\/v1\/projects\/wow-ci\/secrets$/.exec(u.pathname);
+    if (created && method === 'POST') {
+      const id = u.searchParams.get('secretId');
+      if (secrets.has(id)) return json({}, 409);
+      secrets.set(id, { meta: JSON.parse(init.body), versions: [] });
+      return json({ name: id });
+    }
+    const added = /^\/v1\/projects\/wow-ci\/secrets\/([^/:]+):addVersion$/.exec(
+      u.pathname,
+    );
+    if (added) {
+      const secret = secrets.get(added[1]);
+      if (!secret) return json({}, 404);
+      secret.versions.push(JSON.parse(init.body).payload.data);
+      return json({});
+    }
+    const read =
+      /^\/v1\/projects\/wow-ci\/secrets\/([^/]+)\/versions\/latest:access$/.exec(
+        u.pathname,
+      );
+    if (read) {
+      const secret = secrets.get(read[1]);
+      return secret
+        ? json({ payload: { data: secret.versions.at(-1) } })
+        : json({}, 404);
+    }
+    const one = /^\/v1\/projects\/wow-ci\/secrets\/([^/:]+)$/.exec(u.pathname);
+    if (one && method === 'DELETE')
+      return json({}, secrets.delete(one[1]) ? 200 : 404);
+    return json({}, 400);
+  };
+  return { secrets, calls, fetchImpl };
+}
+
+test('a registration is stored for one hour, read once and deleted, and not handed when it cannot be deleted', async () => {
+  const { secrets, calls, fetchImpl } = secretManager();
+  const config = { projectId: 'wow-ci' };
+  const name = 'wow-ci-job-9-000001';
+  await storeRegistration(config, 'tok', name, 'JIT-ONE', fetchImpl);
+  // A launch tried again under the same name adds a version to the secret it made.
+  await storeRegistration(config, 'tok', name, 'JIT-TWO', fetchImpl);
+  const secret = secrets.get(registrationSecretId(name));
+  assert.deepEqual(secret.meta, {
+    replication: { automatic: {} },
+    ttl: '3600s',
+    labels: { 'wow-ci-runner': 'true' },
+  });
+  assert.equal(secret.versions.length, 2);
+  assert.equal(
+    await takeRegistration(config, 'tok', name, fetchImpl),
+    'JIT-TWO',
+  );
+  assert.equal(secrets.size, 0);
+  assert.equal(await takeRegistration(config, 'tok', name, fetchImpl), null);
+  assert.ok(
+    calls.every(call => call.includes(`/secrets`) && !call.includes('JIT')),
+  );
+  // A secret that stays after the read is not handed: the instance asks again.
+  await storeRegistration(config, 'tok', name, 'JIT-THREE', fetchImpl);
+  const undeletable = async (url, init = {}) =>
+    (init.method ?? 'GET') === 'DELETE'
+      ? new Response('{}', { status: 500 })
+      : fetchImpl(url, init);
+  await assert.rejects(
+    takeRegistration(config, 'tok', name, undeletable),
+    /deleting the registration/,
+  );
+  await assert.rejects(
+    storeRegistration(
+      config,
+      'tok',
+      name,
+      'JIT',
+      async () => new Response('denied', { status: 403 }),
+    ),
+    /storing the registration of wow-ci-job-9-000001 failed: 403/,
+  );
+});
+
+test("the dispatcher hands a launched runner VM its registration once, to that instance alone, and puts it in no VM's metadata", async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const { jwk, sign } = identityIssuer();
+  const webhookSecret = 'test-webhook-secret';
+  const config = {
+    port: 0,
+    projectId: 'wow-ci',
+    runnerZones: ['us-central1-a'],
+    subnetwork: 'projects/wow-ci/regions/us-central1/subnetworks/ci',
+    runnerSaEmail: IDENTITY_CONFIG.runnerSaEmail,
+    registrationUrl: REGISTRATION_URL,
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: '',
+    cacheWriteUrl: '',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubWebhookSecret: webhookSecret,
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    maxConcurrentRunners: 12,
+    budgetDisableThreshold: 0.9,
+    budgetInvokerSaEmail: '',
+  };
+  const manager = secretManager();
+  const vmBodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status });
+    if (target.startsWith('https://secretmanager.googleapis.com/'))
+      return manager.fetchImpl(url, init);
+    if (target === GOOGLE_CERTS_URL) return json({ keys: [jwk] });
+    if (target.startsWith('http://metadata.google.internal'))
+      return json({ access_token: 'gcp-token' });
+    if (target.includes('/access_tokens')) return json({ token: 'gh-token' });
+    if (/\/actions\/runs\/\d+$/.test(target))
+      return json({
+        id: 61001,
+        name: 'CI',
+        path: '.github/workflows/ci.yml',
+        event: 'pull_request',
+        head_branch: 'feature',
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        head_repository: { full_name: 'Ahoo-Wang/Wow' },
+      });
+    if (/\/instances\?/.test(target)) return json({ items: [] });
+    if (target.includes('/generate-jitconfig'))
+      return json({ encoded_jit_config: 'SlVTVC1PTkNF' });
+    if (/\/operations\/[^/]+\/wait$/.test(target))
+      return json({ status: 'DONE' });
+    if (target.includes('/instances')) {
+      vmBodies.push(JSON.parse(init.body));
+      return json({ name: 'op-1', status: 'RUNNING' });
+    }
+    return json({}, 404);
+  };
+  const server = createServer(config);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const register = token =>
+    realFetch(`http://127.0.0.1:${port}/registration`, {
+      method: 'POST',
+      headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+    }).then(async res => ({
+      status: res.status,
+      text: await res.text(),
+      cache: res.headers.get('cache-control'),
+    }));
+  try {
+    const body = JSON.stringify({
+      action: 'queued',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      workflow_job: {
+        id: 61002,
+        run_id: 61001,
+        workflow_name: 'CI',
+        head_branch: 'feature',
+        labels: ['gcp-c3d-16'],
+      },
+    });
+    const queued = await realFetch(`http://127.0.0.1:${port}/webhook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'workflow_job',
+        'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', webhookSecret).update(body).digest('hex')}`,
+      },
+      body,
+    });
+    // Launched (a job passed over answers 202).
+    assert.equal(queued.status, 200);
+    assert.equal(vmBodies.length, 1);
+    const [vm] = vmBodies;
+    // The VM's metadata, which any project viewer and any process on it reads, holds no registration.
+    assert.doesNotMatch(JSON.stringify(vm), /SlVTVC1PTkNF/);
+    assert.deepEqual(
+      [...manager.secrets.keys()],
+      [registrationSecretId(vm.name)],
+    );
+    // Another runner VM's token, an unsigned request, a token for another audience: refused, and nothing taken.
+    assert.equal(
+      (
+        await register(
+          sign(
+            identityClaims('wow-ci-job-61003-ffffff', {
+              iat: Math.floor(Date.now() / 1000),
+              exp: Math.floor(Date.now() / 1000) + 600,
+            }),
+          ),
+        )
+      ).status,
+      404,
+    );
+    assert.equal((await register(undefined)).status, 401);
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = overrides =>
+      sign(identityClaims(vm.name, { iat: now, exp: now + 600, ...overrides }));
+    assert.equal(
+      (
+        await register(
+          fresh({ aud: 'https://dispatcher.example.test/reconcile' }),
+        )
+      ).status,
+      401,
+    );
+    assert.equal(manager.secrets.size, 1);
+    // The instance it was made for: handed once.
+    assert.deepEqual(await register(fresh()), {
+      status: 200,
+      text: 'SlVTVC1PTkNF',
+      cache: 'no-store',
+    });
+    assert.equal(manager.secrets.size, 0);
+    assert.equal((await register(fresh())).status, 404);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("only the dispatcher reaches the registrations' secrets, and the runner VMs ask its own URL", () => {
+  const tf = readFileSync(
+    join(ROOT, '.github/gcp-ci/terraform/runner-dispatcher.tf'),
+    'utf8',
+  ).replace(/^ *#.*\n/gm, '');
+  const block = (type, name) =>
+    new RegExp(
+      `^resource "${type}" "${name}" \\{\\n([\\s\\S]*?)^\\}`,
+      'm',
+    ).exec(tf)?.[1] ?? '';
+  const permissions = body =>
+    [...body.matchAll(/"(secretmanager\.[\w.]+)"/g)].map(([, p]) => p);
+  assert.deepEqual(
+    permissions(
+      block('google_project_iam_custom_role', 'dispatcher_registration_create'),
+    ),
+    ['secretmanager.secrets.create'],
+  );
+  assert.deepEqual(
+    permissions(
+      block('google_project_iam_custom_role', 'dispatcher_registrations'),
+    ),
+    [
+      'secretmanager.secrets.delete',
+      'secretmanager.versions.access',
+      'secretmanager.versions.add',
+    ],
+  );
+  const conditioned = block(
+    'google_project_iam_member',
+    'dispatcher_registrations',
+  );
+  assert.match(
+    conditioned,
+    /member += "serviceAccount:\$\{google_service_account\.dispatcher\.email\}"/,
+  );
+  assert.ok(
+    conditioned.includes(
+      `expression  = "resource.name.startsWith(\\"projects/\${data.google_project.this.number}/secrets/${REGISTRATION_SECRET_PREFIX}\\")"`,
+    ),
+  );
+  // Reading and deleting sit under the condition alone.
+  assert.match(
+    block('google_project_iam_member', 'dispatcher_registration_create'),
+    /role += google_project_iam_custom_role\.dispatcher_registration_create\.id/,
+  );
+  // No Secret Manager grant names the runner's account.
+  for (const [, body] of tf.matchAll(
+    /^resource "[\w]+" "[\w]+" \{\n([\s\S]*?)^\}/gm,
+  ))
+    if (
+      /google_service_account\.runner\.|wow-ci-runner-sa/.test(
+        body.replace(/^ *service_account_id .*\n/m, ''),
+      )
+    )
+      assert.doesNotMatch(body, /secretmanager/);
+  // The URL a VM asks is this service's `/registration`, the audience it checks.
+  const service =
+    /^resource "google_cloud_run_v2_service" "dispatcher" \{\n {2}name += "([\w-]+)"/m.exec(
+      tf,
+    )?.[1];
+  assert.equal(service, 'wow-ci-dispatcher');
+  assert.match(
+    tf,
+    new RegExp(
+      `name += "RUNNER_REGISTRATION_URL"\\n {8}value = "https://${service}-\\$\\{data\\.google_project\\.this\\.number\\}\\.\\$\\{var\\.region\\}\\.run\\.app/registration"`,
+    ),
+  );
 });

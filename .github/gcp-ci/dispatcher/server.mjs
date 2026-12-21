@@ -353,15 +353,25 @@ fi
 `;
 }
 
-/** Build the GCE VM startup script that runs one ephemeral job and self-deletes. */
+/**
+ * Build the GCE VM startup script that runs one ephemeral job and self-deletes. The runner's registration (its JIT
+ * config) is in no metadata: root asks [registrationUrl] for it with this instance's identity token, and the dispatcher
+ * hands it once to the instance it was made for ([takeRegistration]).
+ */
 export function buildStartupScript({
-  jitConfig,
+  registrationUrl,
   internalCacheUrl,
   cachePush,
   profile,
   allowedRepository = 'Ahoo-Wang/Wow',
   expectedWorkflowPath = '',
 }) {
+  if (!/^https:\/\/[^\s'"]+$/.test(registrationUrl ?? '')) {
+    throw new Error(`registrationUrl must be an https URL, not '${registrationUrl}'`);
+  }
+  const identityUrl =
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity' +
+    `?audience=${encodeURIComponent(registrationUrl)}&format=full`;
   const guardScript = buildJobGuardScript({
     allowedRepository,
     expectedWorkflowPath,
@@ -450,8 +460,18 @@ ${envLines.join('\n')}
 ENVFILE
 chown runner:runner "$RUNNER_DIR/.env"
 
+# The single-use registration, asked of the dispatcher with this instance's identity token: it is
+# in no metadata, and the dispatcher hands it once, to this instance alone.
+IDENTITY_TOKEN=$(curl -fsS -H 'Metadata-Flavor: Google' '${identityUrl}')
+JIT_CONFIG=$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -X POST \\
+  -H "Authorization: Bearer $IDENTITY_TOKEN" '${registrationUrl}')
+unset IDENTITY_TOKEN
+case "$JIT_CONFIG" in
+  ''|*[!A-Za-z0-9+/=]*) echo "wow-ci: no registration was handed to this instance" >&2; exit 1 ;;
+esac
+
 # Execute exactly one job using the single-use JIT configuration and exit.
-su - runner -c "cd '$RUNNER_DIR' && ./run.sh --jitconfig '${jitConfig}'"
+su - runner -c "cd '$RUNNER_DIR' && ./run.sh --jitconfig '$JIT_CONFIG'"
 `;
 }
 
@@ -549,6 +569,163 @@ async function disableGcpRunnerVariables(config, token) {
 }
 
 /** Fetch a GCP access token from the Cloud Run metadata server. */
+/** The prefix of every runner registration secret; the dispatcher's role reaches these alone. */
+export const REGISTRATION_SECRET_PREFIX = 'wow-ci-jit-';
+/** How long a registration no instance asked for lives before Secret Manager deletes it. */
+export const REGISTRATION_TTL = '3600s';
+
+/** The Secret Manager secret that holds the registration of the runner VM [instanceName]. */
+export function registrationSecretId(instanceName) {
+  const prefix = instanceNameForJob('').replace(/[0-9]*$/, '');
+  if (!instanceName.startsWith(prefix) || instanceName.length === prefix.length) {
+    throw new Error(`not a runner VM name: '${instanceName}'`);
+  }
+  return REGISTRATION_SECRET_PREFIX + instanceName.slice(prefix.length);
+}
+
+function secretsUrl(config, path = '') {
+  return `https://secretmanager.googleapis.com/v1/projects/${config.projectId}/secrets${path}`;
+}
+
+/**
+ * Store the registration [jitConfig] of the runner VM [instanceName] in a secret of its own, which only the
+ * dispatcher's service account may read, and which Secret Manager deletes after [REGISTRATION_TTL] if no
+ * instance asked for it.
+ */
+export async function storeRegistration(config, gcpToken, instanceName, jitConfig, fetchImpl = fetch) {
+  const id = registrationSecretId(instanceName);
+  const headers = { Authorization: `Bearer ${gcpToken}`, 'Content-Type': 'application/json' };
+  const created = await fetchImpl(`${secretsUrl(config)}?secretId=${encodeURIComponent(id)}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      replication: { automatic: {} },
+      ttl: REGISTRATION_TTL,
+      labels: { 'wow-ci-runner': 'true' },
+    }),
+  });
+  // A launch tried again under the same name adds a version to the secret it made.
+  if (!created.ok && created.status !== 409) {
+    throw new Error(`storing the registration of ${instanceName} failed: ${created.status} ${await created.text()}`);
+  }
+  const added = await fetchImpl(`${secretsUrl(config, `/${id}:addVersion`)}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ payload: { data: Buffer.from(jitConfig, 'utf8').toString('base64') } }),
+  });
+  if (!added.ok) {
+    throw new Error(`storing the registration of ${instanceName} failed: ${added.status} ${await added.text()}`);
+  }
+}
+
+/** Delete the registration secret of [instanceName]; true when it is gone, absent before included. */
+export async function deleteRegistration(config, gcpToken, instanceName, fetchImpl = fetch) {
+  const res = await fetchImpl(secretsUrl(config, `/${registrationSecretId(instanceName)}`), {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${gcpToken}` },
+  });
+  return res.ok || res.status === 404;
+}
+
+/**
+ * The registration of [instanceName], read and then deleted, so it is handed once: `null` when there is none (never
+ * stored, already handed, or expired). A secret that cannot be deleted is not handed: the instance asks again.
+ */
+export async function takeRegistration(config, gcpToken, instanceName, fetchImpl = fetch) {
+  const id = registrationSecretId(instanceName);
+  const read = await fetchImpl(secretsUrl(config, `/${id}/versions/latest:access`), {
+    headers: { Authorization: `Bearer ${gcpToken}` },
+  });
+  if (read.status === 404) return null;
+  if (!read.ok) throw new Error(`reading the registration of ${instanceName} failed: ${read.status}`);
+  const { payload } = await read.json();
+  if (!(await deleteRegistration(config, gcpToken, instanceName, fetchImpl))) {
+    throw new Error(`deleting the registration of ${instanceName} failed`);
+  }
+  return Buffer.from(payload?.data ?? '', 'base64').toString('utf8') || null;
+}
+
+/** Google's keys for the ID tokens it signs, as JWKs. */
+export const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
+/** How far a token's times may be off this clock. */
+const CLOCK_SKEW_SEC = 60;
+
+function base64UrlJson(part) {
+  return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+}
+
+/**
+ * The runner VM a Compute Engine instance identity token (requested with `format=full`) names, once its signature
+ * verifies against [keys] (Google's JWKs), its issuer is Google, [audience] is its audience, it is in date at [nowSec],
+ * it was issued to [config.runnerSaEmail] in [config.projectId], and the instance it names is a runner VM; `null`
+ * otherwise.
+ */
+export function verifyInstanceIdentity(token, { config, audience, keys, nowSec = Math.floor(Date.now() / 1000) }) {
+  if (typeof token !== 'string' || !audience) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let header;
+  let claims;
+  try {
+    header = base64UrlJson(parts[0]);
+    claims = base64UrlJson(parts[1]);
+  } catch {
+    return null;
+  }
+  if (header.alg !== 'RS256') return null;
+  const jwk = (keys ?? []).find(key => key.kid === header.kid && key.kty === 'RSA');
+  if (!jwk) return null;
+  let verified;
+  try {
+    verified = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      crypto.createPublicKey({ key: jwk, format: 'jwk' }),
+      Buffer.from(parts[2], 'base64url'),
+    );
+  } catch {
+    return null;
+  }
+  if (!verified) return null;
+  const engine = claims.google?.compute_engine;
+  const name = engine?.instance_name;
+  if (
+    !GOOGLE_ISSUERS.has(claims.iss) ||
+    claims.aud !== audience ||
+    !(Number(claims.exp) > nowSec - CLOCK_SKEW_SEC) ||
+    !(Number(claims.iat) <= nowSec + CLOCK_SKEW_SEC) ||
+    !config.runnerSaEmail ||
+    claims.email !== config.runnerSaEmail ||
+    claims.email_verified !== true ||
+    !config.projectId ||
+    engine?.project_id !== config.projectId ||
+    typeof name !== 'string'
+  ) {
+    return null;
+  }
+  try {
+    registrationSecretId(name);
+  } catch {
+    return null;
+  }
+  return name;
+}
+
+/** Google's ID token keys, read at most once an hour. */
+function googleKeys(fetchImpl = fetch) {
+  let cached = null;
+  let readAt = 0;
+  return async () => {
+    if (cached && Date.now() - readAt < 3_600_000) return cached;
+    const res = await fetchImpl(GOOGLE_CERTS_URL);
+    if (!res.ok) throw new Error(`reading Google's keys failed: ${res.status}`);
+    cached = (await res.json()).keys ?? [];
+    readAt = Date.now();
+    return cached;
+  };
+}
+
 async function getGcpAccessToken() {
   const res = await fetch(
     'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
@@ -1113,7 +1290,7 @@ async function createRunnerVm(
       1,
   };
   const startupScript = buildStartupScript({
-    jitConfig,
+    registrationUrl: config.registrationUrl,
     internalCacheUrl,
     cachePush: push,
     profile: effectiveProfile,
@@ -1121,6 +1298,18 @@ async function createRunnerVm(
     expectedWorkflowPath: workflowRun?.path ?? '',
   });
 
+  await storeRegistration(config, gcpToken, name, jitConfig);
+  try {
+    return await insertRunnerVm(config, gcpToken, { name, label, profile, tags, startupScript });
+  } catch (err) {
+    // No instance of this name will ask for it: Secret Manager's TTL is the backstop when this fails too.
+    await deleteRegistration(config, gcpToken, name).catch(() => false);
+    throw err;
+  }
+}
+
+/** Insert the runner VM [name], trying fallback zones and machine families on Spot/quota limits. */
+async function insertRunnerVm(config, gcpToken, { name, label, profile, tags, startupScript }) {
   const machineTypes = [
     profile.machineType,
     ...(profile.fallbackMachineTypes ?? []),
@@ -1383,6 +1572,9 @@ function loadConfig(env = process.env) {
     budgetInvokerSaEmail: env.BUDGET_INVOKER_SA_EMAIL || '',
     reconcileInvokerSaEmail:
       env.RECONCILE_INVOKER_SA_EMAIL || env.BUDGET_INVOKER_SA_EMAIL || '',
+    // Where a runner VM asks for its registration: this service's own `/registration`, the audience its identity
+    // token must name.
+    registrationUrl: env.RUNNER_REGISTRATION_URL || '',
   };
 }
 
@@ -1400,6 +1592,7 @@ export function createServer(config = loadConfig()) {
     );
     return next;
   };
+  const keys = googleKeys();
   let drainInFlight = false;
   let drainPending = false;
   const triggerCoalescedDrain = async (gcpToken, ghToken) => {
@@ -1596,6 +1789,31 @@ export function createServer(config = loadConfig()) {
         }
 
         res.writeHead(202).end('ignored action');
+        return;
+      }
+
+      // A runner VM's root asks for its registration with its identity token: handed once, to that instance alone.
+      if (req.method === 'POST' && req.url === '/registration') {
+        const auth = req.headers.authorization ?? '';
+        const name = auth.startsWith('Bearer ')
+          ? verifyInstanceIdentity(auth.slice('Bearer '.length).trim(), {
+              config,
+              audience: config.registrationUrl,
+              keys: await keys(),
+            })
+          : null;
+        if (!name) {
+          res.writeHead(401).end('unauthorized registration');
+          return;
+        }
+        const jitConfig = await takeRegistration(config, await getGcpAccessToken(), name);
+        if (!jitConfig) {
+          res.writeHead(404).end('no registration');
+          return;
+        }
+        console.log(`Registration handed to ${name}`);
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+        res.end(jitConfig);
         return;
       }
 
