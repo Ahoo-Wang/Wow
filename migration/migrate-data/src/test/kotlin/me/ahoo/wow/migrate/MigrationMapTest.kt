@@ -110,6 +110,21 @@ class MigrationMapTest {
     }
 
     @Test
+    fun `an event mapped straight to a lifecycle event names the fields it reads (#10033)`() {
+        // The body the lifecycle event reads: the 9.x field each needed field comes from, the field itself when the
+        // payload holds it under that name.
+        EventMapping("owner_transferred", to = Lifecycle.OWNER_TRANSFERRED, fields = mapOf("toOwnerId" to "ownerId"))
+        EventMapping("owner_set", to = Lifecycle.OWNER_TRANSFERRED, fields = mapOf("ownerId" to "ownerId"))
+        EventMapping("space_moved", to = Lifecycle.SPACE_TRANSFERRED, fields = mapOf("toSpaceId" to "spaceId"))
+        EventMapping("deleted", to = Lifecycle.AGGREGATE_DELETED)
+        assertThrows<IllegalArgumentException> { EventMapping("owner_transferred", to = Lifecycle.OWNER_TRANSFERRED) }
+            .message.assert().contains("ownerId").contains("\"ownerId\": \"ownerId\"")
+        assertThrows<IllegalArgumentException> {
+            EventMapping("space_moved", to = Lifecycle.SPACE_TRANSFERRED, fields = mapOf("toOwnerId" to "ownerId"))
+        }.message.assert().contains("spaceId")
+    }
+
+    @Test
     fun `a lifecycle event reads from the map's JSON`() {
         val map = MigrationMap.read(
             """{"format":1,"aggregates":[{"from":"s.order","to":"example.order","events":[
