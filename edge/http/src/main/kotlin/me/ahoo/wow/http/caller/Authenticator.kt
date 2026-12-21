@@ -139,9 +139,9 @@ private fun forbiddenCaller(
     internalPort: Boolean,
     platformRoles: PlatformRoles,
 ): String? {
-    // Off the internal port, a service identity first; then a subject the framework reserves for its own, in any letter
-    // case (#7364), and a platform role held outside the platform tenant (#7346), the intake's rule too (#7786). The
-    // test DSL's route call reads the same rule (#10042).
+    // A service identity off the internal port; then, on any port, a subject the framework reserves for its own, in any
+    // letter case (#7364), and a platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
+    // The test DSL's route call reads the same rule (#10042).
     val refused = if (internalPort) {
         Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller)
     } else {
@@ -152,6 +152,3 @@ private fun forbiddenCaller(
     return "The caller does not act in space '$trimmed'."
         .takeIf { trimmed != null && trimmed != caller.scope.spaceId }
 }
-
-/** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */
-internal fun serviceRefused(caller: Caller): String = RouteCallRefusals.serviceIdentity(caller)

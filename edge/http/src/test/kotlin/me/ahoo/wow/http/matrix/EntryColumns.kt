@@ -52,8 +52,8 @@ enum class EntryColumn(override val key: String) : MatrixKey {
     /**
      * The test DSL's `routeCall` in the case's tenant and scope: the request its handler sends is recorded by an
      * `answeringCommandClient` and admitted by the kernel's rule (`CallerAdmission.admit`), as the DSL's own
-     * aggregate specification admits one. A target its caller may not name is refused when the call is built, as the
-     * route refuses the request (#9864).
+     * aggregate specification admits one. Given the case's platform roles, it refuses when the call is built what the
+     * route refuses of the caller (#10042), and a target its caller may not name (#9864).
      */
     TEST_DSL_ROUTE_CALL("test-dsl-route-call"),
 

@@ -79,8 +79,8 @@ object PlatformRows {
     /**
      * `chief` of acme, whose tenant's administrator gave `cart.admin`, which the cart's service declares a platform
      * role and the sending service of a relay does not: its edge refuses the caller, and so does its command intake a
-     * request another service relayed (#7786), with the same code and words. The node's own client, the test DSL and
-     * the internal port do not reach the rule: see [OWN_CODE], [NO_ROLES_GIVEN] and [VOUCHED_WITHOUT_ROLES].
+     * request another service relayed (#7786), with the same code and words. The node's own client, the test DSL's
+     * aggregate specification and the internal port do not reach the rule: see [OWN_CODE], [NO_ROLES_GIVEN] and [VOUCHED_WITHOUT_ROLES].
      */
     val ROLE_FROM_ANOTHER_TENANT = EntryCase(
         "platform-role-from-another-tenant",
@@ -123,9 +123,9 @@ private val OWN_CODE = Outside(
     answer(case, column).assert().isEqualTo(CHIEF_ADMITTED)
 }
 
-/** The test DSL admits by the kernel's rule and is given no platform roles, as the edge's rule stands before it. */
+/** The test DSL's aggregate specification admits by the kernel's rule and is given no platform roles, as the edge's rule stands before it. */
 private val NO_ROLES_GIVEN = Outside(
-    "the test DSL is given no platform roles: it admits by the kernel's rule, which the edge's rule stands in front of",
+    "the test DSL's aggregate specification is given no platform roles: it admits by the kernel's rule, which the edge's rule stands in front of",
 ) { case, column ->
     answer(case, column).assert().isEqualTo(CHIEF_ADMITTED)
 }
