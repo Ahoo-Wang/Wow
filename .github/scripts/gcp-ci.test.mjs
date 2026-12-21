@@ -6,7 +6,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1982,23 +1988,45 @@ function tfResource(tf, type, name) {
   return match[1];
 }
 
+/** Every grant of the CI's Terraform: each `*_iam_member`, `*_iam_binding` or `*_iam_policy` resource. */
+function tfGrants() {
+  const dir = join(ROOT, '.github/gcp-ci/terraform');
+  return readdirSync(dir)
+    .filter(file => file.endsWith('.tf'))
+    .flatMap(file => [
+      ...readFileSync(join(dir, file), 'utf8')
+        .replace(/^ *#.*\n/gm, '')
+        .matchAll(
+          /^resource "(\w+_iam_(?:member|binding|policy))" "(\w+)" \{\n((?:(?!^\}).*\n)*?)^\}/gm,
+        ),
+    ])
+    .map(([, type, name, body]) => ({
+      id: `${type}.${name}`,
+      body,
+      // Who is granted, in any form (`member`, `members`, a policy's data):
+      // the body but the account a service-account grant is made on.
+      grantee: body.replace(/^ *service_account_id .*\n/m, ''),
+    }));
+}
+
 test('the runner and the dispatcher hold only what they use, the dispatcher only on runner VMs', () => {
   const tf = readFileSync(
     join(ROOT, '.github/gcp-ci/terraform/runner-dispatcher.tf'),
     'utf8',
   );
+  const grants = tfGrants();
+  const of = account =>
+    grants
+      .filter(({ grantee }) =>
+        new RegExp(
+          `google_service_account\\.${account}\\.|wow-ci-${account}-sa`,
+        ).test(grantee),
+      )
+      .map(({ id }) => id)
+      .sort();
   // The runner's token is a job's: no project-wide grant, and it reads the
   // two pull-through mirrors alone.
-  const runnerGrants = [
-    ...tf.matchAll(
-      /^resource "([\w]+)" "([\w]+)" \{\n((?:(?!^\}).*\n)*?)^\}/gm,
-    ),
-  ]
-    .filter(([, , , body]) =>
-      body.includes('${google_service_account.runner.email}'),
-    )
-    .map(([, type, name]) => `${type}.${name}`);
-  assert.deepEqual(runnerGrants.sort(), [
+  assert.deepEqual(of('runner'), [
     'google_artifact_registry_repository_iam_member.runner_dockerhub_mirror',
     'google_artifact_registry_repository_iam_member.runner_ghcr_mirror',
   ]);
@@ -2019,23 +2047,39 @@ test('the runner and the dispatcher hold only what they use, the dispatcher only
     );
     assert.match(body, /role += "roles\/artifactregistry\.reader"/);
   }
-  // Comments may name what is no longer granted.
-  const code = tf.replace(/^ *#.*\n/gm, '');
-  assert.doesNotMatch(code, /roles\/logging\.logWriter/);
-  // The dispatcher: a custom role, no predefined Compute role, bound under a
-  // condition that names the runner VMs as the dispatcher names them.
-  assert.doesNotMatch(code, /roles\/compute\./);
+  // No predefined Compute role anywhere, and Logging writes for the cache
+  // node's agent alone.
+  assert.deepEqual(
+    grants
+      .filter(({ body }) => /roles\/compute\./.test(body))
+      .map(({ id }) => id),
+    [],
+  );
+  assert.deepEqual(
+    grants
+      .filter(({ body }) => /roles\/logging\./.test(body))
+      .map(({ id }) => id),
+    ['google_project_iam_member.cache_node_logging'],
+  );
+  // The dispatcher: a custom role, bound under a condition that names the
+  // runner VMs as the dispatcher names them, and its secrets by name.
+  assert.deepEqual(of('dispatcher'), [
+    'google_project_iam_member.dispatcher_compute',
+    'google_secret_manager_secret_iam_member.dispatcher_app_key',
+    'google_secret_manager_secret_iam_member.dispatcher_webhook_secret',
+    'google_service_account_iam_member.dispatcher_act_as_runner',
+  ]);
   const role = tfResource(tf, 'google_project_iam_custom_role', 'dispatcher');
   const permissions = [...role.matchAll(/^ {4}"([\w.]+)",$/gm)].map(
     ([, permission]) => permission,
   );
   assert.deepEqual(permissions, [
     'compute.disks.create',
+    'compute.disks.delete',
     'compute.images.getFromFamily',
     'compute.images.useReadOnly',
     'compute.instances.create',
     'compute.instances.delete',
-    'compute.instances.get',
     'compute.instances.list',
     'compute.instances.setLabels',
     'compute.instances.setMetadata',
@@ -2065,22 +2109,18 @@ test('the runner and the dispatcher hold only what they use, the dispatcher only
       `resource.name.extract("/instances/{name}").startsWith("${prefix}") || ` +
       `resource.name.extract("/disks/{name}").startsWith("${prefix}")`,
   );
-  // Every grant of the dispatcher's service account is one of these, by name.
-  const dispatcherGrants = [
-    ...tf.matchAll(
-      /^resource "([\w]+)" "([\w]+)" \{\n((?:(?!^\}).*\n)*?)^\}/gm,
-    ),
-  ]
-    .filter(([, , , body]) =>
-      /member += "serviceAccount:\$\{google_service_account\.dispatcher\.email\}"/.test(
-        body,
-      ),
-    )
-    .map(([, type, name]) => `${type}.${name}`);
-  assert.deepEqual(dispatcherGrants.sort(), [
-    'google_project_iam_member.dispatcher_compute',
-    'google_secret_manager_secret_iam_member.dispatcher_app_key',
-    'google_secret_manager_secret_iam_member.dispatcher_webhook_secret',
-    'google_service_account_iam_member.dispatcher_act_as_runner',
-  ]);
+  // The boot disk takes the VM's name, which is what the condition admits.
+  for (const label of Object.keys(RUNNER_PROFILES)) {
+    const [boot, ...scratch] = buildInstanceDisks(
+      { projectId: 'p', runnerImageFamily: 'f' },
+      'z',
+      RUNNER_PROFILES[label],
+    );
+    assert.equal(boot.boot, true, label);
+    assert.equal(boot.initializeParams.diskName, undefined, label);
+    assert.ok(
+      scratch.every(disk => disk.type === 'SCRATCH'),
+      `${label}: every other disk is a local SSD`,
+    );
+  }
 });
