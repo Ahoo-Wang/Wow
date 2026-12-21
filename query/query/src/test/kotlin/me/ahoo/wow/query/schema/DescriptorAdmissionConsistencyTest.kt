@@ -574,8 +574,8 @@ class DescriptorAdmissionConsistencyTest {
 private fun kpiDatasetFixture(): QueryDataset {
     val amount = AggregationExpression.Field(QueryField("amount"))
     val gross = AggregationExpression.Binary(
-        AggregationExpression.Field(QueryField("count")),
         AggregationExpressionOperator.MULTIPLY,
+        AggregationExpression.Field(QueryField("count")),
         amount,
     )
     val rev = DerivedExpression.MetricRef("revenue")
