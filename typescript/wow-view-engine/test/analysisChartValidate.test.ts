@@ -550,4 +550,45 @@ describe('validateChart', () => {
       ).toEqual([]);
     });
   });
+
+  it('refuses an axis whose minimum is above its maximum, naming the axis and the two values (#9935)', () => {
+    const bar = (left: { min?: number; max?: number }) =>
+      ({
+        type: 'bar',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders' }],
+          yAxis: { left },
+        },
+      }) as ChartSpec;
+    expect(codes(bar({ min: 10, max: 5 }))).toEqual([
+      'chart.axis.min-above-max',
+    ]);
+    expect(validateChart(config(bar({ min: 10, max: 5 })))).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'cartesian', 'yAxis', 'left'],
+        params: { min: 10, max: 5 },
+      }),
+    ]);
+    // Equal ends, one end, or none: admitted as before.
+    expect(codes(bar({ min: 5, max: 5 }))).toEqual([]);
+    expect(codes(bar({ min: 10 }))).toEqual([]);
+    expect(codes(bar({}))).toEqual([]);
+    expect(
+      codes(
+        {
+          type: 'scatter',
+          scatter: {
+            category: 'wh',
+            x: 'orders',
+            y: 'total',
+            xAxis: { min: 3, max: 1 },
+          },
+        } as ChartSpec,
+        [GROUPS.wh],
+        [METRICS.orders, METRICS.total],
+      ),
+    ).toEqual(['chart.axis.min-above-max']);
+  });
 });

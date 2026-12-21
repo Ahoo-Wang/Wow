@@ -2781,6 +2781,7 @@ const enCatalogue: {
     'chart.metric.unknown': string;
     'chart.metric.moment': string;
     'chart.pie.not-additive': string;
+    'chart.axis.min-above-max': string;
     'chart.axis.scale-unknown': string;
     'chart.pie.maxSlices-too-small': string;
     'chart.referenceLine.empty-axis': string;

@@ -106,6 +106,8 @@ export const chartIssuesZhCN = {
   'chart.metric.moment': '「{alias}」是时间点，图表不画它，也不拿它作比较。',
   'chart.pie.not-additive':
     '饼图的扇区是整体的占比，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。',
+  'chart.axis.min-above-max':
+    '这根轴从 {min} 开始，高于它的终点 {max}：最小值要小于最大值。',
   'chart.axis.scale-unknown': '没有这种坐标轴刻度。',
   'chart.pie.maxSlices-too-small': '至少留两个扇区。',
   'chart.referenceLine.empty-axis': '参考线所在的轴上要有系列。',

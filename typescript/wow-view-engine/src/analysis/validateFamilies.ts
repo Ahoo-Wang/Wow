@@ -270,9 +270,17 @@ export function scatterIssues(context: ChartContext): Issue[] {
  */
 function axisIssues(axis: AxisSpec | undefined, path: IssuePath): Issue[] {
   const scale = axis?.scale;
-  return scale === undefined || scale === 'linear' || scale === 'log'
-    ? []
-    : [issue('chart.axis.scale-unknown', [...path, 'scale'])];
+  const min = axis?.min;
+  const max = axis?.max;
+  return [
+    ...(scale === undefined || scale === 'linear' || scale === 'log'
+      ? []
+      : [issue('chart.axis.scale-unknown', [...path, 'scale'])]),
+    // A range that ends before it starts draws no range at all (#9935).
+    ...(typeof min === 'number' && typeof max === 'number' && min > max
+      ? [issue('chart.axis.min-above-max', path, { min, max })]
+      : []),
+  ];
 }
 
 /**

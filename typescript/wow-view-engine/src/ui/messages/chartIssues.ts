@@ -140,6 +140,8 @@ export const chartIssueMessages = {
     '{alias} is a point in time; a chart does not draw or compare it.',
   'chart.pie.not-additive':
     'A pie’s slices are shares of a whole, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
+  'chart.axis.min-above-max':
+    'This axis starts at {min}, above where it ends ({max}): give it a minimum below its maximum.',
   'chart.axis.scale-unknown': 'This axis scale is not available.',
   'chart.pie.maxSlices-too-small': 'Keep at least two slices.',
   'chart.referenceLine.empty-axis':

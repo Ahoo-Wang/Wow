@@ -180,6 +180,7 @@ export type IssuePath = (string | number)[];
 | 代码 | 默认措辞 |
 |---|---|
 | `chart.as-table` | 选定的图型画不了这个结果，先以表格显示。 |
+| `chart.axis.min-above-max` | 这根轴从 {min} 开始，高于它的终点 {max}：最小值要小于最大值。 |
 | `chart.axis.scale-unknown` | 没有这种坐标轴刻度。 |
 | `chart.boxplot.not-five-numbers` | 箱线图要同一字段、同一条件下的最小值、从低到高三个百分位与最大值。 |
 | `chart.calendar.needs-day` | 日历热力图按天排：维度要是按日的日期。 |
