@@ -160,3 +160,16 @@ overrides:
   'zod@>=4.0.0 <4.6.6': ^4.6.7
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'ip-address@<10.7.4': ^10.7.7
+  # Transitive dependencies the lockfile kept below their fixes, all in development tooling and the docs site
+  # (2026-12-21 Dependabot alerts); no vulnerable version is a published package's runtime dependency
+  # (wow-generator's runtime minimatch, through ts-morph, already resolved 11.0.13).
+  # api-extractor and @rushstack/node-core-library pin semver ~7.7.4; 7.8 keeps 7.x's API.
+  'semver@>=7.0.0 <7.8.6': ^7.8.6
+  'cross-spawn@>=7.0.0 <7.1.1': ^7.1.1
+  'ws@>=8.0.0 <8.23.0': ^8.23.0
+  # glob 13 declares minimatch ^10; glob 14 takes minimatch 11 and keeps the
+  # globSync options the Storybook docgen plugin passes (absolute, cwd, ignore, nodir).
+  '@joshwooding/vite-plugin-react-docgen-typescript>glob': ^14.0.6
+  # eslint-plugin-import-x declares minimatch ^9.0.9 || ^10.2.6 || ^11.0.12.
+  'eslint-plugin-import-x>minimatch': ^11.0.12
+  'minimatch@>=11.0.0 <11.0.10': ^11.0.10
