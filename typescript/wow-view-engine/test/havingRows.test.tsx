@@ -1030,7 +1030,7 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
     expect(reading?.textContent).toContain(PAST);
   });
 
-  it('holds a stored exact decimal past a double read-only until cleared on a decimal or average metric', async () => {
+  it('shows a stored exact decimal past a double whole and editable on a decimal or average metric (#9959)', async () => {
     const user = userEvent.setup();
     const { engine } = await openExact({
       having: {
@@ -1056,18 +1056,17 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
       defaultMessages['label.analysis.having-value'],
     ) as HTMLInputElement;
     expect(decimalBox.value).toBe(DECIMAL);
-    expect(decimalBox.readOnly).toBe(true);
+    expect(decimalBox.readOnly).toBe(false);
 
     const avgBox = within(rows()[1]).getByLabelText(
       defaultMessages['label.analysis.having-value'],
     ) as HTMLInputElement;
     expect(avgBox.value).toBe(PAST);
-    expect(avgBox.readOnly).toBe(true);
+    expect(avgBox.readOnly).toBe(false);
 
-    // Clearing via Backspace leaves the unfinished row in its place (#9954),
-    // with an editable number box, and the remaining stored row untouched.
-    await user.click(decimalBox);
-    await user.keyboard('{Backspace}');
+    // Clearing the box leaves the unfinished row in its place (#9954), and
+    // the remaining stored row untouched.
+    await user.clear(decimalBox);
     await waitFor(() => {
       const cleared = within(rows()[0]).getByLabelText(
         defaultMessages['label.analysis.having-value'],
@@ -1076,7 +1075,6 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
         defaultMessages['label.analysis.having-value'],
       ) as HTMLInputElement;
       expect(kept.value).toBe(PAST);
-      expect(kept.readOnly).toBe(true);
       expect(cleared.value).toBe('');
       expect(cleared.readOnly).toBe(false);
     });
@@ -1087,21 +1085,16 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
       value: PAST,
     });
 
-    // Clearing the remaining stored row leaves it editable and removes `having` from draft.
-    await user.click(
-      within(rows()[1]).getByRole('button', { name: `Remove ${PAST}` }),
+    // Clearing the remaining stored row removes `having` from draft.
+    await user.clear(
+      within(rows()[1]).getByLabelText(
+        defaultMessages['label.analysis.having-value'],
+      ),
     );
     await waitFor(() => expect('having' in json(draft(engine))).toBe(false));
-    expect(
-      (
-        within(rows()[1]).getByLabelText(
-          defaultMessages['label.analysis.having-value'],
-        ) as HTMLInputElement
-      ).readOnly,
-    ).toBe(false);
   });
 
-  it('holds a stored fraction on an integer metric read-only, and holds an exact text when switching to a decimal metric', async () => {
+  it('holds a stored fraction on an integer metric read-only, and shows an exact text whole when switching to a decimal metric', async () => {
     const user = userEvent.setup();
     await openExact({
       having: {
@@ -1143,7 +1136,7 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
         defaultMessages['label.analysis.having-value'],
       ) as HTMLInputElement;
       expect(switched.value).toBe(PAST);
-      expect(switched.readOnly).toBe(true);
+      expect(switched.readOnly).toBe(false);
     });
   });
 });
