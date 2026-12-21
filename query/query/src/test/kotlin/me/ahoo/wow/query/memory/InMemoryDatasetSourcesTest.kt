@@ -394,7 +394,10 @@ class InMemoryDatasetSourcesTest {
         }
         assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(structured) }
             .message.assert().contains("customer_name")
-        // Nor a map, whose values are below it, nor a list of objects; a list of plain values is a column.
+    }
+
+    @Test
+    fun `a masked column is neither a map nor a list of objects, and may be a list of plain values`() {
         fun masking(declare: QueryFieldDeclarationBuilder.() -> Unit) = QueryDataset.of(datasetType) {
             tenant("tenant_id")
             owner("owner_id")
