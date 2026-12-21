@@ -12,6 +12,13 @@ data "google_compute_subnetwork" "ci" {
 }
 
 locals {
+  # The JDK the load and app VMs run, checked against its SHA-256 (the release's `.sha256.txt`): kept equal to
+  # golden-image/build-image.sh's TEMURIN25_VERSION and TEMURIN25_SHA256, which gcp-ci-inputs.test.mjs holds.
+  # renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
+  temurin25_version = "jdk-25.0.5.1+2"
+  temurin25_sha256  = "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+  temurin25_archive = "OpenJDK25U-jdk_x64_linux_hotspot_${replace(trimprefix(local.temurin25_version, "jdk-"), "+", "_")}.tar.gz"
+
   cluster_tag              = "${var.cluster_name}-cluster"
   effective_bus_node_count = var.enable_bus ? var.bus_node_count : 0
 
@@ -116,11 +123,14 @@ locals {
     fi
     mkdir -p /usr/lib/jvm
     if [ ! -x /usr/lib/jvm/temurin-25/bin/java ]; then
-      curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse" \
-        | tar -xz -C /usr/lib/jvm
-      dir="$(find /usr/lib/jvm -maxdepth 1 -type d -name 'jdk-25*' | head -n 1)"
-      ln -sfn "$dir" /usr/lib/jvm/temurin-25
+      curl -fsSLo "/tmp/${local.temurin25_archive}" \
+        "https://github.com/adoptium/temurin25-binaries/releases/download/${replace(local.temurin25_version, "+", "%2B")}/${local.temurin25_archive}"
+      echo "${local.temurin25_sha256}  /tmp/${local.temurin25_archive}" | sha256sum --check --strict
+      tar -xzf "/tmp/${local.temurin25_archive}" -C /usr/lib/jvm
+      rm -f "/tmp/${local.temurin25_archive}"
+      ln -sfn "/usr/lib/jvm/${local.temurin25_version}" /usr/lib/jvm/temurin-25
     fi
+    /usr/lib/jvm/temurin-25/bin/java -version
     touch /opt/wow-bench/.ready
   EOF
 

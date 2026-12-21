@@ -32,6 +32,17 @@ WOW_REPO_URL="${WOW_REPO_URL:-https://github.com/Ahoo-Wang/Wow.git}"
 RUNNER_VERSION="v2.339.1"
 RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
+# The JDKs the Gradle pre-warm runs on, each archive checked against its SHA-256 (the release's `.sha256.txt`).
+# renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
+TEMURIN21_VERSION="jdk-21.0.13.1+2"
+TEMURIN21_SHA256="bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+# renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
+TEMURIN25_VERSION="jdk-25.0.5.1+2"
+TEMURIN25_SHA256="760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+
+# Node comes from NodeSource's apt repository, its packages verified by apt against this signing key alone.
+NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
+
 # Pinned backend images (kept aligned with .github/ga-e2e/ and Renovate-managed).
 # renovate: datasource=docker
 POSTGRES_IMAGE=postgres:17.11-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
@@ -63,6 +74,11 @@ export DEBIAN_FRONTEND=noninteractive
 REGION="${REGION}"
 RUNNER_VERSION="${RUNNER_VERSION}"
 RUNNER_SHA256="${RUNNER_SHA256}"
+TEMURIN21_VERSION="${TEMURIN21_VERSION}"
+TEMURIN21_SHA256="${TEMURIN21_SHA256}"
+TEMURIN25_VERSION="${TEMURIN25_VERSION}"
+TEMURIN25_SHA256="${TEMURIN25_SHA256}"
+NODESOURCE_KEY_FINGERPRINT="${NODESOURCE_KEY_FINGERPRINT}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE}"
 MONGO_IMAGE="${MONGO_IMAGE}"
 KAFKA_IMAGE="${KAFKA_IMAGE}"
@@ -120,18 +136,45 @@ rm -f "$archive"
 ./bin/installdependencies.sh
 chown -R runner:runner /home/runner/actions-runner
 
-# Pre-install Temurin JDK 21 and 25 into standard PATH / JAVA_HOME locations.
+# Pre-install the pinned Temurin JDK 21 and 25 into standard PATH / JAVA_HOME locations, each checked first.
 mkdir -p /usr/lib/jvm
-for major in 21 25; do
-  curl -fsSL "https://api.adoptium.net/v3/binary/latest/${major}/ga/linux/x64/jdk/hotspot/normal/eclipse" \
-    | tar -xz -C /usr/lib/jvm
-  dir="$(find /usr/lib/jvm -maxdepth 1 -type d -name "jdk-${major}*" | head -n 1)"
-  ln -sfn "$dir" "/usr/lib/jvm/temurin-${major}"
-done
+install_temurin() { # <release tag> <sha256>
+  local tag="$1" sum="$2"
+  local release="${tag#jdk-}"
+  local major="${release%%.*}"
+  local archive="OpenJDK${major}U-jdk_x64_linux_hotspot_${release/+/_}.tar.gz"
+  curl -fsSLo "/tmp/$archive" \
+    "https://github.com/adoptium/temurin${major}-binaries/releases/download/${tag/+/%2B}/$archive"
+  echo "$sum  /tmp/$archive" | sha256sum --check --strict
+  tar -xzf "/tmp/$archive" -C /usr/lib/jvm
+  rm -f "/tmp/$archive"
+  ln -sfn "/usr/lib/jvm/$tag" "/usr/lib/jvm/temurin-${major}"
+  "/usr/lib/jvm/temurin-${major}/bin/java" -version
+}
+install_temurin "${TEMURIN21_VERSION}" "${TEMURIN21_SHA256}"
+install_temurin "${TEMURIN25_VERSION}" "${TEMURIN25_SHA256}"
 
-# Pre-install Node 24 + pnpm.
-curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+# Pre-install Node 24 + pnpm from NodeSource's apt repository: of the key file it serves, only the key with the pinned
+# fingerprint goes into the keyring apt reads that repository with, and apt verifies every package against it. No
+# script is piped into a shell.
+curl -fsSLo /tmp/nodesource.asc https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+keys="$(mktemp -d)"
+gpg --homedir "$keys" --batch --quiet --import /tmp/nodesource.asc
+gpg --homedir "$keys" --batch --export "${NODESOURCE_KEY_FINGERPRINT}" > /usr/share/keyrings/nodesource.gpg
+gpgconf --homedir "$keys" --kill all || true
+rm -rf "$keys" /tmp/nodesource.asc
+# The keyring holds one primary key, the pinned one: a key whose subkey bore the pinned fingerprint is refused.
+primaries="$(gpg --show-keys --with-colons /usr/share/keyrings/nodesource.gpg \
+  | awk -F: '$1 == "pub" { primary = 1; next } primary && $1 == "fpr" { print $10; primary = 0 }')"
+if [ "$primaries" != "${NODESOURCE_KEY_FINGERPRINT}" ]; then
+  echo "NodeSource serves no key whose primary key alone has the fingerprint ${NODESOURCE_KEY_FINGERPRINT}." >&2
+  exit 1
+fi
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
+  > /etc/apt/sources.list.d/nodesource.list
+apt-get update -qq
 apt-get install -y -qq nodejs
+node --version | grep -q '^v24\.' || { echo "Node is $(node --version), not 24." >&2; exit 1; }
 corepack enable
 
 # Pre-pull pinned Testcontainers / GA E2E images so integration shards skip cold pulls.

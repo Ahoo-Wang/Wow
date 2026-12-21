@@ -1295,9 +1295,26 @@ async function deleteRunnerVmIfPresent(config, gcpToken, names) {
   return deletedZone;
 }
 
-/** Verify a Pub/Sub push OIDC token via Google's tokeninfo endpoint. */
-async function verifyPubSubOidcToken(authHeader, expectedEmail) {
-  if (!expectedEmail || !authHeader || !authHeader.startsWith('Bearer ')) {
+/**
+ * The audience a Pub/Sub push or a Cloud Scheduler job gives its OIDC token by default: the URL it calls, as this
+ * request reached the service (Cloud Run serves HTTPS only).
+ */
+function requestAudience(req) {
+  const host = req.headers.host;
+  return host ? `https://${host}${req.url}` : '';
+}
+
+/**
+ * Verify a Pub/Sub push or Cloud Scheduler OIDC token via Google's tokeninfo endpoint: signed for this endpoint
+ * ([expectedAudience]) by the invoker's service account ([expectedEmail]).
+ */
+async function verifyPubSubOidcToken(authHeader, expectedEmail, expectedAudience) {
+  if (
+    !expectedEmail ||
+    !expectedAudience ||
+    !authHeader ||
+    !authHeader.startsWith('Bearer ')
+  ) {
     return false;
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
@@ -1306,7 +1323,11 @@ async function verifyPubSubOidcToken(authHeader, expectedEmail) {
   );
   if (!res.ok) return false;
   const info = await res.json();
-  return info.email === expectedEmail && info.email_verified === 'true';
+  return (
+    info.aud === expectedAudience &&
+    info.email === expectedEmail &&
+    info.email_verified === 'true'
+  );
 }
 
 function readRawBody(req) {
@@ -1584,6 +1605,7 @@ export function createServer(config = loadConfig()) {
         const ok = await verifyPubSubOidcToken(
           req.headers.authorization,
           expectedEmail,
+          requestAudience(req),
         );
         if (!ok) {
           res.writeHead(401).end('unauthorized reconcile');
@@ -1603,6 +1625,7 @@ export function createServer(config = loadConfig()) {
         const ok = await verifyPubSubOidcToken(
           req.headers.authorization,
           config.budgetInvokerSaEmail,
+          requestAudience(req),
         );
         if (!ok) {
           res.writeHead(401).end('unauthorized budget alert');
