@@ -113,6 +113,12 @@ class PostgresLeaseStore(
      */
     private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
 ) : LeaseStore, AutoCloseable {
+    init {
+        require(operationTimeout.isPositive()) {
+            "A lease store's operation timeout must be positive: $operationTimeout."
+        }
+    }
+
     /** Claims the tables' format ([PostgresFormat]) and creates them when missing. */
     fun createSchema() {
         dataSource.autoCommitted { connection ->
@@ -197,7 +203,7 @@ class PostgresLeaseStore(
             Member(service, node, address, expiresAt, sorted, wowVersion, membership)
         }
         expired.due(service, membership, ttl)?.let { before ->
-            val left = minOf(ttl - started.elapsedNow(), expired.deleteBound(ttl))
+            val left = minOf(minOf(ttl, operationTimeout) - started.elapsedNow(), expired.deleteBound(ttl))
             deleteExpired(service, membership, before, left.coerceAtLeast(1.milliseconds))
         }
         return member
@@ -530,7 +536,7 @@ class PostgresLeaseStore(
          * How long a close waits for the operation holding the connection. A lease operation is one indexed statement,
          * done in milliseconds, and the node stops its subscriptions, which run them, before its stores close; so an
          * operation still running at close is one whose connection hangs. Its statement is bounded only by the store's
-         * `operation-timeout` (five minutes by default), and the close runs in Spring's destroy phase, which
+         * `operation-timeout` (30 seconds by default), and the close runs in Spring's destroy phase, which
          * `spring.lifecycle.timeout-per-shutdown-phase` does not bound: five seconds keeps a hung connection from
          * holding the context's close for longer.
          */
