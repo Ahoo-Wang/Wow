@@ -33,10 +33,10 @@ RUNNER_VERSION="v2.339.1"
 RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
 # The JDKs the Gradle pre-warm runs on, each archive checked against its SHA-256 (the release's `.sha256.txt`).
-# renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+(?<revision>\d+)$
+# renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
 TEMURIN21_VERSION="jdk-21.0.13.1+2"
 TEMURIN21_SHA256="bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
-# renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+(?<revision>\d+)$
+# renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
 TEMURIN25_VERSION="jdk-25.0.5.1+2"
 TEMURIN25_SHA256="760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
 
@@ -161,16 +161,20 @@ curl -fsSLo /tmp/nodesource.asc https://deb.nodesource.com/gpgkey/nodesource-rep
 keys="$(mktemp -d)"
 gpg --homedir "$keys" --batch --quiet --import /tmp/nodesource.asc
 gpg --homedir "$keys" --batch --export "${NODESOURCE_KEY_FINGERPRINT}" > /usr/share/keyrings/nodesource.gpg
+gpgconf --homedir "$keys" --kill all || true
 rm -rf "$keys" /tmp/nodesource.asc
-if [ ! -s /usr/share/keyrings/nodesource.gpg ]; then
-  echo "NodeSource serves no key with the fingerprint ${NODESOURCE_KEY_FINGERPRINT}." >&2
+# The keyring holds one primary key, the pinned one: a key whose subkey bore the pinned fingerprint is refused.
+primaries="$(gpg --show-keys --with-colons /usr/share/keyrings/nodesource.gpg \
+  | awk -F: '$1 == "pub" { primary = 1; next } primary && $1 == "fpr" { print $10; primary = 0 }')"
+if [ "$primaries" != "${NODESOURCE_KEY_FINGERPRINT}" ]; then
+  echo "NodeSource serves no key whose primary key alone has the fingerprint ${NODESOURCE_KEY_FINGERPRINT}." >&2
   exit 1
 fi
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
   > /etc/apt/sources.list.d/nodesource.list
 apt-get update -qq
 apt-get install -y -qq nodejs
-node --version | grep -q '^v24\.'
+node --version | grep -q '^v24\.' || { echo "Node is $(node --version), not 24." >&2; exit 1; }
 corepack enable
 
 # Pre-pull pinned Testcontainers / GA E2E images so integration shards skip cold pulls.

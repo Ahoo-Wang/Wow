@@ -14,7 +14,7 @@ data "google_compute_subnetwork" "ci" {
 locals {
   # The JDK the load and app VMs run, checked against its SHA-256 (the release's `.sha256.txt`): kept equal to
   # golden-image/build-image.sh's TEMURIN25_VERSION and TEMURIN25_SHA256, which gcp-ci-inputs.test.mjs holds.
-  # renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+(?<revision>\d+)$
+  # renovate: datasource=github-release-attachments depName=adoptium/temurin25-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
   temurin25_version = "jdk-25.0.5.1+2"
   temurin25_sha256  = "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
   temurin25_archive = "OpenJDK25U-jdk_x64_linux_hotspot_${replace(trimprefix(local.temurin25_version, "jdk-"), "+", "_")}.tar.gz"

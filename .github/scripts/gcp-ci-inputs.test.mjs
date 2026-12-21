@@ -95,7 +95,7 @@ test('every file the runner image and the benchmark nodes download is checked be
   );
   assert.match(
     image,
-    /if \[ ! -s \/usr\/share\/keyrings\/nodesource\.gpg \]; then/,
+    /if \[ "\$primaries" != "\$\{NODESOURCE_KEY_FINGERPRINT\}" \]; then/,
   );
   assert.doesNotMatch(image, /--dearmor/);
   assert.match(
