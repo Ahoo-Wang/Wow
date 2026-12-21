@@ -591,4 +591,44 @@ describe('validateChart', () => {
       ),
     ).toEqual(['chart.axis.min-above-max']);
   });
+
+  it('reads the range of a drawn axis only, and of finite ends (#9935)', () => {
+    const bars = (axis?: 'right') =>
+      ({
+        type: 'bar',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders', ...(axis ? { axis } : {}) }],
+          yAxis: { right: { min: 10, max: 5 } },
+        },
+      }) as ChartSpec;
+    // A right axis no series sits on is not drawn, and not read.
+    expect(codes(bars())).toEqual([]);
+    expect(validateChart(config(bars('right')))).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'cartesian', 'yAxis', 'right'],
+      }),
+    ]);
+    const scatter = (yAxis: object) =>
+      validateChart(
+        config(
+          {
+            type: 'scatter',
+            scatter: { category: 'wh', x: 'orders', y: 'total', yAxis },
+          } as ChartSpec,
+          [GROUPS.wh],
+          [METRICS.orders, METRICS.total],
+        ),
+      );
+    expect(scatter({ min: 3, max: 1 })).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'scatter', 'yAxis'],
+        params: { min: 3, max: 1 },
+      }),
+    ]);
+    expect(scatter({ min: Infinity, max: 1 })).toEqual([]);
+    expect(scatter({ min: Number.NaN, max: 1 })).toEqual([]);
+  });
 });
