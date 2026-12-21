@@ -187,7 +187,10 @@ class ElasticsearchEventSink internal constructor(
     /**
      * The attributes of the stream before the first record of each aggregate in [records]: the last record this Sink
      * wrote of it when that is the one and no access walk is [pending], else that stream's document, read in one
-     * `mget`; null for none.
+     * `mget`; null for none. A document the `mget` could not read (a failure item) fails the write as
+     * [ElasticsearchFailures.readFailure] tells it, naming its aggregate and the failure's type, never its reason: a
+     * shard not ready or a node gone is retried, as a failed request is, rather than stamped from attributes it did
+     * not read; one no retry clears stays a defect (#9828).
      */
     private suspend fun beforeOf(
         records: List<StateEventRecord>,
@@ -217,7 +220,13 @@ class ElasticsearchEventSink internal constructor(
                 .awaitElasticsearch()
         }
         response.docs().zip(unknown).forEach { (doc, record) ->
-            before[record.ref] = doc.result()?.source()?.get(EventStreamFields.ACCESS)?.let(AccessValues::of)
+            if (doc.isFailure) {
+                throw ElasticsearchFailures.readFailure(
+                    "the stream of ${record.ref} before version ${record.version}",
+                    doc.failure().error().type(),
+                )
+            }
+            before[record.ref] = doc.result().source()?.get(EventStreamFields.ACCESS)?.let(AccessValues::of)
         }
         return before
     }
