@@ -33,46 +33,52 @@ data class ViewCreated(
     val audience: ViewAudience,
     val appId: String,
     val config: Map<String, Any?>,
-)
+) {
+    companion object {
+        /** Reads a 9.x record as revision 2, with its config's `kind` ([withConfigKind]). */
+        @Upgrade(event = ViewCreated::class, from = 1)
+        @JvmStatic
+        fun fromRevision1(node: ObjectNode): ObjectNode = withConfigKind(node)
+    }
+}
 ```
 
 ## Upgrade the older records
 
 For each older revision there is one upgrade function, annotated `@Upgrade(event = X::class, from = n)`, that turns the stored JSON of revision `n` into revision `n + 1`. A record of revision 1 of an event now at revision 3 goes through the upgrade from 1, then the one from 2:
 
-<!-- sample: platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/view/ViewUpgrades.kt#upgrades -->
+<!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-saved -->
 
 ```kotlin
-/**
- * The 9.x records of a view, read as revision 2: 9.x recorded no `kind`, which it defined as the
- * config's own `kind` (its `ViewKind`), so the upgrade takes it from there. A 9.x config without a kind, or with one
- * that is no [ViewKind], fails the read: the view is not guessed into a kind, and the read names the view.
- */
-object ViewUpgrades {
-    @Upgrade(event = ViewCreated::class, from = 1)
-    @JvmStatic
-    fun viewCreatedFrom1(node: ObjectNode): ObjectNode = withKind(node)
-
-    @Upgrade(event = ViewSaved::class, from = 1)
-    @JvmStatic
-    fun viewSavedFrom1(node: ObjectNode): ObjectNode = withKind(node)
-
-    private fun withKind(node: ObjectNode): ObjectNode {
-        val named = node.get(CONFIG)?.get(ViewConfigs.KIND)?.takeIf { it.isString }?.stringValue()
-        val kind = requireNotNull(ViewKind.of(named)) {
-            "A 9.x view's config has no kind among ${ViewConfigs.KNOWN_KINDS}: ${node.get(
-                CONFIG
-            )?.get(ViewConfigs.KIND)}."
-        }
-        return node.put(KIND, kind.value)
+/** Revision 2 records the [kind]; a 9.x record (revision 1) has none, and is read with its config's `kind`. */
+@Summary("A view's config was overwritten")
+@Revision(2)
+data class ViewSaved(val kind: ViewKind, val config: Map<String, Any?>) {
+    companion object {
+        /** Reads a 9.x record as revision 2, with its config's `kind` ([withConfigKind]). */
+        @Upgrade(event = ViewSaved::class, from = 1)
+        @JvmStatic
+        fun fromRevision1(node: ObjectNode): ObjectNode = withConfigKind(node)
     }
+}
 
-    private const val CONFIG = "config"
-    private const val KIND = "kind"
+/**
+ * A 9.x record of a view, with the `kind` 9.x did not record: it defined it as the config's own `kind` (its
+ * [ViewKind]). A 9.x config without a kind, or with one that is no [ViewKind], fails the read: the view is not guessed
+ * into a kind, and the read names the view.
+ */
+internal fun withConfigKind(node: ObjectNode): ObjectNode {
+    val named = node.get("config")?.get("kind")
+    val kind = requireNotNull(ViewKind.of(named?.takeIf { it.isString }?.stringValue())) {
+        "A 9.x view's config has no kind among ${ViewKind.entries.filter { it != ViewKind.UNKNOWN }.map { it.value }}: " +
+            "$named."
+    }
+    return node.put("kind", kind.value)
 }
 ```
 
 - An upgrade function is top-level, a member of an `object` or a companion object, or a Java static method; not private.
+- It is written on the event's class, in its companion object as here (a static method of a Java class), or anywhere in the aggregate's module. On the class it is in the event's api module, so it travels with the event to every module that depends on that module, and it is public. One chain may take its upgrades from both places; one revision has one upgrade.
 - It takes and returns a Jackson 3 `JsonNode` or `ObjectNode` (`tools.jackson.databind`): it works on the record, not on the class, which no longer matches it.
 - It is pure: no I/O, no services, and it does not suspend. It may fail, as the view's does for a record it cannot read; the read then fails and names the record.
 - An event at revision `n` needs exactly one upgrade from each revision 1 to `n - 1`. A gap or a duplicate fails the compilation.
