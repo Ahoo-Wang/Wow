@@ -53,9 +53,9 @@ export type ArrangeStep =
 
 /**
  * Whether a layout is one admission accepts: `x` and `y` non-negative
- * integers, `w` and `h` positive ones, and `x + w` inside the grid. The
- * same rule `validateDashboard` reports against, so nothing placed here can
- * come back from it as an error.
+ * integers, `w` and `h` positive ones, `x + w` inside the grid and
+ * `y + h` inside its rows (#9925). The same rule `validateDashboard`
+ * reports against, so nothing placed here can come back from it as an error.
  */
 export function fitsGrid(
   layout: unknown,

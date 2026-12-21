@@ -470,7 +470,7 @@ D20 屏 B 的两件事各有一个内核文件，都只是纯函数——托盘�
 - `timeGrouping` 有至少一个、不重复的 Wow 日期粒度，默认值在其中；
 - `panels` 数量不超过 `RuntimeLimits.maxDashboardPanels`，该检查先于创建任何子 runtime；
 - `panels[].id` 非空且全局唯一，重复或为空报 error（面板 id 是运行时查找、布局 key 与错误归属的依据）；
-- `layout` 的 `x`、`y` 为非负有限整数，`w`、`h` 为正有限整数，且 `x + w` 不超过栅格列数，否则面板会在适配层消失或重叠；
+- `layout` 的 `x`、`y` 为非负有限整数，`w`、`h` 为正有限整数，且 `x + w` 不超过栅格列数，否则面板会在适配层消失或重叠；`y + h` 不超过 10 000 行（`dashboard.layout.out-of-rows`，点名面板 id 与这个上限；#9925），否则放一个面板要一行一行走到它那里，页面卡死；
 - `bindings[].dashboardField` 必须在 `cfg.fields` 中，`bindings[].panelField` 必须在被引用实例的定义中，且两者是同一筛选类型（`sameFilterType`：`datetime` 接得上 `date`，`string` 接得上 `enum`；六类之外的种类只接同一种类）；`auto` 只能是 `true`；
 - 全局筛选按 `cfg.fields` 与传入的 `kinds` 走 `validateFilter`，因此自定义 kind 与值形状同样受检；
 - 同一面板内 `bindings[].dashboardField` 不能重复（一个筛选叶子只能替换成一个目标字段，一对多展开的布尔语义未定义）；

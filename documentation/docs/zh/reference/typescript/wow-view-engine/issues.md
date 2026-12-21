@@ -309,6 +309,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.layout.invalid` | 这个面板的位置或尺寸不可用。 |
 | `dashboard.layout.missing` | 这个面板没有位置。 |
 | `dashboard.layout.out-of-grid` | 这个面板超出了网格的 {columns} 列。 |
+| `dashboard.layout.out-of-rows` | 面板「{id}」超出了仪表盘的最后一行（第 {rows} 行）。 |
 | `dashboard.link.label-empty` | 链接需要一个标签。 |
 | `dashboard.links.too-many` | 链接面板最多放 {max} 个链接。 |
 | `dashboard.markdown.too-long` | 一段文字最多 {max} 个字符。 |

@@ -309,6 +309,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.layout.invalid` | This panel has an unusable position or size. |
 | `dashboard.layout.missing` | This panel has no position. |
 | `dashboard.layout.out-of-grid` | This panel reaches past the {columns} columns of the grid. |
+| `dashboard.layout.out-of-rows` | Panel “{id}” reaches past row {rows}, the last a dashboard has. |
 | `dashboard.link.label-empty` | A link needs a label. |
 | `dashboard.links.too-many` | A links panel holds at most {max} links. |
 | `dashboard.markdown.too-long` | A text panel holds at most {max} characters. |

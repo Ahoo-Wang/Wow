@@ -187,7 +187,9 @@ export function validateDashboard(
       return;
     }
     issues.push(...validateIdentity(panel, path, ids));
-    issues.push(...validateLayout(panel.layout, [...path, 'layout'], columns));
+    issues.push(
+      ...validateLayout(panel.layout, [...path, 'layout'], columns, panel.id),
+    );
     issues.push(...validatePanelTab(panel, path, tabs));
     issues.push(
       ...(isViewPanel(panel)
@@ -250,13 +252,21 @@ function validateIdentity(
 }
 
 /**
+ * The rows a board has (#9925): far more than a board laid out by hand
+ * reaches, and few enough that placing a panel, which walks the rows, ends.
+ */
+const GRID_ROWS = 10_000;
+
+/**
  * What is wrong with one panel's geometry. `fitsGrid` asks the same thing,
- * so a placement the runtime makes is never one this reports.
+ * so a placement the runtime makes is never one this reports. `id` names
+ * the panel where a finding says which one passes the last row.
  */
 export function validateLayout(
   layout: PanelLayout | undefined,
   path: IssuePath,
   columns: number,
+  id = '',
 ): Issue[] {
   if (!layout) return [issue('dashboard.layout.missing', path)];
 
@@ -277,6 +287,10 @@ export function validateLayout(
   // A panel reaching past the last column wraps or disappears in the adapter.
   if (issues.length === 0 && layout.x + layout.w > columns)
     issues.push(issue('dashboard.layout.out-of-grid', path, { columns }));
+  if (issues.length === 0 && layout.y + layout.h > GRID_ROWS)
+    issues.push(
+      issue('dashboard.layout.out-of-rows', path, { id, rows: GRID_ROWS }),
+    );
   return issues;
 }
 
