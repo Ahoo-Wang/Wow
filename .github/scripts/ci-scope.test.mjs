@@ -126,12 +126,15 @@ test('ci.yml runs every job it defines, and the static checks', () => {
 test('any other workflow, the release workflow included, runs only the workflow lint', () => {
   for (const path of [
     '.github/workflows/package-deploy.yml',
-    '.github/workflows/documentation-deploy.yml',
     '.github/workflows/image-deploy.yml',
     '.github/workflows/nightly.yml',
     '.github/workflows/gitee-sync.yml',
   ])
     assert.deepEqual(on([path]), ['workflows'], path);
+  assert.deepEqual(on(['.github/workflows/documentation-deploy.yml']), [
+    'docs',
+    'workflows',
+  ]);
 });
 
 test('the Gradle build, the dependency versions and the examples skip the TypeScript workflow jobs', () => {
@@ -1385,16 +1388,23 @@ test('every source a TypeScript test reads selects its job', () => {
     ['typescript/wow-react', unit('wow-react')],
     ['typescript/wow-generator', unit('wow-generator')],
     ['typescript/wow-view-store', unit('wow-view-store')],
+    ['typescript/wow-ai-tools', unit('wow-ai-tools')],
     [
       'typescript/wow-view-engine',
       path =>
         scopes([path]).viewEngine ||
         (path.startsWith('documentation/') && scopes([path]).viewEngineDocs),
     ],
+    ['typescript/storybook', path => scopes([path]).storybook],
+    ['documentation/test', path => scopes([path]).docs],
     ['platform/ops/console', path => scopes([path]).opsConsole],
     [
       'platform/analytics/catalog/console',
       path => scopes([path]).catalogConsole,
+    ],
+    [
+      'platform/analytics/insights/console',
+      path => scopes([path]).insightsConsole,
     ],
     ['examples/eshop/web', path => scopes([path]).jvm || scopes([path]).sdk],
   ];
@@ -1402,6 +1412,7 @@ test('every source a TypeScript test reads selects its job', () => {
     /^(?:api|compiler|core|query|backends|edge|host|extensions|migration|platform|examples?|typescript|test|documentation|skills|deploy)\//;
   const LITERAL = /['"`]([^'"`\n$]+\.[a-z]{2,5})['"`]/g;
   const TEMPLATE = /`([^`\n]*\$\{[^`\n]*\.[a-z]{2,5})`/g;
+  const DIR_TEMPLATE = /`([^`\n]*\/)\$\{[^}]+\}`/g;
   const TEST = /(?:^|\/)(?:test|e2e)\/|\.test\.[cm]?[jt]sx?$/;
   const problems = [];
   let reads = 0;
@@ -1441,26 +1452,45 @@ test('every source a TypeScript test reads selects its job', () => {
       const source = readFileSync(join(root, file), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(^|[^:])\/\/.*$/gm, '$1');
-      for (const [, literal] of source.matchAll(LITERAL)) {
-        let path = literal.startsWith('.')
-          ? join(file, '..', literal)
+      const literals = [...source.matchAll(LITERAL)].map(([, lit]) => lit);
+      for (const literal of literals) {
+        const candidates = literal.startsWith('.')
+          ? [...new Set([join(file, '..', literal), join(dir, literal)])]
           : TOP.test(literal)
-            ? literal
-            : undefined;
-        if (!path) continue;
-        // Another package's build: its sources.
-        path = path.replace(
-          /^(typescript\/[^/]+)\/dist\/.*/,
-          '$1/src/index.ts',
-        );
-        if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
-        reads++;
-        if (!runs(path)) problems.push(`${file} reads ${path}`);
+            ? [literal]
+            : [];
+        for (const rawPath of candidates) {
+          // Another package's build: its sources.
+          const path = rawPath.replace(
+            /^(typescript\/[^/]+)\/dist\/.*/,
+            '$1/src/index.ts',
+          );
+          if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
+          reads++;
+          if (!runs(path)) problems.push(`${file} reads ${path}`);
+        }
       }
       for (const [, template] of source.matchAll(TEMPLATE)) {
         for (const path of expandTemplate(file, dir, template)) {
           templateReads++;
           if (!runs(path)) problems.push(`${file} reads ${path}`);
+        }
+      }
+      for (const [, prefix] of source.matchAll(DIR_TEMPLATE)) {
+        const baseCandidates = prefix.startsWith('.')
+          ? [...new Set([join(file, '..', prefix), join(dir, prefix)])]
+          : TOP.test(prefix)
+            ? [prefix]
+            : [];
+        for (const base of baseCandidates) {
+          if (base.startsWith(`${dir}/`) || base.startsWith('..')) continue;
+          for (const literal of literals) {
+            if (literal.startsWith('.') || literal.startsWith('/')) continue;
+            const path = join(base, literal);
+            if (path.startsWith(`${dir}/`) || !tracked.has(path)) continue;
+            templateReads++;
+            if (!runs(path)) problems.push(`${file} reads ${path}`);
+          }
         }
       }
     }
