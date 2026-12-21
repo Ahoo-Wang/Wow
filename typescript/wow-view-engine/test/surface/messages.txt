@@ -1,4 +1,4 @@
-# Message keys — 2331.
+# Message keys — 2333.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -674,6 +674,8 @@ label.chart.axis-scale.not-positive
 label.chart.axis-title
 label.chart.axis-title.none
 label.chart.axis.left
+label.chart.axis.max-ignored
+label.chart.axis.min-ignored
 label.chart.axis.right
 label.chart.axis.x
 label.chart.axis.y

@@ -42,6 +42,10 @@ export const chartReadingZhCN = {
   'label.chart.gap.none-measured': '没有量到的值可算。',
   'label.chart.gap.statistic-not-additive':
     '这条线要把各点加起来，这些却是不同币种的金额。',
+  'label.chart.axis.min-ignored':
+    '{axis}保留了 0：柱与堆叠面积从 0 量起，所以没有用设定的最小值。',
+  'label.chart.axis.max-ignored':
+    '{axis}保留了 0：柱与堆叠面积从 0 量起，所以没有用设定的最大值。',
   'label.chart.log-refused':
     '{axis}按线性刻度画：轴上有 0 或负数，对数刻度放不下。',
   'label.chart.reference-outside':

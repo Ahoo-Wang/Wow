@@ -48,6 +48,11 @@ export const chartReadingMessages = {
   'label.chart.gap.none-measured': 'there is no measured value to take it of.',
   'label.chart.gap.statistic-not-additive':
     'this line adds up its points, and these are amounts in different currencies.',
+  // Said over a bar or stacked area chart whose saved bound would cut its marks (#9935).
+  'label.chart.axis.min-ignored':
+    '{axis} keeps zero in view: bars and stacked areas are measured from it, so its minimum is not used.',
+  'label.chart.axis.max-ignored':
+    '{axis} keeps zero in view: bars and stacked areas are measured from it, so its maximum is not used.',
   // Said over a chart whose saved log scale its values cannot take.
   'label.chart.log-refused':
     '{axis} is drawn on a linear scale: it holds 0 or a negative number, which a log scale has no place for.',
