@@ -778,4 +778,30 @@ describe('CommandClient', () => {
       target: '/c/a/a-1',
     });
   });
+
+  it('ignores inherited Object.prototype members when looking up command textNumbers (#9897)', async () => {
+    const { requests } = stubFetch(() => jsonResponse(result()));
+    const protoManifest = manifestOf([
+      context('c', [
+        aggregate('a', [
+          {
+            name: 'constructor',
+            aliases: [],
+            schema: '#/$defs/constructor',
+            creation: 'none',
+            routes: [{ method: 'POST', path: '/c/a/{id}/constructor' }],
+          },
+        ]),
+      ]),
+    ]);
+    const commands = new CommandClient(client(), { manifest: protoManifest });
+    await commands.wait({
+      command: 'constructor',
+      type: { context: 'c', name: 'a' },
+      aggregateId: '1',
+      body: { amount: 42 },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(`${BASE_URL}/c/a/1/constructor`);
+  });
 });

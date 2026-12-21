@@ -480,9 +480,16 @@ function appendFieldError(
 ): void {
   const message = rawMessage.trim();
   if (!message) return;
-  const list = fieldErrors[path];
+  const list = Object.prototype.hasOwnProperty.call(fieldErrors, path)
+    ? fieldErrors[path]
+    : undefined;
   if (list === undefined) {
-    fieldErrors[path] = [message];
+    Object.defineProperty(fieldErrors, path, {
+      value: [message],
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   } else if (!list.includes(message)) {
     list.push(message);
   }

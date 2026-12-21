@@ -292,6 +292,27 @@ describe('the V10 WowViewStore', () => {
         });
       expect(fake.requests).toEqual([]);
     });
+
+    it('aborts with UNAVAILABLE if a snapshot list cursor does not advance (#9889)', async () => {
+      const fake = installFake();
+      const real = fake.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).endsWith('/snapshot/query')) {
+            return new Response(
+              JSON.stringify({ list: [], nextCursor: 'same-cursor' }),
+              { headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return real(input, init);
+        }),
+      );
+      await expect(storeOf().list('orders')).rejects.toMatchObject({
+        name: 'ViewStoreError',
+        code: 'UNAVAILABLE',
+      });
+    });
   });
 
   describe('a view by id', () => {

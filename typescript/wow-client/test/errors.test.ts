@@ -863,6 +863,24 @@ describe('@ahoo-wang/wow-client/errors', () => {
       expect(open.formErrors).toEqual([
         { path: '', code: 'form', message: 'Form error' },
       ]);
+
+      // Prototype-named violation paths never crash or mutate Object.prototype (#9897).
+      const proto = errorsEntry.partitionViolations([
+        { path: 'constructor', code: 'bad', message: 'Invalid constructor' },
+        { path: 'constructor', code: 'bad', message: 'Invalid constructor' },
+        { path: 'toString', code: 'bad', message: 'Invalid toString' },
+        { path: '__proto__', code: 'bad', message: 'Invalid proto' },
+      ]);
+      expect(
+        Object.prototype.hasOwnProperty.call(proto.fieldErrors, 'constructor'),
+      ).toBe(true);
+      expect(proto.fieldErrors.constructor).toEqual(['Invalid constructor']);
+      expect(proto.fieldErrors.toString).toEqual(['Invalid toString']);
+      expect(
+        Object.prototype.hasOwnProperty.call(proto.fieldErrors, '__proto__'),
+      ).toBe(true);
+      expect(proto.fieldErrors['__proto__']).toEqual(['Invalid proto']);
+      expect(Object.getPrototypeOf(proto.fieldErrors)).toBe(Object.prototype);
     });
   });
 });

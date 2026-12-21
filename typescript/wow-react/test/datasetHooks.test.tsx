@@ -209,7 +209,12 @@ describe('useDatasets', () => {
     let step = 0;
     const server = fakeServer(() => {
       step += 1;
-      if (step === 1) return json({ datasets: [ORDER_ENTRY] });
+      if (step === 1) {
+        return new Response(JSON.stringify({ datasets: [ORDER_ENTRY] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"sp1-v1"' },
+        });
+      }
       if (step === 2) throw new TypeError('network down');
       return slow.promise;
     });
@@ -225,11 +230,12 @@ describe('useDatasets', () => {
     expect(result.current.datasets).toEqual([ORDER_ENTRY]);
     expect(server.requests[0]!.headers.get('Wow-Space')).toBe('sp-1');
 
-    // Changing requestOptions triggers a new fetch; non-problem errors expose Error with undefined problem.
+    // Changing requestOptions triggers a new fetch without reusing the prior option set's ETag (#9889).
     rerender({ enabled: true, space: 'sp-2' });
     await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
     expect(result.current.problem).toBeUndefined();
     expect(server.requests[1]!.headers.get('Wow-Space')).toBe('sp-2');
+    expect(server.requests[1]!.headers.get('If-None-Match')).toBeNull();
 
     // Re-rendering with identical requestOptions content hits content-stability without refetching.
     rerender({ enabled: true, space: 'sp-2' });

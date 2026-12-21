@@ -175,6 +175,22 @@ describe('wait plans', () => {
       );
     }
   });
+
+  it('rejects hand-built hops whose context or subscription injects wait delimiters (#9897)', () => {
+    expect(() =>
+      formatHop({ stage: 'committed', context: 'a) > handled(x' }),
+    ).toThrow(TypeError);
+    expect(() =>
+      formatHop({
+        stage: 'handled',
+        context: 'shop',
+        subscription: 'Saga.on) > committed',
+      }),
+    ).toThrow(TypeError);
+    expect(() => formatHop({ stage: 'committed', context: '' })).toThrow(
+      TypeError,
+    );
+  });
 });
 
 describe('scopes and segments', () => {

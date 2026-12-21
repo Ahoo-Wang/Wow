@@ -18,6 +18,7 @@ import { CodeGenerator } from '../pipeline/codeGenerator';
 import type { Logger, LogLevel } from '../api/logger';
 import { ConsoleLogger } from '../api/logger';
 import type { SchemaDocs } from '../api/options';
+import { isHttpLocation, redactLocation } from '../input/resources';
 import type { SeamOptions, Seams } from '../pipeline/seams';
 import { CHECK_SEAM, SIGNAL_SEAM } from '../pipeline/seams';
 
@@ -192,7 +193,11 @@ export async function runGenerate(
       ? `, ${result.warnings} warning${result.warnings === 1 ? '' : 's'}`
       : '';
     const config = result.configPath
-      ? ` with ${relative(process.cwd(), result.configPath) || result.configPath}`
+      ? ` with ${
+          isHttpLocation(result.configPath)
+            ? redactLocation(result.configPath)
+            : relative(process.cwd(), result.configPath) || result.configPath
+        }`
       : '';
     if (differences && differences.length > 0) {
       logger.error(

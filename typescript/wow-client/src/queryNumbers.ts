@@ -17,7 +17,12 @@ import type {
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
-import { pastSafe, pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import {
+  pastNumbers,
+  pastSafe,
+  pastSafeIntegers,
+  type TextNumbers,
+} from './exactJson.js';
 import { numberMarkAt } from './numberPaths.js';
 import { recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
@@ -150,7 +155,8 @@ function metricMark(
   const computed = exactlyComputedField(metric);
   if (computed === undefined) return undefined;
   const field = numberMarkAt(records, `${inner}${computed}`);
-  return field === true || pastSafe(field) ? pastSafeIntegers() : undefined;
+  if (field === true) return pastNumbers(true, true);
+  return pastSafe(field) ? pastSafeIntegers() : undefined;
 }
 
 /**

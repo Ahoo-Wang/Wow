@@ -136,9 +136,14 @@ export function useTaggedResource<T>(params: {
   });
   const versionRef = useRef<string | undefined>(undefined);
   const mounted = useRef(false);
-  const lastTarget = useRef<{ owner: unknown; subKey: string | undefined }>({
+  const lastTarget = useRef<{
+    owner: unknown;
+    subKey: string | undefined;
+    options: Omit<RequestOptions, 'signal'> | undefined;
+  }>({
     owner,
     subKey,
+    options: stableOptions,
   });
 
   useLayoutEffect(() => {
@@ -229,8 +234,9 @@ export function useTaggedResource<T>(params: {
   useEffect(() => {
     const targetChanged =
       lastTarget.current.owner !== owner ||
-      lastTarget.current.subKey !== subKey;
-    lastTarget.current = { owner, subKey };
+      lastTarget.current.subKey !== subKey ||
+      lastTarget.current.options !== stableOptions;
+    lastTarget.current = { owner, subKey, options: stableOptions };
     if (!active) {
       cancel();
       if (clearWhenInactive) {

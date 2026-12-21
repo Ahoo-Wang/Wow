@@ -24,6 +24,7 @@ import { documentTypeContext } from '../emitters/models';
 import { finalizeSourceFiles } from '../finalize/finalize';
 import { resolveConfiguration } from '../input/configuration';
 import { loadDocument, validateOpenAPIDocument } from '../input/parsers';
+import { redactLocation } from '../input/resources';
 import { analyzeManifest } from '../manifest/analyze';
 import {
   isManifestDocument,
@@ -123,9 +124,10 @@ export class CodeGenerator {
         logger.warn(line);
       }
     };
+    const safeInputPath = redactLocation(options.inputPath);
     logger.debug('Starting code generation');
     logger.debug(`Work directory: ${process.cwd()}`);
-    logger.debug(`Input path: ${options.inputPath}`);
+    logger.debug(`Input path: ${safeInputPath}`);
     logger.debug(`Output directory: ${options.outputDir}`);
 
     const loadOptions = {
@@ -155,19 +157,19 @@ export class CodeGenerator {
         ]);
       }
       return this.generateFromManifest(
-        validateManifest(input, options.inputPath),
+        validateManifest(input, safeInputPath),
         configuration.origin,
         warn,
         () => warnings,
       );
     }
-    const openAPI = validateOpenAPIDocument(input, options.inputPath);
+    const openAPI = validateOpenAPIDocument(input, safeInputPath);
     logger.debug('OpenAPI specification parsed successfully');
     const dangling = findDanglingReferences(openAPI);
     if (dangling.length > 0) {
       throw new GeneratorError(
         'specification',
-        `${options.inputPath} has ${dangling.length} $ref(s) that point at nothing: ${dangling
+        `${safeInputPath} has ${dangling.length} $ref(s) that point at nothing: ${dangling
           .slice(0, 10)
           .map(({ ref, location }) => `${ref} (at ${location})`)
           .join(', ')}${dangling.length > 10 ? ', …' : ''}`,

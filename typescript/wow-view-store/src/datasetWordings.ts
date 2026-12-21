@@ -28,6 +28,7 @@ import type {
 import { revisionOf } from './views.js';
 import { DatasetWordingCommandClient } from './generated/view-store/dataset_wording/commandClient.js';
 import { DatasetWordingSnapshotQueryClient } from './generated/view-store/dataset_wording/queryClient.js';
+import { advanceCursor } from './cursors.js';
 import { guard, request } from './errors.js';
 import { versionOf } from './viewWrites.js';
 import { wordingOf } from './wire.js';
@@ -99,6 +100,7 @@ export class WowDatasetWordings implements DatasetWordingStore {
     const { signal } = options;
     return guard(async () => {
       const wordings = new Map<string, StoredDatasetWording>();
+      const seenCursors = new Set<string>();
       let cursor: string | null = null;
       do {
         const page = await this.page(cursor, signal);
@@ -107,7 +109,14 @@ export class WowDatasetWordings implements DatasetWordingStore {
             wording: wordingOf(state),
             revision: revisionOf(version),
           });
-        cursor = page.nextCursor;
+        const next = page.nextCursor;
+        if (next !== null)
+          advanceCursor(
+            seenCursors,
+            next,
+            'Dataset wording list cursor did not advance.',
+          );
+        cursor = next;
         signal?.throwIfAborted();
       } while (cursor !== null);
       return wordings;

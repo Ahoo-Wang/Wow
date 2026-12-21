@@ -35,19 +35,29 @@ export function emitContextSchemas(
   manifest: ManifestDocument,
   modules: ModuleSet,
 ): void {
+  const includedAggregates = new Set(context.aggregates.map(a => a.name));
+  const rawAggregates = (rawContext.aggregates ?? []).filter(aggregate =>
+    includedAggregates.has(aggregate.name),
+  );
   const allDefs = manifest.$defs ?? {};
-  const reachable = collectReachableDefs(rawContext, allDefs);
-  const defs: Record<string, JsonSchema> = {};
+  const reachable = collectReachableDefs(
+    rawAggregates,
+    rawContext.routes ?? [],
+    allDefs,
+  );
+  const defs = Object.create(null) as Record<string, JsonSchema>;
   for (const key of [...reachable].sort(compareNames)) {
-    const schema = allDefs[key];
+    const schema = Object.prototype.hasOwnProperty.call(allDefs, key)
+      ? allDefs[key]
+      : undefined;
     if (schema !== undefined) {
       defs[key] = schema;
     }
   }
 
-  const aggregates: Record<string, unknown> = {};
-  for (const aggregate of rawContext.aggregates ?? []) {
-    const commands: Record<string, unknown> = {};
+  const aggregates = Object.create(null) as Record<string, unknown>;
+  for (const aggregate of rawAggregates) {
+    const commands = Object.create(null) as Record<string, unknown>;
     for (const command of aggregate.commands ?? []) {
       commands[command.name] = {
         schema: command.schema,
@@ -62,7 +72,7 @@ export function emitContextSchemas(
           : { idProperty: command.idProperty }),
       };
     }
-    const events: Record<string, unknown> = {};
+    const events = Object.create(null) as Record<string, unknown>;
     for (const event of aggregate.events ?? []) {
       events[event.name] = {
         schema: event.schema,
@@ -78,7 +88,7 @@ export function emitContextSchemas(
     };
   }
 
-  const routes: Record<string, unknown> = {};
+  const routes = Object.create(null) as Record<string, unknown>;
   for (const route of rawContext.routes ?? []) {
     routes[route.name] = {
       method: route.route.method,
@@ -107,12 +117,44 @@ export function emitContextSchemas(
     module,
     `${doc([
       `Machine-readable JSON Schemas of \`${context.name}\`, emitted directly from its Manifest: \`$defs\` holds every schema definition referenced by this context, and \`aggregates\` maps each aggregate to its state, command, and event schema references.`,
-    ])}export const ${name} = ${JSON.stringify(payload, null, 2)} as const;`,
+    ])}export const ${name} = ${formatTsLiteral(payload, 0)} as const;`,
   );
 }
 
+/**
+ * Serializes a JSON-compatible value into TypeScript literal syntax while
+ * preserving `"__proto__"` keys as computed properties (`['__proto__']: ...`)
+ * so they remain own data properties at runtime instead of setting the
+ * object's prototype (#9889).
+ */
+function formatTsLiteral(value: unknown, depth: number): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  const indent = '  '.repeat(depth);
+  const childIndent = '  '.repeat(depth + 1);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    const items = value.map(
+      item => `${childIndent}${formatTsLiteral(item, depth + 1)}`,
+    );
+    return `[\n${items.join(',\n')}\n${indent}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(
+    ([, v]) => v !== undefined,
+  );
+  if (entries.length === 0) return '{}';
+  const lines = entries.map(([key, v]) => {
+    const keyLiteral =
+      key === '__proto__' ? "['__proto__']" : JSON.stringify(key);
+    return `${childIndent}${keyLiteral}: ${formatTsLiteral(v, depth + 1)}`;
+  });
+  return `{\n${lines.join(',\n')}\n${indent}}`;
+}
+
 function collectReachableDefs(
-  context: ManifestContext,
+  rawAggregates: NonNullable<ManifestContext['aggregates']>,
+  rawRoutes: NonNullable<ManifestContext['routes']>,
   defs: Readonly<Record<string, JsonSchema>>,
 ): Set<string> {
   const queue: string[] = [];
@@ -125,7 +167,7 @@ function collectReachableDefs(
     }
   };
 
-  for (const aggregate of context.aggregates ?? []) {
+  for (const aggregate of rawAggregates) {
     enqueue(aggregate.state.schema);
     for (const command of aggregate.commands ?? []) {
       enqueue(command.schema);
@@ -134,7 +176,7 @@ function collectReachableDefs(
       enqueue(event.schema);
     }
   }
-  for (const route of context.routes ?? []) {
+  for (const route of rawRoutes) {
     enqueue(route.request);
     enqueue(route.response);
     enqueue(route.parameters);
@@ -145,7 +187,9 @@ function collectReachableDefs(
     const key = queue.pop()!;
     if (visited.has(key)) continue;
     visited.add(key);
-    const schema = defs[key];
+    const schema = Object.prototype.hasOwnProperty.call(defs, key)
+      ? defs[key]
+      : undefined;
     if (schema !== undefined) {
       collectRefsFromNode(schema, queue);
     }

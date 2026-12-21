@@ -300,10 +300,14 @@ export function createAggregateEventLogQuery<
 ): AggregateEventLogQuery<E, A> {
   const merge = (
     params?: AggregateEventLogQueryParams,
-  ): AggregateEventLogQueryParams => ({
-    ...defaults,
-    ...params,
-  });
+  ): AggregateEventLogQueryParams => {
+    if (!params) return { ...defaults };
+    const merged: Record<string, unknown> = { ...defaults };
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) merged[key] = value;
+    }
+    return merged as AggregateEventLogQueryParams;
+  };
   return {
     build(params) {
       return buildAggregateEventLogQuery(merge(params));

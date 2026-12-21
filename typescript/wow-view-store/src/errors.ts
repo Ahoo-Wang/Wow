@@ -99,7 +99,10 @@ export class Failure {
    */
   get code(): ViewStoreErrorCode {
     const code = this.problemCode;
-    const known = code === undefined ? undefined : CODES[code];
+    const known =
+      code !== undefined && Object.prototype.hasOwnProperty.call(CODES, code)
+        ? CODES[code]
+        : undefined;
     if (known) return known;
     // What a retry may get past (a busy or closing node, a store out of
     // reach, contended writers, a wait that ran out): the outcome is unknown.

@@ -260,6 +260,22 @@ describe('runGenerate', () => {
       ),
     ).resolves.toBe(EXIT_CODES.success);
   });
+
+  it('prints an http(s) config URL cleanly without query secrets or relative() mangling (#9889)', async () => {
+    generate.mockResolvedValue({
+      files: ['out/index.ts'],
+      warnings: 0,
+      configPath:
+        'https://user:pass@example.com/wow.config.json?token=secret#frag',
+    });
+    const logger = testLogger();
+    await expect(
+      runGenerate({ input: 'spec.json', output: 'out' }, logger),
+    ).resolves.toBe(EXIT_CODES.success);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Generated 1 files into out with https://example.com/wow.config.json',
+    );
+  });
 });
 
 describe('generateAction', () => {
