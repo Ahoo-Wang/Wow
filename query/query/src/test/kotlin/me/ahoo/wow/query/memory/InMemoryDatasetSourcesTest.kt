@@ -310,7 +310,9 @@ class InMemoryDatasetSourcesTest {
                 .message.assert().contains("__access_c__raw")
             // Whatever the restriction: none (a service's call), or one that admits nothing.
             assertThrows<QuerySchemaValidationException> { masking(MatchAllFilter, listOf(recordless)).read() }
+                .message.assert().contains("__access_c__raw")
             assertThrows<QuerySchemaValidationException> { masking(MatchNoneFilter, listOf(recordless)).read() }
+                .message.assert().contains("__access_c__raw")
             val attributeless = row("x3", "east", customer = "u-1", name = "Zed").apply { remove("__access_c_owner") }
             assertThrows<QuerySchemaValidationException> {
                 masking(EqualFilter(owner, "u-1"), listOf(attributeless)).read()
@@ -366,6 +368,23 @@ class InMemoryDatasetSourcesTest {
         }
         assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(datasetOf(orders, undeclared)) }
             .message.assert().contains("customer_nmae")
+        // Nor an object with its own properties: its fields are below it.
+        val structured = QueryDataset.of(datasetType) {
+            tenant("tenant_id")
+            owner("owner_id")
+            identity("order_id")
+            storage(InMemoryDatasetStorage.binding(datasetType.name))
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("owner_id") { types(QueryValueType.STRING) }
+            field("order_id") { types(QueryValueType.STRING) }
+            field("customer_name") {
+                kind(QueryValueKind.OBJECT)
+                property("first") { types(QueryValueType.STRING) }
+            }
+            accessSource(customers())
+        }
+        assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(structured) }
+            .message.assert().contains("customer_name")
     }
 
     @Test

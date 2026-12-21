@@ -25,6 +25,8 @@ import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -42,8 +44,9 @@ import tools.jackson.databind.node.ObjectNode
  * An attribute is compared on its inlined column: a `NULL` one holds no value, so `EXISTS` reads whether it has one,
  * as on PostgreSQL; the comparisons are the in-memory evaluator's, as for the access record of an aggregate a dataset is
  * bound to, so `CONTAINS_ALL` answers as on ClickHouse where the two differ (nothing to contain, or a scalar
- * attribute). A row that lacks a governed source's record column, or an attribute column a restriction compares, is
- * refused, as the SQL backends refuse a view that lacks it, and no inlined access column is answered.
+ * attribute). A row that lacks a governed source's record column, or, holding a record, an attribute column a
+ * restriction compares, is refused, as the SQL backends refuse a view that lacks it, and no inlined access column is
+ * answered.
  */
 internal class InMemoryDatasetSources private constructor(
     private val table: String,
@@ -161,15 +164,22 @@ internal class InMemoryDatasetSources private constructor(
          */
         fun of(dataset: QueryDataset, table: String): InMemoryDatasetSources? {
             val sources = dataset.scope.accessSources.takeIf { it.isNotEmpty() } ?: return null
-            val declared = dataset.declaration.fields.keys.map { it.path }
+            val declared = dataset.declaration.fields.mapKeys { it.key.path }
             maskedColumnsOf(dataset).forEach { column ->
-                require('.' !in column && column in declared && declared.none { it.startsWith("$column.") }) {
+                val field = declared[column]
+                require('.' !in column && field != null && !field.holdsFields()) {
                     "Dataset [${dataset.name}] masks [$column], which is no declared column of the in-memory table " +
                         "[$table]'s rows with nothing declared below it."
                 }
             }
             return InMemoryDatasetSources("the in-memory table $table", sources)
         }
+
+        /** Whether [this] declares fields of its own: properties, a map's values, or those of its elements. */
+        private fun QueryFieldDeclaration.holdsFields(): Boolean =
+            (properties as? DeclarationValue.Set)?.value?.isNotEmpty() == true ||
+                (additionalProperties as? DeclarationValue.Set)?.value != null ||
+                (items as? DeclarationValue.Set)?.value?.holdsFields() == true
 
         /** The columns of [dataset] a `MASK_COLUMNS` source may empty. */
         fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
