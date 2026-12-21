@@ -25,6 +25,7 @@ import type {
   WowCatalogModelKind,
 } from '../core/contract.js';
 import { ownValue, setOwnKey } from '../core/ownKeys.js';
+import { readableMetrics } from './redact.js';
 import {
   type CommandSafetyClass,
   type FindCommandResult,
@@ -206,7 +207,7 @@ export function summarizeDescriptor(
     constraints: descriptor.constraints,
     ...(descriptor.metrics === undefined
       ? {}
-      : { metrics: descriptor.metrics }),
+      : { metrics: readableMetrics(descriptor) }),
     ...(descriptor.access === undefined ? {} : { access: descriptor.access }),
   }) as ToolJsonObject;
 }
