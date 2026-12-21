@@ -185,11 +185,7 @@ internal class AccessPredicates(
         is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { compile(it) }
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
         is NorFilter -> ClickHouseFilterCompiler.nor(filter.operands.map(::compile))
-        is EqualFilter -> if (filter.value == null) {
-            isNull(attributeOf(filter.field), true)
-        } else {
-            holds(attributeOf(filter.field), listOf(filter.value))
-        }
+        is EqualFilter -> holds(attributeOf(filter.field), listOf(filter.value))
         is InFilter -> holds(attributeOf(filter.field), filter.values)
         is ContainsAllFilter -> holdsAll(attributeOf(filter.field), filter.values)
         is StartsWithFilter -> startsWith(attributeOf(filter.field), filter.value)
@@ -241,19 +237,21 @@ internal class AccessPredicates(
         "${attribute.column} ${if (none) "IS NULL" else "IS NOT NULL"}"
     }
 
-    /** [values] of [attribute]'s type, bound; a null or wrong-typed operand holds of no value of it. */
+    /** [values] of [attribute]'s type, bound; a value of another valid access type holds of no value of it. */
     private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values.mapNotNull { value ->
-        val normalized = normalizeOperand(attribute.element, value) ?: return@mapNotNull null
-        parameters.bind(normalized, attribute.element.parameter)
+        val (type, serialized) = classifyOperand(value)
+        if (type != attribute.element) return@mapNotNull null
+        parameters.bind(serialized, attribute.element.parameter)
     }
 
-    private fun normalizeOperand(expected: TypeOf, value: Any?): String? = when (expected) {
-        TypeOf.STRING -> value as? String
-        TypeOf.INTEGER -> when (value) {
-            is Byte, is Short, is Int, is Long -> value.toLong().toString()
-            else -> null
+    private fun classifyOperand(value: Any?): Pair<TypeOf, String> = when (value) {
+        is String -> TypeOf.STRING to value
+        is Byte, is Short, is Int, is Long -> TypeOf.INTEGER to value.toLong().toString()
+        is Boolean -> TypeOf.BOOLEAN to value.toString()
+        else -> {
+            val typeName = value?.javaClass?.simpleName ?: "null"
+            throw QueryViolation.StorageUnsupported("an access restriction operand of type [$typeName]").rejection()
         }
-        TypeOf.BOOLEAN -> (value as? Boolean)?.toString()
     }
 
     private fun jsonType(attribute: Attribute): String = "JSONType($rawExpr, ${attribute.key})"

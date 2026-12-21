@@ -58,6 +58,7 @@ import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryValueType
@@ -592,7 +593,7 @@ class ClickHouseInlinedAccessSqlTest {
     }
 
     @Test
-    fun `AccessPredicates handles Int operands, null EqualFilter, type mismatches, and ContainsAllFilter`() {
+    fun `AccessPredicates handles Int operands, cross-type mismatches, unsupported operands, and ContainsAllFilter`() {
         val typedTable = ClickHouseTable(
             database = "bi",
             name = "ds_typed",
@@ -609,9 +610,12 @@ class ClickHouseInlinedAccessSqlTest {
         predicates.compile(EqualFilter(QueryField("level"), 3)).assert().contains("`__access_o_level` IN ({p")
         predicates.compile(EqualFilter(QueryField("level"), "not-a-number")).assert().isEqualTo("0")
         predicates.compile(EqualFilter(QueryField("active"), "yes")).assert().isEqualTo("0")
-        predicates.compile(EqualFilter(QueryField("department"), null)).assert()
-            .isEqualTo("`__access_o_department` IS NULL")
-        predicates.compile(EqualFilter(QueryField("groups"), null)).assert().contains("JSONType(").contains("= 'Null'")
+        assertThrows<QuerySchemaValidationException> {
+            predicates.compile(EqualFilter(QueryField("department"), null))
+        }.message.assert().contains("[null]")
+        assertThrows<QuerySchemaValidationException> {
+            predicates.compile(EqualFilter(QueryField("level"), 1.5))
+        }.message.assert().contains("[Double]")
         predicates.compile(ContainsAllFilter(QueryField("groups"), listOf("g1", "g2"))).assert()
             .contains("hasAll(`__access_o_groups`")
         predicates.compile(ContainsAllFilter(QueryField("groups"), listOf(1L))).assert().isEqualTo("0")
