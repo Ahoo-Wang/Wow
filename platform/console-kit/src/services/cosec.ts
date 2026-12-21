@@ -19,6 +19,7 @@ import type {
 import {
   AUTHORIZATION_RESPONSE_INTERCEPTOR_ORDER,
   CoSecConfigurer,
+  IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY,
   type TokenRefresher,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
@@ -50,14 +51,19 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
   readonly order = AUTHORIZATION_RESPONSE_INTERCEPTOR_ORDER - 1;
 
   constructor(
-    private readonly onUnauthorized: () => void,
+    private readonly onUnauthorized: (exchange: FetchExchange) => void,
     name = "ConsoleSignOutOnUnauthorized",
   ) {
     this.name = name;
   }
 
   intercept(exchange: FetchExchange): void {
-    if (exchange.response?.status === UNAUTHORIZED) this.onUnauthorized();
+    if (exchange.response?.status !== UNAUTHORIZED) return;
+    // The console holds no refresh token; keep CoSec's response interceptor
+    // from attempting a refresh or replaying a stale 401 request under a
+    // newer caller's token.
+    exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);
+    this.onUnauthorized(exchange);
   }
 }
 
@@ -70,7 +76,7 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
 export function withCoSec(
   fetcher: Fetcher,
   tokens: TokenStorage,
-  onUnauthorized: () => void,
+  onUnauthorized: (exchange: FetchExchange) => void,
   interceptorName?: string,
 ): Fetcher {
   new CoSecConfigurer({

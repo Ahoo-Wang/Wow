@@ -127,10 +127,10 @@ export function createCatalogServices(
   fetcher: Fetcher = new Fetcher({ baseURL: "" }),
   config: ConsoleConfig = DEFAULT_CONSOLE_CONFIG,
 ): CatalogServices {
-  // A 401 signs out whoever was calling — a token the gateway or the
-  // service refused, or a caller of headers a deployment does not read —
-  // and the sign-in page says which.
-  withCoSec(fetcher, tokens, () => callers.refused());
+  // A 401 signs out only the caller whose credentials the refused request
+  // carried — a token the gateway or the service refused, or a caller of
+  // headers a deployment does not read — and the sign-in page says which.
+  withCoSec(fetcher, tokens, (exchange) => callers.refused(exchange));
   fetcher.interceptors.request.use(callerHeaders(callers.get));
   const sources = catalogSources(fetcher);
   const settings = settingsStore(fetcher);

@@ -11,9 +11,12 @@
  * limitations under the License.
  */
 
-import type { RequestInterceptor } from "@ahoo-wang/fetcher";
+import type { FetchExchange, RequestInterceptor } from "@ahoo-wang/fetcher";
 import { developmentCaller } from "@ahoo-wang/wow-client";
-import type { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
+  type TokenStorage,
+} from "@ahoo-wang/cosec-fetcher";
 
 /**
  * Who calls a platform console service. A deployment (the server's `cosec`
@@ -129,6 +132,9 @@ export interface CallerStoreOptions {
   readonly tokenDefaultTenant?: string;
 }
 
+const CALLER_HEADERS_ATTRIBUTE = "Wow-Console-Caller-Headers";
+const BEARER_PREFIX = "Bearer ";
+
 /**
  * The caller in force, and who listens for a change: the CoSec token's when
  * one is signed in (`tokens`, kept where CoSec front ends keep it, so a single
@@ -139,7 +145,10 @@ export class ConsoleCallerStore {
   private readonly storageKey: string;
   private readonly tokenDefaultTenant: string;
   private headers: ConsoleCaller | null;
+  private observedToken: string | null;
   private caller: ConsoleCaller | null;
+  private notifiedCaller: ConsoleCaller | null;
+  private notifyScheduled = false;
   private why: SignedOut | null = null;
   private readonly listeners = new Set<() => void>();
 
@@ -152,29 +161,43 @@ export class ConsoleCallerStore {
     this.tokenDefaultTenant =
       options.tokenDefaultTenant ?? COSEC_DEFAULT_TENANT;
     this.headers = readCaller(this.read());
+    this.observedToken = this.rawToken();
     this.caller = this.current();
+    this.notifiedCaller = this.caller;
     if (this.caller?.via === "cosec") this.keep(null);
     // The token is shared with other tabs and CoSec front ends, and the
     // requests read it from storage: who the console says is calling follows
-    // a sign-in or sign-out made there.
+    // a sign-in or sign-out made there. Run right after KeyStorage's cache
+    // handler, and reconcile on read so no request or snapshot observes the
+    // new token alongside the earlier caller in between.
     this.tokens?.addListener({
       name: this.storageKey,
+      order: -Number.MAX_SAFE_INTEGER + 1,
       handle: () => this.tokensChanged(),
     });
   }
 
-  get = (): ConsoleCaller | null => this.caller;
+  get = (): ConsoleCaller | null => {
+    if (this.reconcileTokens()) this.scheduleNotify();
+    return this.caller;
+  };
 
   /** Why the console was last signed out, until a caller is named again. */
-  signedOut = (): SignedOut | null => this.why;
+  signedOut = (): SignedOut | null => {
+    if (this.reconcileTokens()) this.scheduleNotify();
+    return this.why;
+  };
 
   /**
-   * Signs out after the service answered 401: the caller in force, CoSec's
-   * or of headers, is let go, and `why` is said on the sign-in page.
+   * Signs out after the service answered 401: when `exchange` is given, only
+   * if the refused request carried the credentials still in force; otherwise
+   * whoever is in force is let go, and `why` is said on the sign-in page.
    */
-  refused(): void {
+  refused(exchange?: FetchExchange): void {
+    if (this.reconcileTokens()) this.scheduleNotify();
     const caller = this.caller;
     if (!caller) return;
+    if (exchange && !this.matchesRefused(caller, exchange)) return;
     const why: SignedOut =
       caller.via !== "cosec"
         ? "headers-refused"
@@ -236,20 +259,71 @@ export class ConsoleCallerStore {
     return tokenCaller(this.tokens, this.tokenDefaultTenant) ?? this.headers;
   }
 
-  private tokensChanged(): void {
+  private rawToken(): string | null {
+    return this.tokens?.get()?.access.token ?? null;
+  }
+
+  private matchesRefused(
+    caller: ConsoleCaller,
+    exchange: FetchExchange,
+  ): boolean {
+    const sentAuthorization = exchange.attributes?.get(
+      AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
+    );
+    if (
+      typeof sentAuthorization === "string" &&
+      sentAuthorization.startsWith(BEARER_PREFIX)
+    ) {
+      const sentToken = sentAuthorization.slice(BEARER_PREFIX.length);
+      return caller.via === "cosec" && this.rawToken() === sentToken;
+    }
+    const sentHeaders = exchange.attributes?.get(CALLER_HEADERS_ATTRIBUTE);
+    if (typeof sentHeaders === "string") {
+      return caller.via !== "cosec" && callerKey(caller) === sentHeaders;
+    }
+    return false;
+  }
+
+  private reconcileTokens(): boolean {
+    if (!this.tokens) return false;
+    const token = this.rawToken();
+    if (token === this.observedToken) return false;
+    const previous = this.caller;
+    this.observedToken = token;
     const next = this.current();
-    if (sameCaller(next, this.caller)) return;
+    if (sameCaller(next, previous)) return false;
     // A token signed in with ends a caller of headers, here as where it was.
     if (next?.via === "cosec") this.keep(null);
     // A token let go once it ran out (the client drops one it cannot
     // refresh) is said to have expired; another tab's sign-out says nothing.
     if (next) this.why = null;
-    else if (this.caller && expired(this.caller)) this.why = "expired";
-    this.changed();
+    else if (previous && expired(previous)) this.why = "expired";
+    this.caller = next;
+    return true;
+  }
+
+  private scheduleNotify(): void {
+    if (this.notifyScheduled) return;
+    this.notifyScheduled = true;
+    queueMicrotask(() => this.flushNotify());
+  }
+
+  private flushNotify(): void {
+    this.notifyScheduled = false;
+    if (sameCaller(this.caller, this.notifiedCaller)) return;
+    this.notifiedCaller = this.caller;
+    for (const listener of this.listeners) listener();
+  }
+
+  private tokensChanged(): void {
+    this.reconcileTokens();
+    this.flushNotify();
   }
 
   private changed(): void {
+    this.observedToken = this.rawToken();
     this.caller = this.current();
+    this.notifiedCaller = this.caller;
     for (const listener of this.listeners) listener();
   }
 
@@ -304,11 +378,27 @@ function safeStorage(): Storage | null {
 export function callerHeaders(
   caller: () => ConsoleCaller | null,
 ): RequestInterceptor {
-  return developmentCaller(() => {
-    const current = caller();
-    if (!current || current.via === "cosec") return null;
-    return { user: current.user, tenant: current.tenant, roles: current.roles };
-  });
+  let asking: ConsoleCaller | null = null;
+  const headers = developmentCaller(() =>
+    asking
+      ? { user: asking.user, tenant: asking.tenant, roles: asking.roles }
+      : null,
+  );
+  return {
+    name: headers.name,
+    order: headers.order,
+    intercept(exchange: FetchExchange): void {
+      const current = caller();
+      if (!current || current.via === "cosec") return;
+      asking = current;
+      try {
+        headers.intercept(exchange);
+      } finally {
+        asking = null;
+      }
+      exchange.attributes?.set(CALLER_HEADERS_ATTRIBUTE, callerKey(current));
+    },
+  };
 }
 
 function expired(caller: ConsoleCaller): boolean {
