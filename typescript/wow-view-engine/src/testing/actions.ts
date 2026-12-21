@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import type { FieldOption, RecordKey } from '../model/index.js';
+import type {
+  DataViewDefinition,
+  FieldOption,
+  RecordKey,
+} from '../model/index.js';
+import { actionsOver } from '../runtime/actionNeeds.js';
 import {
   actionState,
   choiceOf,
@@ -41,6 +46,13 @@ export interface ActionHarnessOptions {
    * fixes the moment with `() => new Date(at)`.
    */
   now?: () => Date;
+  /**
+   * The view the records are read from, as the surface is given it: an
+   * action that `needs` a field is refused where its definition masks that
+   * field or never hands it out (`actionsOver`), so the harness says what
+   * the screen does.
+   */
+  runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
 /** One action on one record, as the row, the menu and the detail draw it. */
@@ -140,11 +152,12 @@ export interface ActionHarness {
 export function actionHarness(
   list: RecordActions,
   rows: readonly RecordRow[],
-  { now: clock = () => new Date() }: ActionHarnessOptions = {},
+  { now: clock = () => new Date(), runtime = null }: ActionHarnessOptions = {},
 ): ActionHarness {
+  const rules = actionsOver(list, runtime) ?? list;
   const byKey = new Map(rows.map(row => [row.key, row]));
   const find = (id: string): RecordAction => {
-    const action = list.find(each => each.id === id);
+    const action = rules.find(each => each.id === id);
     if (!action) throw new Error(`No action "${id}".`);
     return action;
   };
@@ -159,8 +172,8 @@ export function actionHarness(
     return row;
   };
   return {
-    ids: list.map(action => action.id),
-    at: place => offeredAt(list, place).map(action => action.id),
+    ids: rules.map(action => action.id),
+    at: place => offeredAt(rules, place).map(action => action.id),
     state: (id, key, input) => {
       const action = find(id);
       const now = clock();
@@ -254,7 +267,7 @@ export function actionHarness(
       return missingInput(action, pressed(action, input));
     },
     changesAt: key =>
-      nextChange(list, key === undefined ? rows : [rowOf(key)], clock()),
+      nextChange(rules, key === undefined ? rows : [rowOf(key)], clock()),
     run: (id, key, input, options = {}) => {
       const action = find(id);
       return runOne(action, byKey.get(key), pressed(action, input), clock(), {

@@ -16,14 +16,16 @@
  * state is asked of it, and the record says why (#10154).
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, renderHook, screen } from '@testing-library/react';
 import type { DatasetActionsClient } from '@ahoo-wang/wow-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DataViewDefinition } from '../src/index.js';
+import { useRecordActions } from '../src/react/useRecordActions.js';
 import { recordProjection } from '../src/record/compile.js';
 import { actionsOver } from '../src/runtime/actionNeeds.js';
 import { actionState, splitFor } from '../src/runtime/actions.js';
 import { datasetReferenceActions } from '../src/runtime/datasetActions.js';
+import { actionHarness } from '../src/testing/actions.js';
 import { buildAutoStateDetail } from '../src/ui/workbench/AutoStateDetail.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
 
@@ -133,6 +135,71 @@ describe('an action on the entity a record names', () => {
     ];
     const [over] = actionsOver(refusing, { definition: definition() })!;
     expect(actionState(over!, row, now).reason).toBe('Closed');
+  });
+});
+
+describe("a host's own surface and its tests", () => {
+  const masked = { definition: definition({ maskedColumns: ['tenant'] }) };
+  const table = {
+    rows: [row],
+    selection: [],
+    selectedRows: [],
+    select: () => {},
+    refresh: () => {},
+  };
+
+  it('refuse the action where they are given the view', () => {
+    const { actions } = blockAction();
+    const { result } = renderHook(() =>
+      useRecordActions({ actions, table, runtime: masked }),
+    );
+    const [view] = result.current.forRow(row, 'row');
+    expect(view).toMatchObject({ available: false });
+    expect(view!.reason).toContain('label.action.target-withheld');
+    const harness = actionHarness(actions, [row], {
+      now: () => now.now,
+      runtime: masked,
+    });
+    expect(harness.state(actions[0]!.id, 'o-1')).toMatchObject(WITHHELD);
+  });
+
+  it('take the actions as declared without it', () => {
+    const { actions } = blockAction();
+    const { result } = renderHook(() => useRecordActions({ actions, table }));
+    expect(result.current.forRow(row, 'row')[0]).toMatchObject({
+      available: true,
+    });
+  });
+});
+
+describe('what an action needs', () => {
+  it('counts a column the dataset masks that the view does not declare', () => {
+    const base = definition({ maskedColumns: ['region'] });
+    const [over] = actionsOver(
+      [{ id: 'move', label: 'Move', needs: ['region'], run: vi.fn() }],
+      { definition: base },
+    )!;
+    expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
+  });
+
+  it('counts a path inside a masked field as that field', () => {
+    const [over] = actionsOver(
+      [{ id: 'move', label: 'Move', needs: ['tenant.id'], run: vi.fn() }],
+      { definition: definition({ maskedColumns: ['tenant'] }) },
+    )!;
+    expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
+  });
+
+  it('reads a frozen action of the host without throwing', () => {
+    const frozen = Object.freeze({
+      id: 'note',
+      label: 'Note',
+      needs: ['tenant'],
+      available: () => true as const,
+      run: vi.fn(),
+    });
+    const [over] = actionsOver([frozen], { definition: definition() })!;
+    expect(actionState(over!, row, now).available).toBe(true);
   });
 });
 

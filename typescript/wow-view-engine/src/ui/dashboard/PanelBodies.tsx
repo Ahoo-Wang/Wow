@@ -222,7 +222,7 @@ export function RecordPanel({
             : {
                 move: kanbanMove(
                   surface.controller,
-                  host?.actions,
+                  surface.rules,
                   kanban.spec?.lane,
                 ),
               })}

@@ -166,6 +166,7 @@ export declare function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime
 | `refresh` | What reading the view again after a command means here: the table's own by default; a board's record panel reads the whole board again |
 | `also` | Records shown beyond the table's page — a record detail opened by a link — whose actions are drawn and whose availability can change on its own as well |
 | `onError` | Told of what a command threw on a record, as it was thrown — not of an action's own refusal, nor of an abort |
+| `runtime` | The view the records are read from: an action that `needs` a field is refused, with why, where the view's definition as it reads now masks that field or never hands it out; without it the actions are taken as declared |
 
 `RecordActionSlots` (`global`, `bulk`, `row` render functions) are the slots: the host's markup drawn after the declared actions.
 
@@ -179,6 +180,7 @@ export interface RecordActionsOptions {
   environment?: Pick<RuntimeEnvironment, 'now'>;
   onError?(error: unknown, context: ActionFailureContext): void;
   refresh?(): void;
+  runtime?: { readonly definition: DataViewDefinition } | null;
   table: RecordActionTable;
 }
 

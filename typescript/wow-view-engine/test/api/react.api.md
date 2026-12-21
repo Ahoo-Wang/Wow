@@ -3169,6 +3169,9 @@ export interface RecordActionsOptions {
     environment?: Pick<RuntimeEnvironment, 'now'>;
     onError?(error: unknown, context: ActionFailureContext): void;
     refresh?(): void;
+    runtime?: {
+        readonly definition: DataViewDefinition;
+    } | null;
     // (undocumented)
     table: RecordActionTable;
 }

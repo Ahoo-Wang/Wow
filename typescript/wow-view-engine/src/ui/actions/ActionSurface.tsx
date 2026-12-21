@@ -79,6 +79,8 @@ interface ActionSurfaceOptions {
 /** What a record surface draws of its actions, each where it goes. */
 interface ActionSurface {
   controller: KeyedRecordActions;
+  /** The actions as the controller asks them: masked fields read in. */
+  rules: RecordActions | undefined;
   /** A record's actions, in its row or card; `undefined` when it has none. */
   row?(row: RecordRow): ReactNode;
   /** A record's actions in its detail; `undefined` when it has none. */
@@ -285,6 +287,7 @@ export function useActionSurface({
 
   return {
     controller,
+    rules,
     ...optional('row', drawRow('row')),
     ...optional('detail', drawRow('detail')),
     ...optional('bulk', drawBulk),

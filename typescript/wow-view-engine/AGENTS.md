@@ -473,6 +473,7 @@ src/
     openConditions.ts         — The condition blocks open over a runtime's draft that name nothing yet (#7918): a block registers `openCondition` while open; every press that runs or stores the draft calls `settleOpenConditions` first, and an open, empty block writes the empty group then
     useAutoRefresh.ts         — `RefreshController`: refresh now, the cadence ladder cut to the limits, the countdown
     actionFieldOptions.ts     — `useActionFieldOptions`: resolves `ActionFormField.optionsFor` per pending dialog opening (sync or async with `AbortSignal`, retry and stale selection pruning, UI-38)
+    actionValue.ts            — `actionValueOf`: the words a choice's (or a single dynamic-option field's) `{value}` is said with, the option picked
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     pressedRecords.ts         — The records of a pressed action: as they were pressed (what `run` is handed), and the newest read of each, asked again at its turn (`useNewestRecords`, #9963)

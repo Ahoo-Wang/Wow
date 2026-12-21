@@ -166,6 +166,7 @@ export declare function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime
 | `refresh` | 命令之后「重读视图」在这里是什么意思：缺省是表格自己的；仪表盘的记录面板重读整块仪表盘 |
 | `also` | 表格当前页以外显示的记录——由链接打开的记录详情——它们的操作也要画，可用性也会自己变化 |
 | `onError` | 命令在某条记录上抛出的东西，原样告诉宿主——不包括操作自己的拒绝，也不包括中止 |
+| `runtime` | 记录读自的视图：操作 `needs` 的字段，视图定义此刻把它遮蔽或从不交出时，操作被拒绝并说明原因；不传则按声明对待 |
 
 `RecordActionSlots`（`global`、`bulk`、`row` 三个渲染函数）是插槽：画在声明的操作之后的宿主标记。
 
@@ -179,6 +180,7 @@ export interface RecordActionsOptions {
   environment?: Pick<RuntimeEnvironment, 'now'>;
   onError?(error: unknown, context: ActionFailureContext): void;
   refresh?(): void;
+  runtime?: { readonly definition: DataViewDefinition } | null;
   table: RecordActionTable;
 }
 

@@ -103,6 +103,9 @@ export function actionHarness(list: RecordActions, rows: readonly ActionRow[], i
 // @public (undocumented)
 export interface ActionHarnessOptions {
     now?: () => Date;
+    runtime?: {
+        readonly definition: DataViewDefinition;
+    } | null;
 }
 
 // @public

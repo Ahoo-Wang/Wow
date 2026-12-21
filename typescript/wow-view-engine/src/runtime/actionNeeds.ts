@@ -19,6 +19,7 @@
  */
 
 import {
+  isMaskedColumn,
   isMaskedField,
   text,
   type DataViewDefinition,
@@ -36,10 +37,13 @@ export function isFieldUnsaid(
   name: string,
   definition: DataViewDefinition,
 ): boolean {
-  const field = definition.fields.find(each => each.name === name);
-  return (
-    field !== undefined &&
-    (field.projectable === false || isMaskedField(field, definition.access))
+  // A column the dataset masks counts whether or not the view declares it,
+  // and a path inside a field counts as that field does.
+  if (isMaskedColumn(name, definition.access)) return true;
+  return definition.fields.some(
+    field =>
+      (field.name === name || name.startsWith(`${field.name}.`)) &&
+      (field.projectable === false || isMaskedField(field, definition.access)),
   );
 }
 
@@ -61,6 +65,9 @@ export function actionsOver(
         ? WITHHELD_TARGET
         : (action.available?.(row, context) ?? true);
     // The action itself stays underneath, every member of it read through.
-    return Object.assign(Object.create(action) as RecordAction, { available });
+    // Defined, not assigned, so a frozen action's own `available` is no bar.
+    return Object.create(action, {
+      available: { value: available, enumerable: true },
+    }) as RecordAction;
   });
 }
