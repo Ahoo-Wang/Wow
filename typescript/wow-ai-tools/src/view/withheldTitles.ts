@@ -24,7 +24,7 @@ import type {
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import { resolvePanelDefinition, withholdsAny } from './lookupModes.js';
-import { isRecordObject } from './text.js';
+import { isRecordObject, resolveText } from './text.js';
 import { withheldOnPanel } from './withheldBoard.js';
 import {
   asHeld,
@@ -166,20 +166,26 @@ export function safeListedTitle(
 
 /**
  * The title a tool says a view it switched to has: the view's, or its
- * definition's where the view's, a text the user wrote, is withheld
- * (`listedTitleWithheld`); a declared view's title is its author's.
+ * definition's where the view's, read as words, is withheld
+ * (`listedTitleWithheld`, over the config the list carries).
  */
 export function switchedTitle<T>(
   title: T,
   instanceId: string,
   binding: {
+    readonly engine?: ViewEngine;
     readonly listViews?: () => readonly { id: string; config?: ViewConfig }[];
     readonly runtime: { readonly definition: ViewDefinition };
   },
 ): T | ViewDefinition['title'] {
-  if (typeof title !== 'string') return title;
   const listed = binding.listViews?.().find(view => view.id === instanceId);
-  return listedTitleWithheld(title, listed?.config, binding.runtime.definition)
+  const words = resolveText(
+    title as Parameters<typeof resolveText>[0],
+    undefined,
+    undefined,
+    binding.engine,
+  );
+  return listedTitleWithheld(words, listed?.config, binding.runtime.definition)
     ? binding.runtime.definition.title
     : title;
 }

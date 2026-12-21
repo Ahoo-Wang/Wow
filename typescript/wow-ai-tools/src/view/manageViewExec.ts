@@ -17,7 +17,12 @@ import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { sameCaller } from '@ahoo-wang/wow-view-engine/spi';
 import type { WriteHandle } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ViewManagePolicy } from './types.js';
-import { formatUnknownArg, toolError, toToolJsonObject } from './text.js';
+import {
+  formatUnknownArg,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 import { listedTitleWithheld, safeViewTitle } from './withheldTitles.js';
 
 /** Supported `view_manage` action names. */
@@ -301,7 +306,11 @@ async function executeSaveAndCopyActions(
         ok: true,
         action,
         instanceId: saved.id,
-        title: listedTitleWithheld(saved.title, saved.config, opened.definition)
+        title: listedTitleWithheld(
+          resolveText(saved.title, undefined, undefined, engine),
+          saved.config,
+          opened.definition,
+        )
           ? opened.definition.title
           : saved.title,
         scope: saved.scope,

@@ -19,7 +19,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { safeListedTitle } from '../../src/view/withheldTitles.js';
+import type { ToolJsonObject } from '../../src/core/contract.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/view/index.js';
+import { toolCtx } from './withheldFixture.js';
+import {
+  safeListedTitle,
+  switchedTitle,
+} from '../../src/view/withheldTitles.js';
 import { ordersDefinition, recordConfig } from '../fixtures.js';
 import {
   engineOf,
@@ -123,5 +132,61 @@ describe('a listed view’s title', () => {
         ),
       ),
     ).toContain('Team');
+  });
+
+  it('is judged when a tool switches to the view', () => {
+    const definition = withheld();
+    const binding = (config?: typeof onPhone) => ({
+      listViews: () => [{ id: 'v1', ...(config ? { config } : {}) }],
+      runtime: { definition },
+    });
+    expect(switchedTitle(`Orders · ${PHONE}`, 'v1', binding(onPhone))).toBe(
+      definition.title,
+    );
+    expect(switchedTitle('Team', 'v1', binding(onPhone))).toBe('Team');
+    expect(switchedTitle('Team', 'v1', binding())).toBe(definition.title);
+  });
+
+  it('is not said by the views or the declared views the catalog lists', async () => {
+    const definition = orders(
+      { sensitivity: pii },
+      {
+        views: [
+          { id: 'vip', title: `VIP ${PHONE}`, config: onPhone },
+          { id: 'team', title: 'Team', config: onPhone },
+        ],
+      },
+    );
+    const engine = engineOf(definition);
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const catalog = createViewEngineTools({
+      registry,
+      profile: 'readonly',
+    }).find(tool => tool.name === 'catalog_discover')!;
+    const call = async (args: ToolJsonObject) =>
+      JSON.stringify(await catalog.execute(args, toolCtx()));
+    const views = await call({
+      action: 'list',
+      scope: 'views',
+      definitionId: 'orders',
+    });
+    expect(views).not.toContain(PHONE);
+    expect(views).toContain('Team');
+    // A keyword is matched against the title the assistant may read.
+    expect(
+      await call({
+        action: 'list',
+        scope: 'views',
+        definitionId: 'orders',
+        keyword: PHONE,
+      }),
+    ).not.toContain('system:orders:vip');
+    const schema = await call({
+      action: 'view_schema',
+      definitionId: 'orders',
+    });
+    expect(schema).not.toContain(PHONE);
+    expect(schema).toContain('Team');
   });
 });
