@@ -254,8 +254,9 @@ class SourcedRevisionTest {
         const val SHIPPED = "sales.order.Shipped"
         val SHIPPING = SubscriptionId(BANK, "Shipping.onShipped")
 
-        /** What an operator is told of a record older than the contract, which no later contract reads. */
-        const val OLDER_REASON = "'$SHIPPED' is at revision 1 while the contract declares revision 2 an earlier " +
-            "revision no later contract reads skip the entry or read it with a handler of the whole stream"
+        /** What an operator is told of a record older than the contract, whose class carries no upgrade from it. */
+        const val OLDER_REASON = "'$SHIPPED' is at revision 1 while the contract declares revision 2 whose class reads " +
+            "from revision 2 take a contract whose class carries an upgrade from it then retry or skip the entry or " +
+            "read it with a handler of the whole stream"
     }
 }

@@ -64,8 +64,9 @@ internal enum class RuntimePhrase {
     IS_AT_REVISION,
     WHILE_THE_CONTRACT_DECLARES_REVISION,
     RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION,
-    AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
-    SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
+    WHOSE_CLASS_READS_FROM_REVISION,
+    TAKE_A_CONTRACT_WHOSE_CLASS_CARRIES_AN_UPGRADE_FROM_IT_THEN_RETRY,
+    OR_SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
     RECEIPTS_TOPIC,
     IS_MISSING_WHILE_THE_BROKER_ANSWERS,
     CREATE_IT_THEN_RETRY,
@@ -80,8 +81,8 @@ internal enum class RuntimePhrase {
  * from a context that reads no receipts ([UnreadReceiptsException]), by the handler, the command's class and its
  * target's context; and another context's event a typed handler takes at a revision its contract does not declare
  * ([PeerRevisionException], #7604), by the event's name, the revision found and the contract's, and what an operator
- * does: retry once the consumer holds the newer contract, or, for an earlier revision no later contract reads, skip
- * the entry or read it with a handler of the whole stream; and a receipt the command intake could not write while the
+ * does: retry once the consumer holds the newer contract, or, for an earlier revision, take a contract whose class
+ * carries an upgrade from it, skip the entry or read it with a handler of the whole stream; and a receipt the command intake could not write while the
  * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic, whether the node's admin
  * describes it as missing, and what an operator does: create it, or grant the node `Write` on it or wait until its
  * partitions take writes again, then retry. A topic's name the description does not take (longer than a name) is left
@@ -114,25 +115,7 @@ internal object RuntimeDescriptions : FailureDescriber {
             )
         }
 
-        is PeerRevisionException -> {
-            val then = if (failure.newer) {
-                listOf(RuntimePhrase.RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION)
-            } else {
-                listOf(
-                    RuntimePhrase.AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
-                    RuntimePhrase.SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
-                )
-            }
-            val parts = listOf(
-                FailureDescription.phrase(RuntimePhrase.PEER_EVENT),
-                FailureDescription.name(failure.name),
-                FailureDescription.phrase(RuntimePhrase.IS_AT_REVISION),
-                FailureDescription.code(failure.found.toLong()),
-                FailureDescription.phrase(RuntimePhrase.WHILE_THE_CONTRACT_DECLARES_REVISION),
-                FailureDescription.code(failure.declared.toLong()),
-            ) + then.map { FailureDescription.phrase(it) }
-            FailureDescription.of(*parts.toTypedArray())
-        }
+        is PeerRevisionException -> describe(failure)
 
         is UndeliverableReceiptException -> {
             val (what, then) = if (failure.missing) {
@@ -150,6 +133,34 @@ internal object RuntimeDescriptions : FailureDescriber {
         }
 
         else -> null
+    }
+
+    private fun describe(failure: PeerRevisionException): FailureDescription {
+        val then = if (failure.newer) {
+            listOf(
+                FailureDescription.phrase(RuntimePhrase.RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION)
+            )
+        } else {
+            listOf(
+                FailureDescription.phrase(RuntimePhrase.WHOSE_CLASS_READS_FROM_REVISION),
+                FailureDescription.code(failure.readsFrom.toLong()),
+                FailureDescription.phrase(
+                    RuntimePhrase.TAKE_A_CONTRACT_WHOSE_CLASS_CARRIES_AN_UPGRADE_FROM_IT_THEN_RETRY
+                ),
+                FailureDescription.phrase(
+                    RuntimePhrase.OR_SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM
+                ),
+            )
+        }
+        val parts = listOf(
+            FailureDescription.phrase(RuntimePhrase.PEER_EVENT),
+            FailureDescription.name(failure.name),
+            FailureDescription.phrase(RuntimePhrase.IS_AT_REVISION),
+            FailureDescription.code(failure.found.toLong()),
+            FailureDescription.phrase(RuntimePhrase.WHILE_THE_CONTRACT_DECLARES_REVISION),
+            FailureDescription.code(failure.declared.toLong()),
+        ) + then
+        return FailureDescription.of(*parts.toTypedArray())
     }
 }
 

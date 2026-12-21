@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateModelBuilder
+import me.ahoo.wow.kernel.EventUpgrade
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
@@ -113,9 +114,10 @@ internal object EventVersions {
      * The event a consumer holding [consumer]'s contract is promised for the row's event numbered [n] that [writer]
      * committed, whoever published it: N's class for a consumer on N, its values as N wrote them; for one on N+1, N+1's
      * class, with the value N+1's upgrade writes into a commit of N (`sku = none`, no note) or N+1's own (`sku`,
-     * `noted`), and the card masked where N+1's publisher masks it. Null for a consumer whose contract retired the event.
+     * `noted`), and the card masked where N+1's [publisher] masks it. Null for a consumer whose contract retired the
+     * event.
      */
-    fun promised(row: EventRow, consumer: Version, writer: Version, n: Int): CartEvent? {
+    fun promised(row: EventRow, consumer: Version, writer: Version, publisher: Version, n: Int): CartEvent? {
         if (consumer == Version.N) return CartEvent.ItemAdded(n)
         val sku = if (writer == Version.N) UPGRADED else SKU
         return when (row) {
@@ -123,9 +125,9 @@ internal object EventVersions {
             EventRow.REVISION -> CartEvent.ItemAddedSku(n, sku)
             EventRow.RENAME_AND_REVISION -> CartEvent.ItemPutSku(n, sku)
             EventRow.OPTIONAL_PROPERTY -> CartEvent.ItemAddedNoted(n, if (writer == Version.N) null else NOTE)
-            // Only N+1 publishes it to a consumer on N+1: a record of N at revision 1 parks there. The test mask writes
-            // its mask whether the card is there or not, so a commit of N reads masked too.
-            EventRow.SENSITIVE_ADDED -> CartEvent.ItemAddedCard(n, MASKED)
+            // N+1's publisher writes its mask whether the card is there or not, so a commit of N it publishes reads
+            // masked too. A commit of N that N publishes, at revision 1, has no card, and its upgrade adds none (#7644).
+            EventRow.SENSITIVE_ADDED -> CartEvent.ItemAddedCard(n, if (publisher == Version.N) null else MASKED)
             EventRow.RETIRED -> null
         }
     }
@@ -182,6 +184,24 @@ internal object EventVersions {
         }
     }
 
+    /** N+1's upgrade from revision 1 of `revision` and `rename-and-revision`: the value it writes, `sku = none`. */
+    private val ADD_SKU = EventUpgrade { (it as ObjectNode).deepCopy().put(SKU, UPGRADED) }
+
+    /** N+1's upgrade from revision 1 of `sensitive-added`: a record of N has no card, and gains none. */
+    private val KEEP = EventUpgrade { it }
+
+    /**
+     * The upgrade from revision 1 that N+1's class of [row] carries on itself (#7644), by the class: the one its
+     * model upgrades the log's records with, and the one a consumer holding N+1's contract binds, as the compiler
+     * binds a class's `@Upgrade` functions for a typed handler of another context. Null where N+1 raises no revision.
+     */
+    fun travelling(row: EventRow): Pair<Class<*>, EventUpgrade>? = when (row) {
+        EventRow.REVISION -> CartEvent.ItemAddedSku::class.java to ADD_SKU
+        EventRow.RENAME_AND_REVISION -> CartEvent.ItemPutSku::class.java to ADD_SKU
+        EventRow.SENSITIVE_ADDED -> CartEvent.ItemAddedCard::class.java to KEEP
+        else -> null
+    }
+
     /** N+1's declarations of [row]: what the row changes, as the compiler writes the model from the annotations. */
     private fun AggregateModelBuilder<Cart>.newer(row: EventRow) {
         when (row) {
@@ -194,13 +214,13 @@ internal object EventVersions {
             EventRow.REVISION -> {
                 decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(CartEvent.ItemAddedSku(body.n, SKU)) }
                 evolve<CartEvent.ItemAddedSku>(ITEM_ADDED, revision = 2) { events++ }
-                upgrade<CartEvent.ItemAddedSku>(1) { (it as ObjectNode).deepCopy().put(SKU, UPGRADED) }
+                upgrade<CartEvent.ItemAddedSku>(1, ADD_SKU)
             }
 
             EventRow.RENAME_AND_REVISION -> {
                 decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(CartEvent.ItemPutSku(body.n, SKU)) }
                 evolve<CartEvent.ItemPutSku>(ITEM_PUT, revision = 2) { events++ }
-                upgrade<CartEvent.ItemPutSku>(1) { (it as ObjectNode).deepCopy().put(SKU, UPGRADED) }
+                upgrade<CartEvent.ItemPutSku>(1, ADD_SKU)
                 alias<CartEvent.ItemPutSku>(ITEM_ADDED)
             }
 
@@ -212,7 +232,7 @@ internal object EventVersions {
             EventRow.SENSITIVE_ADDED -> {
                 decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(CartEvent.ItemAddedCard(body.n, SECRET)) }
                 evolve<CartEvent.ItemAddedCard>(ITEM_ADDED, revision = 2) { events++ }
-                upgrade<CartEvent.ItemAddedCard>(1) { it }
+                upgrade<CartEvent.ItemAddedCard>(1, KEEP)
             }
 
             EventRow.RETIRED -> retired(ITEM_ADDED)

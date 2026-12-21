@@ -102,6 +102,11 @@ class ProcessorBinding<S> private constructor(
      * empty for a single-handler subscription.
      */
     val members: List<SagaMemberBinding<S, *>> = emptyList(),
+    /**
+     * The upgrades of the event classes of another context the handler takes, by class ([upgrading]): a published
+     * record of one at an earlier revision than its contract's is upgraded and read as the class, rather than refused.
+     */
+    val upgrades: Map<Class<*>, PeerUpgrades> = emptyMap(),
     private val call: suspend (StateEvent<S>, SubscriptionContext) -> List<CommandRequest<*>>,
 ) {
     init {
@@ -171,8 +176,22 @@ class ProcessorBinding<S> private constructor(
     @InternalWowApi
     fun reading(aggregates: List<String>): ProcessorBinding<S> = ProcessorBinding(
         processor, function, kind, stateType, startFrom, blocking, rejections, aggregates, nullableState, retry,
-        commits, job, eventType, sends, context, members, call,
+        commits, job, eventType, sends, context, members, upgrades, call,
     )
+
+    /**
+     * This handler reading the published records of [type], an event class of another context's api, at an earlier
+     * revision than [revision], its contract's, through [upgrades], the upgrade from each revision the class carries
+     * on itself (#7644): the compiler binds them for each event class a handler takes, and a binding written by hand
+     * may too. A record below the chain's [PeerUpgrades.floor], or a class whose [revision] is not its contract's,
+     * still fails the handling, as without it. A second call for [type] replaces the first.
+     */
+    fun upgrading(type: Class<*>, revision: Int, upgrades: Map<Int, EventUpgrade>): ProcessorBinding<S> =
+        ProcessorBinding(
+            processor, function, kind, stateType, startFrom, blocking, rejections, aggregates, nullableState, retry,
+            commits, job, eventType, sends, context, members,
+            this.upgrades + (type to PeerUpgrades(type, revision, upgrades)), call,
+        )
 
     /** The subscription the handler is compiled into: `processor.function`. */
     val name: String = "$processor.$function"

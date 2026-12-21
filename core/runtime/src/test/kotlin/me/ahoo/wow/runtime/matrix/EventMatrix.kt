@@ -100,7 +100,7 @@ sealed interface EventAnswer {
 
     /**
      * The consumer parked an aggregate, saying why, and, once it held contract N+1 and the operator retried the
-     * entry, [retried]: delivered, or parked again, for good, since no later contract reads it.
+     * entry, [retried]: delivered, or parked again, when its event class carries no upgrade that reads it.
      */
     data class FailedVisibly(val retried: Retried) : EventAnswer
 

@@ -102,7 +102,7 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
     private val received = CopyOnWriteArrayList<Pair<AggregateRef, CartEvent>>()
 
     /** A commit of the row's event: its number, its writer, and what was published of it, as an answer names it. */
-    private class Committed(val n: Int, val writer: Version, val published: String)
+    private class Committed(val n: Int, val writer: Version, val publisher: Version, val published: String)
 
     /** One stream the producer committed: its aggregate, and each commit of the row's event. */
     private class Stream(val ref: AggregateRef) {
@@ -140,10 +140,10 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
             val (record, by) = publish(written, commit, publisher, rowEvent = true)
             val events = record.events.joinToString { "${it.name}@${it.revision}" }.ifEmpty { "nothing" }
             if (by == commit.publisher) {
-                stream.commits += Committed(n, commit.writer, "$commit: $events")
+                stream.commits += Committed(n, commit.writer, by, "$commit: $events")
             } else {
                 publisher = by
-                stream.commits += Committed(n, commit.writer, "$commit, published by ${by.key}: $events")
+                stream.commits += Committed(n, commit.writer, by, "$commit, published by ${by.key}: $events")
             }
         }
         val last = commits.last()
@@ -225,7 +225,7 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
         eventually { sentinelOf(stream.ref) || consumer.parked.get(SUBSCRIPTION, stream.ref) != null }
         if (consumer.parked.get(SUBSCRIPTION, stream.ref) != null) return Outcome.Parked
         val promised = stream.commits.mapNotNull { commit ->
-            EventVersions.promised(row, version, commit.writer, commit.n)?.let { commit to it }
+            EventVersions.promised(row, version, commit.writer, commit.publisher, commit.n)?.let { commit to it }
         }
         val taken = received.filter { it.first == stream.ref && it.second !is CartEvent.Marked }.map { it.second }
         if (taken == promised.map { it.second }) return Outcome.Delivered
@@ -260,7 +260,7 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
             backends,
             channel,
             options = fastNodeOptions(),
-            subscriptions = SubscriptionBindings(mapOf(BANK to listOf(handler))),
+            subscriptions = SubscriptionBindings(mapOf(BANK to listOf(handlerOf(version)))),
             contracts = ContractDirectory(MANIFEST, listOf(contract)),
             topics = SourceTopics(topics, PREFIX),
         )
@@ -280,6 +280,15 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
         eventType = CartEvent::class.java,
     ) { event, context ->
         eachEvent(event, CartEvent::class.java, context) { typed, _ -> received += typed.ref to typed.event }
+    }
+
+    /**
+     * The handler of a consumer holding [version]'s contract: N+1's binds the upgrade its event class carries
+     * ([EventVersions.travelling]), as the compiler binds it for a typed handler of another context (#7644).
+     */
+    private fun handlerOf(version: Version): ProcessorBinding<Any?> {
+        val (type, upgrade) = EventVersions.travelling(row)?.takeIf { version == Version.N1 } ?: return handler
+        return handler.upgrading(type, 2, mapOf(1 to upgrade))
     }
 
     /** A node of the producer's [version]: its writer and its transport sink, over the cell's one log. */

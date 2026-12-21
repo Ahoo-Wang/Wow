@@ -29,11 +29,10 @@ import org.junit.jupiter.api.TestFactory
  * or the subscription fails visibly, never a silent skip.
  *
  * - A renamed event reaches a consumer on N+1 under its former name (#7567), and is delivered.
- * - A raised revision, a `@Sensitive` value's among them, parks a consumer on another revision (#7604): producer
- *   first, it is delivered once the consumer holds the new contract and the entry is retried; consumer first, or a
- *   history read from the topic's start, it parks for good, since no later contract reads an earlier revision. That is
- *   #7604's decided answer (its option A); #7644 holds the design it left open, a typed consumer that reads earlier
- *   revisions, and whoever changes the answer changes these cells ([PARKS_FOR_GOOD]) with it.
+ * - A raised revision, a `@Sensitive` value's among them, parks a consumer on an earlier revision (#7604): producer
+ *   first, it is delivered once the consumer holds the new contract and the entry is retried. Consumer first, or a
+ *   history read from the topic's start, it is delivered: the consumer's contract holds the event's class, and the
+ *   class carries its upgrade from the earlier revision, which the consumer's handler binds (#7644).
  * - A rename seen by a consumer on N, and a retired event a node of N commits while one of N+1 publishes, cannot fail
  *   visibly by construction: the cells are out of contract, each asserting what holds it instead.
  *
@@ -66,14 +65,6 @@ class EventMatrixTest {
         private val DELIVERED = EventAnswer.Delivered
         private val AFTER_RETRY = EventAnswer.FailedVisibly(Retried.DELIVERED)
 
-        /**
-         * A record older than the consumer's contract parks it for good: #7604's decided answer (option A), with a
-         * handler of the whole stream as the way to read it. #7644 holds the design left open there; the cells that
-         * answer this are `revision`, `rename-and-revision` and `sensitive-added` under `consumer-first`,
-         * `rolling-consumer-n1` and `from-beginning`.
-         */
-        private val PARKS_FOR_GOOD = EventAnswer.FailedVisibly(Retried.PARKED_AGAIN)
-
         /** The cells that answer otherwise on `main`, each with the issue that holds it. */
         val KNOWN: List<KnownDifference<EventAnswer>> = emptyList()
 
@@ -83,10 +74,10 @@ class EventMatrixTest {
         }
 
         /**
-         * The answer the contract promises a cell; null for one out of contract. A raised revision parks wherever the
-         * consumer's contract declares another (#7604): after a retry on N+1 it is delivered when the record is the
-         * newer one (producer first, a consumer on N mid-upgrade), and it parks again, for good, when it is the older
-         * one ([PARKS_FOR_GOOD], #7604's decision; #7644 the design it left open).
+         * The answer the contract promises a cell; null for one out of contract. A raised revision parks a consumer
+         * whose contract declares an earlier one (#7604): after a retry on N+1 it is delivered (producer first, a
+         * consumer on N mid-upgrade). A record older than the consumer's contract is delivered, through the upgrade its
+         * event class carries (#7644).
          */
         private fun expected(row: EventRow, column: EventColumn): EventAnswer? = when {
             outOfContract(row, column) != null -> null
@@ -94,7 +85,7 @@ class EventMatrixTest {
             row == EventRow.REVISION || row == EventRow.RENAME_AND_REVISION || row == EventRow.SENSITIVE_ADDED ->
                 when (column) {
                     EventColumn.PRODUCER_FIRST, EventColumn.ROLLING_CONSUMER_N -> AFTER_RETRY
-                    else -> PARKS_FOR_GOOD
+                    else -> DELIVERED
                 }
 
             else -> DELIVERED

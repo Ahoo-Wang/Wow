@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.PeerUpgrades
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -72,11 +73,18 @@ class PeerEvents(
 
     /**
      * [events], a published stream's of the aggregate [type], each decoded into its api class or kept as a
-     * [PublishedEvent].
+     * [PublishedEvent]. A record at an earlier revision than its contract's is decoded too when [upgrades], the
+     * handler's, hold its class's chain and the chain reads it ([PeerUpgrades.reads], #7644): a copy of its payload is
+     * upgraded, then read as the class.
      */
-    fun decode(type: AggregateType, events: List<Any>, codec: EventCodec): List<Any> {
+    fun decode(
+        type: AggregateType,
+        events: List<Any>,
+        codec: EventCodec,
+        upgrades: Map<Class<*>, PeerUpgrades> = emptyMap(),
+    ): List<Any> {
         val names = known[type.toString()].orEmpty()
-        return events.map { event -> if (event is StateEventPayload) decode(names, event, codec) else event }
+        return events.map { event -> if (event is StateEventPayload) decode(names, event, codec, upgrades) else event }
     }
 
     /**
@@ -85,22 +93,43 @@ class PeerEvents(
      * and parks the aggregate, as the service's own subscriptions do for a revision their model cannot read, rather than
      * passing the commit over as if it held another event. It is asked once a commit, before any call, so a commit is
      * handled whole or not at all. A handler of no type, the whole stream's, takes every revision, as a [PublishedEvent].
+     * An earlier revision that the handler's [upgrades] read is not refused (#7644).
      */
-    fun requireRevisions(aggregate: AggregateType, events: List<StateEventPayload>, type: Class<*>?) {
+    fun requireRevisions(
+        aggregate: AggregateType,
+        events: List<StateEventPayload>,
+        type: Class<*>?,
+        upgrades: Map<Class<*>, PeerUpgrades> = emptyMap(),
+    ) {
         if (type == null) return
         val names = known[aggregate.toString()].orEmpty()
         events.forEach { event ->
             val known = names[event.name]?.takeIf { it.revision != event.revision } ?: return@forEach
             val declared = classOf(known.binary)?.takeIf { type.isAssignableFrom(it) } ?: return@forEach
-            throw PeerRevisionException(event.name, event.revision, known.revision, declared)
+            val chain = upgrades[declared]?.takeIf { it.revision == known.revision }
+            if (chain?.reads(event.revision, known.revision) == true) return@forEach
+            throw PeerRevisionException(event.name, event.revision, known.revision, declared, chain?.floor)
         }
     }
 
-    private fun decode(names: Map<String, Known>, event: StateEventPayload, codec: EventCodec): Any {
-        val known = names[event.name]?.takeIf { it.revision == event.revision }
+    private fun decode(
+        names: Map<String, Known>,
+        event: StateEventPayload,
+        codec: EventCodec,
+        upgrades: Map<Class<*>, PeerUpgrades>,
+    ): Any {
+        val known = names[event.name]
         val type = known?.let { classOf(it.binary) }
-            ?: return PublishedEvent(event.name, event.revision, event.body.toString())
-        return codec.decodeTree(event.body, type)
+        if (known != null && type != null) {
+            if (known.revision == event.revision) {
+                return codec.decodeTree(event.body, type)
+            }
+            val chain = upgrades[type]
+            if (chain != null && chain.reads(event.revision, known.revision)) {
+                return codec.decodeUpgraded(event.body, event.revision, chain)
+            }
+        }
+        return PublishedEvent(event.name, event.revision, event.body.toString())
     }
 
     private fun classOf(binary: String): Class<*>? = classes.computeIfAbsent(binary) {
@@ -152,22 +181,32 @@ class PeerEvents(
  * A published record holds the event [name] at revision [found], while the contract on the node's class path declares
  * it at [declared], as the class [type] a handler takes: the handler cannot read it, so its handling fails and the
  * subscription parks the aggregate (#7604). A [newer] revision is read once the consumer takes the producer's new
- * contract and the entry is retried. An older one, which a consumer that took the contract first or reads a topic's
- * history meets, no later contract reads, so a retry does not help: an operator skips the entry, or reads the event
- * with a handler of the whole stream, which takes every revision; nothing publishes the history again.
+ * contract and the entry is retried. An older one is read from the revision the upgrades [type] carries on itself read
+ * from ([readsFrom]: [declared] when it carries none, #7644): a contract whose class carries an upgrade from [found]
+ * reads it once the entry is retried; otherwise an operator skips the entry, or reads the event with a handler of the
+ * whole stream, which takes every revision; nothing publishes the history again.
  */
-internal class PeerRevisionException(val name: String, val found: Int, val declared: Int, val type: Class<*>) :
-    IllegalStateException(
-        "$name is at revision $found, and the contract on the class path declares revision $declared, which " +
-            "${type.name} is: a handler of it cannot read the event. " +
-            if (found > declared) {
-                "Take the producer's contract of revision $found, then retry what parked."
-            } else {
-                "No later contract reads an earlier revision, so a retry does not help: skip the entry to go on " +
-                    "without it, or read the event with a handler of the whole stream, which takes every revision; " +
-                    "nothing publishes the history again at revision $declared."
-            },
-    ) {
+internal class PeerRevisionException(
+    val name: String,
+    val found: Int,
+    val declared: Int,
+    val type: Class<*>,
+    floor: Int? = null,
+) : IllegalStateException(
+    "$name is at revision $found, and the contract on the class path declares revision $declared, which " +
+        "${type.name} is: a handler of it cannot read the event. " +
+        if (found > declared) {
+            "Take the producer's contract of revision $found, then retry what parked."
+        } else {
+            "${type.name} reads revision ${floor ?: declared} on, through the upgrades it carries: take a contract " +
+                "whose class carries an upgrade from revision $found, then retry; or skip the entry to go on without " +
+                "it, or read the event with a handler of the whole stream, which takes every revision. Nothing " +
+                "publishes the history again at revision $declared."
+        },
+) {
     /** Whether the record is newer than the contract, which a later contract reads, rather than older. */
     val newer: Boolean get() = found > declared
+
+    /** The earliest revision the class reads: the floor of the upgrades it carries, else [declared]. */
+    val readsFrom: Int = floor ?: declared
 }
