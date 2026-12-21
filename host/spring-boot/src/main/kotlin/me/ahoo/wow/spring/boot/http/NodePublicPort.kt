@@ -182,16 +182,7 @@ internal class NodePublicPort {
                 "the gateway in front of it must overwrite X-Forwarded-For."
         }
         contracts.ifAvailable?.let { directory -> warnUndeclared(properties.http, directory) }
-        return configured("wow.http") {
-            WowHttpOptions(
-                requestFacts = properties.http.requestFactNames(),
-                errorStatuses = properties.http.errorStatuses(),
-                manifestEndpoint = properties.http.manifest.enabled,
-                openApiEndpoint = properties.http.openapi.enabled,
-                clientFacts = properties.http.clientFacts.enabled,
-                opsEndpoints = properties.http.ops.enabled,
-            )
-        }
+        return configured("wow.http") { properties.http.toOptions() }
     }
 
     /**

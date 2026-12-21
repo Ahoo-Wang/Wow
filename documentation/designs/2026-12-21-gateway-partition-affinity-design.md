@@ -58,7 +58,7 @@ $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
 | **故障/切主收敛** | 40–100 s（`preStop 5s + graceful 60s + LB 缓存 35s`） | 1–3 s 静态盲窗（60k RPS 下 2 s 偏流 ~40k 请求，易撞 `maxInFlightPerNode` 返 429） | **~1 RTT（`< 2 ms`）单请求即收敛**（快 500–1500×） |
 | **冷启动预热** | 即时（但成员视图常偏） | 1 次拉取（随机落旧视图 Pod 需 epoch 防回退） | `P=64` 仅需 64 个分散写（60k RPS 下 **~1 ms**） |
 | **公网攻击面 & 冻结协议** | 零新端点，但污染 `:spi` 与静态 Helm Annotation | **无解鉴权两难**（免鉴权泄 IP/拓扑；加鉴权逼网关伪造 `CoSec-Identity` 或引新密钥）且撞破 `FrozenHttpRoutesGuardTest` / OpenAPI | **零新公网端点、零 IP 外泄、零 OpenAPI/冻结路由改动**；响应头经 `HttpHeadersFilter(RESPONSE)` 全局无条件剥离 |
-| **Standby / Fenced / 固定租户** | **现状即破**：Standby 报 `UP`（`NodeHealth.kt:404-407`）导致确定性 503 黑洞；固定租户 100% 算错 | 免疫（直读 `LeaseStore`），但新增控制面暴露 | **100% 免疫**：权威源即 `PartitionedRouter` 转发时的 `LeaseStore` `peer.node`；`hint.slot == mySlot` 自检根除固定租户投毒；503 短期冷却防 Standby 死循环 |
+| **Standby / Fenced / 固定租户** | **现状即破**：Standby 报 `UP`（`NodeHealth.kt:404-407`）导致确定性 503 黑洞；固定租户 100% 算错 | 免疫（直读 `LeaseStore`），但新增控制面暴露 | **100% 免疫**：权威源即 `PartitionedRouter` 转发时的 `LeaseStore` `peer.node`；`hint.context == attempt.context && hint.slot == attempt.slot` 自检根除固定租户与跨上下文槽位碰撞投毒；`503 + state=unavailable` 短期冷却防 Standby 死循环 |
 | **罕见在线 2× 分裂 & 5 年演进** | 静态 Annotation 必过期；跨仓锁死 `Hrw.kt` 控制面调度演进 | 可适应，但维护常驻控制面 | **Hint 中 `m` 单调递增触发 `Array[P] → Array[2P]` CAS 原子扩容**；控制面调度算法 100% 演进自由 |
 
 **核心裁决理由**：
@@ -82,8 +82,8 @@ $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
 2. **CoSec 身份与策略契约（CoSec 源码 0 业务改动）**：
    - `CoSec-Identity` v1 线协议、`SnapshotView` 编译态无 IO IR、`PipelineGatewayFilter` 严格早于 SCG `10150` 运行并在 `ServerWebExchange` 写入 `ServerWebExchanges.securityContextOrNull()`。
 3. **单条内部消费即剥离的慢路径响应头**：
-   - `Wow-Route-Hint: s=<slot>;m=<modulus>;o=<ownerNode>`
-   - 仅含逻辑字段（权威槽位 `s ∈ [0, 4095]`、当前分区模数 `m`（2 的幂）、权威属主节点逻辑 ID `o`），**严禁包含 IP、Port、租户明文或聚合 ID**。
+   - 转发成功（`200 OK`）：`Wow-Route-Hint: c=<context>;s=<slot>;m=<modulus>;o=<ownerNode>`（仅含逻辑字段：权威上下文 `c`、权威槽位 `s ∈ [0, 4095]`、当前分区模数 `m`（2 的幂）、权威属主节点逻辑 ID `o`，均不得含 `;` 或 `=`，**严禁包含 IP、Port、租户明文或聚合 ID**）。
+   - 节点生命周期不可用（`503 Service Unavailable`，涵盖 `wow.node.standby` / `starting` / `closing`）：`Wow-Route-Hint: state=unavailable`（与瞬态存储 503 精确区分）。
 
 ### 3.2 坚决不冻结的边界（保留 100% 控制面演进自由）
 
@@ -138,18 +138,18 @@ $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
 
 1. **极致紧凑的数据结构（常驻 L1d Cache，零内存泄漏）**：
    - 按 `(serviceId, context)` 维护单槽 `AtomicReference<PassiveRouteTable>`，内部为 `AtomicReferenceArray<String>(modulus)`：`P = 64` 时仅占 **256–512 B**，常驻 CPU L1d Cache；
-   - 在线 2× 分裂时，收到更大 2 的幂 `hint.m > modulus` 触发 CAS 原子扩容 `Array[P] → Array[2P]`；若未来出现非均匀多模数稀疏分裂，按需原地升级为 `Array[4096]`，协议格式无需变更。
-2. **防缓存投毒（根治固定租户 / 默认租户 / 客户端伪造头）**：
-   - 响应拦截器解析 `Wow-Route-Hint` 时强制自检：**仅当 `hint.slot == mySlot` 时，才更新 `table[mySlot & (m - 1)] = hint.owner`**；
-   - 若 `hint.slot != mySlot`（固定租户 `wow.aggregates.[<ctx>.<agg>].tenant`、自定义 `wow.tenant.default`、`DecoratingCallerResolver`、`idSource = OWNER` 或客户端伪造 `Wow-Partition-Key`），**立即丢弃 Hint**，并将 `(serviceId, ctx, agg)` 记入有界短 TTL 跳过集直接走 RR，彻底阻断缓存投毒。
+   - 在线 2× 分裂时，收到更大 2 的幂 `hint.m > modulus` 触发 CAS 原子扩容 `Array[P] → Array[2P]`；并发在途旧模数提示（`hint.m < modulus`）直接丢弃，避免陈旧包误扩容，始终保持 `Array[P]` 常驻 L1d Cache。
+2. **防缓存投毒与防跳过集 DoS（根治固定租户 / 默认租户 / 跨上下文碰撞 / 客户端伪造头）**：
+   - 响应拦截器仅在 **`status == 200` 且存在单条 `Wow-Route-Hint`** 时解析，并强制自检：**仅当 `hint.context == attempt.context && hint.slot == attempt.slot` 时，才更新 `table[mySlot & (m - 1)] = hint.owner`**；
+   - 若上下文或槽位失配，**立即丢弃 Hint**；且**仅当路由键来自纯 URL `rawPath`（非客户端自报 `Wow-Partition-Key` 头）时**才将 `(serviceId, ctx, agg)` 记入有界短 TTL 跳过集，杜绝恶意客户端伪造 `Wow-Partition-Key` 迫使正常聚合失去亲和性的跳过集 DoS。
 3. **防内部信息外泄**：
-   - 注册 SCG 全局 `HttpHeadersFilter`（`Type.RESPONSE`，在 `NettyWriteResponseFilter` Order `-1` 写回响应前执行），**无论该路由是否开启亲和，均全局无条件剥离 `Wow-Route-Hint`**。
+   - 注册 SCG 全局 `HttpHeadersFilter`（`Type.RESPONSE`，在 `NettyWriteResponseFilter` Order `-1` 写回响应前执行），**无论该路由是否开启亲和或状态码为何，均全局无条件剥离 `Wow-Route-Hint`**。
 4. **防 SSRF & K8s 最小只读 RBAC**：
-   - `hint.owner` **绝不用于直接拨号**，仅作为 key 在网关自有 `ServiceInstance` 列表中按 `wow-node`（CoSky/Consul）或 K8s `EndpointSlice.targetRef.name`（注意 `deploy/helm/wow-service/templates/deployment.yaml:156` 已默认将 `WOW_NODE_ID = $(POD_NAME)`，无需改 `StatefulSet` 也无需打破 `publicService.type: ClusterIP` 与 `onlyGateway` 校验）做白名单匹配，查无则自动回退 RR。
+   - `hint.owner` **绝不用于直接拨号**，仅作为 key 在网关自有 `ServiceInstance` 列表中按 `wow-node`（CoSky/Consul）或 K8s `EndpointSlice.targetRef.name`（注意 `deploy/helm/wow-service/templates/deployment.yaml:156` 已默认将 `WOW_NODE_ID = $(POD_NAME)`，无需改 `StatefulSet` 也无需打破 `publicService.type: ClusterIP` 与 `onlyGateway` 校验）做白名单匹配，查无则自动回退 RR（并对持续无法解析的映射按每 `serviceId` 限频记录低基数 `WARN` 提示排查 `ServiceInstanceNodeIdResolver`）。
    - K8s 网关 Pod 严格锁定最小只读 RBAC：**仅授予 `discovery.k8s.io/endpointslices` 与 `""/services` 的 `get, list, watch` 权限，严禁授予 `pods`、`secrets`、`configmaps` 任何权限**。
    - Wow 业务侧 `NetworkPolicy`（`deploy/helm/wow-service/templates/networkpolicy.yaml`）**零变动**（现有 `<name>-public` 已按 `app.kubernetes.io/component: gateway` 标签放行网关直连 Pod 公开端口）。
-5. **`Standby` 503 自愈**：
-   - 响应拦截器识别实例返回 `503` + `wow.node.standby` 时，不写路由表并将该实例置入 **5–10 s 短期写冷却黑名单**；配合 `retry_iteration > 0` 跳过黑名单走 RR 落入活跃节点，经首包转发 Hint 即自动学习正确属主。
+5. **`Standby` / 生命周期不可用 503 自愈**：
+   - 响应拦截器**仅当实例返回 `503` 且携带 `Wow-Route-Hint: state=unavailable`**（`wow.node.standby` / `starting` / `closing`）时，不写路由表并将该实例置入 **5–10 s 短期写冷却黑名单**（普通存储/瞬态 503 不误拉黑健康节点）；配合 `retry_iteration > 0` 跳过黑名单走 RR（并持续追踪重试命中的其他不可用节点）落入活跃节点，经首包转发 Hint 即自动学习正确属主。
 
 ---
 
@@ -169,7 +169,7 @@ CoSec 8（`8.0.1`）的长期核心护城河是**多租户声明式零信任安�
 
 1. **两层亲和正交解耦**：Layer 1（Gateway → Wow Owner，消除 Wow JVM 内部转发税）与 Layer 2（Wow Owner → Urda Partition Leader，由 Urda JVM 客户端 `leaderRoutes` + `NotLeader` 1-RTT 重定向完成）解耦运行；沿用 Urda `ADR-006` Kill List #4，严禁让 Wow `LeaseStore` 去追随 Urda Raft Leader。
 2. **跨语言单一分区事实源**：Wow 与 Urda 共享经 `testdata/partitioner-golden.json` 校验的 4096-slot `Partitioner` 算法。
-3. **对齐 `ADR-008 §3.9 Q6` 单热点分裂**：Urda 单热点分区 50/50 在线分裂通过其内部 4096 槽 `SlotLut` 透明消化，对 Wow 10 与 `EventLog` SPI 始终呈现均匀 2 的幂分区；若未来 Wow 控制面本身执行 2× 在线分裂或稀疏分裂，网关侧 `Wow-Route-Hint`（`s=<slot>;m=<modulus>;o=<ownerNode>`）无需更改线协议即可无缝扩容至 `Array[2P]` 或 `Array[4096]`。
+3. **对齐 `ADR-008 §3.9 Q6` 单热点分裂**：Urda 单热点分区 50/50 在线分裂通过其内部 4096 槽 `SlotLut` 透明消化，对 Wow 10 与 `EventLog` SPI 始终呈现均匀 2 的幂分区；若未来 Wow 控制面本身执行 2× 在线分裂，网关侧 `Wow-Route-Hint`（`c=<context>;s=<slot>;m=<modulus>;o=<ownerNode>`）无需更改线协议即可无缝扩容至 `Array[2P]` 并自动丢弃并发在途旧模数提示。
 
 ---
 

@@ -131,6 +131,11 @@
     "description" : "The operator's routes of the node: its parked entries and its subscriptions.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
+    "name" : "wow.http.route-hint",
+    "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
+    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
+  }, {
     "name" : "wow.internal",
     "type" : "me.ahoo.wow.spring.boot.node.InternalProperties",
     "description" : "The internal port: the cluster channel, the wait signals and the calls of other services.",
@@ -803,6 +808,12 @@
     "type" : "java.util.Set<java.lang.String>",
     "description" : "The request headers copied into a command's headers, beside the standard request facts: `app_id`, the application the caller resolver authenticated, which admission records for every command of a caller, and on the public port `user_agent` and `remote_ip`; none of the three can be listed (one listed, in any case, refuses the start: no request header sets it), nor a name under `wow.` or `Wow-`, in any case, where the framework keys its own facts, and each fact is cut to 512 characters. `remote_ip` is the server's remote address, which the host takes from the gateway's `X-Forwarded-For` (`server.request.header.forwarded.strategy` is `web-server` unless the application sets it, `none` included).",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
+  }, {
+    "name" : "wow.http.route-hint.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the public port attaches the `Wow-Route-Hint` response header on forwarded `200 OK` command responses so an upstream partition-aware gateway can learn the authoritative partition owner. Off by default; turn it on only behind a gateway that strips `Wow-Route-Hint` from responses before returning them to external clients.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
+    "defaultValue" : false
   }, {
     "name" : "wow.internal.connect-timeout",
     "type" : "java.time.Duration",

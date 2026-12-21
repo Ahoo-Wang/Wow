@@ -345,6 +345,7 @@ class HttpNode(
     /** The access policies the node's kernel holds each command to; none by default, the default rule deciding. */
     writePolicies: WritePolicies = WritePolicies.NONE,
     partitions: Int = 2,
+    router: CommandRouter? = null,
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
     val log = InMemoryEventLog(partitions = partitions)
@@ -454,7 +455,7 @@ class HttpNode(
         origin,
         WaitOptions(maxTimeout = 30.seconds, defaultTimeout = defaultWaitTimeout),
         executionContext = waits?.asCoroutineDispatcher() ?: Dispatchers.Default,
-        router = CommandRouter { _, _, _, local -> local().also { settleGate?.await() } },
+        router = router ?: CommandRouter { _, _, _, local -> local().also { settleGate?.await() } },
         deadlines = deadlines ?: WaitDeadlines.SHARDED,
     )
 

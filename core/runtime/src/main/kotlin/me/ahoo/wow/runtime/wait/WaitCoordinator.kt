@@ -43,6 +43,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
+import me.ahoo.wow.runtime.cluster.executionExtras
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -502,7 +503,7 @@ class WaitCoordinator(
         waiting: Waiting,
     ): Settlement? {
         val taken = AtomicBoolean()
-        val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().traceContext) {
+        val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().executionExtras()) {
             routeReporting(model, command, wait, taken)
         }
         try {

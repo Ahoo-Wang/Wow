@@ -277,6 +277,10 @@ component_management:
       name: spring-cloud
       paths:
         - extensions/spring-cloud/src/main/**
+    - component_id: gateway-affinity
+      name: gateway-affinity
+      paths:
+        - extensions/gateway-affinity/src/main/**
     - component_id: models
       name: models
       paths:

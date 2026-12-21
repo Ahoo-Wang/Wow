@@ -27,9 +27,9 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.cluster.executionExtras
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.observation.traceContext
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
@@ -101,7 +101,7 @@ internal class CommittedWaitFastPath(
             state.complete(COMMITTED_TIMED_OUT)
         }
         try {
-            val job = executions.launch(currentCoroutineContext().traceContext) {
+            val job = executions.launch(currentCoroutineContext().executionExtras()) {
                 val settlement = try {
                     if (wait.deadline <= clock.millis()) {
                         notStarted(model, command)

@@ -14,9 +14,13 @@
 package me.ahoo.wow.spring.boot.http
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.support.StaticListableBeanFactory
+import org.springframework.mock.env.MockEnvironment
 
 /** The HTTP edge's properties: the status of each error code, and the request facts. */
 class HttpPropertiesTest {
@@ -75,5 +79,17 @@ class HttpPropertiesTest {
         }
         HttpProperties().apply { requestFacts += setOf("X-Device", "User-Agent") }.requestFactNames().assert()
             .containsExactly("X-Device", "User-Agent")
+    }
+
+    @Test
+    fun `routeHint is disabled by default and wires into WowHttpOptions`() {
+        val defaults = WowProperties()
+        defaults.http.routeHint.enabled.assert().isFalse()
+        val port = NodePublicPort()
+        val contracts = StaticListableBeanFactory().getBeanProvider(ContractDirectory::class.java)
+        port.wowHttpOptions(defaults, MockEnvironment(), contracts).routeHint.assert().isFalse()
+
+        val enabled = WowProperties().apply { http.routeHint.enabled = true }
+        port.wowHttpOptions(enabled, MockEnvironment(), contracts).routeHint.assert().isTrue()
     }
 }

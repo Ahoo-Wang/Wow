@@ -94,7 +94,7 @@ val e2eBenchmarkProjects = includedProjects(
 val moduleProjects = listOf(
     "annotations", "api", "manifest", "query-api", "spi", "kernel", "runtime", "reactor", "query", "query-tck",
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
-    "observability", "spring-boot", "cosid", "cocache-api", "cocache", "spring-cloud",
+    "observability", "spring-boot", "cosid", "cocache-api", "cocache", "spring-cloud", "gateway-affinity",
     "models", "migrate-data", "architecture",
     "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation",
     "console-relay", "ops-api", "ops-domain", "ops-server",
@@ -230,7 +230,7 @@ val checkShards = mapOf(
         ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",
     ),
-    "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud"),
+    "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud", ":gateway-affinity"),
     "gradle-plugin" to includedProjects(":gradle-plugin"),
     "compiler" to includedProjects(":compiler", ":models"),
     "manifest-tools" to includedProjects(":manifest-tools"),

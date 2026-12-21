@@ -151,7 +151,8 @@ class PartitionedRouter(
         local: suspend () -> Settlement,
     ): Settlement {
         val ownership = groups[command.ref.type.context] ?: return local()
-        val partition = Partitioner.partitionOf(command.ref, ownership.partitions)
+        val slot = Partitioner.slotOf(command.ref)
+        val partition = slot and (ownership.partitions - 1)
         ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { local() } }?.let { return it }
         // Run here without the lease: the kernel neither caches its states nor trusts them.
         val degraded: suspend () -> Settlement = { withContext(ExecutionLease.NOT_HELD) { local() } }
@@ -173,7 +174,7 @@ class PartitionedRouter(
             }
             found ?: return degraded()
         }
-        return forward(ownership, peer, model, command, wait) ?: degraded()
+        return forward(ownership, peer, slot, model, command, wait) ?: degraded()
     }
 
     /** The owner of [command]'s [partition] once its group's routes are read again, null for none ([RouteLookup]). */
@@ -192,6 +193,7 @@ class PartitionedRouter(
     private suspend fun forward(
         ownership: PartitionOwnership,
         peer: Member,
+        slot: Int,
         model: AggregateModel<*>,
         command: Command<*>,
         wait: WaitContext?,
@@ -231,7 +233,7 @@ class PartitionedRouter(
                     // Nothing left to send it in: it was not sent, so its outcome is not unknown.
                     return late(model, command, request.deadline, wait, peer, "no stream to the peer by the deadline")
                 }
-                return send(ownership, peer, model, command, wait, request, reserved)
+                return send(ownership, peer, slot, model, command, wait, request, reserved)
             } finally {
                 // Frees a stream taken just as the deadline passed; nothing once the forward was sent on it.
                 stream?.release()
@@ -282,6 +284,7 @@ class PartitionedRouter(
     private suspend fun send(
         ownership: PartitionOwnership,
         peer: Member,
+        slot: Int,
         model: AggregateModel<*>,
         command: Command<*>,
         wait: WaitContext?,
@@ -311,7 +314,15 @@ class PartitionedRouter(
         }
         return when {
             reply == null -> unknown(ownership, model, command, peer, "no reply by the deadline and its grace")
-            reply.result != null -> Settlement(reply.result, reply.reached)
+            reply.result != null -> {
+                currentCoroutineContext()[RoutingHintSlot]?.record(
+                    command.ref.type.context,
+                    slot,
+                    ownership.partitions,
+                    peer.node,
+                )
+                Settlement(reply.result, reply.reached)
+            }
             // A refusal is the peer's answer that it did not run the command; past the deadline, one it took too late.
             request.deadline <= clock.millis() -> late(
                 model,

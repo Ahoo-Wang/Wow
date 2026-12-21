@@ -57,6 +57,10 @@ import java.util.concurrent.ConcurrentHashMap
  *   place of `Wow-Space` and which the authenticator checks against the caller's space. When it is not `Wow-Space`,
  *   the public port refuses `Wow-Space` with 400 `wow.request.malformed`, naming [spaceHeader].
  *
+ * - [opsEndpoints] serves the operator's routes on the public port (`wow.http.ops.enabled`).
+ * - [routeHint] emits the passive `Wow-Route-Hint` response header on forwarded `200 OK` public commands when an
+ *   upstream gateway strips and consumes it (`wow.http.route-hint.enabled`, off by default).
+ *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
@@ -72,6 +76,8 @@ class WowHttpOptions @InternalWowApi constructor(
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
     val spaceHeader: String = WowHeaders.SPACE,
     val opsEndpoints: Boolean = false,
+    @InternalWowApi
+    val routeHint: Boolean = false,
 ) {
     init {
         val reserved = requestFacts.filter {
@@ -116,6 +122,7 @@ class WowHttpOptions @InternalWowApi constructor(
         platformRoles: PlatformRoles = this.platformRoles,
         spaceHeader: String = this.spaceHeader,
         opsEndpoints: Boolean = this.opsEndpoints,
+        routeHint: Boolean = this.routeHint,
     ): WowHttpOptions = WowHttpOptions(
         requestFacts,
         errorStatuses,
@@ -127,6 +134,7 @@ class WowHttpOptions @InternalWowApi constructor(
         platformRoles,
         spaceHeader,
         opsEndpoints,
+        routeHint,
     )
 }
 
