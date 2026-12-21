@@ -41,8 +41,8 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
             .contains("example-service.order compared: 1 of 1 instances have a 9.x snapshot (100.0%)")
             .contains("example-service.order imported streams not checked: the tail never followed it")
             .contains(
-                "Comparison done: every state compared equals its 9.x snapshot, the log holds every stream 9.x " +
-                    "committed since the import up to where the tail has read, every confirmed 9.x key",
+                "Comparison done: every state compared equals its 9.x snapshot (2 of 2 instances), the log holds " +
+                    "every stream 9.x committed since the import up to where the tail has read, every confirmed 9.x",
             )
         run("snapshot", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
         printed.assert().contains("0 V10 snapshots written, 1 already there")
@@ -104,6 +104,18 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
             .contains("Comparison done: 1 instances of [example-service.cart] differ.")
         // A resumed comparison still reports what the first run found.
         run("compare", "--config", config.toString()).assert().isEqualTo(MigrateData.DIFFERS)
+    }
+
+    @Test
+    fun `compare warns when an aggregate has no 9x snapshots compared instead of claiming equivalence (#9853)`() {
+        nineXSnapshots = InMemoryNineXSnapshotSource(emptyList(), source)
+        val config = config().toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert()
+            .contains("WARNING [example-service.order, example-service.cart] had 0 instances compared")
+            .contains("Comparison done: no states were compared (0 of 2 instances)")
+            .doesNotContain("every state compared equals its 9.x snapshot")
     }
 
     @Test

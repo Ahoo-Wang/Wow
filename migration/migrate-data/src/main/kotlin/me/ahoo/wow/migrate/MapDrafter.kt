@@ -189,15 +189,42 @@ internal class MapDrafter(private val manifest: Manifest) {
         /**
          * The tags table: each key the tags events wrote, applied, and each key only the snapshots hold, derived by
          * the 9.x state; each mapped to the access attribute of its words, or to a name to declare, an exception.
+         * When multiple 9.x keys match one access attribute, one key takes it and the others are listed AMBIGUOUS
+         * (#9853).
          */
-        private fun tagMappings(): List<TagMapping> = (tags.applied.keys + tags.snapshots.keys).sorted().map { key ->
-            val from = if (key in tags.applied) TagSource.APPLIED else TagSource.DERIVED
-            val matched = aggregate.access.filter { words(it.name) == words(key) }.map { it.name }
-            val to = matched.singleOrNull() ?: key.also {
-                exceptions += "$UNMATCHED $source tag key $key ($from): no access attribute of $target matches it; " +
-                    "declare one (@Access), name it here, or leave the key out with a reason"
+        private fun tagMappings(): List<TagMapping> {
+            val keys = (tags.applied.keys + tags.snapshots.keys).sorted()
+            val matchedByKey = keys.associateWith { key ->
+                aggregate.access.filter { words(it.name) == words(key) }.map { it.name }.singleOrNull()
             }
-            TagMapping(key = key, to = to, source = from)
+            val winners = matchedByKey.entries
+                .filter { it.value != null }
+                .groupBy({ it.value!! }, { it.key })
+                .mapValues { (attr, candidates) -> candidates.firstOrNull { it == attr } ?: candidates.first() }
+            val claimed = HashSet<String>()
+            return keys.mapNotNull { key ->
+                val from = if (key in tags.applied) TagSource.APPLIED else TagSource.DERIVED
+                val matched = matchedByKey[key]
+                when {
+                    matched != null && winners[matched] != key -> {
+                        exceptions += "$AMBIGUOUS $source tag key $key ($from): matches access attribute $matched " +
+                            "of $target already taken by tag key ${winners[matched]}; map it to another attribute " +
+                            "or leave it out with a reason"
+                        null
+                    }
+
+                    matched != null -> {
+                        claimed += matched
+                        TagMapping(key = key, to = matched, source = from)
+                    }
+
+                    else -> {
+                        exceptions += "$UNMATCHED $source tag key $key ($from): no access attribute of $target " +
+                            "matches it; declare one (@Access), name it here, or leave the key out with a reason"
+                        if (claimed.add(key)) TagMapping(key = key, to = key, source = from) else null
+                    }
+                }
+            }
         }
 
         /**

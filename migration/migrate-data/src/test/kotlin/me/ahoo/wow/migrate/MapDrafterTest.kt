@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -349,6 +350,45 @@ class MapDrafterTest {
         val report = MappingCheck(MigrationPlan(draft.map, NineXExample.manifest)).check(inventories)
         report.problems.assert().isEmpty()
         report.warnings.filter { it.startsWith("the draft's exception") }.size.assert().isEqualTo(draft.exceptions.size)
+    }
+
+    @Test
+    fun `draft should map one colliding tag key and mark the others AMBIGUOUS instead of throwing (#9853)`() {
+        val agg = AggregateManifest(
+            "order",
+            state = StateManifest(Manifest.schemaRef("example.orderState")),
+            commands = listOf(command("CreateOrder")),
+            events = listOf(event("OrderCreated")),
+            access = listOf(
+                AccessAttributeManifest("team", AccessAttributeManifest.Type.STRING),
+                AccessAttributeManifest("regionCode", AccessAttributeManifest.Type.STRING),
+            ),
+        )
+        val tags = NineXTags(
+            applied = mapOf(
+                "team" to NineXTagKey(1, emptyMap()),
+                "Team" to NineXTagKey(1, emptyMap()),
+                "region_code" to NineXTagKey(1, emptyMap()),
+                "region-code" to NineXTagKey(1, emptyMap()),
+            ),
+            snapshots = emptyMap(),
+            events = emptyMap(),
+        )
+        val draft = MapDrafter(manifest(context(agg))).draft(
+            listOf(inventory("order", events = listOf("order_created"), commands = listOf("create_order"))),
+            tags = { tags },
+        )
+        val mapped = draft.aggregates.single().tags
+        mapped.map { it.key to it.to }.assert().containsExactly("region-code" to "regionCode", "team" to "team")
+        draft.exceptions.filter { it.startsWith("AMBIGUOUS ") }.assert().containsExactly(
+            "AMBIGUOUS example-service.order tag key Team (APPLIED): matches access attribute team of " +
+                "example.order already taken by tag key team; map it to another attribute or leave it out with " +
+                "a reason",
+            "AMBIGUOUS example-service.order tag key region_code (APPLIED): matches access attribute regionCode " +
+                "of example.order already taken by tag key region-code; map it to another attribute or leave it " +
+                "out with a reason",
+        )
+        MigrationMap.read(draft.render()).assert().isEqualTo(draft.map)
     }
 
     private companion object {

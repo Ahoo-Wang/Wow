@@ -49,8 +49,22 @@ internal class CompareCommand(
         val executions = compareCompensation(plan, config, connections)
         val statesAndStreams = differing.isEmpty() && failed.isEmpty() && missing.isEmpty()
         if (statesAndStreams && differingKeys.isEmpty() && executions?.passed != false) {
+            val compared = reports.sumOf { it.compared }
+            val instances = reports.sumOf { it.instances }
+            val uncompared = reports.filter { it.compared == 0L }.map { it.aggregate }
+            if (uncompared.isNotEmpty()) {
+                out.println(
+                    "WARNING $uncompared had 0 instances compared against 9.x snapshots ($compared of $instances " +
+                        "instances compared overall): state equivalence is unverified for them.",
+                )
+            }
+            val stateSummary = if (compared == 0L) {
+                "no states were compared (0 of $instances instances)"
+            } else {
+                "every state compared equals its 9.x snapshot ($compared of $instances instances)"
+            }
             out.println(
-                "Comparison done: every state compared equals its 9.x snapshot, the log holds every stream 9.x " +
+                "Comparison done: $stateSummary, the log holds every stream 9.x " +
                     "committed since the import up to where the tail has read, every confirmed 9.x key is " +
                     "reserved for its owner, and every unresolved 9.x execution imported is parked; nothing " +
                     "imported was released or resolved in 9.x since.",
