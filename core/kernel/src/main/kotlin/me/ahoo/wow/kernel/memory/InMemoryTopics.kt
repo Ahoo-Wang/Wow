@@ -111,6 +111,25 @@ class InMemoryTopics(private val partitions: Int = DEFAULT_PARTITIONS) : TopicPr
         }
     }
 
+    override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+        if (from >= until) return@flow
+        val target = topicOf(topic)
+        var next = maxOf(from, 0L)
+        while (next < until) {
+            val seen = target.appended.value
+            if (target.offsets(partition).start >= until) return@flow
+            val batch = target.messages(partition, next)
+            for (message in batch) {
+                if (message.offset >= until) return@flow
+                emit(message)
+                next = message.offset + 1
+            }
+            if (next < until && batch.isEmpty()) {
+                target.appended.first { it != seen }
+            }
+        }
+    }
+
     override suspend fun partitions(topics: Set<String>): Map<String, Int> =
         topics.mapNotNull { topic -> this.topics[topic]?.let { topic to it.size } }.toMap()
 

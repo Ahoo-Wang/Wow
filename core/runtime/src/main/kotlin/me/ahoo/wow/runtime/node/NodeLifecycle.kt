@@ -453,8 +453,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 }
             }
             contexts.values.forEach { context ->
+                launch { context.ownership.stepOut(bound) }
                 launch {
-                    context.ownership.stepOut(bound)
                     withTimeoutOrNull(bound) {
                         quietly("leave the snapshot maintenance of ${context.context}") {
                             context.snapshotMaintenance?.stop()

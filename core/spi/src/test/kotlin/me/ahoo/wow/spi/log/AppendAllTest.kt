@@ -13,6 +13,8 @@
 package me.ahoo.wow.spi.log
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
@@ -81,11 +83,47 @@ class AppendAllTest {
         }
 
     @Test
-    fun `a cancellation is thrown, whatever the call committed before it`() {
-        val log = Scripted(mapOf("b" to CancellationException("cancelled")))
+    fun `a store cancellation before anything may be written is thrown`() {
+        val cancelled = CancellationException("store timed out")
+        val log = Scripted(mapOf("a" to cancelled))
         assertThrows<CancellationException> { runBlocking { log.appendAll(listOf(stream("a"), stream("b"))) } }
-        log.appended.assert().containsExactly("a", "b")
+            .assert().isSameAs(cancelled)
+        log.appended.assert().containsExactly("a")
     }
+
+    @Test
+    fun `a store cancellation after a stream may have committed is unknown while caller is active (#10044)`(): Unit =
+        runBlocking {
+            val cancelled = CancellationException("store timed out")
+            val log = Scripted(mapOf("b" to cancelled))
+            val outcomes = log.appendAll(
+                listOf(stream("a"), stream("b"), stream("c"), stream("b", 2), stream("c", 2)),
+            )
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(cancelled)
+            (outcomes[2] as AppendOutcome.Unknown).cause.assert().isSameAs(cancelled)
+            outcomes[3].assert().isEqualTo(notAppendedAfter(stream("b").stream, outcomes[1]))
+            outcomes[4].assert().isEqualTo(AppendOutcome.Conflict.of(0))
+            log.appended.assert().containsExactly("a", "b")
+        }
+
+    @Test
+    fun `the caller's own cancellation is rethrown even after an earlier stream committed (#10044)`(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val log = Scripted(emptyMap(), beforeAppend = { id ->
+                if (id == "b") {
+                    entered.complete(Unit)
+                    gate.await()
+                }
+            })
+            val job = async { log.appendAll(listOf(stream("a"), stream("b"))) }
+            entered.await()
+            job.cancel()
+            assertThrows<CancellationException> { job.await() }
+            log.appended.assert().containsExactly("a", "b")
+        }
 
     /**
      * A log whose append fails for the ids in [failures], conflicts for [conflicts], is unknown for [unknown], and
@@ -95,12 +133,14 @@ class AppendAllTest {
         private val failures: Map<String, Exception>,
         private val conflicts: Set<String> = emptySet(),
         private val unknown: Map<String, Exception> = emptyMap(),
+        private val beforeAppend: suspend (String) -> Unit = {},
     ) : EventLog {
         val appended = mutableListOf<String>()
         override val partitions: Int = 1
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             appended += stream.ref.id
+            beforeAppend(stream.ref.id)
             failures[stream.ref.id]?.let { throw it }
             if (stream.ref.id in conflicts) return AppendOutcome.Conflict.of(stream.version)
             unknown[stream.ref.id]?.let { return AppendOutcome.Unknown.of(it) }

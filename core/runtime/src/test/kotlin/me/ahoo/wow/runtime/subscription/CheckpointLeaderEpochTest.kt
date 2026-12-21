@@ -370,6 +370,10 @@ class CheckpointLeaderEpochTest {
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             messages.filter { it.offset >= from }.forEach { emit(it) }
         }
+
+        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+            messages.filter { it.offset in from until until }.forEach { emit(it) }
+        }
     }
 
     private companion object {

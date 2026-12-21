@@ -128,7 +128,17 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 )
             }
             val next = runner.fired(claim, checkNotNull(firedResult.outcome).value, runner.clock.millis(), probe)
-            runner.store.settle(listOf(TimerChange(claim, next)))
+            if (!runner.store.settle(listOf(TimerChange(claim, next))).single()) {
+                claimed = null
+                return raceLostResult(
+                    owner,
+                    key,
+                    effectiveInstant,
+                    runner.store.find(owner, key),
+                    runner.clock.millis(),
+                    listOf(firedResult.command),
+                )
+            }
             claimed = null
             runner.offer(next)
             return TimerTriggerResult(
@@ -239,6 +249,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         effectiveInstant: Instant,
         current: Timer?,
         realNow: Long,
+        commands: List<TriggeredCommand> = emptyList(),
     ): TimerTriggerResult {
         if (current == null) {
             return TimerTriggerResult(
@@ -246,18 +257,25 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 owner = owner,
                 key = key,
                 now = effectiveInstant,
+                commands = commands,
                 reason = "No schedule '$key' exists for $owner.",
             )
         }
-        return notPendingResult(owner, key, effectiveInstant, current, realNow) ?: TimerTriggerResult(
-            status = TriggerStatus.IN_PROGRESS,
-            owner = owner,
-            key = key,
-            now = effectiveInstant,
-            timerId = current.id,
-            timerStatus = current.status,
-            reason = "The schedule '$key' of $owner changed concurrently before it could be claimed.",
-        )
+        return notPendingResult(owner, key, effectiveInstant, current, realNow)?.copy(commands = commands)
+            ?: TimerTriggerResult(
+                status = TriggerStatus.IN_PROGRESS,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = current.id,
+                timerStatus = current.status,
+                commands = commands,
+                reason = if (commands.isEmpty()) {
+                    "The schedule '$key' of $owner changed concurrently before it could be claimed."
+                } else {
+                    "The schedule '$key' of $owner changed concurrently before its fired state could be settled."
+                },
+            )
     }
 
     private suspend fun fireDetailed(timer: Timer, effectiveNow: Long?, realNow: Long): TimerFireResult {

@@ -19,6 +19,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -334,6 +336,25 @@ class PartitionRunsTest {
         formatPartitionRanges(listOf(3, 1, 2)).assert().isEqualTo("1..3")
         formatPartitionRanges(listOf(9, 2, 0, 5, 1, 8)).assert().isEqualTo("0..2, 5, 8..9")
     }
+
+    @Test
+    fun `runPast should absorb a block's own cancellation and rethrow the caller's own cancellation (#10056)`(): Unit =
+        runBlocking {
+            runPast(NODE, GROUP, "release partition 0", "continuing") {
+                throw CancellationException("store timed out")
+            }
+
+            val entered = CompletableDeferred<Unit>()
+            val job = async {
+                runPast(NODE, GROUP, "release partition 0", "continuing") {
+                    entered.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                }
+            }
+            entered.await()
+            job.cancel()
+            assertThrows<CancellationException> { job.await() }
+        }
 
     private fun acquisitionGate(): AcquisitionGate = AcquisitionGate(
         NODE,

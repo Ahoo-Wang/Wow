@@ -17,8 +17,12 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
@@ -27,16 +31,22 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.Deposit
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
+import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -45,6 +55,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The lifecycle of a node, as its facade drives it: once each, in order, the first failure thrown at the end. */
 class NodeLifecycleTest {
@@ -234,22 +245,106 @@ class NodeLifecycleTest {
             lifecycle.state.assert().isEqualTo(ServiceNode.State.STOPPED)
         }
 
+    @Test
+    fun `stepOut should leave snapshots and access walks when ownership throws Error (#10056)`(): Unit = runBlocking {
+        val ownership = mockk<PartitionOwnership>(relaxed = true) {
+            coEvery { stepOut(any()) } throws OutOfMemoryError("second oom")
+        }
+        val snapshots = mockk<SnapshotMaintenance>(relaxed = true)
+        val walks = mockk<AccessWalking>(relaxed = true)
+        val bank = mockedContext(ownership = ownership, snapshotMaintenance = snapshots, accessWalking = walks)
+        val lifecycle = mockedLifecycle(linkedMapOf(BANK to bank))
+        lifecycle.start(standby = true)
+
+        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, "java.lang.OutOfMemoryError", 0L)
+        withContext(CoroutineExceptionHandler { _, _ -> }) {
+            lifecycle.stepOut(fatal)
+        }
+
+        coVerify(exactly = 1) { snapshots.stop() }
+        coVerify(exactly = 1) { walks.stop() }
+        lifecycle.stop()
+    }
+
+    @Test
+    fun `stepOut quietly should pass a step's cancellation and stop on the bound's (#10056)`(): Unit = runBlocking {
+        val ownSnapshots = mockk<SnapshotMaintenance>(relaxed = true) {
+            coEvery { stop() } throws CancellationException("snapshot store timed out") andThen Unit
+        }
+        val ownWalks = mockk<AccessWalking>(relaxed = true)
+        val ownLifecycle = mockedLifecycle(
+            linkedMapOf(BANK to mockedContext(snapshotMaintenance = ownSnapshots, accessWalking = ownWalks)),
+        )
+        ownLifecycle.start(standby = true)
+        val fatal = NodeFatal(Component.SUBSCRIPTION, BANK, 0, "java.lang.OutOfMemoryError", 0L)
+        ownLifecycle.stepOut(fatal)
+        coVerify(exactly = 1) { ownWalks.stop() }
+        ownLifecycle.stop()
+
+        val releaseHanging = CompletableDeferred<Unit>()
+        val hangingSnapshots = mockk<SnapshotMaintenance>(relaxed = true) {
+            coEvery { stop() } coAnswers { releaseHanging.await() }
+        }
+        val skippedWalks = mockk<AccessWalking>(relaxed = true)
+        val bounded = fastNodeOptions().copyWith(
+            cluster = ClusterOptions(
+                leaseTtl = 30.milliseconds,
+                renewInterval = 10.milliseconds,
+                memberTtl = 30.milliseconds,
+                heartbeatInterval = 10.milliseconds,
+                reconcileInterval = 10.milliseconds,
+                routeRefreshInterval = 10.milliseconds,
+                drainTimeout = 20.milliseconds,
+                reconcileTimeout = 50.milliseconds,
+            ),
+        )
+        val boundedContext = mockedContext(snapshotMaintenance = hangingSnapshots, accessWalking = skippedWalks)
+        val boundedLifecycle = mockedLifecycle(linkedMapOf(BANK to boundedContext), options = bounded)
+        boundedLifecycle.start(standby = true)
+        boundedLifecycle.stepOut(fatal)
+        coVerify(exactly = 1) { hangingSnapshots.stop() }
+        coVerify(exactly = 0) { skippedWalks.stop() }
+        releaseHanging.complete(Unit)
+        boundedLifecycle.stop()
+    }
+
     private fun mockedContext(
         coordinator: WaitCoordinator = mockk(relaxed = true),
         executor: Executor = mockk(relaxed = true),
         log: PartitionAppendQueue = mockk(relaxed = true),
+        ownership: PartitionOwnership = mockk(relaxed = true),
+        snapshotMaintenance: SnapshotMaintenance? = null,
+        accessWalking: AccessWalking? = null,
     ): ContextNode = mockk(relaxed = true) {
+        every { this@mockk.context } returns BANK
         every { this@mockk.coordinator } returns coordinator
         every { this@mockk.executor } returns executor
         every { this@mockk.log } returns log
+        every { this@mockk.ownership } returns ownership
+        every { this@mockk.snapshotMaintenance } returns snapshotMaintenance
+        every { this@mockk.accessWalking } returns accessWalking
+        every { this@mockk.backends } returns mockk(relaxed = true) {
+            every { stores } returns mockk(relaxed = true) {
+                every { all } returns emptySet()
+            }
+        }
     }
 
-    private fun mockedLifecycle(contexts: Map<String, ContextNode>): NodeLifecycle {
+    private fun mockedLifecycle(
+        contexts: Map<String, ContextNode>,
+        options: ServiceNodeOptions = fastNodeOptions(),
+    ): NodeLifecycle {
         val fatals = NodeFatals("node-1")
         val assembly = mockk<NodeAssembly>(relaxed = true) {
             every { service } returns NODE_SERVICE
             every { node } returns "node-1"
-            every { options } returns fastNodeOptions()
+            every { hasAddress } returns true
+            every { topics } returns null
+            every { ledgerPublisher } returns null
+            every { intakes } returns emptyMap()
+            every { topicSubscriptions } returns emptyMap()
+            every { applicationSubscriptions } returns contexts.values.associateWith { emptyList() }
+            every { this@mockk.options } returns options
             every { this@mockk.fatals } returns fatals
             every { this@mockk.contexts } returns contexts
             every { waits } returns WaitRegistry()

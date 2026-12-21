@@ -414,9 +414,8 @@ class SubscriptionRuntime internal constructor(
      * Stops reading [parts], abandons at once the work not started (the entries queued in the lanes, and what a
      * subscription's handlers wait for that has not started, [SubscriptionStops]), waits within the stop timeout for
      * the handlings running, abandons what is left and saves the checkpoints of what is done, in one call of the store a
-     * partition, each tried whatever the others' came to, a save that ends with a cancellation of its own included;
-     * the first failure is thrown, and the caller's own cancellation at once (#9778). A wait that times out is told,
-     * one line a subscription and partition with handlings left.
+     * partition, each tried whatever the others' came to, a save that ends with a cancellation of its own wrapped as an
+     * [IllegalStateException]; the first failure is thrown, and the caller's cancellation at once (#9778, #10056).
      */
     @Suppress("TooGenericExceptionCaught") // Kept, and thrown once every partition's save was tried.
     private suspend fun halt(parts: List<PartitionRun>) {
@@ -436,7 +435,8 @@ class SubscriptionRuntime internal constructor(
                 flush.save(part.workers)
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                failure = failure ?: cancelled
+                val cause = "Saving checkpoints ended with a cancellation of its own: $cancelled"
+                failure = failure ?: IllegalStateException(cause, cancelled)
             } catch (failed: Exception) {
                 failure = failure ?: failed
             }

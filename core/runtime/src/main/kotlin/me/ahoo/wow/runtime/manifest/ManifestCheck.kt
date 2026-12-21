@@ -353,5 +353,8 @@ internal object ManifestCheck {
 /** A service's Manifest and its models disagree; [differences] lists each difference. */
 internal class ManifestMismatchException(val differences: List<String>) :
     IllegalStateException(
-        "The Manifest and the aggregate models disagree:\n" + differences.joinToString("\n") { "- $it" },
+        "The Manifest and the aggregate models disagree:\n" +
+            differences.joinToString("\n") { "- $it" } +
+            "\nRegenerate the Manifest fragments with the Wow Gradle plugin from the compiled classes, and remove " +
+            "any stale fragment from the class path.",
     )
