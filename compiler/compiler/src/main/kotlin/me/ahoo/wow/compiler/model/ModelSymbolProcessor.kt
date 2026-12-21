@@ -39,6 +39,7 @@ import me.ahoo.wow.compiler.model.aggregate.RootStateResolver
 import me.ahoo.wow.compiler.model.aggregate.UpgradeFunction
 import me.ahoo.wow.compiler.model.aggregate.UpgradeResolver
 import me.ahoo.wow.compiler.model.manifest.ManifestFragmentBuilder
+import me.ahoo.wow.compiler.model.manifest.ManifestFragmentFiles
 import me.ahoo.wow.compiler.model.route.ServiceRouteBinding
 import me.ahoo.wow.compiler.model.route.ServiceRouteResolver
 import me.ahoo.wow.compiler.model.source.AccessSource
@@ -65,8 +66,6 @@ import me.ahoo.wow.compiler.model.symbol.neverValidated
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ManifestTree
-import tools.jackson.databind.json.JsonMapper
 
 /**
  * Compiles annotated aggregate roots into aggregate models: for each `@AggregateRoot` it
@@ -632,11 +631,9 @@ internal class ModelSymbolProcessor(
             errors.map { it.second },
             routes,
         )
-        codeGenerator.createNewFileByPath(
-            Dependencies(aggregating = true, sources = sources.toTypedArray()),
-            "${Manifest.FRAGMENT_DIRECTORY}/$module",
-            "json",
-        ).bufferedWriter().use { it.write(FRAGMENT_WRITER.writeValueAsString(ManifestTree.write(fragment))) }
+        val floors = ManifestFragmentBuilder.upgradeFloors(context, bindings)
+        val dependencies = Dependencies(aggregating = true, sources = sources.toTypedArray())
+        ManifestFragmentFiles.write(codeGenerator, dependencies, module, fragment, floors)
         writeModelProvider(context, "${Manifest.FRAGMENT_DIRECTORY}/$module.json", module)
     }
 
@@ -712,8 +709,5 @@ internal class ModelSymbolProcessor(
             SubscriptionResolver.ON_COMMITTED,
             ScheduleJobResolver.ON_SCHEDULE,
         ) + SubscriptionResolver.KIND_ANNOTATIONS + SubscriptionResolver.REMOVED_KIND_ANNOTATIONS
-
-        // A plain tree needs no Kotlin module, whose reflection KSP's class loader does not provide.
-        val FRAGMENT_WRITER = JsonMapper.builder().build().writerWithDefaultPrettyPrinter()
     }
 }

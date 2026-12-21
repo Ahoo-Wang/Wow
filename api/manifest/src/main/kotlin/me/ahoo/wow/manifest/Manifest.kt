@@ -129,6 +129,14 @@ class Manifest @InternalWowApi constructor(
         @InternalWowApi
         const val MODEL_PROVIDERS: String = "META-INF/services/me.ahoo.wow.kernel.ModelProvider"
 
+        /**
+         * Where a module lists, beside its fragment, the earliest revision a typed consumer of another context reads of
+         * each of its events whose class carries its `@Upgrade` functions (`<module>.json`, `context.aggregate.Event`
+         * to that revision; none when no event's does): what the compiler writes and the Manifest gate reads (#7644).
+         */
+        @InternalWowApi
+        const val EVENT_UPGRADES_DIRECTORY: String = "META-INF/wow/event-upgrades"
+
         private const val DEFS_PREFIX = "#/\$defs/"
 
         /** The reference to the schema [key] of `$defs`. */

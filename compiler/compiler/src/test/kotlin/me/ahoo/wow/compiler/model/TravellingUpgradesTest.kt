@@ -492,4 +492,88 @@ class TravellingUpgradesTest {
                 "modules that read it, or in this module",
         )
     }
+
+    /** The floors the compilation listed for the Manifest gate (`META-INF/wow/event-upgrades/shop.json`), null for none. */
+    private fun floors(compilation: KotlinCompilation): String? = compilation.workingDir.walkTopDown()
+        .filter { it.isFile && it.invariantSeparatorsPath.endsWith("META-INF/wow/event-upgrades/shop.json") }
+        .singleOrNull()?.readText()?.replace(Regex("\\s"), "")
+
+    @Test
+    fun `the floor of a chain that travels whole is its first revision`() {
+        val api = api(
+            revision = 3,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+
+                @Upgrade(event = Entered::class, from = 2)
+                fun addSource(node: ObjectNode): ObjectNode = node.put("source", "unknown")
+            }
+            """,
+        )
+        val (compilation, result) = compile(api, domain())
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        floors(compilation).assert().isEqualTo("""{"shop.ledger.Entered":1}""")
+    }
+
+    @Test
+    fun `the floor of a chain that travels in part starts after the domain module's upgrades`() {
+        val api = api(
+            revision = 3,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 2)
+                fun addSource(node: ObjectNode): ObjectNode = node.put("source", "unknown")
+            }
+            """,
+        )
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 1)
+            fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+            """,
+        )
+        val (compilation, result) = compile(api, domain)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        floors(compilation).assert().isEqualTo("""{"shop.ledger.Entered":2}""")
+    }
+
+    @Test
+    fun `no floor is listed for a chain whose last upgrade stayed in the domain module`() {
+        val api = api(
+            revision = 3,
+            body = """
+            companion object {
+                @Upgrade(event = Entered::class, from = 1)
+                fun addCurrency(node: ObjectNode): ObjectNode = node.put("currency", "CNY")
+            }
+            """,
+        )
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 2)
+            fun addSource(node: ObjectNode): ObjectNode = node.put("source", "unknown")
+            """,
+        )
+        val (compilation, result) = compile(api, domain)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        floors(compilation).assert().isNull()
+        val fragment = compilation.workingDir.walkTopDown()
+            .any { it.invariantSeparatorsPath.endsWith("META-INF/wow/manifest/shop.json") }
+        fragment.assert().isTrue()
+    }
+
+    @Test
+    fun `no floor is listed for a chain written in the domain module alone`() {
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 1)
+            fun addFields(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+            """,
+        )
+        val (compilation, result) = compile(api(revision = 2, body = ""), domain)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        floors(compilation).assert().isNull()
+    }
 }
