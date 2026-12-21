@@ -115,8 +115,7 @@ class UnresolvedTypesTest {
             data class KnownState(val id: String)
             data class KnownEvent(val id: String)
 
-            @Projection
-            class BrokenHandler {
+            abstract class BaseHandler {
                 @OnEvent
                 fun direct(event: MissingEvent) = Unit
 
@@ -129,6 +128,9 @@ class UnresolvedTypesTest {
                 @OnEvent
                 fun typedMissingState(event: StateTypedEvent<MissingState, KnownEvent>) = Unit
             }
+
+            @Projection
+            class BrokenHandler : BaseHandler()
             """.trimIndent(),
         )
         val (_, result) = compileModel("generate", options, processor)

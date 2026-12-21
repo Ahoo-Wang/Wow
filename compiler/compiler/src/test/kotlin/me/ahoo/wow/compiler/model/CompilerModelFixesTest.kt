@@ -27,6 +27,9 @@ import tools.jackson.databind.json.JsonMapper
 class CompilerModelFixesTest {
     private val mapper = JsonMapper.builder().build()
 
+    private fun generated(compilation: KotlinCompilation, name: String): String =
+        compilation.workingDir.walkTopDown().first { it.isFile && it.name == name }.readText()
+
     @Test
     fun `a whole-stream handler of a state shared by two aggregates lists every matching aggregate sorted (#9849)`() {
         val shared = SourceFile.kotlin(
@@ -68,7 +71,7 @@ class CompilerModelFixesTest {
         )
         val (compilation, result) = compileModel("generate", modelOptions("shop"), shared)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        val json = generated(compilation, "shop-domain.json")!!
+        val json = generated(compilation, "shop-domain.json")
 
         @Suppress("UNCHECKED_CAST")
         val manifest = ManifestTree.read(mapper.readValue(json, Map::class.java) as Map<String, Any?>) {}
