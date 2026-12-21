@@ -265,3 +265,12 @@ describe("a number field's text in the surface language (#9960)", () => {
       expect(localeNumberText(text, group, decimal)).toBeUndefined();
   });
 });
+
+describe('a number’s text in a language that groups nothing', () => {
+  it('reads the digits whole, and no digit at all as no number', () => {
+    expect(localeNumberText('1234.5', '', '.')).toBe('1234.5');
+    expect(localeNumberText('1,234', '', '.')).toBeUndefined();
+    expect(localeNumberText('.', ',', '.')).toBeUndefined();
+    expect(localeNumberText('-', ',', '.')).toBeUndefined();
+  });
+});
