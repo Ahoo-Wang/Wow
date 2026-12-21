@@ -18,15 +18,23 @@ import {
 import type { ToolJsonObject } from '../core/contract.js';
 import { hasOwnKey } from '../core/ownKeys.js';
 import {
-  formatAllowedOperators,
+  containsMarkerValue as containsRedactedMarker,
   formatBoundedList,
-  PROBLEM_CODE_HINTS,
   suggestClosestNames,
+} from '../core/textUtils.js';
+import {
+  formatAllowedOperators,
+  PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
 import type { WowToolErrorOutput } from './types.js';
 
-export { formatAllowedOperators, formatBoundedList, suggestClosestNames };
+export {
+  containsRedactedMarker,
+  formatAllowedOperators,
+  formatBoundedList,
+  suggestClosestNames,
+};
 
 interface ErrorViolationLike {
   readonly path?: string;
@@ -475,21 +483,4 @@ export function buildQueryWarnings(options: {
     );
   }
   return warnings;
-}
-
-/** Checks whether a redacted `ToolJsonValue` contains any `[REDACTED]` markers. */
-export function containsRedactedMarker(
-  value: unknown,
-  marker: string,
-): boolean {
-  if (value === marker) return true;
-  if (Array.isArray(value)) {
-    return value.some(item => containsRedactedMarker(item, marker));
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.values(value).some(item =>
-      containsRedactedMarker(item, marker),
-    );
-  }
-  return false;
 }

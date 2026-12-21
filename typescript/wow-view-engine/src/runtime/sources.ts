@@ -26,6 +26,7 @@ import {
   projectRow,
   runAggregate,
 } from './localEval.js';
+import { abortReason, sharedRead, type SharedRead } from './sharedRead.js';
 import type { SourceOptions, ViewSource } from './source.js';
 
 /**
@@ -203,10 +204,7 @@ export interface LocalViewSource extends ViewSource {
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return;
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) throw reason;
-  throw new DOMException('The operation was aborted.', 'AbortError');
+  if (signal?.aborted) throw abortReason(signal);
 }
 
 function describeLocal(
@@ -234,6 +232,13 @@ function describeLocal(
  * Creates a zero-dependency production {@link ViewSource} backed by an
  * in-memory array or an async loader (deduplicating concurrent in-flight reads
  * and supporting optional caching with {@link LocalViewSource.invalidate}).
+ *
+ * It answers conditions on the records' own values, groups by a field's
+ * values, and counts, sums, averages, extremes, distinct counts and first or
+ * last values. What it does not work out (a duration condition, a date or
+ * number band, a having, a percentile, a computed or derived value, an
+ * expansion of elements) it refuses, so a `descriptor` should not offer it.
+ * A first or last value that names no order is taken in the records' own.
  */
 export function localSource<T extends RecordData = RecordData>(
   load:
@@ -249,7 +254,7 @@ export function localSource<T extends RecordData = RecordData>(
   } = options;
   const loader = typeof load === 'function' ? load : null;
   let cached: readonly T[] | null = loader ? null : (load as readonly T[]);
-  let pending: Promise<readonly T[]> | null = null;
+  let pending: SharedRead<readonly T[]> | null = null;
   let generation = 0;
 
   const loadRows = async (
@@ -260,19 +265,25 @@ export function localSource<T extends RecordData = RecordData>(
     if (cache && cached !== null) return cached;
     if (!pending) {
       const currentGen = generation;
-      pending = Promise.resolve()
-        .then(() => loader(callOptions))
-        .then(rows => {
-          if (cache && currentGen === generation) cached = rows;
+      // One let go may end after the next has begun, and is none of its.
+      const over = () => {
+        if (pending === own) pending = null;
+      };
+      const own: SharedRead<readonly T[]> = sharedRead(async signal => {
+        // After a turn, so that one that answers at once is shared too.
+        await Promise.resolve();
+        try {
+          const rows = await loader({ ...callOptions, signal });
+          if (cache && currentGen === generation && pending === own)
+            cached = rows;
           return rows;
-        })
-        .finally(() => {
-          if (currentGen === generation) pending = null;
-        });
+        } finally {
+          over();
+        }
+      }, over);
+      pending = own;
     }
-    const rows = await pending;
-    throwIfAborted(callOptions?.signal);
-    return rows;
+    return pending.join(callOptions?.signal);
   };
 
   return {

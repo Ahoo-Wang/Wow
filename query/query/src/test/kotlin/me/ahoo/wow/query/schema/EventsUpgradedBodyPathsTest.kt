@@ -133,6 +133,8 @@ class EventsUpgradedBodyPathsTest {
 
     private val text = mapOf("type" to "string")
 
+    private val free = mapOf("type" to "object")
+
     private fun paths(first: Map<String, Any?>, upgraded: Map<String, Any?>) =
         schema("Added" to (1 to first), "Priced" to (2 to upgraded))
 
@@ -178,6 +180,11 @@ class EventsUpgradedBodyPathsTest {
             Row(named, props("m" to keyed(text)), "body.m.foo", "body.own"),
             Row(named, keyed(text), "body.own", "body.m.foo"),
             Row(named, props("m" to mapOf("description" to "any")), "body.m.foo", "body.own"),
+            // A free object holds any name, which a read shows (#10159).
+            Row(named, props("m" to free), "body.m.foo", "body.own"),
+            Row(named, props("m" to array(free)), "body.m.foo", "body.own"),
+            Row(deep, props("m" to props("foo" to free)), "body.m.foo.b", "body.own"),
+            Row(deep, props("m" to keyed(free)), "body.m.foo.b", "body.own"),
             Row(named, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
             Row(several, props("m" to array(keyed(text))), "body.m.foo", "body.own"),
             Row(named, props("m" to mapOf("oneOf" to listOf(keyed(text), text))), "body.m.foo", "body.own"),
