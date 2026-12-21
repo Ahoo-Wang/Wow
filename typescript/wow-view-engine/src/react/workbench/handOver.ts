@@ -32,6 +32,7 @@ import {
   type FilterPath,
   removeAt,
   sameFilterTree,
+  unwrapLoneGroup,
 } from '../../filter/index.js';
 import type {
   AnyViewRuntime,
@@ -45,8 +46,10 @@ import {
   withHandedFilter,
 } from '../../runtime/navigation.js';
 import { listenerSet } from '../../runtime/listeners.js';
-import { lastFirst } from '../filterTree.js';
-import type { FilterEditorController } from '../useFilterEditor.js';
+import {
+  askedFilter,
+  type FilterEditorController,
+} from '../useFilterEditor.js';
 import type { HeldView } from './heldView.js';
 
 /**
@@ -232,7 +235,9 @@ export interface HandedRemovalOptions {
  *
  * A handed condition is a child of the root "all of" (`withHandedFilter`
  * puts them there) equal to one handed; one the saved view holds as well is
- * the view's own, and cleared as any other. The same controller otherwise.
+ * the view's own, and cleared as any other. The same controller otherwise: a
+ * ✕ on 「正在显示」 takes its own condition out of the draft and of what is in
+ * force, each found by what it says, and runs no edit still waiting (#9916).
  */
 export function useHandedRemoval(
   filter: FilterEditorController,
@@ -241,50 +246,128 @@ export function useHandedRemoval(
   return useMemo(() => {
     const conditions = handedConditions(handed?.filter ?? null);
     if (!runtime || conditions.length === 0) return filter;
+    const data = runtime as ViewRuntime<RecordViewConfig | AnalysisViewConfig>;
+    const savedFilter = (): SavedFilter | null => {
+      const { draft, saved } = runtime.getSnapshot();
+      const own = saved?.config;
+      return !own || own.kind === 'dashboard' || own.kind !== draft.kind
+        ? null
+        : own;
+    };
+    /** The condition at `path` of `tree`, where it is one handed. */
+    const handedAt = (
+      tree: FilterTree,
+      path: FilterPath,
+      own: SavedFilter,
+    ): FilterNode | null => {
+      const node =
+        tree.op === 'and' && path.length === 1 ? nodeAt(tree, path) : null;
+      return node &&
+        conditions.some(condition => sameFilterTree(node, condition)) &&
+        !heldBy(own.filter, node)
+        ? node
+        : null;
+    };
+    /**
+     * The draft with a handed condition out, in the shape what is in force
+     * has: the saved tree where both are its question again, the group
+     * without its "all of" where what is in force has shed it, else as it is.
+     */
+    const draftWithout = (rest: FilterTree, own: SavedFilter) => {
+      const { applied } = data.getSnapshot();
+      if (
+        backToSaved(rest, own.filter) &&
+        sameFilterTree(applied.filter, own.filter)
+      )
+        return { filter: own.filter, filterMode: own.filterMode };
+      return {
+        filter: applied.filter.op === 'and' ? rest : unwrapLoneGroup(rest),
+        ...modeOf(rest, own),
+      };
+    };
     return {
       ...filter,
-      // A view opened on handed conditions takes one out by rewriting its
-      // draft (below), which is not an edit `unset` can make on what is in
-      // force as well: here the ✕ applies the draft, as it always did.
       unset(paths: readonly FilterPath[]) {
-        // The last first: a condition taken out moves the paths after it.
-        for (const path of lastFirst(paths)) this.clearValue(path);
-        filter.submit();
+        const own = savedFilter();
+        const described = askedFilter(runtime.getSnapshot());
+        // Read before anything is taken out: the paths are the badges'.
+        const taken = paths.flatMap(path => {
+          const node = own && described && handedAt(described, path, own);
+          return node ? [{ path, node }] : [];
+        });
+        const others = paths.filter(
+          path => !taken.some(each => each.path === path),
+        );
+        if (others.length > 0) filter.unset(others);
+        if (!own || taken.length === 0) return;
+        const { applied, draft } = data.getSnapshot();
+        let inForce = applied.filter;
+        let drafted = draft.filter;
+        for (const { path, node } of taken) {
+          const mine = rootPathOf(drafted, node, path);
+          if (mine) drafted = removeAt(drafted, mine);
+          const held = rootPathOf(inForce, node, path);
+          if (held) inForce = removeAt(inForce, held);
+        }
+        // Both the saved question again: the saved tree in both, clean.
+        if (
+          backToSaved(inForce, own.filter) &&
+          backToSaved(drafted, own.filter)
+        ) {
+          data.edit({ filter: own.filter, filterMode: own.filterMode });
+          if (!sameFilterTree(applied.filter, own.filter))
+            data.apply({ filter: own.filter });
+          return;
+        }
+        if (inForce === applied.filter) {
+          if (drafted !== draft.filter) data.edit(draftWithout(drafted, own));
+          return;
+        }
+        // Otherwise the removals as they are: the apply sheds the "all of"
+        // from both trees or from neither (`shedOnApply`), by the draft.
+        if (drafted !== draft.filter)
+          data.edit({ filter: drafted, ...modeOf(drafted, own) });
+        data.apply({ filter: inForce });
       },
       clearValue(path: FilterPath) {
-        const { draft, saved } = runtime.getSnapshot();
-        const own = saved?.config;
+        const own = savedFilter();
+        const { draft } = runtime.getSnapshot();
         if (
-          draft.kind === 'dashboard' ||
-          !own ||
-          own.kind === 'dashboard' ||
-          own.kind !== draft.kind
-        ) {
-          filter.clearValue(path);
-          return;
-        }
-        const node = path.length === 1 ? nodeAt(draft.filter, path) : null;
-        if (
-          !node ||
-          !conditions.some(condition => sameFilterTree(node, condition)) ||
-          heldBy(own.filter, node)
-        ) {
-          filter.clearValue(path);
-          return;
-        }
-        const rest = removeAt(draft.filter, path);
-        const data = runtime as ViewRuntime<
-          RecordViewConfig | AnalysisViewConfig
-        >;
-        data.edit(
-          backToSaved(rest, own.filter)
-            ? { filter: own.filter, filterMode: own.filterMode }
-            : { filter: rest },
-        );
+          own &&
+          draft.kind !== 'dashboard' &&
+          handedAt(draft.filter, path, own)
+        )
+          data.edit(draftWithout(removeAt(draft.filter, path), own));
+        else filter.clearValue(path);
       },
     };
   }, [filter, handed, runtime]);
 }
+
+/**
+ * Where `node` stands among the root's own conditions of `tree`: at `path`
+ * where it is there still, else the first root condition that says it. A
+ * handed condition is only ever one of the root's, so a copy nested in a
+ * group is never taken for it.
+ */
+function rootPathOf(
+  tree: FilterTree,
+  node: FilterNode,
+  path: FilterPath,
+): FilterPath | null {
+  // Handed conditions are put in a root "all of" only.
+  if (tree.op !== 'and') return null;
+  const there = path.length === 1 ? nodeAt(tree, path) : null;
+  if (there && sameFilterTree(there, node)) return path;
+  const index = tree.children.findIndex(child => sameFilterTree(child, node));
+  return index < 0 ? null : [index];
+}
+
+/** The saved view's own conditions, and how its editor reads them. */
+type SavedFilter = Pick<
+  RecordViewConfig | AnalysisViewConfig,
+  'filter' | 'filterMode'
+>;
 
 /** Whether a saved tree holds `node` among its root's own conditions. */
 function heldBy(saved: FilterTree, node: FilterNode): boolean {
@@ -292,6 +375,18 @@ function heldBy(saved: FilterTree, node: FilterNode): boolean {
     isSimpleTree(saved) &&
     saved.children.some(child => sameFilterTree(child, node))
   );
+}
+
+/**
+ * The saved filter mode, where what is left of the draft is the saved tree
+ * (alone or in the "all of" around it): the editor reads it as it was saved,
+ * and nothing reads as changed once it is in force (#1882).
+ */
+function modeOf(
+  rest: FilterTree,
+  own: SavedFilter,
+): { filterMode?: SavedFilter['filterMode'] } {
+  return backToSaved(rest, own.filter) ? { filterMode: own.filterMode } : {};
 }
 
 /**

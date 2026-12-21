@@ -1642,6 +1642,7 @@ const enCatalogue: {
     'label.action.options.retry': string;
     'label.action.unseen': string;
     'label.action.not-offered': string;
+    'label.action.target-withheld': string;
     'label.action.unavailable': string;
     'label.action.failed': string;
     'label.action.timed-out': string;
@@ -5255,6 +5256,7 @@ interface RecordAction {
     // (undocumented)
     readonly label: string;
     readonly moves?: string;
+    readonly needs?: readonly string[];
     readonly on?: readonly ActionPlace[];
     readonly primary?: boolean;
     run(row: RecordRow, input: ActionInput, options: {

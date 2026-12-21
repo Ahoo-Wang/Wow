@@ -162,6 +162,7 @@ export const orderActions = (commands: OrderCommands) =>
 | `primary` | 读者最常按的操作：行上的那个按钮。至多一个：多出的画成普通操作，并告知 `onIssue`（`binding.action.primary-extra`） |
 | `tone` | `default` 或 `danger` |
 | `on` | 在哪里提供：`row`、`bulk`、`detail`；默认每个位置都提供 |
+| `needs` | `run` 原样发送的记录字段（目标的 id、它的租户）：视图的数据源把其中一个遮蔽或从不交出时，操作在这条记录上被拒绝，并说明原因 |
 | `hidden(row, ctx)` | 在这条记录上不显示：这个人不能做这件事 |
 | `available(row, ctx)` | `true`，或者现在为什么不行：显示但禁用，并带原因 |
 | `changesAt(row, ctx)` | `available` 下一次仅随时间变化的时刻 |

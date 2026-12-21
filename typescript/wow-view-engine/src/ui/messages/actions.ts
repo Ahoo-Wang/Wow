@@ -54,6 +54,8 @@ export const actionsMessages = {
   // Why a record is not sent, where the host said nothing of its own.
   'label.action.unseen': 'Not on the page in view',
   'label.action.not-offered': 'Not offered for this record',
+  'label.action.target-withheld':
+    'The source withholds whose record this is, so nothing is sent',
   'label.action.unavailable': 'Not available now',
   // A failure whose error carries no words.
   'label.action.failed': 'Failed, with no reason given',

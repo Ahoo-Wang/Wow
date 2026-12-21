@@ -111,6 +111,11 @@ interface ActionRefusal {
 }
 
 // @public
+export function actionsOver(list: RecordActions | undefined, runtime: {
+    readonly definition: DataViewDefinition;
+} | null): RecordActions | undefined;
+
+// @public
 export interface ActionSplit {
     able: RecordKey[];
     // (undocumented)
@@ -2244,6 +2249,7 @@ interface RecordAction {
     // (undocumented)
     readonly label: string;
     readonly moves?: string;
+    readonly needs?: readonly string[];
     readonly on?: readonly ActionPlace[];
     readonly primary?: boolean;
     run(row: RecordRow, input: ActionInput, options: {

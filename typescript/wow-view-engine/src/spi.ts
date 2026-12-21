@@ -124,6 +124,7 @@ export {
   runOne,
   splitFor,
 } from './runtime/actions.js';
+export { actionsOver } from './runtime/actionNeeds.js';
 export {
   type KernelContext,
   drawnResultIssues,

@@ -484,7 +484,7 @@ export function RecordParts({
             onOpen={detail.open}
             emptyWayOut={wayOut}
             onEmptyAction={onEmptyAction}
-            move={kanbanMove(surface.controller, actions, kanban.spec?.lane)}
+            move={kanbanMove(surface, kanban.spec?.lane)}
           />
         ) : table.layout === 'card' ? (
           <RecordCards

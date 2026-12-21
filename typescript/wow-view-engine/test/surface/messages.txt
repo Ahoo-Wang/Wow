@@ -1,4 +1,4 @@
-# Message keys — 2323.
+# Message keys — 2324.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -427,6 +427,7 @@ label.action.refused
 label.action.refused-keys-more
 label.action.required
 label.action.row
+label.action.target-withheld
 label.action.timed-out
 label.action.unavailable
 label.action.unseen

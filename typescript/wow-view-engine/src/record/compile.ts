@@ -184,21 +184,23 @@ export function recordProjection(
   // field holding it comes back with the amount, shown or not. Its path is
   // the definition's, never the stored config's, so it is asked for as
   // written (`currencyPathOf`).
-  const currencies = new Set<string>();
+  // So does the tenant a reference names its target in: an action on the
+  // target, or its live state, is another tenant's without it.
+  const beside = new Set<string>();
   const byName = new Map(valued.map(field => [field.name, field]));
   for (const name of asked) {
     const field = byName.get(name);
     const currency = field && currencyPathOf(field);
-    if (currency !== undefined) currencies.add(currency);
+    if (currency !== undefined) beside.add(currency);
+    const tenant = field?.reference?.tenantField;
+    if (tenant !== undefined && byName.has(tenant)) beside.add(tenant);
   }
 
   const include = [
     ...new Set(
-      [...asked, ...currencies].filter(
+      [...asked, ...beside].filter(
         field =>
-          field === capability.rowKey ||
-          paths.has(field) ||
-          currencies.has(field),
+          field === capability.rowKey || paths.has(field) || beside.has(field),
       ),
     ),
   ];

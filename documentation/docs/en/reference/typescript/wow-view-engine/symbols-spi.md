@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 113 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -50,6 +50,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 113 — with its kind an
 | `TextWords` | type | The words keys are said in: a resolver, or a catalogue by key. | — |
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
 | `actionState` | function | What one action says about one record now. | — |
+| `actionsOver` | function | `list` as it is taken over the records of `runtime`: an action that needs a field is refused where the view, as it runs now, does not hand it out. | — |
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |

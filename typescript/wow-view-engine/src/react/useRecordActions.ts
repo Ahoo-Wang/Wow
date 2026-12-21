@@ -12,7 +12,11 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import type { FieldOption, RecordKey } from '../model/index.js';
+import type {
+  DataViewDefinition,
+  FieldOption,
+  RecordKey,
+} from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
 import {
   type ActionInputError,
@@ -45,6 +49,8 @@ import {
   type KeyedActionRunner,
 } from './actionRunner.js';
 import type { RuntimeEnvironment } from '../runtime/environment.js';
+import { actionsOver } from '../runtime/actionNeeds.js';
+import { actionValueOf } from './actionValue.js';
 import {
   useActionFieldOptions,
   type PendingFieldOptions,
@@ -103,6 +109,13 @@ export interface RecordActionsOptions {
    * action's own refusal, nor of an abort (`ActionRunnerOptions.onError`).
    */
   onError?(error: unknown, context: ActionFailureContext): void;
+  /**
+   * The view the records are read from (`actionsOver`): an action that
+   * `needs` a field is refused, with the reason, where the view's definition
+   * as it reads now masks that field or never hands it out. Without it the
+   * actions are taken as declared.
+   */
+  runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
 /** One action as a record's row, menu or detail draws it. */
@@ -301,35 +314,6 @@ function stillRefused(
   return refused;
 }
 
-/** The words a choice's (or single dynamic-option field's) `{value}` is said with: the option picked. */
-function valueOf(
-  action: RecordAction,
-  input: ActionInput,
-  fieldOptions?: Readonly<Record<string, PendingFieldOptions>>,
-): string | null {
-  const choice = choiceOf(action);
-  if (choice) {
-    const picked = input[choice.name];
-    const option = choice.options.find(each => each.value === picked);
-    if (option) return option.label;
-    // A value outside the options is shown as it is, where it is a value.
-    return typeof picked === 'string' || typeof picked === 'number'
-      ? String(picked)
-      : null;
-  }
-  const entries = Object.entries(action.form ?? {});
-  if (entries.length !== 1) return null;
-  const [name] = entries[0];
-  const resolved = fieldOptions?.[name];
-  if (resolved?.status !== 'ready') return null;
-  const picked = input[name];
-  const option = resolved.options.find(each => each.value === picked);
-  if (option) return option.label;
-  return typeof picked === 'string' || typeof picked === 'number'
-    ? String(picked)
-    : null;
-}
-
 /**
  * What a record and the selection are offered at the moment the rules are
  * asked at: each record's actions with whether it takes them and why not,
@@ -409,7 +393,12 @@ export interface KeyedRecordActions
 export function useRecordActions(
   input: RecordActionsOptions,
 ): RecordActionsController {
-  return useKeyedRecordActions(input);
+  const { actions, runtime = null } = input;
+  const rules = useMemo(
+    () => actionsOver(actions, runtime),
+    [actions, runtime],
+  );
+  return useKeyedRecordActions(rules ? { ...input, actions: rules } : input);
 }
 
 /**
@@ -446,7 +435,7 @@ function buildPendingAction(
       ...stillRefused(returned, input),
       ...invalidInput(action, input),
     },
-    value: valueOf(action, input, fieldOptions),
+    value: actionValueOf(action, input, fieldOptions),
     ...(names ? { names } : {}),
     ...(fieldOptions ? { fieldOptions } : {}),
     ...(edited ? { edited } : {}),
@@ -537,7 +526,7 @@ export function useKeyedRecordActions({
       const { action, place, keys, input } = pressed;
       const pressedOf = pressedRowOf(pressed.rows);
       const names = namesOf(keys, pressedOf, rowName);
-      const value = valueOf(action, input, resolvedOptions);
+      const value = actionValueOf(action, input, resolvedOptions);
       const values = answerValues(confirm, answered, names, value);
       // The records whose input the source refused, which the form comes
       // back over once the run has settled — the runner's refresh.
