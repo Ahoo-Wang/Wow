@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.EventFloors
 import me.ahoo.wow.manifest.tools.compat.UnreadableBaselineException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -191,12 +192,83 @@ class EventUpgradeFloorsTest {
             .contains("shop-domain.json cannot be read as event upgrade floors", "at $ITEM_ADDED")
     }
 
-    @Test
-    fun `a baseline floor that is not a revision is unreadable`(@TempDir directory: File) {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unreadableBaselines")
+    fun `a baseline whose floors are not revisions is unreadable`(
+        raw: String,
+        expected: String,
+        @TempDir directory: File,
+    ) {
         val build = releases(directory, Release(2, floor = 1), Release(2, floor = 1))
-        build.baseline.writeText(build.baseline.readText().replace("\"$ITEM_ADDED\" : 1", "\"$ITEM_ADDED\" : 0"))
-        assertThrows<UnreadableBaselineException> { Baseline.read(build.baseline) }.message.assert()
-            .contains("at eventUpgrades.$ITEM_ADDED: expected a revision of 1 or more")
+        val recorded = build.baseline.readText()
+        val floors = Regex("\"eventUpgrades\" : \\{[^}]*}")
+        floors.containsMatchIn(recorded).assert().isTrue()
+        build.baseline.writeText(recorded.replace(floors, "\"eventUpgrades\" : $raw"))
+        assertThrows<UnreadableBaselineException> { Baseline.read(build.baseline) }.message.assert().contains(expected)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unreadableFloors")
+    fun `a floor list that is not a JSON object of revisions fails naming it`(
+        text: String,
+        expected: String,
+        @TempDir directory: File,
+    ) {
+        val build = releases(directory, Release(1), Release(2))
+        File(build.classes, "${Manifest.EVENT_UPGRADES_DIRECTORY}/shop-domain.json").apply {
+            parentFile.mkdirs()
+            writeText(text)
+        }
+        assertThrows<IllegalStateException> { build.gate() }.message.assert()
+            .contains("shop-domain.json cannot be read as event upgrade floors", expected)
+    }
+
+    @Test
+    fun `what else lies on the class path is no floor list`(@TempDir directory: File) {
+        val build = releases(directory, Release(1), Release(2, floor = 1))
+        // Beside the list: a file that is no JSON, and a file on a class path entry that is neither a directory nor a jar.
+        File(build.classes, "${Manifest.EVENT_UPGRADES_DIRECTORY}/notes.txt").writeText("not a floor list")
+        val jar = File(directory, "other.jar")
+        ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("${Manifest.EVENT_UPGRADES_DIRECTORY}/"))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("${Manifest.EVENT_UPGRADES_DIRECTORY}/notes.txt"))
+            zip.write("not a floor list".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("META-INF/wow/other.json"))
+            zip.write("[]".toByteArray())
+            zip.closeEntry()
+        }
+        val classpath = listOf(build.classes, jar, File(directory, "classes.zip").apply { writeText("") })
+        ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner, classpath)
+        ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner, classpath)
+        Baseline.read(build.baseline).eventUpgrades.assert().isEqualTo(mapOf(ITEM_ADDED to 1))
+    }
+
+    @Test
+    fun `a floor at the event's revision is not recorded`(@TempDir directory: File) {
+        val build = releases(directory, Release(2), Release(2, floor = 2))
+        build.record()
+        build.gate()
+        Baseline.read(build.baseline).eventUpgrades.assert().isEmpty()
+    }
+
+    @Test
+    fun `the refusal names a nested class by its source name, and an event of no class as such`() {
+        val published = BASELINE.itemAdded { it.copyWith(revision = 2) }
+        val nested = published.itemAdded { it.copyWith(schema = Manifest.schemaRef("shop.Cart\$ItemAdded")) }
+        val floors = EventFloors(emptyMap(), emptyMap())
+        fun refusal(current: Manifest) = ManifestCompatibility.compare(
+            BASELINE,
+            current,
+            emptyList(),
+            "baseline",
+            "current",
+            floors = floors,
+        ).breaking.single { it.path == "$EVENT.upgrades" }.description
+        refusal(nested).assert().contains("in the companion object of shop.Cart.ItemAdded (")
+        refusal(published.itemAdded { it.copyWith(schema = "inline") }).assert()
+            .contains("in the companion object of the event's class (")
     }
 
     @Test
@@ -210,6 +282,21 @@ class EventUpgradeFloorsTest {
         private const val VERSION = "10.1.0"
         private const val ITEM_ADDED = "shop.cart.ItemAdded"
         private const val EVENT = "$CART.events[ItemAdded]"
+
+        @JvmStatic
+        fun unreadableBaselines(): List<Arguments> = listOf(
+            Arguments.of("[ 1 ]", "at eventUpgrades: expected a JSON object, got array"),
+            Arguments.of("{ \"$ITEM_ADDED\" : \"1\" }", "at eventUpgrades.$ITEM_ADDED: expected a revision of 1"),
+            Arguments.of("{ \"$ITEM_ADDED\" : 4294967297 }", "at eventUpgrades.$ITEM_ADDED: expected a revision of 1"),
+            Arguments.of("{ \"$ITEM_ADDED\" : 0 }", "at eventUpgrades.$ITEM_ADDED: expected a revision of 1"),
+        )
+
+        @JvmStatic
+        fun unreadableFloors(): List<Arguments> = listOf(
+            Arguments.of("{ \"$ITEM_ADDED\" : ", ""),
+            Arguments.of("[ 1 ]", "expected a JSON object of revisions"),
+            Arguments.of("{ \"$ITEM_ADDED\" : 1.5 }", "at $ITEM_ADDED, expected a revision of 1 or more"),
+        )
 
         /** D635 §6.2's rows that pass, today and after. */
         @JvmStatic
