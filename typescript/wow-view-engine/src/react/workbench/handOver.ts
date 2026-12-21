@@ -48,7 +48,6 @@ import {
 import { listenerSet } from '../../runtime/listeners.js';
 import {
   askedFilter,
-  draftPathOf,
   type FilterEditorController,
 } from '../useFilterEditor.js';
 import type { HeldView } from './heldView.js';
@@ -291,16 +290,20 @@ export function useHandedRemoval(
         );
         if (others.length > 0) filter.unset(others);
         if (!own || taken.length === 0) return;
-        let inForce = data.getSnapshot().applied.filter;
+        const before = data.getSnapshot().applied.filter;
+        let inForce = before;
         for (const { path, node } of taken) {
-          const mine = draftPathOf(data.getSnapshot().draft.filter, node, path);
-          if (mine?.length === 1) takeOffDraft(mine, own);
-          const held = draftPathOf(inForce, node, path);
-          if (held?.length !== 1) continue;
+          const mine = rootPathOf(data.getSnapshot().draft.filter, node, path);
+          if (mine) takeOffDraft(mine, own);
+          const held = rootPathOf(inForce, node, path);
+          if (!held) continue;
+          // The same shape as the draft's, so the two agree once it is out.
           const rest = removeAt(inForce, held);
-          inForce = backToSaved(rest, own.filter) ? own.filter : rest;
+          inForce = backToSaved(rest, own.filter)
+            ? own.filter
+            : unwrapped(rest, own.filter);
         }
-        data.apply({ filter: inForce });
+        if (inForce !== before) data.apply({ filter: inForce });
       },
       clearValue(path: FilterPath) {
         const own = savedFilter();
@@ -315,6 +318,23 @@ export function useHandedRemoval(
       },
     };
   }, [filter, handed, runtime]);
+}
+
+/**
+ * Where `node` stands among the root's own conditions of `tree`: at `path`
+ * where it is there still, else the first root condition that says it. A
+ * handed condition is only ever one of the root's, so a copy nested in a
+ * group is never taken for it.
+ */
+function rootPathOf(
+  tree: FilterTree,
+  node: FilterNode,
+  path: FilterPath,
+): FilterPath | null {
+  const there = path.length === 1 ? nodeAt(tree, path) : null;
+  if (there && sameFilterTree(there, node)) return path;
+  const index = tree.children.findIndex(child => sameFilterTree(child, node));
+  return index < 0 ? null : [index];
 }
 
 /** The saved view's own conditions, and how its editor reads them. */
