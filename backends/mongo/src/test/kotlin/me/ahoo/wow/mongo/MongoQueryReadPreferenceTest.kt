@@ -42,7 +42,7 @@ class MongoQueryReadPreferenceTest {
     )
 
     @ParameterizedTest
-    @ValueSource(strings = ["secondary_preferred", "bogus", " "])
+    @ValueSource(strings = ["secondary_preferred", "bogus", "PRIMARY_PREFERRED"])
     fun `an invalid query-read-preference should be refused at open naming key and accepted values`(value: String) {
         val failure = assertThrows<WowConfigurationException> { provider.open(configOf(value)).close() }
         failure.key.assert().isEqualTo("wow.stores.app.query-read-preference")
@@ -61,12 +61,14 @@ class MongoQueryReadPreferenceTest {
     }
 
     @Test
-    fun `omitting query-read-preference should leave it null`() {
-        val store = provider.open(configOf(null)) as MongoStore
-        try {
-            store.queryReadPreference.assert().isNull()
-        } finally {
-            store.close()
+    fun `omitting or blank query-read-preference should leave it null`() {
+        listOf(null, " ").forEach { value ->
+            val store = provider.open(configOf(value)) as MongoStore
+            try {
+                store.queryReadPreference.assert().isNull()
+            } finally {
+                store.close()
+            }
         }
     }
 }
