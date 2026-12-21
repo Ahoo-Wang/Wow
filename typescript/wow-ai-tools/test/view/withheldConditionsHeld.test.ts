@@ -824,6 +824,43 @@ describe('where else a withheld value is written', () => {
     expect(text).toContain('"CN"');
   });
 
+  it('is shown in a declared metric on an element field the definition lists', async () => {
+    const declared = {
+      ...definition,
+      fields: [
+        ...definition.fields,
+        {
+          name: 'parcels',
+          label: 'Parcels',
+          kind: 'array',
+          elements: [{ name: 'sku', label: 'SKU', kind: 'string' }],
+        },
+      ],
+      metrics: [
+        {
+          name: 'mugs',
+          metric: {
+            type: 'count',
+            alias: 'mugs',
+            filter: {
+              op: 'element-match',
+              field: 'parcels',
+              predicate: { op: 'eq', field: 'sku', value: 'MUG-7' },
+            },
+          },
+        },
+      ],
+    } as unknown as DataViewDefinition;
+    const { call } = recordOver(declared, tree());
+    const text = JSON.stringify(
+      await call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      }),
+    );
+    expect(text).toContain('MUG-7');
+  });
+
   it('is in no message of a source that repeats the query', async () => {
     const { withheldSafeError: guardedRead } =
       await import('../../src/view/withheldConditions.js');

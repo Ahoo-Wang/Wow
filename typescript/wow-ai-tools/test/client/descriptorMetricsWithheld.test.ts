@@ -200,6 +200,22 @@ describe("a descriptor's declared metrics", () => {
     expect(JSON.stringify(only)).toContain('plain words');
   });
 
+  it('mask a search over every search field where the model offers none for it', () => {
+    // A protected column is left out of the search fields, and no mode is
+    // offered for a search that names none, since it would read that column.
+    const text = JSON.stringify(
+      summarized({
+        metrics: [declared({ op: 'search', query: 'Jane Doe', fields: [] })],
+        record: {
+          ...TEST_DESCRIPTOR.record,
+          search: { modes: [], fields: ['state.name'] },
+        },
+        access: { scoped: true, maskedColumns: ['state.holderName'] },
+      } as Partial<QueryModelDescriptor>),
+    );
+    expect(text).not.toContain('Jane Doe');
+  });
+
   it('keep a condition on a plain field as declared', () => {
     const [only] = summarized({
       metrics: [metric('state.name', 'Ada')],

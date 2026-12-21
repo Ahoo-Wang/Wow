@@ -84,6 +84,11 @@ export function readableMetrics(
   return metrics === undefined
     ? undefined
     : maskConditions(metrics, withholdsOf(descriptor), {
-        searchFields: descriptor.record.search?.fields ?? [],
+        // The search fields leave out a column the reader may not compare,
+        // and say so by offering no mode for a search that names none:
+        // then that search reads it, so it is masked.
+        ...(descriptor.record.search?.modes.length
+          ? { searchFields: descriptor.record.search.fields }
+          : {}),
       });
 }
