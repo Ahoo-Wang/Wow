@@ -19,6 +19,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { text } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import {
   createViewEngineTools,
@@ -188,5 +189,28 @@ describe('a listed view’s title', () => {
     });
     expect(schema).not.toContain(PHONE);
     expect(schema).toContain('Team');
+  });
+
+  it('keeps a declared view’s title as written in the copy it offers', async () => {
+    const definition = orders(
+      { sensitivity: pii },
+      { views: [{ id: 'vip', title: text('orders.vip'), config: onPhone }] },
+    );
+    const engine = engineOf(definition);
+    const base = await engine.open('system:orders:vip');
+    const { resolveManageEffect } =
+      await import('../../src/view/manageViewConfirm.js');
+    const entry = {
+      targetId: 'it',
+      binding: { kind: 'record', engine, runtime: base },
+    } as never;
+    const listed = await engine.instance('system:orders:vip');
+    const effect = (await resolveManageEffect(
+      engine,
+      entry,
+      { action: 'duplicate', instanceId: 'system:orders:vip' },
+      new AbortController().signal,
+    )) as { effect?: { newTitle?: string } };
+    expect(effect.effect?.newTitle).toBe(`${listed.title} (Copy)`);
   });
 });

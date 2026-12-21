@@ -109,9 +109,9 @@ function shown(
     );
   return {
     id: summary.id,
-    title: withheld
-      ? resolveText(definition.title, undefined, undefined, engine)
-      : summary.title,
+    // Judged as words, passed on as written: a text key stays a key, for
+    // the reader's own words to say.
+    title: withheld ? (definition.title as string) : summary.title,
     scope: summary.scope,
     definitionId: summary.definitionId,
     revision: summary.revision,
@@ -309,9 +309,9 @@ function declaredConfig(
   )?.config;
 }
 
-/** The title a copy of `view` is offered under: its judged title, " (Copy)". */
-function copyOf(view: ShownView, engine: ViewEngine): string {
-  return `${resolveText(view.title, undefined, undefined, engine)} (Copy)`;
+/** The title a copy of `view` is offered under: its judged title, as written, " (Copy)". */
+function copyOf(view: ShownView): string {
+  return `${view.title} (Copy)`;
 }
 
 async function duplicateEffect(
@@ -336,7 +336,7 @@ async function duplicateEffect(
       runtime: surfaceRuntime(entry),
       panel: panel.value,
       view: view.value,
-      newTitle: title.value || copyOf(view.value, engine),
+      newTitle: title.value || copyOf(view.value),
       audience: audience.value,
     });
   }
@@ -353,7 +353,7 @@ async function duplicateEffect(
   if (!view.ok) return view;
   return ok({
     view: view.value,
-    newTitle: title.value || copyOf(view.value, engine),
+    newTitle: title.value || copyOf(view.value),
     audience: audience.value,
   });
 }

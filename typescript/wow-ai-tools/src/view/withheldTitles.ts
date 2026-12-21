@@ -185,6 +185,7 @@ export function switchedTitle<T>(
     undefined,
     binding.engine,
   );
+  if (typeof words !== 'string') return title;
   return listedTitleWithheld(words, listed?.config, binding.runtime.definition)
     ? binding.runtime.definition.title
     : title;
