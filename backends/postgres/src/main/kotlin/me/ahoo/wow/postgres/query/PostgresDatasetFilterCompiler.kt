@@ -61,6 +61,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import me.ahoo.wow.query.backend.toBigDecimalOrNull as coerceBigDecimalOrNull
 
 /**
@@ -381,7 +382,9 @@ internal class PostgresDatasetFilterCompiler(
                 }
             }
             PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> {
-                val instant = parseInstant(operand, field)
+                // PostgreSQL keeps microseconds, and its driver rounds a finer operand half up: the last instant of a
+                // millisecond (`.000999999`) would reach it as the next millisecond's first (#10166).
+                val instant = parseInstant(operand, field).truncatedTo(ChronoUnit.MICROS)
                 parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.ofInstant(instant, ZoneOffset.UTC)))
             }
             else -> throw QueryExecutionException(

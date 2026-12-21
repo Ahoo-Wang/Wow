@@ -436,6 +436,29 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         val row = target(MILLIS).aggregate(query).single()
         // m1 and m2 within one millisecond, m3 in the next: as a list query's filter answers.
         filters.indices.map { row.get("c$it").asLong() }.assert().containsExactly(2L, 2L, 1L, 1L, 1L, 2L)
+        // A record on the next millisecond exactly is not within the one before, in either filter.
+        val edge = target(
+            DatasetTable(
+                name = "millis_edge",
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+                ),
+                rows = listOf("e1" to "2026-01-01T00:00:00Z", "e2" to "2026-01-01T00:00:00.001Z").map { (id, at) ->
+                    mapOf(ID to id, TENANT_COLUMN.path to "t1", CREATED_AT.path to Instant.parse(at))
+                },
+            ),
+        )
+        val first = EqualFilter(CREATED_AT, "2026-01-01T00:00:00Z")
+        edge.list(ListQuery(first, limit = 10)).map { it.path(ID).stringValue() }.assert().containsExactly("e1")
+        edge.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "t1"),
+                metrics = listOf(AggregationMetric.Count("c", first))
+            )
+        )
+            .single().get("c").asLong().assert().isEqualTo(1L)
         Unit
     }
 
