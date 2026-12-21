@@ -17,7 +17,12 @@ import type {
   FilterTree,
   PanelBinding,
 } from '../model/index.js';
-import { emptyFilter, isFilterGroup, mergeFilters } from '../filter/index.js';
+import {
+  emptyFilter,
+  isFilterGroup,
+  isFilterLeaf,
+  mergeFilters,
+} from '../filter/index.js';
 
 /**
  * The condition every data panel of a board runs under before its filters,
@@ -72,6 +77,7 @@ function mapGroup(
   group: FilterTree,
   byGlobal: ReadonlyMap<string, string>,
 ): FilterTree {
+  if (!isFilterGroup(group)) return group;
   return {
     ...group,
     children: group.children.map(child => mapNode(child, byGlobal)),
@@ -83,6 +89,7 @@ function mapNode(
   byGlobal: ReadonlyMap<string, string>,
 ): FilterNode {
   if (isFilterGroup(node)) return mapGroup(node, byGlobal);
+  if (!isFilterLeaf(node)) return node;
   const mapped = byGlobal.get(node.field);
   // An unbound leaf keeps its global name and is then reported as an unknown
   // field by the panel's own `validateFilter`, rather than vanishing here.

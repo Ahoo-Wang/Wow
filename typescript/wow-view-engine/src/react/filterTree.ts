@@ -41,6 +41,7 @@ import {
   type FieldKindRegistry,
   type FilterPath,
   isFilterGroup,
+  isFilterLeaf,
 } from '../filter/index.js';
 import { holdsTime, isDurationOperator } from '../filter/kinds/duration.js';
 import type { OptionSource, ValueCandidateSource } from '../runtime/index.js';
@@ -217,12 +218,10 @@ function isRootSearchAt(
   if (field === undefined || path.length !== 1 || tree.op !== 'and')
     return false;
   const at = tree.children.findIndex(
-    node => !isFilterGroup(node) && node.field === field,
+    node => isFilterLeaf(node) && node.field === field,
   );
   const leaf = tree.children[at];
-  return (
-    at === path[0] && !isFilterGroup(leaf) && typeof leaf.value === 'string'
-  );
+  return at === path[0] && isFilterLeaf(leaf) && typeof leaf.value === 'string';
 }
 
 /**
@@ -257,7 +256,9 @@ function blankAt(
   const blankNode = (node: FilterNode): FilterNode =>
     isFilterGroup(node)
       ? { ...node, children: node.children.map(blankNode) }
-      : blankLeaf(node);
+      : isFilterLeaf(node)
+        ? blankLeaf(node)
+        : node;
   if (path.length === 0) return blankNode(tree) as FilterTree;
   return updateAt(tree, path, blankNode);
 }
@@ -299,7 +300,7 @@ function candidatesAt(
   sourceOf: (field: string) => ValueCandidateSource | null,
 ): ValueCandidateSource | null {
   const node = nodeAt(tree, path);
-  if (!node || isFilterGroup(node)) return null;
+  if (!isFilterLeaf(node)) return null;
   if (!VALUE_CANDIDATE_OPERATORS.includes(node.operator)) return null;
   const field = byName.get(node.field);
   const kind = field && kinds?.get(field.kind);
@@ -368,7 +369,7 @@ export function treeController(
     updateLeaf(path, patch) {
       change(current =>
         updateAt(current, path, node => {
-          if ('children' in node) return node;
+          if (!isFilterLeaf(node)) return node;
           const next = { ...node, ...patch };
           return reseedValue(node, next, patch, byName, kinds);
         }),
@@ -384,7 +385,7 @@ export function treeController(
       }
       change(current =>
         updateAt(current, path, node =>
-          'children' in node ? { ...node, op } : node,
+          isFilterGroup(node) ? { ...node, op } : node,
         ),
       );
     },
@@ -409,7 +410,7 @@ export function treeController(
     },
     editorFor(path) {
       const node = nodeAt(tree, path);
-      if (!node || 'children' in node) return null;
+      if (!isFilterLeaf(node)) return null;
       const definition = byName.get(node.field);
       const kind = definition && kinds?.get(definition.kind);
       return kind && definition

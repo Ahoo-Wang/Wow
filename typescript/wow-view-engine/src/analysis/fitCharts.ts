@@ -22,6 +22,7 @@ import {
   AggregationDateUnits,
   AggregationGroupTypes,
 } from '../model/index.js';
+import { isPlainObject } from '../filter/index.js';
 import { fiveNumberSets } from './boxplot.js';
 import { ohlcSets } from './candlestick.js';
 import { familyOf, type ChartUnfit, type ShapeFacts } from './chartFamilies.js';
@@ -192,8 +193,15 @@ function shapeFacts(shape: ChartShape): ShapeFacts {
  * switch away and back — and none when it orders nothing.
  */
 function namedStages(chart: ChartSpec): number {
-  const stages = chart.funnel?.stages;
-  return stages?.from === 'group' ? new Set(stages.order).size : 0;
+  const funnel =
+    isPlainObject(chart) && isPlainObject(chart.funnel)
+      ? chart.funnel
+      : undefined;
+  const stages =
+    funnel && isPlainObject(funnel.stages) ? funnel.stages : undefined;
+  return stages?.from === 'group' && Array.isArray(stages.order)
+    ? new Set(stages.order).size
+    : 0;
 }
 
 /**

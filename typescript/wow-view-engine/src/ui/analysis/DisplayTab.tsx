@@ -29,10 +29,10 @@ import {
   withPercentStack,
   withStacked,
 } from '../../analysis/index.js';
+import { chartFamilyOf } from '../../analysis/chartSkeleton.js';
 import {
   CARTESIAN_MISSING,
   CHART_COLOR_SLOTS,
-  CHART_FAMILY,
   type CartesianSpec,
   type ChartFamily,
 } from '../../model/index.js';
@@ -69,7 +69,8 @@ const LINES = ['straight', 'smooth', 'step'] as const;
 export function DisplayTab(props: OptionsPageProps) {
   const messages = useViewMessages();
   const { chart, onChange } = props;
-  const family = CHART_FAMILY[chart.type];
+  const family = chartFamilyOf(chart.type);
+  if (!family) return null;
   const { legend, labels } = CHART_FAMILIES[family];
   const Section = DISPLAY_SECTIONS[family];
   return (
@@ -153,7 +154,7 @@ function ValueLabelsField({
   // Unset is 「自动」; `undefined` takes the member out (`updateChart`).
   const set = (next: boolean | undefined) =>
     onChange({ ...chart, labels: next });
-  if (CHART_FAMILY[chart.type] === 'pie')
+  if (chartFamilyOf(chart.type) === 'pie')
     return (
       <ChoiceField
         data-slot="chart-labels"
@@ -183,7 +184,7 @@ function ValueLabelsField({
   // and trough: upright, and with a number over each bar or stack to thin.
   const peaks =
     spec !== undefined &&
-    CHART_FAMILY[chart.type] === 'cartesian' &&
+    chartFamilyOf(chart.type) === 'cartesian' &&
     marks.includes('bar') &&
     !drawsHorizontal(
       chart,

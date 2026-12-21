@@ -12,7 +12,6 @@
  */
 
 import {
-  CHART_FAMILY,
   CHART_TYPES,
   type AnalysisGroup,
   type AnalysisMetric,
@@ -21,9 +20,11 @@ import {
   AggregationDateUnits,
   AggregationGroupTypes,
 } from '../model/index.js';
+import { isPlainObject } from '../filter/index.js';
 import { fiveNumberSets } from './boxplot.js';
 import { ohlcSets } from './candlestick.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
+import { chartFamilyOf, chartSkeletonIssues } from './chartSkeleton.js';
 import { familyRules } from './familyRules.js';
 import { headlines, slot, type SlotShape } from './familySlots.js';
 
@@ -116,9 +117,16 @@ export function fitChartSlots(
   };
   const drawable = drawableType(chart, shape);
   if (drawable !== chart.type) chart = { ...chart, type: drawable };
-  // A stored config may name a type this package does not have; there is
-  // no family to fill and `validateChart` reports the type itself.
-  return familyRules(chart.type)?.fit(chart, shape) ?? chart;
+  // A stored config may name a type this package does not have or carry a
+  // malformed family object; clear a broken target family so fitting repairs
+  // it cleanly instead of dereferencing unchecked (#10105).
+  const family = chartFamilyOf(chart.type);
+  if (!family) return chart;
+  const input =
+    chartSkeletonIssues(chart as unknown as Record<string, unknown>).length > 0
+      ? { ...chart, [family]: undefined }
+      : chart;
+  return familyRules(input.type)?.fit(input, shape) ?? input;
 }
 
 /**
@@ -140,11 +148,15 @@ function drawableType(chart: ChartSpec, shape: SlotShape): ChartType {
   // Nothing a mark can measure: the empty bars are the one chart such a
   // shape is valid as, whatever was picked.
   if (shape.quantities.length === 0)
-    return CHART_FAMILY[chart.type] === 'cartesian' ? chart.type : 'bar';
+    return chartFamilyOf(chart.type) === 'cartesian' ? chart.type : 'bar';
   if (chart.type !== 'metric') return chart.type;
+  const metric =
+    isPlainObject(chart.metric) && typeof chart.metric.metric === 'string'
+      ? chart.metric.metric
+      : undefined;
   return shape.groups.length === 1 &&
     shape.dateGroups.length === 1 &&
-    shape.trendable.has(slot(chart.metric?.metric, headlines(shape)))
+    shape.trendable.has(slot(metric, headlines(shape)))
     ? 'metric'
     : 'bar';
 }

@@ -218,6 +218,32 @@ describe('shapeChart: a split past the palette', () => {
     expect(other('1000000.0001')).toBe(0.0001);
   });
 
+  it('reads folded split parts from their exact row texts rather than rounded doubles (#10105)', () => {
+    // 10000000000000001 exceeds Number.MAX_SAFE_INTEGER (9007199254740991) and
+    // rounds to 10000000000000000 as a JS double; exact row texts keep the 1.
+    const partTexts = [
+      '1',
+      '2',
+      '10000000000000001',
+      '100',
+      '100',
+      '100',
+      '100',
+      '100',
+      '100',
+    ];
+    const partRows = partTexts.map((amount, index) => ({
+      warehouse: 'CN',
+      status: `s${index}`,
+      amount,
+    }));
+    const data = shapeChart(split(), partRows, undefined, {
+      // Exact sum of the 7 kept series (s2..s8) is 10000000000000601; plus 3 = 10000000000000604.
+      splitWhole: [{ warehouse: 'CN', amount: '10000000000000604' }],
+    }) as CartesianData;
+    expect(data.points[0].values[OTHER_SERIES_KEY]).toBe(3);
+  });
+
   it('draws no 「其他」 where the parts make up the whole, float residue and all', () => {
     // Seven parts that add up to the whole, and two more that are nothing:
     // summed in another order, the whole less the seven left 9.3e-12, and

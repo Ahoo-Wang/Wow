@@ -48,14 +48,13 @@ import {
   isDateTimeFilterValue,
   isReferenceFilterValue,
   issue,
-  readInstant,
   resolveDateTimeRange,
   type FieldKindRegistry,
 } from '../../filter/index.js';
 import { dayIn } from '../../filter/time.js';
 import { carriedOnto, kept, labelsOf, tree, uncarried } from './carry.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
-import { drillSpan } from '../../analysis/drill.js';
+import { bucketOf, drillSpan } from '../../analysis/drill.js';
 import {
   bindingsOf,
   crossFilterChoices,
@@ -297,7 +296,13 @@ export class PanelPresses {
     if (!pressed) return null;
     const at = ['panels', pressed.index, 'click'];
     if (click.kind === 'url') {
-      const url = fillUrl(click.url, groupTexts(pressed.groups));
+      const url = fillUrl(
+        click.url,
+        groupTexts(
+          pressed.groups,
+          this.host.child(panelId)?.environment.timeZone ?? 'UTC',
+        ),
+      );
       return url === null
         ? { refused: issue('dashboard.click.url-unsafe', at) }
         : { to: { kind: 'url', url } };
@@ -517,14 +522,7 @@ function filterValueOf(
   }
 }
 
-/**
- * Whether a date filter's value lies inside another's: a bucket inside the
- * span a brush set. Only two absolute windows compare; anything else is not
- * inside. Each is read as the panel's runs read it (`resolveDateTimeRange`,
- * #7987): a wall-clock bound in `timeZone` or the zone the window pins, a
- * date-only end through the end of its day. A host's address may hand back
- * such a window, and `Date.parse` read it at UTC or on the machine's clock.
- */
+/** Whether an absolute date filter value lies inside another in `timeZone` (#7987). */
 function within(
   inner: FilterValue,
   outer: FilterValue | undefined,
@@ -571,10 +569,14 @@ function absoluteWindow(
 
 /**
  * What a URL template's `{{field}}` takes from the group pressed, by the
- * field each dimension buckets: a date bucket as the instant it starts, a
- * value as itself; the records with no value as nothing.
+ * field each dimension buckets: a date bucket as the instant it starts (in
+ * the panel's time zone via `bucketOf`), a value as itself; the records with
+ * no value as nothing.
  */
-function groupTexts(groups: readonly DrilledGroup[]): Record<string, string> {
+function groupTexts(
+  groups: readonly DrilledGroup[],
+  timeZone: string,
+): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const { group, value, conditions } of groups) {
     if (
@@ -584,7 +586,7 @@ function groupTexts(groups: readonly DrilledGroup[]): Record<string, string> {
       continue;
     const instant =
       group.type === AggregationGroupTypes.DATE_HISTOGRAM
-        ? readInstant(value)?.ms
+        ? bucketOf(group, value, { timeZone })?.from
         : undefined;
     texts[group.field] =
       instant === undefined ? String(value) : new Date(instant).toISOString();

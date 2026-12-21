@@ -22,11 +22,15 @@ import {
 import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  builtinFieldKindRegistry,
   MemoryViewStore,
   ViewEngine,
   type FilterNode,
   type FilterTree,
 } from '../src/index.js';
+import { appliedWindow } from '../src/analysis/timeAxis.js';
+import { treeController } from '../src/react/filterTree.js';
+import { namedReferences } from '../src/react/referenceNames.js';
 import {
   besideRootSearch,
   rootSearch,
@@ -202,5 +206,69 @@ describe('the search box', () => {
     open(true, { search: false });
     await screen.findAllByRole('row');
     expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it('renders and clears a search past a malformed root child without throwing (#10107)', async () => {
+    const base = ordersDefinition();
+    const definition = ordersDefinition({
+      fields: [
+        ...base.fields,
+        { name: 'keyword', label: 'Search orders', kind: 'search' },
+      ],
+    });
+    const malformedFilter = {
+      op: 'and',
+      children: [
+        null,
+        { field: 'keyword', operator: FilterOperator.EQ, value: 'late' },
+      ],
+    } as unknown as FilterTree;
+    const saved = {
+      ...mine,
+      config: { ...mine.config, filter: malformedFilter },
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition], () => testSource()),
+      store: new MemoryViewStore({ instances: [saved] }),
+    });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    const box = (await screen.findByRole('searchbox', {
+      name: 'Search orders',
+    })) as HTMLInputElement;
+    expect(box.value).toBe('late');
+
+    // treeController actions over a malformed root child stay total too.
+    let latest = malformedFilter;
+    const controller = treeController({
+      tree: malformedFilter,
+      fields: definition.fields,
+      kinds: builtinFieldKindRegistry,
+      issues: [],
+      searchField: 'keyword',
+      onChange: next => {
+        latest = next;
+      },
+    });
+    expect(() => controller.clearValue([1])).not.toThrow();
+    expect(latest.children).toEqual([null]);
+    expect(() => controller.clearValue([0])).not.toThrow();
+    expect(controller.editorFor([0])).toBeNull();
+    expect(() => controller.updateLeaf([0], { value: 'x' })).not.toThrow();
+    expect(() => controller.updateGroup([0], 'or')).not.toThrow();
+    expect(() =>
+      namedReferences(malformedFilter, definition.fields, {
+        text: (_r: string, id: string | number) => String(id),
+        subscribe: () => () => {},
+      } as never),
+    ).not.toThrow();
+    expect(
+      appliedWindow(malformedFilter, 'createdAt', new Date(), 'UTC'),
+    ).toEqual({ from: null, to: null });
   });
 });
