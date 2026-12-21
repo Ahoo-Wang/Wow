@@ -15,7 +15,9 @@ import type { NumberFormat } from '../../model/index.js';
 
 /**
  * A number as this surface prints it: in the format its field declared, and
- * grouped in the surface's language when it declared none.
+ * grouped in the surface's language when it declared none, with every
+ * fraction digit it has: Intl's own default of three decimals read 0.0004 as
+ * 「0」 and a filter `amount = 0.0004` as 「amount is 0」 (#9961).
  *
  * It is the one fallback for every number the UI writes — a record cell, a
  * summary, an analysis cell, a chart's axis, a count inside a sentence — so a
@@ -38,7 +40,9 @@ export function formatNumber(
   // NaN and the infinities are no amount: a dash, as a missing one reads.
   if (typeof value === 'number' && !Number.isFinite(value)) return '—';
   const formatter =
-    (format && numberFormatter(format, locale)) ?? numberFormatter({}, locale);
+    (format && numberFormatter(format, locale)) ??
+    numberFormatter(PLAIN, locale) ??
+    numberFormatter(PLAIN_ES2020, locale);
   if (!formatter) return String(value);
   // A number's exact text is formatted as it is, every digit kept: Intl
   // reads a decimal string exactly (ES2023; the ES2020 lib this package
@@ -53,6 +57,15 @@ export function formatNumber(
     ? floored(value, formatter, format?.style === 'percent' ? 100 : 1)
     : formatter.format(value);
 }
+
+/**
+ * The format of a number whose field declared none: grouped, and with as many
+ * fraction digits as Intl takes, so a number keeps the digits it has — its
+ * shortest exact text, 0.1 reads 「0.1」 — and its exact text every digit.
+ * Intl takes 100 from ES2023; an engine before it refuses more than 20.
+ */
+const PLAIN: NumberFormat = { maximumFractionDigits: 100 };
+const PLAIN_ES2020: NumberFormat = { maximumFractionDigits: 20 };
 
 /**
  * A difference of two percentages as the points between them, signed —

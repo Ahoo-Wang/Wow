@@ -266,3 +266,21 @@ describe('a number a source sent as its exact text', () => {
     );
   });
 });
+
+describe('a number with no declared format', () => {
+  it('keeps the fraction digits the value has, as a number and as its text', () => {
+    expect(formatNumber(0.0004, undefined, 'en')).toBe('0.0004');
+    expect(formatNumber(-0.0004, undefined, 'en')).toBe('-0.0004');
+    expect(formatNumber(1234.5678, undefined, 'en')).toBe('1,234.5678');
+    expect(formatNumber('1234.5678', undefined, 'en')).toBe('1,234.5678');
+    expect(formatNumber(0.1, undefined, 'en')).toBe('0.1');
+    expect(formatNumber(1.5e-25, undefined, 'en')).toBe(
+      '0.00000000000000000000000015',
+    );
+    expect(formatNumber(534897, undefined, 'zh-CN')).toBe('534,897');
+  });
+
+  it('keeps a declared format to its own decimals', () => {
+    expect(formatNumber(0.0004, { maximumFractionDigits: 2 }, 'en')).toBe('0');
+  });
+});
