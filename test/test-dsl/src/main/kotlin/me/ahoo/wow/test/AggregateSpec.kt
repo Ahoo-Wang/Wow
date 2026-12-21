@@ -309,6 +309,17 @@ class AggregateSpec<S : Any> private constructor(
     }
 
     /**
+     * Expects the upgrades of [record]'s event, a record of an earlier revision as the log holds it, to read it the
+     * same way whether they run on it as stored or as it is published, its `@Sensitive` values masked and its
+     * write-only values left out by the event's schema (#7644). An upgrade written on the event's class travels with it
+     * to the consumers of its stream, which upgrade the published record, while the producer publishes the record it
+     * upgraded; an upgrade that derives a value from what a publication masks would answer them otherwise.
+     */
+    fun expectUpgradesReadPublishedRecords(record: PublishedEvent) {
+        UpgradeMaskCheck.check(model, schemas.forAggregate(model.type), record)
+    }
+
+    /**
      * The scope of a history given without one: none, but the owner its id is of an aggregate whose id is its owner's,
      * as the kernel records it.
      */

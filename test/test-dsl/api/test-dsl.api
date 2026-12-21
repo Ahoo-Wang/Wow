@@ -24,6 +24,7 @@ public final class me/ahoo/wow/test/AggregateSpec {
 	public static synthetic fun advanceTime-VtjQ1oo$default (Lme/ahoo/wow/test/AggregateSpec;JLkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun asCaller (Lme/ahoo/wow/api/caller/Caller;Lkotlin/jvm/functions/Function1;)V
 	public final fun expectNothingDue-LRDsOJo (J)V
+	public final fun expectUpgradesReadPublishedRecords (Lme/ahoo/wow/api/subscribe/PublishedEvent;)V
 	public final fun fork (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun fork (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/kernel/AggregateModel;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun fork$default (Lme/ahoo/wow/test/AggregateSpec;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
