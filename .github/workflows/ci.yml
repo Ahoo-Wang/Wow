@@ -23,17 +23,19 @@
 # supports (the check and integration matrices' JDK 21 legs), run on
 # workflow_dispatch (nightly.yml dispatches this workflow on main every night
 # main moved, and release admission requires a dispatch run), never on pull
-# requests or routine pushes to main.
+# requests or routine pushes to main or a release line.
 name: CI
 # Names a dispatch that takes new screenshot baselines, so that release
 # admission and the nightly issues do not take it for a full run
 # (.github/scripts/ci-run.mjs); empty, GitHub names the run itself.
 run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.update-screenshots && 'CI with new screenshot baselines' || '' }}
 on:
+  # main and the release-x.y maintenance lines, the branches a release is tagged
+  # from: a pull request into either is tested before it merges.
   pull_request:
-    branches: [main]
+    branches: [main, 'release-[0-9]+.[0-9]+']
   push:
-    branches: [main]
+    branches: [main, 'release-[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       update-screenshots:
@@ -45,8 +47,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A pull request's new push cancels its older run, and a newer push to main
-  # supersedes an in-progress push run so rapid merges do not saturate the
+  # A pull request's new push cancels its older run, and a newer push to a
+  # branch supersedes its in-progress push run so rapid merges do not saturate the
   # account's runner quota; nightly and release admission use workflow_dispatch,
   # which runs to completion in its own non-cancelling group.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
