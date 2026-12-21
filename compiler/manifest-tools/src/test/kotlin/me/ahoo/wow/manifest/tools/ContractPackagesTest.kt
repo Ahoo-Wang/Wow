@@ -110,5 +110,17 @@ class ContractPackagesTest {
         second.readText().assert().isEmpty()
         ContractPackages.read(listOf(first, second)).assert()
             .isEqualTo(mapOf("audit" to "shop.api.audit", "shop" to "shop.api"))
+
+        // Identical package entries for the same context across files are allowed (#9836).
+        val duplicateSame = File(directory, "c/contract-package.properties")
+        ContractPackages.write(mapOf("shop" to "shop.api"), duplicateSame)
+        ContractPackages.read(listOf(first, duplicateSame)).assert()
+            .isEqualTo(mapOf("audit" to "shop.api.audit", "shop" to "shop.api"))
+
+        // Conflicting packages for one context are refused naming both (#9836).
+        val conflicting = File(directory, "d/contract-package.properties")
+        ContractPackages.write(mapOf("shop" to "other.shop.api"), conflicting)
+        assertThrows<IllegalStateException> { ContractPackages.read(listOf(first, conflicting)) }
+            .message.assert().contains("shop", "shop.api", "other.shop.api")
     }
 }

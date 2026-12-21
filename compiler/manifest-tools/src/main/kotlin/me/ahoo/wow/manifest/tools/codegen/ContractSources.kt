@@ -547,8 +547,15 @@ internal object StateFields {
                 val child = "$path.$name"
                 // Nullable as the view's property is: when its schema accepts null or does not require it.
                 val type = typeOf(property, child)?.let { if (name in required) it.text else "${it.name}?" } ?: ANY
-                if (fields.putIfAbsent(QueryFieldNames.constantOf(child), Field(child, type)) == null) {
+                val constant = QueryFieldNames.constantOf(child)
+                val existing = fields.putIfAbsent(constant, Field(child, type))
+                if (existing == null) {
                     collect(property, child, partSeen)
+                } else if (existing.path != child) {
+                    error(
+                        "The state paths ${existing.path} and $child are both the query field constant $constant: " +
+                            "rename one of them, so that each constant is one path's.",
+                    )
                 }
             }
         }
