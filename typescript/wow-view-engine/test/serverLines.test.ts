@@ -471,6 +471,55 @@ describe('the windows a source computes', () => {
     ).toEqual(['n__cumulative']);
     expect(yearAgoGap(windows, viaElementMatch, 'n')).toBe('unsupported');
 
+    // Valueless calendar/existence operators (e.g. TODAY, EXISTS) and nested
+    // element-match predicates conditioning the element date also omit previous.
+    const nestedElementMatch: AnalysisViewConfig = {
+      ...baseElementConfig,
+      elements: [{ path: 'orders' }, { path: 'lines' }],
+      groups: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'orders.lines.shippedAt',
+          alias: 'day',
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+      filter: {
+        op: 'and',
+        children: [
+          {
+            field: 'orders',
+            operator: 'element-match',
+            value: {
+              op: 'and',
+              children: [
+                {
+                  field: 'lines',
+                  operator: 'element-match',
+                  value: {
+                    op: 'and',
+                    children: [
+                      {
+                        field: 'shippedAt',
+                        operator: 'today',
+                        value: undefined,
+                      } as never,
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      serverLineMetrics(windows, nestedElementMatch, line =>
+        movingWindow(nestedElementMatch, line),
+      ).map(m => m.alias),
+    ).toEqual(['n__cumulative']);
+    expect(yearAgoGap(windows, nestedElementMatch, 'n')).toBe('unsupported');
+
     // Unfiltered element date (or blank filter leaf) still requests previous lines.
     const unfilteredElement: AnalysisViewConfig = {
       ...baseElementConfig,

@@ -418,16 +418,31 @@ const VALUELESS_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.IS_NULL,
   FilterOperators.IS_NOT_NULL,
   FilterOperators.IS_EMPTY,
+  FilterOperators.IS_EMPTY_STRING,
+  FilterOperators.IS_NOT_EMPTY_STRING,
+  FilterOperators.EXISTS,
+  FilterOperators.NOT_EXISTS,
+  FilterOperators.TODAY,
+  FilterOperators.BEFORE_TODAY,
+  FilterOperators.TOMORROW,
+  FilterOperators.YESTERDAY,
+  FilterOperators.THIS_WEEK,
+  FilterOperators.NEXT_WEEK,
+  FilterOperators.LAST_WEEK,
+  FilterOperators.THIS_MONTH,
+  FilterOperators.NEXT_MONTH,
+  FilterOperators.LAST_MONTH,
+  FilterOperators.THIS_YEAR,
+  FilterOperators.NEXT_YEAR,
+  FilterOperators.LAST_YEAR,
   FilterOperators.BEFORE_NOW,
   FilterOperators.AFTER_NOW,
 ]);
 
 function isBlankLeaf(leaf: FilterLeaf): boolean {
   if (VALUELESS_OPERATORS.has(leaf.operator)) return false;
-  const value = leaf.value;
-  if (value === null || value === undefined || value === '') return true;
-  if (Array.isArray(value)) return value.length === 0;
-  return false;
+  const v = leaf.value;
+  return v == null || v === '' || (Array.isArray(v) && v.length === 0);
 }
 
 function treeConditionsField(
@@ -443,9 +458,13 @@ function treeConditionsField(
     );
   if (!isFilterLeaf(node)) return false;
   if (node.operator === FilterOperators.ELEMENT_MATCH) {
+    const nextPrefix =
+      prefix === '' || node.field.startsWith(`${prefix}.`)
+        ? node.field
+        : `${prefix}.${node.field}`;
     return (
       isFilterGroup(node.value) &&
-      treeConditionsField(node.value, target, node.field)
+      treeConditionsField(node.value, target, nextPrefix)
     );
   }
   const matches =
