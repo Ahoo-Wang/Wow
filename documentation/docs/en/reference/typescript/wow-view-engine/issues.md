@@ -180,6 +180,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | Code | Default wording |
 |---|---|
 | `chart.as-table` | The chosen chart cannot draw this result; it shows as a table. |
+| `chart.axis.min-above-max` | This axis starts at {min}, above where it ends ({max}): give it a minimum below its maximum. |
 | `chart.axis.scale-unknown` | This axis scale is not available. |
 | `chart.boxplot.not-five-numbers` | A boxplot needs one field’s minimum, three rising percentiles and maximum, under one condition. |
 | `chart.calendar.needs-day` | A calendar lays out days: its dimension must be a date by day. |

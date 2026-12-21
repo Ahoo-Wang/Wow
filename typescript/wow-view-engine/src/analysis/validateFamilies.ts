@@ -185,8 +185,16 @@ export function cartesianIssues(
   }
 
   issues.push(...referenceIssues(spec, path, config, context));
+  // A right axis no series sits on is not drawn: its range is not read.
+  const drawsRight = spec.series.some(entry => entry.axis === 'right');
   for (const side of ['left', 'right'] as const)
-    issues.push(...axisIssues(spec.yAxis?.[side], [...path, 'yAxis', side]));
+    issues.push(
+      ...axisIssues(
+        spec.yAxis?.[side],
+        [...path, 'yAxis', side],
+        side === 'left' || drawsRight,
+      ),
+    );
 
   issues.push(
     ...consumesAll(
@@ -268,11 +276,28 @@ export function scatterIssues(context: ChartContext): Issue[] {
  * ten (D33 batch E). Whether the values fit a log scale is the result's to
  * say, not the config's — the renderer draws it linear where they do not.
  */
-function axisIssues(axis: AxisSpec | undefined, path: IssuePath): Issue[] {
+function axisIssues(
+  axis: AxisSpec | undefined,
+  path: IssuePath,
+  drawn = true,
+): Issue[] {
   const scale = axis?.scale;
-  return scale === undefined || scale === 'linear' || scale === 'log'
-    ? []
-    : [issue('chart.axis.scale-unknown', [...path, 'scale'])];
+  const min = axis?.min;
+  const max = axis?.max;
+  return [
+    ...(scale === undefined || scale === 'linear' || scale === 'log'
+      ? []
+      : [issue('chart.axis.scale-unknown', [...path, 'scale'])]),
+    // A range that ends before it starts draws no range at all (#9935).
+    ...(drawn &&
+    typeof min === 'number' &&
+    typeof max === 'number' &&
+    Number.isFinite(min) &&
+    Number.isFinite(max) &&
+    min > max
+      ? [issue('chart.axis.min-above-max', path, { min, max })]
+      : []),
+  ];
 }
 
 /**

@@ -550,4 +550,85 @@ describe('validateChart', () => {
       ).toEqual([]);
     });
   });
+
+  it('refuses an axis whose minimum is above its maximum, naming the axis and the two values (#9935)', () => {
+    const bar = (left: { min?: number; max?: number }) =>
+      ({
+        type: 'bar',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders' }],
+          yAxis: { left },
+        },
+      }) as ChartSpec;
+    expect(codes(bar({ min: 10, max: 5 }))).toEqual([
+      'chart.axis.min-above-max',
+    ]);
+    expect(validateChart(config(bar({ min: 10, max: 5 })))).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'cartesian', 'yAxis', 'left'],
+        params: { min: 10, max: 5 },
+      }),
+    ]);
+    // Equal ends, one end, or none: admitted as before.
+    expect(codes(bar({ min: 5, max: 5 }))).toEqual([]);
+    expect(codes(bar({ min: 10 }))).toEqual([]);
+    expect(codes(bar({}))).toEqual([]);
+    expect(
+      codes(
+        {
+          type: 'scatter',
+          scatter: {
+            category: 'wh',
+            x: 'orders',
+            y: 'total',
+            xAxis: { min: 3, max: 1 },
+          },
+        } as ChartSpec,
+        [GROUPS.wh],
+        [METRICS.orders, METRICS.total],
+      ),
+    ).toEqual(['chart.axis.min-above-max']);
+  });
+
+  it('reads the range of a drawn axis only, and of finite ends (#9935)', () => {
+    const bars = (axis?: 'right') =>
+      ({
+        type: 'bar',
+        cartesian: {
+          x: 'wh',
+          series: [{ metric: 'orders', ...(axis ? { axis } : {}) }],
+          yAxis: { right: { min: 10, max: 5 } },
+        },
+      }) as ChartSpec;
+    // A right axis no series sits on is not drawn, and not read.
+    expect(codes(bars())).toEqual([]);
+    expect(validateChart(config(bars('right')))).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'cartesian', 'yAxis', 'right'],
+      }),
+    ]);
+    const scatter = (yAxis: object) =>
+      validateChart(
+        config(
+          {
+            type: 'scatter',
+            scatter: { category: 'wh', x: 'orders', y: 'total', yAxis },
+          } as ChartSpec,
+          [GROUPS.wh],
+          [METRICS.orders, METRICS.total],
+        ),
+      );
+    expect(scatter({ min: 3, max: 1 })).toEqual([
+      expect.objectContaining({
+        code: 'chart.axis.min-above-max',
+        path: ['chart', 'scatter', 'yAxis'],
+        params: { min: 3, max: 1 },
+      }),
+    ]);
+    expect(scatter({ min: Infinity, max: 1 })).toEqual([]);
+    expect(scatter({ min: Number.NaN, max: 1 })).toEqual([]);
+  });
 });
