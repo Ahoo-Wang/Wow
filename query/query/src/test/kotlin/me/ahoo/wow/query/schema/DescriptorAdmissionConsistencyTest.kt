@@ -416,10 +416,14 @@ class DescriptorAdmissionConsistencyTest {
                 .compile(QueryModel.DATASET, base.definition, profile),
         )
         val tight = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterNodes = 2, maxFilterValues = 1)
+        val unlimited = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterNodes = 0, maxFilterValues = 0)
+        val percentileOnly = QueryStorageFacts(base.bindings, storage = restricted)
+            .compile(QueryModel.DATASET, base.definition, DatasetQueryModelProfile(percentileOnlyDatasetFixture()))
+        percentileOnly.describe(null, null).metrics.assert().isNull()
         val byAlias = kpiDataset.metrics.map { it.metric }.associateBy { it.alias }
         return datasetSchemas.flatMap { (schemaName, schema) ->
             schema.describe(null, null).metrics.orEmpty().assert().isNotEmpty()
-            (budgets + ("tight" to tight)).flatMap { (budgetName, budget) ->
+            (budgets + ("tight" to tight) + ("unlimited" to unlimited)).flatMap { (budgetName, budget) ->
                 val listed = schema.describe(budget, null).metrics.orEmpty().mapTo(hashSetOf()) { it.name }
                 kpiDataset.metrics.map { declared ->
                     val metrics = declared.metric.parts(byAlias).toList().reversed()
@@ -609,4 +613,15 @@ private fun kpiDatasetFixture(): QueryDataset {
         }
         metrics.forEach { metric(SemanticMetricDescriptor.of(it.alias, it)) }
     }
+}
+
+private fun percentileOnlyDatasetFixture(): QueryDataset = QueryDataset.of(AggregateType("sales", "p95-only")) {
+    tenant("tenantId")
+    identity("aggregateId")
+    lineage(QueryDatasetLineage.NONE)
+    storage(InMemoryDatasetStorage.binding("p95-only"))
+    listOf("tenantId", "aggregateId").forEach { field(it) { types(QueryValueType.STRING) } }
+    field("amount") { types(QueryValueType.DECIMAL) }
+    val p95 = AggregationMetric.Percentile(AggregationExpression.Field(QueryField("amount")), 95.0, "p95")
+    metric(SemanticMetricDescriptor.of(p95.alias, p95))
 }
