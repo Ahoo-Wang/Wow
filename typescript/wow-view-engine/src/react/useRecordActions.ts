@@ -14,6 +14,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type {
   DataViewDefinition,
+  FieldDefinition,
   FieldOption,
   RecordKey,
 } from '../model/index.js';
@@ -411,6 +412,7 @@ function buildPendingAction(
   rowName: string | undefined,
   now: Date,
   fieldOptions: Readonly<Record<string, PendingFieldOptions>> | undefined,
+  fields: readonly FieldDefinition[] | undefined,
 ): PendingAction {
   const { action, place, keys, input, returned, edited } = pressed;
   const rowOf = pressedRowOf(pressed.rows);
@@ -435,7 +437,7 @@ function buildPendingAction(
       ...stillRefused(returned, input),
       ...invalidInput(action, input),
     },
-    value: actionValueOf(action, input, fieldOptions),
+    value: actionValueOf(action, input, fieldOptions, fields),
     ...(names ? { names } : {}),
     ...(fieldOptions ? { fieldOptions } : {}),
     ...(edited ? { edited } : {}),
@@ -450,6 +452,20 @@ function buildPendingAction(
   };
 }
 
+/** `last` with a choice no longer among a field's options taken out. */
+function withoutStale(
+  last: Pressed | null,
+  name: string,
+  options: readonly FieldOption[],
+): Pressed | null {
+  const current = last?.input[name];
+  if (!last || current === undefined || current === null) return last;
+  if (options.some(option => Object.is(option.value, current))) return last;
+  const input: Record<string, unknown> = { ...last.input };
+  delete input[name];
+  return { ...last, input };
+}
+
 /** `useRecordActions`, with the records its command is for. */
 export function useKeyedRecordActions({
   actions,
@@ -459,7 +475,10 @@ export function useKeyedRecordActions({
   concurrency,
   onError,
   environment: clock = SYSTEM_CLOCK,
+  runtime,
 }: RecordActionsOptions): KeyedRecordActions {
+  // What a kanban move's `{value}` names its lane by (`actionValueOf`).
+  const lanes = runtime?.definition.fields;
   const runner = useActionRunner({
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(onError ? { onError } : {}),
@@ -489,18 +508,8 @@ export function useKeyedRecordActions({
   );
 
   const pruneStaleSelection = useCallback(
-    (name: string, options: readonly FieldOption[]) => {
-      setPressed(last => {
-        if (!last) return last;
-        const current = last.input[name];
-        if (current === undefined || current === null) return last;
-        if (options.some(option => Object.is(option.value, current)))
-          return last;
-        const nextInput: Record<string, unknown> = { ...last.input };
-        delete nextInput[name];
-        return { ...last, input: nextInput };
-      });
-    },
+    (name: string, options: readonly FieldOption[]) =>
+      setPressed(last => withoutStale(last, name, options)),
     [],
   );
 
@@ -526,7 +535,7 @@ export function useKeyedRecordActions({
       const { action, place, keys, input } = pressed;
       const pressedOf = pressedRowOf(pressed.rows);
       const names = namesOf(keys, pressedOf, rowName);
-      const value = actionValueOf(action, input, resolvedOptions);
+      const value = actionValueOf(action, input, resolvedOptions, lanes);
       const values = answerValues(confirm, answered, names, value);
       // The records whose input the source refused, which the form comes
       // back over once the run has settled — the runner's refresh.
@@ -567,7 +576,7 @@ export function useKeyedRecordActions({
         },
       );
     },
-    [run, select, reread, newest, rowName, clock],
+    [run, select, reread, newest, rowName, clock, lanes],
   );
 
   const start = useCallback(
@@ -604,9 +613,10 @@ export function useKeyedRecordActions({
             rowName,
             now,
             fieldOptions,
+            lanes,
           )
         : null,
-    [pressed, newestAt, rowName, now, fieldOptions],
+    [pressed, newestAt, rowName, now, fieldOptions, lanes],
   );
 
   const { forRow, forSelection } = useActionViews(

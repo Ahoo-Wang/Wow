@@ -482,6 +482,64 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
     expect(result.current.pending?.input.version).toBeUndefined();
   });
 
+  it('keeps a picked choice that is still among the options when onlyAble narrows targets', () => {
+    const rows: RecordRow[] = [
+      { key: 'a', data: { id: 'a', ok: true } },
+      { key: 'b', data: { id: 'b', ok: false } },
+    ];
+    const table: RecordActionTable = {
+      rows,
+      selection: ['a', 'b'],
+      selectedRows: rows,
+      select: vi.fn(),
+      refresh: vi.fn(),
+    };
+    const list = actions([
+      {
+        id: 'rollback',
+        label: 'Roll back',
+        available: row => (row.data.ok ? true : 'Not ready'),
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: targetRows =>
+              targetRows.length > 1
+                ? [
+                    { value: 3, label: 'v3' },
+                    { value: 2, label: 'v2' },
+                  ]
+                : [
+                    { value: 2, label: 'v2' },
+                    { value: 1, label: 'v1' },
+                  ],
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+    const { result } = renderHook(() =>
+      useRecordActions({ actions: list, table }),
+    );
+    act(() => {
+      result.current.start('rollback', 'bulk');
+    });
+    act(() => {
+      result.current.setInput('version', 2);
+    });
+    act(() => {
+      result.current.onlyAble();
+    });
+    // v2 is still offered for row 'a': the choice stands.
+    expect(result.current.pending?.fieldOptions?.version).toEqual({
+      status: 'ready',
+      options: [
+        { value: 2, label: 'v2' },
+        { value: 1, label: 'v1' },
+      ],
+    });
+    expect(result.current.pending?.input.version).toBe(2);
+  });
+
   it('watches unfetched field reads inside optionsFor in development mode', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     const reported: Issue[] = [];
