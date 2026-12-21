@@ -165,8 +165,9 @@ internal object ManifestFragmentBuilder {
 
     /**
      * What the fragment of [context] cannot say: two [aggregates] whose storage parts are one
-     * ([NameRules.storageClashes]); of [subscriptions], an `@OnEvent(aggregates)` of [context] that is not an aggregate
-     * of the module whose state the handler takes, and a command of [context] a saga's handler calls.
+     * ([NameRules.storageClashes]); of [subscriptions], two handlers declaring one `@OnSchedule` job with different
+     * rules, an `@OnEvent(aggregates)` of [context] that is not an aggregate of the module whose state the handler
+     * takes, and a command of [context] a saga's handler calls.
      */
     fun problems(
         context: String,
@@ -177,7 +178,7 @@ internal object ManifestFragmentBuilder {
         val clashes = NameRules.storageClashes(aggregates.map { it.aggregateName }).map { (name, other) ->
             "aggregate $context.$name ${NameRules.storageClashProblem(name, "$context.$other")}"
         }
-        return clashes + subscriptions.flatMap { binding ->
+        return clashes + jobConflicts(subscriptions) + subscriptions.flatMap { binding ->
             binding.handlers.flatMap { handler ->
                 val where = "handler ${handler.subscription} of ${binding.processor}"
                 val local = handler.aggregates.takeIf { handler.sourceContext == context }.orEmpty()
@@ -203,6 +204,23 @@ internal object ManifestFragmentBuilder {
                 ownCalls("handler ${handler.subscription} of ${binding.processor}", handler.sends, commands)
             }.distinct()
         }
+    }
+
+    /** Two processors of one module declaring one `@OnSchedule` job name with different rules (#10015). */
+    private fun jobConflicts(subscriptions: List<SubscriptionBinding>): List<String> {
+        val entries = subscriptions.flatMap { binding ->
+            binding.handlers.mapNotNull { handler ->
+                handler.job?.let { job -> Triple(binding.processor, "${binding.processor}.${handler.function}", job) }
+            }
+        }
+        return entries.groupBy { it.third.name }
+            .filterValues { group ->
+                group.map { it.first }.distinct().size > 1 && group.map { it.third }.distinct().size > 1
+            }
+            .map { (name, group) ->
+                val handlers = group.map { it.second }.distinct().sorted().joinToString(" and ")
+                "handlers $handlers declare the job $name with different rules: a job has one rule"
+            }
     }
 
     /** A command of this context a handler's `@Sends(calls)` names: the saga derives it instead. */
@@ -446,15 +464,19 @@ internal object ManifestFragmentBuilder {
                 eventSchemas = peerEvents.map(Manifest::schemaRef),
             )
         }
-        val aggregate = aggregates.firstOrNull { it.state == handler.state }
-            ?: return SubscriptionSource(nullableState = nullable)
+        val matching = aggregates.filter { it.state == handler.state }
+        if (matching.isEmpty()) {
+            return SubscriptionSource(nullableState = nullable)
+        }
         // A handler of each event of a type reads only the streams with one of those events.
         val events = handler.event?.events.orEmpty().let { types ->
-            aggregate.sourcing.filter { it.type in types }
-                .map { SYSTEM_EVENT_NAMES[it.event] ?: it.eventName ?: simpleName(it.type) }
-                .distinct().sorted()
+            matching.flatMap { aggregate ->
+                aggregate.sourcing.filter { it.type in types }
+                    .map { SYSTEM_EVENT_NAMES[it.event] ?: it.eventName ?: simpleName(it.type) }
+            }.distinct().sorted()
         }
-        return SubscriptionSource(context, listOf(aggregate.aggregateName), events = events, nullableState = nullable)
+        val names = matching.map { it.aggregateName }.distinct().sorted()
+        return SubscriptionSource(context, names, events = events, nullableState = nullable)
     }
 
     /** How the Manifest refers to each command of [classes], once each, in order. */

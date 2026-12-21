@@ -17,6 +17,7 @@ import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 
@@ -84,5 +85,66 @@ class ScheduleRuleChecksTest {
             "runs by a cron the runtime cannot read: Cron expression \"$expression\""
 
         private fun zone(timeZone: String) = "runs in the time zone \"$timeZone\", which the runtime does not know"
+    }
+
+    @Test
+    fun `two sagas declaring one job name with different rules fail the build, naming both handlers (#10015)`() {
+        val conflicting = SourceFile.kotlin(
+            "Jobs.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            @Saga
+            object Sweeping {
+                @OnSchedule(name = "sweep", cron = "0 0 3 * * *")
+                fun sweep(tick: ScheduleTick) = Unit
+            }
+
+            @Saga
+            object Cleaning {
+                @OnSchedule(name = "sweep", cron = "0 0 4 * * *")
+                fun clean(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", modelOptions("billing"), conflicting)
+        result.exitCode.assert().withFailMessage { result.messages }
+            .isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "handlers sample.billing.Cleaning.clean and sample.billing.Sweeping.sweep declare the job sweep " +
+                "with different rules: a job has one rule",
+        )
+    }
+
+    @Test
+    fun `two sagas declaring one job name with identical rules pass the build (#10015)`() {
+        val aligned = SourceFile.kotlin(
+            "AlignedJobs.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            @Saga
+            object Sweeping {
+                @OnSchedule(name = "sweep", cron = "0 0 3 * * *")
+                fun sweep(tick: ScheduleTick) = Unit
+            }
+
+            @Saga
+            object Cleaning {
+                @OnSchedule(name = "sweep", cron = "0 0 3 * * *")
+                fun clean(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", modelOptions("billing"), aligned)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
     }
 }

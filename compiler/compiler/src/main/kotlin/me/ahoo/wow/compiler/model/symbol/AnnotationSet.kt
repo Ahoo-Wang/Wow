@@ -68,6 +68,7 @@ internal object AnnotationSet {
         // opt-in the domain may pass on by marking its own declarations).
         "InternalWowApi",
         "ExperimentalWowApi",
+        "WowGenerated",
     )
 
     /** What replaces a removed 9.x annotation; the others are removed with no counterpart. */

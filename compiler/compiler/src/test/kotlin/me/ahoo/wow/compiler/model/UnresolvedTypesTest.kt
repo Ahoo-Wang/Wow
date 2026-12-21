@@ -98,4 +98,51 @@ class UnresolvedTypesTest {
             .doesNotContain("NullPointerException")
             .contains("onCommand's parameter prices is of PriceBook, which does not resolve")
     }
+
+    @Test
+    fun `a handler whose event or state type does not resolve should report unresolved type (#9849)`() {
+        val processor = SourceFile.kotlin(
+            "BrokenHandler.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+            typealias GhostEvent = MissingEvent
+
+            data class KnownState(val id: String)
+            data class KnownEvent(val id: String)
+
+            abstract class BaseHandler {
+                @OnEvent
+                fun direct(event: MissingEvent) = Unit
+
+                @OnEvent
+                fun aliased(event: GhostEvent) = Unit
+
+                @OnEvent
+                fun typedMissingEvent(event: StateTypedEvent<KnownState, MissingEvent>) = Unit
+
+                @OnEvent
+                fun typedMissingState(event: StateTypedEvent<MissingState, KnownEvent>) = Unit
+            }
+
+            @Projection
+            class BrokenHandler : BaseHandler()
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, processor)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .doesNotContain("takes a StateTypedEvent of no event type")
+            .contains("handler BrokenHandler.direct takes MissingEvent, which does not resolve")
+            .contains("handler BrokenHandler.aliased takes MissingEvent, which does not resolve")
+            .contains("handler BrokenHandler.typedMissingEvent takes MissingEvent, which does not resolve")
+            .contains(
+                "handler BrokenHandler.typedMissingState takes a StateTypedEvent of MissingState, " +
+                    "which does not resolve",
+            )
+    }
 }
