@@ -253,7 +253,8 @@ function validateIdentity(
 
 /**
  * The rows a board has (#9925): far more than a board laid out by hand
- * reaches, and few enough that placing a panel, which walks the rows, ends.
+ * reaches. A backstop: placing a panel still walks the rows, so a board
+ * near the limit is slow to arrange until placement jumps between rows.
  */
 const GRID_ROWS = 10_000;
 

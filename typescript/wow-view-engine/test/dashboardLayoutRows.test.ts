@@ -25,7 +25,12 @@ import {
   type DashboardPanel,
   type PanelLayout,
 } from '../src/index.js';
-import { fitsGrid, placePanel } from '../src/dashboard/layout.js';
+import {
+  arrangePanel,
+  fitsGrid,
+  freeSpot,
+  placePanel,
+} from '../src/dashboard/layout.js';
 import { dashboardConfig } from './fixtures.js';
 
 function note(id: string, layout: PanelLayout): DashboardPanel {
@@ -67,5 +72,27 @@ describe('the rows a board has (#9925)', () => {
     expect(fitsGrid(past)).toBe(false);
     const panels = [{ id: 'a', x: 0, y: 0, w: 6, h: 4 }];
     expect(placePanel(panels, 'a', past)).toBeNull();
+  });
+
+  it('places among the panels it takes, never walking down to one past the last row', () => {
+    // On `main` each of these walked the far panel up row by row (at
+    // `y: 1e12` a gesture did not return) and placed it among the rest.
+    const far = { id: 'far', x: 6, y: 20_000, w: 6, h: 4 };
+    const panels = [{ id: 'a', x: 0, y: 0, w: 6, h: 4 }, far];
+    expect(arrangePanel(panels, 'a', 'right')).toEqual({
+      x: 1,
+      y: 0,
+      w: 6,
+      h: 4,
+    });
+    expect(placePanel(panels, 'a', { x: 6, y: 0, w: 6, h: 4 })).toEqual([
+      { id: 'a', x: 6, y: 0, w: 6, h: 4 },
+    ]);
+    expect(freeSpot(panels, { w: 6, h: 4 }, 24, 4)).toEqual({
+      x: 0,
+      y: 4,
+      w: 6,
+      h: 4,
+    });
   });
 });
