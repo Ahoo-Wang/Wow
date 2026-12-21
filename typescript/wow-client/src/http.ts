@@ -25,9 +25,7 @@ import {
 } from './problem.js';
 import { sanitizeCause } from './sanitizeError.js';
 
-/**
- * The request headers of a Wow service's public port.
- */
+/** The request and response headers of a Wow service's public port. */
 export const WowHeaders = {
   /** The caller's id of the request: a retry with the same one is deduplicated. */
   REQUEST_ID: 'Wow-Request-Id',
@@ -49,6 +47,8 @@ export const WowHeaders = {
   RETRY_AFTER: 'Retry-After',
   /** The position a streamed list resumes after (decision D253). */
   LAST_EVENT_ID: 'Last-Event-ID',
+  /** Set to `true` on snapshot query/descriptor answers while snapshots rebuild. */
+  REBUILDING: 'Wow-Rebuilding',
 } as const;
 
 /** How a client reaches its service. */

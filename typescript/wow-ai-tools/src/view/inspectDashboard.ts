@@ -12,14 +12,18 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { boardWidth, filterTypeOf } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  analysisScope,
+  boardWidth,
+  filterTypeOf,
+  stageValue,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
   DataViewConfig,
   TextResolver,
+  ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { stageValue } from '@ahoo-wang/wow-view-engine/spi';
-import type { ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { DASHBOARD_EDIT_ACTIONS } from './controlDashboard.js';
 import type {
   DashboardInspectOutput,
@@ -27,17 +31,15 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { projectDashboardView } from './projectedView.js';
-import { maskMetricLabel } from './withheldConditions.js';
+import {
+  maskMetricLabel,
+  withheldAnalysisAliases,
+  withheldPaths,
+} from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
-import { buildAnalysisExportFieldMaps } from './exploreExport.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import { chartShowsSensitive, WITHHELD } from './insights.js';
-import {
-  isSensitiveFieldDefinition,
-  qualifiedFields,
-  REDACTED_VALUE,
-  redactRecordCells,
-} from './redact.js';
+import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import {
   formatBoundedList,
   resolveJsonText,
@@ -74,32 +76,37 @@ function summarizeLoadedPanel(
   const childSnap = childRuntime.getSnapshot();
   if (!childSnap.result) return undefined;
 
-  const fields = childRuntime.definition.fields;
   if (childSnap.result.data.kind === 'analysis') {
     const view = childSnap.result.data.view;
     const draft = childSnap.draft as AnalysisViewConfig;
+    const applied = childSnap.applied as AnalysisViewConfig;
+    const appliedScope = childRuntime.definition.analysis
+      ? analysisScope(
+          childRuntime.definition,
+          childRuntime.definition.analysis,
+          applied,
+        )
+      : null;
     // The rows are the applied question's: masked by its aliases.
-    const fieldsByAlias = buildAnalysisExportFieldMaps(
-      fields,
-      childSnap.applied as AnalysisViewConfig,
-    ).redactionMap;
+    const withholdsAlias = withheldAnalysisAliases(
+      childRuntime.definition,
+      applied,
+      appliedScope?.reachable,
+    );
     const chart = view.chart;
     const totals = view.totals
-      ? redactRecordCells(view.totals, fieldsByAlias)
+      ? redactRecordCells(view.totals, withholdsAlias)
       : undefined;
     const overall = view.overall
-      ? redactRecordCells(view.overall, fieldsByAlias)
+      ? redactRecordCells(view.overall, withholdsAlias)
       : undefined;
 
     // A drawn chart's figures name its categories and values whole: none
-    // where it shows a sensitive field. Its masked table rows still are.
+    // where it shows a withheld field. Its masked table rows still are.
     if (
       chart !== undefined &&
       chart.type !== 'cartesian' &&
-      chartShowsSensitive(
-        childSnap.applied as AnalysisViewConfig,
-        fieldsByAlias,
-      )
+      chartShowsSensitive(applied, withholdsAlias)
     ) {
       return toToolJsonObject({
         kind: 'analysis',
@@ -113,11 +120,7 @@ function summarizeLoadedPanel(
     if (chart?.type === 'metric') {
       const firstMetric = draft.metrics[0];
       const sensitive =
-        firstMetric !== undefined &&
-        isSensitiveFieldDefinition(
-          fieldsByAlias.get(firstMetric.alias),
-          firstMetric.alias,
-        );
+        firstMetric !== undefined && withholdsAlias(firstMetric.alias);
       return toToolJsonObject({
         kind: 'analysis',
         chartType: 'metric',
@@ -177,14 +180,14 @@ function summarizeLoadedPanel(
       ...(overall ? { overall } : {}),
       topRows: view.rows
         .slice(0, MAX_PANEL_ANALYSIS_ROWS)
-        .map(row => redactRecordCells(row, fieldsByAlias)),
+        .map(row => redactRecordCells(row, withholdsAlias)),
     });
   }
 
   const rec = childSnap.result.data;
   const view = rec.view;
   // Element fields too (`items.cost`): a row is masked at every depth.
-  const fieldsByName = qualifiedFields(fields);
+  const withholdsPath = withheldPaths(childRuntime.definition);
   const total =
     view.paging.mode === 'paged' ? (view.paging.total ?? null) : null;
 
@@ -193,10 +196,7 @@ function summarizeLoadedPanel(
     summaries = {};
     for (const cell of rec.summaries.cells) {
       const fieldName = cell.field;
-      const sensitive = isSensitiveFieldDefinition(
-        fieldsByName.get(fieldName),
-        fieldName,
-      );
+      const sensitive = withholdsPath(fieldName);
       summaries[fieldName] = toToolJson({
         function: cell.function,
         value: sensitive ? REDACTED_VALUE : cell.value,
@@ -204,7 +204,7 @@ function summarizeLoadedPanel(
     }
   }
 
-  const sensitiveLane = isSensitiveKanban(childSnap.applied, fieldsByName);
+  const sensitiveLane = isSensitiveKanban(childSnap.applied, withholdsPath);
   const lanes = sensitiveLane
     ? []
     : view.lanes
@@ -224,7 +224,7 @@ function summarizeLoadedPanel(
     ...(sensitiveLane ? { lanesWithheld: LANES_WITHHELD } : {}),
     sampleRows: (sensitiveLane ? [] : view.rows)
       .slice(0, MAX_PANEL_RECORD_ROWS)
-      .map(row => redactRecordCells(row.data, fieldsByName)),
+      .map(row => redactRecordCells(row.data, withholdsPath)),
   });
 }
 

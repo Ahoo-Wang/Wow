@@ -35,6 +35,7 @@ import {
   maskMetricLabel,
   maskMetrics,
   scopeLines,
+  withheldAnalysisAliases,
   withheldInView,
   withheldPaths,
   type Withholds,
@@ -55,6 +56,7 @@ export interface ProjectedRecordView {
   readonly appliedFilterSummary: readonly string[];
   readonly lockedScopeFilterSummary: readonly string[];
   readonly withholds: Withholds;
+  readonly withholdsPath: WithholdsPath;
 }
 
 /**
@@ -84,6 +86,7 @@ export interface ProjectedAnalysisView {
   readonly having: ToolJsonValue;
   readonly withholds: Withholds;
   readonly withholdsPath: WithholdsPath;
+  readonly withholdsAlias: WithholdsPath;
   readonly maskLabel: (label: string) => string;
 }
 
@@ -140,6 +143,7 @@ export function projectRecordView(
   const snap = runtime.getSnapshot();
   const def = runtime.definition;
   const withholds = withheldInView(def);
+  const withholdsPath = withheldPaths(def);
   const appliedFilterSummary = conditionLines(
     def.fields,
     snap.applied.filter,
@@ -165,6 +169,7 @@ export function projectRecordView(
     appliedFilterSummary,
     lockedScopeFilterSummary,
     withholds,
+    withholdsPath,
   };
 }
 
@@ -178,8 +183,14 @@ export function projectAnalysisView(
   const def = runtime.definition;
   const cap = def.analysis;
   const scope = cap ? analysisScope(def, cap, draft) : null;
+  const appliedScope = cap ? analysisScope(def, cap, snap.applied) : null;
   const withholds = withheldInView(def);
   const withholdsPath = withheldPaths(def);
+  const withholdsAlias = withheldAnalysisAliases(
+    def,
+    snap.applied,
+    appliedScope?.reachable,
+  );
   const appliedFilterSummary = conditionLines(
     def.fields,
     snap.applied.filter,
@@ -215,6 +226,7 @@ export function projectAnalysisView(
     having: maskHaving(draft, withholdsPath),
     withholds,
     withholdsPath,
+    withholdsAlias,
     maskLabel: maskMetricLabel,
   };
 }

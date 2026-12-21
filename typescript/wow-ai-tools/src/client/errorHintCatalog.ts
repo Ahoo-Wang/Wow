@@ -11,6 +11,9 @@
  * limitations under the License.
  */
 
+import { QueryErrorCodes } from '@ahoo-wang/wow-client/dsl';
+import { FrameworkErrorCodes } from '@ahoo-wang/wow-client/errors';
+
 const DEFAULT_MAX_SUGGESTIONS = 10;
 const MAX_OPERATOR_LIST = 20;
 
@@ -180,102 +183,102 @@ const HINT_SINGLE_VALUE_METRIC =
 
 /** Maps server RFC 9457 `ProblemDetails.violations[].code` to concise LLM recovery hints. */
 export const VIOLATION_HINTS: Readonly<Record<string, string>> = {
-  'unknown-type':
+  [QueryErrorCodes.UNKNOWN_TYPE]:
     'Use lowercase kebab-case V10 discriminators for filter "op", groupBy[].type, metrics[].type, and expression.type.',
-  'unknown-value':
+  [QueryErrorCodes.UNKNOWN_VALUE]:
     'Use lowercase kebab-case wire enums (asc|desc, day, active|deleted|all).',
-  'invalid-value': `Check missing or mistyped JSON fields at the violation path. ${HINT_MODEL_DESC}`,
-  'count-requires-filter':
+  [QueryErrorCodes.INVALID_VALUE]: `Check missing or mistyped JSON fields at the violation path. ${HINT_MODEL_DESC}`,
+  [QueryErrorCodes.COUNT_REQUIRES_FILTER]:
     'Unfiltered counts are forbidden; add a filter or set pagination.totalMode: "none".',
-  'too-many-groups': HINT_TOO_MANY_GROUPS,
-  'residual-groups-exceeded':
+  [QueryErrorCodes.TOO_MANY_GROUPS]: HINT_TOO_MANY_GROUPS,
+  [QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED]:
     'Post-grouping having/sort exceeded group budget; narrow the top-level filter.',
-  'size-out-of-range':
+  [QueryErrorCodes.SIZE_OUT_OF_RANGE]:
     'Keep pagination.size/limit within descriptor limits and pagination.index >= 1.',
-  'filter-too-large':
+  [QueryErrorCodes.FILTER_TOO_LARGE]:
     'Simplify the filter/having tree or split large "in" lists within descriptor limits.',
-  'expensive-operator-disabled':
+  [QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED]:
     'Expensive features (expressions, dense, elements, first/last) are disabled; simplify per model_descriptor.',
-  'invalid-cursor': HINT_CURSOR_RESET,
-  'cursor-not-allowed': HINT_CURSOR_RESET,
-  'cursor-sort-duplicate': HINT_SORT_LIMITS,
-  'cursor-sort-too-many': HINT_SORT_LIMITS,
-  'protected-aggregation': HINT_PROTECTED_FIELD,
-  'protected-comparison': HINT_PROTECTED_FIELD,
-  'not-projectable':
+  [QueryErrorCodes.INVALID_CURSOR]: HINT_CURSOR_RESET,
+  [QueryErrorCodes.CURSOR_NOT_ALLOWED]: HINT_CURSOR_RESET,
+  [QueryErrorCodes.CURSOR_SORT_DUPLICATE]: HINT_SORT_LIMITS,
+  [QueryErrorCodes.CURSOR_SORT_TOO_MANY]: HINT_SORT_LIMITS,
+  [QueryErrorCodes.PROTECTED_AGGREGATION]: HINT_PROTECTED_FIELD,
+  [QueryErrorCodes.PROTECTED_COMPARISON]: HINT_PROTECTED_FIELD,
+  [QueryErrorCodes.NOT_PROJECTABLE]:
     'Field cannot be used in projection; omit "projection" or select projectable parent/sibling fields from model_descriptor.',
-  'incomplete-projection':
+  [QueryErrorCodes.INCOMPLETE_PROJECTION]:
     'Pass projection.include with projectable fields from model_descriptor.',
-  'temporal-representation-required': HINT_TEMPORAL_FIELD,
-  'temporal-aggregation-unsupported': HINT_TEMPORAL_FIELD,
-  'metric-filter-search': HINT_METRIC_FILTER,
-  'metric-filter-element-match': HINT_METRIC_FILTER,
-  'metric-filter-array-field': HINT_METRIC_FILTER,
-  'not-collection': `Collection operators require an array field. ${HINT_MODEL_DESC}`,
-  'not-single-string': `String operators require a single string field. ${HINT_MODEL_DESC}`,
-  'array-equality':
+  [QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED]: HINT_TEMPORAL_FIELD,
+  [QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED]: HINT_TEMPORAL_FIELD,
+  [QueryErrorCodes.METRIC_FILTER_SEARCH]: HINT_METRIC_FILTER,
+  [QueryErrorCodes.METRIC_FILTER_ELEMENT_MATCH]: HINT_METRIC_FILTER,
+  [QueryErrorCodes.METRIC_FILTER_ARRAY_FIELD]: HINT_METRIC_FILTER,
+  [QueryErrorCodes.NOT_COLLECTION]: `Collection operators require an array field. ${HINT_MODEL_DESC}`,
+  [QueryErrorCodes.NOT_SINGLE_STRING]: `String operators require a single string field. ${HINT_MODEL_DESC}`,
+  [QueryErrorCodes.ARRAY_EQUALITY]:
     'Use "in" or "contains-all" (with "values" array) instead of "eq"/"ne" with an array.',
-  'parallel-array-sort':
+  [QueryErrorCodes.PARALLEL_ARRAY_SORT]:
     'Cannot sort by two independent arrays; sort by root fields or one array.',
-  'any-requires-single-value': HINT_SINGLE_VALUE_METRIC,
-  'missing-key-requires-string':
+  [QueryErrorCodes.ANY_REQUIRES_SINGLE_VALUE]: HINT_SINGLE_VALUE_METRIC,
+  [QueryErrorCodes.MISSING_KEY_REQUIRES_STRING]:
     'Remove "missingKey" from this terms group: "missingKey" is only supported on single-valued string fields.',
-  'first-last-requires-single-value': HINT_SINGLE_VALUE_METRIC,
-  'first-last-requires-order-by':
+  [QueryErrorCodes.FIRST_LAST_REQUIRES_SINGLE_VALUE]: HINT_SINGLE_VALUE_METRIC,
+  [QueryErrorCodes.FIRST_LAST_REQUIRES_ORDER_BY]:
     'Specify a sortable "orderBy" field on "first"/"last" metrics.',
-  'sort-too-many': HINT_SORT_LIMITS,
-  'sort-field-duplicate': HINT_SORT_LIMITS,
-  'model-search-unsupported':
+  [QueryErrorCodes.SORT_TOO_MANY]: HINT_SORT_LIMITS,
+  [QueryErrorCodes.SORT_FIELD_DUPLICATE]: HINT_SORT_LIMITS,
+  [QueryErrorCodes.MODEL_SEARCH_UNSUPPORTED]:
     'Full-text "search" is unsupported; use "contains", "starts-with", or "eq".',
-  'replay-too-long':
+  [QueryErrorCodes.REPLAY_TOO_LONG]:
     'State read exceeds replay limit; narrow trace versions or read current state.',
-  'previous-unshiftable':
+  [QueryErrorCodes.PREVIOUS_UNSHIFTABLE]:
     '"previous" window needs any filter on its date-histogram field as a top-level AND instant range.',
-  'identity-undefined':
+  [QueryErrorCodes.IDENTITY_UNDEFINED]:
     'Model has no record identity; avoid "id"/"ids" filters and cursor mode.',
-  'storage-unsupported': `Feature unsupported by storage backend. ${HINT_MODEL_DESC}`,
+  [QueryErrorCodes.STORAGE_UNSUPPORTED]: `Feature unsupported by storage backend. ${HINT_MODEL_DESC}`,
 };
 
 /** Maps Wow RFC 9457 `problemCode` / `errorCode` values to concise LLM recovery hints. */
 export const PROBLEM_CODE_HINTS: Readonly<Record<string, string>> = {
-  'wow.aggregate.deleted': HINT_AGGREGATE_DELETED,
-  'wow.aggregate.exists':
+  [FrameworkErrorCodes.AGGREGATE_DELETED]: HINT_AGGREGATE_DELETED,
+  [FrameworkErrorCodes.AGGREGATE_EXISTS]:
     'Aggregate ID already exists; omit aggregateId or supply a new ID.',
-  'wow.aggregate.version-mismatch':
+  [FrameworkErrorCodes.AGGREGATE_VERSION_MISMATCH]:
     'Version mismatch; re-read state with wow_query(mode: "state") before retrying.',
-  'wow.command.invalid': HINT_COMMAND_SCHEMA,
-  'wow.command.malformed': HINT_COMMAND_SCHEMA,
-  'wow.command.unhandled':
+  [FrameworkErrorCodes.COMMAND_INVALID]: HINT_COMMAND_SCHEMA,
+  [FrameworkErrorCodes.COMMAND_MALFORMED]: HINT_COMMAND_SCHEMA,
+  [FrameworkErrorCodes.COMMAND_UNHANDLED]:
     'Aggregate does not handle this command; verify name/targetAggregate via catalog_discover(action: "list", scope: "commands").',
-  'wow.wait.invalid':
+  [FrameworkErrorCodes.WAIT_INVALID]:
     'Set wait to "default", "accepted", "committed", or "snapshot".',
-  'wow.command.request-id-reused': HINT_FRESH_RETRY,
-  'wow.command.request-voided': HINT_FRESH_RETRY,
-  'wow.command.contended': HINT_BUSY_RETRY,
-  'wow.command.busy': HINT_BUSY_RETRY,
-  'wow.request.rate-limited': HINT_BUSY_RETRY,
-  'wow.query.busy': HINT_BUSY_RETRY,
-  'wow.command.unknown': HINT_OUTCOME_UNKNOWN,
-  'wow.wait.timeout': HINT_OUTCOME_UNKNOWN,
-  'wow.command.decide-timeout': HINT_OUTCOME_UNKNOWN,
-  'wow.query.timeout':
+  [FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED]: HINT_FRESH_RETRY,
+  [FrameworkErrorCodes.COMMAND_REQUEST_VOIDED]: HINT_FRESH_RETRY,
+  [FrameworkErrorCodes.COMMAND_CONTENDED]: HINT_BUSY_RETRY,
+  [FrameworkErrorCodes.COMMAND_BUSY]: HINT_BUSY_RETRY,
+  [FrameworkErrorCodes.REQUEST_RATE_LIMITED]: HINT_BUSY_RETRY,
+  [FrameworkErrorCodes.QUERY_BUSY]: HINT_BUSY_RETRY,
+  [FrameworkErrorCodes.COMMAND_UNKNOWN]: HINT_OUTCOME_UNKNOWN,
+  [FrameworkErrorCodes.WAIT_TIMEOUT]: HINT_OUTCOME_UNKNOWN,
+  [FrameworkErrorCodes.COMMAND_DECIDE_TIMEOUT]: HINT_OUTCOME_UNKNOWN,
+  [FrameworkErrorCodes.QUERY_TIMEOUT]:
     'Query timed out; narrow filter, reduce size/limit, or simplify groupBy.',
-  'wow.query.too-many-groups': HINT_TOO_MANY_GROUPS,
-  'wow.query.out-of-range':
+  [FrameworkErrorCodes.QUERY_TOO_MANY_GROUPS]: HINT_TOO_MANY_GROUPS,
+  [FrameworkErrorCodes.QUERY_OUT_OF_RANGE]:
     'Expression overflowed numeric range; narrow operands or filter extreme values.',
-  'wow.query.dataset-not-found':
+  [FrameworkErrorCodes.QUERY_DATASET_NOT_FOUND]:
     'Dataset not found; call catalog_discover(action: "list", scope: "datasets") for canonical { context, name }.',
-  'wow.query.dataset-unavailable': HINT_RETRY_LATER,
-  'wow.query.indexes-unsettled': HINT_RETRY_LATER,
-  'wow.query.min-version-not-reached':
+  [FrameworkErrorCodes.QUERY_DATASET_UNAVAILABLE]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.QUERY_INDEXES_UNSETTLED]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.QUERY_MIN_VERSION_NOT_REACHED]:
     'Aggregate has not reached minVersion yet; retry shortly or lower minVersion.',
-  'wow.route.malformed': HINT_ROUTE_SCHEMA,
-  'wow.request.invalid': HINT_ROUTE_SCHEMA,
-  'wow.request.malformed': HINT_ROUTE_SCHEMA,
-  'wow.storage.unavailable': HINT_RETRY_LATER,
-  'wow.peer.unavailable': HINT_RETRY_LATER,
-  'wow.auth.unavailable': HINT_RETRY_LATER,
-  'wow.node.closing': HINT_RETRY_LATER,
-  'wow.node.standby': HINT_RETRY_LATER,
-  'wow.node.starting': HINT_RETRY_LATER,
+  [FrameworkErrorCodes.ROUTE_MALFORMED]: HINT_ROUTE_SCHEMA,
+  [FrameworkErrorCodes.REQUEST_INVALID]: HINT_ROUTE_SCHEMA,
+  [FrameworkErrorCodes.REQUEST_MALFORMED]: HINT_ROUTE_SCHEMA,
+  [FrameworkErrorCodes.STORAGE_UNAVAILABLE]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.PEER_UNAVAILABLE]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.AUTH_UNAVAILABLE]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.NODE_CLOSING]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.NODE_STANDBY]: HINT_RETRY_LATER,
+  [FrameworkErrorCodes.NODE_STARTING]: HINT_RETRY_LATER,
 };

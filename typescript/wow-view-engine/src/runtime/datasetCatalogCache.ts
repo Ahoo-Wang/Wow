@@ -12,6 +12,7 @@
  */
 
 import { DatasetClient, type RequestOptions } from '@ahoo-wang/wow-client';
+import { sharedRead, type SharedRead } from './sharedRead.js';
 import type { HttpFetcherLike } from './viewStoreCapabilities.js';
 
 /** Dataset directory entry returned by `GET /wow/dataset` (structurally identical to `DatasetEntry`). */
@@ -34,7 +35,7 @@ export interface CachedDatasetEntry {
  */
 const DIRECTORY_CACHE = new WeakMap<
   object,
-  Map<string, Promise<readonly CachedDatasetEntry[]>>
+  Map<string, SharedRead<readonly CachedDatasetEntry[]>>
 >();
 
 function cacheKey(
@@ -47,7 +48,8 @@ function cacheKey(
 /**
  * Lists dataset directory entries through a fetcher-scoped cache so sibling
  * `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset`
- * lookup. Rejected promises are evicted so retries recover cleanly.
+ * lookup. A lookup that failed, or that every caller gave up, is let go so
+ * the next one asks again; one caller's `signal` ends its own wait alone.
  */
 export function listDatasetsCached(
   fetcher: HttpFetcherLike,
@@ -66,7 +68,7 @@ export function listDatasetsCached(
   }
   if (!options.force) {
     const held = bucket.get(key);
-    if (held) return held;
+    if (held) return held.join(options.signal);
   }
   const client = new DatasetClient({
     fetcher: fetcher as never,
@@ -74,17 +76,24 @@ export function listDatasetsCached(
   });
   const requestOptions: RequestOptions & { tag?: string } = {
     ...(options.tag === undefined ? {} : { tag: options.tag }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
-  const pending = client
-    .list(requestOptions)
-    .then(result => result.datasets as readonly CachedDatasetEntry[])
-    .catch((error: unknown) => {
-      if (bucket.get(key) === pending) bucket.delete(key);
-      throw error;
-    });
+  const letGo = () => {
+    if (bucket.get(key) === pending) bucket.delete(key);
+  };
+  const pending: SharedRead<readonly CachedDatasetEntry[]> = sharedRead(
+    async signal => {
+      try {
+        const result = await client.list({ ...requestOptions, signal });
+        return result.datasets;
+      } catch (error) {
+        letGo();
+        throw error;
+      }
+    },
+    letGo,
+  );
   bucket.set(key, pending);
-  return pending;
+  return pending.join(options.signal);
 }
 
 /**

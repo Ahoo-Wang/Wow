@@ -115,7 +115,7 @@ internal object DatasetPolicyEnforcement {
         override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
             val query = context.query as? AggregationQuery ?: return context.query
             val operation = coroutineContext[Operation] ?: return context.query
-            val plan = enforceKAnonymity(query, operation.decision.minGroupCount)
+            val plan = enforceKAnonymity(query, operation.decision.minGroupCount, context.schema::mayBeEmpty)
             operation.kAnonymity = plan
             return plan.query as Q
         }

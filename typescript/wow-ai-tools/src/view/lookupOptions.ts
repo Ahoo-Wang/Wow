@@ -31,9 +31,9 @@ import {
   buildUnsupportedCandidatesHint,
   buildUnwiredOptionSourceHint,
   isMaskedFieldInDefinition,
+  isWithheldIn,
   safeResolveOptionSource,
 } from './lookupModes.js';
-import { isSensitiveFieldDefinition } from './redact.js';
 import {
   formatBoundedList,
   rankClosestNames,
@@ -270,21 +270,21 @@ export async function lookupFromDataField(
       },
     );
   }
-  if (isSensitiveFieldDefinition(fieldDef)) {
-    return toolError(
-      'forbidden',
-      `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
-      {
-        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
-      },
-    );
-  }
   if (isMaskedFieldInDefinition(definition, fieldName)) {
     return toolError(
       'forbidden',
       `Field "${fieldName}" is masked by access policy and cannot be queried for lookup values.`,
       {
         hint: 'Masked fields cannot be enumerated; do not retry this lookup.',
+      },
+    );
+  }
+  if (isWithheldIn(definition, fieldDef)) {
+    return toolError(
+      'forbidden',
+      `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
+      {
+        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
       },
     );
   }

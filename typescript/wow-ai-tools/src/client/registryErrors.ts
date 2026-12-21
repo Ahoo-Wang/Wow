@@ -34,7 +34,7 @@ import type {
   WowCatalogModelKind,
   WowToolErrorCode,
 } from '../core/contract.js';
-import { editDistance } from './errorHintCatalog.js';
+import { editDistance } from '../core/textUtils.js';
 import { findForbiddenOverrideKeys } from './redact.js';
 import type { WowCatalogDegradedItem, WowToolErrorOutput } from './types.js';
 

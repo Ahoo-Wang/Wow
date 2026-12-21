@@ -17,14 +17,10 @@ import type {
   ChartData,
   HeatmapData,
 } from '@ahoo-wang/wow-view-engine';
-import type {
-  AnalysisViewConfig,
-  FieldDefinition,
-} from '@ahoo-wang/wow-view-engine';
+import type { AnalysisViewConfig } from '@ahoo-wang/wow-view-engine';
 import { stageValue } from '@ahoo-wang/wow-view-engine/spi';
 import { stepValue } from '@ahoo-wang/wow-view-engine/spi';
-import { isSensitiveFieldDefinition } from './redact.js';
-import { maskMetricLabel } from './withheldConditions.js';
+import { maskMetricLabel, type WithholdsPath } from './withheldConditions.js';
 import { toToolJson, toToolJsonObject } from './text.js';
 
 const MAX_ITEMS = 10;
@@ -271,17 +267,16 @@ export function extractChartInsights(
 
 /**
  * The insights a tool may show of an analysis's chart: none, only that they
- * are withheld, where a group or metric of the chart is over a sensitive
- * field (`fieldsByAlias`), since categories, series and values would show
- * it.
+ * are withheld, where a group or metric of the chart is over a withheld field,
+ * since categories, series and values would show it.
  */
 export function chartInsightsShown(
   chart: ChartData | undefined,
   config: AnalysisViewConfig,
-  fieldsByAlias: ReadonlyMap<string, FieldDefinition>,
+  withholdsAlias: WithholdsPath,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
-  return chartShowsSensitive(config, fieldsByAlias)
+  return chartShowsSensitive(config, withholdsAlias)
     ? toToolJsonObject({ type: chart.type, withheld: WITHHELD })
     : extractChartInsights(chart);
 }
@@ -290,13 +285,13 @@ export function chartInsightsShown(
 export const WITHHELD =
   'The chart shows a sensitive field, so its figures are not shown.';
 
-/** Whether a group or metric of `config` is over a sensitive field. */
+/** Whether a group or metric of `config` is over a withheld field. */
 export function chartShowsSensitive(
   config: AnalysisViewConfig,
-  fieldsByAlias: ReadonlyMap<string, FieldDefinition>,
+  withholdsAlias: WithholdsPath,
 ): boolean {
   return [
     ...config.groups.map(group => group.alias),
     ...config.metrics.map(metric => metric.alias),
-  ].some(alias => isSensitiveFieldDefinition(fieldsByAlias.get(alias), alias));
+  ].some(alias => withholdsAlias(alias));
 }

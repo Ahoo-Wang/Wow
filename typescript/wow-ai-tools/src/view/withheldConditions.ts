@@ -28,6 +28,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   describeFilter,
+  groupFieldsOf,
   isFilterGroup,
   isFilterLeaf,
   isFilterNode,
@@ -41,6 +42,7 @@ import {
 } from './definitionFields.js';
 import {
   hiddenFilterReason,
+  isMaskedFieldInDefinition,
   isWithheldIn,
   withholdsAnywhere,
 } from './lookupModes.js';
@@ -88,15 +90,49 @@ export function withheldInView(definition: DataViewDefinition): Withholds {
   return field => isWithheldIn(definition, field);
 }
 
-/** Returns the path-level withholding predicate for `definition`. */
-export function withheldPaths(definition: DataViewDefinition): WithholdsPath {
+/** Returns the path-level withholding predicate for `definition` (covering sensitivity, access `maskedColumns`/`joinMasks`, nested element paths, and search fields). */
+export function withheldPaths(
+  definition: DataViewDefinition,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): WithholdsPath {
   const byPath = new Map<string, FieldDefinition>();
   collectDefinitionFields(definition.fields, '', byPath);
+  if (reachable) {
+    for (const [name, field] of reachable) byPath.set(name, field);
+  }
   return path => {
     const field = byPath.get(path);
     return field
       ? isWithheldIn(definition, field)
-      : isSensitiveFieldDefinition(undefined, path);
+      : isMaskedFieldInDefinition(definition, path) ||
+          isSensitiveFieldDefinition(undefined, path);
+  };
+}
+
+/**
+ * Returns the alias-level withholding predicate for an analysis result over
+ * `definition` and `config`, resolving group fields, metric source fields, and
+ * arbitrary-order transitive derived-metric references with cycle protection.
+ */
+export function withheldAnalysisAliases(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): WithholdsPath {
+  const fieldWithholds = withheldPaths(definition, reachable);
+  const metricWithheld = withheldAliases(config, fieldWithholds);
+  const withheldGroupAliases = new Set<string>();
+  for (const group of entriesOf(config.groups)) {
+    if (groupFieldsOf(group).some(fieldWithholds)) {
+      withheldGroupAliases.add(group.alias);
+    }
+  }
+  const metricAliases = new Set(entriesOf(config.metrics).map(m => m.alias));
+  return path => {
+    const root = path.split('.')[0] ?? path;
+    if (withheldGroupAliases.has(root)) return true;
+    if (metricAliases.has(root)) return metricWithheld(root);
+    return fieldWithholds(path);
   };
 }
 

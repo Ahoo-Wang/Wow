@@ -116,20 +116,14 @@ describe('ViewManager outcomes', () => {
     expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
     fireEvent.click(again);
 
-    // It lands this time, and the line goes with it.
-    await landed(store);
-    expect((await store.getPreferences('orders')).order).toEqual([
-      // The store lists shared before personal (the port's order).
-      'system:orders:all',
-      'orders-3',
-      'orders-2',
-      'orders-1',
-    ]);
+    // Over the order stored since, the view is where it was sent: the line
+    // goes, and nothing is written over the other writer's.
     await waitFor(() =>
       expect(
         screen.queryByText('Someone else saved this view first'),
       ).toBeNull(),
     );
+    expect((await store.getPreferences('orders')).order).toEqual(['orders-2']);
   });
 
   /**

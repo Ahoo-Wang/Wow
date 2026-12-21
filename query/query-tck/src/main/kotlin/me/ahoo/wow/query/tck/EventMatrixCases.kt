@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.query.tck
 
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.query.AggregationElement
+import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ElementMatchFilter
@@ -127,6 +130,33 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         }
     }
 
+    @Test
+    fun `a free object's value of another type is answered as each store does today`() = blocking {
+        // `meta.tag` is a string in an ItemLabelled and below a free object in an ItemTagged, which holds a number, a
+        // list, and nothing.
+        val fixture = given(
+            listOf(
+                stream("f1", 1, T0, listOf(event("ItemLabelled", """{"meta":{"tag":"x"}}"""))),
+                stream("f2", 1, T0, listOf(event("ItemTagged", """{"meta":{"tag":5}}"""))),
+                stream("f3", 1, T0, listOf(event("ItemTagged", """{"meta":{"tag":["x"]}}"""))),
+                stream("f4", 1, T0, listOf(event("ItemTagged", """{"meta":{}}"""))),
+            ),
+        )
+        // Each store's answer today, pinned so a change shows (#10196 asks for one rule): no row of the converged
+        // matrix, which holds one answer for every store.
+        val today = OTHER_TYPE_TODAY[matrixColumn] ?: return@blocking
+        val tag = QueryField("body.meta.tag")
+        val terms = fixture.aggregate(
+            AggregationQuery(
+                elements = listOf(AggregationElement(EVENTS)),
+                groupBy = listOf(AggregationGroup.Terms(tag, "tag")),
+                metrics = listOf(AggregationMetric.Count("c")),
+            ),
+        ).map(::canonical).sorted()
+        val answer = listOf("x", "5").map { "eq $it ${fixture.keys(events(EqualFilter(tag, it)))}" } + "terms $terms"
+        answer.assert().isEqualTo(today)
+    }
+
     internal companion object {
         /** T-F3 (#7587, decided the reference's): every stream's record holds the four, null where it has none. */
         val STREAM_FIELDS = QueryMatrixRow("stream-fields-exists")
@@ -173,5 +203,28 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
         val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
+
+        /**
+         * #10196: what each of Wow's stores answers today of `meta.tag`, a string in one event and below a free object
+         * in another (#10159), over records holding `"x"`, `5`, `["x"]` and nothing: `eq "x"`, `eq "5"`, and a terms
+         * group's counts. A store outside Wow is not pinned.
+         */
+        val OTHER_TYPE_TODAY: Map<String, List<String>> = mapOf(
+            "memory" to listOf("eq x [f1@1, f3@1]", "eq 5 []", "terms [{c:1,tag:5}, {c:1,tag:null}, {c:2,tag:\"x\"}]"),
+            // A typed read of a string gives none of a number or a list: both fall in the null group, and eq misses.
+            "postgres" to listOf("eq x [f1@1]", "eq 5 []", "terms [{c:1,tag:\"x\"}, {c:3,tag:null}]"),
+            // A list is a group of its own, not one of each element.
+            "mongo" to listOf(
+                "eq x [f1@1, f3@1]",
+                "eq 5 []",
+                "terms [{c:1,tag:\"x\"}, {c:1,tag:5}, {c:1,tag:[\"x\"]}, {c:1,tag:null}]",
+            ),
+            // A keyword term holds the number as text: eq "5" matches it, and its group is the string "5".
+            "elasticsearch" to listOf(
+                "eq x [f1@1, f3@1]",
+                "eq 5 [f2@1]",
+                "terms [{c:1,tag:\"5\"}, {c:1,tag:null}, {c:2,tag:\"x\"}]",
+            ),
+        )
     }
 }

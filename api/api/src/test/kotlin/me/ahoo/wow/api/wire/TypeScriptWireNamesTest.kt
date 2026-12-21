@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.wire
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -36,6 +37,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Stage
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Modifier
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -79,7 +81,11 @@ class TypeScriptWireNamesTest {
             AggregationFunction::class.java,
             AggregationGroupScope::class.java,
             SensitivityLevel::class.java,
+            RetryAdvice::class.java,
         )
+
+        /** Internal-port-only [WowHeaders] constants that the public-port TypeScript client does not expose. */
+        private val INTERNAL_ONLY_HEADERS: Set<String> = setOf("CALL", "SERVICE", "REVEAL", "REVEAL_DISPLAY")
 
         /**
          * The values only a reader produces, for one a newer writer sent: the client reads such a value as any it
@@ -91,17 +97,31 @@ class TypeScriptWireNamesTest {
         /** `CommandResult.Status` for a nested enumeration, its simple name otherwise. */
         private fun nameOf(type: Class<out Enum<*>>): String = type.name.substringAfterLast('.').replace('$', '.')
 
+        private fun publicHeaders(): List<Pair<String, String>> = WowHeaders::class.java.declaredFields
+            .filter {
+                Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) && it.type == String::class.java
+            }
+            .filterNot { it.name in INTERNAL_ONLY_HEADERS }
+            .map { it.name to (it.get(null) as String) }
+            .sortedBy { it.first }
+
         private fun render(): String {
             val entries = ENUMERATIONS.joinToString(",\n") { type ->
                 val values = type.enumConstants.filterNot { it in READER_ONLY }
                     .joinToString(", ") { "\"${WireNames.of(it)}\"" }
                 "    \"${nameOf(type)}\": [$values]"
             }
+            val headers = publicHeaders().joinToString(",\n") { (name, value) ->
+                "    \"$name\": \"$value\""
+            }
             return buildString {
                 append("{\n")
                 append("  \"source\": \"api TypeScriptWireNamesTest: WireNames.of each constant a writer writes\",\n")
                 append("  \"enumerations\": {\n")
                 append(entries)
+                append("\n  },\n")
+                append("  \"publicHeaders\": {\n")
+                append(headers)
                 append("\n  }\n}\n")
             }
         }

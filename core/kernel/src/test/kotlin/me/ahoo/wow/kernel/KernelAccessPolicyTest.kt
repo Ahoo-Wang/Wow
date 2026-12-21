@@ -13,10 +13,15 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessAttributes
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
@@ -26,9 +31,12 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
 /**
@@ -57,9 +65,13 @@ class KernelAccessPolicyTest {
 
     data class Moved(val department: String)
 
+    data class Relocate(val space: String, val department: String)
+
     data class Share(val subject: String)
 
     data class Shared(val subject: String)
+
+    private object DocAccess : AccessAttributes<Doc>()
 
     private val department = AccessAttribute.single<Doc, String>("department", String::class.java)
     private val sharedWith = AccessAttribute.multiple<Doc, String>("sharedWith", String::class.java)
@@ -70,6 +82,7 @@ class KernelAccessPolicyTest {
         decide<Write>(Creation.REQUIRED) { _, body -> Decision.events(Written(body.department, body.level)) }
         decide<Retitle> { _, body -> Decision.events(Retitled(body.title)) }
         decide<Move> { _, body -> Decision.events(Moved(body.department)) }
+        decide<Relocate> { _, body -> Decision.events(SpaceTransferred.of(body.space), Moved(body.department)) }
         decide<Share> { _, body -> Decision.events(Shared(body.subject)) }
         evolve<Written> {
             department = it.department
@@ -240,6 +253,98 @@ class KernelAccessPolicyTest {
             send(Write("sales"), carol, requestId = "closed").rejected().rejection.code.assert()
                 .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         }
+
+    @Test
+    fun `a retried stream that moved the document is answered to a caller who may read it before and after`(): Unit =
+        runTest {
+            val both = caller("alice", "sales", "hr")
+            send(Write("sales"), both).committed()
+            val moved = send(Relocate("b", "hr"), both, requestId = "move").committed()
+            // Carol may read the document as it is now, never as it was: she is told nothing of the stream.
+            send(Relocate("b", "hr"), carol, requestId = "move").rejected().rejection.code.assert()
+                .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            send(Relocate("b", "hr"), both, requestId = "move").assert()
+                .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        }
+
+    @Test
+    fun `a retried stream that moved the document further back than a replay reaches is checked on the stream`():
+        Unit = runTest {
+        val both = caller("alice", "sales", "hr")
+        send(Write("sales"), both).committed()
+        send(Retitle("plan"), both).committed()
+        val moved = send(Relocate("b", "hr"), both, requestId = "move").committed()
+        // The state before the move is two streams away, one more than this kernel replays.
+        val short = Kernel(
+            log,
+            EventCodec(),
+            options = KernelOptions(maxReplay = 1),
+            policies = { if (it == model.type) policy else null },
+        )
+        short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).assert()
+            .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        // A caller the stream's own check refuses is told nothing, not that the request is unknown.
+        short.execute(model, command(Relocate("b", "hr"), caller("dave", "legal"), requestId = "move")).rejected()
+            .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+    }
+
+    @Test
+    fun `a retried stream that moved the document is not answered on a mix of its space before and department after`():
+        Unit = runTest {
+        // Read in the caller's space by its departments: the move takes the document out of space a and into hr.
+        val spaced = accessPolicy(Doc::class.java) {
+            read { caller ->
+                allOf(DocAccess.SPACE eq caller.scope.spaceId.orEmpty(), department isIn caller.claims("departments"))
+            }
+            write { caller -> department isIn caller.claims("departments") }
+        }
+        val kernel = Kernel(InMemoryEventLog(), EventCodec(), policies = { if (it == model.type) spaced else null })
+        fun inA(subject: String, vararg departments: String) =
+            Caller.of("acme", Scope(subject, "a"), subject, attributes = mapOf("departments" to departments.toList()))
+        val alice = inA("alice", "sales", "hr")
+        kernel.execute(model, command(Write("sales"), alice)).committed()
+        val moved = kernel.execute(model, command(Relocate("b", "hr"), alice, requestId = "move")).committed()
+        moved.stream.scope.spaceId.assert().isEqualTo("b")
+        // Dave, in space a and hr, may read the document neither before (sales) nor after (space b).
+        kernel.execute(model, command(Relocate("b", "hr"), inA("dave", "hr"), requestId = "move")).rejected()
+            .rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        kernel.execute(model, command(Relocate("b", "hr"), alice, requestId = "move")).assert()
+            .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+    }
+
+    /** The log, but for the replay of the streams before a transfer: none of them, or [failure]. */
+    private class ReplayLog(private val inner: EventLog) : EventLog by inner {
+        var missing = false
+        var failure: Throwable? = null
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+            if (fromVersion != 1 || toVersion !in 2 until Int.MAX_VALUE) return inner.read(ref, fromVersion, toVersion)
+            if (missing) return emptyFlow()
+            return failure?.let { thrown -> flow { throw thrown } } ?: inner.read(ref, fromVersion, toVersion)
+        }
+    }
+
+    @Test
+    fun `a replay that cannot run leaves the stream's check to decide, and a fatal error or a cancellation is thrown`():
+        Unit = runTest {
+        val replays = ReplayLog(InMemoryEventLog())
+        val kernel = Kernel(replays, EventCodec(), policies = { if (it == model.type) policy else null })
+        val both = caller("alice", "sales", "hr")
+        kernel.execute(model, command(Write("sales"), both)).committed()
+        kernel.execute(model, command(Retitle("plan"), both)).committed()
+        val moved = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).committed()
+        suspend fun retry() = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move"))
+        // A history the log does not hold whole, or an event that cannot be read: answered as before.
+        replays.missing = true
+        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        replays.missing = false
+        replays.failure = IllegalStateException("unreadable")
+        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        replays.failure = OutOfMemoryError("fatal")
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+        replays.failure = CancellationException("stopped")
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+    }
 
     @Test
     fun `a comparison of an attribute the aggregate does not have denies, isNull included, as its queries read it`():

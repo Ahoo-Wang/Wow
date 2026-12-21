@@ -33,6 +33,8 @@ import {
   WindowFunction,
   type TotalMode,
 } from '../src/dsl.js';
+import type { RetryAdvice } from '../src/frameworkErrors.js';
+import { WowHeaders } from '../src/http.js';
 import { CommandResultStatus, FunctionKind, Stage } from '../src/wire.js';
 
 /**
@@ -42,7 +44,10 @@ import { CommandResultStatus, FunctionKind, Stage } from '../src/wire.js';
  */
 const fixture = JSON.parse(
   readFileSync(new URL('./fixtures/wire-names.json', import.meta.url), 'utf8'),
-) as { enumerations: Record<string, string[]> };
+) as {
+  enumerations: Record<string, string[]>;
+  publicHeaders: Record<string, string>;
+};
 
 // The values of a type that has no value of its own, each named once: a value
 // the type lacks, or one left out here, fails the type check.
@@ -50,6 +55,11 @@ const TOTAL_MODE = { exact: true, bounded: true, none: true } satisfies Record<
   TotalMode,
   true
 >;
+const RETRY_ADVICE = {
+  none: true,
+  'same-request': true,
+  'new-request': true,
+} satisfies Record<RetryAdvice, true>;
 
 /** Each enumeration by its Kotlin name, with the values this client declares for it. */
 const DECLARED: Record<string, readonly string[]> = {
@@ -74,6 +84,7 @@ const DECLARED: Record<string, readonly string[]> = {
   AggregationFunction: Object.values(AggregationFunction),
   AggregationGroupScope: Object.values(AggregationGroupScope),
   SensitivityLevel: Object.values(SensitivityLevel),
+  RetryAdvice: Object.keys(RETRY_ADVICE),
 };
 
 /**
@@ -93,6 +104,15 @@ describe('the wire names of Wow enumerations', () => {
     'should be what the JVM writes for %s',
     (name, written) => {
       expect([...(DECLARED[name] ?? [])].sort()).toEqual([...written].sort());
+    },
+  );
+});
+
+describe('the public HTTP headers declared by WowHeaders', () => {
+  it.each(Object.entries(fixture.publicHeaders))(
+    'should match the JVM WowHeaders.%s constant',
+    (name, expected) => {
+      expect((WowHeaders as Record<string, string>)[name]).toBe(expected);
     },
   );
 });
