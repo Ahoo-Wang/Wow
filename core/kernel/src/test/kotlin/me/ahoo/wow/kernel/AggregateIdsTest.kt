@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
@@ -115,6 +116,16 @@ class AggregateIdsTest {
         }
         AggregateIds.refused(null).assert().isNull()
         AggregateIds.unaddressable(" ").assert().isNull()
+    }
+
+    @Test
+    fun `the reserved unassigned sentinel should be unaddressable across every validation path (#9824)`() {
+        val reason = AggregateIds.unaddressable(AggregateRef.UNASSIGNED)
+        reason.assert().isNotNull()
+        reason!!.assert().contains(AggregateRef.UNASSIGNED)
+        AggregateIds.refused(AggregateRef.UNASSIGNED).assert().isEqualTo(reason)
+        AggregateIds.oversized("r", AggregateRef.UNASSIGNED, "t", Scope.NONE).assert().isEqualTo(reason)
+        AggregateIds.unaddressable("(none)-1").assert().isNull()
     }
 
     @Test

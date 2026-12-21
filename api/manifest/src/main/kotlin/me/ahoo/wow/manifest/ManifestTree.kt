@@ -359,7 +359,8 @@ object ManifestTree {
     private fun readServiceRoute(node: Node): ServiceRouteManifest? {
         val parameters = node.objects("parameters").map { parameter ->
             val location = parameter.enum("in", RouteParameterManifest.Location.entries) ?: return node.leftOut()
-            RouteParameterManifest(
+            ManifestTreeChecks.routeParameter(
+                path = parameter.path,
                 name = parameter.string("name"),
                 location = location,
                 schema = parameter.obj("schema").map.entries.associate { (key, value) -> key.toString() to value },
@@ -409,7 +410,8 @@ object ManifestTree {
         } else {
             RetryAdvice.NONE
         }
-        return ErrorManifest(
+        return ManifestTreeChecks.error(
+            node.path,
             node.string("code"),
             node.int("status"),
             node.stringOrNull("description"),
@@ -447,7 +449,8 @@ object ManifestTree {
                 state.stringOrNull("fingerprint"),
             ),
             snapshot = node.objOrNull("snapshot").let { snapshot ->
-                SnapshotManifest(
+                ManifestTreeChecks.snapshot(
+                    snapshot?.path,
                     snapshot?.booleanOrNull("enabled") ?: true,
                     snapshot?.intOrNull("stateRevision") ?: 1,
                 )
@@ -480,12 +483,9 @@ object ManifestTree {
     private fun readAccess(node: Node): List<AccessAttributeManifest>? {
         val raw = node.objects("access")
         val seen = HashSet<String>()
+        val aggregate = node.string("name")
         raw.forEach { attribute ->
-            val name = attribute.string("name")
-            AccessAttributeName.problem(name)?.let { throw IllegalArgumentException(it) }
-            require(seen.add(name.lowercase())) {
-                "aggregate ${node.string("name")} lists access attribute $name more than once (ignoring case)."
-            }
+            ManifestTreeChecks.checkAccessName(attribute.path, aggregate, attribute.string("name"), seen)
         }
         return raw.map { attribute ->
             AccessAttributeManifest(

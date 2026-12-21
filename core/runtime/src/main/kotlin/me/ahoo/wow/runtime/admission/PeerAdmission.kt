@@ -164,7 +164,7 @@ internal class PeerAdmission(
         } else {
             null
         }
-        AggregateIds.oversized(facts.requestId, facts.ref.id, tenantId, scope)
+        AggregateIds.oversized(facts.requestId, facts.ref.id.takeIf { facts.ref.isAssigned }, tenantId, scope)
             ?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
         // 3. Action-level authorization.
         authorizer.refusalOf(request.caller, CommandAction(commandType, facts.ref, scope, peer.creation))

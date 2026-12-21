@@ -155,13 +155,14 @@ class QueryIndexesLifecycle(
     /** Keeps [failure] of [target]'s build, logged once per distinct message: the worker asks again. */
     private fun refused(target: Target, failure: Exception) {
         val message = failure.message ?: failure.javaClass.name
-        if (message != target.failure) {
+        if (message != target.failureMessage) {
             logger.error(failure) {
                 "The query indexes of ${target.label} could not be built: $message. The node stays not ready, and the " +
                     "build is asked again."
             }
         }
-        target.failure = message
+        target.failureMessage = message
+        target.failure = failure.javaClass.name
     }
 
     /**
@@ -270,9 +271,13 @@ class QueryIndexesLifecycle(
         @Volatile
         var report: QueryIndexReport = QueryIndexReport.NONE
 
-        /** Why its last build failed, or null when it did not. */
+        /** Exception class name of the last failed build for readiness details (never a raw store message), or null. */
         @Volatile
         var failure: String? = null
+
+        /** Last logged failure message for log deduplication only; never exposed in readiness details. */
+        @Volatile
+        var failureMessage: String? = null
 
         val label: String get() = if (log) "the log of $type" else "$type"
 

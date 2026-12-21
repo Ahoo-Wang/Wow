@@ -557,4 +557,25 @@ class PeerContractsTest {
         )
         PeerContracts.viewsOf(context, defs, "shop.contract").assert().isEmpty()
     }
+
+    @Test
+    fun `contractOf refuses conflicting defs across fragments and merges equivalent ones (#9824)`() {
+        val first = fragment("shop")
+        val sameSchema = fragment("billing")
+        PeerContracts.contractOf(listOf(first, sameSchema)).defs["sample.Item"]
+            .assert().isEqualTo(mapOf("type" to "object", CLASS_KEYWORD to "sample.Item"))
+
+        val conflicting = sameSchema.copyWith(
+            defs = sameSchema.defs + (
+                "sample.Item" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("sku" to mapOf("type" to "string")),
+                    CLASS_KEYWORD to "sample.Item",
+                )
+                ),
+        )
+        assertThrows<IllegalStateException> {
+            PeerContracts.contractOf(listOf(first, conflicting))
+        }.message.assert().contains("Cannot build peer contract", "sample.Item", "fragment[1]", "fragment[0]")
+    }
 }

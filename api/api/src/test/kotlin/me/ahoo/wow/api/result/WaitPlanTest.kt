@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.api.wire.WaitHeader
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
@@ -81,6 +82,20 @@ class WaitPlanTest {
         assertThrownBy<IllegalArgumentException> { Hop(Stage.HANDLED, subscription = " ") }
         assertThrownBy<IllegalArgumentException> { Hop(Stage.COMMITTED, subscription = "snapshot") }
         assertThrownBy<IllegalArgumentException> { Hop(Stage.ACCEPTED, context = " ") }
+    }
+
+    @Test
+    fun `a hop refuses context or subscription names that break the Wow-Wait header grammar (#9824)`() {
+        listOf("payment/saga", "a)b", "a(b", "a>b", "a b", "a,b").forEach { bad ->
+            assertThrownBy<IllegalArgumentException> { Hop.handled(bad) }
+            assertThrownBy<IllegalArgumentException> { Hop.committed(bad) }
+            assertThrownBy<IllegalArgumentException> { Hop.accepted(bad) }
+            assertThrownBy<IllegalArgumentException> { Hop(Stage.UNKNOWN, context = bad) }
+        }
+        val valid = Hop.handled("order-saga.on_paid", "payment.v1")
+        WaitHeader.parse(WaitHeader.format(WaitPlan.of(valid))).hops.single().assert().isEqualTo(valid)
+        // Unknown future stage still keeps an unparsed subscription value if non-blank.
+        Hop(Stage.UNKNOWN, "shop", "future/sub").subscription.assert().isEqualTo("future/sub")
     }
 
     @Test

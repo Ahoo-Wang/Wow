@@ -15,6 +15,7 @@ package me.ahoo.wow.api.result
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WireNames
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -60,9 +61,11 @@ class Hop @InternalWowApi constructor(
     val subscription: String? = null
 ) {
     init {
-        require(context == null || context.isNotBlank()) { "A hop's context, when present, is not blank." }
+        require(context == null || WaitHeader.isName(context)) { "Not a hop context name: '$context'." }
         when (stage) {
-            Stage.HANDLED -> require(!subscription.isNullOrBlank()) { "A HANDLED hop names its subscription." }
+            Stage.HANDLED -> require(subscription != null && WaitHeader.isName(subscription)) {
+                "Not a hop subscription name: '$subscription'."
+            }
             // A newer writer's stage, read as UNKNOWN, may name a subscription: it is kept, not refused.
             Stage.UNKNOWN -> require(subscription == null || subscription.isNotBlank()) {
                 "A hop's subscription, when present, is not blank."

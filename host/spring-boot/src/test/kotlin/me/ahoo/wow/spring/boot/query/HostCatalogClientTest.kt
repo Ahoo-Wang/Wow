@@ -16,6 +16,9 @@
 package me.ahoo.wow.spring.boot.query
 
 import com.sun.net.httpserver.HttpServer
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -25,7 +28,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
 /** Unit tests for [HttpCatalogFeedClient] and [HostDatasetCatalogOptions] lifecycle and validation. */
@@ -88,6 +94,67 @@ class HostCatalogClientTest {
             catalog.requestTimeout = Duration.ZERO
         }
         assertThrows<WowConfigurationException> { HostDatasetCatalogOptions.from(zeroTimeout) }
+    }
+
+    @Test
+    fun `catalog feed and SSE errors redact endpoint userinfo and query parameters (#9809)`(): Unit = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/analytics-catalog/publications") { exchange ->
+                when (exchange.requestURI.path) {
+                    "/analytics-catalog/publications/events" -> {
+                        if (exchange.requestHeaders.getFirst("X-Mode") == "end") {
+                            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                            exchange.sendResponseHeaders(200, 0)
+                            exchange.responseBody.close()
+                        } else {
+                            exchange.sendResponseHeaders(503, -1)
+                        }
+                    }
+                    else -> {
+                        exchange.sendResponseHeaders(500, -1)
+                    }
+                }
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val port = server.address.port
+            val base = "http://127.0.0.1:$port/analytics-catalog/publications"
+            val baseOptions = HostDatasetCatalogOptions(
+                endpoint = "http://user:s3cret@127.0.0.1:$port",
+                channel = "secret-channel",
+                requestTimeout = Duration.ofMillis(100),
+            )
+            HttpCatalogFeedClient(baseOptions).use { client ->
+                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
+            }
+            val hangingClient = mockk<HttpClient> {
+                every {
+                    sendAsync(any(), any<HttpResponse.BodyHandler<Any>>())
+                } returns CompletableFuture()
+            }
+            HttpCatalogFeedClient(
+                baseOptions.copy(requestTimeout = Duration.ofMillis(25)),
+                hangingClient,
+            ).use { client ->
+                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
+            }
+            HttpCatalogEventStream(baseOptions).use { stream ->
+                assertRedacted("$base/events") { stream.open().collect() }
+            }
+            HttpCatalogEventStream(baseOptions.copy(headers = mapOf("X-Mode" to "end"))).use { stream ->
+                assertRedacted("$base/events") { stream.open().collect() }
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private suspend fun assertRedacted(expectedBase: String, action: suspend () -> Any?) {
+        val error = assertThrows<IOException> { action() }
+        error.message.assert().contains(expectedBase)
+        error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
     }
 
     private fun startFeedServer(seenHeader: AtomicReference<String>): HttpServer =

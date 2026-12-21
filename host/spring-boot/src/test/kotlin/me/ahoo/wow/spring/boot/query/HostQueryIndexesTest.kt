@@ -273,7 +273,9 @@ class HostQueryIndexesTest {
             val round = rounds.single()
             runBlocking { round() }.assert().isTrue()
             readiness().status.assert().isEqualTo(HealthStatus.DOWN)
-            readiness().details["$ACCOUNT"].toString().assert().contains("drop ops_a")
+            val detail = readiness().details["$ACCOUNT"].toString()
+            detail.assert().contains("IllegalStateException")
+            detail.assert().doesNotContain("drop ops_a")
             runBlocking { round() }.assert().isTrue()
             runBlocking { round() }.assert().isFalse()
             readiness().status.assert().isEqualTo(HealthStatus.UP)
@@ -300,7 +302,9 @@ class HostQueryIndexesTest {
         lifecycle(backend).apply {
             start()
             runBlocking { rounds.single()() }.assert().isTrue()
-            readiness().details["$ACCOUNT"].toString().assert().contains("drop ops_a")
+            val detail = readiness().details["$ACCOUNT"].toString()
+            detail.assert().contains("IllegalStateException")
+            detail.assert().doesNotContain("drop ops_a")
             // The operator repairs the store; the worker's next round has not run, so its refusal is still kept.
             repaired = true
             (drop(ACCOUNT) as QueryIndexDrop.Dropped).names.assert().containsExactly("ix_old")

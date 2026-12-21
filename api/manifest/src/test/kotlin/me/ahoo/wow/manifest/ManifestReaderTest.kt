@@ -227,4 +227,77 @@ class ManifestReaderTest {
             .flatMap { context -> context.aggregates.map { "${context.name}.${it.name}" } }
             .assert().containsExactly("shop.cart", "sales.cart")
     }
+
+    @Test
+    fun `aggregate access and snapshot refusals during ManifestTree read include JSON paths (#9824)`() {
+        val badAccess = ManifestTree.write(manifest).withAggregateField(
+            "access",
+            listOf(mapOf("name" to "owner", "type" to "string")),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badAccess, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.contexts[0].aggregates[0].access[0].name: ")
+
+        val duplicateAccess = ManifestTree.write(manifest).withAggregateField(
+            "access",
+            listOf(
+                mapOf("name" to "region", "type" to "string"),
+                mapOf("name" to "Region", "type" to "string"),
+            ),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(duplicateAccess, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.contexts[0].aggregates[0].access[1].name: ")
+
+        val badSnapshot = ManifestTree.write(manifest).withAggregateField(
+            "snapshot",
+            mapOf("enabled" to true, "stateRevision" to 0),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badSnapshot, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.contexts[0].aggregates[0].snapshot.stateRevision: ")
+    }
+
+    @Test
+    fun `error retryAfter and route parameter refusals during ManifestTree read include JSON paths (#9824)`() {
+        val badRetryAfterZero = ManifestTree.write(tables).let { tree ->
+            val errors = (tree["errors"] as List<*>).mapIndexed { i, entry ->
+                if (i == 0) (entry as Map<*, *>) + ("retryAfter" to 0) else entry
+            }
+            tree + ("errors" to errors)
+        }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterZero, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.errors[0].retryAfter: ")
+
+        val badRetryAfterOnNone = ManifestTree.write(tables).let { tree ->
+            val errors = (tree["errors"] as List<*>).mapIndexed { i, entry ->
+                if (i == 0) (entry as Map<*, *>) + ("retry" to "none") + ("retryAfter" to 5) else entry
+            }
+            tree + ("errors" to errors)
+        }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterOnNone, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.errors[0].retryAfter: ")
+
+        val badPathParam = ManifestTree.write(manifest).let { tree ->
+            val context = (tree["contexts"] as List<*>).single() as Map<*, *>
+            val route = mapOf(
+                "name" to "getCart",
+                "route" to mapOf("method" to "GET", "path" to "/carts/{id}"),
+                "parameters" to listOf(
+                    mapOf(
+                        "name" to "id",
+                        "in" to "path",
+                        "schema" to mapOf("type" to "string"),
+                        "required" to false,
+                    ),
+                ),
+            )
+            tree + ("contexts" to listOf(context + ("routes" to listOf(route))))
+        }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badPathParam, ManifestTree.REFUSE) }
+            .message.assert().startsWith("manifest.contexts[0].routes[0].parameters[0].required: ")
+    }
+
+    private fun Map<String, Any?>.withAggregateField(field: String, value: Any?): Map<String, Any?> {
+        val context = (this["contexts"] as List<*>).single() as Map<*, *>
+        val aggregate = (context["aggregates"] as List<*>).single() as Map<*, *>
+        return this + ("contexts" to listOf(context + ("aggregates" to listOf(aggregate + (field to value)))))
+    }
 }

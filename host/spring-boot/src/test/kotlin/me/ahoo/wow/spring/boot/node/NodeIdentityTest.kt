@@ -20,7 +20,9 @@ import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.mock.env.MockEnvironment
+import java.net.InetAddress
 import java.net.http.HttpRequest
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The node's internal address as the host builds it: an IPv6 host in brackets, as its peers' clients need it. */
 class NodeIdentityTest {
@@ -147,5 +149,58 @@ class NodeIdentityTest {
         // A name no node can state is refused under the key that gave it.
         assertThrows<WowConfigurationException> { named(null, "a shop") }.key.assert()
             .isEqualTo("spring.application.name")
+    }
+
+    @Test
+    fun `local host resolution is skipped when node id and address or dev profile decide identity (#9809)`() {
+        val calls = AtomicInteger(0)
+        val probe: () -> InetAddress = {
+            calls.incrementAndGet()
+            InetAddress.getByAddress("node-a", byteArrayOf(10, 0, 0, 5))
+        }
+        val devEnv = MockEnvironment().withProperty("spring.application.name", "shop")
+            .apply { setActiveProfiles("dev") }
+        val prodEnv = MockEnvironment().withProperty("spring.application.name", "shop")
+            .apply { setActiveProfiles("prod") }
+
+        NodeIdentity.of(
+            WowProperties().apply {
+                node.id = "pod-0"
+                internal.host = "10.0.0.5"
+            },
+            prodEnv,
+            probe,
+        ).bindHost.assert().isEqualTo("10.0.0.5")
+        NodeIdentity.of(
+            WowProperties().apply {
+                node.id = "pod-0"
+                node.address = "10.0.0.5:9191"
+            },
+            prodEnv,
+            probe,
+        ).also {
+            it.host.assert().isEqualTo("10.0.0.5")
+            it.bindHost.assert().isEqualTo("10.0.0.5")
+        }
+        NodeIdentity.of(
+            WowProperties().apply {
+                node.id = "pod-0"
+                internal.host = "0.0.0.0"
+                node.address = "10.0.0.5:9191"
+            },
+            prodEnv,
+            probe,
+        ).also {
+            it.host.assert().isEqualTo("10.0.0.5")
+            it.bindHost.assert().isEqualTo("0.0.0.0")
+        }
+        NodeIdentity.of(WowProperties().apply { node.id = "dev-0" }, devEnv, probe).host.assert().isEqualTo("127.0.0.1")
+        calls.get().assert().isEqualTo(0)
+
+        // Outside development without explicit host or address, local resolution runs once and is cached.
+        val derived = NodeIdentity.of(WowProperties(), prodEnv, probe)
+        derived.host.assert().isEqualTo("10.0.0.5")
+        derived.node.assert().startsWith("node-a-")
+        calls.get().assert().isEqualTo(1)
     }
 }

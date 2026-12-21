@@ -27,6 +27,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -45,6 +46,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -490,4 +493,47 @@ class InProcessReadAdmissionTest {
                 it.message.assert().isEqualTo("The tenant of shop.cart is fixed to warehouse; the request names other.")
             }
         }
+
+    @Test
+    fun `bounded cross-tenant state reads enforce allowed tenants before loading state (#9821)`(): Unit = runBlocking {
+        val loaded = mutableListOf<AggregateRef>()
+        val multiTenantApi = InProcessQueryApi(
+            QueryEngine.Builder(manifest)
+                .snapshots(storage)
+                .tenants(TenantPolicy.CALLERS)
+                .crossTenant(true)
+                .build(),
+            ReadModels.NONE,
+            latest = { ref ->
+                loaded += ref
+                Snapshot.of<JsonNode>(
+                    ref = ref,
+                    version = 2,
+                    scope = Scope.NONE,
+                    deleted = false,
+                    access = emptyMap(),
+                    operator = null,
+                    firstEventTime = 0,
+                    lastEventTime = 0,
+                    state = WowJson.mapper.createObjectNode(),
+                )
+            },
+        )
+        val operator = Caller.of(tenantId = "acme", subject = "ops", crossScope = true)
+        val bounded = multiTenantApi.queriesOf(
+            QueryCaller(operator, QueryEntry.IN_PROCESS, crossTenant = CrossTenant(setOf("acme", "other"))),
+        )
+        bounded.snapshots(cart).state(cart.ref("acme", "c-1")).assert().isNotNull()
+        bounded.snapshots(cart).state(cart.ref("other", "c-2"), 2).assert().isNotNull()
+        bounded.snapshots(cart).state(cart.ref("third", "c-3")).assert().isNull()
+        bounded.snapshots(cart).state(cart.ref("third", "c-3"), 1).assert().isNull()
+        // Refused before loading: latest was never called for the disallowed tenant.
+        loaded.map { it.tenantId }.distinct().assert().containsExactly("acme", "other")
+
+        val allTenants = multiTenantApi.queriesOf(
+            QueryCaller(operator, QueryEntry.IN_PROCESS, crossTenant = CrossTenant.ALL),
+        )
+        allTenants.snapshots(cart).state(cart.ref("third", "c-3")).assert().isNotNull()
+        allTenants.snapshots(cart).state(cart.ref("third", "c-3"), 2).assert().isNotNull()
+    }
 }

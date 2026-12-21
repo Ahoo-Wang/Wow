@@ -82,7 +82,15 @@ object PeerContracts {
         systemCommands: Map<String, String> = emptyMap(),
     ): Manifest {
         val contexts = fragments.flatMap { it.contexts }.sortedBy { it.name }.map(::contractOf)
-        val defs = fragments.fold(emptyMap<String, Any?>()) { all, fragment -> all + fragment.defs }
+        val conflicts = mutableListOf<String>()
+        val defs = SchemaEquivalence.mergeDefs(
+            fragments.mapIndexed { index, fragment -> ManifestFragment("fragment[$index]", fragment) },
+        ) { key, previous, current ->
+            conflicts += "schema $key of $current differs from $previous"
+        }
+        check(conflicts.isEmpty()) {
+            "Cannot build peer contract: ${conflicts.joinToString("; ")}."
+        }
         val errors = fragments.flatMap { it.errors }.distinctBy { it.code }
         val base = Manifest(
             service = service?.takeIf { it.isNotBlank() }?.let { ServiceInfo(it) },

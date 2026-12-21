@@ -137,6 +137,8 @@ class InProcessQueryApi @InternalWowApi constructor(
     override fun of(caller: Caller, acting: Caller, target: TargetScope): Queries =
         Scoped(QueryCaller(acting, QueryEntry.IN_PROCESS, targetScope = target, originTenantId = caller.tenantId))
 
+    internal fun queriesOf(caller: QueryCaller): Queries = Scoped(caller)
+
     override fun trusted(): TrustedQueries = trusted
 
     /**
@@ -386,10 +388,12 @@ class InProcessQueryApi @InternalWowApi constructor(
             return try {
                 mapped(type.context) {
                     reads.observed(type, StateRead.LATEST, caller) {
-                        // A ref outside the caller's tenant needs no state: fail before loading, catching up or
-                        // waiting (#7647), after observed has checked the caller's target and ReadAuthorizer.
+                        // A ref outside the caller's tenant(s) needs no state: fail before loading, catching up or
+                        // waiting (#7647, #9821), after observed has checked the caller's target and ReadAuthorizer.
                         val tenant = tenantOf(caller)
-                        if (tenant != null && tenant != ref.tenantId) {
+                        val forbidden = (tenant != null && tenant != ref.tenantId) ||
+                            caller.crossTenant?.covers(ref.tenantId) == false
+                        if (forbidden) {
                             throw StateNotFoundException(ref, Reason.OUT_OF_SCOPE)
                         }
                         val read = admit(reads)

@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.lifecycle.TransferOwner
@@ -59,6 +60,9 @@ object AggregateIds {
         if (id == null || id.isBlank()) return null
         val uncarried = id.firstOrNull { it in UNCARRIED }
         return when {
+            id == AggregateRef.UNASSIGNED ->
+                "The aggregate id is never '${AggregateRef.UNASSIGNED}': leave it out for admission to choose one."
+
             id == "." || id == ".." -> "The aggregate id '$id' is a relative path segment, which a proxy may resolve away."
             id.first().isWhitespace() || id.last().isWhitespace() ->
                 "The aggregate id '$id' begins or ends with white space, which a reader would not see."

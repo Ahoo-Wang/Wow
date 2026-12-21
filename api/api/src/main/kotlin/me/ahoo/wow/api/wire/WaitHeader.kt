@@ -119,7 +119,7 @@ object WaitHeader {
         return value
     }
 
-    private fun isName(value: String): Boolean {
+    internal fun isName(value: String): Boolean {
         if (value.isEmpty()) {
             return false
         }
