@@ -41,7 +41,6 @@ class DatasetVisibilityTest {
     private data class DocumentState(val id: String)
 
     private val documentType = AggregateType("docs", "document")
-    private val catalogType = AggregateType("docs", "catalog")
     private val notesType = AggregateType("docs", "notes")
     private val customerType = AggregateType("crm", "customer")
 
