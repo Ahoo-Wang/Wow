@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
@@ -134,7 +135,8 @@ class KAnonymityTest {
             enforceKAnonymity(deepOr, 3) { false }
         }
         refused.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
-        refused.name.assert().isEqualTo("having")
+        refused.errorCode.assert().isEqualTo(QueryErrors.INVALID)
+        refused.violations.single().path.assert().isEqualTo("having")
 
         val deepAnd = AggregationQuery(
             groupBy = groupBy,
