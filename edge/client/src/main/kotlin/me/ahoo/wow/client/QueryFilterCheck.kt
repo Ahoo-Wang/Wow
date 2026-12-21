@@ -28,8 +28,8 @@ internal object QueryFilterCheck {
     private const val FIELD_METRICS = "metrics"
     private const val FIELD_OP = "op"
     private const val FIELD_VALUE = "value"
-    private const val FIELD_CHILD = "child"
-    private const val FIELD_CHILDREN = "children"
+    private const val FIELD_PREDICATE = "predicate"
+    private const val FIELD_OPERANDS = "operands"
     private val SCALAR_EQUALITY_OPS = setOf("eq", "ne")
 
     fun checkQueryPayload(body: ObjectNode): ObjectNode {
@@ -55,11 +55,11 @@ internal object QueryFilterCheck {
                     "'containsAll' for arrays."
             }
         }
-        checkFilterNode(node.get(FIELD_CHILD))
+        checkFilterNode(node.get(FIELD_PREDICATE))
         checkFilterNode(node.get(FIELD_FILTER))
-        val children = node.get(FIELD_CHILDREN)
-        if (children != null && children.isArray) {
-            children.forEach(::checkFilterNode)
+        val operands = node.get(FIELD_OPERANDS)
+        if (operands != null && operands.isArray) {
+            operands.forEach(::checkFilterNode)
         }
     }
 }

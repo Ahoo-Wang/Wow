@@ -25,12 +25,14 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
-import me.ahoo.wow.api.query.NotFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
 /** Client-side refusal of non-scalar `eq`/`ne` filter values before HTTP send (#9832). */
@@ -39,7 +41,7 @@ class QueryFilterCheckTest {
     private val caller = Caller.of(tenantId = "t-1")
 
     @Test
-    fun `HttpQueryApi should refuse container values on eq and ne before sending an HTTP request (#9832)`(): Unit =
+    fun `HttpQueryApi should refuse container values on eq and ne for single and list queries (#9832)`(): Unit =
         runBlocking {
             FakePeer().use { peer ->
                 WowClient.user(
@@ -50,7 +52,7 @@ class QueryFilterCheckTest {
                     val snapshots = client.queries.of(caller).snapshots(order)
 
                     val eqList = assertThrows<IllegalArgumentException> {
-                        snapshots.single(SingleQuery(EqualFilter("tags", listOf("a", "b"))))
+                        snapshots.single(SingleQuery(EqualFilter(QueryField("tags"), listOf("a", "b"))))
                     }
                     eqList.message.assert().contains("eq").contains("JSON scalar")
 
@@ -59,8 +61,13 @@ class QueryFilterCheckTest {
                             ListQuery(
                                 AndFilter(
                                     listOf(
-                                        NotFilter(
-                                            ElementMatchFilter("items", NotEqualFilter("meta", mapOf("k" to "v"))),
+                                        NorFilter(
+                                            listOf(
+                                                ElementMatchFilter(
+                                                    QueryField("items"),
+                                                    NotEqualFilter(QueryField("tags"), listOf("a", "b")),
+                                                ),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -68,12 +75,30 @@ class QueryFilterCheckTest {
                         ).toList()
                     }
                     nestedNe.message.assert().contains("ne").contains("JSON scalar")
+                    peer.taken.assert().isEmpty()
+                }
+            }
+        }
+
+    @Test
+    fun `HttpQueryApi should refuse container values on eq and ne in aggregation queries (#9832)`(): Unit =
+        runBlocking {
+            FakePeer().use { peer ->
+                WowClient.user(
+                    UserCredential.NONE,
+                    EndpointResolver.of(mapOf("shop" to peer.base), emptyMap()),
+                    WowClientOptions.DEFAULT,
+                ).use { client ->
+                    val snapshots = client.queries.of(caller).snapshots(order)
 
                     val metricEq = assertThrows<IllegalArgumentException> {
                         snapshots.aggregate(
                             AggregationQuery(
                                 metrics = listOf(
-                                    AggregationMetric.Count("n", filter = EqualFilter("tags", listOf("x"))),
+                                    AggregationMetric.Count(
+                                        "n",
+                                        filter = EqualFilter(QueryField("tags"), listOf("x")),
+                                    ),
                                 ),
                             ),
                             Map::class.java,
@@ -86,8 +111,8 @@ class QueryFilterCheckTest {
                             AggregationQuery(
                                 elements = listOf(
                                     AggregationElement.of(
-                                        QueryField<Any>("items"),
-                                        EqualFilter("tags", listOf("z")),
+                                        QueryField("items"),
+                                        EqualFilter(QueryField("tags"), listOf("z")),
                                     ),
                                 ),
                                 metrics = listOf(AggregationMetric.Count("n")),
@@ -106,14 +131,14 @@ class QueryFilterCheckTest {
         val query = SingleQuery(
             AndFilter(
                 listOf(
-                    EqualFilter("status", "PAID"),
-                    NotEqualFilter("total", 42),
-                    EqualFilter("createdAt", Instant.parse("2026-01-01T00:00:00Z")),
-                    EqualFilter("note", null),
+                    EqualFilter(QueryField("status"), "PAID"),
+                    NotEqualFilter(QueryField("total"), 42),
+                    EqualFilter(QueryField("createdAt"), Instant.parse("2026-01-01T00:00:00Z")),
+                    EqualFilter(QueryField("note"), null),
                 ),
             ),
         )
-        val body = QueryProtocolJson.mapper.valueToTree<tools.jackson.databind.node.ObjectNode>(query)
+        val body = QueryProtocolJson.mapper.valueToTree<ObjectNode>(query)
         QueryFilterCheck.checkQueryPayload(body).assert().isSameAs(body)
     }
 }
