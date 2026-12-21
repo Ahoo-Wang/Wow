@@ -344,7 +344,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             val recordedFormat = meta[META_FORMAT]?.to(Number::class.java)?.toInt()
             check(recordedKind == kind && recordedFormat == format) {
                 "The Elasticsearch index [$index] records the layout $recordedKind/$recordedFormat; this version " +
-                    "reads $kind/$format."
+                    "reads $kind/$format. It holds nothing the log does not: delete [${concreteOf(index)}] and " +
+                    "rebuild it from the log (an events index by its sink's subscription from the beginning, a " +
+                    "snapshot index by a snapshot rebuild), which ddl auto then creates in this version's layout."
             }
         }
     }
