@@ -90,7 +90,7 @@ internal object UnheldEventMembers {
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
             .flatMap { owner -> Judged(writing, reading, owner).unheld() }
             .map { (type, name, why) -> Found(label, type, name, why) }
-            .plus(UnheldStateMembers.unheldOf(label, model, partly = false, warn))
+            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
             .distinctBy { it.type to it.name }
     }
 
@@ -117,10 +117,14 @@ internal object UnheldEventMembers {
         private val definitions = writes.findProperties() + reads.findProperties()
         private val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
         private val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
-        private val members = carriedOf(type.rawClass)
+        private val heldProperties = owner.properties.filter { it.written && it.read != null }
+        private val members = carriedOf(type)
         private val classIgnoredNames = attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
+        private val includedNames = attempt {
+            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
+        }
         private val marked = ignoreMarked(reading, reads, writes)
         private val accessMarks = accessMarksOf(reading, reads, writes)
         private val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
@@ -140,15 +144,42 @@ internal object UnheldEventMembers {
         private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {
             val isWritten = names.any { it in written }
             val isRead = names.any { it in read }
+            val excludedOrIgnoredType =
+                if (!isWritten) excludedOrIgnoredTypeWhy(member, ownDefinitions, names) else null
             return when {
-                isWritten && isRead -> null
+                isWritten && isRead -> partialWhy(
+                    member,
+                    heldProperties.filter { it.internalName in names },
+                    bridged = false,
+                )
                 unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
+                excludedOrIgnoredType != null -> resolveWithBridge(member, excludedOrIgnoredType)
                 isRead -> null
                 else -> holderWhy(ownDefinitions, names, isWritten)
-                    // Lost only where a round trip shows it, if something may read it back (#10024).
-                    ?: ownWhy(member, ownDefinitions, names, isWritten)
-                        ?.takeUnless { readsAny && !isLostGiven(type, member) }
+                    // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
+                    ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
             }
+        }
+
+        private fun resolveWithBridge(member: Carried, why: Why): Why? =
+            if (!readsAny || isLostGiven(type, member)) why else partialWhy(member, heldProperties, bridged = true)
+
+        private fun partialWhy(member: Carried, properties: List<Node.Property>, bridged: Boolean): Why? {
+            if (properties.none(UnheldStateMembers::isPartiallyHeld)) return null
+            return UnheldStateMembers.partialHoldWhy(member.roundTripSlot(), properties, bridged)
+        }
+
+        private fun excludedOrIgnoredTypeWhy(
+            member: Carried,
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Why? {
+            if (UnheldStateMembers.isIgnoredType(reading, member.valueType)) return Why.IGNORED_TYPE
+            val excluded = includedNames != null &&
+                member.name !in includedNames &&
+                names.none { it in includedNames } &&
+                ownDefinitions.none { it.name in includedNames }
+            return Why.EXCLUDED.takeIf { excluded }
         }
 
         /** Why [owner]'s holder leaves out a member (#10025): one Jackson makes no property of is not left out by it. */
@@ -163,7 +194,7 @@ internal object UnheldEventMembers {
             return UnheldStateMembers.holderUnheldWhy(owner, wireNames, isWritten)
         }
 
-        /** Why [member]'s own marks or its class's ignorals leave it out, written or not (#9839, #10025). */
+        /** Why [member]'s own marks or its class's ignorals leave it out (#9839, #10025). */
         private fun ownWhy(
             member: Carried,
             ownDefinitions: List<BeanPropertyDefinition>,
@@ -191,12 +222,21 @@ internal object UnheldEventMembers {
     }
 
     /**
-     * Whether a round trip shows that [member], given to the constructor of [type] itself, is not read back. One
-     * assigned after construction is the state check's to probe ([UnheldStateMembers.unheldOf]).
+     * Whether a round trip shows that [member], given at construction (including superclass `val`s and Java fields), is
+     * not read back. A mutable Kotlin `var` is probed by the state check ([UnheldStateMembers.unheldOf]).
      */
-    private fun isLostGiven(type: JavaType, member: Carried): Boolean = member.read != null &&
-        member.declaring == type.rawClass &&
-        StateSnapshotProbe.roundTripsGiven(type, member.name, member.read) == false
+    private fun isLostGiven(type: JavaType, member: Carried): Boolean {
+        val read = member.read ?: return false
+        member.snapshotSlot?.let { slot ->
+            StateSnapshotProbe.roundTrips(slot)?.let { return !it }
+        }
+        return StateSnapshotProbe.roundTripsGiven(
+            type,
+            member.name,
+            read,
+            matchByEffect = member.declaring != type.rawClass,
+        ) == false
+    }
 
     @Suppress("LongParameterList")
     private fun isExplicitlyIgnored(
@@ -276,29 +316,35 @@ internal object UnheldEventMembers {
         }
     }
 
-    /** A member carrying a value given at construction or assigned after it; [read] reads a Kotlin `val`'s value. */
+    /**
+     * A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field.
+     */
     private class Carried(
         val declaring: Class<*>,
         val name: String,
+        val valueType: Class<*>,
         val accessors: List<Member>,
         val transientField: Boolean = false,
         val read: ((Any) -> Any?)? = null,
+        val snapshotSlot: StateSnapshotProbe.Slot? = null,
+        val roundTripSlot: () -> StateRoundTripProbe.Slot? = { null },
     )
 
-    private fun carriedOf(type: Class<*>): List<Carried> {
+    private fun carriedOf(ownerType: JavaType): List<Carried> {
         val overridden = HashSet<String>()
-        return generateSequence(type) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
+        return generateSequence(ownerType.rawClass) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
             if (level.isAnnotationPresent(Metadata::class.java)) {
-                val own = kotlinCarried(level, overridden).toList()
+                val own = kotlinCarried(ownerType, level, overridden).toList()
                 overridden += level.kotlin.declaredMemberProperties.map { it.name }
                 own.asSequence()
             } else {
-                javaCarried(level)
+                javaCarried(ownerType, level)
             }
         }.toList()
     }
 
-    private fun kotlinCarried(level: Class<*>, overridden: Set<String>): Sequence<Carried> {
+    private fun kotlinCarried(ownerType: JavaType, level: Class<*>, overridden: Set<String>): Sequence<Carried> {
+        val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
         val ctorParams = attempt {
             level.kotlin.constructors.flatMap { it.parameters }.mapNotNullTo(HashSet()) { it.name }
         }.orEmpty()
@@ -311,18 +357,71 @@ internal object UnheldEventMembers {
                 val setter = (property as? KMutableProperty<*>)?.let { attempt { it.javaSetter } }
                 val accessors = listOfNotNull(field, getter, setter)
                 val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
+                val resolved = StateSnapshotProbe.resolveKType(property.returnType, levelBindings)
+                    ?: StateJson.mapper.constructType(field.type)
                 val read = { target: Any -> property.apply { isAccessible = true }.getter.call(target) }
                     .takeIf { property !is KMutableProperty<*> }
-                Carried(level, property.name, accessors, jvmFieldTransient, read)
+                val roundTripSlot: () -> StateRoundTripProbe.Slot? = read?.let { getter ->
+                    {
+                        GivenMemberProbe.givenSlot(
+                            ownerType,
+                            level,
+                            property.name,
+                            resolved,
+                            property.returnType,
+                            property.returnType.isMarkedNullable,
+                            getter,
+                        )
+                    }
+                } ?: { null }
+                Carried(
+                    level,
+                    property.name,
+                    resolved.rawClass,
+                    accessors,
+                    jvmFieldTransient,
+                    read,
+                    roundTripSlot = roundTripSlot,
+                )
             }
     }
 
-    private fun javaCarried(level: Class<*>): Sequence<Carried> {
+    private fun javaCarried(ownerType: JavaType, level: Class<*>): Sequence<Carried> {
+        val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
         val hasParameterizedCtor = level.declaredConstructors.any { it.parameterCount > 0 }
         return level.declaredFields.asSequence()
             .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
             .filter { !Modifier.isFinal(it.modifiers) || hasParameterizedCtor }
-            .map { Carried(level, it.name, listOf(it)) }
+            .map { field ->
+                val resolved = StateJson.mapper.typeFactory.resolveMemberType(field.genericType, levelBindings)
+                val read: (Any) -> Any? = { target -> field.apply { isAccessible = true }.get(target) }
+                val isFinal = Modifier.isFinal(field.modifiers)
+                val snapshotSlot = if (isFinal) null else StateSnapshotProbe.javaSlot(ownerType, level, field)
+                val roundTripSlot: () -> StateRoundTripProbe.Slot? = if (isFinal) {
+                    {
+                        GivenMemberProbe.givenSlot(
+                            ownerType,
+                            level,
+                            field.name,
+                            resolved,
+                            null,
+                            !field.type.isPrimitive,
+                            read,
+                        )
+                    }
+                } else {
+                    { null }
+                }
+                Carried(
+                    level,
+                    field.name,
+                    resolved.rawClass,
+                    listOf(field),
+                    read = read,
+                    snapshotSlot = snapshotSlot,
+                    roundTripSlot = roundTripSlot,
+                )
+            }
     }
 
     private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }

@@ -92,7 +92,8 @@ internal class AggregateAnalyzer(
         val rootArguments = root.argumentsOf(AggregateRoot::class, problems)
         val state = RootStateResolver.stateOf(root, problems)
         val rootIsState = state == root
-        val stateArguments = StateConstructors.stateArguments(state, root.packageName.asString(), problems)
+        val generatedPackage = root.packageName.asString()
+        val stateArguments = StateConstructors.stateArguments(state, generatedPackage, problems)
 
         val dependencies = linkedMapOf<String, Dependency>()
         val handlers = handlersOf(root, rootArguments, state, dependencies, problems, warnings)
@@ -100,7 +101,7 @@ internal class AggregateAnalyzer(
         problems += RootStateResolver.misplacedProblems(root, state)
         val aggregateName = root.toName(problems)
         problems += aliasProblems(aggregateName, commands, sourcing) + ModelNameCheck.problems(commands, sourcing)
-        val upgradeBindings = upgradeBindings(sourcing, problems)
+        val upgradeBindings = upgradeBindings(sourcing, generatedPackage, problems)
         val mounted = mountedOf(aggregateName, commands, problems)
         val ownership = AggregateRootArguments.ownership(rootArguments)
         val idSource = AggregateRootArguments.idSource(rootArguments, ownership, problems)
@@ -138,7 +139,7 @@ internal class AggregateAnalyzer(
             stateRevision = AggregateRootArguments.stateRevision(rootArguments, problems),
             accessRevision = AggregateRootArguments.accessRevision(rootArguments, problems),
             retiredEvents = retiredEvents,
-            access = AccessResolver.of(state, problems),
+            access = AccessResolver.of(state, generatedPackage, problems),
             accessObject = AccessSource.qualifiedName(state),
             warnings = warnings,
             // The generated factory exposes the state and the domain services in its signature: `internal` too, the
@@ -187,8 +188,9 @@ internal class AggregateAnalyzer(
         // A function of two kinds is bound as neither: its problem names both.
         val paired = HandlerPairs.paired(root.simpleName.asString(), kinds, problems)
         val (commandFunctions, afterFunctions, sourcingFunctions) = kinds.map { it.functions - paired }
+        val generatedPackage = root.packageName.asString()
         val commands = commandFunctions.mapNotNull { function ->
-            commandBinding(function, dependencies, problems, warnings)
+            commandBinding(function, generatedPackage, dependencies, problems, warnings)
         }
         commands.groupBy { it.command }.filterValues { it.size > 1 }.keys.forEach {
             problems += "two command functions handle $it"
@@ -205,8 +207,14 @@ internal class AggregateAnalyzer(
                 .groupBy({ it.first }, { it.second })
                 .forEach { (command, handlers) ->
                     val creates = creationOf(command) != "NONE"
-                    AggregateIdResolver.unmarkedId(command, handlers, creates, problems, languageVersion)
-                        ?.let { if (creates) problems += it else warnings += it }
+                    AggregateIdResolver.unmarkedId(
+                        command,
+                        handlers,
+                        creates,
+                        generatedPackage,
+                        problems,
+                        languageVersion,
+                    )?.let { if (creates) problems += it else warnings += it }
                 }
         }
         val afters = afterFunctions.mapNotNull { function ->
@@ -252,6 +260,7 @@ internal class AggregateAnalyzer(
      */
     private fun upgradeBindings(
         sourcing: List<SourcingBinding>,
+        generatedPackage: String,
         problems: MutableList<String>,
     ): List<UpgradeBinding> = sourcing.flatMap { event ->
         val (travelling, misplaced) = event.travelling.partition { it.event == event.event }
@@ -259,7 +268,8 @@ internal class AggregateAnalyzer(
         val functions = upgrades.filter { it.event == event.event }
         claimedUpgrades += functions
         val chain = functions + travelling
-        problems += UpgradeResolver.chainProblems(AliasCheck.simpleName(event.type), event.revision, chain)
+        val simpleName = AliasCheck.simpleName(event.type)
+        problems += UpgradeResolver.chainProblems(simpleName, event.revision, chain, generatedPackage)
         chain.sortedBy { it.from }.map { it.binding.copy(event = event.event) }
     }
 
@@ -330,16 +340,14 @@ internal class AggregateAnalyzer(
 
     private fun commandBinding(
         function: KSFunctionDeclaration,
+        generatedPackage: String,
         dependencies: MutableMap<String, Dependency>,
         problems: MutableList<String>,
         warnings: MutableList<String>,
     ): CommandBinding? {
         val name = function.simpleName.asString()
         val parameters = function.parameters
-        if (parameters.isEmpty()) {
-            problems += "$name takes no command"
-            return null
-        }
+        if (parameters.isEmpty()) return null.also { problems += "$name takes no command" }
         val declared = parameters.first().type.resolveExpanded()
         // `Command<X>` asks for the admitted command, not only its body X: the generated code passes the scope's.
         val admitted = declared.declaration.qualifiedName?.asString() == COMMAND
@@ -352,15 +360,12 @@ internal class AggregateAnalyzer(
             problems += "$name's command parameter is annotated @DependencyName: only a dependency parameter takes one"
         }
         val returnType = function.declaredReturn()
-        val open = EventYield.openEvent(returnType)
-        open?.let { problems += EventYield.openProblem(name, it) }
+        val open = EventYield.openEvent(returnType)?.also { problems += EventYield.openProblem(name, it) }
         val returned = if (open == null) EventYield.of(returnType) else null
         val reactor = reactorReturn(function) != null
-        val blocking = blocking(function, reactor, warnings)
         // The function's @OnCommand, or the one of the function it overrides.
         val onCommand = function.annotatedIn(ON_COMMAND_ANNOTATION)?.argumentsOf(OnCommand::class, problems)
         val producesListed = declaredProduces(onCommand)
-        val schedules = declaredSchedules(function, onCommand, problems)
         // Beside a return type that names its events, produces lists the others: those a rejection carries.
         returned?.filter { it in producesListed }?.forEach {
             problems += "$name's @OnCommand(produces) lists $it, which its return type already names: list only the " +
@@ -369,6 +374,7 @@ internal class AggregateAnalyzer(
         unlistedEvents(function, open, returned, producesListed, problems)?.let { warnings += it }
         val creation = creationOf(command)
         val unaddressed = command.hasAnnotation(Unaddressed::class.java.name)
+        val id = AggregateIdResolver.of(command, creation, unaddressed, generatedPackage, problems, languageVersion)
         return CommandBinding(
             command = commandType.render(),
             commandName = command.declaredName(problems),
@@ -381,15 +387,15 @@ internal class AggregateAnalyzer(
             creation = creation,
             unaddressed = unaddressed,
             internal = command.hasAnnotation(InternalCommand::class.java.name),
-            aggregateId = AggregateIdResolver.of(command, creation, unaddressed, problems, languageVersion),
-            occurredAt = OccurredAtResolver.of(command, creation, problems, languageVersion),
+            aggregateId = id,
+            occurredAt = OccurredAtResolver.of(command, creation, generatedPackage, problems, languageVersion),
             type = command.binaryName(),
             yields = returned?.plus(producesListed)?.distinct() ?: producesListed.ifEmpty { null },
             declaredProduces = producesListed,
-            schedules = schedules,
+            schedules = declaredSchedules(function, onCommand, problems),
             onDeleted = declaredOnDeleted(onCommand),
             description = Descriptions.of(command, problems),
-            blocking = blocking,
+            blocking = blocking(function, reactor, warnings),
         )
     }
 

@@ -32,6 +32,7 @@ import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
+import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.aliasFiles
 import me.ahoo.wow.compiler.model.symbol.allSupertypesBfs
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
@@ -43,6 +44,7 @@ import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.jsonPropertiesIn
 import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -130,19 +132,19 @@ internal object AccessResolver {
     private val SOURCE: Set<Origin> = setOf(Origin.KOTLIN, Origin.JAVA)
 
     /** The access attributes of [state], properties before functions, each in declaration order; problems to [problems]. */
-    fun of(state: KSClassDeclaration, problems: MutableList<String>): List<AccessBinding> {
+    fun of(state: KSClassDeclaration, generatedPackage: String, problems: MutableList<String>): List<AccessBinding> {
         // A property is an attribute by the @Access of the declaration that carries it, an override's own or its
         // supertype's ([declarationsIn]); its type is the property's, a supertype's `T` substituted.
         val properties = state.getAllProperties().mapNotNull { property ->
             property.declarationsIn(
                 state
-            ).firstOrNull { it.isAccess() }?.let { property(state, property, it, problems) }
+            ).firstOrNull { it.isAccess() }?.let { property(state, property, it, generatedPackage, problems) }
         }
         // A function too, by the function that carries it, its own or one it overrides ([declarationsIn]).
         val functions = state.getAllFunctions().mapNotNull { function ->
             function.declarationsIn(
                 state
-            ).firstOrNull { it.isAccess() }?.let { function(state, function, it, problems) }
+            ).firstOrNull { it.isAccess() }?.let { function(state, function, it, generatedPackage, problems) }
         }
         val bindings = (properties + functions).toList()
         bindings.groupBy { it.name.lowercase() }.values.filter { it.size > 1 }.forEach { same ->
@@ -156,16 +158,22 @@ internal object AccessResolver {
         state: KSClassDeclaration,
         property: KSPropertyDeclaration,
         annotated: KSPropertyDeclaration,
+        generatedPackage: String,
         problems: MutableList<String>,
     ): AccessBinding? {
         val member = property.simpleName.asString()
         val where = "$WHERE property $member"
         val writeOnly = said(property, property.jsonWriteOnlyIn(state, problems), WRITE_ONLY)
+        val packageReason = property.takeIf { JavaBeans.getterOf(it, state) == null }
+            ?.javaPackageReason(generatedPackage)
         val found = listOfNotNull(
             "$where is an extension: it is a member of the state".takeIf { property.extensionReceiver != null },
             "$where is private: the generated model reads it".takeIf { property.isPrivate() },
             "$where is protected: the generated model reads it from outside the state, so it is public or internal"
                 .takeIf { property.isKotlinProtected() },
+            packageReason?.let {
+                "$where $it: the generated model, in package $generatedPackage, reads it, so it is public"
+            },
             sensitivityOf(state, property)?.let { "$where $it: $SENSITIVE_FIX" },
             writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
@@ -177,6 +185,7 @@ internal object AccessResolver {
         state: KSClassDeclaration,
         function: KSFunctionDeclaration,
         annotated: KSFunctionDeclaration,
+        generatedPackage: String,
         problems: MutableList<String>,
     ): AccessBinding? {
         val member = function.simpleName.asString()
@@ -192,6 +201,9 @@ internal object AccessResolver {
             "$where is private: the generated model calls it".takeIf { function.isPrivate() },
             "$where is protected: the generated model calls it from outside the state, so it is public or internal"
                 .takeIf { function.isKotlinProtected() },
+            function.javaPackageReason(generatedPackage)?.let {
+                "$where $it: the generated model, in package $generatedPackage, calls it, so it is public"
+            },
             sensitivityOf(state, function, problems)?.let { "$where $it: $SENSITIVE_FIX" },
             writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )

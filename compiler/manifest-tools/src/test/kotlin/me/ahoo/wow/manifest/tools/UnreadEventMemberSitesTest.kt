@@ -262,15 +262,6 @@ class UnreadEventMemberSitesTest {
     }
 
     @Test
-    fun `a member that may be read back, which another class's constructor is given or a Java field holds, is a known miss`() {
-        logOf(UsInherited("a", 5)).total.assert().isEqualTo(0)
-        logOf(JavaOpenTotal("a", 5L)).total.assert().isNull()
-
-        problemsOf(UsInherited::class.java).assert().isEmpty()
-        problemsOf(JavaOpenTotal::class.java).assert().isEmpty()
-    }
-
-    @Test
     fun `a state's member its class's ignorals do not read back is refused where the build cannot probe it`() {
         val state = UsUnbuiltNoted(UpCode("ABC")).apply { note = "kept" }
         logOf(state).note.assert().isEqualTo("")
@@ -292,6 +283,8 @@ class UnreadEventMemberSitesTest {
         fun refused(): List<Row> = listOf(
             Row(UsOpenPrice("a").apply { previous = 5 }, "previous", "UNREAD") { (it as UsOpenPrice).previous },
             Row(UsOpenTotal("a", 5), "total", "UNREAD") { (it as UsOpenTotal).total },
+            Row(UsInherited("a", 5), "total", "UNREAD") { (it as UsInherited).total },
+            Row(JavaOpenTotal("a", 5L), "total", "UNREAD") { (it as JavaOpenTotal).total },
             Row(UsOpenNote("a").apply { note = "kept" }, "note", "IGNORED") { (it as UsOpenNote).note },
             Row(UsBridgedPrice("a").apply { previous = 5 }, "previous", "UNREAD") { (it as UsBridgedPrice).previous },
             Row(UsBridgedTotal(5, "a"), "total", "UNREAD") { (it as UsBridgedTotal).total },

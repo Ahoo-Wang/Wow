@@ -94,22 +94,16 @@ internal object StateSnapshotProbe {
     }
 
     /**
-     * [roundTrips] of the value the primary constructor of [type] is given as its parameter [name], which [read] reads
-     * of an instance: two instances built alike but for that value. `null` where the build cannot make both, or the
-     * constructor has no such parameter.
+     * [roundTrips] of the value the constructor of [type] is given as its parameter [name], which [read] reads of an
+     * instance: two instances built alike but for that value. `null` where the build cannot make both, or no parameter
+     * carries it.
      */
-    @Suppress("ReturnCount")
-    fun roundTripsGiven(type: JavaType, name: String, read: (Any) -> Any?): Boolean? {
-        val parameter = attempt { type.rawClass.kotlin.primaryConstructor }
-            ?.parameters?.firstOrNull { it.name == name } ?: return null
-        val instance = instantiateKotlin(type, 0)?.also { initializeLateinitVars(it, type, 0) } ?: return null
-        val current = attempt { read(instance) }
-        val given = attempt { distinctForKType(parameter.type, current, 0, type.bindings) } ?: return null
-        val other = instantiateKotlin(type, 0, mapOf(name to given))
-            ?.also { initializeLateinitVars(it, type, 0) } ?: return null
-        val changed = snapshotOf(type, other) ?: return null
-        return attempt { verdictOf(read, other, current, snapshotOf(type, instance), changed) }
-    }
+    fun roundTripsGiven(
+        type: JavaType,
+        name: String,
+        read: (Any) -> Any?,
+        matchByEffect: Boolean = false,
+    ): Boolean? = GivenMemberProbe.roundTripsGiven(type, name, read, matchByEffect)
 
     /**
      * Whether [changed], the snapshot of [instance] once the member [member] reads was given another value than
@@ -117,7 +111,7 @@ internal object StateSnapshotProbe {
      * `false` if it reads back what [unchanged] does, or anything else where the instance as built has no snapshot
      * ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
      */
-    private fun verdictOf(
+    internal fun verdictOf(
         member: (Any) -> Any?,
         instance: Any,
         current: Any?,
@@ -136,9 +130,9 @@ internal object StateSnapshotProbe {
     }
 
     /** A snapshot of an instance: the [json] Wow's JSON writes of it, and what it reads [back]. */
-    private class Snapshot(val json: String, val back: Any)
+    internal class Snapshot(val json: String, val back: Any)
 
-    private fun snapshotOf(ownerType: JavaType, instance: Any): Snapshot? = attempt {
+    internal fun snapshotOf(ownerType: JavaType, instance: Any): Snapshot? = attempt {
         val json = StateJson.mapper.writerFor(ownerType).writeValueAsString(instance)
         Snapshot(json, StateJson.mapper.readerFor(ownerType).readValue<Any>(json))
     }
@@ -216,7 +210,7 @@ internal object StateSnapshotProbe {
         return null
     }
 
-    private fun distinctForKType(type: KType, current: Any?, depth: Int, bindings: TypeBindings): Any? {
+    internal fun distinctForKType(type: KType, current: Any?, depth: Int, bindings: TypeBindings): Any? {
         if (depth > MAX_DEPTH) return null
         return when (val classifier = type.classifier) {
             is KTypeParameter -> bindings.findBoundType(classifier.name)
@@ -306,7 +300,7 @@ internal object StateSnapshotProbe {
         return distinctForKType(type, null, depth, bindings) ?: PROBE_KEY
     }
 
-    private fun distinctForJavaType(type: JavaType, current: Any?, depth: Int): Any? {
+    internal fun distinctForJavaType(type: JavaType, current: Any?, depth: Int): Any? {
         if (depth > MAX_DEPTH) return null
         val raw = type.rawClass
         return ProbeScalars.distinct(raw, current)
@@ -486,7 +480,7 @@ internal object StateSnapshotProbe {
         ?: resolveKType(type, owner.bindings)?.let { instantiate(it, 1) }
 
     /** An instance of Kotlin's [type] by its primary constructor, its parameters [given] by name or sampled. */
-    private fun instantiateKotlin(type: JavaType, depth: Int, given: Map<String, Any> = emptyMap()): Any? {
+    internal fun instantiateKotlin(type: JavaType, depth: Int, given: Map<String, Any?> = emptyMap()): Any? {
         val raw = type.rawClass
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
@@ -494,8 +488,12 @@ internal object StateSnapshotProbe {
             ctor.isAccessible = true
             val args = HashMap<KParameter, Any?>()
             for (param in ctor.parameters) {
-                param.name?.let(given::get)?.let { args[param] = it }
-                if (param.isOptional || param in args) continue
+                val paramName = param.name
+                if (paramName != null && paramName in given) {
+                    args[param] = given[paramName]
+                    continue
+                }
+                if (param.isOptional) continue
                 val resolved = resolveKType(param.type, type.bindings)
                 val value = distinctForKType(param.type, null, depth + 1, type.bindings)
                     ?: resolved?.let { instantiate(it, depth + 1) }
@@ -511,7 +509,7 @@ internal object StateSnapshotProbe {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun initializeLateinitVars(instance: Any, ownerType: JavaType, depth: Int) {
+    internal fun initializeLateinitVars(instance: Any, ownerType: JavaType, depth: Int) {
         generateSequence<Class<*>>(instance.javaClass) { it.superclass }
             .takeWhile { type -> WrittenShapes.UNWALKED_PACKAGES.none { type.name.startsWith(it) } }
             .filter { it.isAnnotationPresent(Metadata::class.java) }

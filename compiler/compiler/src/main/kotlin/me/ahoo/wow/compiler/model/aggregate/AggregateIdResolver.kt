@@ -29,6 +29,7 @@ import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
@@ -67,6 +68,7 @@ internal object AggregateIdResolver {
         command: KSClassDeclaration,
         creation: String,
         unaddressed: Boolean,
+        generatedPackage: String,
         problems: MutableList<String>,
         languageVersion: KotlinVersion,
     ): AggregateIdBinding? {
@@ -93,9 +95,7 @@ internal object AggregateIdResolver {
                 problems += "$where is nullable: only a command that creates its aggregate may leave its id out, " +
                     "which admission then generates"
         }
-        if (!property.readable(command)) {
-            problems += "$where is not visible to the generated model: make it public or internal"
-        }
+        property.visibilityProblem(command, where, generatedPackage)?.let { problems += it }
         // Whether Wow's JSON writes and reads it is Jackson's to say, which the Manifest generation asks with the class
         // loaded (#7672): a mark here may be one Jackson does not apply, and one Jackson applies may stand elsewhere.
         val wireName = property.wireNameIn(
@@ -185,6 +185,7 @@ internal object AggregateIdResolver {
         command: KSClassDeclaration,
         handlers: List<KSFunctionDeclaration>,
         creates: Boolean,
+        generatedPackage: String,
         problems: MutableList<String>,
         languageVersion: KotlinVersion,
     ): String? {
@@ -198,7 +199,7 @@ internal object AggregateIdResolver {
             it.simpleName.asString() == ID && it.type.resolveExpanded().declaration.qualifiedName?.asString() in STRINGS
         }
         val (clause, mark) = id?.let {
-            unmarked(command, it, problems, languageVersion)
+            unmarked(command, it, generatedPackage, problems, languageVersion)
         } ?: recordUnmarked(command) ?: return null
         val name = command.simpleName.asString()
         val has = "has $clause and no @AggregateId property"
@@ -224,12 +225,13 @@ internal object AggregateIdResolver {
     private fun unmarked(
         command: KSClassDeclaration,
         id: KSPropertyDeclaration,
+        generatedPackage: String,
         problems: MutableList<String>,
         languageVersion: KotlinVersion,
     ): Pair<String, String> {
         val ignored = command.jsonIgnoredProperties(problems)
         val hindrance = when {
-            !id.readable(command) -> "not visible to the generated model"
+            !id.readable(command, generatedPackage) -> "not visible to the generated model"
             id.jsonIgnored(problems) || ID in ignored ||
                 id.wireNameIn(
                     command,
@@ -285,12 +287,32 @@ internal object AggregateIdResolver {
     }
 
     /**
-     * Whether the generated model, and Wow's JSON, read this property of [command]: a public or internal one (a
-     * Kotlin property's getter is as visible as the property), or a Java field, whatever its visibility, that a
-     * public method of [command] reads ([javaReader]), which a Kotlin caller reads as the property.
+     * Why the generated model in [generatedPackage] cannot read this property of [command], named [where]; null when
+     * it is reachable directly or through a public Java getter ([javaReader]).
      */
-    private fun KSPropertyDeclaration.readable(command: KSClassDeclaration): Boolean =
-        !isPrivate() && !isProtected() || javaReader(command) != null
+    private fun KSPropertyDeclaration.visibilityProblem(
+        command: KSClassDeclaration,
+        where: String,
+        generatedPackage: String,
+    ): String? {
+        if (javaReader(command) != null) return null
+        javaPackageReason(generatedPackage)?.let { reason ->
+            return "$where $reason: the generated model, in package $generatedPackage, reads it, so it is public"
+        }
+        return if (isPrivate() || isProtected()) {
+            "$where is not visible to the generated model: make it public or internal"
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Whether the generated model in [generatedPackage], and Wow's JSON, read this property of [command]: a public or
+     * internal one (a Kotlin property's getter is as visible as the property), or a Java field, whatever its
+     * visibility, that a public method of [command] reads ([javaReader]), which a Kotlin caller reads as the property.
+     */
+    private fun KSPropertyDeclaration.readable(command: KSClassDeclaration, generatedPackage: String): Boolean =
+        javaReader(command) != null || !isPrivate() && !isProtected() && javaPackageReason(generatedPackage) == null
 
     /**
      * The public getter of [command] that reads this Java field (`getId()`), as Kotlin reads it as a property and

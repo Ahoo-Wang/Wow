@@ -53,14 +53,15 @@ internal object StateRoundTripProbe {
     private const val MAX_VALUE_DEPTH = 4
     private const val MAX_SUPER_DEPTH = 8
 
-    /** An assignable slot on an instance of [ownerType]: how to read/write it, its resolved [valueType] and nullability. */
+    /** A probed member slot on [ownerType]: how to read it, build an instance carrying a candidate, and its type. */
     class Slot(
         val ownerType: JavaType,
         val valueType: JavaType,
         val kotlinType: KType?,
         val nullable: Boolean,
         val read: (Any) -> Any?,
-        val write: (Any, Any?) -> Unit,
+        val make: (Any?) -> Any?,
+        val baseline: () -> Any? = { StateSnapshotProbe.instantiate(ownerType) },
     )
 
     private enum class ContentKind { MAP, COLLECTION, ARRAY, OPTIONAL, ATOMIC_REFERENCE }
@@ -117,9 +118,9 @@ internal object StateRoundTripProbe {
         fallbackWhenUninstantiable: Boolean = true,
     ): Boolean {
         if (!slot.nullable || nullHandling == Node.NullHandling.SET) return false
-        val instance = StateSnapshotProbe.instantiate(slot.ownerType)
-        if (instance == null) return fallbackWhenUninstantiable && nullHandling == Node.NullHandling.AS_EMPTY
-        return lostInRoundTrip(slot, instance, null, baselineRoundTrips(slot.ownerType, instance))
+        val baseline = slot.baseline()
+        if (baseline == null) return fallbackWhenUninstantiable && nullHandling == Node.NullHandling.AS_EMPTY
+        return lostInRoundTrip(slot, null, baselineRoundTrips(slot.ownerType, baseline))
     }
 
     /**
@@ -141,9 +142,9 @@ internal object StateRoundTripProbe {
             Wrapped.Rejected -> return false
             Wrapped.Unconstructible -> return fallbackWhenUninstantiable
         }
-        val instance = StateSnapshotProbe.instantiate(slot.ownerType)
-        if (instance == null) return fallbackWhenUninstantiable && contentNullHandling == Node.NullHandling.AS_EMPTY
-        return lostInRoundTrip(slot, instance, container, baselineRoundTrips(slot.ownerType, instance))
+        val baseline = slot.baseline()
+        if (baseline == null) return fallbackWhenUninstantiable && contentNullHandling == Node.NullHandling.AS_EMPTY
+        return lostInRoundTrip(slot, container, baselineRoundTrips(slot.ownerType, baseline))
     }
 
     private fun suppressedValuesOf(
@@ -295,9 +296,11 @@ internal object StateRoundTripProbe {
     private fun anyLostInRoundTrip(slot: Slot, candidates: List<Any?>): Boolean {
         var baselineOk: Boolean? = null
         return candidates.any { candidate ->
-            val instance = StateSnapshotProbe.instantiate(slot.ownerType) ?: return false
-            val baseline = baselineOk ?: baselineRoundTrips(slot.ownerType, instance).also { baselineOk = it }
-            lostInRoundTrip(slot, instance, candidate, baseline)
+            val baseline = baselineOk ?: run {
+                val instance = slot.baseline() ?: return false
+                baselineRoundTrips(slot.ownerType, instance).also { baselineOk = it }
+            }
+            lostInRoundTrip(slot, candidate, baseline)
         }
     }
 
@@ -308,11 +311,9 @@ internal object StateRoundTripProbe {
     } == true
 
     @Suppress("TooGenericExceptionCaught")
-    private fun lostInRoundTrip(slot: Slot, instance: Any, candidate: Any?, baselineOk: Boolean): Boolean {
-        val json = attempt {
-            slot.write(instance, candidate)
-            StateJson.mapper.writerFor(slot.ownerType).writeValueAsString(instance)
-        } ?: return false
+    private fun lostInRoundTrip(slot: Slot, candidate: Any?, baselineOk: Boolean): Boolean {
+        val instance = attempt { slot.make(candidate) } ?: return false
+        val json = attempt { StateJson.mapper.writerFor(slot.ownerType).writeValueAsString(instance) } ?: return false
         val back = try {
             StateJson.mapper.readerFor(slot.ownerType).readValue<Any>(json)
         } catch (_: MismatchedInputException) {
@@ -321,7 +322,7 @@ internal object StateRoundTripProbe {
             return false
         }
         return try {
-            // What the instance holds once assigned: a setter may store another value than the one it is given.
+            // What the instance holds once built/assigned: a setter or init may store another value than given.
             !StateSnapshotProbe.valuesEqual(slot.read(back), slot.read(instance))
         } catch (error: Exception) {
             StateSnapshotProbe.isUninitializedProperty(error)
@@ -385,9 +386,11 @@ internal object StateRoundTripProbe {
                 mutable.isAccessible = true
                 mutable.get(target)
             },
-            write = { target, value ->
-                mutable.isAccessible = true
-                mutable.set(target, value)
+            make = { value ->
+                StateSnapshotProbe.instantiate(ownerType)?.also { target ->
+                    mutable.isAccessible = true
+                    mutable.set(target, value)
+                }
             },
         )
     }
@@ -405,9 +408,11 @@ internal object StateRoundTripProbe {
                 field.isAccessible = true
                 field.get(target)
             },
-            write = { target, value ->
-                field.isAccessible = true
-                field.set(target, value)
+            make = { value ->
+                StateSnapshotProbe.instantiate(ownerType)?.also { target ->
+                    field.isAccessible = true
+                    field.set(target, value)
+                }
             },
         )
     }
