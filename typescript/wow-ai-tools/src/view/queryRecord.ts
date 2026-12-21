@@ -29,7 +29,6 @@ import {
 } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import { isSensitiveKanban } from './inspectRecord.js';
-import { qualifiedFields } from './redact.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -38,7 +37,7 @@ import {
 } from './normalizeConfig.js';
 import { topValidationHint } from './normalizeDateValue.js';
 import { filterRefusal } from './filterShape.js';
-import { withheldPaths } from './withheldConditions.js';
+import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
 import {
   holdsShownMask,
   issuesShown,
@@ -91,15 +90,14 @@ function sensitiveKanbanRefusal(
   applied: RecordViewConfig,
   changed: boolean,
   loadsMore: boolean,
-  fields: readonly FieldDefinition[],
+  withholds: WithholdsPath,
 ): ToolJsonObject | undefined {
-  const byPath = qualifiedFields(fields);
   // A view that is such a kanban, and stays one, takes no call at all: a
   // selection or a detail would tell which rows its lanes hold.
   const refused =
-    (isSensitiveKanban(next, byPath) &&
-      (changed || isSensitiveKanban(applied, byPath))) ||
-    (loadsMore && isSensitiveKanban(applied, byPath));
+    (isSensitiveKanban(next, withholds) &&
+      (changed || isSensitiveKanban(applied, withholds))) ||
+    (loadsMore && isSensitiveKanban(applied, withholds));
   if (!refused) return undefined;
   return toolError(
     'forbidden',
@@ -431,7 +429,7 @@ export async function handleRecordQuery(
     runtime.getSnapshot().applied,
     configChanged,
     loadMoreLaneId !== null,
-    def.fields,
+    withholds,
   );
   if (kanbanRefused) return kanbanRefused;
 
@@ -522,7 +520,7 @@ export async function handleRecordQuery(
   // A kanban over a sensitive lane field counts none of its rows.
   const rowCount =
     finalState.result?.data.kind === 'record' &&
-    !isSensitiveKanban(finalState.applied, qualifiedFields(def.fields))
+    !isSensitiveKanban(finalState.applied, withholds)
       ? finalState.result.data.view.rows.length
       : 0;
   return toToolJsonObject({

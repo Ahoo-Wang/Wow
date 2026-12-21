@@ -469,6 +469,10 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       })();
     },
     fallbackKey: (_args, plan) => `submit#${plan.shown.sent}`,
+    callerEpochOf: () => {
+      const epoch = deps.registry.getHostContext().engine?.callerEpoch;
+      return typeof epoch === 'number' ? epoch : undefined;
+    },
     freeze: plan => ({
       formId: plan.shown.formId,
       sessionId: plan.shown.sessionId,

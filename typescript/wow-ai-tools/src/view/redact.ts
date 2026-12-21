@@ -293,47 +293,60 @@ export function maskedOrNull(raw: unknown): ToolJsonValue {
     : REDACTED_VALUE;
 }
 
+/** Either a field-definition lookup map or a canonical withholding predicate. */
+export type RedactMatcher =
+  ReadonlyMap<string, FieldDefinition> | ((path: string) => boolean);
+
+function matchesWithheld(
+  path: string,
+  key: string,
+  matcher: RedactMatcher,
+): boolean {
+  if (typeof matcher === 'function') return matcher(path);
+  const field = matcher.get(path) ?? matcher.get(key);
+  return isSensitiveFieldDefinition(field, path);
+}
+
 /**
- * `raw` at `path` as a tool may show it: a value at a sensitive field (by
- * `FieldDefinition.sensitivity`, by its path, or by a secret-like name)
- * masked; an object walked key by key and an array element by element, an
- * element read at its array's path; an own `__proto__` key kept as an
- * ordinary key.
+ * `raw` at `path` as a tool may show it: a value at a withheld field (by
+ * `FieldDefinition.sensitivity`, access `maskedColumns`/`joinMasks`, path, or
+ * a secret-like name) masked; an object walked key by key and an array element
+ * by element, an element read at its array's path; an own `__proto__` key kept
+ * as an ordinary key.
  */
 function redactAt(
   raw: unknown,
   path: string,
   key: string,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
   depth: number,
 ): ToolJsonValue {
-  const field = fieldsByName.get(path) ?? fieldsByName.get(key);
-  if (isSensitiveFieldDefinition(field, path)) return maskedOrNull(raw);
+  if (matchesWithheld(path, key, matcher)) return maskedOrNull(raw);
   if (Array.isArray(raw)) {
-    return redactList(raw, path, fieldsByName, depth);
+    return redactList(raw, path, matcher, depth);
   }
-  return redactInside(raw, path, fieldsByName, depth + 1);
+  return redactInside(raw, path, matcher, depth + 1);
 }
 
 /** A list's items, each at the list's path; a map's pairs by their own key. */
 function redactList(
   list: readonly unknown[],
   path: string,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
   depth: number,
 ): ToolJsonValue {
   const pairs = credentialPairs(list);
   return list.map((item, at) =>
     pairs.has(at)
       ? [(item as readonly [string, unknown])[0], REDACTED_VALUE]
-      : redactInside(item, path, fieldsByName, depth + 1),
+      : redactInside(item, path, matcher, depth + 1),
   );
 }
 
 function redactInside(
   raw: unknown,
   path: string,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
   depth: number,
 ): ToolJsonValue {
   const nested =
@@ -342,7 +355,7 @@ function redactInside(
   // The bound is on going deeper: a leaf at it keeps its value.
   if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
   if (Array.isArray(raw)) {
-    return redactList(raw, path, fieldsByName, depth);
+    return redactList(raw, path, matcher, depth);
   }
   if (typeof raw === 'string' && holdsCredentialJson(raw))
     return REDACTED_VALUE;
@@ -355,7 +368,7 @@ function redactInside(
         key,
         holdsNamedCredential(raw as Record<string, unknown>, key)
           ? maskedOrNull(entry)
-          : redactAt(entry, full, key, fieldsByName, depth),
+          : redactAt(entry, full, key, matcher, depth),
       );
     }
     return out;
@@ -363,19 +376,19 @@ function redactInside(
   return toToolJson(raw);
 }
 
-/** Redacts sensitive cells from a projected row object according to `FieldDefinition.sensitivity` and heuristics, inside nested values and arrays too. */
+/** Redacts withheld cells from a projected row object according to a canonical withholding predicate or field map, inside nested values and arrays too. */
 export function redactRecordCells(
   cells: Readonly<Record<string, unknown>>,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
 ): ToolJsonObject {
-  return redactObjectFields(cells, fieldsByName);
+  return redactObjectFields(cells, matcher);
 }
 
-/** Redacts sensitive entries in a nested record or detail object, inside arrays too. */
+/** Redacts withheld entries in a nested record or detail object, inside arrays too. */
 export function redactObjectFields(
   record: Readonly<Record<string, unknown>>,
-  fieldsByName: ReadonlyMap<string, FieldDefinition>,
+  matcher: RedactMatcher,
   prefix = '',
 ): ToolJsonObject {
-  return redactInside(record, prefix, fieldsByName, 0) as ToolJsonObject;
+  return redactInside(record, prefix, matcher, 0) as ToolJsonObject;
 }
