@@ -106,7 +106,7 @@ function summaryWords(
   // where the time falls, as one period is: 「下单时间 介于 最近 7 天」 put a
   // relation that wants two ends before a phrase that is one span, and the
   // editor beside it said 「过去」 (second review R1-P1-8). A bound compared
-  // against (「≥ 7 天前」) keeps its operator.
+  // against (「≥ 过去 7 天的起点」, 「≥ 6 小时前」) keeps its operator.
   if (
     (value.kind === 'relative' && value.bound === 'window') ||
     (value.kind === 'preset' &&

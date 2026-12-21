@@ -74,7 +74,8 @@ export function compares(
 
 /**
  * A Wow source answers only the records that are not deleted unless the
- * query carries a `DELETION` filter of its own — that reading is the
+ * query carries a `DELETION` filter of its own at the root or down its AND
+ * chain (`QueryModelProfile.defaultScope`) — that reading is the
  * source's, not the caller's. A document without a `deleted` flag is not
  * deleted (`$ne: true`), where `wow-mongo` asks `deleted == false` of
  * snapshots that always carry the flag.
