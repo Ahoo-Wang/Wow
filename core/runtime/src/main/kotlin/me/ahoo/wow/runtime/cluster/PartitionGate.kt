@@ -69,4 +69,10 @@ internal class PartitionGate(@Volatile var renewedAt: TimeMark, private val unre
         accepting = !lost
         starting = false
     }
+
+    /** Closes the gate for good so a start finishing afterwards cannot reopen it (#10050). */
+    fun close() {
+        lost = true
+        accepting = false
+    }
 }

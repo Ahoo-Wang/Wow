@@ -205,8 +205,7 @@ class PartitionOwnership internal constructor(
 
     /** The gates held: [runs] alone puts, removes and clears them; [renewals] and this ownership only read them. */
     private val gates: Map<Int, PartitionGate>
-
-    /** Starts and stops the partitions this node holds, around their leases. */
+    private val handedOff: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     private val runs: PartitionRuns
 
     /** How long a lease may go unrenewed before this node takes it as lost: the margin before the next round. */
@@ -219,10 +218,11 @@ class PartitionOwnership internal constructor(
         runs = PartitionRuns(
             group, node, leases, options, timeSource, unrenewedLimit, held, runtimes, intake, timers, partitionChanged,
             progressed = { fence.stepFinished() },
-            fenced = { fence.fenced },
+            fenced = { fence.fenced || isSteppedOut },
             leaseCalls = LeaseCalls(options.leaseParallelism),
             drained = drained,
             acquisitions = this.membership.acquisitions,
+            handedOff = handedOff,
         )
     }
 
@@ -300,7 +300,12 @@ class PartitionOwnership internal constructor(
      * Reads the owners into [routes], beside the members the membership read last; a change of the members wakes the
      * reconciler. Once the node stepped out ([stepOut]), the membership reads no members for it, so it reads them here.
      */
-    suspend fun refreshRoutes() = peerRoutes.refresh(isSteppedOut, running?.upkeep)
+    suspend fun refreshRoutes() {
+        peerRoutes.refresh(isSteppedOut, running?.upkeep)
+        if (handedOff.isNotEmpty()) {
+            handedOff.removeIf { routes.owners[it]?.let { owner -> owner.node != node } == true }
+        }
+    }
 
     /** How long the reconcile running now has run; null between reconciles. */
     internal val reconcilingFor: Duration? get() = reconciling?.elapsedNow()
@@ -335,6 +340,7 @@ class PartitionOwnership internal constructor(
         check(running == null) { "$node is already part of ${group.display}." }
         check(!isSteppedOut) { "$node stepped out of ${group.display} after ${steppedOut.get()}." }
         requireAddress(address)
+        handedOff.clear()
         val started = mutableListOf<SubscriptionRuntime>()
         var joined = false
         try {
@@ -474,7 +480,7 @@ class PartitionOwnership internal constructor(
         } finally {
             // Not one lease more is renewed, and nothing the node still holds takes a command.
             run.renewals?.cancel()
-            gates.values.forEach { it.accepting = false }
+            gates.values.forEach(PartitionGate::close)
             if (!handed) {
                 logger.error {
                     "$node did not hand off its partitions of ${group.display} within $bound after $why; it renews " +
@@ -522,20 +528,24 @@ class PartitionOwnership internal constructor(
     /** Whether this node holds [partition] and accepts commands for it. */
     fun accepts(partition: Int): Boolean = gates[partition]?.open == true
 
-    /** Whether this node is about to own [partition]: it is in its target, but not acquired, or not started, yet. */
-    fun pending(partition: Int): Boolean = partition in target && gates[partition]?.starting != false
+    /** Whether this node is about to own [partition]: it is in its target, and not started or lost yet. */
+    fun pending(partition: Int): Boolean =
+        partition in target && gates[partition].let { it == null || (it.starting && !it.lost) }
 
     /**
      * Where a command for [partition] goes when this node does not accept it: the next owner while this node hands
-     * it off ([nextOwner]), otherwise the owner of its live lease. Null when that is unknown or stale, or would be
-     * this node: the command then runs locally.
+     * it off or after hand-off until the next owner acquires it ([nextOwner]), otherwise the owner of its live lease.
+     * Null when that is unknown or stale, or would be this node: the command then runs locally.
      */
     fun forwardTarget(partition: Int): Member? {
         val routes = routes
-        val owner = if (gates[partition]?.starting == false) {
-            nextOwner(partition, routes)
-        } else {
-            routes.owners[partition]
+        val live = routes.owners[partition]?.takeIf { it.node != node }
+        if (live != null) handedOff.remove(partition)
+        val owner = when {
+            gates[partition]?.starting == false -> nextOwner(partition, routes)
+            live != null -> live
+            partition in handedOff -> nextOwner(partition, routes)
+            else -> null
         }
         return owner?.takeIf { it.node != node }
     }
@@ -625,14 +635,4 @@ class PartitionOwnership internal constructor(
         /** What follows a stop that failed while a failed start is undone. */
         const val START_UNDONE = "the start is undone all the same"
     }
-}
-
-private fun requireAddress(address: String): String {
-    require(address.isNotBlank()) { "A node has an internal address." }
-    return address
-}
-
-private fun fixedAddress(address: String): () -> String {
-    requireAddress(address)
-    return { address }
 }

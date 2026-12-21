@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.hours
 
 /** Partitions start and stop one at a time as the node acquires and hands them off (decision D71). */
@@ -87,4 +90,26 @@ class SubscriptionPartitionTest {
         runtime.stopPartition(2)
         runtime.stop()
     }
+
+    @Test
+    fun `reading partitions while removing the last partition never throws NoSuchElementException`(): Unit =
+        runBlocking {
+            runtime.start()
+            val reading = AtomicBoolean(true)
+            val reader = launch(Dispatchers.Default) {
+                while (reading.get()) {
+                    runtime.partitions.forEach { it.assert().isEqualTo(0) }
+                }
+            }
+            try {
+                repeat(150) {
+                    runtime.startPartition(0)
+                    runtime.stopPartition(0)
+                }
+            } finally {
+                reading.set(false)
+                reader.join()
+                runtime.stop()
+            }
+        }
 }

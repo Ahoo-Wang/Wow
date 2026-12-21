@@ -59,3 +59,13 @@ object NodeAddress {
     /** The highest TCP port. */
     private const val MAX_PORT = 65_535
 }
+
+internal fun requireAddress(address: String): String {
+    require(address.isNotBlank()) { "A node has an internal address." }
+    return address
+}
+
+internal fun fixedAddress(address: String): () -> String {
+    requireAddress(address)
+    return { address }
+}
