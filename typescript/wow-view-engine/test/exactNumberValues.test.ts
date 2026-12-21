@@ -20,7 +20,9 @@ import {
   asciiDigits,
   groupMarkOf,
   integerDigits,
-  integerOf,
+  decimalDigits,
+  decimalMarkOf,
+  exactValueOf,
   parseNumber,
   withoutGrouping,
 } from '../src/ui/filter/inputs/numberText.js';
@@ -178,12 +180,55 @@ describe('the digits box of an integer field', () => {
   });
 
   it('reads the digits as the number a double holds, else their text', () => {
-    expect(integerOf('')).toBeNull();
-    expect(integerOf('-')).toBeUndefined();
-    expect(integerOf('007')).toBe(7);
-    expect(integerOf('-0042')).toBe(-42);
-    expect(integerOf('9007199254740993')).toBe('9007199254740993');
-    expect(integerOf('9'.repeat(300))).toBe('9'.repeat(300));
-    expect(integerOf('9'.repeat(301))).toBeUndefined();
+    expect(exactValueOf('0.12345678901234567891')).toBe(
+      '0.12345678901234567891',
+    );
+    expect(exactValueOf('-12.50')).toBe(-12.5);
+    expect(exactValueOf('.5')).toBe(0.5);
+    for (const draft of ['1.', '.', '-.'])
+      expect(exactValueOf(draft)).toBeUndefined();
+    expect(exactValueOf('')).toBeNull();
+    expect(exactValueOf('-')).toBeUndefined();
+    expect(exactValueOf('007')).toBe(7);
+    expect(exactValueOf('-0042')).toBe(-42);
+    expect(exactValueOf('9007199254740993')).toBe('9007199254740993');
+    expect(exactValueOf('9'.repeat(300))).toBe('9'.repeat(300));
+    expect(exactValueOf('9'.repeat(301))).toBeUndefined();
+  });
+});
+
+describe('the digits box of a decimal field (#9959)', () => {
+  it("names the surface language's decimal mark", () => {
+    expect(decimalMarkOf('en')).toBe('.');
+    expect(decimalMarkOf('de-DE')).toBe(',');
+    expect(decimalMarkOf('ar-EG')).toBe('٫');
+  });
+
+  it('takes a leading minus, digits and one decimal mark of the language, written as a point', () => {
+    expect(decimalDigits('-١٢٫٥', '٫')).toBe('-12.5');
+    expect(decimalDigits('\u22121,5', ',')).toBe('-1.5');
+    expect(decimalDigits('12.', '.')).toBe('12.');
+    expect(decimalDigits('', '.')).toBe('');
+    expect(decimalDigits('-', '.')).toBe('-');
+    for (const [text, mark] of [
+      ['1.5', ','],
+      ['1,5', '.'],
+      ['1.2.3', '.'],
+      ['1,2,3', ','],
+      ['1e3', '.'],
+      ['+5', '.'],
+      ['12%', '.'],
+      ['1 000', '.'],
+      ['１．５', '.'],
+    ] as const)
+      expect(decimalDigits(text, mark)).toBeUndefined();
+  });
+
+  it('leaves out the grouping of a pasted decimal before its fraction', () => {
+    expect(withoutGrouping('9,007,199.25', ',', '.')).toBe('9007199.25');
+    expect(withoutGrouping('1.234,5', '.', ',')).toBe('1234,5');
+    expect(withoutGrouping('1,234.5', ',')).toBe('1,234.5');
+    for (const text of ['1,5', '1,23.5', '1,234.5,6'])
+      expect(withoutGrouping(text, ',', '.')).toBe(text);
   });
 });

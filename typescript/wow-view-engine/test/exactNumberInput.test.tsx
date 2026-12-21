@@ -24,9 +24,8 @@ import { ViewSurface } from '../src/ui/index.js';
 /**
  * A number typed into a condition on a field the source reads exactly
  * (#9015): an integer field takes an integer's digits and nothing else, a
- * decimal field keeps the number field and shows a value a double cannot
- * hold as it is, read-only, and any other field is the number field as
- * ever.
+ * decimal field a decimal's digits in the surface language's decimal mark
+ * (#9959), and any other field is the number field.
  */
 
 const PAST_SAFE = '9007199254740993';
@@ -348,55 +347,137 @@ describe('an integer field read exactly', () => {
 });
 
 describe('a decimal field read exactly', () => {
-  it('keeps the number field and its stepping for a value a double holds', async () => {
+  const DECIMAL = { input: 'number', exactNumbers: 'decimal' } as const;
+  const LONG_FRACTION = '0.12345678901234567891';
+
+  it('keeps every digit typed past what a double holds (#9959)', async () => {
     const user = userEvent.setup();
-    const changes = editor({ input: 'number', exactNumbers: 'decimal' }, 3);
+    const changes = editor(DECIMAL);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
 
-    await user.click(screen.getByLabelText('amount'));
-    await user.keyboard('{ArrowUp}');
+    await user.type(box, PAST_SAFE);
+    expect(last(changes)).toBe(PAST_SAFE);
+    expect(changes).not.toContain(Number.MAX_SAFE_INTEGER);
+    expect(box.value).toBe(PAST_SAFE);
 
-    expect(last(changes)).toBe(4);
+    await user.clear(box);
+    expect(last(changes)).toBeNull();
+    await user.type(box, LONG_FRACTION);
+    expect(last(changes)).toBe(LONG_FRACTION);
+    expect(changes).not.toContain(Number(LONG_FRACTION));
+    await user.tab();
+    expect(box.value).toBe(LONG_FRACTION);
   });
 
-  it('keeps the number field for a text a double holds', () => {
-    editor({ input: 'number', exactNumbers: 'decimal' }, '12.50');
-    const field = screen.getByLabelText('amount') as HTMLInputElement;
-    expect(field.readOnly).toBe(false);
-    expect(field.value).not.toBe('12.50');
-  });
-
-  it('takes a number typed past what a double holds as the number field gives it, as on main (#9023)', async () => {
+  it('sends a decimal a double holds as the number, a trailing decimal mark keeping the value in force', async () => {
     const user = userEvent.setup();
-    const changes = editor({ input: 'number', exactNumbers: 'decimal' });
-    await user.type(screen.getByLabelText('amount'), PAST_SAFE);
-    // Base UI holds the number to ±(2^53 − 1).
-    expect(last(changes)).toBe(Number.MAX_SAFE_INTEGER);
+    const changes = editor(DECIMAL);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '-12.5');
+    expect(changes).toEqual([-1, -12, -12.5]);
+    expect(box.value).toBe('-12.5');
+
+    await user.clear(box);
+    await user.type(box, '7.');
+    expect(last(changes)).toBe(7);
+    expect(box.value).toBe('7.');
+    await user.tab();
+    expect(box.value).toBe('7');
   });
 
-  it('shows a value a double cannot hold as it is, read-only, until it is cleared', async () => {
+  it("takes the surface language's decimal mark, and shows the value with it", async () => {
+    const user = userEvent.setup();
+    const changes = editor(DECIMAL, null, 'de-DE');
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '1,5');
+    expect(last(changes)).toBe(1.5);
+    // The mark of another language is refused, the text left as it was.
+    await user.keyboard('.');
+    expect(box.value).toBe('1,5');
+    await user.tab();
+    expect(box.value).toBe('1,5');
+
+    cleanup();
+    editor(DECIMAL, '12.50', 'de-DE');
+    expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+      '12,50',
+    );
+  });
+
+  it('refuses a second decimal mark, a group mark, an exponent, a plus sign and a percent sign as keys', async () => {
+    const user = userEvent.setup();
+    const changes = editor(DECIMAL);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '1.2');
+    for (const key of ['.', ',', 'e', '+', '-', '%', '٫', ' ', 'x']) {
+      await user.keyboard(key);
+      expect(box.value).toBe('1.2');
+    }
+    expect(changes).toEqual([1, 1.2]);
+  });
+
+  it('takes a pasted decimal with the language grouping left out, and refuses one whose marks are misplaced whole', async () => {
+    const user = userEvent.setup();
+    for (const [locale, pasted, read] of [
+      ['en-US', '9,007,199,254,740,993.5', `${PAST_SAFE}.5`],
+      ['en-US', ` ${LONG_FRACTION} `, LONG_FRACTION],
+      ['de-DE', '1.234,5', 1234.5],
+      ['de-DE', '1,5', 1.5],
+    ] as const) {
+      cleanup();
+      const changes = editor(DECIMAL, null, locale);
+      await user.click(screen.getByLabelText('amount'));
+      await user.paste(pasted);
+      expect(last(changes)).toBe(read);
+    }
+
+    for (const [locale, pasted] of [
+      ['en-US', '1,5'],
+      ['en-US', '1.2.3'],
+      ['en-US', '12%'],
+      ['en-US', '1e3'],
+      ['de-DE', '1.5'],
+    ] as const) {
+      cleanup();
+      const changes = editor(DECIMAL, 42, locale);
+      const box = screen.getByLabelText('amount') as HTMLInputElement;
+      await user.click(box);
+      await user.keyboard('{End}');
+      await user.paste(pasted);
+      expect(box.value).toBe('42');
+      expect(changes).toEqual([]);
+    }
+  });
+
+  it('holds what it held before a composition that is no decimal, and reads one composed', () => {
+    const changes = editor(DECIMAL, 42);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    fireEvent.compositionStart(box);
+    compose(box, '一点五');
+    fireEvent.compositionEnd(box);
+    expect(changes).toEqual([]);
+    expect(box.value).toBe('42');
+
+    fireEvent.compositionStart(box);
+    compose(box, '１.５');
+    fireEvent.compositionEnd(box);
+    expect(last(changes)).toBe(1.5);
+  });
+
+  it('shows a value a double cannot hold as it is, and edits it', async () => {
     const user = userEvent.setup();
     const long = '12345678901234567.125';
-    const changes = editor({ input: 'number', exactNumbers: 'decimal' }, long);
-    const held = screen.getByLabelText('amount') as HTMLInputElement;
-    expect(held.value).toBe(long);
-    expect(held.readOnly).toBe(true);
+    const changes = editor(DECIMAL, long);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    expect(box.value).toBe(long);
+    expect(box.readOnly).toBe(false);
 
-    await user.click(held);
-    await user.keyboard('5');
-    expect(held.value).toBe(long);
-    expect(changes).toEqual([]);
-
-    await user.keyboard('{Backspace}');
-    expect(changes).toEqual([null]);
-    const field = screen.getByLabelText('amount') as HTMLInputElement;
-    expect(field).not.toBe(held);
-    expect(document.activeElement).toBe(field);
-    await user.keyboard('5{ArrowUp}');
-    expect(last(changes)).toBe(6);
+    await user.click(box);
+    await user.keyboard('{End}5');
+    expect(last(changes)).toBe(`${long}5`);
   });
 
-  it('clears a held end of a range by its ×, and keeps the other', async () => {
-    const user = userEvent.setup();
+  it('writes a typed end back with the other end of a range', () => {
     const long = '12345678901234567.125';
     const changes = editor(
       { input: 'number', range: true, exactNumbers: 'decimal' },
@@ -405,9 +486,10 @@ describe('a decimal field read exactly', () => {
     expect((screen.getByLabelText('amount to') as HTMLInputElement).value).toBe(
       long,
     );
-    await user.click(screen.getByRole('button', { name: `Remove ${long}` }));
-    expect(last(changes)).toEqual(['1', null]);
-    expect(document.activeElement).toBe(screen.getByLabelText('amount to'));
+    fireEvent.change(screen.getByLabelText('amount from'), {
+      target: { value: '0.5' },
+    });
+    expect(last(changes)).toEqual([0.5, long]);
   });
 });
 

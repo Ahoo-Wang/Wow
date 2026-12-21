@@ -770,8 +770,9 @@ src/
         date.tsx              — A moment: off a calendar, a window from now, or a named period
         duration.tsx          — A time since another moment: the earlier time among the fields beside it, a comparison, an amount and a unit
         daterange.tsx         — A day or a span of days, with the time of day where the field carries one
-        number.tsx            — A number, a range of two; Base UI `NumberField`
-        numberText.ts         — A number's text on a field the source reads exactly (#9015): `integerDigits`, what an integer field's digits box holds (a leading minus and digits of any script, `asciiDigits` by their Unicode value); `withoutGrouping`, a paste's white space and group mark left out; `integerOf`, the digits as the number a double holds or their text; `digitsOf`, a value as the box shows it; `parseNumber`, a list's or a board option's value, a JSON number's text on a field read exactly
+        number.tsx            — A number, a range of two; Base UI `NumberField`, or the digits box on a field read exactly
+        digits.tsx            — `DigitsInput`, the digits box of a field the source reads exactly (#9015, #9959): an integer's digits, or a decimal's in the surface language's decimal mark; refused keys leave the text as it was
+        numberText.ts         — A number's text on a field the source reads exactly (#9015): `integerDigits`, what an integer field's digits box holds (a leading minus and digits of any script, `asciiDigits` by their Unicode value); `decimalDigits`, a decimal field's (one decimal mark more, `decimalMarkOf` the language's); `withoutGrouping`, a paste's white space and group mark left out; `exactValueOf`, the digits as the number a double holds or their text; `digitsOf`, a value as the box shows it; `parseNumber`, a list's or a board option's value, a JSON number's text on a field read exactly
         relative.tsx          — Which side of now a relative window lies on
         candidates.ts         — `useCandidates`: a reference field's candidates searched from its `OptionSource` — debounced, aborted on change, paged, with a retry
         remote.tsx            — A value the host looks up: chips over a searchable `Combobox` (F-04), the host's whole list, or typed ids without either
