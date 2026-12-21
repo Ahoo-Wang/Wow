@@ -78,9 +78,9 @@ import kotlin.time.TimeSource
  * Times come from [clock], so they are the calling node's: keep the TTL well above the nodes' clock skew. JDBC calls
  * run on [dispatcher], virtual threads by default.
  *
- * An acquisition, a renewal and a heartbeat take at most the TTL they are given, never more than the connection's own
- * network timeout (`wow.postgres.operation-timeout`) ([LeaseStore]'s time bound), the wait for the operation ahead of
- * them on the connection included: since the store's operations run one at a time, a renewal would otherwise wait
+ * An acquisition, a renewal and a heartbeat take at most the TTL they are given, and no call more than the store's
+ * [operationTimeout] (`wow.postgres.operation-timeout`) ([LeaseStore]'s time bound), the wait for the operation ahead
+ * of them on the connection included: since the store's operations run one at a time, a renewal would otherwise wait
  * behind an acquisition held by a row lock, or a read whose reply was lost, past its TTL (#9796). No call waits for
  * its reply longer than the shortest TTL this store has been given, once it has been given one (a release, a leave
  * and a read of the owners or members have no TTL of their own), so none holds the connection longer than a renewal
@@ -109,6 +109,11 @@ class PostgresLeaseStore(
     private val closeTimeout: Duration = CLOSE_TIMEOUT,
     /** The version of Wow the member records carry: this node's ([WowVersion.CURRENT]); a test's own. */
     private val wowVersion: String? = WowVersion.CURRENT,
+    /**
+     * How long any call may take, all of it: its store's `operation-timeout`, the network timeout of the connections
+     * [dataSource] lends ([PostgresTimeouts.timed]).
+     */
+    private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
 ) : LeaseStore, AutoCloseable {
     /** Claims the tables' format ([PostgresFormat]) and creates them when missing. */
     fun createSchema() {
@@ -336,9 +341,9 @@ class PostgresLeaseStore(
     }
 
     /**
-     * Runs [sql] on the pinned connection, the whole call taking at most [within] when given: the wait for the
-     * operation ahead of it ([lockWithin]), then for its reply, with what is left and at most the [shortest] TTL
-     * ([holding], [bounded]). A call with nothing left once it has the connection fails ([busy]), its statement
+     * Runs [sql] on the pinned connection, the whole call taking at most [within] when given, and never more than
+     * [operationTimeout]: the wait for the operation ahead of it ([lockWithin]), then for its reply, with what is left
+     * and at most the [shortest] TTL ([holding], [bounded]). A call with nothing left once it has the connection fails ([busy]), its statement
      * never sent. Borrowing a connection after one was lost is inside the bound ([borrow]).
      */
     private suspend fun <T> execute(
@@ -347,14 +352,15 @@ class PostgresLeaseStore(
         block: PreparedStatement.() -> T,
     ): T {
         val started = TimeSource.Monotonic.markNow()
+        val bound = if (within == null || within > operationTimeout) operationTimeout else within
         return dispatcher.jdbc {
-            lockWithin(within, started)
+            lockWithin(bound, started)
             try {
                 check(!closed) { CLOSED }
-                val held = pinned ?: borrow(within, started)
-                val left = within?.let { it - started.elapsedNow() }
-                if (left != null && !left.isPositive()) {
-                    throw busy(within)
+                val held = pinned ?: borrow(bound, started)
+                val left = bound - started.elapsedNow()
+                if (!left.isPositive()) {
+                    throw busy(bound)
                 }
                 try {
                     bounded(held.connection, holding(left)) {
@@ -374,15 +380,11 @@ class PostgresLeaseStore(
     }
 
     /**
-     * Takes [pinning], waiting for it at most what is left of [within] since [started] when given: a call whose time
+     * Takes [pinning], waiting for it at most what is left of [within] since [started]: a call whose time
      * runs out first fails as transient ([busy]) without it. As in [closeWithin], a lock handed over as the time runs
      * out, or as the call is cancelled, is not left held (#7620).
      */
-    private suspend fun lockWithin(within: Duration?, started: TimeSource.Monotonic.ValueTimeMark) {
-        if (within == null) {
-            pinning.lock()
-            return
-        }
+    private suspend fun lockWithin(within: Duration, started: TimeSource.Monotonic.ValueTimeMark) {
         var locked = false
         try {
             // A time already run out returns null at once.
@@ -408,13 +410,13 @@ class PostgresLeaseStore(
         )
 
     /**
-     * A connection of the pool, pinned, waiting for the pool at most what is left of [within] since [started] when
-     * given ([lentWithin]). It is pinned before [closed] is read again, so a close that stopped waiting while the pool
+     * A connection of the pool, pinned, waiting for the pool at most what is left of [within] since [started]
+     * ([lentWithin]). It is pinned before [closed] is read again, so a close that stopped waiting while the pool
      * lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to the pool unused
      * and the operation fails as closed, its statement never prepared.
      */
-    private fun borrow(within: Duration?, started: TimeSource.Monotonic.ValueTimeMark): PinnedLeaseConnection {
-        val held = if (within == null) lent() else lentWithin(within, started)
+    private fun borrow(within: Duration, started: TimeSource.Monotonic.ValueTimeMark): PinnedLeaseConnection {
+        val held = lentWithin(within, started)
         pinned = held
         if (closed) {
             pinned = null

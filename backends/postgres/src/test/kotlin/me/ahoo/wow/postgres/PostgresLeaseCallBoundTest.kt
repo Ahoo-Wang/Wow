@@ -96,6 +96,36 @@ class PostgresLeaseCallBoundTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["renew", "release"])
+    fun `a call waits for the connection at most the store's operation timeout, its ttl longer or none`(call: String): Unit =
+        runBlocking {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val connection = gatedConnection(entered, release)
+            val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
+            val store = PostgresLeaseStore(source, operationTimeout = 300.milliseconds)
+            val holding = async(Dispatchers.IO) { store.owners(group) }
+            entered.await()
+            try {
+                val started = TimeSource.Monotonic.markNow()
+                assertThrows<StorageUnavailableException> {
+                    withTimeout(5.seconds) {
+                        // A renewal's TTL longer than the operation timeout; a release, before any TTL, none.
+                        if (call == "renew") {
+                            store.renew(group, listOf(0), "node", 30.seconds)
+                        } else {
+                            store.release(group, 0, "node")
+                        }
+                    }
+                }
+                started.elapsedNow().assert().isLessThan(2.seconds)
+            } finally {
+                release.countDown()
+                holding.await()
+            }
+        }
+
+    @ParameterizedTest
     @ValueSource(strings = ["owners", "members", "release", "leave"])
     fun `a call that gives no ttl waits for its reply at most the shortest ttl the store was given`(call: String) =
         runBlocking {
@@ -111,15 +141,16 @@ class PostgresLeaseCallBoundTest {
                 "release" -> store.release(group, 0, "node")
                 else -> store.leave("service", "node", "")
             }
-            // Before any ttl, the connection's own timeout bounds it, as before.
+            // Before any ttl, the store's operation timeout bounds it, the connection having none of its own.
             run()
-            verify(exactly = 0) { connection.setNetworkTimeout(any(), any()) }
+            verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 29_001..30_000 }) }
             store.acquire(group, 0, "node", 3.seconds)
             store.acquire(group, 1, "node", 300.milliseconds)
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1001..3000 }) }
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
             run()
-            // Bounded by the shorter of the two, 300 ms, not by the longer or the connection's own.
+            // Bounded by the shorter of the two, 300 ms, not by the longer or the operation timeout.
+            verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 29_001..30_000 }) }
             verify(exactly = 1) { connection.setNetworkTimeout(any(), match { it in 1001..3000 }) }
             verify(exactly = 2) { connection.setNetworkTimeout(any(), match { it in 1..300 }) }
         }
