@@ -160,3 +160,27 @@ export function stacksOf(
   }
   return stacks;
 }
+
+/**
+ * At each point, the series a stack is missing there while another of its
+ * parts has a number: the library stacks what is measured, so the stack
+ * stands at the sum of the rest, and the tooltip lists each missing part as
+ * a dash and a note says so (#9934). A stack missing every part has no
+ * column there, and a series in no stack is a gap, as ever.
+ */
+export function missingParts(
+  stacks: ReadonlyMap<string, readonly { key: string }[]>,
+  points: readonly { values: Readonly<Record<string, unknown>> }[],
+): ReadonlySet<string>[] {
+  return points.map(point => {
+    const missing = new Set<string>();
+    for (const members of stacks.values()) {
+      const absent = members.filter(
+        member => typeof point.values[member.key] !== 'number',
+      );
+      if (absent.length > 0 && absent.length < members.length)
+        for (const member of absent) missing.add(member.key);
+    }
+    return missing;
+  });
+}

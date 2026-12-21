@@ -59,6 +59,9 @@ export const chartReadingMessages = {
   // A split past the palette whose metric does not add up (D33 Q56).
   'label.chart.crowded':
     'More than {slots} series, so colours repeat. A heatmap or the table reads them better.',
+  // Said over a stacked chart where a stack has no number for one of its parts (#9934).
+  'label.chart.stack.missing-part':
+    'Some stacks are missing a part and stand at the sum of the rest.',
   // Said over a comparison chart whose rows hold amounts in different currencies (#8019).
   'label.chart.mixed-currencies':
     'Amounts are in different currencies and shown on one scale.',

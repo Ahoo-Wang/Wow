@@ -36,6 +36,7 @@ import {
   withoutHidden,
   type CartesianPlan,
 } from './cartesianPlan.js';
+import { missingParts } from './cartesianStacks.js';
 import { zooms, type ZoomWindow } from './cartesianZoom.js';
 import { ChartLegend } from './ChartLegend.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -175,6 +176,9 @@ export function Cartesian({
         ? [messages.label('label.chart.mixed-currencies')]
         : []),
       ...gapNotes(messages, data, column),
+      ...(missingParts(plan.stacks, data.points).some(parts => parts.size > 0)
+        ? [messages.label('label.chart.stack.missing-part')]
+        : []),
       ...plan.logRefused.map(side =>
         messages.label('label.chart.log-refused', {
           axis: messages.label(`label.chart.axis.${side}`),
