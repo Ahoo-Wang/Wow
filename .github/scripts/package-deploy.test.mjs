@@ -641,6 +641,20 @@ test("the chart push reads the registries first, and copies GHCR's manifest wher
   );
   assert.doesNotMatch(chart.body, /helm pull /);
   assert.doesNotMatch(chartWorkflow['chart-check'].body, /secrets\./);
+  const minutes = body =>
+    Number(/^ {8}timeout-minutes: (\d+)$/m.exec(body)?.[1]);
+  const jobTimeout = Number(
+    /^ {4}timeout-minutes: (\d+)$/m.exec(chart.body)?.[1],
+  );
+  const parts = [
+    'Push to GHCR',
+    'Copy to DockerHub',
+    'Sign on GHCR and Docker Hub',
+  ].map(name => minutes(step(name)));
+  assert.ok(
+    jobTimeout > parts.reduce((sum, part) => sum + part, 0),
+    `chart-deploy timeout-minutes (${jobTimeout}) must exceed its steps' (${parts.join(' + ')})`,
+  );
 });
 
 /** The steps of a called workflow's push job that sign, in order. */
@@ -728,6 +742,27 @@ test('the images and the chart are signed keyless on GHCR and Docker Hub, in the
     // What verifies already is not signed again; what is signed is verified.
     assert.match(signStep, /if verify "\$ref" 2> \/dev\/null; then/, file);
     assert.match(signStep, /^ {12}verify "\$ref"$/m, file);
+    // verify decides whether a registry is signed at all: it checks this
+    // workflow's exact identity and issuer, on the reference given, and its
+    // failure is never swallowed.
+    assert.match(
+      signStep,
+      /^ {10}verify\(\) \{\n {12}cosign verify --certificate-identity "\$IDENTITY" --certificate-oidc-issuer "\$ISSUER" "\$1" > \/dev\/null\n {10}\}$/m,
+      file,
+    );
+    assert.equal((signStep.match(/cosign verify /g) ?? []).length, 1, file);
+    assert.doesNotMatch(
+      signStep,
+      /-regexp|insecure|--ignore-|\|\|\s*(?:true|:)/,
+      file,
+    );
+    // Each registry's worst case, a verify, three attempts of 2 minutes with
+    // two sleeps and a last verify, fits the step for both registries.
+    assert.match(signStep, /timeout --kill-after=5s 2m cosign sign /, file);
+    assert.ok(
+      Number(/^ {8}timeout-minutes: (\d+)$/m.exec(signStep)?.[1]) >= 2 * 6.5,
+      `${file}: the signing step's timeout`,
+    );
   }
   // The digest signed is the one built or pushed, else the one GHCR holds.
   const image = namedSteps(
@@ -767,9 +802,13 @@ test("the release notes end with the signatures' section, read from GHCR by a jo
     createStep,
     /\{ echo; cat "\$signatures"; \} >> "\$RUNNER_TEMP\/notes\.md"/,
   );
+  // The heading is the section's own first line, and a body saved in the
+  // web editor (CR LF) is compared without its CRs, outside a pipe that
+  // pipefail could fail.
+  assert.match(createStep, /^ {10}heading=\$\(head -n 1 "\$signatures"\)$/m);
   assert.match(
     createStep,
-    /if grep -qxF "\$heading" "\$RUNNER_TEMP\/body\.md"; then/,
+    /gh release view "\$TAG" --json body --jq \.body \| tr -d '\\r' > "\$RUNNER_TEMP\/body\.md"\n {12}if grep -qxF "\$heading" "\$RUNNER_TEMP\/body\.md"; then/,
   );
   assert.match(createStep, /--notes-file "\$RUNNER_TEMP\/notes\.md"\n {12}fi/);
   assert.doesNotMatch(notes.body, /secrets\.|id-token/);

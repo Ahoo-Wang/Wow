@@ -325,10 +325,10 @@ jobs:
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the JVM distributions
     # come from preflight and the consoles from build-consoles above, leaving
     # only Docker buildx and pushes here.
-    # 85m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
-    # + signing (10m) plus setup steps without cutting off a slow cross-border
+    # 90m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
+    # + signing (15m) plus setup steps without cutting off a slow cross-border
     # Aliyun copy (#9476).
-    timeout-minutes: 85
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -654,8 +654,10 @@ jobs:
       # does not change. Aliyun is not signed: a pull from it is checked by
       # its digest against GHCR's signature. A re-run signs only what does not
       # verify yet.
+      # Each registry takes up to about 6.5 minutes (a verify, three attempts
+      # of 2 minutes, the sleeps, the last verify): both fit.
       - name: Sign on GHCR and Docker Hub
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           IMAGE: ${{ matrix.image }}
           DIGEST: ${{ steps.build.outputs.digest || steps.registries.outputs.source }}

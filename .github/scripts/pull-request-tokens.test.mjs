@@ -117,7 +117,7 @@ test('id-token: write stands only on the jobs that present an OIDC token', () =>
       `${file}: a workflow-wide grant`,
     );
     for (const [name, { body }] of Object.entries(workflowJobs(file)))
-      if (/id-token:\s*write|write-all/.test(permissionsOf(body, 4) ?? ''))
+      if (/id-token:\s*['"]?write|write-all/.test(permissionsOf(body, 4) ?? ''))
         granted.push(`${file}:${name}`);
   }
   assert.deepEqual(granted.sort(), Object.keys(ID_TOKEN_JOBS).sort());

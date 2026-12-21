@@ -13,6 +13,7 @@ import {
   parseArgs,
   readDigests,
   signatureNotes,
+  signatureTag,
 } from './release-signatures.mjs';
 
 const VERSION = '10.0.0-rc.6';
@@ -57,26 +58,67 @@ test('the section gives every digest and a cosign verify line for an image and f
     ].join('\n'),
   ]);
   assert.match(notes, /Aliyun's copies are not signed/);
+  assert.match(
+    notes,
+    /signature is of its index, the digest a tag resolves to/,
+  );
 });
 
-test('the digests are read from GHCR at the version, by HEAD', async () => {
-  const reads = [];
-  const reader = {
+/** A reader holding every version on GHCR and the signature tags `signed` admits. */
+function readerOf(signed = () => true, reads = []) {
+  return {
     async manifest(host, repository, reference, options) {
       reads.push([host, repository, reference, options]);
-      return { status: 200, digest: DIGESTS.get(repository.split('/')[1]) };
+      const name = repository.split('/')[1];
+      if (reference === VERSION)
+        return { status: 200, digest: DIGESTS.get(name) };
+      return { status: signed(host, name, reference) ? 200 : 404 };
     },
   };
-  assert.deepEqual(await readDigests(VERSION, reader), DIGESTS);
+}
+
+test("the signature tag is cosign's legacy one", () => {
+  assert.equal(
+    signatureTag(`sha256:${'ab'.repeat(32)}`),
+    `sha256-${'ab'.repeat(32)}.sig`,
+  );
+});
+
+test('the digests are read from GHCR at the version, and each signature tag on GHCR and Docker Hub, by HEAD', async () => {
+  const reads = [];
+  assert.deepEqual(
+    await readDigests(VERSION, readerOf(undefined, reads)),
+    DIGESTS,
+  );
   assert.deepEqual(
     reads,
-    [...IMAGES, CHART].map(name => [
-      'ghcr.io',
-      `ahoo-wang/${name}`,
-      VERSION,
-      { head: true },
-    ]),
+    [...IMAGES, CHART].flatMap(name => {
+      const sig = signatureTag(DIGESTS.get(name));
+      return [
+        ['ghcr.io', `ahoo-wang/${name}`, VERSION, { head: true }],
+        ['ghcr.io', `ahoo-wang/${name}`, sig, { head: true }],
+        ['registry-1.docker.io', `ahoowang/${name}`, sig, { head: true }],
+      ];
+    }),
   );
+});
+
+test('a digest not signed on GHCR or on Docker Hub gives no section', async () => {
+  for (const [host, repository] of [
+    ['ghcr.io', `ahoo-wang/${IMAGES[2]}`],
+    ['registry-1.docker.io', `ahoowang/${CHART}`],
+  ]) {
+    const name = repository.split('/')[1];
+    await assert.rejects(
+      readDigests(
+        VERSION,
+        readerOf((at, signed) => !(at === host && signed === name)),
+      ),
+      {
+        message: `${host}/${repository}@${DIGESTS.get(name)} is not signed: its ${signatureTag(DIGESTS.get(name))} is 404`,
+      },
+    );
+  }
 });
 
 test('a missing version or digest gives no section', async () => {

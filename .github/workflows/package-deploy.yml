@@ -736,7 +736,8 @@ jobs:
           signatures="$RUNNER_TEMP/signatures.md"
           heading=$(head -n 1 "$signatures")
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/body.md"
+            # A body saved in the web editor ends its lines with CR LF.
+            gh release view "$TAG" --json body --jq .body | tr -d '\r' > "$RUNNER_TEMP/body.md"
             if grep -qxF "$heading" "$RUNNER_TEMP/body.md"; then
               gh release edit "$TAG" --draft=false "${flags[@]}"
             else

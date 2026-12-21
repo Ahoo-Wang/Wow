@@ -55,8 +55,8 @@ jobs:
     name: Push wow-service
     runs-on: ubuntu-latest
     # The GHCR push (5 minutes), the copy's three attempts (10) and the
-    # signing (10) fit.
-    timeout-minutes: 30
+    # signing (15) fit.
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
@@ -185,8 +185,10 @@ jobs:
       # off (a signing config requires the bundle). Helm's login above is not
       # Docker's, so this step logs in to both and out again. A re-run signs
       # only what does not verify yet.
+      # Each registry takes up to about 6.5 minutes (a verify, three attempts
+      # of 2 minutes, the sleeps, the last verify): both fit.
       - name: Sign on GHCR and Docker Hub
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           DIGEST: ${{ steps.ghcr.outputs.digest || steps.registries.outputs.source }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/chart-deploy.yml@${{ github.ref }}
