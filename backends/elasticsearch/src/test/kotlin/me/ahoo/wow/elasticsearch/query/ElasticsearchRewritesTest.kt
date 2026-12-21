@@ -285,6 +285,8 @@ class ElasticsearchRewritesTest {
                     """"reason":{"type":"missing","reason":"$VALUE"}}]}""",
             ),
             status(response = """{"failures":[{"index":"i","shard":0,"status":400,"reason":{"type":"query"}}]}"""),
+            // A shard failure naming no index, its reason a bare text: neither is quoted.
+            status(response = """{"failures":[{"shard":1,"status":500,"reason":"$VALUE"}]}"""),
             // A search timeout ends the task early, with no failure.
             status(response = """{"updated":1,"timed_out":true,"failures":[]}"""),
             status(response = """{"failures":[{"index":"i","id":"1","status":403,"cause":{"type":"block"}}]}"""),
