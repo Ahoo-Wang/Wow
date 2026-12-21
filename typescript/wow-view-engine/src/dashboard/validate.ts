@@ -24,7 +24,6 @@ import {
   type FieldDefinition,
   type Issue,
   type IssuePath,
-  type PanelLayout,
   type RuntimeLimits,
   type ViewConfig,
   type ViewDefinition,
@@ -64,6 +63,7 @@ import {
   type DefinitionLookup,
 } from './declared.js';
 import { validateTabs } from './tabs.js';
+import { validateLayout } from './grid.js';
 
 /** The definition a panel's view is of, and what its bindings may name. */
 export interface PanelDefinition {
@@ -187,7 +187,9 @@ export function validateDashboard(
       return;
     }
     issues.push(...validateIdentity(panel, path, ids));
-    issues.push(...validateLayout(panel.layout, [...path, 'layout'], columns));
+    issues.push(
+      ...validateLayout(panel.layout, [...path, 'layout'], columns, panel.id),
+    );
     issues.push(...validatePanelTab(panel, path, tabs));
     issues.push(
       ...(isViewPanel(panel)
@@ -247,37 +249,6 @@ function validateIdentity(
     return [issue('dashboard.panel.id-duplicate', at, { id: panel.id })];
   ids.add(panel.id);
   return [];
-}
-
-/**
- * What is wrong with one panel's geometry. `fitsGrid` asks the same thing,
- * so a placement the runtime makes is never one this reports.
- */
-export function validateLayout(
-  layout: PanelLayout | undefined,
-  path: IssuePath,
-  columns: number,
-): Issue[] {
-  if (!layout) return [issue('dashboard.layout.missing', path)];
-
-  const issues: Issue[] = [];
-  for (const axis of ['x', 'y'] as const)
-    if (!isNonNegativeInteger(layout[axis]))
-      issues.push(issue('dashboard.layout.invalid', [...path, axis]));
-  for (const size of ['w', 'h'] as const)
-    if (!isPositiveInteger(layout[size]))
-      issues.push(issue('dashboard.layout.invalid', [...path, size]));
-  // Left out on every board saved before a panel could say (D68).
-  if (
-    layout.fixedHeight !== undefined &&
-    typeof layout.fixedHeight !== 'boolean'
-  )
-    issues.push(issue('dashboard.layout.invalid', [...path, 'fixedHeight']));
-
-  // A panel reaching past the last column wraps or disappears in the adapter.
-  if (issues.length === 0 && layout.x + layout.w > columns)
-    issues.push(issue('dashboard.layout.out-of-grid', path, { columns }));
-  return issues;
 }
 
 /** What every data panel of one config is judged with. */
@@ -580,12 +551,4 @@ export function coversScope(
   return (
     audienceOf(dashboard) === 'personal' || audienceOf(instance) === 'shared'
   );
-}
-
-function isNonNegativeInteger(value: number): boolean {
-  return Number.isInteger(value) && value >= 0;
-}
-
-function isPositiveInteger(value: number): boolean {
-  return Number.isInteger(value) && value > 0;
 }

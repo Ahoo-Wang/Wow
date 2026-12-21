@@ -1,4 +1,4 @@
-# Issue codes — 541.
+# Issue codes — 544.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -208,6 +208,7 @@ dashboard.click.filter-ungrouped
 dashboard.click.filter-unknown
 dashboard.click.filter-unwired
 dashboard.click.invalid
+dashboard.click.scope-not-carried
 dashboard.click.unpressable
 dashboard.click.url-unknown-field
 dashboard.click.url-unsafe
@@ -224,6 +225,7 @@ dashboard.field.options-empty
 dashboard.field.required-no-default
 dashboard.fields.too-many
 dashboard.filter.held
+dashboard.filter.held-unheld
 dashboard.filter.unknown
 dashboard.grid.unsupported
 dashboard.grouping.kept
@@ -234,6 +236,7 @@ dashboard.heading.too-long
 dashboard.layout.invalid
 dashboard.layout.missing
 dashboard.layout.out-of-grid
+dashboard.layout.out-of-rows
 dashboard.link.label-empty
 dashboard.links.too-many
 dashboard.markdown.too-long

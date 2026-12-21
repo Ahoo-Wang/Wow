@@ -396,6 +396,8 @@ export const dashboardMessages = {
   'dashboard.filter.unknown': 'This dashboard has no filter {field}.',
   'dashboard.filter.held':
     'The page holds the filter {field}; it cannot be changed here.',
+  'dashboard.filter.held-unheld':
+    'The page holds “{filter}” to a value this dashboard does not take, so this panel does not run without it.',
   'dashboard.scope.unsupported':
     'A dashboard takes no outer condition: lock or hide its filters instead.',
   'dashboard.grouping.kept':
@@ -412,6 +414,8 @@ export const dashboardMessages = {
   'dashboard.layout.missing': 'This panel has no position.',
   'dashboard.layout.out-of-grid':
     'This panel reaches past the {columns} columns of the grid.',
+  'dashboard.layout.out-of-rows':
+    'Panel “{id}” reaches past row {rows}, the last a dashboard has.',
   'dashboard.link.label-empty': 'A link needs a label.',
   'dashboard.links.too-many': 'A links panel holds at most {max} links.',
   'dashboard.markdown.too-long': 'A text panel holds at most {max} characters.',
