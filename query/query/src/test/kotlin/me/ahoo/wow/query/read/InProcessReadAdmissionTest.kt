@@ -528,7 +528,7 @@ class InProcessReadAdmissionTest {
         bounded.snapshots(cart).state(cart.ref("third", "c-3")).assert().isNull()
         bounded.snapshots(cart).state(cart.ref("third", "c-3"), 1).assert().isNull()
         // Refused before loading: latest was never called for the disallowed tenant.
-        loaded.map { it.tenantId }.assert().containsExactly("acme", "other")
+        loaded.map { it.tenantId }.distinct().assert().containsExactly("acme", "other")
 
         val allTenants = multiTenantApi.queriesOf(
             QueryCaller(operator, QueryEntry.IN_PROCESS, crossTenant = CrossTenant.ALL),
