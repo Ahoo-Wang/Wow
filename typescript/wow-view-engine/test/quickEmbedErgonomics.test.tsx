@@ -332,6 +332,11 @@ describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
       { field: 'channel', operator: 'is-null', value: undefined },
       [],
     ],
+    [
+      'a time before now, which takes an offset and no value',
+      { field: 'at', operator: 'before-now', value: undefined },
+      [],
+    ],
   ])('reads a value not known yet: %s', (_what, scope, fields) => {
     expect(unknownScopeFields(scope as unknown as QuickScopeFilter)).toEqual(
       fields,

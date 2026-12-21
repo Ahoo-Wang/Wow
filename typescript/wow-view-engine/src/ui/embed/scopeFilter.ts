@@ -88,6 +88,8 @@ const VALUELESS: ReadonlySet<string> = new Set([
   FilterOperators.IS_NOT_EMPTY_STRING,
   FilterOperators.EXISTS,
   FilterOperators.NOT_EXISTS,
+  FilterOperators.BEFORE_NOW,
+  FilterOperators.AFTER_NOW,
 ]);
 
 /** Whether a value is not known yet, or is a list that holds one. */
