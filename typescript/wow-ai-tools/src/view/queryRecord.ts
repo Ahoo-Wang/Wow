@@ -185,9 +185,8 @@ function applyRecordArgPatch(
     if (summaries.length > 0) {
       nextConfig = { ...nextConfig, summaries };
     } else {
-      const copy = { ...nextConfig };
-      delete copy.summaries;
-      nextConfig = copy;
+      // Given as `undefined`, so `runtime.edit` takes it off (#10163).
+      nextConfig = { ...nextConfig, summaries: undefined };
     }
     configChanged = true;
     needsApply = true;
