@@ -717,7 +717,7 @@ class StateRoundTripProbeTest {
                 null,
                 true,
                 { null },
-                { _, _ -> },
+                { null },
             ),
             Suppressed.NULL,
         ).assert().isFalse()
@@ -728,7 +728,7 @@ class StateRoundTripProbeTest {
                 null,
                 true,
                 { null },
-                { _, _ -> },
+                { null },
             ),
             Suppressed.NULL,
         ).assert().isFalse()
@@ -852,7 +852,7 @@ class StateRoundTripProbeTest {
             kotlinType = null,
             nullable = false,
             read = { null },
-            write = { _, _ -> },
+            make = { null },
         )
         StateRoundTripProbe.losesSuppressed(rawValueClassSlot, Suppressed.EMPTY).assert().isFalse()
     }
