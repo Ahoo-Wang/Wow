@@ -11,7 +11,10 @@ ports:
   http: 8088
   internal: 9098
 replicas: 2
-partOf: wow-platform
+# A platform of its own: the platform's internal ports and its MongoDB admit the
+# pods of wow-platform, and the portal needs neither. Its two upstreams admit it
+# by its service label (deploy/analytics-catalog, deploy/view-store).
+partOf: wow-insights
 config:
   SPRING_PROFILES_ACTIVE: cosec
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318

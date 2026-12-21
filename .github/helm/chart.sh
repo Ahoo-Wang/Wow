@@ -112,6 +112,7 @@ check() {
   refused "podLabels.app.kubernetes.io/name is a label the chart sets itself" \
     --set 'podLabels.app\.kubernetes\.io/name=custom-label'
   stated
+  members
 }
 
 # The gateway-only statement is the operator's (#8456): off by default, where the rendered ConfigMap says what a service
@@ -137,6 +138,22 @@ stated() {
     return 1
   }
   log "every deploy values file of a service in gateway mode states the boundary ($count)"
+}
+
+# The platform's internal ports and its MongoDB admit the pods of wow-platform (partOf), with no token or password:
+# a deploy values file joins it only for a service the platform's own services call there, listed here.
+members() {
+  local deployed joined=()
+  for deployed in "$root"/deploy/*/values.yaml; do
+    if grep -qE '^partOf: *wow-platform *$' "$deployed"; then
+      joined+=("$(basename "$(dirname "$deployed")")")
+    fi
+  done
+  [ "${joined[*]}" = "analytics-catalog ops view-store" ] || {
+    log "::error::the deploy values that join wow-platform are '${joined[*]}', not 'analytics-catalog ops view-store'"
+    return 1
+  }
+  log "the deploy values that join wow-platform: ${joined[*]}"
 }
 
 umbrella() {
