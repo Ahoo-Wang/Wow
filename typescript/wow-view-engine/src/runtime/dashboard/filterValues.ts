@@ -93,6 +93,8 @@ export class FilterValues {
   private refusedHeld: ReadonlySet<string> = new Set();
   /** Whether the host holds the time grouping too. */
   private heldUnit = false;
+  /** The unit the host holds the grouping to; `null` for the default. */
+  private heldUnitAsked: AggregationDateUnitName | null = null;
   /** The reads `askLabels` asked last. */
   private labelReads?: AbortController;
 
@@ -127,8 +129,9 @@ export class FilterValues {
    * unit picked — leave them as they are. The values go in at once, as
    * admitted: what the board refuses is left out and answered, every time
    * it is asked, so a host that says the same again hears the same. Answers
-   * too whether which filters are held, or held to a value, changed: what
-   * the panels' clicks read, and whether a wired panel runs (`asked`). A
+   * too whether which filters are held, or which of them the board refuses,
+   * changed: what the panels' clicks read, and whether a wired panel runs
+   * (`unheld`). A
    * filter let go keeps its value and is the reader's again.
    */
   hold(held: HeldFilters | null): { refused: Issue[]; moved: boolean } {
@@ -137,8 +140,9 @@ export class FilterValues {
     const grouping = held !== null && held.unit !== undefined;
     const moved = !sameNames(next, this.held) || grouping !== this.heldUnit;
     this.held = next;
-    this.heldAsked = values;
+    this.heldAsked = { ...values };
     this.heldUnit = grouping;
+    this.heldUnitAsked = held?.unit ?? null;
     // What was counted under the held values is counted again under the
     // new ones.
     if (moved) this.candidates.reset();
@@ -352,15 +356,21 @@ export class FilterValues {
     config: DashboardViewConfig,
     current: DashboardFilters,
   ): DashboardFilters {
-    if (this.held.size === 0) return current;
-    const defaults = defaultFilters(config).values;
+    if (this.held.size === 0 && !this.heldUnit) return current;
+    const defaults = defaultFilters(config);
     const values = { ...current.values };
     for (const name of this.held) {
-      const start = this.heldAsked[name] ?? defaults[name];
+      const start = this.heldAsked[name] ?? defaults.values[name];
       if (start === undefined) delete values[name];
       else values[name] = start;
     }
-    return { ...current, values };
+    const asked: DashboardFilters = { ...current, values };
+    if (this.heldUnit) {
+      const unit = this.heldUnitAsked ?? defaults.unit;
+      if (unit === undefined) delete asked.unit;
+      else asked.unit = unit;
+    }
+    return asked;
   }
 
   private readonly fieldsOf = (panel: DataPanelSource) =>

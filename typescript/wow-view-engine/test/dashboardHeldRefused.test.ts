@@ -19,11 +19,13 @@
  * (#9891, the owner's decision of 2026-12-20).
  */
 
+import { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
   type DashboardField,
+  type DashboardTimeGrouping,
   type DashboardPanel,
   type PanelBinding,
   type ViewInstance,
@@ -78,9 +80,11 @@ function panel(
 async function harness(
   fields: DashboardField[] = [REGION],
   wires: PanelBinding[] = [TO_REGION],
+  timeGrouping?: DashboardTimeGrouping,
 ) {
   const config = dashboardConfig({
     fields,
+    ...(timeGrouping ? { timeGrouping } : {}),
     panels: [panel('wired', wires, 0), panel('free', [], 8)],
   });
   const clock = testEnvironment();
@@ -206,5 +210,38 @@ describe('a panel wired to a held filter that holds nothing (#9891)', () => {
     runtime.holdFilters({ values: { stage: ['OPEN', 'SHIPPED'] } });
     await nextTask();
     expect(runtime.valueCandidates('region')).toBeNull();
+  });
+});
+
+describe('what the page holds, asked again as the board is read', () => {
+  it('puts a held unit back once the author’s edit is taken back', async () => {
+    const { DAY, WEEK, MONTH } = AggregationDateUnit;
+    const { runtime } = await harness([REGION], [TO_REGION], {
+      units: [DAY, MONTH],
+      default: DAY,
+    });
+    runtime.holdFilters({ values: {}, unit: MONTH });
+    expect(runtime.getSnapshot().filters.unit).toBe(MONTH);
+    runtime.setBuilding(true);
+    runtime.setTimeGrouping({ units: [DAY, WEEK], default: DAY });
+    runtime.apply();
+    await nextTask();
+    expect(runtime.getSnapshot().filters.unit).toBe(DAY);
+
+    runtime.undo();
+    runtime.apply();
+    await nextTask();
+    expect(runtime.getSnapshot().filters.unit).toBe(MONTH);
+  });
+
+  it('follows the author’s default for a filter held at no value', async () => {
+    const { runtime, state } = await harness();
+    runtime.holdFilters({ values: { region: null } });
+    runtime.setBuilding(true);
+    runtime.setFilterDefault('region', ['CN']);
+    runtime.apply();
+    await nextTask();
+    expect(runtime.getSnapshot().filters.values.region).toEqual(['CN']);
+    expect(state('wired').runtime).not.toBeNull();
   });
 });
