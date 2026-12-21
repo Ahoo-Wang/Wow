@@ -64,7 +64,6 @@ internal object GivenMemberProbe {
         return StateRoundTripProbe.Slot(ownerType, valueType, kotlinType, nullable, read, make, baseline)
     }
 
-    @Suppress("ReturnCount")
     private fun roundTripsKotlin(
         type: JavaType,
         name: String,
@@ -73,8 +72,15 @@ internal object GivenMemberProbe {
     ): Boolean? {
         val ctor = attempt { type.rawClass.kotlin.primaryConstructor } ?: return null
         val direct = ctor.parameters.firstOrNull { it.name == name }
-        if (direct != null) return roundTripsKotlinParam(type, direct, read)
-        if (!matchByEffect) return null
+        return when {
+            direct != null -> roundTripsKotlinParam(type, direct, read)
+            matchByEffect -> roundTripsKotlinByEffect(type, ctor, read)
+            else -> null
+        }
+    }
+
+    @Suppress("ReturnCount")
+    private fun roundTripsKotlinByEffect(type: JavaType, ctor: KFunction<Any>, read: (Any) -> Any?): Boolean? {
         val instance = buildKotlin(type) ?: return null
         val current = attempt { read(instance) }
         val unchanged = StateSnapshotProbe.snapshotOf(type, instance)

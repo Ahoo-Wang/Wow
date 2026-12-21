@@ -208,7 +208,12 @@ internal class AggregateAnalyzer(
                 .forEach { (command, handlers) ->
                     val creates = creationOf(command) != "NONE"
                     AggregateIdResolver.unmarkedId(
-                        command, handlers, creates, generatedPackage, problems, languageVersion,
+                        command,
+                        handlers,
+                        creates,
+                        generatedPackage,
+                        problems,
+                        languageVersion,
                     )?.let { if (creates) problems += it else warnings += it }
                 }
         }

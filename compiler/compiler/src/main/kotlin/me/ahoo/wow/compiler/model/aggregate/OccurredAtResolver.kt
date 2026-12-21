@@ -80,8 +80,9 @@ internal object OccurredAtResolver {
         if (JavaBeans.getterOf(property, command) == null) {
             val packageReason = property.javaPackageReason(generatedPackage)
             when {
-                packageReason != null -> problems += "$where $packageReason: the generated model, in package " +
-                    "$generatedPackage, reads it, so it is public"
+                packageReason != null ->
+                    problems += "$where $packageReason: the generated model, in package " +
+                        "$generatedPackage, reads it, so it is public"
                 property.isPrivate() || property.isProtected() ->
                     problems += "$where is not visible to the generated model: make it public or internal"
             }
