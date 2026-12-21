@@ -64,8 +64,8 @@ const config = analysisConfig({
       x: 'month',
       series: [{ metric: 'orders' }],
       referenceLines: [
-        { statistic: 'average', metric: 'orders' },
-        { statistic: 'median', metric: 'orders' },
+        { axis: 'left', statistic: 'average', metric: 'orders' },
+        { axis: 'left', statistic: 'median', metric: 'orders' },
       ],
       derived: [{ kind: 'trend', metric: 'orders' }],
       extremes: true,
