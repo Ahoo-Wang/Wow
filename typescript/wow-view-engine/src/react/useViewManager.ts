@@ -331,9 +331,11 @@ export function useViewManager(
       const again = async () => {
         const { order } = await engine.preferences(definitionId);
         const rows = latest.current;
+        // Over the stored order joined with the rows: an id the other
+        // writer stored that the list has not read keeps its place.
         const next = planMoveTo(
           ranked(rows.rendered, order),
-          ranked(rows.full, order),
+          ranked([...new Set([...order, ...rows.full])], order),
           rows.audiences,
           id,
           index,
