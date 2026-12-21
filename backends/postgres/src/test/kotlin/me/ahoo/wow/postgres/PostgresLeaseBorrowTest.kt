@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -104,6 +105,16 @@ class PostgresLeaseBorrowTest {
         )
         val started = TimeSource.Monotonic.markNow()
         assertThrows<StorageUnavailableException> { store.renew(group, listOf(0), "node", 30.seconds) }
+        started.elapsedNow().assert().isLessThan(2.seconds)
+    }
+
+    @Test
+    fun `a store's leases are bounded by its operation timeout`(): Unit = runBlocking {
+        val source = pool(connection(), CountDownLatch(1), IntArray(1))
+        val leases = PostgresStore(StoreConfig.of("primary", "postgres"), source, operationTimeout = 300.milliseconds)
+            .leases
+        val started = TimeSource.Monotonic.markNow()
+        assertThrows<StorageUnavailableException> { leases.release(group, 0, "node") }
         started.elapsedNow().assert().isLessThan(2.seconds)
     }
 
