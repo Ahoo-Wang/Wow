@@ -65,9 +65,15 @@ export function actionsOver(
         ? WITHHELD_TARGET
         : (action.available?.(row, context) ?? true);
     // The action itself stays underneath, every member of it read through.
-    // Defined, not assigned, so a frozen action's own `available` is no bar.
+    // Defined, not assigned, so a frozen action's own `available` is no bar;
+    // and as an assigned one would be, so a later reading may wrap it again.
     return Object.create(action, {
-      available: { value: available, enumerable: true },
+      available: {
+        value: available,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      },
     }) as RecordAction;
   });
 }

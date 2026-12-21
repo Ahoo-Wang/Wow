@@ -217,7 +217,16 @@ export function watchedActions(
       }
       rules.form = watchedForm;
     }
-    return Object.assign(Object.create(action) as RecordAction, rules);
+    // Defined, not assigned: a frozen action's own rules are no bar.
+    return Object.create(
+      action,
+      Object.fromEntries(
+        Object.entries(rules).map(([name, value]) => [
+          name,
+          { value, enumerable: true, writable: true, configurable: true },
+        ]),
+      ),
+    ) as RecordAction;
   });
 }
 
