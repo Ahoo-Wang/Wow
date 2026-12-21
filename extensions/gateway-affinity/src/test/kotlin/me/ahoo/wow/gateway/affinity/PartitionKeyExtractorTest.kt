@@ -217,5 +217,87 @@ class PartitionKeyExtractorTest {
             sseHeaders,
             route(),
         ).assert().isNotNull()
+
+        // sse-enabled=false still allows null headers and non-SSE Accept headers.
+        PartitionKeyExtractor.extract(
+            HttpMethod.POST,
+            "/eshop-ordering/order/ord-1/pay-order",
+            null,
+            customRoute,
+        ).assert().isNotNull()
+        val jsonHeaders = HttpHeaders().apply { set(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE) }
+        PartitionKeyExtractor.extract(
+            HttpMethod.POST,
+            "/eshop-ordering/order/ord-1/pay-order",
+            jsonHeaders,
+            customRoute,
+        ).assert().isNotNull()
+    }
+
+    @Test
+    fun `PartitionKey and AffinityAttempt preserve value equality, hashCode and redacted toString`() {
+        val k1 = PartitionKey("ctx", "agg", "secret-id", isRequestKey = false)
+        val k2 = PartitionKey("ctx", "agg", "secret-id", isRequestKey = false, fromHeader = false)
+        (k1 == k1).assert().isTrue()
+        (k1.equals("other")).assert().isFalse()
+        k1.assert().isEqualTo(k2)
+        k1.hashCode().assert().isEqualTo(k2.hashCode())
+        k1.toString().contains("secret-id").assert().isFalse()
+        k1.toString().contains("context=ctx").assert().isTrue()
+        k1.assert().isNotEqualTo(PartitionKey("ctx2", "agg", "secret-id", isRequestKey = false))
+        k1.assert().isNotEqualTo(PartitionKey("ctx", "agg2", "secret-id", isRequestKey = false))
+        k1.assert().isNotEqualTo(PartitionKey("ctx", "agg", "other-id", isRequestKey = false))
+        k1.assert().isNotEqualTo(PartitionKey("ctx", "agg", "secret-id", isRequestKey = true))
+        k1.assert().isNotEqualTo(PartitionKey("ctx", "agg", "secret-id", isRequestKey = false, fromHeader = true))
+
+        val a1 = AffinityAttempt("svc", "ctx", "agg", 7, "node-1")
+        val a2 = AffinityAttempt("svc", "ctx", "agg", 7, "node-1", fromHeader = false)
+        val aNullNode = AffinityAttempt("svc", "ctx", "agg", 7, null)
+        (a1 == a1).assert().isTrue()
+        (a1.equals("other")).assert().isFalse()
+        a1.assert().isEqualTo(a2)
+        a1.hashCode().assert().isEqualTo(a2.hashCode())
+        aNullNode.hashCode().assert().isNotEqualTo(a1.hashCode())
+        a1.toString().contains("serviceId=svc").assert().isTrue()
+        a1.assert().isNotEqualTo(AffinityAttempt("svc2", "ctx", "agg", 7, "node-1"))
+        a1.assert().isNotEqualTo(AffinityAttempt("svc", "ctx2", "agg", 7, "node-1"))
+        a1.assert().isNotEqualTo(AffinityAttempt("svc", "ctx", "agg2", 7, "node-1"))
+        a1.assert().isNotEqualTo(AffinityAttempt("svc", "ctx", "agg", 8, "node-1"))
+        a1.assert().isNotEqualTo(aNullNode)
+        a1.assert().isNotEqualTo(AffinityAttempt("svc", "ctx", "agg", 7, "node-1", fromHeader = true))
+    }
+
+    @Test
+    fun `extract and parseRawPath handle null inputs, name grammar, segment bounds and namespace edges`() {
+        PartitionKeyExtractor.extract(null, "/ctx/agg/id/cmd", HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, null, HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, "", HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, "/wow", HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, "query", HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, "/a", HttpHeaders(), route()).assert().isNull()
+        PartitionKeyExtractor.extract(HttpMethod.POST, "wow/a/b/c", HttpHeaders(), route()).assert().isNull()
+
+        // Context starting with "wow" followed by non-slash is a normal context, not /wow/ namespace.
+        PartitionKeyExtractor.extract(HttpMethod.POST, "/wowx/Agg_1-2/id/cmd", HttpHeaders(), route())
+            .assert().isEqualTo(PartitionKey("wowx", "Agg_1-2", "id", isRequestKey = false, fromHeader = false))
+
+        // Unsupported method, missing header separator, invalid names, extra segments, reserved DELETE & control chars.
+        PartitionKeyExtractor.parseRawPath(HttpMethod.PUT, "/ctx/agg/id/cmd").assert().isNull()
+        PartitionKeyExtractor.parsePartitionKeyHeader("ctx.agg_without_sep").assert().isNull()
+        PartitionKeyExtractor.parseRawPath(HttpMethod.DELETE, "/ctx/agg/query").assert().isNull()
+        listOf(
+            "/",
+            "relative/agg/id/cmd",
+            "/wow/agg/id/cmd",
+            "/1ctx/agg/id/cmd",
+            "/ctx/1agg/id/cmd",
+            "/ctx/agg\$bad/id/cmd",
+            "/ctx/agg/id/cmd/extra",
+            "/ctx/agg/id/cmd\u001F",
+            "/ctx/agg/id/cmd\u007F",
+        ).forEach { path ->
+            PartitionKeyExtractor.parseRawPath(HttpMethod.POST, path)
+                .assert().describedAs("rejected rawPath: $path").isNull()
+        }
     }
 }

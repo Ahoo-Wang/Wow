@@ -75,6 +75,44 @@ class BytesResponseTest {
     }
 
     @Test
+    fun `problemBytesResponse should emit optional second header alongside or without Retry-After`() {
+        val payload = """{"status":503,"title":"Node on standby"}""".toByteArray()
+        val both = problemBytesResponse(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            payload,
+            extraHeaderName = HttpHeaders.RETRY_AFTER,
+            extraHeaderValue = "1",
+            secondHeaderName = "Wow-Route-Hint",
+            secondHeaderValue = "state=unavailable",
+        )
+        both.headers().getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("1")
+        both.headers().getFirst("Wow-Route-Hint").assert().isEqualTo("state=unavailable")
+
+        val secondOnly = problemBytesResponse(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            payload,
+            secondHeaderName = "Wow-Route-Hint",
+            secondHeaderValue = "state=unavailable",
+        )
+        secondOnly.headers().getFirst(HttpHeaders.RETRY_AFTER).assert().isNull()
+        secondOnly.headers().getFirst("Wow-Route-Hint").assert().isEqualTo("state=unavailable")
+        val secondExchange = MockServerWebExchange.from(MockServerHttpRequest.post("/cmd").build())
+        secondOnly.writeTo(secondExchange, emptyContext).block()
+        secondExchange.response.headers.getFirst("Wow-Route-Hint").assert().isEqualTo("state=unavailable")
+
+        val missingValue = problemBytesResponse(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            payload,
+            secondHeaderName = "Wow-Route-Hint",
+            secondHeaderValue = null,
+        )
+        missingValue.headers().getFirst("Wow-Route-Hint").assert().isNull()
+        val missingExchange = MockServerWebExchange.from(MockServerHttpRequest.post("/cmd").build())
+        missingValue.writeTo(missingExchange, emptyContext).block()
+        missingExchange.response.headers.getFirst("Wow-Route-Hint").assert().isNull()
+    }
+
+    @Test
     fun `BytesServerResponse should write headers without body on HEAD or empty payload`() {
         val payload = """{"hello":"world"}""".toByteArray()
         val headExchange = MockServerWebExchange.from(MockServerHttpRequest.head("/doc").build())

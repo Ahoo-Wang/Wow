@@ -83,5 +83,5 @@ class WowRouteHintResponseFilter(
 
     override fun supports(type: HttpHeadersFilter.Type): Boolean = type == HttpHeadersFilter.Type.RESPONSE
 
-    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
+    override fun getOrder(): Int = Ordered.LOWEST_PRECEDENCE - 10
 }

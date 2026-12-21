@@ -25,6 +25,9 @@ import org.springframework.web.server.ServerWebExchange
  * Strips `Wow-Partition-Key` from outbound requests after [WowPartitionAffinityLoadBalancer] has consumed it,
  * preventing older Wow nodes (`PublicRequests` strict `Wow-*` prefix validation) from rejecting the header with 400.
  *
+ * Runs at `Ordered.LOWEST_PRECEDENCE - 10` so it executes strictly before CoSec's `IdentityHeadersFilter`
+ * (`Ordered.LOWEST_PRECEDENCE`).
+ *
  * Enabled by default on every route; opt out per route via `metadata["wow-affinity-strip-key"] = false`.
  */
 @ExperimentalWowApi
@@ -45,5 +48,5 @@ class WowPartitionKeyStripFilter : HttpHeadersFilter, Ordered {
 
     override fun supports(type: HttpHeadersFilter.Type): Boolean = type == HttpHeadersFilter.Type.REQUEST
 
-    override fun getOrder(): Int = 0
+    override fun getOrder(): Int = Ordered.LOWEST_PRECEDENCE - 10
 }

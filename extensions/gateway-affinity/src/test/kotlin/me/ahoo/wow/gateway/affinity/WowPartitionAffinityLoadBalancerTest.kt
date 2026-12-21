@@ -46,6 +46,7 @@ import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.net.URI
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalWowApi::class)
@@ -116,6 +117,7 @@ class WowPartitionAffinityLoadBalancerTest {
         registry: PassiveRouteTableRegistry = PassiveRouteTableRegistry(),
         list: List<ServiceInstance> = instances,
         defaultTenant: String = "(0)",
+        nanoTime: () -> Long = System::nanoTime,
     ): WowPartitionAffinityLoadBalancer {
         val provider = supplierProvider(list)
         return WowPartitionAffinityLoadBalancer(
@@ -125,6 +127,7 @@ class WowPartitionAffinityLoadBalancerTest {
             registry = registry,
             tenantResolver = CoSecGatewayTenantResolver(defaultTenant),
             initialPosition = 0,
+            nanoTime = nanoTime,
         )
     }
 
@@ -497,5 +500,124 @@ class WowPartitionAffinityLoadBalancerTest {
         )
         lb.choose(DefaultRequest(RequestDataContext(RequestData(request, anonAttrs)))).block(Duration.ofSeconds(5))
         anonAttrs[GatewayAffinityConstants.AFFINITY_ATTEMPT_ATTR].assert().isNull()
+    }
+
+    @Test
+    fun `delegates non-RequestDataContext, disabled route, GET and falls back to requestData url`() {
+        val registry = PassiveRouteTableRegistry()
+        val lb = loadBalancer(registry)
+        val reqSlot = Partitioner.slotOfRequest("eshop-ordering", "order", "acme", "req-99")
+        registry.record(serviceId, "eshop-ordering", reqSlot, 64, "ordering-pod-3")
+
+        // Non-RequestDataContext delegates to RR.
+        lb.choose(DefaultRequest("raw-context")).block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+
+        // Missing route or wow-affinity=false delegates to RR.
+        val postReq = MockServerHttpRequest.post("/eshop-ordering/order/ord-1/pay-order").build()
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, mutableMapOf()))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+
+        val disabledAttrs = mutableMapOf<String, Any>(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(false))
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, disabledAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+        disabledAttrs[GatewayAffinityConstants.AFFINITY_ATTEMPT_ATTR].assert().isNull()
+
+        // Non-extractable GET delegates without recording attempt.
+        val getReq = MockServerHttpRequest.get("/eshop-ordering/order/ord-1/state").build()
+        val getAttrs = mutableMapOf<String, Any>(
+            ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+            SecurityContext.KEY to securityContext("alice", "acme"),
+        )
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(getReq, getAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+        getAttrs[GatewayAffinityConstants.AFFINITY_ATTEMPT_ATTR].assert().isNull()
+
+        // Absent GATEWAY_REQUEST_URL_ATTR falls back to requestData.url.rawPath and supports ?requestId hashing.
+        val creationReq = MockServerHttpRequest.post("/eshop-ordering/order/submit-order")
+            .header(GatewayAffinityConstants.PARTITION_KEY_HEADER, "eshop-ordering.order?req-99")
+            .build()
+        val creationAttrs = mutableMapOf<String, Any>(
+            ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+            SecurityContext.KEY to securityContext("alice", "acme"),
+        )
+        val resp = lb.choose(DefaultRequest(RequestDataContext(RequestData(creationReq, creationAttrs))))
+            .block(Duration.ofSeconds(5))!!
+        resp.server!!.host.assert().isEqualTo("10.0.0.3")
+    }
+
+    @Test
+    fun `handles empty instances and read-only attributes safely on normal and retry paths`() {
+        val registry = PassiveRouteTableRegistry()
+        val postReq = MockServerHttpRequest.post("/eshop-ordering/order/ord-1/pay-order").build()
+
+        // Empty instance list returns EmptyResponse on both normal request and retry.
+        val emptyLb = loadBalancer(registry, list = emptyList())
+        val normalAttrs = mutableMapOf<String, Any>(
+            ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+            SecurityContext.KEY to securityContext("alice", "acme"),
+        )
+        emptyLb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, normalAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isFalse()
+        normalAttrs[GatewayAffinityConstants.RETRY_ITERATION_ATTR] = 1
+        emptyLb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, normalAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isFalse()
+
+        // Unmodifiable attributes map safely ignores UnsupportedOperationException on normal and retry paths.
+        val lb = loadBalancer(registry)
+        val roNormal = Collections.unmodifiableMap(
+            mapOf<String, Any>(
+                ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+                SecurityContext.KEY to securityContext("alice", "acme"),
+            ),
+        )
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, roNormal))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+        val roRetry = Collections.unmodifiableMap(
+            mapOf<String, Any>(
+                ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+                GatewayAffinityConstants.RETRY_ITERATION_ATTR to 1,
+            ),
+        )
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, roRetry))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+    }
+
+    @Test
+    fun `handles unresolved owner warn throttle, all-cooled-down fallback and null-id instances`() {
+        val clock = AtomicLong(10_000_000_000L)
+        val registry = PassiveRouteTableRegistry(nanoTime = clock::get)
+        val postReq = MockServerHttpRequest.post("/eshop-ordering/order/ord-1/pay-order").build()
+        val slot = Partitioner.slotOf("eshop-ordering", "order", "acme", "ord-1")
+
+        // Unresolved owner triggers rate-limited WARN (throttled within 60s, re-checked after +61s).
+        val lb = loadBalancer(registry, nanoTime = clock::get)
+        registry.record(serviceId, "eshop-ordering", slot, 64, "ghost-pod")
+        val reqAttrs = mutableMapOf<String, Any>(
+            ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR to route(),
+            SecurityContext.KEY to securityContext("alice", "acme"),
+        )
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+        clock.addAndGet(Duration.ofSeconds(61).toNanos())
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+
+        // Cooled-down ghost-pod skips unresolved warn; all-cooled-down falls back to full list; null-id stays healthy.
+        registry.markCooledDown(serviceId, "ghost-pod")
+        registry.markCooledDown(serviceId, "ordering-pod-1")
+        registry.markCooledDown(serviceId, "ordering-pod-2")
+        registry.markCooledDown(serviceId, "ordering-pod-3")
+        lb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
+            .block(Duration.ofSeconds(5))!!.hasServer().assert().isTrue()
+
+        val nullIdInstance = mockk<ServiceInstance>()
+        every { nullIdInstance.metadata } returns emptyMap()
+        every { nullIdInstance.instanceId } returns null
+        every { nullIdInstance.host } returns "10.0.0.9"
+        val nullIdLb = loadBalancer(registry, list = listOf(node1, nullIdInstance), nanoTime = clock::get)
+        nullIdLb.choose(DefaultRequest(RequestDataContext(RequestData(postReq, reqAttrs))))
+            .block(Duration.ofSeconds(5))!!.server!!.host.assert().isEqualTo("10.0.0.9")
     }
 }

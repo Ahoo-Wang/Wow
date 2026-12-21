@@ -25,10 +25,16 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.command.CommandHandler
 import me.ahoo.wow.http.command.FastCommandHandler
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
@@ -231,6 +237,29 @@ class RouteHintRoutesTest {
         )
         answer.status.assert().isEqualTo(200)
         answer.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
+    }
+
+    @Test
+    fun `isNodeUnavailable matches only node lifecycle refusal codes`() {
+        val ref = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
+        val fn = FunctionInfo(FunctionKind.COMMAND, CONTEXT, "cart", "OpenCart")
+        fun resultWith(code: String?): CommandResult = CommandResult(
+            commandId = "cmd-1",
+            requestId = "req-1",
+            correlationId = "corr-1",
+            ref = ref,
+            hop = Hop.accepted(CONTEXT),
+            function = fn,
+            status = if (code == null) CommandResult.Status.SUCCEEDED else CommandResult.Status.FAILED,
+            signalTime = 0L,
+            error = code?.let { ErrorInfo(it, "msg") },
+        )
+
+        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_STANDBY)).assert().isTrue()
+        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_STARTING)).assert().isTrue()
+        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_CLOSING)).assert().isTrue()
+        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.STORAGE_UNAVAILABLE)).assert().isFalse()
+        CommandHandler.isNodeUnavailable(resultWith(null)).assert().isFalse()
     }
 
     @Test
