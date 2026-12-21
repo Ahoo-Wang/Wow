@@ -21,6 +21,7 @@ import {
 import type {
   AnalysisViewConfig,
   DataViewConfig,
+  PieData,
   TextResolver,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
@@ -156,19 +157,7 @@ function summarizeLoadedPanel(
       });
     }
 
-    if (chart?.type === 'pie') {
-      const total = chart.slices.reduce((sum, slice) => sum + slice.value, 0);
-      return toToolJsonObject({
-        kind: 'analysis',
-        chartType: 'pie',
-        sliceCount: chart.slices.length,
-        total,
-        topSlices: chart.slices.slice(0, MAX_PANEL_SLICES).map(slice => ({
-          category: toToolJson(slice.category),
-          value: slice.value,
-        })),
-      });
-    }
+    if (chart?.type === 'pie') return pieSummary(chart);
 
     return toToolJsonObject({
       kind: 'analysis',
@@ -509,4 +498,26 @@ export function buildDashboardInspect({
     output as unknown as ToolJsonObject,
     resolver,
   ) as unknown as DashboardInspectOutput;
+}
+
+/**
+ * A dashboard panel's pie: its slices above zero, their total, and how many
+ * groups it left out — with no number (`omitted`), or with one not above
+ * zero (`notAboveZero`, #9933) — so the summary never drops a group without
+ * saying so.
+ */
+export function pieSummary(chart: PieData): ToolJsonObject {
+  const total = chart.slices.reduce((sum, slice) => sum + slice.value, 0);
+  return toToolJsonObject({
+    kind: 'analysis',
+    chartType: 'pie',
+    sliceCount: chart.slices.length,
+    total,
+    omitted: chart.omitted ?? 0,
+    notAboveZero: chart.notAboveZero ?? 0,
+    topSlices: chart.slices.slice(0, MAX_PANEL_SLICES).map(slice => ({
+      category: toToolJson(slice.category),
+      value: slice.value,
+    })),
+  });
 }

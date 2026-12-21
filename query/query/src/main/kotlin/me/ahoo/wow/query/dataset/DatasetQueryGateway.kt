@@ -65,6 +65,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.unlessUnavailable
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 
@@ -89,6 +90,13 @@ interface DatasetQueryGateway : QueryGateway {
      * out; `null` for a caller [allowsDescribe] refuses. The policy is asked once for both.
      */
     suspend fun deniedColumns(caller: QueryCaller): DeniedColumns? = effectiveDataset(caller)?.denied
+
+    /**
+     * The [version][QueryModelDescriptor.version] of the descriptor [describe] answers on [entry] the caller [effective]
+     * was taken for ([effectiveDataset]), equal to that describe's `ETag`, with no caller asked about again; `null`
+     * when the dataset's schema or its storage is unavailable now.
+     */
+    suspend fun describeVersion(entry: QueryEntry, effective: EffectiveDataset, defaultListSize: Int?): String?
 }
 
 /** A [DatasetQueryGateway] over [backend], admitting against the schema [schemaProvider] compiles. */
@@ -258,6 +266,14 @@ class DefaultDatasetQueryGateway private constructor(
         }
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = effectiveDataset(caller) != null
+
+    override suspend fun describeVersion(
+        entry: QueryEntry,
+        effective: EffectiveDataset,
+        defaultListSize: Int?,
+    ): String? = unlessUnavailable {
+        effective.applyDescriptor(delegate.describeUnchecked(entry, defaultListSize)).version
+    }
 
     override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = try {
         under(null) { operation ->
@@ -463,6 +479,12 @@ internal class UnavailableDatasetQueryGateway(
         throw unavailable(QueryType.DESCRIBE, caller)
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = effectiveDataset(caller) != null
+
+    override suspend fun describeVersion(
+        entry: QueryEntry,
+        effective: EffectiveDataset,
+        defaultListSize: Int?,
+    ): String? = null
 
     override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? {
         QueryTargets.checkSubject(caller)

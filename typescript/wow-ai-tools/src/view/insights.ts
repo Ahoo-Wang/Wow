@@ -146,6 +146,9 @@ export function extractChartInsights(
         sliceCount: chart.slices.length,
         total,
         omitted: chart.omitted ?? 0,
+        // Groups not above zero are no slice (#9933): the total and the
+        // shares are of the slices above zero, as the drawing's are.
+        notAboveZero: chart.notAboveZero ?? 0,
         topSlices: chart.slices.slice(0, MAX_ITEMS).map(slice => ({
           category: toToolJson(slice.category),
           value: slice.value,
