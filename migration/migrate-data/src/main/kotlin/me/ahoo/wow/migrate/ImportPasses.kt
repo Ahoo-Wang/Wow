@@ -75,6 +75,7 @@ internal class ImportPasses(
                 progress = { out.println(it.render()) },
                 report = out::println,
                 running = running,
+                partitionsOf = config::partitionsOf,
             ).importAll()
         }
         out.println(if (dryRun) "Dry run done: nothing was appended." else "Import done.")
@@ -136,6 +137,7 @@ internal class ImportPasses(
                 progress = { out.println(it.render()) },
                 report = out::println,
                 running = running,
+                partitionsOf = config::partitionsOf,
             ).importAll()
         }
         out.println(

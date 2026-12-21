@@ -283,6 +283,7 @@ internal class CompensationImporter(
     private val progress: (CompensationProgress) -> Unit = {},
     private val report: (String) -> Unit = {},
     private val running: () -> Boolean = { true },
+    private val partitionsOf: suspend (String) -> Int = { logOf(it).partitions },
 ) {
     /** Imports the unresolved executions not yet imported, and marks the import complete. */
     suspend fun importAll(): CompensationProgress {
@@ -418,9 +419,8 @@ internal class CompensationImporter(
         return resolved
     }
 
-    /** The partition of [ref] in its context's V10 log, as the runtime places it. */
     private suspend fun partitionOf(ref: AggregateRef): Int =
-        Partitioner.partitionOf(ref, logOf(ref.type.context).partitions)
+        Partitioner.partitionOf(ref, partitionsOf(ref.type.context))
 
     private suspend fun import(execution: NineXExecutionFailed): Outcome {
         val compensation = plan.compensation

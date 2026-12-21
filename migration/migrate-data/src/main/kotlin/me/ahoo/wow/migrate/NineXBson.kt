@@ -16,12 +16,15 @@ package me.ahoo.wow.migrate
 import me.ahoo.wow.spi.json.WowJson
 import org.bson.BsonUndefined
 import org.bson.Document
+import org.bson.types.Binary
 import org.bson.types.Decimal128
 import org.bson.types.ObjectId
+import org.bson.types.Symbol
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
 import java.util.Date
+import java.util.UUID
 
 /**
  * A 9.x MongoDB value as JSON, both ways: [toNode] reads what the driver read from a 9.x store (its streams, snapshots,
@@ -44,9 +47,20 @@ internal object NineXBson {
         is String -> NODES.stringNode(value)
         is Boolean -> NODES.booleanNode(value)
         is Number -> numberNode(value)
+        else -> extendedNode(value)
+    }
+
+    private fun extendedNode(value: Any): JsonNode = when (value) {
+        is Char -> NODES.stringNode(value.toString())
         is Date -> NODES.numberNode(value.time)
         is ObjectId -> NODES.stringNode(value.toHexString())
-        else -> NODES.stringNode(value.toString())
+        is UUID -> NODES.stringNode(value.toString())
+        is Binary -> NODES.binaryNode(value.data)
+        is ByteArray -> NODES.binaryNode(value)
+        is Symbol -> NODES.stringNode(value.symbol)
+        else -> throw MigrationException(
+            "Unsupported BSON value of type ${value.javaClass.name} cannot be converted to JSON losslessly.",
+        )
     }
 
     private fun numberNode(value: Number): JsonNode = when (value) {
