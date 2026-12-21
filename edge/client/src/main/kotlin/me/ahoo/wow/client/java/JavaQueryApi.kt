@@ -142,7 +142,7 @@ open class JavaRowQueries<R : Any> internal constructor(private val delegate: Ro
 
     /**
      * The rows [query] matches as a resumable stream ([RowQueries.stream]), from after the position [after] when
-     * given; close it (try-with-resources) to stop reading early.
+     * given; always close it (try-with-resources) to cancel the stream and release its underlying connection.
      */
     @JvmOverloads
     fun stream(query: ListQuery, after: String? = null): Stream<Positioned<R>> =

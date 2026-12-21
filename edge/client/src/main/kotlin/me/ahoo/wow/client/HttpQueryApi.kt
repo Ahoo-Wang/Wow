@@ -368,7 +368,7 @@ internal class HttpQueryApi(
             transport.exchange(request(kind, query), Exchange.QUERY)
 
         private fun request(kind: String, query: Any, headers: Map<String, String> = emptyMap()): PeerRequest {
-            val body = QueryProtocolJson.mapper.valueToTree<ObjectNode>(query).put(KIND, kind)
+            val body = QueryFilterCheck.checkQueryPayload(QueryProtocolJson.mapper.valueToTree(query)).put(KIND, kind)
             return PeerRequest(
                 context,
                 path,

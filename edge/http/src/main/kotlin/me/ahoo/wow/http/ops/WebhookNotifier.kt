@@ -70,6 +70,11 @@ class WebhookNotifier(
             "A webhook is an http or https URL; it is not shown, as a URL may hold a credential."
         }
         require(timeout.isPositive()) { "A webhook's timeout is positive." }
+        if (headers.isNotEmpty()) {
+            HttpRequest.newBuilder(uri)
+                .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
+                .build()
+        }
         httpClient = client ?: HttpClient.newBuilder().connectTimeout(timeout.toJavaDuration()).build()
     }
 

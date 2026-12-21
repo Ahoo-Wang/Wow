@@ -49,6 +49,7 @@ import me.ahoo.wow.client.caught
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** The Java facade's every call delegates to the suspending API (decisions D257, D260). */
@@ -182,6 +183,25 @@ class JavaFacadeTest {
             iterator.hasNext().assert().isFalse()
             caught<NoSuchElementException> { iterator.next() }
         }
+    }
+
+    @Test
+    fun `a stream should start lazily and not read ahead into a large buffer (#9832)`() {
+        val emitted = AtomicInteger(0)
+        val counting = mockk<RowQueries<String>> {
+            every { stream(any(), any()) } returns flow {
+                repeat(100) { idx ->
+                    emitted.incrementAndGet()
+                    emit(Positioned.of("row-$idx", "p-$idx"))
+                }
+            }
+        }
+        val stream = JavaRowQueries(counting).stream(ListQuery(all))
+        emitted.get().assert().isEqualTo(0)
+        stream.use {
+            it.findFirst().get().row.assert().isEqualTo("row-0")
+        }
+        emitted.get().assert().isLessThanOrEqualTo(2)
     }
 
     @Test

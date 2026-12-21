@@ -214,12 +214,13 @@ class AccessResolveClient(
         requests: List<AccessResolveRequest>,
     ): Map<AggregateType, AccessResolveResult> {
         if (requests.isEmpty()) return emptyMap()
+        val unique = deduplicateRequests(requests)
         val digest = callerDigestOf(caller)
         val now = timeSource.markNow()
-        val results = LinkedHashMap<AggregateType, AccessResolveResult>(requests.size)
+        val results = LinkedHashMap<AggregateType, AccessResolveResult>(unique.size)
         val misses = ArrayList<AccessResolveRequest>()
 
-        for (req in requests) {
+        for (req in unique) {
             val key = CacheKey(digest, req.aggregate, req.queryType, req.policyVersion)
             val cached = cache[key]
             if (cached != null && now < cached.expiresAt) {
@@ -268,6 +269,23 @@ class AccessResolveClient(
     /** Removes all cached entries. */
     fun invalidateAll() {
         cache.clear()
+    }
+
+    private fun deduplicateRequests(requests: List<AccessResolveRequest>): List<AccessResolveRequest> {
+        val seen = HashMap<AggregateType, AccessResolveRequest>(requests.size)
+        val unique = ArrayList<AccessResolveRequest>(requests.size)
+        for (req in requests) {
+            val prior = seen.putIfAbsent(req.aggregate, req)
+            if (prior == null) {
+                unique += req
+            } else {
+                require(prior == req) {
+                    "Cannot resolve aggregate ${req.aggregate} with conflicting request parameters in one batch " +
+                        "($prior vs $req); resolve distinct query types in separate calls."
+                }
+            }
+        }
+        return unique
     }
 
     /** Current number of entries held in the short-TTL cache. */

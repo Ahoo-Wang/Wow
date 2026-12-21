@@ -163,7 +163,8 @@ internal abstract class GenerateDockerfile : DefaultTask() {
             appendLine("# Build from the service module directory after `./gradlew installDist`:")
             appendLine("#   docker build -f build/wow/docker/Dockerfile -t $service:local .")
             appendLine(
-                "# JDK 25, as Wow recommends to run on; override with `--build-arg BASE_IMAGE=...` or " +
+                "# JDK 25, as Wow recommends to run on; pin by digest in production (e.g. " +
+                    "eclipse-temurin:25-jre-noble@sha256:...) via `--build-arg BASE_IMAGE=...` or " +
                     "`wow { docker { baseImage = \"...\" } }`.",
             )
             appendLine("ARG BASE_IMAGE=$baseImage")
@@ -200,6 +201,7 @@ internal abstract class GenerateDockerfile : DefaultTask() {
             appendLine("      esac; \\")
             appendLine("    done && \\")
             appendLine("    find /stage/deps/lib -type f -exec chmod 0644 {} + && \\")
+            appendLine("    chmod -R a+rX /stage/deps /stage/app && \\")
             appendLine("    find /stage/deps -exec touch -d '@0' {} +")
         }
 
@@ -215,8 +217,8 @@ internal abstract class GenerateDockerfile : DefaultTask() {
             appendLine("# A numeric user, so the pod's runAsNonRoot can verify it.")
             appendLine("RUN groupadd -r -g 10001 appgroup && useradd -r -u 10001 -g appgroup appuser")
             appendLine()
-            appendLine("COPY --from=build --chown=10001:10001 /stage/deps \${WORK_HOME}")
-            appendLine("COPY --from=build --chown=10001:10001 /stage/app \${WORK_HOME}")
+            appendLine("COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}")
+            appendLine("COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}")
             appendLine()
             appendLine("WORKDIR \${WORK_HOME}")
             appendLine("EXPOSE $httpPort $internalPort")

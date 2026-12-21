@@ -39,8 +39,9 @@ import org.gradle.api.provider.Property
  */
 abstract class WowDockerExtension {
     /**
-     * The base JDK runtime image (`ARG BASE_IMAGE=…`); defaults to `eclipse-temurin:25-jre-noble`. Override in the
-     * build or at image build time (`docker build --build-arg BASE_IMAGE=…`).
+     * The base JDK runtime image (`ARG BASE_IMAGE=…`); defaults to `eclipse-temurin:25-jre-noble`. Pin by digest
+     * (e.g. `eclipse-temurin:25-jre-noble@sha256:…`) in production for reproducible builds, either here or at image
+     * build time (`docker build --build-arg BASE_IMAGE=…`).
      */
     abstract val baseImage: Property<String>
 

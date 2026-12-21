@@ -139,6 +139,20 @@ class WebhookNotifierTest {
     }
 
     @Test
+    fun `restricted or malformed headers should be refused when constructing WebhookNotifier (#9898)`() {
+        for (bad in listOf(
+            mapOf("Host" to "evil.example"),
+            mapOf("Content-Length" to "10"),
+            mapOf("Connection" to "keep-alive"),
+            mapOf("X-Token" to "ok\r\nX-Injected: bad"),
+            mapOf("Bad Header" to "value"),
+        )) {
+            failureOf { WebhookNotifier(uri, headers = bad) }.assert()
+                .isInstanceOf(IllegalArgumentException::class.java)
+        }
+    }
+
+    @Test
     fun `a failure on a value should leave the service without the value, by either format and the ops routes`(): Unit =
         runBlocking {
             // #6588: the probe's cases, a card number or an address where a number goes, with the reasons they park with.
