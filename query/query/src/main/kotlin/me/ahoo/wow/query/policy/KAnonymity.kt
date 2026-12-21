@@ -122,8 +122,8 @@ private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
  * query declares for such a set is reused (keeping the caller's metric intact); the others are appended under
  * non-colliding aliases stripped from emitted buckets, or the query is refused with 400 when they do not fit
  * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count reaches the minimum and each other
- * count is 0 or reaches it; the caller's own `HAVING`, when an `AND`, keeps its depth. [KAnonymityPlan.hides] checks
- * each row again.
+ * count is 0 or reaches it; the caller's own `HAVING`, when an `AND`, keeps its depth, while a non-`AND` `HAVING`
+ * already at [AggregationQuery.MAX_EXPRESSION_DEPTH] is refused with 400. [KAnonymityPlan.hides] checks each row again.
  */
 internal fun enforceKAnonymity(
     query: AggregationQuery,
@@ -164,13 +164,7 @@ internal fun enforceKAnonymity(
     val countAlias = aliases.first()
     val filteredCountAliases = aliases.drop(1)
     val combinedHaving = if (query.groupBy.isNotEmpty()) {
-        val minimum = minGroupCount.toLong()
-        val noneOrEnough = filteredCountAliases.map {
-            HavingExpression.or(HavingExpression.eq(it, 0L), HavingExpression.gte(it, minimum))
-        }
-        val own = (query.having as? HavingExpression.And)?.operands ?: listOfNotNull(query.having)
-        val bounds = own + HavingExpression.gte(countAlias, minimum) + noneOrEnough
-        bounds.singleOrNull() ?: HavingExpression.and(*bounds.toTypedArray())
+        combineHaving(query.having, countAlias, filteredCountAliases, minGroupCount.toLong())
     } else {
         query.having
     }
@@ -184,4 +178,39 @@ internal fun enforceKAnonymity(
         having = combinedHaving,
     )
     return KAnonymityPlan(rewritten, countAlias, filteredCountAliases, added.map { it.alias })
+}
+
+private fun combineHaving(
+    having: HavingExpression?,
+    countAlias: String,
+    filteredCountAliases: List<String>,
+    minimum: Long,
+): HavingExpression {
+    val noneOrEnough = filteredCountAliases.map {
+        HavingExpression.or(HavingExpression.eq(it, 0L), HavingExpression.gte(it, minimum))
+    }
+    val own = (having as? HavingExpression.And)?.operands ?: listOfNotNull(having)
+    val bounds = own + HavingExpression.gte(countAlias, minimum) + noneOrEnough
+    val combined = bounds.singleOrNull() ?: HavingExpression.and(*bounds.toTypedArray())
+    if (combined.depth() > AggregationQuery.MAX_EXPRESSION_DEPTH) {
+        throw QueryRequestException(
+            message = "Aggregation query having expression reaches depth " +
+                "${AggregationQuery.MAX_EXPRESSION_DEPTH} and cannot be wrapped with a minimum group count " +
+                "predicate: flatten the having expression or use a top-level AND.",
+            code = QueryErrorCodes.INVALID_REQUEST,
+            name = "having",
+            problem = QueryErrors.INVALID,
+        )
+    }
+    return combined
+}
+
+private fun HavingExpression.depth(): Int = when (this) {
+    is HavingExpression.And -> 1 + (operands.maxOfOrNull { it.depth() } ?: 0)
+    is HavingExpression.Or -> 1 + (operands.maxOfOrNull { it.depth() } ?: 0)
+    is HavingExpression.Condition,
+    is HavingExpression.Between,
+    is HavingExpression.In,
+    is HavingExpression.IsNull,
+    -> 1
 }

@@ -21,8 +21,12 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.DateDiffUnit
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryValueType
@@ -32,6 +36,7 @@ import me.ahoo.wow.query.schema.objectFixture
 import me.ahoo.wow.query.schema.scalarFixture
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 
 /** What the minimum group count counts a metric's records by, and how a row is judged by those counts. */
@@ -104,5 +109,42 @@ class KAnonymityTest {
             fieldCapabilities = setOf(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_NUMERIC),
         )
         proven.mayBeEmpty(QueryField("amount")).assert().isFalse()
+    }
+
+    @Test
+    fun `a non-AND having already at maximum depth is refused with 400 while top-level AND keeps its depth`() {
+        var nested: HavingExpression = HavingExpression.gt("n", 1L)
+        repeat(AggregationQuery.MAX_EXPRESSION_DEPTH - 2) {
+            nested = HavingExpression.and(nested)
+        }
+        val leaves = listOf(
+            nested,
+            HavingExpression.between("n", 1L, 10L),
+            HavingExpression.isIn("n", 1L, 2L),
+            HavingExpression.isNull("n"),
+        )
+        val groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch"))
+        val metrics = listOf(AggregationMetric.Count("n"))
+
+        val deepOr = AggregationQuery(
+            groupBy = groupBy,
+            metrics = metrics,
+            having = HavingExpression.or(*leaves.toTypedArray()),
+        )
+        val refused = assertThrows<QueryRequestException> {
+            enforceKAnonymity(deepOr, 3) { false }
+        }
+        refused.code.assert().isEqualTo(QueryErrorCodes.INVALID_REQUEST)
+        refused.errorCode.assert().isEqualTo(QueryErrors.INVALID)
+        refused.violations.single().path.assert().isEqualTo("having")
+
+        val deepAnd = AggregationQuery(
+            groupBy = groupBy,
+            metrics = metrics,
+            having = HavingExpression.and(*leaves.toTypedArray()),
+        )
+        val plan = enforceKAnonymity(deepAnd, 3) { false }
+        val combined = plan.query.having as HavingExpression.And
+        combined.operands.assert().contains(HavingExpression.gte("n", 3L))
     }
 }

@@ -22,6 +22,7 @@ import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
@@ -30,8 +31,8 @@ import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
-import me.ahoo.wow.compiler.model.KotlinNames
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
+import me.ahoo.wow.compiler.model.symbol.aliasFiles
 import me.ahoo.wow.compiler.model.symbol.allSupertypesBfs
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.annotationClass
@@ -46,45 +47,6 @@ import me.ahoo.wow.compiler.model.symbol.jsonPropertiesIn
 import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.AccessAttributeName
-import me.ahoo.wow.manifest.QueryFieldNames
-
-/**
- * An access attribute of an aggregate, a state member marked `@Access`: the generated model reads it in
- * `access(<State>Access.<constant>) { state -> … }`. [member] is the member's name and [property] whether it is a
- * property, read without a call; [name] the attribute's published name; [valueType] the Kotlin class of each value
- * (`kotlin.String`, an enum's qualified name); [type] its Manifest type (`STRING`, `INTEGER`, `BOOLEAN`); [multiple]
- * whether it holds several values and [nullable] whether a single one may be absent; [internalValue] whether the class
- * of its values is internal, so its reference is. A member whose values are a value class wrapping one of those
- * (`@JvmInline value class DepartmentId(val value: String)`) publishes the wrapped value, which [unwrap], the value
- * class's property, reads.
- */
-internal data class AccessBinding(
-    val member: String,
-    val property: Boolean,
-    val name: String,
-    val valueType: String,
-    val type: String,
-    val multiple: Boolean,
-    val internalValue: Boolean = false,
-    val nullable: Boolean = false,
-    val unwrap: String? = null,
-) {
-    /** The constant of `<State>Access` that holds its reference: [name] in upper snake case, as a query field's. */
-    val constant: String get() = QueryFieldNames.upperSnake(name)
-
-    /** How the generated model reads the attribute's value from `state`: the member, its value classes unwrapped. */
-    val read: String
-        get() {
-            val member = KotlinNames.quoted(member).let { if (property) "state.$it" else "state.$it()" }
-            val unwrap = unwrap?.let(KotlinNames::quoted)
-            return when {
-                unwrap == null -> member
-                multiple -> "$member.map { it.$unwrap }"
-                nullable -> "$member?.$unwrap"
-                else -> "$member.$unwrap"
-            }
-        }
-}
 
 /**
  * Finds and checks the `@Access` members of an aggregate's state, its own and inherited ones: properties and functions
@@ -276,6 +238,7 @@ internal object AccessResolver {
             value.scalar.internal,
             value.nullable,
             value.scalar.unwrap,
+            value.scalar.originFiles,
         )
     }
 
@@ -285,7 +248,8 @@ internal object AccessResolver {
     /**
      * A scalar an attribute takes: the [kotlinType] of its published values, their Manifest [type], whether the class
      * is [internal], and, for a value class wrapping one, the property that [unwrap]s it; [sensitive] names what makes
-     * its values `@Sensitive`, null when nothing does.
+     * its values `@Sensitive`, null when nothing does; [originFiles] tracks any type-alias, value-class, or enum source
+     * files that contributed to it.
      */
     private data class Scalar(
         val kotlinType: String,
@@ -293,28 +257,36 @@ internal object AccessResolver {
         val internal: Boolean = false,
         val unwrap: String? = null,
         val sensitive: String? = null,
-    )
+        val originFiles: List<KSFile> = emptyList(),
+    ) {
+        fun withOriginFiles(files: List<KSFile>): Scalar =
+            if (files.isEmpty()) this else copy(originFiles = (files + originFiles).distinct())
+    }
 
     /**
      * The value of an attribute of [type]: a scalar ([scalarOf]), nullable for none, or a collection of
      * non-null scalars, itself not nullable; null for any other type.
      */
     private fun valueOf(type: KSType, problems: MutableList<String>): Value? {
+        val outerAliases = type.aliasFiles()
         val resolved = type.expanded()
         if (resolved.qualifiedName !in COLLECTIONS) {
-            return scalarOf(
-                resolved,
-                problems
-            )?.let { Value(it, multiple = false, nullable = resolved.isMarkedNullable) }
+            return scalarOf(resolved, problems)?.let {
+                Value(it.withOriginFiles(outerAliases), multiple = false, nullable = resolved.isMarkedNullable)
+            }
         }
         if (resolved.isMarkedNullable) {
             return null
         }
-        val element = resolved.arguments.singleOrNull()?.type?.resolve()?.expanded() ?: return null
+        val rawElement = resolved.arguments.singleOrNull()?.type?.resolve() ?: return null
+        val elementAliases = rawElement.aliasFiles()
+        val element = rawElement.expanded()
         if (element.isMarkedNullable) {
             return null
         }
-        return scalarOf(element, problems)?.let { Value(it, multiple = true, nullable = false) }
+        return scalarOf(element, problems)?.let {
+            Value(it.withOriginFiles(outerAliases + elementAliases), multiple = true, nullable = false)
+        }
     }
 
     /**
@@ -329,7 +301,13 @@ internal object AccessResolver {
         }
         if (declaration.classKind == ClassKind.ENUM_CLASS) {
             val sensitive = sensitiveValueTypeOf(declaration, problems)
-            return Scalar(declaration.sourceName()!!, "STRING", declaration.isModuleInternal(), sensitive = sensitive)
+            return Scalar(
+                declaration.sourceName()!!,
+                "STRING",
+                declaration.isModuleInternal(),
+                sensitive = sensitive,
+                originFiles = listOfNotNull(declaration.containingFile),
+            )
         }
         return if (wrapped) null else wrappedBy(declaration, problems)
     }
@@ -347,18 +325,21 @@ internal object AccessResolver {
         val property = declaration.getDeclaredProperties()
             .firstOrNull { it.simpleName.asString() == parameter.name?.asString() }
             ?.takeIf { it.isVisibleToModel() } ?: return null
-        val wrapped = property.type.resolve().expanded().takeUnless { it.isMarkedNullable } ?: return null
+        val rawWrapped = property.type.resolve()
+        val wrapped = rawWrapped.expanded().takeUnless { it.isMarkedNullable } ?: return null
         val name = declaration.simpleName.asString()
         val sensitive = when {
             declaration.isSensitive() -> name
             else -> jsonValueSensitivityOf(declaration, problems)
                 ?: sensitivityOf(declaration, property)?.let { "$name.${property.simpleName.asString()}" }
         }
+        val wrapperFiles = listOfNotNull(declaration.containingFile) + rawWrapped.aliasFiles()
         return scalarOf(wrapped, problems, wrapped = true)?.let {
             it.copy(
                 internal = it.internal || declaration.isModuleInternal(),
                 unwrap = property.simpleName.asString(),
                 sensitive = sensitive ?: it.sensitive,
+                originFiles = (wrapperFiles + it.originFiles).distinct(),
             )
         }
     }
