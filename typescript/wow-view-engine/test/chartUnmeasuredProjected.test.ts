@@ -191,7 +191,9 @@ describe('a sum of several currencies, in a bucket the source filled', () => {
     ]);
   });
 
-  it('is no slice, counted, beside the empty day’s slice of 0', () => {
+  // The empty day's known 0 is no slice either since #9933: not above zero,
+  // counted apart from the day with no number.
+  it('is no slice, counted, apart from the empty day’s 0', () => {
     expect(
       project(
         [TOTAL],
@@ -200,11 +202,9 @@ describe('a sum of several currencies, in a bucket the source filled', () => {
       ),
     ).toEqual({
       type: 'pie',
-      slices: [
-        { category: D1, value: 4 },
-        { category: D3, value: 0 },
-      ],
+      slices: [{ category: D1, value: 4 }],
       omitted: 1,
+      notAboveZero: 1,
     });
   });
 });

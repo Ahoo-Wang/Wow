@@ -2853,6 +2853,7 @@ export type Picked = ChartType | 'table';
 
 // @public
 export interface PieData {
+    notAboveZero?: number;
     omitted?: number;
     // (undocumented)
     slices: PieSlice[];

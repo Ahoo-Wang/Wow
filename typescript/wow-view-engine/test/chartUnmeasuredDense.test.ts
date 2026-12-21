@@ -105,8 +105,8 @@ const first = <T extends { x?: unknown }>(items: readonly T[]) =>
  * No mark for a bucket the source answered empty. A boxplot's and a
  * candle's numbers never add (validation holds them to five numbers and to
  * OHLC), so over no records they have none, and left out is right. A
- * treemap's known 0 has no area: left out as not above zero, not as a
- * group without a number (past the table).
+ * treemap's and a pie's known 0 has no area: left out as not above zero,
+ * not as a group without a number (past the table; a pie since #9933).
  */
 const LEFT_OUT: readonly number[] = [];
 
@@ -146,8 +146,12 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] | string } = {
         (data as Data<'pie'>).slices
           .filter(slice => slice.category === D1)
           .map(slice => slice.value),
-      told: data => (data as Data<'pie'>).omitted,
-      empty: [0],
+      // Left out either way: a known 0 as not above zero (#9933), a null
+      // as no number.
+      told: data =>
+        ((data as Data<'pie'>).omitted ?? 0) +
+        ((data as Data<'pie'>).notAboveZero ?? 0),
+      empty: LEFT_OUT,
     },
   ],
   heatmap: 'two axes are two groups',

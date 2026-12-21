@@ -365,6 +365,7 @@ export function pieOption(
     adds &&
     whole > 0 &&
     !data.omitted &&
+    !data.notAboveZero &&
     cutShort !== true &&
     data.slices.every(slice => slice.value >= 0)
       ? {

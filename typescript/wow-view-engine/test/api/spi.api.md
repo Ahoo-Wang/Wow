@@ -2146,6 +2146,7 @@ interface ParallelSpec {
 
 // @public
 interface PieData {
+    notAboveZero?: number;
     omitted?: number;
     // (undocumented)
     slices: PieSlice[];
