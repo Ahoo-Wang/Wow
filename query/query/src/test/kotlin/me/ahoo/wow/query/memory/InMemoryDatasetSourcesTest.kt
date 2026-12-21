@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -57,6 +58,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.access.AccessValues
@@ -299,11 +301,30 @@ class InMemoryDatasetSourcesTest {
                 .assert().isEqualTo("Zed")
             // A row without the source's record column, or without an attribute the restriction compares: refused.
             val recordless = row("x2", "east", customer = "u-1", name = "Zed").apply { remove("__access_c__raw") }
-            assertThrows<Exception> { masking(EqualFilter(owner, "u-1"), listOf(recordless)).read() }
+            assertThrows<QuerySchemaValidationException> {
+                masking(
+                    EqualFilter(owner, "u-1"),
+                    listOf(recordless)
+                ).read()
+            }
                 .message.assert().contains("__access_c__raw")
+            // Whatever the restriction: none (a service's call), or one that admits nothing.
+            assertThrows<QuerySchemaValidationException> { masking(MatchAllFilter, listOf(recordless)).read() }
+            assertThrows<QuerySchemaValidationException> { masking(MatchNoneFilter, listOf(recordless)).read() }
             val attributeless = row("x3", "east", customer = "u-1", name = "Zed").apply { remove("__access_c_owner") }
-            assertThrows<Exception> { masking(EqualFilter(owner, "u-1"), listOf(attributeless)).read() }
+            assertThrows<QuerySchemaValidationException> {
+                masking(EqualFilter(owner, "u-1"), listOf(attributeless)).read()
+            }
                 .message.assert().contains("__access_c_owner")
+            // An array attribute: IN admits a record holding any of the values, as PostgreSQL's overlap does.
+            val labelled = row("x4", "east", customer = "u-1", name = "Zed").apply {
+                putArray("__access_c_labels").add("gold").add("vip")
+            }
+            val labels = QueryField("labels")
+            masking(InFilter(labels, listOf("vip", "new")), listOf(labelled)).read().getValue("x4")
+                .get("customer_name").stringValue().assert().isEqualTo("Zed")
+            masking(InFilter(labels, listOf("new")), listOf(labelled)).read().getValue("x4")
+                .get("customer_name").isNull.assert().isTrue()
             // A masked column sorts as the NULL it is to the caller.
             gatewayOf(datasetOf(orders, customers())).listResult(
                 ListQuery(
@@ -330,6 +351,21 @@ class InMemoryDatasetSourcesTest {
         )
         assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(datasetOf(orders, nested)) }
             .message.assert().contains("customer.name")
+        // Nor one no field declares.
+        val undeclared = customers().let {
+            QueryDatasetAccessSource.of(
+                alias = it.alias,
+                aggregate = it.aggregate,
+                role = it.role,
+                mode = it.mode,
+                accessColumnPrefix = it.accessColumnPrefix,
+                rawAccessColumn = it.rawAccessColumn,
+                dependentColumns = setOf("customer_nmae"),
+                accessRule = it.accessRule,
+            )
+        }
+        assertThrows<IllegalArgumentException> { InMemoryDatasetStorage().binding(datasetOf(orders, undeclared)) }
+            .message.assert().contains("customer_nmae")
     }
 
     @Test

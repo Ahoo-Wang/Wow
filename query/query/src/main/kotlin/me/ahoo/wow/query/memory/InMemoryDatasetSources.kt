@@ -39,10 +39,11 @@ import tools.jackson.databind.node.ObjectNode
  *   is `NULL` to the caller (an array an empty one);
  * - a `REFERENCE_ONLY` source restricts nothing.
  *
- * An attribute is compared as PostgreSQL compares its inlined column: a `NULL` one holds no value, so `EXISTS` reads
- * whether it has one; the comparisons are the in-memory evaluator's, as for the access record of an aggregate a dataset
- * is bound to. A row that lacks a source's inlined column it reads is refused, as the SQL backends refuse a view that
- * lacks it, and no inlined access column is answered.
+ * An attribute is compared on its inlined column: a `NULL` one holds no value, so `EXISTS` reads whether it has one,
+ * as on PostgreSQL; the comparisons are the in-memory evaluator's, as for the access record of an aggregate a dataset is
+ * bound to, so `CONTAINS_ALL` answers as on ClickHouse where the two differ (nothing to contain, or a scalar
+ * attribute). A row that lacks a governed source's record column, or an attribute column a restriction compares, is
+ * refused, as the SQL backends refuse a view that lacks it, and no inlined access column is answered.
  */
 internal class InMemoryDatasetSources private constructor(
     private val table: String,
@@ -60,6 +61,9 @@ internal class InMemoryDatasetSources private constructor(
      * restrictions of the sources are taken out of it.
      */
     fun view(rows: List<ObjectNode>, filter: FilterExpression, filters: InMemoryFilters): View {
+        // Every row holds the record column of every governed source, whatever the restriction, as PostgreSQL
+        // resolves them before it reads a row.
+        rows.forEach { row -> governed.forEach { row.unmatched(it) } }
         val (restrictions, remaining) = DatasetAccessSql.extractSourceRestrictions(filter)
         val (masks, restricts) = governed.partition(DatasetAccessSql::isMaskSource)
         val read = rows.filter { row ->
@@ -157,9 +161,11 @@ internal class InMemoryDatasetSources private constructor(
          */
         fun of(dataset: QueryDataset, table: String): InMemoryDatasetSources? {
             val sources = dataset.scope.accessSources.takeIf { it.isNotEmpty() } ?: return null
+            val declared = dataset.declaration.fields.keys.map { it.path }
             maskedColumnsOf(dataset).forEach { column ->
-                require('.' !in column) {
-                    "Dataset [${dataset.name}] masks [$column], which is no column of the in-memory table [$table]'s rows."
+                require('.' !in column && column in declared && declared.none { it.startsWith("$column.") }) {
+                    "Dataset [${dataset.name}] masks [$column], which is no declared column of the in-memory table " +
+                        "[$table]'s rows with nothing declared below it."
                 }
             }
             return InMemoryDatasetSources("the in-memory table $table", sources)
