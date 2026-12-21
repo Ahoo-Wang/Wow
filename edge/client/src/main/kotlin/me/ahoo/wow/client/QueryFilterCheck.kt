@@ -50,7 +50,7 @@ internal object QueryFilterCheck {
         val op = node.get(FIELD_OP)?.takeIf { it.isString }?.asString()
         if (op in SCALAR_EQUALITY_OPS) {
             val value = node.get(FIELD_VALUE)
-            require(value == null || !value.isContainerNode) {
+            require(value == null || (!value.isArray && !value.isObject)) {
                 "Filter operator '$op' requires a JSON scalar value over HTTP; use 'in', 'contains', or " +
                     "'containsAll' for arrays."
             }
