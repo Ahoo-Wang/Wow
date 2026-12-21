@@ -209,9 +209,10 @@ function heldOf(
   ) {
     return 'kept';
   }
-  return holdsNothing(field?.default) && holdsNothing(filters.values[name])
-    ? null
-    : 'clearable';
+  // A default is the user's to clear: a tool gives none to a filter that
+  // hides its value (`hiddenDefaultRefusal`).
+  if (!holdsNothing(field?.default)) return 'kept';
+  return holdsNothing(filters.values[name]) ? null : 'clearable';
 }
 
 function saidOf(
@@ -300,7 +301,7 @@ function lostWireError(
               'Read the board again with view_inspect once the panel has loaded.',
             ]),
         canClear
-          ? 'Clear the filter first (set_filter with filterValue: null, and manage_filter update with defaultValue: null), or ask the user to make this change in the interface.'
+          ? 'Clear the filter first (set_filter with filterValue: null), or ask the user to make this change in the interface.'
           : 'Ask the user to make this change in the interface.',
       ].join(' '),
     },

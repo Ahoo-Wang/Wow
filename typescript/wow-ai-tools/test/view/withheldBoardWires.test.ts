@@ -524,4 +524,39 @@ describe('a board’s filter wired to a withheld field', () => {
       }),
     ).toMatchObject({ ok: false, code: 'invalid_arguments' });
   });
+
+  it('takes no default from a tool, whatever the value, and answers alike', async () => {
+    const answersOn = async (config: Partial<DashboardViewConfig>) => {
+      const { call, runtime } = await openBoard(config);
+      const before = structuredClone(runtime.getSnapshot().draft);
+      const edit = (filterSpec: ToolJsonObject) =>
+        call('dashboard_control', {
+          action: 'manage_filter',
+          filterSpec: { name: 'who', ...filterSpec },
+        });
+      const answers = [
+        await edit({ op: 'update', defaultValue: [PHONE] }),
+        await edit({ op: 'update', defaultValue: ['13900000000'] }),
+        await edit({ op: 'update', defaultValue: null }),
+        await edit({ op: 'update', multiple: false }),
+        await edit({ op: 'update', multiple: true }),
+        await edit({ op: 'retype', type: 'number' }),
+      ];
+      // Nothing the board holds moved: no default, no step, nothing unsaved.
+      expect(runtime.getSnapshot().draft).toEqual(before);
+      // What is not the default is still the tool's to change.
+      expect(await edit({ op: 'update', required: true })).toMatchObject({
+        ok: true,
+      });
+      return answers;
+    };
+    const held = await answersOn(withDefault());
+    const none = await answersOn(board());
+    for (const answer of [...held, ...none])
+      expect(answer).toMatchObject({ ok: false, code: 'forbidden' });
+    // One answer to a default, whatever the value and whatever the board
+    // holds; a retype is refused first for the wire it would lose.
+    for (const answer of [...held.slice(0, 5), ...none.slice(0, 5)])
+      expect(answer).toEqual(held[0]);
+  });
 });
