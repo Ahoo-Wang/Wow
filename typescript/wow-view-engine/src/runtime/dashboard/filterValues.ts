@@ -87,6 +87,8 @@ export class FilterValues {
   private readonly candidates: FilterCandidates;
   /** The filters the host holds, by name (`hold`). */
   private held: ReadonlySet<string> = new Set();
+  /** The held filters the host holds to a value, its own or a default. */
+  private holding: ReadonlySet<string> = new Set();
   /** Whether the host holds the time grouping too. */
   private heldUnit = false;
   /** The reads `askLabels` asked last. */
@@ -123,26 +125,31 @@ export class FilterValues {
    * unit picked — leave them as they are. The values go in at once, as
    * admitted: what the board refuses is left out and answered, every time
    * it is asked, so a host that says the same again hears the same. Answers
-   * too whether which filters are held changed, which is what the panels'
-   * clicks read. A filter let go keeps its value and is the reader's again.
+   * too whether which filters are held, or held to a value, changed: what
+   * the panels' clicks read, and whether a wired panel runs (`asked`). A
+   * filter let go keeps its value and is the reader's again.
    */
   hold(held: HeldFilters | null): { refused: Issue[]; moved: boolean } {
     const values = held?.values ?? {};
     const next = new Set(Object.keys(values));
     const grouping = held !== null && held.unit !== undefined;
+    const applied = this.host.applied();
+    const defaults = defaultFilters(applied);
+    const holding = new Set(
+      [...next].filter(name => (values[name] ?? defaults.values[name]) != null),
+    );
     const moved =
-      next.size !== this.held.size ||
-      [...next].some(name => !this.held.has(name)) ||
+      !sameNames(next, this.held) ||
+      !sameNames(holding, this.holding) ||
       grouping !== this.heldUnit;
     this.held = next;
+    this.holding = holding;
     this.heldUnit = grouping;
     // What was counted under the held values is counted again under the
     // new ones.
     if (moved) this.candidates.reset();
 
-    const applied = this.host.applied();
     const current = this.host.current();
-    const defaults = defaultFilters(applied);
     const from = current.from ? { ...current.from } : undefined;
     const wanted: DashboardFilters = {
       ...current,
@@ -173,6 +180,15 @@ export class FilterValues {
   /** Whether the host holds this filter (`hold`). */
   holds(name: string): boolean {
     return this.held.has(name);
+  }
+
+  /**
+   * Whether the host holds this filter to a value (`hold`): one the board
+   * did not take leaves the filter holding nothing, and a panel wired to it
+   * then does not run (`boardPanels`, #9891).
+   */
+  asked(name: string): boolean {
+    return this.holding.has(name);
   }
 
   /** Whether the host holds the time grouping unit (`hold`). */
@@ -444,4 +460,8 @@ export class FilterValues {
 /** What a reader's command on a filter the host holds is answered with. */
 function heldIssue(name: string): Issue {
   return issue('dashboard.filter.held', ['filters', name], { field: name });
+}
+
+function sameNames(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every(name => b.has(name));
 }

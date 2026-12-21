@@ -1,4 +1,4 @@
-# Issue codes — 542.
+# Issue codes — 543.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -225,6 +225,7 @@ dashboard.field.options-empty
 dashboard.field.required-no-default
 dashboard.fields.too-many
 dashboard.filter.held
+dashboard.filter.held-unheld
 dashboard.filter.unknown
 dashboard.grid.unsupported
 dashboard.grouping.kept

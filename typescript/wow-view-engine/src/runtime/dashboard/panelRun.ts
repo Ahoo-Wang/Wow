@@ -25,6 +25,7 @@ import type {
 import {
   isEmptyFilter,
   isPlainObject,
+  issue,
   mergeFilters,
   type FieldKindRegistry,
 } from '../../filter/index.js';
@@ -32,6 +33,7 @@ import {
   bindingsOf,
   boardCondition,
   filterReach,
+  filtersOf,
   isViewPanel,
   mapGlobalFilter,
   panelFilterTree,
@@ -224,6 +226,8 @@ interface BoardPanelsHost {
   tab: string | null;
   filters: DashboardFilters;
   held(name: string): boolean;
+  /** Whether the host holds this filter to a value (`FilterValues.asked`). */
+  asked(name: string): boolean;
   viewOf(panel: DashboardViewPanel): PanelView | null;
   /** A data panel on the tab shown, its child brought in line with it. */
   run(panel: DashboardViewPanel, index: number, own: Issue[]): PanelOutcome;
@@ -253,7 +257,10 @@ export function boardPanels(host: BoardPanelsHost): DashboardPanelState[] {
     // Admission reports an entry that is no panel at its index; there is
     // no id to build a state under, and nothing to run.
     if (!isPlainObject(panel)) return [];
-    const own = issues.filter(found => panelOf(found) === index);
+    const own = [
+      ...issues.filter(found => panelOf(found) === index),
+      ...(isViewPanel(panel) ? unheld(host, panel, index) : []),
+    ];
     const on = panelTab(applied, panel);
     const shown = on === tab;
     const data = isViewPanel(panel) ? panel : null;
@@ -372,4 +379,30 @@ function panelReach(
       ? regrouped(view.config, view.definition, filters.unit, []).grouping
       : null,
   };
+}
+
+/**
+ * A wire to a filter the host holds to a value that the board did not take
+ * — refused as held, or no longer valid after an author's edit — so it
+ * holds nothing: the panel does not run without the condition the page
+ * holds it to, and says why; the panels it does not reach still run (#9891).
+ */
+function unheld(
+  host: BoardPanelsHost,
+  panel: DashboardViewPanel,
+  index: number,
+): Issue[] {
+  const { applied, filters } = host;
+  return bindingsOf(panel).flatMap(binding => {
+    const name = binding.dashboardField;
+    if (!host.asked(name) || filters.values[name] !== undefined) return [];
+    const at = (panel.bindings as unknown[]).indexOf(binding);
+    const label =
+      filtersOf(applied).find(field => field.name === name)?.label ?? name;
+    return [
+      issue('dashboard.filter.held-unheld', ['panels', index, 'bindings', at], {
+        filter: label,
+      }),
+    ];
+  });
 }

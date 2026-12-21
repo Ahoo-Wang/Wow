@@ -396,6 +396,8 @@ export const dashboardMessages = {
   'dashboard.filter.unknown': 'This dashboard has no filter {field}.',
   'dashboard.filter.held':
     'The page holds the filter {field}; it cannot be changed here.',
+  'dashboard.filter.held-unheld':
+    'The page holds “{filter}” to a value this dashboard does not take, so this panel is not shown without it.',
   'dashboard.scope.unsupported':
     'A dashboard takes no outer condition: lock or hide its filters instead.',
   'dashboard.grouping.kept':

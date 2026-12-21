@@ -298,6 +298,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.field.required-no-default` | 筛选 {field} 是必填的，永远要有值，所以需要一个默认值。 |
 | `dashboard.fields.too-many` | 一个仪表盘最多放 {max} 个筛选。 |
 | `dashboard.filter.held` | 筛选 {field} 由页面设定，这里改不了。 |
+| `dashboard.filter.held-unheld` | 页面给「{filter}」设定的值这个仪表盘不接受，没有这个条件就不显示这个面板。 |
 | `dashboard.filter.unknown` | 这个仪表盘没有筛选 {field}。 |
 | `dashboard.grid.unsupported` | 这个仪表盘的布局用的栅格在这里画不出来；面板按 {columns} 列摆放。 |
 | `dashboard.grouping.kept` | 这个面板保留自己的时间粒度：它的数据不能按仪表盘选的粒度分组。 |

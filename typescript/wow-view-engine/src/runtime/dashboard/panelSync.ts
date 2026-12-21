@@ -119,6 +119,7 @@ export class PanelSync {
       tab,
       filters,
       held: name => this.host.values().holds(name),
+      asked: name => this.host.values().asked(name),
       viewOf: panel => this.host.viewOf(panel, scope),
       run: (panel, index, own) =>
         this.syncPanel(panel, index, applied, filters, own, scope),
