@@ -2479,10 +2479,13 @@ const enCatalogue: {
     'label.chart.gap.statistic-split': string;
     'label.chart.gap.none-measured': string;
     'label.chart.gap.statistic-not-additive': string;
+    'label.chart.axis.min-ignored': string;
+    'label.chart.axis.max-ignored': string;
     'label.chart.log-refused': string;
     'label.chart.reference-outside': string;
     'label.chart.reference-outside.unnamed': string;
     'label.chart.crowded': string;
+    'label.chart.stack.missing-part': string;
     'label.chart.mixed-currencies': string;
     'label.chart.other': string;
     'label.chart.series.of-field': string;

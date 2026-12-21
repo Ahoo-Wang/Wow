@@ -42,6 +42,10 @@ export const chartReadingZhCN = {
   'label.chart.gap.none-measured': '没有量到的值可算。',
   'label.chart.gap.statistic-not-additive':
     '这条线要把各点加起来，这些却是不同币种的金额。',
+  'label.chart.axis.min-ignored':
+    '{axis}保留了 0：柱与堆叠面积从 0 量起，所以没有用设定的最小值。',
+  'label.chart.axis.max-ignored':
+    '{axis}保留了 0：柱与堆叠面积从 0 量起，所以没有用设定的最大值。',
   'label.chart.log-refused':
     '{axis}按线性刻度画：轴上有 0 或负数，对数刻度放不下。',
   'label.chart.reference-outside':
@@ -49,6 +53,8 @@ export const chartReadingZhCN = {
   'label.chart.reference-outside.unnamed':
     '参考线（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
   'label.chart.crowded': '超过 {slots} 条，颜色会重复，建议改用热力图或表格。',
+  'label.chart.stack.missing-part':
+    '部分堆叠缺少一部分，高度只是其余部分之和。',
   'label.chart.mixed-currencies': '图中金额分属不同币种，显示在同一刻度上。',
   'label.chart.other': '其他',
   'label.chart.series.of-field': '{field}：{value}',
