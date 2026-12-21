@@ -150,6 +150,27 @@ describe('withElements', () => {
     expect(back.dropped.metrics).toEqual([inside.metrics[0]]);
   });
 
+  it('lists a lone conditioned count as dropped, though the fallback counts under its alias (#9908)', () => {
+    const counted = config({
+      groups: [],
+      metrics: [
+        {
+          type: AggregationMetricType.COUNT,
+          alias: 'count',
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'warehouse', operator: FilterOperator.EQ, value: 'SH' },
+            ],
+          },
+        },
+      ],
+    });
+    const deeper = withElements(counted, [{ path: 'items' }], chained, chain);
+    expect(deeper.metrics.map(metric => metric.alias)).toEqual(['count']);
+    expect(deeper.dropped.metrics).toEqual(counted.metrics);
+  });
+
   it('starts from the first thing the unit can count when nothing is countable', () => {
     const uncountable = definition({
       ...chained,
