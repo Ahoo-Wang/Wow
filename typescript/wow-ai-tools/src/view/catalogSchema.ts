@@ -24,6 +24,7 @@ import type { ViewToolRegistry } from './types.js';
 import { collectDefinitionFields } from './definitionFields.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { maskExpression, withheldPaths } from './withheldConditions.js';
+import { safeListedTitle } from './withheldTitles.js';
 import {
   formatBoundedList,
   resolveText,
@@ -153,7 +154,12 @@ export function describeDataDefinition(
     ),
     systemViews: (def.views ?? []).map(view => ({
       id: `system:${def.id}:${view.id}`,
-      title: resolveText(view.title, words, hostWords, engine),
+      title: safeListedTitle(
+        resolveText(view.title, words, hostWords, engine),
+        view.config,
+        def,
+        resolveText(def.title, words, hostWords, engine),
+      ),
       kind: view.config.kind,
     })),
     limits: {

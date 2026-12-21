@@ -7132,6 +7132,7 @@ interface ViewInstance {
 
 // @public
 interface ViewInstanceSummary {
+    config?: ViewConfig;
     // (undocumented)
     definitionId: string;
     // (undocumented)

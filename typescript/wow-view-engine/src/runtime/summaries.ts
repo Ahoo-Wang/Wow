@@ -87,6 +87,17 @@ export async function storedSummaries(
   }
 }
 
+/**
+ * A view the engine lists with the config it has at hand (a declared view,
+ * one it wrote): `toSummary` with the config.
+ */
+export function toListedSummary(instance: ViewInstance): ViewInstanceSummary {
+  const summary = toSummary(instance);
+  return summary.kind === undefined
+    ? summary
+    : { ...summary, config: instance.config };
+}
+
 export class SummaryCache {
   private cache = new Map<string, ViewInstanceSummary>();
   /** Which listing may still say what a view is (`Generations.admit`). */
@@ -110,13 +121,21 @@ export class SummaryCache {
     const { cache, generations } = this;
     return generations.run(`list\u0000${definitionId}`, async ticket => {
       const { stored, ...told } = await read();
-      const items = [...declared, ...stored].flatMap(summary => {
-        if (generations.admit(ticket, summary.id)) {
+      const items = [...declared, ...stored].flatMap(listed => {
+        if (generations.admit(ticket, listed.id)) {
+          // The config this engine wrote stays with the revision it wrote.
+          const known = cache.get(listed.id);
+          const summary =
+            listed.config === undefined &&
+            known?.config !== undefined &&
+            known.revision === listed.revision
+              ? { ...listed, config: known.config }
+              : listed;
           cache.set(summary.id, summary);
           return [summary];
         }
-        const known = cache.get(summary.id);
-        return known ? [known] : [];
+        const cached = cache.get(listed.id);
+        return cached ? [cached] : [];
       });
       return { items, ...told };
     });
@@ -130,7 +149,7 @@ export class SummaryCache {
 
   /** Remembers the instance a write has just confirmed, as its summary. */
   note(instance: ViewInstance): void {
-    this.cache.set(instance.id, toSummary(instance));
+    this.cache.set(instance.id, toListedSummary(instance));
     this.generations.confirm(instance.id);
   }
 

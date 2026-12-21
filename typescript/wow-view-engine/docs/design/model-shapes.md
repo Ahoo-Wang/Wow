@@ -278,9 +278,10 @@ export interface ViewInstanceSummary {
   definitionId: string;
   title: string;
   scope: 'system' | 'shared' | 'personal';
-  kind: ViewConfig['kind']; // 该实例配置的种类；摘要不带 config，列表据此区分记录与分析
+  kind: ViewConfig['kind']; // 该实例配置的种类；存储列出的摘要不带 config，列表据此区分记录与分析
   revision: string;
   stored?: true; // 同 ViewInstance.stored
+  config?: ViewConfig; // 引擎列出时手上有的配置：定义声明的视图、本引擎写过的视图（同一 revision）；只由存储列出的视图没有
 }
 export interface ViewPreferences {
   order: string[]; // 显式排过序的实例 id；没列出的按服务端的次序跟在后面

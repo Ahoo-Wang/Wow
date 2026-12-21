@@ -59,6 +59,7 @@ import { abandonOwn, useLettingGo } from './workbench/ownOutcomes.js';
 import { useAutoRun } from './workbench/autoRun.js';
 import {
   namedState,
+  useFirstSaveNamed,
   useHeldCommands,
   useHold,
   type DrillTarget,
@@ -442,6 +443,7 @@ export function useWorkbench(
   // switch lets go of those only (`request`). A holder, never rendered from.
   const [sent] = useState(() => new Set<string>());
   const commands = useOwnSaveCommands(engine, runtime, sent);
+  const named = useFirstSaveNamed(commands, held, runtime?.definition);
   const manager = useViewManager(engine, definitionId, { list });
   const leave = useLeaveGuard(
     state
@@ -568,7 +570,7 @@ export function useWorkbench(
     unopenable: opened.error ?? wrongKind,
     definitionIssues: engine.definitionIssues(definitionId),
     declaredAt: declaredAt(definition, state?.saved?.id),
-    commands,
+    commands: named,
     filter,
     refresh,
     leave,
