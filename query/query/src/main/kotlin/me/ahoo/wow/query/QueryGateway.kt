@@ -332,24 +332,17 @@ class DefaultQueryGateway(
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
         admission.authorizeDescribe(caller)
-        return schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize)
-            .withConstraints(constraints)
+        return describeUnchecked(entry, defaultListSize)
     }
+
+    /** The descriptor [describe] answers on [entry], with no caller asked about. */
+    internal suspend fun describeUnchecked(entry: QueryEntry, defaultListSize: Int?): QueryModelDescriptor =
+        schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize).withConstraints(constraints)
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = admission.allowsDescribe(caller)
 
-    override suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int?): String? = try {
-        schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize)
-            .withConstraints(constraints).version
-    } catch (_: QueryDatasetUnavailableException) {
-        null
-    } catch (_: QuerySchemaException) {
-        null
-    } catch (_: QueryStorageUnavailableException) {
-        null
-    } catch (_: StorageUnavailableException) {
-        null
-    }
+    override suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int?): String? =
+        unlessUnavailable { describeUnchecked(entry, defaultListSize).version }
 
     /**
      * Reads each backend record by [records], else masks it by the schema's response masks: every caller sees masked
@@ -498,3 +491,16 @@ fun interface QueryRecordReader {
 
 /** Where the masked fields a reader meets go when no audit takes them. */
 private val NOWHERE: (MaskedPaths) -> Unit = {}
+
+/** [block]'s answer, or `null` when the model's schema or its storage is unavailable now. */
+internal inline fun <T> unlessUnavailable(block: () -> T): T? = try {
+    block()
+} catch (_: QueryDatasetUnavailableException) {
+    null
+} catch (_: QuerySchemaException) {
+    null
+} catch (_: QueryStorageUnavailableException) {
+    null
+} catch (_: StorageUnavailableException) {
+    null
+}

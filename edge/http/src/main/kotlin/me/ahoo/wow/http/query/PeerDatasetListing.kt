@@ -72,12 +72,12 @@ internal class PeerDatasetListing(
             val matchesTag = tag == null || tag in tags
             if (!allowedByPermit || !matchesTag) return@mapNotNull null
             val queryCaller = queryCaller(dataset.name, caller, named)?.vouchedFor(request) ?: return@mapNotNull null
-            if (!queries.datasetVisibility.visible(dataset, queryCaller) || !gateway.allowsDescribe(queryCaller)) {
-                return@mapNotNull null
-            }
+            if (!queries.datasetVisibility.visible(dataset, queryCaller)) return@mapNotNull null
+            val effective = gateway.effectiveDataset(queryCaller) ?: return@mapNotNull null
             val version = if (dataset.unavailable == null) {
-                gateway.describeVersionUnchecked(
+                gateway.describeVersion(
                     QueryEntry.HTTP,
+                    effective,
                     gateway.entryPolicy.http.listDefault(queries.defaultListSize),
                 )
             } else {

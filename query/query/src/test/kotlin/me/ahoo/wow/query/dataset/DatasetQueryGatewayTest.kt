@@ -57,6 +57,7 @@ import me.ahoo.wow.query.memory.InMemoryStorageAdapter
 import me.ahoo.wow.query.policy.AccessFixtures
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.EffectiveDataset
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
@@ -149,6 +150,9 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             assertThrows<QueryDatasetUnavailableException> {
                 unavailable.listResult(ListQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
             }.message.assert().contains("rebuilding")
+            // Nor has it a descriptor whose version a listing could give.
+            unavailable.describeVersion(QueryEntry.HTTP, EffectiveDataset.unrestricted(unavailable.dataset), null)
+                .assert().isNull()
         }
 
     @Test
