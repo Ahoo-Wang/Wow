@@ -112,23 +112,27 @@ class CoSecIdentityCallerResolver(
         if (node == null || !node.isObject) return
         node.properties().forEach { (key, value) ->
             if (key.isBlank() || key in RESERVED) return@forEach
-            val parsed = when {
-                value.isArray -> buildList(value.size()) {
-                    for (item in value) {
-                        if (item.isValueNode && !item.isNull) {
-                            item.asString().trim().takeIf { it.isNotEmpty() }?.let(::add)
-                        }
-                    }
-                }.distinct()
-                value.isString -> value.asString().split(',').map(String::trim).filter(String::isNotEmpty).distinct()
-                value.isValueNode && !value.isNull -> listOf(value.asString().trim()).filter(String::isNotEmpty)
-                else -> emptyList()
-            }
+            val parsed = parseAttributeValues(value)
             if (parsed.isNotEmpty()) {
                 target[key] = parsed
             }
         }
     }
+
+    private fun parseAttributeValues(value: JsonNode): List<String> = when {
+        value.isArray -> parseAttributeArray(value)
+        value.isString -> value.asString().split(',').map(String::trim).filter(String::isNotEmpty).distinct()
+        value.isValueNode && !value.isNull -> listOf(value.asString().trim()).filter(String::isNotEmpty)
+        else -> emptyList()
+    }
+
+    private fun parseAttributeArray(array: JsonNode): List<String> = buildList(array.size()) {
+        for (item in array) {
+            if (item.isValueNode && !item.isNull) {
+                item.asString().trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }
+    }.distinct()
 
     private companion object {
         const val SUPPORTED_VERSION = 1
