@@ -35,24 +35,28 @@ class AuthenticatorAcceptPolicyTest {
         MockServerRequest.builder().header("Accept", accept).build()
 
     @Test
-    fun `JSON_OR_SSE accepts JSON and event streams and rejects incompatible media types with 406`() = runBlocking {
-        authenticator.authenticate(requestWithAccept("application/json"), AcceptPolicy.JSON_OR_SSE)
-            .assert().isEqualTo(alice)
-        authenticator.authenticate(requestWithAccept("text/event-stream"), AcceptPolicy.JSON_OR_SSE)
-            .assert().isEqualTo(alice)
-        val refused = assertThrows<ProblemException> {
-            authenticator.authenticate(requestWithAccept("text/xml"), AcceptPolicy.JSON_OR_SSE)
+    fun `JSON_OR_SSE accepts JSON and event streams and rejects incompatible media types with 406`() {
+        runBlocking {
+            authenticator.authenticate(requestWithAccept("application/json"), AcceptPolicy.JSON_OR_SSE)
+                .assert().isEqualTo(alice)
+            authenticator.authenticate(requestWithAccept("text/event-stream"), AcceptPolicy.JSON_OR_SSE)
+                .assert().isEqualTo(alice)
+            val refused = assertThrows<ProblemException> {
+                authenticator.authenticate(requestWithAccept("text/xml"), AcceptPolicy.JSON_OR_SSE)
+            }
+            refused.problem.status.assert().isEqualTo(406)
         }
-        refused.problem.status.assert().isEqualTo(406)
     }
 
     @Test
-    fun `default JSON policy rejects event streams while DEFERRED defers Accept negotiation`() = runBlocking {
-        val refused = assertThrows<ProblemException> {
-            authenticator.authenticate(requestWithAccept("text/event-stream"))
+    fun `default JSON policy rejects event streams while DEFERRED defers Accept negotiation`() {
+        runBlocking {
+            val refused = assertThrows<ProblemException> {
+                authenticator.authenticate(requestWithAccept("text/event-stream"))
+            }
+            refused.problem.status.assert().isEqualTo(406)
+            authenticator.authenticate(requestWithAccept("text/xml"), AcceptPolicy.DEFERRED)
+                .assert().isEqualTo(alice)
         }
-        refused.problem.status.assert().isEqualTo(406)
-        authenticator.authenticate(requestWithAccept("text/xml"), AcceptPolicy.DEFERRED)
-            .assert().isEqualTo(alice)
     }
 }

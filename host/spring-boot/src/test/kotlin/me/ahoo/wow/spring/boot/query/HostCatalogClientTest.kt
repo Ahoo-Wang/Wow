@@ -46,26 +46,29 @@ class HostCatalogClientTest {
     }
 
     @Test
-    fun `http catalog feed client sends headers, handles 200, 304, and non-200 status codes`() = runBlocking {
-        val seenHeader = AtomicReference<String>()
-        val server = startFeedServer(seenHeader)
-        try {
-            val options = HostDatasetCatalogOptions(
-                endpoint = "http://127.0.0.1:${server.address.port}",
-                app = "eshop",
-                contexts = listOf("shop"),
-                tags = listOf("retail"),
-                headers = mapOf("X-Feed-Token" to "secret"),
-            )
-            HttpCatalogFeedClient(options).use { feedClient ->
-                val updated = feedClient.fetch(since = null, ifNoneMatch = null) as CatalogFeedResult.Updated
-                updated.etag.assert().isEqualTo("\"v1\"")
-                seenHeader.get().assert().isEqualTo("secret")
-                feedClient.fetch(since = 1L, ifNoneMatch = "\"v1\"").assert().isEqualTo(CatalogFeedResult.NotModified)
-                assertThrows<IOException> { feedClient.fetch(since = 99L, ifNoneMatch = null) }
+    fun `http catalog feed client sends headers, handles 200, 304, and non-200 status codes`() {
+        runBlocking {
+            val seenHeader = AtomicReference<String>()
+            val server = startFeedServer(seenHeader)
+            try {
+                val options = HostDatasetCatalogOptions(
+                    endpoint = "http://127.0.0.1:${server.address.port}",
+                    app = "eshop",
+                    contexts = listOf("shop"),
+                    tags = listOf("retail"),
+                    headers = mapOf("X-Feed-Token" to "secret"),
+                )
+                HttpCatalogFeedClient(options).use { feedClient ->
+                    val updated = feedClient.fetch(since = null, ifNoneMatch = null) as CatalogFeedResult.Updated
+                    updated.etag.assert().isEqualTo("\"v1\"")
+                    seenHeader.get().assert().isEqualTo("secret")
+                    feedClient.fetch(since = 1L, ifNoneMatch = "\"v1\"")
+                        .assert().isEqualTo(CatalogFeedResult.NotModified)
+                    assertThrows<IOException> { feedClient.fetch(since = 99L, ifNoneMatch = null) }
+                }
+            } finally {
+                server.stop(0)
             }
-        } finally {
-            server.stop(0)
         }
     }
 
