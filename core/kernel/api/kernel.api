@@ -464,6 +464,7 @@ public final class me/ahoo/wow/kernel/memory/InMemoryTopics : me/ahoo/wow/spi/tr
 	public fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun partitions (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun read (Ljava/lang/String;IJ)Lkotlinx/coroutines/flow/Flow;
+	public fun read (Ljava/lang/String;IJJ)Lkotlinx/coroutines/flow/Flow;
 	public final fun retain (Ljava/lang/String;IJ)V
 	public fun send (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setFailure (Ljava/lang/Exception;)V

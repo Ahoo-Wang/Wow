@@ -162,9 +162,22 @@ class TimerRunner(
         flush()
     }
 
-    /** Stops every partition. */
+    /**
+     * Stops every partition and unregisters from the loop. A flush that ends with a cancellation of its own fails
+     * only that partition so the remaining partitions still stop; the caller's own cancellation ends the stop
+     * (#10056).
+     */
     override suspend fun stop() {
-        parts.keys.toList().forEach { stopPartition(it) }
+        for (partition in parts.keys.toList()) {
+            try {
+                stopPartition(partition)
+            } catch (cancelled: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                logger.warn(cancelled) {
+                    "Stopping timer partition $partition of $context ended with a cancellation of its own; stopping on."
+                }
+            }
+        }
         loop.unregister(this)
     }
 

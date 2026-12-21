@@ -153,12 +153,8 @@ interface ReservationStore {
      * What [scope] holds under [key]: [ReservationLookup.Live] when a confirmed or unexpired pending reservation holds
      * it, [ReservationLookup.Expired] when an expired pending reservation still sits there (whose attempts may have
      * committed before anything confirmed it, #8490), or [ReservationLookup.Absent] when no reservation holds the key.
-     *
-     * The default delegates to [find], answering [ReservationLookup.Live] or [ReservationLookup.Absent]; a store that
-     * keeps expired pending reservations overrides this so readers can check their holds against the log.
      */
-    suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup =
-        find(scope, key)?.let(ReservationLookup::Live) ?: ReservationLookup.Absent
+    suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup
 
     companion object {
         /** The version of a confirmation no fact of the log made (a key imported from 9.x), and of a pending key. */

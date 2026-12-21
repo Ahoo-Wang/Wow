@@ -14,6 +14,8 @@
 package me.ahoo.wow.spi.log
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -23,8 +25,9 @@ import me.ahoo.wow.api.annotation.WowSpi
 /**
  * The log of one bounded context: the only place a fact is written (axiom A1).
  *
- * What a backend must implement are the abstract members; the members with a default are optional optimizations
- * whose default is correct ([appendAll], [readTail], [lineage], [handedOff]).
+ * What a backend must implement are the abstract members; [readTail] is an optional optimization whose default is
+ * correct, and [appendAll]'s default is correct only for backends whose [append] never throws per-type unwritable
+ * failures (a backend supporting per-type [AppendOutcome.Unwritable] overrides [appendAll]).
  * The contract every backend keeps, checked by the TCK:
  * - unique keys are (`ref`, `version`) and (`tenantId`, `requestId`) within each aggregate type; `ref` includes the
  *   tenant. Each aggregate type is stored apart, so a request id reused by two aggregate types of
@@ -88,15 +91,17 @@ interface EventLog {
      * version that stream's outcome leaves the aggregate at ([notAppendedAfter]). A later stream that a write may have
      * carried (a write whose outcome is unknown) is answered by what is known of it, [AppendOutcome.Committed] or
      * [AppendOutcome.Unknown], never a conflict. By default the streams are appended one by one, an aggregate's later
-     * streams skipped once one did not commit.
+     * streams skipped once one did not commit; the default cannot tell an unwritable aggregate type from a store
+     * failure when [append] throws, so a backend where individual types can become unwritable overrides [appendAll].
      *
      * Across partitions, each partition's streams take its sequences in the order they come, and one partition's
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
      *
      * A failure of the store is thrown only while nothing of the call may have been written. Once any stream of the
-     * call may have committed, the call returns an outcome for every stream: a stream whose write failed, and the other
-     * aggregates' streams after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a
-     * committed stream as one that wrote nothing.
+     * call may have committed, the call returns an outcome for every stream: a stream whose write failed (including a
+     * cancellation thrown by the store while the caller's coroutine stays active), and the other aggregates' streams
+     * after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a committed stream as
+     * one that wrote nothing; the caller's own cancellation is always rethrown.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val failed = HashMap<AggregateRef, AppendOutcome>()
@@ -112,7 +117,10 @@ interface EventLog {
             val outcome = try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!written) throw cancelled
+                stopped = cancelled
+                AppendOutcome.Unknown(cancelled)
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever the store threw, what it committed stands.
                 failure: Exception,

@@ -16,6 +16,8 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -221,6 +223,16 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             }
             bound.read(topic, partition, from).collect { send(it) }
         }
+
+        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
+            if (from >= until) {
+                emptyFlow()
+            } else {
+                read(topic, partition, from).transformWhile { message ->
+                    if (message.offset < until) emit(message)
+                    message.offset < until - 1
+                }
+            }
     }
 
     private companion object {

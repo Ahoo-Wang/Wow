@@ -28,12 +28,16 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -271,6 +275,83 @@ class StopAbandonsTest {
             observer.ended.groupingBy { it }.eachCount().assert().isEqualTo(once)
             observer.failed.keys.assert().containsExactlyInAnyOrder("x@3", "x@4")
             observer.failed.getValue("x@4").assert().isInstanceOf(CancellationException::class.java)
+        }
+
+    @Test
+    fun `halt should wrap a save's own cancellation as IllegalStateException (#10056)`(): Unit = runBlocking {
+        val twoPartLog = InMemoryEventLog(partitions = 2)
+        val twoPartAppender = Appender(twoPartLog)
+        val backing = InMemoryCheckpointStore()
+        val savedPartitions = CopyOnWriteArrayList<Int>()
+        val failFirst = AtomicBoolean(true)
+        val failingCheckpoints = object : CheckpointStore by backing {
+            override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+                savedPartitions += checkpoints.first().partition
+                if (failFirst.compareAndSet(true, false)) {
+                    throw CancellationException("checkpoint save timed out")
+                }
+                backing.saveAll(group, checkpoints)
+            }
+        }
+        val options = testOptions(stopTimeout = 60.seconds).copyWith(checkpointInterval = 60.seconds)
+        val runtime = SubscriptionRuntime(
+            testGroup("halt-own-cancel"),
+            twoPartLog,
+            failingCheckpoints,
+            ledger,
+            listOf(Subscription(NAME, SubscriptionFilter("shop")) {}),
+            options,
+        )
+        runtime.start(setOf(0, 1))
+        var nextId = 0
+        while (twoPartAppender.ends.size < 2) {
+            twoPartAppender.append("p-${nextId++}")
+        }
+        eventually { runtime.positions().size == 2 && runtime.positions().all { it.watermark > 0 && it.inFlight == 0 } }
+
+        val thrown = assertThrows<IllegalStateException> { runtime.stop() }
+        thrown.assert().isNotInstanceOf(CancellationException::class.java)
+        thrown.cause.assert().isInstanceOf(CancellationException::class.java)
+        savedPartitions.assert().containsExactlyInAnyOrder(0, 1)
+    }
+
+    @Test
+    fun `halt should rethrow the caller's own cancellation without saving later partitions (#10056)`(): Unit =
+        runBlocking {
+            val twoPartLog = InMemoryEventLog(partitions = 2)
+            val twoPartAppender = Appender(twoPartLog)
+            val entered = CompletableDeferred<Unit>()
+            val saveCalls = AtomicInteger()
+            val blockingCheckpoints = object : CheckpointStore by InMemoryCheckpointStore() {
+                override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+                    saveCalls.incrementAndGet()
+                    entered.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                }
+            }
+            val options = testOptions(stopTimeout = 60.seconds).copyWith(checkpointInterval = 60.seconds)
+            val runtime = SubscriptionRuntime(
+                testGroup("halt-caller-cancel"),
+                twoPartLog,
+                blockingCheckpoints,
+                ledger,
+                listOf(Subscription(NAME, SubscriptionFilter("shop")) {}),
+                options,
+            )
+            runtime.start(setOf(0, 1))
+            var nextId = 0
+            while (twoPartAppender.ends.size < 2) {
+                twoPartAppender.append("c-${nextId++}")
+            }
+            eventually {
+                runtime.positions().size == 2 && runtime.positions().all { it.watermark > 0 && it.inFlight == 0 }
+            }
+
+            val stopping = async { runtime.stop() }
+            withTimeout(10.seconds) { entered.await() }
+            stopping.cancel()
+            assertThrows<CancellationException> { stopping.await() }
+            saveCalls.get().assert().isEqualTo(1)
         }
 
     /** Observes each handling of [subscription], recording which opened, which ended and which failed. */

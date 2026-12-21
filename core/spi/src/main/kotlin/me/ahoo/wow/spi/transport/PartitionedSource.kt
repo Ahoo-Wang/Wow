@@ -14,8 +14,6 @@
 package me.ahoo.wow.spi.transport
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.transformWhile
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 
@@ -129,19 +127,9 @@ interface PartitionedSource {
     fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage>
 
     /**
-     * The messages of [partition] from [from] to before [until], then completes. By default the unbounded [read]
-     * up to the message at `until - 1`: a source whose partitions may end in a gap (such as transaction markers)
-     * overrides it.
+     * The messages of [partition] from [from] to before [until], then completes, including when the partition ends in
+     * a gap before [until] (such as transaction markers). Emits nothing and completes when [from] is at or past
+     * [until].
      */
-    fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-        if (from >= until) {
-            emptyFlow()
-        } else {
-            read(topic, partition, from).transformWhile { message ->
-                if (message.offset < until) {
-                    emit(message)
-                }
-                message.offset < until - 1
-            }
-        }
+    fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage>
 }

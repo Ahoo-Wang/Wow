@@ -50,6 +50,8 @@ class TransportValuesTest {
             override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = PartitionOffsets.of(0, 0)
 
             override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = emptyFlow()
+
+            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = emptyFlow()
         }
         source.incarnation("wow.sales.order.state").assert().isNull()
     }

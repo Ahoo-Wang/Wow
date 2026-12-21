@@ -1458,7 +1458,7 @@ public abstract interface class me/ahoo/wow/spi/reservation/ReservationStore {
 	public abstract fun abandon (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun confirm (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun find (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun lookup (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun lookup (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun release (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun reserve-myKFqkg (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun takeOver-TUY-ock (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;JLme/ahoo/wow/spi/reservation/Reservation;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -2325,7 +2325,7 @@ public abstract interface class me/ahoo/wow/spi/transport/PartitionedSource {
 	public abstract fun partitionOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun read (Ljava/lang/String;IJ)Lkotlinx/coroutines/flow/Flow;
-	public fun read (Ljava/lang/String;IJJ)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun read (Ljava/lang/String;IJJ)Lkotlinx/coroutines/flow/Flow;
 }
 
 public final class me/ahoo/wow/spi/transport/SourceMessage {

@@ -16,11 +16,12 @@ package me.ahoo.wow.postgres
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -52,14 +53,19 @@ class PostgresLeaseBorrowTest {
     }
 
     /** A pool that lends [connection] once [lend] is counted down, counting each time it is asked in [asked]. */
-    private fun pool(connection: Connection, lend: CountDownLatch, asked: IntArray): DataSource =
-        mockk(relaxed = true) {
-            every { getConnection() } answers {
-                asked[0]++
-                lend.await()
-                connection
-            }
+    private fun pool(
+        connection: Connection,
+        lend: CountDownLatch,
+        asked: IntArray,
+        borrowing: CompletableDeferred<Unit>? = null,
+    ): DataSource = mockk(relaxed = true) {
+        every { getConnection() } answers {
+            asked[0]++
+            borrowing?.complete(Unit)
+            lend.await()
+            connection
         }
+    }
 
     @Test
     fun `a borrow that outlasts the call's time fails within it, and the next call takes the late connection`(): Unit =
@@ -134,11 +140,15 @@ class PostgresLeaseBorrowTest {
         runBlocking {
             val connection = connection()
             val lend = CountDownLatch(1)
-            val store = PostgresLeaseStore(pool(connection, lend, IntArray(1)), closeTimeout = 100.milliseconds)
+            val borrowing = CompletableDeferred<Unit>()
+            val store = PostgresLeaseStore(
+                pool(connection, lend, IntArray(1), borrowing),
+                closeTimeout = 100.milliseconds,
+            )
             val waiting = async(Dispatchers.IO) {
                 runCatching { store.renew(group, listOf(0), "node", 500.milliseconds) }
             }
-            delay(50)
+            withTimeout(3.seconds) { borrowing.await() }
             // The call holds the store's turn while it waits for the pool: the close stops waiting for it.
             store.closeWithin()
             waiting.await().exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)

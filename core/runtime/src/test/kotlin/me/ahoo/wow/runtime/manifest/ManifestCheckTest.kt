@@ -515,7 +515,9 @@ class ManifestCheckTest {
         failure.message.assert().isEqualTo(
             "The Manifest and the aggregate models disagree:\n" +
                 "- aggregate bank.account is of ownership TENANT in the Manifest, OWNER in the model\n" +
-                "- event ledger.account.Closed is retired in the Manifest but not by the model of ledger.account",
+                "- event ledger.account.Closed is retired in the Manifest but not by the model of ledger.account\n" +
+                "Regenerate the Manifest fragments with the Wow Gradle plugin from the compiled classes, and remove " +
+                "any stale fragment from the class path.",
         )
     }
 

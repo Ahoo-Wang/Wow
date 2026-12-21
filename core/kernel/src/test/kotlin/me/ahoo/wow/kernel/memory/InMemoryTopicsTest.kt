@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.kernel.memory
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -25,6 +27,7 @@ import me.ahoo.wow.tck.transport.TopicTransportSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 
 class InMemoryTopicsTest : TopicTransportSpec() {
     private val topics = InMemoryTopics()
@@ -90,6 +93,22 @@ class InMemoryTopicsTest : TopicTransportSpec() {
         topics.send("t", (0..InMemoryTopics.DEFAULT_RETENTION).map { TopicMessage.of("k", byteArrayOf(1)) })
         topics.offsets("t", 0).assert().isEqualTo(PartitionOffsets.of(1, InMemoryTopics.DEFAULT_RETENTION + 1L))
         assertThrows<IllegalArgumentException> { topics.retention = 0 }
+    }
+
+    @Test
+    fun `bounded read should handle empty ranges, wait up to until, and complete past retention`(): Unit = runBlocking {
+        val topics = InMemoryTopics(1)
+        topics.send("t", (0 until 4).map { TopicMessage.of("k", byteArrayOf(it.toByte())) })
+        topics.read("t", 0, 2, 2).toList().assert().isEmpty()
+        topics.read("t", 0, 4, 2).toList().assert().isEmpty()
+        topics.read("t", 0, 1, 3).toList().map { it.offset }.assert().containsExactly(1L, 2L)
+
+        val waiting = async { topics.read("t", 0, 3, 6).toList().map { it.offset } }
+        topics.send("t", listOf(TopicMessage.of("k", byteArrayOf(4)), TopicMessage.of("k", byteArrayOf(5))))
+        withTimeout(5.seconds) { waiting.await() }.assert().containsExactly(3L, 4L, 5L)
+
+        topics.retain("t", 0, 6)
+        topics.read("t", 0, 0, 6).toList().assert().isEmpty()
     }
 
     @Test
