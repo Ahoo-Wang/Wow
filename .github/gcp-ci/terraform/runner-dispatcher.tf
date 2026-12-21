@@ -2,24 +2,30 @@
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 
-# Least-privilege Service Account attached to ephemeral Spot runner VMs:
-# ONLY read Artifact Registry mirrors and write logs (zero compute/secret/admin rights).
+# Least-privilege Service Account attached to ephemeral Spot runner VMs. A job on
+# the VM holds its token (cloud-platform scope), so it is granted on no project:
+# it reads the two pull-through mirrors alone, and writes no log entry (nothing
+# on the VM ships logs to Cloud Logging).
 resource "google_service_account" "runner" {
   account_id   = "wow-ci-runner-sa"
   display_name = "Wow Ephemeral CI Runner VM"
   depends_on   = [google_project_service.apis]
 }
 
-resource "google_project_iam_member" "runner_ar_reader" {
-  project = var.project_id
-  role    = "roles/artifactregistry.reader"
-  member  = "serviceAccount:${google_service_account.runner.email}"
+resource "google_artifact_registry_repository_iam_member" "runner_dockerhub_mirror" {
+  project    = var.project_id
+  location   = google_artifact_registry_repository.dockerhub_mirror.location
+  repository = google_artifact_registry_repository.dockerhub_mirror.name
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.runner.email}"
 }
 
-resource "google_project_iam_member" "runner_logging" {
-  project = var.project_id
-  role    = "roles/logging.logWriter"
-  member  = "serviceAccount:${google_service_account.runner.email}"
+resource "google_artifact_registry_repository_iam_member" "runner_ghcr_mirror" {
+  project    = var.project_id
+  location   = google_artifact_registry_repository.ghcr_mirror.location
+  repository = google_artifact_registry_repository.ghcr_mirror.name
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.runner.email}"
 }
 
 # Service Account for the Cloud Run webhook dispatcher.
@@ -29,10 +35,50 @@ resource "google_service_account" "dispatcher" {
   depends_on   = [google_project_service.apis]
 }
 
+# What the dispatcher does with Compute Engine, and no more: create a runner VM
+# (its boot disk from the golden image family, on the CI subnet with an external
+# address, as the runner service account), wait on that zone operation, list,
+# and delete. Not `roles/compute.instanceAdmin.v1`, which also stops, starts and
+# rewrites the metadata of every instance in the project, the cache node's
+# included.
+resource "google_project_iam_custom_role" "dispatcher" {
+  role_id     = "wowCiDispatcher"
+  title       = "Wow CI dispatcher"
+  description = "Creates, lists and deletes the wow-ci-job-* runner VMs only."
+  permissions = [
+    "compute.disks.create",
+    "compute.images.getFromFamily",
+    "compute.images.useReadOnly",
+    "compute.instances.create",
+    "compute.instances.delete",
+    "compute.instances.get",
+    "compute.instances.list",
+    "compute.instances.setLabels",
+    "compute.instances.setMetadata",
+    "compute.instances.setServiceAccount",
+    "compute.instances.setTags",
+    "compute.subnetworks.use",
+    "compute.subnetworks.useExternalIp",
+    "compute.zoneOperations.get",
+  ]
+}
+
+# An instance or a disk is reached only when its name is a runner VM's
+# (`wow-ci-job-<job id>`, whose boot disk takes the VM's name); images,
+# subnetworks, operations and the project-level list are not named so.
 resource "google_project_iam_member" "dispatcher_compute" {
   project = var.project_id
-  role    = "roles/compute.instanceAdmin.v1"
+  role    = google_project_iam_custom_role.dispatcher.id
   member  = "serviceAccount:${google_service_account.dispatcher.email}"
+  condition {
+    title       = "wow-ci-job-instances-only"
+    description = "Instances and disks named wow-ci-job-* alone."
+    expression  = <<-EOT
+      (resource.type != "compute.googleapis.com/Instance" && resource.type != "compute.googleapis.com/Disk") ||
+      resource.name.extract("/instances/{name}").startsWith("wow-ci-job-") ||
+      resource.name.extract("/disks/{name}").startsWith("wow-ci-job-")
+    EOT
+  }
 }
 
 resource "google_service_account_iam_member" "dispatcher_act_as_runner" {
