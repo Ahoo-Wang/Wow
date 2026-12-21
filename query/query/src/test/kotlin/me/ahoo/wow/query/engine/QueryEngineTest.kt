@@ -161,8 +161,11 @@ class QueryEngineTest {
             runBlocking { gateway.count(CountQuery(MatchAllFilter), alice) }
         }
         counted.errorCode.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        counted.message.assert().contains("[$order]").contains("removed from the store es")
-            .contains("raise the generation of its snapshot table there (snapshot.generation, or query.snapshot")
+        // The caller is told the rule, never the store or its keys: those are the operator's, in the log.
+        counted.message.assert().isEqualTo(
+            "Dataset [$order] cannot be queried now: its snapshots were removed from their store, and are not " +
+                "served until they are filled again from the log.",
+        )
         assertThrows<QueryDatasetUnavailableException> {
             runBlocking { gateway.list(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
         }

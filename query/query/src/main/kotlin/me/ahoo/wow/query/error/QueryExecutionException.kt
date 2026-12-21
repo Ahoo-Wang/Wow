@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.query.error
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageBusyException
 import java.math.BigDecimal
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A query the caller got right that the server failed to run: a cursor position that does not encode, a stored record
@@ -115,7 +117,7 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
  * A query of a dataset that is served but cannot be queried now ([me.ahoo.wow.query.dataset.QueryDataset.unavailable],
  * 7.2b-2): [QueryErrors.DATASET_UNAVAILABLE] (HTTP 409). The message names the dataset and the
  * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots
- * are refused so too while their table is removed under its record ([snapshotsRemoved]), the reason naming the store.
+ * are refused so too while their table is removed under its record ([snapshotsRemoved]); the store is logged, not told.
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(
@@ -129,14 +131,27 @@ class QueryDatasetUnavailableException(
     companion object {
         /**
          * The refusal of a query of [type]'s snapshots while their table in the store named [store] is removed under
-         * its record: it holds nothing the log committed before, so nothing is answered from it.
+         * its record: it holds nothing the log committed before, so nothing is answered from it. The message names no
+         * store, as [QueryBusyException]'s does not: the store and what restores it are logged, once per type and
+         * store, at WARN.
          */
-        fun snapshotsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException =
-            QueryDatasetUnavailableException(
+        fun snapshotsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException {
+            if (removedLogged.add(type to store)) {
+                log.warn {
+                    "Snapshots of [$type] were removed from the store [$store] and are not served until they are " +
+                        "filled again from the log: raise the generation of its snapshot table there " +
+                        "(snapshot.generation, or query.snapshot.generation for a query copy) and restart the nodes."
+                }
+            }
+            return QueryDatasetUnavailableException(
                 type,
-                "its snapshots were removed from the store $store, and are not served until they are filled again " +
-                    "from the log: raise the generation of its snapshot table there (snapshot.generation, or " +
-                    "query.snapshot.generation for a query copy) and restart the nodes",
+                "its snapshots were removed from their store, and are not served until they are filled again from " +
+                    "the log",
             )
+        }
+
+        private val log = KotlinLogging.logger { }
+
+        private val removedLogged: MutableSet<Pair<AggregateType, String>> = ConcurrentHashMap.newKeySet()
     }
 }

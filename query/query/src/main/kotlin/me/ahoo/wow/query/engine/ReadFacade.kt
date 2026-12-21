@@ -336,7 +336,7 @@ class ReadFacade(
             if (queryType == QueryType.TRACE) QueryModel.EVENTS else QueryModel.SNAPSHOT
         )
             .observe {
-                val trail = if (observer.audits) QueryAuditTrail(type, queryType, what, caller) else null
+                val trail = if (observer.audits(caller)) QueryAuditTrail(type, queryType, what, caller) else null
                 try {
                     targets.recheck(type, caller)
                     authorizer.authorizeOrThrow(caller) {
