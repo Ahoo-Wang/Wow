@@ -23,7 +23,11 @@ import {
   HavingExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
-import { MemoryViewStore, ViewEngine } from '@ahoo-wang/wow-view-engine';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  type RecordViewConfig,
+} from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   createViewEngineTools,
@@ -33,16 +37,17 @@ import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 const ctx = () => ({ signal: new AbortController().signal });
 
-async function opened() {
+async function opened(saved: Partial<RecordViewConfig> = {}) {
   const engine = new ViewEngine({
     resources: [
       {
         definition: ordersDefinition({
+          analysis: { ...ordersDefinition().analysis!, having: true },
           views: [
             {
               id: 'all',
               title: 'All',
-              config: recordConfig(),
+              config: recordConfig(saved),
             },
             { id: 'ana', title: 'Ana', config: analysisConfig() },
           ],
@@ -78,28 +83,44 @@ async function opened() {
 }
 
 describe('view_query taking a member off', () => {
-  it('takes the having condition and the top off the draft', async () => {
+  const having = {
+    type: HavingExpressionType.CONDITION,
+    metric: 'orders',
+    operator: ComparisonOperator.GT,
+    value: 3,
+  };
+  const top = { within: 'warehouse', metric: 'orders', count: 2 };
+
+  it('takes the having off the draft and out of force', async () => {
     const { analysis, query } = await opened();
-    analysis.edit({
-      having: {
-        type: HavingExpressionType.CONDITION,
-        metric: 'orders',
-        operator: ComparisonOperator.GT,
-        value: 3,
-      },
-      top: { within: 'warehouse', metric: 'orders', count: 2 },
-    });
-    expect(analysis.getSnapshot().draft).toHaveProperty('having');
+    analysis.edit({ having });
+    analysis.apply();
+    expect(analysis.getSnapshot().applied).toHaveProperty('having');
 
     const answer = (await query.execute(
-      { targetId: 'ana', analysis: { having: null, top: null } },
+      { targetId: 'ana', analysis: { having: null } },
       ctx(),
     )) as ToolJsonObject;
 
     expect(answer.ok).toBe(true);
-    const { draft } = analysis.getSnapshot();
+    const { draft, applied } = analysis.getSnapshot();
     expect(draft).not.toHaveProperty('having');
-    expect(draft).not.toHaveProperty('top');
+    expect(applied).not.toHaveProperty('having');
+  });
+
+  it('takes the top off the draft', async () => {
+    const { analysis, query } = await opened();
+    // A top this source cannot rank is not put in force; the draft holds it.
+    analysis.edit({ top });
+    expect(analysis.getSnapshot().draft).toHaveProperty('top');
+
+    const answer = (await query.execute(
+      { targetId: 'ana', analysis: { top: null } },
+      ctx(),
+    )) as ToolJsonObject;
+
+    expect(answer.ok).toBe(true);
+    expect(analysis.getSnapshot().draft).not.toHaveProperty('top');
   });
 
   it('takes the summary row off with its last field', async () => {
@@ -107,6 +128,7 @@ describe('view_query taking a member off', () => {
     record.edit({
       summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
     });
+    record.apply();
 
     const answer = (await query.execute(
       {
@@ -117,6 +139,22 @@ describe('view_query taking a member off', () => {
     )) as ToolJsonObject;
 
     expect(answer.ok).toBe(true);
-    expect(record.getSnapshot().draft).not.toHaveProperty('summaries');
+    const { draft, applied } = record.getSnapshot();
+    expect(draft).not.toHaveProperty('summaries');
+    expect(applied).not.toHaveProperty('summaries');
+  });
+
+  it('spells no summaries as the saved view does, so it reads unchanged', async () => {
+    const { record, query } = await opened({ summaries: [] });
+    expect(record.getSnapshot().dirty).toBe(false);
+
+    const answer = (await query.execute(
+      { targetId: 'rec', record: { summaries: [] } },
+      ctx(),
+    )) as ToolJsonObject;
+
+    expect(answer.ok).toBe(true);
+    expect(record.getSnapshot().draft.summaries).toEqual([]);
+    expect(record.getSnapshot().dirty).toBe(false);
   });
 });
