@@ -602,18 +602,7 @@ class ClickHouseJoinAccessIntegrationTest {
         innerRows.map { it["order_id"].asString() }.assert().containsExactly("o1")
     }
 
-    @Test
-    fun `single-aggregate _state_flat pushes access directly without semi-join`(): Unit = runBlocking {
-        val flatDataset = QueryDataset.of(AggregateType("bi", "orders_flat")) {
-            tenant("tenant_id")
-            identity("aggregate_id")
-            lineage(QueryDatasetLineage.DECLARED)
-            storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
-            access("shop.order", "aggregate_id")
-            field("tenant_id") { types(QueryValueType.STRING) }
-            field("aggregate_id") { types(QueryValueType.STRING) }
-            field("amount") { types(QueryValueType.INTEGER) }
-        }
+    private fun orderAccessPolicies(): AccessPolicies {
         val orderManifest = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -631,18 +620,69 @@ class ClickHouseJoinAccessIntegrationTest {
                 ),
             ),
         )
-        val policies = AccessPolicies.of(
+        return AccessPolicies.of(
             manifest = orderManifest,
             contexts = setOf("shop"),
             policies = listOf(orderPolicy),
             aggregatesOf = { listOf(orderType) },
         )
-        val flatRows = gatewayFor(flatDataset, policies = policies)
+    }
+
+    @Test
+    fun `single-aggregate _state_flat pushes access directly without semi-join`(): Unit = runBlocking {
+        val flatDataset = QueryDataset.of(AggregateType("bi", "orders_flat")) {
+            tenant("tenant_id")
+            identity("aggregate_id")
+            lineage(QueryDatasetLineage.DECLARED)
+            storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
+            access("shop.order", "aggregate_id")
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("aggregate_id") { types(QueryValueType.STRING) }
+            field("amount") { types(QueryValueType.INTEGER) }
+        }
+        val flatRows = gatewayFor(flatDataset, policies = orderAccessPolicies())
             .list(
                 ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))),
                 alice,
             )
             .toList()
         flatRows.map { it["aggregate_id"].asString() }.assert().containsExactly("o1", "o2", "o3")
+    }
+
+    @Test
+    fun `bound _state_flat with active masked source executes via semi-join without unprojected access columns`() {
+        runBlocking {
+            val maskedFlat = QueryDataset.of(AggregateType("bi", "orders_flat_masked")) {
+                tenant("tenant_id")
+                identity("aggregate_id")
+                lineage(QueryDatasetLineage.DECLARED)
+                storage(WowJson.mapper.createObjectNode().put("table", "$db.shop__order__state_flat"))
+                access("shop.order", "aggregate_id")
+                accessSource(
+                    QueryDatasetAccessSource.of(
+                        alias = "m",
+                        aggregate = customerType,
+                        role = DatasetAccessSourceRole.LEFT,
+                        mode = DatasetJoinAccessMode.MASK_COLUMNS,
+                        allowUnmatched = true,
+                        accessColumnPrefix = "access_",
+                        rawAccessColumn = "access",
+                        dependentColumns = setOf("amount"),
+                        accessRule = null,
+                    ),
+                )
+                field("tenant_id") { types(QueryValueType.STRING) }
+                field("aggregate_id") { types(QueryValueType.STRING) }
+                field("amount") { types(QueryValueType.INTEGER) }
+            }
+            val rows = gatewayFor(maskedFlat, policies = orderAccessPolicies())
+                .list(
+                    ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))),
+                    alice,
+                )
+                .toList()
+            rows.map { it["aggregate_id"].asString() }.assert().containsExactly("o1", "o2", "o3")
+            rows.forEach { it["amount"].isNull.assert().isTrue() }
+        }
     }
 }

@@ -72,7 +72,13 @@ internal class ClickHouseAggregationCompiler(
         access,
         admitted.query.filter
     )
-    private val filters = ClickHouseFilterCompiler(admitted, plan.effectiveTable, parameters, access)
+    private val filters = ClickHouseFilterCompiler(
+        admitted,
+        plan.effectiveTable,
+        parameters,
+        access,
+        allowInlinedAccess = !plan.hasMaskedColumns,
+    )
     private val query = admitted.query
     private val aliases: Set<String> = (query.groupBy.map { it.alias } + query.metrics.map { it.alias }).toSet()
     private val groupNames: List<String> = query.groupBy.indices.map { plan.effectiveTable.ownName("__g$it", aliases) }

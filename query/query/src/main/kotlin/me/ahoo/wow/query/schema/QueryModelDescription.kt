@@ -32,6 +32,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.descriptor.AggregationLimitsDescriptor
 import me.ahoo.wow.query.descriptor.AnalysisDescriptor
@@ -135,7 +136,8 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
 
     private fun datasetAccess(fields: List<FieldDescriptor>): DatasetAccessDescriptor? {
         val ds = dataset ?: return null
-        val scoped = ds.scope.access != null || ds.scope.owner != null || ds.scope.space != null
+        val governedSource = ds.scope.accessSources.any { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+        val scoped = ds.scope.access != null || governedSource || ds.scope.owner != null || ds.scope.space != null
         val maskedColumns = fields.filter { it.sensitivity != null }.map { it.path }.takeIf { it.isNotEmpty() }
         if (!scoped && maskedColumns == null) return null
         return DatasetAccessDescriptor(scoped = scoped, maskedColumns = maskedColumns)
