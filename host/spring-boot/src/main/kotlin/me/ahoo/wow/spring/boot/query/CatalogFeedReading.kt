@@ -88,7 +88,7 @@ internal object CatalogFeedReading {
             publication.get(field)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
         val context = part("context") ?: return null
         val dataset = part("dataset") ?: return null
-        return runCatching { AggregateType(context, dataset) }.getOrNull()
+        return AggregateType(context, dataset)
     }
 
     /** [publication] as a descriptor, or why it is none. */
@@ -98,7 +98,7 @@ internal object CatalogFeedReading {
             else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
         }
     } catch (unreadable: JacksonException) {
-        unreadable.originalMessage ?: unreadable.toString()
+        unreadable.toString()
     }
 
     /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */

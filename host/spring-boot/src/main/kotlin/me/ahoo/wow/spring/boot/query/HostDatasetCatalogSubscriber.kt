@@ -387,9 +387,6 @@ class HostDatasetCatalogSubscriber internal constructor(
             return refuse(name, refused)
         } catch (refused: IllegalStateException) {
             return refuse(name, refused)
-        } catch (@Suppress("TooGenericExceptionCaught") unread: NullPointerException) {
-            // A value it needs is null, which no descriptor's type says: it does not read (#10158).
-            return refuseUnread(UnreadPublication(name, "a value it needs is null"))
         }
         applied[name] = descriptor
         withheld.remove(name)
