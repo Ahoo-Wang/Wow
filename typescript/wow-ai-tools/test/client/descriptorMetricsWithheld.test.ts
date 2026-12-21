@@ -91,7 +91,7 @@ describe("a descriptor's declared metrics", () => {
     ],
     [
       'a relative time',
-      { op: 'recent_days', field: 'state.createdAt', days: 7123 },
+      { op: 'recent-days', field: 'state.createdAt', days: 7123 },
       { access: { scoped: true, maskedColumns: ['state.createdAt'] } },
     ],
     [
@@ -108,7 +108,54 @@ describe("a descriptor's declared metrics", () => {
       { op: 'search', query: 'Q-321', fields: ['state.ssn'] },
       {},
     ],
-    ['a search over every search field', { op: 'search', query: 'Q-654' }, {}],
+    [
+      'a search over every search field, one of them withheld',
+      { op: 'search', query: 'Q-654', fields: [] },
+      {
+        record: {
+          ...TEST_DESCRIPTOR.record,
+          search: { modes: ['terms'], fields: ['state.name', 'state.ssn'] },
+        },
+      },
+    ],
+    [
+      'a time difference with a masked column',
+      {
+        op: 'expression',
+        expression: {
+          type: 'date-diff',
+          from: 'state.createdAt',
+          to: 'state.closedAt',
+          unit: 'day',
+        },
+        comparison: 'gt',
+        value: 4321,
+      },
+      { access: { scoped: true, maskedColumns: ['state.closedAt'] } },
+    ],
+    [
+      'an element match inside another, under a logical group',
+      {
+        op: 'or',
+        operands: [
+          {
+            op: 'element-match',
+            field: 'state',
+            predicate: {
+              op: 'element-match',
+              field: 'items',
+              predicate: { op: 'eq', field: 'secretCost', value: 'C-321' },
+            },
+          },
+        ],
+      },
+      {},
+    ],
+    [
+      'a field named through an index',
+      { op: 'eq', field: 'state.items.0.secretCost', value: 'C-654' },
+      {},
+    ],
     [
       'an expression of a masked column',
       {
@@ -144,6 +191,13 @@ describe("a descriptor's declared metrics", () => {
     );
     expect(text).not.toMatch(/[LUCQA]-\d{3}|7123|4321/);
     expect(text).toContain('"withheld":true');
+  });
+
+  it('keep a search over the search fields as declared where none is withheld', () => {
+    const [only] = summarized({
+      metrics: [declared({ op: 'search', query: 'plain words', fields: [] })],
+    } as Partial<QueryModelDescriptor>);
+    expect(JSON.stringify(only)).toContain('plain words');
   });
 
   it('keep a condition on a plain field as declared', () => {

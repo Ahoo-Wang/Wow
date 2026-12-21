@@ -196,8 +196,9 @@ function maskTree(tree: unknown, withholds: WithholdsPath): ToolJsonValue {
 export function maskExpression(
   said: unknown,
   withholds: WithholdsPath,
+  listed?: (path: string) => boolean,
 ): ToolJsonValue {
-  return maskConditions(said, withholds);
+  return maskConditions(said, withholds, listed ? { listed } : {});
 }
 
 /** Projects analysis metrics with withheld metric filters masked via `WithheldToken`. */

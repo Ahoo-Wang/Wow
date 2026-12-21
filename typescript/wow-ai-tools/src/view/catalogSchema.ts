@@ -138,7 +138,12 @@ export function describeDataDefinition(
           elements: def.analysis.elements ?? [],
         }
       : null,
-    metrics: maskExpression(def.metrics ?? [], withheldPaths(def)),
+    // A definition lists only some of its dataset's fields (not those of an
+    // element, not those the host hides): a condition on another one cannot
+    // be judged here, so it is masked.
+    metrics: maskExpression(def.metrics ?? [], withheldPaths(def), path =>
+      def.fields.some(field => field.name === path),
+    ),
     access: def.access ?? null,
     fields: def.fields.map(field =>
       describeField(field, def, engine, words, hostWords),

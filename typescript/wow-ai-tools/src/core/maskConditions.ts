@@ -39,9 +39,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Whether `path`, or a field above it, is withheld. */
+/** What a walk is told besides which fields are withheld. */
+export interface MaskOptions {
+  /**
+   * The fields a search that names none reads (the record's search fields),
+   * where they are known; unknown, such a search is masked.
+   */
+  readonly searchFields?: readonly string[];
+  /**
+   * Whether the field a condition names is one the reader's source lists:
+   * one it does not list cannot be judged, so its condition is masked.
+   * Left out, every field counts as listed.
+   */
+  readonly listed?: (path: string) => boolean;
+}
+
+/** Whether `path`, or a field above it, is withheld; an index in it names no field. */
 function underWithheld(path: string, withholds: WithholdsPath): boolean {
-  const parts = path.split('.');
+  const parts = path.split('.').filter(part => !/^\d+$/.test(part));
   return parts.some((_, at) => withholds(parts.slice(0, at + 1).join('.')));
 }
 
@@ -51,6 +66,9 @@ function fieldsNamed(expression: unknown, into: string[] = []): string[] {
     for (const each of expression) fieldsNamed(each, into);
   } else if (isRecord(expression)) {
     if (typeof expression.field === 'string') into.push(expression.field);
+    // A time difference names its two fields as `from` and `to`.
+    for (const end of [expression.from, expression.to])
+      if (typeof end === 'string') into.push(end);
     for (const value of Object.values(expression)) fieldsNamed(value, into);
   }
   return into;
@@ -61,14 +79,22 @@ function reachesWithheld(
   node: Record<string, unknown>,
   base: string,
   withholds: WithholdsPath,
+  options: MaskOptions,
 ): boolean {
   const at = (field: string) => (base === '' ? field : `${base}.${field}`);
   const hidden = (field: unknown) =>
-    typeof field === 'string' && underWithheld(at(field), withholds);
+    typeof field === 'string' &&
+    (underWithheld(at(field), withholds) ||
+      (options.listed !== undefined && !options.listed(at(field))));
   switch (node.op) {
-    case 'search':
-      // A search with no fields named reads every search field.
-      return !Array.isArray(node.fields) || node.fields.some(hidden);
+    case 'search': {
+      const named = Array.isArray(node.fields) ? node.fields : [];
+      if (named.length > 0) return named.some(hidden);
+      // One that names none reads every search field of the record.
+      return base !== '' || options.searchFields === undefined
+        ? true
+        : options.searchFields.some(field => underWithheld(field, withholds));
+    }
     case 'expression':
       return fieldsNamed(node.expression).some(hidden);
     default:
@@ -80,15 +106,16 @@ function masked(
   said: unknown,
   withholds: WithholdsPath,
   base: string,
+  options: MaskOptions,
 ): ToolJsonValue {
   if (Array.isArray(said))
-    return said.map(each => masked(each, withholds, base));
+    return said.map(each => masked(each, withholds, base, options));
   if (!isRecord(said)) {
     if (typeof said === 'number') return Number.isFinite(said) ? said : null;
     return typeof said === 'string' || typeof said === 'boolean' ? said : null;
   }
   const condition = typeof said.op === 'string';
-  const hides = condition && reachesWithheld(said, base, withholds);
+  const hides = condition && reachesWithheld(said, base, withholds, options);
   // An element match's predicate names fields inside its array.
   const inner =
     said.op === 'element-match' && typeof said.field === 'string'
@@ -105,7 +132,12 @@ function masked(
       (said.op === 'element-match' && key === 'predicate');
     if (hides && operand) shown.withheld = true;
     else
-      shown[key] = masked(value, withholds, key === 'predicate' ? inner : base);
+      shown[key] = masked(
+        value,
+        withholds,
+        key === 'predicate' ? inner : base,
+        options,
+      );
   }
   return shown;
 }
@@ -114,6 +146,7 @@ function masked(
 export function maskConditions(
   said: unknown,
   withholds: WithholdsPath,
+  options: MaskOptions = {},
 ): ToolJsonValue {
-  return masked(said, withholds, '');
+  return masked(said, withholds, '', options);
 }

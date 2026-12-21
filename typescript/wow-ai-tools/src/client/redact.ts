@@ -83,5 +83,7 @@ export function readableMetrics(
   const { metrics } = descriptor;
   return metrics === undefined
     ? undefined
-    : maskConditions(metrics, withholdsOf(descriptor));
+    : maskConditions(metrics, withholdsOf(descriptor), {
+        searchFields: descriptor.record.search?.fields ?? [],
+      });
 }
