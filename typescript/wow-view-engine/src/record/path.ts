@@ -24,6 +24,12 @@ import type { RecordKey } from '../model/index.js';
  * It was `getPropertyValue` of `@ahoo-wang/wow-client`, which kept it only
  * for this package; a path read belongs with the kernel that reads rows.
  */
+const FORBIDDEN_PATH_SEGMENTS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 export function readPath(row: unknown, path: string): unknown {
   let current = row;
   for (const segment of path.split('.').filter(Boolean)) {
@@ -32,12 +38,49 @@ export function readPath(row: unknown, path: string): unknown {
       if (!/^\d+$/.test(segment)) return undefined;
       current = current[Number(segment)];
     } else if (typeof current === 'object') {
+      if (
+        FORBIDDEN_PATH_SEGMENTS.has(segment) ||
+        !Object.prototype.hasOwnProperty.call(current, segment)
+      ) {
+        return undefined;
+      }
       current = (current as Record<string, unknown>)[segment];
     } else {
       return undefined;
     }
   }
   return current ?? undefined;
+}
+
+/**
+ * Writes `value` at a dot path inside `target`, creating plain objects for
+ * intermediate segments while ignoring prototype-pollution keys.
+ */
+export function assignPath(
+  target: Record<string, unknown>,
+  path: string,
+  value: unknown,
+): void {
+  const parts = path.split('.').filter(Boolean);
+  if (
+    parts.length === 0 ||
+    parts.some(part => FORBIDDEN_PATH_SEGMENTS.has(part))
+  ) {
+    return;
+  }
+  let cursor = target;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const key = parts[i];
+    const next = Object.prototype.hasOwnProperty.call(cursor, key)
+      ? cursor[key]
+      : undefined;
+    if (typeof next !== 'object' || next === null || Array.isArray(next)) {
+      cursor[key] = {};
+    }
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  const leaf = parts[parts.length - 1];
+  if (leaf !== undefined) cursor[leaf] = value;
 }
 
 /**

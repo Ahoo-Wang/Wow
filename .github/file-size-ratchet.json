@@ -98,7 +98,6 @@
     "typescript/wow-view-engine/src/ui/dashboard/DashboardPanelCard.tsx": 618,
     "typescript/wow-view-engine/src/ui/kit/display.ts": 664,
     "typescript/wow-view-engine/src/ui/workbench/OpenViewColumn.tsx": 631,
-    "typescript/wow-view-engine/src/ui/workbench/RecordParts.tsx": 632,
-    "typescript/wow-view-store/src/wowViewStore.ts": 645
+    "typescript/wow-view-engine/src/ui/workbench/RecordParts.tsx": 632
   }
 }

@@ -123,6 +123,12 @@ export interface ViewStore {
   /** Synchronous, because the application fetched it before creating the engine. */
   permissions?(definitionId: string): ViewPermissions;
   /**
+   * Drops caller-scoped caches held by this store (such as remembered view
+   * scopes, revisions, or retry routing) when who is calling changes
+   * (`ViewEngine.forgetCaller`).
+   */
+  forgetCaller?(): void;
+  /**
    * `true` when the views are kept where only this browser reads them — a
    * `MemoryViewStore` over a `localStorageSnapshot`, for a host with no view
    * store of its own. Nobody else sees a view kept so, so the engine shares

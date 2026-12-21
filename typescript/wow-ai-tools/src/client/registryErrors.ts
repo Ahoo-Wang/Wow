@@ -96,12 +96,12 @@ export interface UncheckedLookup {
 }
 
 /**
- * The statuses of a Manifest or dataset list read that say the list is not
- * there or not for this caller, which a later read would answer alike.
+ * The statuses of a Manifest or dataset list read that say the list endpoint
+ * is absent or unimplemented, which a later read would answer alike. Auth
+ * refusals (`401`/`403`) are not cached as lasting because tokens refresh and
+ * callers change.
  */
-export const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([
-  401, 403, 404, 501,
-]);
+export const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([404, 501]);
 
 /** `answer` with the warning of a model whose names went unchecked, if they did. */
 export function withUncheckedWarning(

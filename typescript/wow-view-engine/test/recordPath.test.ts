@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { readPath } from '../src/record/path';
+import { assignPath, readPath } from '../src/record/path';
 
 describe('readPath', () => {
   const row = {
@@ -46,5 +46,42 @@ describe('readPath', () => {
   it('reads the row itself for an empty path', () => {
     expect(readPath(row, '')).toBe(row);
     expect(readPath(row, '..')).toBe(row);
+  });
+
+  it('blocks prototype traversal and forbidden prototype-pollution segments', () => {
+    const parsed = JSON.parse('{"id":"r-1","__proto__":{"isAdmin":true}}');
+    expect(readPath(row, 'toString')).toBeUndefined();
+    expect(readPath(row, 'constructor')).toBeUndefined();
+    expect(readPath(row, 'constructor.prototype')).toBeUndefined();
+    expect(readPath(row, '__proto__.toString')).toBeUndefined();
+    expect(readPath(parsed, '__proto__.isAdmin')).toBeUndefined();
+    expect(readPath(parsed, 'id')).toBe('r-1');
+  });
+});
+
+describe('assignPath', () => {
+  it('creates intermediate objects and replaces non-object intermediates safely', () => {
+    const target: Record<string, unknown> = { a: 'scalar', list: [1] };
+    assignPath(target, 'a.b', 42);
+    assignPath(target, 'list.nested', true);
+    assignPath(target, 'deep.x.y', 'ok');
+    expect(target).toEqual({
+      a: { b: 42 },
+      list: { nested: true },
+      deep: { x: { y: 'ok' } },
+    });
+  });
+
+  it('ignores empty paths and forbidden prototype-pollution segments', () => {
+    const target: Record<string, unknown> = {};
+    assignPath(target, '', 'nope');
+    assignPath(target, '...', 'nope');
+    assignPath(target, '__proto__.pollutedPath', true);
+    assignPath(target, 'constructor.prototype.pollutedPath', true);
+    assignPath(target, 'safe.prototype.x', true);
+    expect(target).toEqual({});
+    expect(
+      (Object.prototype as Record<string, unknown>).pollutedPath,
+    ).toBeUndefined();
   });
 });

@@ -123,8 +123,8 @@ describe('a model a read names is one the service lists', () => {
     }
   }
 
-  for (const status of [404, 403, 503]) {
-    const lasting = status !== 503;
+  for (const status of [404, 401, 403, 503]) {
+    const lasting = status === 404;
     for (const { what, read } of AGGREGATE_READS) {
       it(`answers ${what} as given when the Manifest read is refused ${status}, saying so${lasting ? ', and does not read it again' : ''}`, async () => {
         const { sent } = serve({ manifest: status });
@@ -405,5 +405,74 @@ describe('a model a read names is one the service lists', () => {
     );
     expect(sentNow).toContain('GET /crm/invoice/snapshot/query');
     expect(sentNow).toContain('GET /wow/dataset/crm/leads/query');
+  });
+
+  it('forgetCaller() clears fetched manifests, dataset lists, descriptors, and lasting refusals while keeping injected manifests', async () => {
+    let manifestStatus: number | null = 404;
+    const { requests } = stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '').split('?')[0]!;
+      if (path === '/wow/manifest') {
+        return manifestStatus !== null
+          ? problem(manifestStatus)
+          : jsonResponse(TEST_MANIFEST);
+      }
+      if (path === '/wow/dataset') {
+        return jsonResponse(TEST_DATASETS);
+      }
+      if (path.endsWith('/query') && request.method === 'GET') {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      return problem(404);
+    });
+    const registry = new ServiceRegistry({
+      fetched: { fetcher: testFetcher() },
+      injected: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+    });
+
+    // 404 is cached as a lasting refusal until forgetCaller().
+    const first = await registry.findModel(
+      'fetched',
+      'snapshot',
+      'crm',
+      'customer',
+    );
+    expect(first.unchecked?.status).toBe(404);
+    await registry.findModel('fetched', 'snapshot', 'crm', 'customer');
+    expect(requests.filter(r => r.url.endsWith('/wow/manifest'))).toHaveLength(
+      1,
+    );
+
+    await registry.listDatasets('fetched');
+    await registry.getDescriptor('fetched', 'dataset', 'crm', 'orders_wide');
+    expect(
+      registry.peekDescriptor('fetched', 'dataset', 'crm', 'orders_wide'),
+    ).toBeDefined();
+
+    manifestStatus = null;
+    requests.length = 0;
+    registry.forgetCaller();
+
+    expect(registry.hasManifest('injected')).toBe(true);
+    expect(registry.hasManifest('fetched')).toBe(false);
+    expect(
+      registry.peekDescriptor('fetched', 'dataset', 'crm', 'orders_wide'),
+    ).toBeUndefined();
+
+    const after = await registry.findModel(
+      'fetched',
+      'snapshot',
+      'crm',
+      'customer',
+    );
+    expect(after.unchecked).toBeUndefined();
+    expect(registry.hasManifest('fetched')).toBe(true);
+    expect(requests.filter(r => r.url.endsWith('/wow/manifest'))).toHaveLength(
+      1,
+    );
+
+    // Calling forgetCaller() after a fetched Manifest is cached drops it while preserving injected Manifests.
+    registry.forgetCaller();
+    expect(registry.hasManifest('fetched')).toBe(false);
+    expect(registry.hasManifest('injected')).toBe(true);
   });
 });

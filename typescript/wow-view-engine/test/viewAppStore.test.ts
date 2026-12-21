@@ -550,3 +550,28 @@ describe('ready()', () => {
     expect((await stayed).storeTier).toBe('remote');
   });
 });
+
+describe('forgetCaller()', () => {
+  it('clears remembered scopes and forwards to the remote store for both given and auto apps', async () => {
+    for (const mode of ['given', 'auto'] as const) {
+      const { remote, personal } = await server(says());
+      const forgetCaller = vi.fn();
+      const wrapped = Object.assign(remote, { forgetCaller });
+      const { app } = appOver(mode === 'given' ? wrapped : auto(wrapped));
+
+      await app.ready();
+      await app.engine.store.list('orders');
+      expect(app.engine.permissions('orders').instance(personal.id).save).toBe(
+        true,
+      );
+
+      app.engine.forgetCaller();
+
+      expect(forgetCaller).toHaveBeenCalledTimes(1);
+      // Remembered scope was cleared, so unknown views fall back to read-only until listed again.
+      expect(app.engine.permissions('orders').instance(personal.id).save).toBe(
+        false,
+      );
+    }
+  });
+});

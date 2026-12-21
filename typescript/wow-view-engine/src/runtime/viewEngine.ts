@@ -561,6 +561,7 @@ export class ViewEngine {
    */
   forgetCaller(): void {
     this._callerEpoch += 1;
+    this.runner.cancelAll();
     this.internals.ledger.forget();
     this.internals.tabs.forget();
     this.internals.preferenceCommands.forget();
@@ -568,6 +569,7 @@ export class ViewEngine {
     this.internals.summaries.forget();
     this.labels.forget(new DOMException('The caller changed.', 'AbortError'));
     this.capabilities.forgetCaller();
+    this.store.forgetCaller?.();
   }
 
   dispose(): void {

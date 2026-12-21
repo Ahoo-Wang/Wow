@@ -606,10 +606,10 @@ describe('a failure event is typed by its kind', () => {
     ).toBe('users');
   });
 
-  it('names every store method but the synchronous `permissions`', () => {
+  it('names every store method but the synchronous `permissions` and `forgetCaller`', () => {
     // `local` is what the store is, not a call it answers.
     expectTypeOf<StoreOperation>().toEqualTypeOf<
-      Exclude<keyof ViewStore, 'permissions' | 'local'>
+      Exclude<keyof ViewStore, 'permissions' | 'local' | 'forgetCaller'>
     >();
     expectTypeOf<
       Extract<ViewErrorEvent, { kind: 'query' }>['context']['operation']

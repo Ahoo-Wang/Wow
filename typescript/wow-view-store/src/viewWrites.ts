@@ -94,6 +94,11 @@ export class ViewWrites {
 
   constructor(private readonly host: ViewWritesHost) {}
 
+  /** Forgets remembered per-request write routing when the caller changes. */
+  forget(): void {
+    this.sentFrom.clear();
+  }
+
   /**
    * One instance write: to the place the view is at, then the answer read
    * back. A view remembered at a place it has since left (another tab shared

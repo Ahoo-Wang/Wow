@@ -250,6 +250,9 @@ export function reportingStore(
     ...(store.permissions
       ? { permissions: definitionId => store.permissions!(definitionId) }
       : {}),
+    get forgetCaller(): ViewStore['forgetCaller'] {
+      return store.forgetCaller ? () => store.forgetCaller!() : undefined;
+    },
     // What the store is, passed on as it is: no call to watch.
     get local() {
       return store.local;

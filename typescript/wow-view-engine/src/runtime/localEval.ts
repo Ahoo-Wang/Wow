@@ -35,7 +35,7 @@ import {
   isExactNumberText,
   type RecordData,
 } from '../model/index.js';
-import { readPath } from '../record/path.js';
+import { assignPath, readPath } from '../record/path.js';
 
 type AnyFilter = FilterExpression | ElementFilterExpression;
 
@@ -353,25 +353,6 @@ export function projectRow(
     if (val !== undefined) assignPath(out, path, val);
   }
   return out;
-}
-
-function assignPath(
-  target: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const parts = path.split('.').filter(Boolean);
-  let cursor = target;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const key = parts[i];
-    const next = cursor[key];
-    if (typeof next !== 'object' || next === null || Array.isArray(next)) {
-      cursor[key] = {};
-    }
-    cursor = cursor[key] as Record<string, unknown>;
-  }
-  const leaf = parts[parts.length - 1];
-  if (leaf !== undefined) cursor[leaf] = value;
 }
 
 /** Refuses an aggregation that asks for more than is worked out here. */
