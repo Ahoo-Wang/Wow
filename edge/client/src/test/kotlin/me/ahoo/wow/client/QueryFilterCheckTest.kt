@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotFilter
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -78,6 +80,22 @@ class QueryFilterCheckTest {
                         ).toList()
                     }
                     metricEq.message.assert().contains("eq").contains("JSON scalar")
+
+                    val elementEq = assertThrows<IllegalArgumentException> {
+                        snapshots.aggregate(
+                            AggregationQuery(
+                                elements = listOf(
+                                    AggregationElement.of(
+                                        QueryField<Any>("items"),
+                                        EqualFilter("tags", listOf("z")),
+                                    ),
+                                ),
+                                metrics = listOf(AggregationMetric.Count("n")),
+                            ),
+                            Map::class.java,
+                        ).toList()
+                    }
+                    elementEq.message.assert().contains("eq").contains("JSON scalar")
                     peer.taken.assert().isEmpty()
                 }
             }

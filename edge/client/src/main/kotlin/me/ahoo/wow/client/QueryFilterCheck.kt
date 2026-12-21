@@ -24,6 +24,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 internal object QueryFilterCheck {
     private const val FIELD_FILTER = "filter"
+    private const val FIELD_ELEMENTS = "elements"
     private const val FIELD_METRICS = "metrics"
     private const val FIELD_OP = "op"
     private const val FIELD_VALUE = "value"
@@ -33,6 +34,10 @@ internal object QueryFilterCheck {
 
     fun checkQueryPayload(body: ObjectNode): ObjectNode {
         checkFilterNode(body.get(FIELD_FILTER))
+        val elements = body.get(FIELD_ELEMENTS)
+        if (elements != null && elements.isArray) {
+            elements.forEach { element -> checkFilterNode(element.get(FIELD_FILTER)) }
+        }
         val metrics = body.get(FIELD_METRICS)
         if (metrics != null && metrics.isArray) {
             metrics.forEach { metric -> checkFilterNode(metric.get(FIELD_FILTER)) }
