@@ -30,8 +30,10 @@ import {
   emptyDashboardConfig,
   type AnalysisViewConfig,
   type AnalysisViewRuntime,
+  type DataViewConfig,
   type DataViewDefinition,
   type RecordViewRuntime,
+  type ViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
@@ -40,7 +42,8 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
-import { analysisConfig, ordersDefinition } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
+import { ordersDescriptor, read } from '../fixtures/descriptor.js';
 
 const NOW = new Date('2026-09-16T20:30:00.000Z');
 
@@ -187,9 +190,14 @@ async function setup() {
   return { engine, registry, queries, run };
 }
 
+/**
+ * What `view_query` does to a view opened as it is saved, or to an embedded
+ * one edited since: an embed holds no unsaved work, so it can be reset.
+ */
 async function viewQuery(
   view: 'all' | 'count',
   args: unknown,
+  edited?: Partial<DataViewConfig>,
 ): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
   const runtime = (await engine.open(`system:orders:${view}`)) as
@@ -197,12 +205,13 @@ async function viewQuery(
   registry.registerSurface({
     kind: view === 'all' ? 'record' : 'analysis',
     targetId: 'view',
-    surfaceRole: 'workbench',
+    surfaceRole: edited ? 'embed' : 'workbench',
     engine,
     runtime,
   } as Parameters<typeof registry.registerSurface>[0]);
   // Opening asks once; what is counted is what the tool asks.
   await vi.waitFor(() => expect(runtime.getSnapshot().result).not.toBeNull());
+  if (edited) (runtime as ViewRuntime<DataViewConfig>).edit(edited);
   queries.length = 0;
   const before = runtime.getSnapshot().draft;
   const out = await run('view_query', {
@@ -735,6 +744,171 @@ describe('view_query, a filter written as conditions', () => {
     expect(asked?.filter).toEqual(
       dsl.search('fox', { fields: ['status', 'warehouse'] }),
     );
+  });
+});
+
+describe('view_query, what a call asks for before its filter', () => {
+  const OFFSET = dsl.beforeNow('createdAt', '-P7D');
+
+  /** Filters the tools refuse, each for a reason of its own. */
+  const refused: readonly [string, 'all' | 'count', object][] = [
+    ['a member no view holds', 'all', { filter: OFFSET }],
+    [
+      'a member no view holds, of an analysis',
+      'count',
+      { filter: dsl.today('createdAt', { timeZone: '+08:00' }) },
+    ],
+    [
+      'a member no view holds, of a metric',
+      'count',
+      { analysis: PLACES.metric.config(OFFSET) },
+    ],
+    [
+      'a condition with no value',
+      'all',
+      { filter: { conditions: [{ field: 'status', operator: 'eq' }] } },
+    ],
+    [
+      'an operator the field has not',
+      'all',
+      {
+        filter: {
+          conditions: [
+            { field: 'createdAt', operator: 'earlier-days', value: 30 },
+          ],
+        },
+      },
+    ],
+    [
+      'the default of a deletion condition under or',
+      'count',
+      { filter: dsl.or([dsl.deletion('active'), PAID]) },
+    ],
+  ];
+
+  /** What the person changed in an embedded view, for a reset to discard. */
+  const EDITED: Partial<DataViewConfig> = {
+    filter: {
+      op: 'and',
+      children: [{ field: 'warehouse', operator: 'eq', value: 'CN' }],
+    },
+  };
+  const CN = dsl.eq('warehouse', 'CN');
+
+  describe.each<[string, FilterExpression]>([
+    ['reset', PAID],
+    ['removeUnavailable', dsl.and([CN, PAID])],
+    ['refresh', dsl.and([CN, PAID])],
+  ])('%s', (first, merged) => {
+    it.each(refused)(
+      'is not run where %s is refused',
+      async (_n, view, args) => {
+        const { out, asked, changed } = await viewQuery(
+          view,
+          { ...args, [first]: true },
+          EDITED,
+        );
+        expect(out.ok, JSON.stringify(out)).toBe(false);
+        expect(asked).toBeUndefined();
+        expect(changed).toBe(false);
+      },
+    );
+
+    it('is run before a filter the view holds', async () => {
+      const { out, asked } = await viewQuery(
+        'all',
+        { filter: { mode: 'merge', ...PAID }, [first]: true },
+        EDITED,
+      );
+      expect(out.ok, JSON.stringify(out)).toBe(true);
+      expect(asked?.filter).toEqual(merged);
+    });
+  });
+
+  it('judges a filter on what removeUnavailable leaves, once it says what a view holds', async () => {
+    const base = ordersDescriptor();
+    const memory = memorySource([], { now: () => NOW });
+    const queries: Asked[] = [];
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition(),
+          source: {
+            ...memory,
+            // The source no longer filters by status, as the saved view does.
+            describe: () =>
+              Promise.resolve(
+                read({
+                  ...base,
+                  fields: base.fields.map(field =>
+                    field.path === 'status'
+                      ? { ...field, filter: { operators: [] } }
+                      : field,
+                  ),
+                }),
+              ),
+            paged: (query, options) => {
+              queries.push(query as unknown as Asked);
+              return memory.paged!(query, options);
+            },
+          },
+        },
+      ],
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'paid',
+            definitionId: 'orders',
+            title: 'Paid',
+            scope: 'personal',
+            revision: '1',
+            config: recordConfig({
+              filter: {
+                op: 'and',
+                children: [{ field: 'status', operator: 'eq', value: 'PAID' }],
+              },
+            }),
+          },
+        ],
+      }),
+      environment: defaultRuntimeEnvironment({ now: () => NOW }),
+    });
+    const runtime = (await engine.open('paid')) as RecordViewRuntime;
+    await vi.waitFor(() => expect(runtime.unavailable()).toHaveLength(1));
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'view',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const tool = createViewEngineTools({ registry }).find(
+      ({ name }) => name === 'view_query',
+    )!;
+    const ask = async (condition: ToolJsonObject) =>
+      (await tool.execute(
+        {
+          removeUnavailable: true,
+          filter: { mode: 'merge', conditions: [condition] },
+        },
+        { signal: new AbortController().signal },
+      )) as ToolJsonObject;
+
+    expect(
+      await ask({
+        field: 'warehouse',
+        operator: 'contains',
+        value: 'cn',
+        stringComparison: 'case-sensitive',
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(runtime.unavailable()).toHaveLength(1);
+    expect(queries).toEqual([]);
+
+    const out = await ask({ field: 'warehouse', operator: 'eq', value: 'CN' });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(lastOf(queries)?.filter).toEqual(CN);
   });
 });
 

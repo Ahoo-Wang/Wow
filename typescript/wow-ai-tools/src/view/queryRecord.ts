@@ -338,11 +338,16 @@ async function handleRecordDetailArg(
   };
 }
 
-/** Handles `view_query` operations targeting a `RecordSurfaceBinding`. */
+/**
+ * Handles `view_query` operations targeting a `RecordSurfaceBinding`. A
+ * `dryRun` answers the refusal of the view's next configuration, or `ok`, and
+ * neither changes nor asks anything.
+ */
 export async function handleRecordQuery(
   binding: RecordSurfaceBinding,
   args: ToolJsonObject,
   signal: AbortSignal,
+  dryRun = false,
 ): Promise<ToolJsonObject> {
   const runtime = binding.runtime;
   const snap = runtime.getSnapshot();
@@ -479,6 +484,10 @@ export async function handleRecordQuery(
         },
       );
     }
+  }
+  if (dryRun) return { ok: true };
+
+  if (configChanged) {
     runtime.edit(nextConfig);
     if (needsApply) {
       const outcome = await waitForRuntimeQueryOutcome(

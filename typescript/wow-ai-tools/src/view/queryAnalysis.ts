@@ -313,11 +313,15 @@ function parseAnalysisSort(
   return { ok: true, sort: nextSort };
 }
 
-/** Handles `view_query` operations targeting an `AnalysisSurfaceBinding`. */
+/**
+ * Handles `view_query` operations targeting an `AnalysisSurfaceBinding`; a
+ * `dryRun` as `handleRecordQuery` takes it.
+ */
 export async function handleAnalysisQuery(
   binding: AnalysisSurfaceBinding,
   args: ToolJsonObject,
   signal: AbortSignal,
+  dryRun = false,
 ): Promise<ToolJsonObject> {
   const runtime = binding.runtime;
   const snap = runtime.getSnapshot();
@@ -453,7 +457,10 @@ export async function handleAnalysisQuery(
 
     const unmasked = unmaskedHavingRefusal(snap.draft, nextConfig, withholds);
     if (unmasked) return unmasked;
+  }
+  if (dryRun) return { ok: true };
 
+  if (configChanged) {
     const prevApplied = snap.applied;
     const prevRows =
       snap.result?.data.kind === 'analysis' ? snap.result.data.view.rows : [];
