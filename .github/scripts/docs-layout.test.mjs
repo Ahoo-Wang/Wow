@@ -28,7 +28,8 @@ const allowed = [
   'test/benchmarks/results/reports/v10-actions-l3-l4-rc.md',
   'skills/wow-client/references/api.md',
   '.agents/skills/release/SKILL.md',
-  '.claude/skills/shadcn/SKILL.md',
+  '.agents/skills/shadcn/rules/forms.md',
+  '.claude/skills/shadcn',
   'typescript/wow-client/test/api/root.api.md',
   'typescript/wow-view-engine/THIRD_PARTY_NOTICES.md',
   '.github/ISSUE_TEMPLATE/bug_report.md',
@@ -71,6 +72,7 @@ test('Markdown outside the canonical locations fails', () => {
     'documentation/designs/v10/decisions.md',
     'typescript/wow-client/docs/superpowers/plans/a.md',
     'wow-core/src/main/kotlin/NOTES.md',
+    '.claude/skills/shadcn/SKILL.md',
   ])
     assert.match(
       layoutProblems([path]).join('\n'),

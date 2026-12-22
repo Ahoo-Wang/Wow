@@ -31,7 +31,7 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 | Open work and review findings | Maintainers | GitHub issues and milestones. `typescript/TODO.md`, `typescript/wow-view-engine/docs/design/todo.md` and `examples/eshop/DX-GAPS.md` are older lists that take no new entry and go once their entries are issues |
 | Release runbooks | Release maintainers | `RELEASING.md` (versions and publishing), `typescript/RELEASING.md` (npm), `typescript/RELEASE_NOTES_TEMPLATE.md`; a minor release's notes draft in `typescript/release-notes/v<version>.md`, deleted once the release is published; `.github/release-notes/`, the templates `package-deploy.yml` fills |
 | Reproducible performance evidence | Maintainers | `test/benchmarks/results/` |
-| Agent capabilities | Coding agents | `skills/`, for users of Wow; `.agents/skills/`, for work in this repository, linked from `.claude/skills/` (created with its first Skill); vendored third-party skills in `.claude/skills/` |
+| Agent capabilities | Coding agents | `skills/`, for users of Wow; `.agents/skills/`, for work in this repository, vendored third-party ones included. Each has a relative link in `.claude/skills/`, so that every agent reads the one copy |
 | Published module usage | Module users | `<module>/README.md` and `README.zh-CN.md` |
 | Storybook's scenario catalog | Storybook maintainers | `typescript/storybook/docs/scenarios.md` |
 | Third-party notices | Package users | `typescript/<package>/THIRD_PARTY_NOTICES.md` |

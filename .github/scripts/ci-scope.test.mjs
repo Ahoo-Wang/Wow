@@ -442,7 +442,8 @@ test('Kotlin, Gradle, console and prose changes skip the TypeScript workflow job
     'gradlew.bat',
     'docs/superpowers/specs/a.md',
     'skills/wow-develop/SKILL.md',
-    '.claude/skills/shadcn/SKILL.md',
+    '.agents/skills/shadcn/SKILL.md',
+    '.claude/skills/shadcn',
     'README.md',
     'AGENTS.md',
   ])
@@ -1693,7 +1694,8 @@ test('skills and validator changes turn on the skills scope, gated by ci-gate (#
   for (const path of [
     'README.md',
     'scripts/eval-skills.mjs',
-    '.claude/skills/shadcn/SKILL.md',
+    '.agents/skills/shadcn/SKILL.md',
+    '.claude/skills/shadcn',
     'documentation/docs/en/guide/query.md',
     'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt',
   ]) {

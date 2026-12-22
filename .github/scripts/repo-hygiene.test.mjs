@@ -5,7 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -221,6 +227,25 @@ test('allowed problems pass, and an allowance that is no longer a problem fails'
       'gradle/libs.versions.toml: versions.jmh: no build script uses it',
       'gradle/libs.versions.toml: libraries.jmh-core: no build script uses it',
     ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a tracked link to a directory is not read as a file', () => {
+  const root = repository({
+    '.agents/skills/release/SKILL.md': `see ${'exam' + 'ple/'}README.md\n`,
+  });
+  try {
+    mkdirSync(join(root, '.claude/skills'), { recursive: true });
+    symlinkSync(
+      '../../.agents/skills/release',
+      join(root, '.claude/skills/release'),
+    );
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    const problems = hygieneProblems(root, new Map());
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^\.agents\/skills\/release\/SKILL\.md: line 1/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
