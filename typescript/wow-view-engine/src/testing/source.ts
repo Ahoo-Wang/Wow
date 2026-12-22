@@ -78,7 +78,9 @@ const MEMO_LIMIT = 512;
  * them: `aggregateId`, `ownerId` and `deleted` on the envelope, the state
  * under `state`, times as epoch milliseconds. A document with
  * `deleted: true` is left out unless the filter carries a `DELETION`
- * condition. A cursor is an offset, as opaque to the caller as Wow's.
+ * condition at its root or down its AND chain, as Wow reads one: a condition
+ * under OR or NOR leaves the default in force. A cursor is an offset, as
+ * opaque to the caller as Wow's.
  *
  * What it cannot answer — an operator or shape it has no reading of, such as
  * `ID`, `TENANT_ID`, `SPACE_ID` or the calendar filters (`TODAY`, …) the

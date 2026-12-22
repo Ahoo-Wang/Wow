@@ -22,7 +22,7 @@ import {
   collectExpressionFields,
   validateFilterExpression,
 } from '../../src/client/descriptorValidation.js';
-import { resolveManifestSchema } from '../../src/client/serviceRegistry.js';
+import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
 import { stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
 
@@ -146,6 +146,7 @@ describe('wow-client tools edge behavioral coverage', () => {
         },
       },
       {},
+      'input',
     );
     expect(resolved).toEqual({
       type: 'object',

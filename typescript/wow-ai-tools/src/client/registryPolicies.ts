@@ -19,12 +19,7 @@ import {
 } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
-import type {
-  ToolJsonObject,
-  ToolJsonValue,
-  WowCatalogModelKind,
-} from '../core/contract.js';
-import { ownValue, setOwnKey } from '../core/ownKeys.js';
+import type { ToolJsonObject, WowCatalogModelKind } from '../core/contract.js';
 import { readableMetrics } from './redact.js';
 import {
   type CommandSafetyClass,
@@ -121,74 +116,6 @@ export function isRouteAllowed(
   const key = `${contextName}:${route.name}`;
   if (!policy.allowedRoutes.includes(key)) return false;
   return route.route.method === 'GET' || policy.allowWriteMethods === true;
-}
-
-/**
- * Recursively resolves `#/$defs/<key>` references inside a Manifest JSON Schema
- * with cycle protection and depth cap.
- */
-export function resolveManifestSchema(
-  schemaOrRef: unknown,
-  defs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  seen: ReadonlySet<string> = new Set(),
-  depth = 0,
-): ToolJsonValue {
-  if (depth > 8 || schemaOrRef === null || schemaOrRef === undefined) {
-    return null;
-  }
-  if (typeof schemaOrRef === 'string') {
-    return resolveRefString(schemaOrRef, defs, seen, depth);
-  }
-  if (Array.isArray(schemaOrRef)) {
-    return schemaOrRef.map(item =>
-      resolveManifestSchema(item, defs, seen, depth + 1),
-    );
-  }
-  if (typeof schemaOrRef === 'object') {
-    const obj = schemaOrRef as Record<string, unknown>;
-    if (typeof obj.$ref === 'string') {
-      const resolved = resolveRefString(obj.$ref, defs, seen, depth);
-      if (
-        resolved !== null &&
-        typeof resolved === 'object' &&
-        !Array.isArray(resolved)
-      ) {
-        const rest: Record<string, ToolJsonValue> = {
-          ...(resolved as ToolJsonObject),
-        };
-        for (const [k, v] of Object.entries(obj)) {
-          if (k === '$ref') continue;
-          setOwnKey(rest, k, resolveManifestSchema(v, defs, seen, depth + 1));
-        }
-        return rest;
-      }
-      return resolved;
-    }
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [key, val] of Object.entries(obj)) {
-      if (val === undefined) continue;
-      setOwnKey(out, key, resolveManifestSchema(val, defs, seen, depth + 1));
-    }
-    return out;
-  }
-  return toToolJsonValue(schemaOrRef);
-}
-
-function resolveRefString(
-  ref: string,
-  defs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  seen: ReadonlySet<string>,
-  depth: number,
-): ToolJsonValue {
-  const prefix = '#/$defs/';
-  if (!ref.startsWith(prefix)) return ref;
-  const key = ref.slice(prefix.length);
-  if (seen.has(key)) return { $ref: ref };
-  const target = ownValue(defs, key);
-  if (!target) return { $ref: ref };
-  const nextSeen = new Set(seen);
-  nextSeen.add(key);
-  return resolveManifestSchema(target, defs, nextSeen, depth + 1);
 }
 
 /** The aggregate `context` / `name` as `manifest` lists it, if it does. */

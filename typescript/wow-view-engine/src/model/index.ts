@@ -24,6 +24,8 @@ export * from './config.js';
 export type { CurrencyReading } from './currency.js';
 export * from './dashboard.js';
 export * from './definition.js';
+// Internal: where Wow reads a deletion condition; no entry names it.
+export * from './deletionScope.js';
 export * from './field.js';
 export * from './fieldNumeric.js';
 export * from './fieldTemporal.js';

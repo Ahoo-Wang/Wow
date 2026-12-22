@@ -239,6 +239,10 @@ function describeLocal(
  * number band, a having, a percentile, a computed or derived value, an
  * expansion of elements) it refuses, so a `descriptor` should not offer it.
  * A first or last value that names no order is taken in the records' own.
+ *
+ * As a Wow service does, it leaves out a record whose `deleted` is `true`
+ * unless the filter carries a `DELETION` condition at its root or down its
+ * AND chain; one under OR or NOR leaves that default in force.
  */
 export function localSource<T extends RecordData = RecordData>(
   load:

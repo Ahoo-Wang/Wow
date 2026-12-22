@@ -32,6 +32,7 @@ import {
   SortDirections,
   StringComparisons,
   compareNumbers,
+  hasDeletionScope,
   isExactNumberText,
   type RecordData,
 } from '../model/index.js';
@@ -61,25 +62,12 @@ function scalarText(value: unknown): string {
   return '';
 }
 
-function hasDeletion(expr: AnyFilter | undefined): boolean {
-  if (!expr) return false;
-  if (expr.op === FilterOperators.DELETION) return true;
-  if (
-    expr.op === FilterOperators.AND ||
-    expr.op === FilterOperators.OR ||
-    expr.op === FilterOperators.NOR
-  ) {
-    return expr.operands.some(hasDeletion);
-  }
-  return false;
-}
-
 export function filterRows<T extends RecordData>(
   rows: readonly T[],
   expr: FilterExpression | undefined,
   nowMs: number,
 ): T[] {
-  const skipDeleted = !hasDeletion(expr);
+  const skipDeleted = !(expr && hasDeletionScope(expr));
   return rows.filter(row => {
     if (skipDeleted && row.deleted === true) return false;
     return expr ? matchFilter(row, expr, nowMs) : true;

@@ -797,7 +797,7 @@ describe('wow-client catalog.ts schema traversal, describeCommand budget & route
             },
             pair: {
               type: 'array',
-              items: [
+              prefixItems: [
                 { type: 'string' },
                 { type: 'integer', format: 'bigint' },
               ],
@@ -854,7 +854,7 @@ describe('wow-client catalog.ts schema traversal, describeCommand budget & route
     expect(desc.exactNumberFields).toEqual([
       'lines[].unitPrice',
       'amounts[]',
-      'pair[]',
+      'pair[1]',
       'discount',
       'payment.total',
       'payment.fee',
