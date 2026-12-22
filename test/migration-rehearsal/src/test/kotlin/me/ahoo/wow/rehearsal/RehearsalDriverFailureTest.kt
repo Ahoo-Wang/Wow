@@ -19,6 +19,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.rehearsal.driver.RehearsalDriver
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -235,6 +237,38 @@ class RehearsalDriverFailureTest {
                 "--concurrency=1",
             )
             exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["orders", "views"])
+    fun `traffic that creates fails when the host refuses one creation`(kind: String) {
+        val book = lines("create-$kind-book.tsv")
+        val asked = AtomicInteger()
+        Stub { exchange ->
+            exchange.requestBody.readBytes()
+            when (val number = asked.incrementAndGet()) {
+                2 -> exchange.reply(400, """{"status":400,"code":"wow.command.rejected"}""")
+                else -> exchange.reply(
+                    200,
+                    """{"result":{"status":"succeeded","version":1},"ref":{"id":"n-$number"}}""",
+                )
+            }
+        }.use { stub ->
+            val views = if (kind == "views") arrayOf("views") else emptyArray()
+            val (exit, log) = step(
+                *views,
+                "traffic",
+                "--version=v10",
+                "--base=${stub.base}",
+                "--book=$book",
+                "--seconds=5",
+                "--create=3",
+                "--concurrency=1",
+            )
+            asked.get().assert().isEqualTo(3)
+            log.assert().contains("\"created\":2").contains("\"failed\":1")
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(1)
         }
     }
 
