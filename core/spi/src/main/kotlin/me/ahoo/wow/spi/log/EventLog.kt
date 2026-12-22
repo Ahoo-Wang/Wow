@@ -198,7 +198,8 @@ interface EventLog {
      * Voids [requestId] where an append of it to [ref] meets its request key, unless a stream of it is committed
      * there: the insert of the void and the lookup of the key are one operation. Answers what then holds the key:
      * [RequestLookup.Voided] when the void does (this call's, or an earlier one's), else the stream committed for the
-     * request, which keeps it.
+     * request, which keeps it. Either is as durable as a commit by then: the caller gives a key away on the answer, so
+     * what a failover may still take back is waited for, or the call fails.
      *
      * Once voided, a request never commits: an append of it, alone or in a group, answers [AppendOutcome.Voided], and
      * [findByRequestId] answers [RequestLookup.Voided]. A void is not a stream: [read], [readTail], [readEntries],
