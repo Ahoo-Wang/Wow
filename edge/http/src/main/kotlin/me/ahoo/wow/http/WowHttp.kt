@@ -18,7 +18,6 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
-import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -26,7 +25,6 @@ import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
-import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -194,7 +192,6 @@ internal object HttpJson {
     val failures: JsonReadFailures = JsonReadFailures(mapper)
 
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
-    private val commandResultWriter: ObjectWriter = mapper.writerFor(CommandResult::class.java)
 
     private fun writerFor(type: Class<*>): ObjectWriter =
         writers[type] ?: writers.computeIfAbsent(type) { mapper.writerFor(it) }
@@ -202,8 +199,4 @@ internal object HttpJson {
     fun write(value: Any): ByteArray = writerFor(value.javaClass).writeValueAsBytes(value)
 
     fun writeString(value: Any): String = writerFor(value.javaClass).writeValueAsString(value)
-
-    fun writeCommandResult(result: CommandResult, out: OutputStream) {
-        commandResultWriter.writeValue(out, result)
-    }
 }

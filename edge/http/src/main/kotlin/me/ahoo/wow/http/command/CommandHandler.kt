@@ -48,6 +48,7 @@ import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveBefore
 import me.ahoo.wow.http.withKeepAlive
 import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.RoutingHintSlot
@@ -204,8 +205,6 @@ internal class CommandHandler(
     /** The commands each service may call on the internal port; every one without. */
     private val permits: CallPermits? = null,
 ) {
-    private val admission = PublicCommandAdmission(gateway, statuses, headers, options)
-
     /** Admits the internal caller and `Wow-Call` header without executing a command, for excluded catch-all paths. */
     suspend fun authenticateCall(request: ServerRequest) {
         val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
@@ -245,19 +244,22 @@ internal class CommandHandler(
         Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
         refuseIfMatch(request, target)
         val expectedVersion = headers.expectedVersion(request, target.context, target.creates)
-        val bodyBytes = request.awaitBytesOrNull() ?: PublicCommandAdmission.EMPTY_BYTES
-        val aggregateId = target.idVariable?.let(request::pathVariable)
-        val targetScope = headers.target(request)
-        val command = admission.buildCommand(
-            target = target,
-            aggregateId = aggregateId,
+        val command = ServerCommandRequest(
+            context = target.context,
+            aggregate = target.aggregate,
+            command = target.command,
+            body = CommandBody.Bytes(request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: EMPTY_BODY),
             caller = caller,
-            headers = SpringHeaderView(request.headers()),
-            remoteAddress = request.remoteAddress().orElse(null),
+            aggregateId = target.id ?: target.idVariable?.let(request::pathVariable),
+            targetScope = headers.target(request),
+            requestId = headers.requestId(request, options.requestIdHeaders),
             expectedVersion = expectedVersion,
-            bodyBytes = bodyBytes,
-            targetScope = targetScope,
+            headers = headers.facts(request, options.requestFacts),
+            wait = headers.wait(request, gateway.defaultWaitTimeout(target.context)),
+            trace = traceOf(request),
             call = call,
+            // A request id the calling service's client derived, which its root marks (#7692).
+            frameworkRequestId = call?.request?.frameworkRequestId == true,
         )
         val ifMatch = request.headers().firstHeader(WowHeaders.IF_MATCH) != null
         return if (eventStream) stream(command, ifMatch) else execute(command, ifMatch)
@@ -431,8 +433,19 @@ internal class CommandHandler(
         /** The W3C trace context header that names the caller's span; without it a request carries no trace. */
         const val TRACEPARENT: String = "traceparent"
 
+        /** The W3C trace context headers that go with [TRACEPARENT]. */
+        private val TRACE_STATE = listOf("tracestate", "baggage")
+
         /** The W3C trace context [request] carries; empty without a [TRACEPARENT]. */
-        internal fun traceOf(request: ServerRequest): Map<String, String> =
-            PublicCommandAdmission.traceOf(SpringHeaderView(request.headers()))
+        internal fun traceOf(request: ServerRequest): Map<String, String> {
+            val headers = request.headers()
+            val parent = headers.firstHeader(TRACEPARENT) ?: return emptyMap()
+            return buildMap {
+                put(TRACEPARENT, parent)
+                TRACE_STATE.forEach { name -> headers.firstHeader(name)?.let { put(name, it) } }
+            }
+        }
+
+        private val EMPTY_BODY = "{}".toByteArray()
     }
 }
