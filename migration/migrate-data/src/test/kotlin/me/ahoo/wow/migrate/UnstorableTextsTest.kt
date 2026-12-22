@@ -203,6 +203,14 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             override fun instances(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int, maxStreams: Int) =
                 super<NineXEventSource>.instances(aggregate, after, limit, maxStreams)
 
+            override fun instances(
+                aggregate: NineXAggregate,
+                range: IdRange,
+                after: NineXAggregateId?,
+                limit: Int,
+                maxStreams: Int,
+            ) = super<NineXEventSource>.instances(aggregate, range, after, limit, maxStreams)
+
             override fun streams(aggregate: NineXAggregate, id: NineXAggregateId, fromVersion: Int, limit: Int) =
                 if (id.id == "broken") {
                     throw MigrationException("9.x stream s-broken has no commandId.")

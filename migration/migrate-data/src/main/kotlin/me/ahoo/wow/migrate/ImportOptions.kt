@@ -32,7 +32,8 @@ package me.ahoo.wow.migrate
  *   latest stream committed when it starts ([EventStreamImporter.tailOnce]), so a stream is read by a later pass when
  *   it becomes visible within the look-back of its commit time, the 9.x nodes' clock differences included.
  * - [maxUnknownRetries] is how often an append whose outcome is unknown is tried again.
- * - [readParallelism] is how many ranges of ids the full import walks at once, each its own scan of the 9.x store,
+ * - [readParallelism] is how many ranges of ids the full import, and the check of the streams before it
+ *   ([DecodeCheck]), walk at once, each its own scan of the 9.x store,
  *   split by ids sampled from it ([NineXEventSource.idBoundaries]) when the import first starts. The 9.x store serves
  *   production through the dual run, and each range is one more scan it runs. In a 500,000-order bench 2 ranges took
  *   most of the gain (7 to 16% against 1, 8 ranges 3 to 4% more) for little more of MongoDB's own CPU, while a probe of

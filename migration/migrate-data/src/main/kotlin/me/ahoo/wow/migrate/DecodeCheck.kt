@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
@@ -96,8 +97,8 @@ internal data class DecodeReport(
  * and the walk goes on, so one pass lists all of them: the models' Kotlin module refuses some shapes 9.x events
  * stored, such as a null element of a list of non-null strings, and each type that fails needs an `@Upgrade` that
  * cleans its old shape.
- * Instances are walked as the import walks them, [ImportOptions.concurrency] at a time; an instance the map excludes
- * ([MigrationPlan.excludes]) is passed over. It records no position: once [running] says the stop signal came, it stops
+ * Instances are walked as the import walks them, in [ImportOptions.readParallelism] ranges of ids and
+ * [ImportOptions.concurrency] at a time; an instance the map excludes ([MigrationPlan.excludes]) is passed over. It records no position: once [running] says the stop signal came, it stops
  * after its page ([stopIfAsked]), and the next check reads them from the first.
  */
 internal class DecodeCheck(
@@ -116,24 +117,9 @@ internal class DecodeCheck(
         val model = models?.of(plan.of(aggregate))
         val stats = Stats()
         val permits = Semaphore(options.concurrency)
-        var after: NineXAggregateId? = null
-        while (true) {
-            val page = blocking {
-                source.instances(aggregate, after, options.pageSize, options.pageStreams)
-            }
-            if (page.isEmpty()) {
-                break
-            }
-            coroutineScope {
-                page.filterNot { plan.excludes(aggregate, it.id.id) }
-                    .map { async { permits.withPermit { decodeInstance(aggregate, model, it, stats) } } }
-                    .awaitAll()
-            }
-            after = page.last().id
-            stopIfAsked(running) {
-                "$aggregate's 9.x streams checked up to $after: a check records nothing, so the next one, and the next " +
-                    "import that has not begun, checks them again from the first"
-            }
+        val bounds = blocking { source.idBoundaries(aggregate, options.readParallelism) }
+        coroutineScope {
+            IdRange.split(bounds).forEach { launch { checkRange(aggregate, model, it, permits, stats) } }
         }
         return DecodeReport(
             aggregate,
@@ -143,6 +129,33 @@ internal class DecodeCheck(
             stats.unconverted.get(),
             decoded = model != null,
         )
+    }
+
+    /** Decodes the instances of [range], a page at a time; [permits] bound them with every other range's. */
+    private suspend fun checkRange(
+        aggregate: NineXAggregate,
+        model: AggregateModel<Any>?,
+        range: IdRange,
+        permits: Semaphore,
+        stats: Stats,
+    ) {
+        var after: NineXAggregateId? = null
+        while (true) {
+            val page = blocking { source.page(aggregate, range, after, options) }
+            if (page.isEmpty()) {
+                return
+            }
+            coroutineScope {
+                page.filterNot { plan.excludes(aggregate, it.id.id) }
+                    .map { async { permits.withPermit { decodeInstance(aggregate, model, it, stats) } } }
+                    .awaitAll()
+            }
+            after = page.last().id
+            stopIfAsked(running) {
+                "$aggregate's 9.x streams checked up to $after (each range up to its own page): a check records " +
+                    "nothing, so the next one, and the next import that has not begun, checks them again from the first"
+            }
+        }
     }
 
     /** Decodes [instance] as its page read it, then the rest of its streams when the page read it in part. */

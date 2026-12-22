@@ -138,13 +138,7 @@ internal class EventStreamImporter(
                 var last = after
                 while (true) {
                     val page = stats.timed(stats.read) {
-                        blocking {
-                            if (range == IdRange.ALL) {
-                                source.instances(aggregate, last, options.pageSize, options.pageStreams)
-                            } else {
-                                source.instances(aggregate, range, last, options.pageSize, options.pageStreams)
-                            }
-                        }
+                        blocking { source.page(aggregate, range, last, options) }
                     }
                     if (page.isEmpty()) {
                         break

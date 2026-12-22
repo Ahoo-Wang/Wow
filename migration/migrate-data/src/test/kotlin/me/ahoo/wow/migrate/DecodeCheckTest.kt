@@ -31,7 +31,13 @@ class DecodeCheckTest {
     private val reported = mutableListOf<DecodeFailure>()
 
     private fun decoding(source: NineXEventSource, plan: MigrationPlan = NineXExample.plan) =
-        DecodeCheck(source, plan, models, ImportOptions(pageSize = 1, streamBatch = 2), { reported += it })
+        DecodeCheck(
+            source,
+            plan,
+            models,
+            ImportOptions(pageSize = 1, streamBatch = 2, readParallelism = 1),
+            { reported += it }
+        )
 
     @Test
     fun `every 9x event of the example should read with the V10 models`() = runTest {
@@ -44,6 +50,18 @@ class DecodeCheckTest {
         }
         decoding.check(cart).passed.assert().isTrue()
         reported.assert().isEmpty()
+    }
+
+    @Test
+    fun `ranges of ids walked at once should read every instance once`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams() + (1..9).flatMap { NineXExample.cartRemoving("cart-$it", "[null]") },
+        )
+        val options = ImportOptions(pageSize = 2, readParallelism = 4)
+        val report = DecodeCheck(source, NineXExample.plan, models, options, { reported += it }).check(cart)
+        report.streams.assert().isEqualTo(40)
+        report.failed.values.assert().containsExactly(9L)
+        reported.map { it.stream }.distinct().assert().hasSize(9)
     }
 
     @Test

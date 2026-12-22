@@ -286,6 +286,18 @@ internal interface NineXEventSource {
     fun missingWalkIndexes(aggregates: Collection<NineXAggregate>): Map<String, String> = emptyMap()
 }
 
+/** The page of [range]'s walk after [after], or its first when null, of the sizes [options] give. */
+internal fun NineXEventSource.page(
+    aggregate: NineXAggregate,
+    range: IdRange,
+    after: NineXAggregateId?,
+    options: ImportOptions,
+): List<NineXInstance> = if (range == IdRange.ALL) {
+    instances(aggregate, after, options.pageSize, options.pageStreams)
+} else {
+    instances(aggregate, range, after, options.pageSize, options.pageStreams)
+}
+
 /**
  * A 9.x store whose scan by commit time needs an index 9.x did not create. The tool never writes to a 9.x store unless
  * the operator opts in: without the index, the tail refuses to start and says how to create it.
