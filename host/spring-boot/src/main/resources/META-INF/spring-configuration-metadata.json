@@ -128,7 +128,7 @@
   }, {
     "name" : "wow.http.route-hint",
     "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
-    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.",
+    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
     "name" : "wow.internal",
@@ -1699,7 +1699,7 @@
   }, {
     "name" : "wow.subscription.max-in-flight",
     "type" : "java.lang.Integer",
-    "description" : "The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
+    "description" : "The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : 1024
   }, {

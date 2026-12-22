@@ -18,7 +18,7 @@ outline: deep
 | 9.x 能力 | V10 中 | 说明 |
 | --- | --- | --- |
 | 命令网关：发送、等待、执行 | 保留 | 基于协程；结果以命令结果的 flow 到达。 |
-| Reactor 形态的命令网关 | 10.x | 10.0 不提供，视需求决定是否在后续 10.x 提供。在协程里调用网关（或用 `.asFlux()` 转换结果流）。处理函数仍可以返回 `Mono` 或 `Flux`。 |
+| Reactor 形态的命令网关 | 放弃 | 在协程里调用 `CommandClient`，或用 `.asFlux()`（`kotlinx-coroutines-reactor`）转换它的 `stream` 返回的流。处理函数仍可以经 `wow-reactor` 返回 `Mono` 或 `Flux`。 |
 | 等待阶段 `SENT`、`PROCESSED`、`SNAPSHOT`、`PROJECTED`、`EVENT_HANDLED`、`SAGA_HANDLED` | 替代 | 三个阶段 `accepted`、`committed` 和 `handled(subscription)`，默认 `snapshot`，在线上都是小写。见[等待结果](../concepts/waits)。 |
 | 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳的 `Wow-Wait` 计划。 |
 | 跨上下文等待 | 保留 | 信号直接发往发起节点。 |
@@ -40,7 +40,7 @@ outline: deep
 | 命令批处理 | 替代 | 分区属主批量提交。 |
 | 额外的命令结果（`CommandResultAccessor`） | 替代 | 决定函数通过决定作用域返回额外结果；它们不存储，所以重复请求拿不到。 |
 | 跨聚合的唯一键（`PrepareKey`、`@PreparableKey`） | 替代 | 通过决定作用域使用预留键，存在日志旁边；数据工具导入 9.x 已确认的键。 |
-| 查找 `PrepareKey`、它的值、它的存活时间 | 10.x | 计划提供只读的预留查找。存活时间放弃：定时一条释放该键的命令。 |
+| 查找 `PrepareKey`、它的值、它的存活时间 | 放弃 | 把键留在聚合的状态里，按那个字段查询。要存活时间，就定时一条在决定中释放该键的命令。 |
 | 期望版本 | 保留 | `If-Match`；不匹配时返回 412。 |
 | 命令总线：内存、本地优先、Kafka | 替代 | 默认经集群通道分区路由；需要持久摄入时按聚合类型经 Kafka 路由。 |
 | Redis 命令总线 | 放弃 | — |
@@ -108,7 +108,7 @@ outline: deep
 | 订阅从哪里开始 | 保留 | V10 新增：在处理函数上声明或通过配置指定。 |
 | 外部调度器中的周期作业（Simba、`@Scheduled`） | 替代 | Saga 的 `@OnSchedule` 作业，按 cron 规则运行，不需要外部锁。要等每条命令的结果再发下一条的作业留在外部，通过命令客户端发送。见[定时命令](../guide/scheduling)。 |
 | 处理器过滤器、拦截器、`@Order` | 放弃 | — |
-| 跳过无法解码的 Kafka 消息 | 10.x | V10 停放记录的键所指的聚合；键不指向任何聚合的记录则被越过。 |
+| 跳过无法解码的 Kafka 消息 | 替代 | V10 停放记录的键所指的聚合，直到运维人员跳过这个条目；键不指向任何聚合的记录则被越过。 |
 | 在处理函数里读取其他聚合的状态或查询 | 替代 | 类型化的查询 API，处理函数可以使用。 |
 
 ## 查询 {#queries}
@@ -142,10 +142,10 @@ outline: deep
 | --- | --- | --- |
 | Kafka 传输 | 替代 | 发布事件流的 Sink、对其他上下文事件流的订阅、命令主题与回执。 |
 | Kafka 主题前缀与主题管理 | 保留 | — |
-| 分开的生产者与消费者设置 | 10.x | 在此之前只有一个 `wow.kafka.properties`。 |
+| 分开的生产者与消费者设置 | 替代 | 两者共用一个 `wow.kafka.properties`：把生产者与消费者的设置放在一起。两者都用的设置只有一个值。 |
 | BI 同步脚本（`/wow/bi/script`） | 替代 | ClickHouse Sink 直接写数仓，并为数据集提供展平的视图。它只建单机表：在集群上，按公布的列手工建表（[在集群上运行](../operate/clickhouse#run-it-on-a-cluster)）。 |
 | ClickHouse 命令表（`<ctx>_<agg>_command`） | 放弃 | Sink 写入的是提交，不是命令。提交保留着它的命令的 id、类型和操作者；命令历史见[命令不写入](../operate/clickhouse#commands-are-not-written)。 |
-| BI 表中状态的嵌套展开 | 10.x | — |
+| BI 表中状态的嵌套展开 | 替代 | 展平视图包含状态的顶层标量。分析目录的数据集按路径读取嵌套的值，用 `unnests` 展开数组。 |
 | 9.x 主题的外部消费者 | 放弃 | 切换时把每个消费者改到 V10 发布的事件流。没有 9.x 格式的 Sink。 |
 | 往 9.x 命令主题发命令的外部生产者 | 替代 | V10 读取 `wow.<context>.commands`，不读 9.x 的命令记录。切换时改每个生产者，最好改成调用命令路由（[迁移外部命令生产者](./cutover#move-the-external-command-producers)）。 |
 
@@ -198,9 +198,9 @@ outline: deep
 | 恢复、跳过、标记为可恢复、应用重试规格 | 保留 | 恢复在 V10 中称为 `retry`（重试）。 |
 | 修改执行的函数；强制准备 | 放弃 | — |
 | 企业微信 webhook | 保留 | 另有通用 webhook。 |
-| 通知中的控制台链接与模板 | 10.x | — |
+| 通知中的控制台链接与模板 | 放弃 | webhook 的格式是固定的。让它指向自己的接收端，由接收端处理 Wow 的 JSON（`wow.ops.webhook.format: generic`），加上链接或文字。 |
 | 控制台里的堆栈信息 | 放弃 | — |
-| 控制台里的每日趋势分析 | 10.x | — |
+| 控制台里的每日趋势分析 | 替代 | 控制台按状态画出停放条目随时间的变化。它不显示重试成功率与净积压。 |
 | 控制台里可编辑的看板 | 放弃 | — |
 | 视图存储 | 保留 | — |
 | 数据集注册与分析服务 | 替代 | 分析目录。 |
@@ -242,6 +242,6 @@ outline: deep
 | --- | --- | --- |
 | MongoDB 事件存储：导入、追尾、比对、快照 | 保留 | 见[迁移数据](./data)。 |
 | Redis 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
-| Elasticsearch 事件存储 | 10.x | 在 10.0 中先于 9.x 侧迁到 MongoDB；`migrate-data` 直接读取 9.x Elasticsearch 事件存储延后至 10.x。 |
+| Elasticsearch 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
 | `PrepareKey` 的键 | 保留 | 作为已确认的预留导入。 |
 | 未解决的补偿执行 | 保留 | 作为停放的聚合导入。 |

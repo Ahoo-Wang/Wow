@@ -135,7 +135,10 @@ class HttpProperties {
     /** The operator's routes of the node: its parked entries and its subscriptions. */
     var ops: HttpOps = HttpOps()
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     var routeHint: RouteHint = RouteHint()
 
     @InternalWowApi
@@ -148,7 +151,10 @@ class HttpProperties {
         var enabled: Boolean = false
     }
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     @InternalWowApi
     class RouteHint {
         /**
@@ -280,7 +286,10 @@ private fun editDistance(a: String, b: String): Int {
  */
 @InternalWowApi
 class CallerPermitsProperties {
-    /** The commands the service may call, names or patterns; the domain commands alone when empty. */
+    /**
+     * The commands the service may call, names or patterns: every domain command until one is named, a system command
+     * (`wow.*`) only when named.
+     */
     var commands: MutableList<String> = ArrayList()
 
     /** The models the service may read on the internal port's read routes, patterns too; every one when empty. */

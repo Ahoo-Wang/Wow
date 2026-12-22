@@ -2,7 +2,7 @@
 
 The job: move traffic from a 9.x service to its V10 service with the history intact, and keep a way back that is real. 9.x and V10 never write the same data at once: there is no mixed-version protocol between them.
 
-**Offline is the default** (decision D267 ⑳): stop 9.x's writes, import everything, compare, write the snapshots, start V10 and let its access walk stamp the imported streams. It has the fewest steps and the least that can go wrong, and most 9.x systems import within a maintenance window; the rehearsal's timing proves whether this one does. **Online is the option** for a system whose import does not fit a window it can stop for: 9.x keeps serving while the data is imported and followed, V10 waits on standby, and the write stop shrinks to a final pass. Choose by the rehearsal's measured import time against the stop the business accepts, and record the choice. Every step below needs the authorization of its own scope: rehearsal writes, production reads, production data writes, the traffic switch and the release are separate.
+**Offline is the default** (decision D267 ⑳): stop 9.x's writes, import everything, compare, write the snapshots, which stamps the imported streams with their access attributes, and start V10. It has the fewest steps and the least that can go wrong, and most 9.x systems import within a maintenance window; the rehearsal's timing proves whether this one does. **Online is the option** for a system whose import does not fit a window it can stop for: 9.x keeps serving while the data is imported and followed, V10 waits on standby, and the write stop shrinks to a final pass. Choose by the rehearsal's measured import time against the stop the business accepts, and record the choice. Every step below needs the authorization of its own scope: rehearsal writes, production reads, production data writes, the traffic switch and the release are separate.
 
 ## Inventory before any write
 
@@ -28,7 +28,7 @@ From an end-to-end rehearsal on an isolated target (`data.md`):
 3. `compare` with every kind of difference explained and signed off, and the share of instances compared.
 4. The V10 services started on the target: a command on a migrated aggregate appends at the next version, reads and queries return the migrated state, projections rebuilt, parked entries listed.
    Started with a clean environment holding only the rehearsal's configuration (no shell-inherited variable, such as a `SPRING_*` one, pointing a service at shared infrastructure), their logs naming no address outside the target; in the 9.x services' time zone (`TZ`) when domain code uses the system's zone; and a first start on the migrated target with every partition acquired and kept.
-5. Timings on production-sized data: the whole `import` (with `compare` and `snapshot`, and the access walk after V10 starts) for an offline cut-over, which sets the window and decides whether offline fits; or the final pass for an online one.
+5. Timings on production-sized data: the whole `import` (with `compare` and `snapshot`) for an offline cut-over, which sets the window and decides whether offline fits; or the final pass for an online one.
 6. Both rollback paths below rehearsed, with the list of what cannot go back.
 
 ## Before the cut-over: the point of no easy return
@@ -46,10 +46,10 @@ Each such type, once V10 writes it in production, makes the export refuse (decis
 2. **Take and verify the backup** of the 9.x stores.
 3. **Import:** `check`, then `import` (the streams, then the reservations and the unresolved executions; resumable from its checkpoint if it stops).
 4. **Gate:** `compare` shows only the signed-off kinds; no unexplained `UNRESOLVED` key or execution. Otherwise stop here and restart 9.x: V10 has written nothing.
-5. **Prepare the read side:** `snapshot`.
+5. **Prepare the read side:** `snapshot`, which also stamps the imported streams with their access attributes, inside the write stop.
 6. **Start the V10 services** against the production target and probe the critical paths: a command on a migrated aggregate, a read, a query, a subscription, the ops service's parked entries.
 7. **Move the external consumers** of the 9.x bus to the V10 Kafka Sink.
-8. **Wait for the access walk** where an access policy, or an owner or a space, reads the `events` model: `wow.access.walk.pending` 0 for every type, and the `wow.access` subscription's lag down (`data.md`). Until then those events queries leave the imported streams out; nothing else waits for it.
+8. **Check that nothing is left to stamp** where an access policy, or an owner or a space, reads the `events` model: `wow.access.walk.pending` 0 for every type, as `snapshot` leaves it (`data.md`). A type it did not finish is walked by the V10 nodes, and those events queries leave its streams out until then; nothing else waits for it.
 9. **Switch traffic to V10**, the external command producers with it, then scale V10 out. Keep 9.x stopped, not deleted.
 10. **Observe** the agreed signals: errors and problem codes, latency, command waits, subscription lag and parked aggregates, and the consumers. The rollback decision is taken on them.
 
@@ -74,7 +74,7 @@ From the first import until the switch, 9.x serves and V10 waits on standby. Sta
 5. **Probe the standby nodes** against the production target: reads and queries of migrated aggregates, the ops service's parked entries.
 6. **Move the external consumers** of the 9.x bus to the V10 Kafka Sink.
 7. **Activate every V10 node:** `POST /wow/node/activate` on each node's internal port, naming the node's service in `Wow-Service`, with a body `{"by": "<operator>", "reason": "<why>"}` (`by` is required: without it the node answers 400). The node joins its groups, starts the rest of its work and then admits commands; the activation ends the write stop. A subscription that starts at the end of its stream starts where the stream ends at the activation. Each activation is recorded (node, time, operator, reason) and returned by `GET /wow/node/standby` (also naming the service in `Wow-Service`); check every node reports it. An activation that fails stops the node: start it again on standby, find the cause in its log, and activate it before the switch; a node that is not on standby treats an activation as a no-op.
-8. **Wait for the access walk**, which starts at the activation, as offline does.
+8. **Check that nothing is left to stamp**, as offline does; a walk `snapshot` left starts at the activation.
 9. **Switch traffic to V10**, the external command producers with it, then scale V10 out. Keep 9.x stopped, not deleted.
 10. **Observe** as offline does.
 
@@ -87,7 +87,7 @@ A producer outside the 9.x services that writes commands to a 9.x Kafka command 
 - **The key and the partition:** the key is the aggregate reference as text and the record goes to the log partitioner's partition (64-bit FNV-1a of `context.aggregate/tenant/id` finished with MurmurHash3's `fmix64`, low bits), not Kafka's default one; the same page gives the hash.
 - **Admission:** none. The operator, tenant and scope on the record are the producer's claims, so restrict write access to the topic (Secure a Deployment › Restrict the command topics). Prefer moving the producer off the topic to the command route over HTTP, or to `WowClient` from a JVM application: both authenticate and admit.
 
-Order: the producers stop with the 9.x ingress, stay stopped through the import, the gate and the probes, and restart on the V10 form with the traffic switch (step 8 of either path, online after the activation). Never against a V10 node before the gate decides: a command it executes is V10's first write. A producer that cannot change by the switch stays stopped; nothing translates its 9.x records. They go back with the traffic on a rollback, so keep each one's 9.x build or configuration until the cut-over is final. A producer found only after the switch is `MISSING EVIDENCE` for the inventory.
+Order: the producers stop with the 9.x ingress, stay stopped through the import, the gate and the probes, and restart on the V10 form with the traffic switch (step 9 of either path, online after the activation). Never against a V10 node before the gate decides: a command it executes is V10's first write. A producer that cannot change by the switch stays stopped; nothing translates its 9.x records. They go back with the traffic on a rollback, so keep each one's 9.x build or configuration until the cut-over is final. A producer found only after the switch is `MISSING EVIDENCE` for the inventory.
 
 ## Rollback
 

@@ -24,8 +24,8 @@ import org.springframework.context.annotation.Configuration
  * the buyers, owner-level callers, from changing it, as the catalog keeps them from changing a product. An employee,
  * a tenant-level caller, receives stock: in development, a `Wow-User` without a `Wow-Owner`; behind the CoSec gateway,
  * a principal of the role `employee`. The order process's reservations reach the stock on the context's command
- * topic, outside admission, and a service's call on the internal port is a service identity's: the authorizer
- * refuses neither.
+ * topic, where the authorizer is not asked about them, and a service's call on the internal port is a service
+ * identity's, which it does not refuse.
  */
 @Configuration(proxyBeanMethods = false)
 class InventoryAuthorization {

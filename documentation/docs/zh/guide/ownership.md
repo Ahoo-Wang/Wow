@@ -206,7 +206,7 @@ private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S,
 | 谓词 | 成立的条件 |
 | --- | --- |
 | `A eq value`、`A isIn values` | 单值属性 `A` 等于该值，或是其中之一 |
-| `A startsWith prefix` | 单值字符串属性 `A` 以该前缀开头：物化路径的一层，例如 `/acme/sales` |
+| `A startsWith prefix` | 单值字符串属性 `A` 以该前缀开头：物化路径的一层，例如 `/acme/sales/`。比较的是文本，所以路径与声明都要以分隔符结尾 |
 | `A.isNull()` | 聚合没有单值属性 `A` 的值：按 `A` 为 null 盖章的流或快照；在 `A` 声明之前盖章的没有 `A`，这一项及其取反都不授予它 |
 | `M contains value`、`M containsAny values` | 多值属性 `M` 的值包含该值，或包含其中之一 |
 | `M.isEmpty()` | 多值属性 `M` 没有值 |

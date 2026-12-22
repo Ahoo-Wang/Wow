@@ -39,7 +39,7 @@ data class FlatColumn(
  *
  * **Its type** is the property's, however the schema spells it ([SchemaProperties]): in place, by a `$ref`, by a
  * nullable one, or in a part of the state (an unwrapped member's). An object, an array, a value of several types and a
- * union, its alternatives of one type or not, are left out: nested expansion is deferred.
+ * union, its alternatives of one type or not, are left out: `state` holds them.
  *
  * | Schema | Column | Read from |
  * | --- | --- | --- |

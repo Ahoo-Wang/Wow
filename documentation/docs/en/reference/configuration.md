@@ -74,7 +74,7 @@ What each service that calls this one may call and read on the internal port, by
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns; the domain commands alone when empty. |
+| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns: every domain command until one is named, a system command (`wow.*`) only when named. |
 | `wow.callers.<service>.reads` | `List<String>` |  | The models the service may read on the internal port's read routes, patterns too; every one when empty. |
 
 ## `wow.clickhouse`
@@ -313,7 +313,7 @@ The operator's routes of the node: its parked entries and its subscriptions.
 
 ## `wow.http.route-hint`
 
-Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.
+Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -755,7 +755,7 @@ How the node's subscriptions run, retry their failures and park what keeps faili
 | --- | --- | --- | --- |
 | `wow.subscription.checkpoint-interval` | `Duration` | `PT1S` | How often each subscription saves its checkpoint; a stop saves it too. |
 | `wow.subscription.max-catch-ups` | `Integer` | `2` | The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile. |
-| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
+| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
 | `wow.subscription.stalled-after` | `Duration` | `PT1M` | How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart. |
 | `wow.subscription.stop-timeout` | `Duration` | `PT10S` | How long a stop waits for the handlers in flight before abandoning them; an abandoned entry is handled again after the restart. |
 
