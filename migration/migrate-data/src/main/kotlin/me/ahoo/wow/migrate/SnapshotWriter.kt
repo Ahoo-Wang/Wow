@@ -263,7 +263,7 @@ internal class SnapshotWriter(
         }
         report(
             "$aggregate: the last walk could not write the snapshots of more than $MAX_FAILED instances, too many " +
-                "to record, so every instance is walked again; the catch-up then starts where that walk started.",
+                "to record, or $NUL_UNRECORDED, so every instance is walked again; the catch-up then starts where that walk started.",
         )
         return SnapshotCheckpoint(heads = saved.heads)
     }

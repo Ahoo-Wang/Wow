@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The 9.x executions this map imports as parked entries of V10 subscriptions (.4):
- * [mappings] resolved against the [manifest] and the imported [aggregates].
+ * [mappings] resolved against the [manifest] and the imported [aggregates], less what [exclusionOf] and [keepsNul] refuse.
  *
  * The 9.x compensation service may hold the failures of several services. This run takes those of the 9.x contexts
  * it migrates ([covers]): the contexts of its aggregates and of its subscription mappings. The others are another
@@ -40,7 +40,7 @@ internal class CompensationPlan(
     val mappings: List<SubscriptionMapping>,
     private val manifest: Manifest,
     private val aggregates: Map<NineXAggregate, AggregatePlan>,
-    /** The entry excluding an instance of a 9.x aggregate by its id ([MigrationPlan.exclusionOf]). */
+    private val keepsNul: Boolean,
     private val exclusionOf: (NineXAggregate, String) -> Exclusion?,
 ) {
     /** The mapping of each 9.x processor. */
@@ -108,9 +108,9 @@ internal class CompensationPlan(
         val subscription = subscriptionOf(execution.function)
             ?: return ParkedTarget.Unresolved("the 9.x processor ${execution.function.owner} has no subscription mapping")
         problemOf(subscription, execution.aggregate)?.let { return ParkedTarget.Unresolved(it) }
-        exclusionOf(execution.aggregate, execution.aggregateId.id)?.let { exclusion ->
-            return ParkedTarget.Unresolved("its instance, the ${exclusion.subject()}, is excluded: ${exclusion.reason}")
-        }
+        exclusionOf(execution.aggregate, execution.aggregateId.id)
+            ?.let { return ParkedTarget.Unresolved("its instance, the ${it.subject()}, is excluded: ${it.reason}") }
+        if (!keepsNul) execution.holdingNul()?.let { return ParkedTarget.Unresolved(it) }
         val target = aggregates.getValue(execution.aggregate).target
         val ref = target.ref(execution.aggregateId.tenantId, execution.aggregateId.id)
         val entry = ParkedAggregate.of(

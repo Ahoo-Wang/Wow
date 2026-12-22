@@ -534,13 +534,8 @@ fi
 # seed_hostile: the hostile rows, straight into the 9.x store.
 seed_hostile() { step seed-hostile 0 mongosh_run --eval "var example = 'wow_example_db'" /rehearsal/seed-hostile.js; }
 
-# The hostile rows check passes over though the target's store cannot hold them, so that the import would stop part way:
-# a known defect (README, "What the hostile rows do not show"). The run ends once check names one of them, so that its
-# fix takes it out of here, of the README and of the migration page.
-UNNAMED="${UNNAMED-hostile-nul}"
-
 # refused_by_name NAME: check, with a map that leaves out none of the hostile rows, before anything is imported. It fails
-# with a PROBLEM that names each row TARGET_DB's store cannot hold; where there is none, or UNNAMED ones alone, it passes.
+# with a PROBLEM that names each row TARGET_DB's store cannot hold; where there is none, it passes.
 # Any other outcome ends the rehearsal: a check that never ran, or failed for another reason, has shown nothing. The
 # runner arm's: the kind arm runs one map.
 refused_by_name() {
@@ -558,17 +553,15 @@ PY
   start="$(now_ms)"
   TARGET_DB="$TARGET_DB-whole" migrate check >"$WORK/$name.log" 2>&1 || code=$?
   if ! data="$(
-    python3 - "$REHEARSAL/hostile-expected.json" "$(store_of "$TARGET_DB")" "$WORK/$name.log" "$code" "$UNNAMED" <<'PY'
+    python3 - "$REHEARSAL/hostile-expected.json" "$(store_of "$TARGET_DB")" "$WORK/$name.log" "$code" <<'PY'
 import json, sys
-expected, store, log, code, unnamed = sys.argv[1:]
+expected, store, log, code = sys.argv[1:]
 views = json.load(open(expected))["views"]
 problems = [line for line in open(log) if line.startswith("PROBLEM ")]
 refused = {view for view, row in views.items() if store in row.get("refusedBy", {})}
 named = {view for view in refused if any(view in problem for problem in problems)}
-known = refused & set(unnamed.split())
-wanted = "1" if named or refused - known else "0"
-broken = [f"P1 {view}: {store} cannot hold it, and check does not name it" for view in sorted(refused - named - known)]
-broken += [f"check names {view} now: take it out of UNNAMED" for view in sorted(named & known)]
+wanted = "1" if refused else "0"
+broken = [f"P1 {view}: {store} cannot hold it, and check does not name it" for view in sorted(refused - named)]
 if code != wanted:
     broken.append(f"check exited with {code}, not {wanted}")
 for problem in broken:

@@ -84,6 +84,11 @@ internal data class NineXExecutionFailed(
      */
     val unresolved: Boolean get() = !deleted && status != SUCCEEDED
 
+    /** Why a target that keeps no U+0000 ([MigrationPlan.keepsNul]) cannot park it: a text of its entry holds one; null when none does. */
+    fun holdingNul(): String? = listOf(id, errorCode, aggregateId.id, aggregateId.tenantId)
+        .firstOrNull { NineXBson.NUL in it }
+        ?.let { "its text \"${RefusedIds.shown(it)}\" holds \\u0000, which PostgreSQL keeps in no text" }
+
     override fun toString(): String = "$id ($function on $aggregate/$aggregateId v$version)"
 
     companion object {

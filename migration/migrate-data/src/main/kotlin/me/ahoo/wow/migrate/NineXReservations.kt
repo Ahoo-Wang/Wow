@@ -43,7 +43,11 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
         return node?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
     }
 
-    override fun toString(): String = "$name/$key"
+    /** Why a target that keeps no U+0000 ([MigrationPlan.keepsNul]) cannot reserve it; null when the key holds none. */
+    fun holdingNul(): String? =
+        "it holds \\u0000, which PostgreSQL keeps in no text".takeIf { NineXBson.NUL in key }
+
+    override fun toString(): String = "$name/${RefusedIds.shown(key)}"
 
     companion object {
         /** 9.x's `PreparedValue.TTL_FOREVER`: 6666-06-06, the expiry of a key prepared forever. */

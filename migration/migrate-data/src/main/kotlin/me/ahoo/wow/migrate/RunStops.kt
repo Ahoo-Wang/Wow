@@ -60,14 +60,20 @@ internal fun importResumes(dryRun: Boolean, again: Boolean): String = when {
 
 /**
  * Where a comparison again of [aggregate], stopped after [after], stood, and where the next resumes: after [recorded],
- * the last page it recorded, none past [StateComparison.MAX_RECORDED] instances differing or failing.
+ * the last page it recorded, none past [StateComparison.MAX_RECORDED] instances differing or failing, nor with one
+ * failing whose id holds U+0000 ([AgainCheckpoint.recordable]).
  */
-internal fun againStopped(aggregate: NineXAggregate, after: String?, recorded: String?): String = when (recorded) {
-    after -> "$aggregate compared again up to $after, where the next compare resumes"
-    else ->
-        "$aggregate compared again up to $after; past ${StateComparison.MAX_RECORDED} instances differing or " +
-            "failing it records no page, so the next compare resumes " + (recorded?.let { "after $it" } ?: "from the first")
+internal fun againStopped(aggregate: NineXAggregate, after: String?, recorded: String?): String {
+    if (recorded == after) {
+        return "$aggregate compared again up to $after, where the next compare resumes"
+    }
+    val from = recorded?.let { "after $it" } ?: "from the first"
+    return "$aggregate compared again up to $after; past ${StateComparison.MAX_RECORDED} instances differing or " +
+        "failing, or with $NUL_UNRECORDED, it records no page, so the next compare resumes $from"
 }
+
+/** Why failed instances are not recorded, besides their number: one a PostgreSQL target's checkpoints cannot hold. */
+internal const val NUL_UNRECORDED = "one failed whose id holds \\u0000, which not every checkpoint can record"
 
 /** What the next snapshot run does after the catch-up [caught], stopped at its end. */
 internal fun caughtUpNext(caught: SnapshotProgress): String = when {

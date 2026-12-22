@@ -53,7 +53,8 @@ internal class EventStreamImporter(
     private val cutover: CutoverRecorder? = null,
     private val running: () -> Boolean = { true },
 ) {
-    private val appends = InstanceAppends(source, logOf, StreamConverter(plan, clock), options, cutover)
+    private val converter = StreamConverter(plan, clock)
+    private val appends = InstanceAppends(source, logOf, converter, options, cutover)
 
     /** Imports every instance of [aggregate] not yet imported, and marks its full import complete. */
     suspend fun importAll(aggregate: NineXAggregate): ImportProgress {
@@ -78,12 +79,16 @@ internal class EventStreamImporter(
         return stats.report(done = true).also(progress)
     }
 
-    /** The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. */
+    /**
+     * The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. A bound
+     * is only where the ids are split, so one holding U+0000 is cut before it, as not every target records it.
+     */
     private suspend fun rangesOf(aggregate: NineXAggregate, stats: ImportStats): List<RangeCheckpoint> {
         val boundaries = stats.timed(stats.read) {
             blocking { source.idBoundaries(aggregate, options.readParallelism) }
         }
-        return IdRange.split(boundaries).map { RangeCheckpoint(it.from, it.until) }
+        val bounds = boundaries.map { it.cut() }.filter { it.isNotEmpty() }.distinct()
+        return IdRange.split(bounds).map { RangeCheckpoint(it.from, it.until) }
     }
 
     /**
@@ -133,13 +138,7 @@ internal class EventStreamImporter(
                 var last = after
                 while (true) {
                     val page = stats.timed(stats.read) {
-                        blocking {
-                            if (range == IdRange.ALL) {
-                                source.instances(aggregate, last, options.pageSize, options.pageStreams)
-                            } else {
-                                source.instances(aggregate, range, last, options.pageSize, options.pageStreams)
-                            }
-                        }
+                        blocking { source.page(aggregate, range, last, options) }
                     }
                     if (page.isEmpty()) {
                         break
@@ -289,7 +288,7 @@ internal class EventStreamImporter(
     ): Int {
         val last = streams.maxBy { it.version }
         val held = logOf(plan.target.context)
-            .readEntries(plan.target.ref(id.tenantId, id.id), last.version, last.version)
+            .readEntries(converter.refOf(last), last.version, last.version)
             .firstOrNull()
         if (held?.stream?.commandId == last.commandId) {
             stats.skipped.addAndGet(streams.size.toLong())
