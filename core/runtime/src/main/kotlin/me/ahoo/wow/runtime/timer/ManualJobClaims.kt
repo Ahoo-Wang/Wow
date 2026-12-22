@@ -84,7 +84,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      * the claim's deadline is moved a claim's time ahead of the clock, by a conditional write from the row as the store
      * last confirmed it ([renew]). Without it a run longer than its claim reads as one whose node died: [TimerStore.due]
      * lists the claim as lapsed, the owner of the partition sends the slot's tick, and nothing deduplicates that tick
-     * against the manual run, which commits none. A claim found held by another ends [block] with
+     * against a run that calls the handlers, which commits none. A claim found held by another ends [block] with
      * [ManualClaimLostException]; a schedule replaced or cancelled under the run ends the renewals and lets [block] run
      * on. A write that fails, or whose answer is lost, ends nothing: it is tried again at the next renewal.
      */

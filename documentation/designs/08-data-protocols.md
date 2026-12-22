@@ -160,7 +160,7 @@ class CommandResult(
 )
 ```
 
-它在 Kotlin 里是普通类，不是 data 类（D216 ⑤）：构造函数标 `@InternalWowApi`，用户用 `CommandResult.succeeded`、`rejected`、`failed` 构造，Wow 自己用不进 ABI 的 `copyWith`。这样按 D59 在格式 1 内加字段时，公开的签名不变。其他线上信封（`Command`、`ErrorInfo`、`Rejection`、`StateEvent`、`CommandReceipt`（D372 S16）、`WaitPlan`、`Hop`、`WaitSignal`、`CommandRequest`）与运行时的 `*Options` 同样处理（`LedgerEntry` 已按 D304 移至 `:spi`）。
+它在 Kotlin 里是普通类，不是 data 类（D216 ⑤）：构造函数标 `@InternalWowApi`，用户用 `CommandResult.succeeded`、`rejected`、`failed` 构造，Wow 自己用不进 ABI 的 `copyWith`。这样按 D59 在格式 1 内加字段时，公开的签名不变。其他线上信封（`Command`、`ErrorInfo`、`Rejection`、`StateEvent`、`CommandReceipt`（D372 S16）、`WaitPlan`、`Hop`、`WaitSignal`、`CommandRequest`、`LedgerEntry`）与运行时的 `*Options` 同样处理。
 
 | 内核结局 | `status` | 说明 |
 |---|---|---|
