@@ -202,7 +202,7 @@ internal class RequestHeaders(
      * `X-Forwarded-For` entry as it came, which any client can forge. Trusting a proxy is the host's decision, made
      * where its server is configured: Spring Boot's `server.request.header.forwarded.strategy` (`web-server` or
      * `framework`) rewrites the remote address from the forwarded headers before the routes see the request; the Wow
-     * host makes it `web-server` unless the application sets it.
+     * host makes it `none`, the connection's peer, unless the application sets it.
      *
      * Each fact is cut to [MAX_FACT_LENGTH] characters: a fact lands in the immutable log, so no client
      * makes an entry grow with a header of its choosing.

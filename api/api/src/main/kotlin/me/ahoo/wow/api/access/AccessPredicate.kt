@@ -162,7 +162,10 @@ enum class AccessOperator(val multiple: Boolean, val compares: Boolean) {
     /** The value is one of those given. */
     IN(multiple = false, compares = true),
 
-    /** The value, a string, starts with the one given: a prefix of a materialized path such as `/acme/sales`. */
+    /**
+     * The value, a string, starts with the one given: a prefix of a materialized path such as `/acme/sales/`. Text is
+     * compared, so end both the path and the claim with the separator.
+     */
     STARTS_WITH(multiple = false, compares = true),
 
     /** The aggregate has no value. */

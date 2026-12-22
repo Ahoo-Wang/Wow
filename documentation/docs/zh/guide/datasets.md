@@ -89,7 +89,7 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 ## 行从哪里来 {#where-the-rows-come-from}
 
-装配了数据集后端时才提供数据集；在 10.0 中是 ClickHouse 的后端：类路径上有 `wow-clickhouse`，并设置了 `wow.clickhouse.endpoint` 或声明了 ClickHouse `Client` bean。ClickHouse Sink 由 `wow.clickhouse.sink.enabled: true` 开启，它把每个发布的聚合的提交写入数据集所读取的表，例如 `<context>__<aggregate>__state_flat`，即以状态的标量字段为列的当前状态（[ClickHouse](../operate/clickhouse)）。
+装配了数据集后端时才提供数据集：ClickHouse 的后端，类路径上有 `wow-clickhouse`，并设置了 `wow.clickhouse.endpoint` 或声明了 ClickHouse `Client` bean；或 PostgreSQL 的后端，有 `wow-postgres` 和 `DataSource` bean，并设置了 `wow.postgres.dataset.enabled: true`。ClickHouse Sink 由 `wow.clickhouse.sink.enabled: true` 开启，它把每个发布的聚合的提交写入数据集所读取的表，例如 `<context>__<aggregate>__state_flat`，即以状态的标量字段为列的当前状态（[ClickHouse](../operate/clickhouse)）。
 
 ## 查询它 {#query-it}
 
@@ -105,4 +105,4 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 ## 跨服务的数据集 {#datasets-across-services}
 
-关联多个服务的表的数据集，或者由分析师定义和评审、不需要发版的数据集，属于分析目录，它把每个版本发布为一个 ClickHouse 视图，每个节点都以同样的方式提供它（[平台服务](../migrate/platform)）。
+关联多个服务的表的数据集，或者由分析师定义和评审、不需要发版的数据集，属于分析目录，它把每个版本发布为一个 ClickHouse 视图，由它自己的节点提供，也由以 `wow.query.dataset.catalog.enabled: true` 订阅的每个服务的节点提供（[数据集与分析目录](../data/datasets)）。

@@ -313,7 +313,7 @@ The operator's routes of the node: its parked entries and its subscriptions.
 
 ## `wow.http.route-hint`
 
-Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.
+Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

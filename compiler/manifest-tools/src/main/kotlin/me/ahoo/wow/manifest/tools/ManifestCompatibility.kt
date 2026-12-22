@@ -185,7 +185,7 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   updates do not break service baselines.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
- * - Descriptions, the state fingerprint (derived from the schema), query indexes, retry budgets, start positions,
+ * - Descriptions, the state fingerprint (of its JSON's shape), query indexes, retry budgets, start positions,
  *   schedule job rule defaults (`job.cron`, `job.timeZone`, `job.misfire`, overridable by host configuration), and
  *   internal read metadata (`source.eventSchemas`, `source.nullableState`) are not wire contract and are not compared.
  *   An aggregate's, a subscription's or a shared handler's `schedules` are not compared

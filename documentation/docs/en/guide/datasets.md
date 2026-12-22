@@ -89,7 +89,7 @@ The id column is a `String` column, and the aggregate one of the service's: a da
 
 ## Where the rows come from
 
-Datasets are served when a dataset backend is wired; in 10.0, ClickHouse's: `wow-clickhouse` on the class path, with `wow.clickhouse.endpoint` set or a ClickHouse `Client` bean. The ClickHouse sink, switched on by `wow.clickhouse.sink.enabled: true`, writes each published aggregate's commits to tables a dataset reads, such as `<context>__<aggregate>__state_flat`, the current states with the state's scalar fields as columns ([ClickHouse](../operate/clickhouse)).
+Datasets are served when a dataset backend is wired: ClickHouse's, with `wow-clickhouse` on the class path and `wow.clickhouse.endpoint` set or a ClickHouse `Client` bean, or PostgreSQL's, with `wow-postgres`, a `DataSource` bean and `wow.postgres.dataset.enabled: true`. The ClickHouse sink, switched on by `wow.clickhouse.sink.enabled: true`, writes each published aggregate's commits to tables a dataset reads, such as `<context>__<aggregate>__state_flat`, the current states with the state's scalar fields as columns ([ClickHouse](../operate/clickhouse)).
 
 ## Query it
 
@@ -105,4 +105,4 @@ The body is a query of the [Query Language](../reference/query-language): a buye
 
 ## Datasets across services
 
-A dataset that joins the tables of several services, or that analysts define and review without a release, belongs to the analytics catalog, which publishes each version as a ClickHouse view that every node serves the same way ([Platform Services](../migrate/platform)).
+A dataset that joins the tables of several services, or that analysts define and review without a release, belongs to the analytics catalog, which publishes each version as a ClickHouse view. Its own nodes serve it, and those of each service that subscribes with `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).

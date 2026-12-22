@@ -26,8 +26,9 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  * Compact, lock-free L1d-friendly passive route table for a single `(serviceId, context)`.
  *
  * - In steady state (`P = 64`), holds a single `AtomicReferenceArray<String>(64)` (~256–512 B, resident in L1d).
- * - On an online 2× split (`hint.m > modulus`), atomically expands to `AtomicReferenceArray<String>(hint.m)` via CAS,
- *   preserving existing entries across child partitions until each child emits its own hint.
+ * - On a larger modulus (`hint.m > modulus`), atomically expands to `AtomicReferenceArray<String>(hint.m)` via CAS,
+ *   preserving existing entries across child partitions until each child emits its own hint. No log that holds entries
+ *   sends one yet: its partition count is fixed, and an online split is not designed (#8888).
  * - Any stale in-flight hint with `hint.m < modulus` is discarded so the table never regresses or balloons in size.
  */
 @ExperimentalWowApi

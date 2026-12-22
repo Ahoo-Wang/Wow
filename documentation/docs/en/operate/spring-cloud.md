@@ -61,7 +61,7 @@ The client looks the peer up by its service name, the one its contract on the cl
 | Map | Each instance is the base URL `http://<wow-internal-host>:<wow-internal-port>` its metadata names. An instance without `wow-internal-host` gives its own host. |
 | Pass over | An instance whose metadata names no internal port, or another service or none (`wow-service`), is passed over, with one warning per service. |
 | Keep | A read that fails, takes longer than 5 seconds or finds no instance keeps the instances read last. |
-| Call | The requests go to the nodes in turn. A node that does not take the connection, or that answers it is shutting down or on standby, is passed over for the next one in the same attempt, so a registry that lags a rollout delays no call. |
+| Call | The requests go to the nodes in turn. A node that does not take the connection, or that answers it is shutting down, starting or on standby, is passed over for the next one in the same attempt, so a registry that lags a rollout delays no call. |
 
 A peer's `url` still wins over the registry.
 

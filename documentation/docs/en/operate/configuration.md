@@ -108,4 +108,4 @@ So a laptop needs no database, and a production node cannot start without one. `
 
 ## See what the node took
 
-Spring Boot Actuator's `configprops` and `env` endpoints, when the application exposes them, show the values each key is bound to. Expose them on a management port only: they show the configuration of the node.
+Spring Boot Actuator's `configprops` and `env` endpoints, when the application exposes them, show the values each key is bound to. Expose them on a management port only: they show the configuration of the node. Most values [Wow derives](#what-wow-derives) for a key that is not set are not among them.

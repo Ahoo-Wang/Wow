@@ -100,12 +100,13 @@ class KeyNamingTest {
     }
 
     private companion object {
-        /** The host's metadata, then each module's: ops, analytics catalog, view store, CosId and CoCache. */
+        /** The host's metadata, then each module's: ops, catalog, view store, console relay, CosId and CoCache. */
         val METADATA: List<Path> = listOf(
             ConfigurationMetadata.FILE,
             Path.of("../../platform/ops/ops-server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/analytics/catalog/server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/view-store/view-store-server").resolve(ConfigurationMetadata.FILE),
+            Path.of("../../platform/console-relay").resolve(ConfigurationMetadata.FILE),
             Path.of("../../extensions/cosid").resolve(ConfigurationMetadata.FILE),
             Path.of("../../extensions/cocache").resolve(ConfigurationMetadata.FILE),
         )

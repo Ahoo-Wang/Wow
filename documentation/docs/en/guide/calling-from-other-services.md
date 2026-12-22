@@ -17,7 +17,7 @@ An application that is not a Wow service, such as a backend for a front end, an 
 | An application in another language | A client generated from the service's OpenAPI document, through the gateway | The end user, or the service account the gateway authenticates |
 | An application that reacts to what happened | The context's published streams on Kafka | Nobody: it reads, as a consumer group of its own, and sends no command |
 
-The public port is reachable from the gateway alone, and the internal port from the platform's own services alone ([Secure a Deployment](../operate/security)). The internal port takes each caller at its word for the service it names, so only an application of the platform, deployed and reviewed as its services are, calls in service mode. Every other application goes through the gateway, as the end user it acts for.
+The public port is reachable from the gateway alone, unless CoSec decides in the service itself, and the internal port from the platform's own services alone ([Secure a Deployment](../operate/security)). The internal port takes each caller at its word for the service it names, so only an application of the platform, deployed and reviewed as its services are, calls in service mode. Every other application goes through the gateway, as the end user it acts for.
 
 ## From the JVM
 
@@ -109,6 +109,6 @@ An application that reacts to what happens in a context reads the context's publ
 
 To change something in the context, call its HTTP API instead of writing to its command topic `wow.<context>.commands`:
 
-- A record on a command topic runs without admission: the service does not authenticate it, so whoever writes it can name any operator, tenant and scope. The topic is open only to the platform's own services ([Restrict the command topics](../operate/security#restrict-the-command-topics)).
+- The service does not authenticate a record on a command topic, so whoever writes it can name any operator, tenant and scope. The topic is open only to the platform's own services ([Restrict the command topics](../operate/security#restrict-the-command-topics)).
 - A record gets no answer: no result, no rejection code, no wait.
 - The command topic is how the platform's own services reach a context, not a contract for anyone else.

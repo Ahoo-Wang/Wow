@@ -18,7 +18,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | 9.x capability | In V10 | Notes |
 | --- | --- | --- |
 | Command gateway: send, wait, execute | Kept | Coroutine-based; results arrive as a flow of command results. |
-| Reactor-shaped command gateway | 10.x | Not in 10.0; planned only if needed. Call the gateway from coroutines (or convert the flow with `.asFlux()`). Handlers may still return `Mono` or `Flux`. |
+| Reactor-shaped command gateway | Dropped | Call the `CommandClient` from coroutines, or convert the flow its `stream` answers with `.asFlux()` (`kotlinx-coroutines-reactor`). Handlers may still return `Mono` or `Flux`, through `wow-reactor`. |
 | Wait stages `SENT`, `PROCESSED`, `SNAPSHOT`, `PROJECTED`, `EVENT_HANDLED`, `SAGA_HANDLED` | Replaced | Three stages, `accepted`, `committed` and `handled(subscription)`, with `snapshot` as the default, all lowercase on the wire. See [Waiting for outcomes](../concepts/waits). |
 | Wait chain tail headers (`Command-Wait-Tail-*`) | Replaced | A multi-hop `Wow-Wait` plan. |
 | Waiting across contexts | Kept | Signals go straight to the originating node. |
@@ -40,7 +40,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Command batching | Replaced | The partition owner commits in batches. |
 | Extra command results (`CommandResultAccessor`) | Replaced | Decide returns extra results through the decide scope; they are not stored, so a duplicate does not get them. |
 | Unique keys across aggregates (`PrepareKey`, `@PreparableKey`) | Replaced | Reserved keys through the decide scope, stored beside the log; the data tool imports the confirmed 9.x keys. |
-| Looking up a `PrepareKey`, its value, its time to live | 10.x | A read-only lookup of reservations is planned. Time to live is dropped: schedule a command that releases the key. |
+| Looking up a `PrepareKey`, its value, its time to live | Dropped | Keep the key in the aggregate's state and query by that field. For a time to live, schedule a command whose decision releases the key. |
 | Expected version | Kept | `If-Match`; a mismatch answers 412. |
 | Command buses: in-memory, local-first, Kafka | Replaced | Partitioned routing over the cluster channel by default; topic routing per aggregate type for durable intake. |
 | Redis command bus | Dropped | — |
@@ -108,7 +108,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Where a subscription starts | Kept | New in V10: declared on the handler or configured. |
 | Periodic jobs in an external scheduler (Simba, `@Scheduled`) | Replaced | `@OnSchedule` jobs of a saga, on cron rules, with no external lock. A job that waits for each command's outcome before the next stays outside and sends through the command client. See [Scheduled Commands](../guide/scheduling). |
 | Processor filters, interceptors, `@Order` | Dropped | — |
-| Skipping Kafka messages that do not decode | 10.x | V10 parks the aggregate a record's key names, and passes over a record whose key names none. |
+| Skipping Kafka messages that do not decode | Replaced | V10 parks the aggregate a record's key names until an operator skips the entry, and passes over a record whose key names none. |
 | Reading other aggregates' state or querying in a handler | Replaced | The typed query API, available to handlers. |
 
 ## Queries
@@ -142,10 +142,10 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | --- | --- | --- |
 | Kafka transport | Replaced | A sink for published streams, subscriptions to other contexts' streams, command topics and receipts. |
 | Kafka topic prefix and topic management | Kept | — |
-| Separate producer and consumer settings | 10.x | One `wow.kafka.properties` until then. |
+| Separate producer and consumer settings | Replaced | One `wow.kafka.properties` for both: put the producer's settings and the consumer's side by side. A setting both take has one value. |
 | BI sync scripts (`/wow/bi/script`) | Replaced | The ClickHouse sink writes the warehouse directly, with flattened views for datasets. It creates single-node tables: on a cluster the tables are created by hand from the published columns ([Run it on a cluster](../operate/clickhouse#run-it-on-a-cluster)). |
 | ClickHouse command table (`<ctx>_<agg>_command`) | Dropped | The sink writes commits, not commands. A commit keeps its command's id, type and operator; see [Commands are not written](../operate/clickhouse#commands-are-not-written) for a command history. |
-| Nested expansion of state in BI tables | 10.x | — |
+| Nested expansion of state in BI tables | Replaced | The flat view holds the state's top-level scalars. A dataset of the analytics catalog reads a nested value by its path and expands an array with `unnests`. |
 | External consumers of 9.x topics | Dropped | Move each consumer to the V10 published stream at the cut-over. There is no 9.x-format sink. |
 | External producers of commands on 9.x command topics | Replaced | V10 reads `wow.<context>.commands` and no 9.x command record. Move each producer in the cut-over, preferably to the command route ([Move the external command producers](./cutover#move-the-external-command-producers)). |
 
@@ -198,9 +198,9 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Resume, skip, mark recoverable, apply a retry spec | Kept | Resume is `retry` in V10. |
 | Changing an execution's function; forced prepare | Dropped | — |
 | WeCom (WeChat Work) webhook | Kept | And a generic webhook. |
-| Console links and templates in notifications | 10.x | — |
+| Console links and templates in notifications | Dropped | The webhook's formats are fixed. Point it at a receiver of your own that takes Wow's JSON (`wow.ops.webhook.format: generic`) and adds the links or the text. |
 | Stack traces in the console | Dropped | — |
-| Daily trend analysis in the console | 10.x | — |
+| Daily trend analysis in the console | Replaced | The console charts the parked entries over time, by status. It shows neither the retry success rate nor the net backlog. |
 | Editable boards in the console | Dropped | — |
 | View store | Kept | — |
 | Dataset registry and analytics service | Replaced | The analytics catalog. |
@@ -242,6 +242,6 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | --- | --- | --- |
 | MongoDB event store: import, follow, compare, snapshots | Kept | See [Migrate the data](./data). |
 | Redis event store | Dropped | Move it to MongoDB in 9.x first. |
-| Elasticsearch event store | 10.x | In 10.0, move it to MongoDB in 9.x first; reading a 9.x Elasticsearch event store directly in `migrate-data` is deferred to 10.x. |
+| Elasticsearch event store | Dropped | Move it to MongoDB in 9.x first. |
 | `PrepareKey` keys | Kept | Imported as confirmed reservations. |
 | Unresolved compensation executions | Kept | Imported as parked aggregates. |

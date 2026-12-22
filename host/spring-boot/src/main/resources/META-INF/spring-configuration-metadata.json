@@ -128,7 +128,7 @@
   }, {
     "name" : "wow.http.route-hint",
     "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
-    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.",
+    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
     "name" : "wow.internal",

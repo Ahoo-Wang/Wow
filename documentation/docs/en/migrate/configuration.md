@@ -37,7 +37,7 @@ V10's keys live under `wow.*` too, but most 9.x keys do not carry over: a 9.x ke
 | 9.x | V10 |
 | --- | --- |
 | `wow.kafka.bootstrap-servers` | `wow.kafka.bootstrap-servers`, now for published streams and commands to other contexts only |
-| `wow.kafka.properties`, `producer`, `consumer`, `close-timeout` | `wow.kafka.properties`, the same key ([Kafka](../operate/kafka)); `producer` and `consumer` have no counterpart until 10.x: put their settings in `wow.kafka.properties`; `close-timeout` is removed |
+| `wow.kafka.properties`, `producer`, `consumer`, `close-timeout` | `wow.kafka.properties`, the same key ([Kafka](../operate/kafka)); `producer` and `consumer` have no counterpart: put their settings in `wow.kafka.properties`; `close-timeout` is removed |
 | `wow.kafka.receiver.decode-failure-strategy` | Removed: a record a subscription cannot decode parks the aggregate its key names, or is passed over when its key names none (`wow.subscription.undecodable.messages` counts them) |
 | Topic names by convention | `wow.<context>.commands` and `wow.<context>.<aggregate>.state`, created as `wow.kafka.ddl` says |
 

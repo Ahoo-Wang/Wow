@@ -84,7 +84,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 
 | 字段 | 含义 |
 | --- | --- |
-| `state` | `{version, schemaFingerprint, state}`：这个版本提交时序列化一次的状态，以及它的 schema 指纹。聚合发布时不带状态则为 null。 |
+| `state` | `{version, schemaFingerprint, state}`：这个版本提交时序列化一次的状态，以及它的 JSON 形状的指纹。聚合发布时不带状态则为 null。 |
 | `deleted` | 这次提交之后聚合是否已删除。 |
 | `imported` | `migrate-data` 从 9.x 导入、位于上下文切换点及之前的提交为 `true`，其他提交不写这个字段。另一个上下文的 Saga 或反应器会跳过它，因为 9.x 已经对它采取过行动。 |
 
@@ -453,7 +453,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | --- | --- |
 | `ref`、`version` | 聚合，以及并入状态的最后一次提交的版本。 |
 | `state` | 序列化的状态。 |
-| `schemaFingerprint` | 状态 schema 的指纹，与状态视图的相同。 |
+| `schemaFingerprint` | 状态的 JSON 形状的指纹，与状态视图的相同。 |
 | `stateRevision` | 写入快照时聚合的状态修订号。修订号较低的快照绝不替换修订号较高的快照。 |
 | `scope`、`access`、`deleted` | 截至最后一次提交，聚合的所有者和空间、声明的访问属性和删除标记。 |
 | `firstEventTime`、`lastEventTime` | 它第一次和最后一次提交的时间。 |

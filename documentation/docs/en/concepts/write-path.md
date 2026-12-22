@@ -37,7 +37,7 @@ Admission turns a request into a command the kernel can trust. In order, it:
 6. validates the result;
 7. builds the command, which nothing changes afterwards.
 
-Every entry point a caller uses admits the same way: HTTP, an in-process command client, a synchronous call from another service. A command read from a Kafka command topic was admitted where it was sent, and a command a saga derives is not admitted again: its root command was. Admission also records the wait plan on the command. The default plan waits until the snapshot holds the commit, so a caller can read its own write as soon as the command returns ([Waiting for outcomes](./waits)).
+Every entry point a caller uses admits the same way: HTTP, an in-process command client, a synchronous call from another service. A caller's request relayed through a Kafka command topic is admitted where it is sent and again where it is read ([Between Contexts](./cross-context#commands-to-another-context)). A command a saga derives has its tenant and constraints checked, and is not authorized again: its root command was. Admission also records the wait plan on the command. The default plan waits until the snapshot holds the commit, so a caller can read its own write as soon as the command returns ([Waiting for outcomes](./waits)).
 
 A command that has no aggregate id yet, a creation, gets one at admission. If the same caller already committed a creation with the same request id, admission reuses that id, so a retried creation does not create a second aggregate.
 

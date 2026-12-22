@@ -37,7 +37,7 @@ V10 的配置项也在 `wow.*` 之下，但大多数 9.x 配置项不沿用：V1
 | 9.x | V10 |
 | --- | --- |
 | `wow.kafka.bootstrap-servers` | `wow.kafka.bootstrap-servers`，现在只用于发布的事件流和发往其他上下文的命令 |
-| `wow.kafka.properties`、`producer`、`consumer`、`close-timeout` | `wow.kafka.properties`，同一个配置项（[Kafka](../operate/kafka)）；`producer` 和 `consumer` 在 10.x 之前没有对应项：把它们的设置放进 `wow.kafka.properties`；`close-timeout` 已移除 |
+| `wow.kafka.properties`、`producer`、`consumer`、`close-timeout` | `wow.kafka.properties`，同一个配置项（[Kafka](../operate/kafka)）；`producer` 和 `consumer` 没有对应项：把它们的设置放进 `wow.kafka.properties`；`close-timeout` 已移除 |
 | `wow.kafka.receiver.decode-failure-strategy` | 已移除：订阅无法解码的记录会让它的键所指的聚合停放；键不指向任何聚合时，越过这条记录（`wow.subscription.undecodable.messages` 对它们计数） |
 | 按约定命名的 topic | `wow.<context>.commands` 和 `wow.<context>.<aggregate>.state`，按 `wow.kafka.ddl` 的设置创建 |
 

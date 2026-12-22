@@ -206,7 +206,7 @@ A predicate compares the aggregate's attributes, through the references of `<Sta
 | Predicate | Holds when |
 | --- | --- |
 | `A eq value`, `A isIn values` | The single attribute `A` is the value, or one of the values |
-| `A startsWith prefix` | The single string attribute `A` starts with the prefix: a level of a materialized path, such as `/acme/sales` |
+| `A startsWith prefix` | The single string attribute `A` starts with the prefix: a level of a materialized path, such as `/acme/sales/`. Text is compared, so end both the path and the claim with the separator |
 | `A.isNull()` | The aggregate has no value of the single attribute `A`: a stream or a snapshot stamped with `A` as null; one stamped before `A` was declared holds no `A`, and grants neither this nor its negation |
 | `M contains value`, `M containsAny values` | The values of the multiple attribute `M` hold the value, or one of the values |
 | `M.isEmpty()` | The multiple attribute `M` holds no value |
