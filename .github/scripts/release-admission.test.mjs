@@ -419,7 +419,7 @@ test('an x.Y.0 release names every breaking pull request in its notes', () => {
   );
   assert.throws(
     () => requireBreakingChangesInNotes('9.2.0', [marked], undefined),
-    /no GitHub release with notes/,
+    /do not name these breaking changes[\s\S]*aaaaaaaaa refactor/,
   );
   assert.throws(
     () =>
@@ -751,7 +751,7 @@ test('ci.yml gates a pull request into, and a push to, every branch a release is
   }
 });
 
-test('stable releases require non-empty, non-placeholder GitHub release notes even without a previous stable tag', () => {
+test('stable releases require non-empty, non-placeholder GitHub release notes', () => {
   assert.throws(
     () => requireStableReleaseNotes('10.0.0', undefined),
     /stable releases require a GitHub release/,
@@ -1041,10 +1041,11 @@ function repository(commits) {
 }
 
 const repositories = {};
-const versionFiles = version => ({
-  'gradle.properties': `version=${version}\ngroup=me.ahoo.wow\n`,
-  'deploy/helm/wow-service/Chart.yaml': `name: wow\nversion: ${version}\nappVersion: ${version}\n`,
-});
+const VERSION_FILES = {
+  'gradle.properties': 'version=10.0.0\ngroup=me.ahoo.wow\n',
+  'deploy/helm/wow-service/Chart.yaml':
+    'name: wow\nversion: 10.0.0\nappVersion: 10.0.0\n',
+};
 const EXCEPTIONS = 'documentation/designs/exceptions.md';
 const PRINCIPLES = 'documentation/designs/principles.md';
 const VIOLATIONS = 'issues?state=all&labels=violates-principles&per_page=100';
@@ -1076,15 +1077,26 @@ function release(
   version,
   { commits = [], answers = {}, files = {}, ends = {}, ...options } = {},
 ) {
+  const before = Object.assign({}, ...commits.map(commit => commit.files));
   const history = [
     {
       subject: 'feat: ten (#1)',
       days: 59,
       tag: 'v10.0.0',
-      files: { ...versionFiles('10.0.0'), 'core/X.kt': 'x\n' },
+      files: { ...VERSION_FILES, 'core/X.kt': 'x\n' },
     },
-    { subject: 'chore: prepare', days: 58, files: versionFiles(version) },
     ...commits,
+    // The last commit of a release moves its version and nothing else.
+    {
+      subject: 'chore: prepare',
+      days: 1,
+      files: Object.fromEntries(
+        Object.entries(VERSION_FILES).map(([path, text]) => [
+          path,
+          (before[path] ?? text).replaceAll('10.0.0', version),
+        ]),
+      ),
+    },
   ];
   // Building one takes a tenth of a second: the same history, one repository.
   const { dir, git, sha } = (repositories[JSON.stringify(history)] ??=
@@ -1189,7 +1201,7 @@ const refusalOf = async of => {
 test('each kind of version needs its own runs on the commit, started on the tag when it has none', async () => {
   const all = ['ci.yml', ...FOUR];
   const patch = files => [{ subject: 'fix: x (#7)', days: 2, files }];
-  const properties = 'version=10.0.1\ngroup=other\n';
+  const properties = 'version=10.0.0\ngroup=other\n';
   for (const [version, commits, needed] of [
     ['10.1.0-beta.1', [], ['ci.yml']],
     ['10.1.0-rc.1', [], ['ci.yml']],
@@ -1200,8 +1212,6 @@ test('each kind of version needs its own runs on the commit, started on the tag 
     ['10.0.1', patch({ 'core/"新".kt': 'x\n' }), all],
     ['10.0.1', patch({ 'core/X.kt': null, 'documentation/X.kt': 'x\n' }), all],
     ['10.0.1', patch({ 'deploy/x.yaml': 'x\n' }), ['ci.yml', 'ga-e2e.yml']],
-    // With no earlier release there is nothing to compare with.
-    ['9.0.1', [], all],
   ]) {
     const missing = release(version, { commits });
     await missing.admit();
@@ -1236,13 +1246,32 @@ test('each rule refuses the versions it binds and no other, before any run is st
       labelled,
       [MINOR],
       ['10.1.0-rc.1'],
-      /do not name these breaking changes[^]*fix: x \(#7\)/,
+      /do not name these breaking changes[^]*RELEASE_NOTES_TEMPLATE\.md[^]*fix: x \(#7\)/,
+    ],
+    [
+      'a break, and no release yet whose notes could name it',
+      {
+        ...labelled,
+        answers: {
+          ...labelled.answers,
+          [`releases/tags/v${MINOR}`]: new Error('HTTP 404'),
+          'releases?per_page=100': [],
+        },
+      },
+      [MINOR],
+      ['10.1.0-rc.1'],
+      /require a GitHub release[^]*do not name these breaking changes[^]*fix: x \(#7\)/,
     ],
     [
       'empty notes',
-      { answers: { [`releases/tags/v${MINOR}`]: { body: ' ' } } },
-      [MINOR],
-      others,
+      {
+        answers: {
+          [`releases/tags/v${MINOR}`]: { body: ' ' },
+          'releases/tags/v10.0.1': { body: ' ' },
+        },
+      },
+      [MINOR, '10.0.1'],
+      ['10.1.0-beta.1', '10.1.0-rc.1'],
       /release notes are empty/,
     ],
     [
@@ -1451,14 +1480,38 @@ test('a dry run says what the release would lack, and starts and waits for nothi
   ['ci.yml', ...FOUR].forEach(workflow => ready.add(workflow));
   await ready.admit();
   assert.match(ready.logged.at(-1), /^Nothing refuses 10\.1\.0/);
+  assert.ok(
+    ready.logged.includes('10.1.0: 0 breaking commit(s) since v10.0.0'),
+  );
   assert.deepEqual([...of.started, ...ready.started], []);
 });
 
+test('a clone that lacks the history since the previous release gets no answer', async () => {
+  const { dir } = release('10.1.0');
+  const shallow = join(dir, 'shallow');
+  execFileSync(
+    'git',
+    ['clone', '--quiet', '--depth=1', `file://${dir}`, shallow],
+    { stdio: 'pipe' },
+  );
+  const of = release('10.1.0', {
+    dryRun: true,
+    git: (...args) =>
+      execFileSync('git', args, { cwd: shallow, encoding: 'utf8' }),
+  });
+  ['ci.yml', ...FOUR].forEach(workflow => of.add(workflow));
+  await assert.rejects(
+    of.admit(),
+    /no v\* tag below 10\.1\.0 .* whole history/,
+  );
+});
+
 test('the release workflow stops at a refusal, and goes on without one', () => {
+  const { body } = workflowJobs('package-deploy.yml').admission;
+  // No step of the job is left out, and none may fail.
+  assert.doesNotMatch(body, /^[ -]+(?:if|continue-on-error):/m);
   const [, command] =
-    /^ {8}run: (.*release-admission\.mjs.*)$/m.exec(
-      workflowJobs('package-deploy.yml').admission.body,
-    ) ?? [];
+    /^ {8}run: (.*release-admission\.mjs.*)$/m.exec(body) ?? [];
   for (const [red, code, said] of [
     [undefined, 0, /^Release admitted for [a-f0-9]{40}$/m],
     ['ci-gate', 1, /^- ci-gate: must pass in that run/m],

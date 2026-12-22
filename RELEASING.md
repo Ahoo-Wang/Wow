@@ -45,13 +45,7 @@ On the very commit that is released:
 - **Known violations** are the open issues labelled `violates-principles`; #9899 stands for the security ones, with their number and severity only. An exception names its issue in its heading, as `#<number>`: until it ends, that issue does not count. No check can tell which violation a patch brought: compare the list by hand. What a patch leaves unfixed is named in its notes; a security problem goes to the owner alone.
 - **The records** are issues closed as completed, never as "not planned": the patrol's carries the label `patrol`; the read-through's the label `read-through` and the title `Read-through: <version>`.
 - **Before a candidate**, build temporary copies of the real services with this commit, if you can reach them; otherwise write "not measured" in the pull request.
-- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. `main` also has no older stable tag in its history, so admission skips its check that the notes name every break: make it by hand, from the three lists below, and delete this bullet afterwards.
-
-  ```bash
-  git log --first-parent --format='%s' v9.9.0..<commit> | grep -E '^[a-z]+(\([^)]*\))?!:'
-  git log --first-parent --format='%h %s' --grep='^BREAKING[ -]CHANGE' -E v9.9.0..<commit>
-  gh pr list --state merged --base main --label breaking-change --limit 1000 --json number,title
-  ```
+- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. Admission compares it with v9.9.0, so the notes also name every break since then; those of code that no stable version had go on the "Pre-release changes" line. Delete this bullet afterwards.
 
 ## Steps
 
@@ -88,7 +82,7 @@ On the very commit that is released:
 
    `--ref main` runs the head of `main`. If that has moved on, push a branch at the release commit and name it instead.
 
-3. **Ask admission, then the owner.** A dry run on that commit names all that would refuse the version, and starts nothing. The missing GitHub release (step 4) is the one reason that may be left:
+3. **Ask admission, then the owner.** A dry run on that commit, in a clone with the whole history, names all that would refuse the version, and starts nothing. Only two reasons may be left, and both go with step 4: the GitHub release is missing, and so an `x.Y.0` names none of its breaks. Compare that list with the notes:
 
    ```bash
    GITHUB_REPOSITORY=Ahoo-Wang/Wow node .github/scripts/release-admission.mjs --dry-run   # [<version>]: earlier, before the commit carries it

@@ -60,7 +60,7 @@ import {
 //    history imported through a merge. A commit is tied to its pull request
 //    by the `(#N)` a squash merge appends to the subject: a rebase merge, or
 //    a subject whose `(#N)` was edited away, is caught only by its own `!` or
-//    BREAKING CHANGE footer (typescript/RELEASING.md「发版准入」).
+//    BREAKING CHANGE footer.
 // 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
 //    themselves"). Its record is the issue labelled `patrol`, closed as
 //    completed.
@@ -391,8 +391,7 @@ export function missingFromNotes(breaking, rawNotes) {
 /**
  * Every stable release (`x.y.z`, no pre-release suffix) must already have
  * non-empty, non-placeholder release notes on GitHub (draft or published)
- * before publishing — including the first stable release of a new major line
- * where `previousReleaseTag` is `undefined` (such as `10.0.0` GA).
+ * before publishing.
  */
 export function requireStableReleaseNotes(version, rawNotes) {
   assert.ok(
@@ -411,16 +410,12 @@ export function requireStableReleaseNotes(version, rawNotes) {
   );
 }
 
-/** Every breaking change of an x.Y.0 is named in its release notes. */
+/** Every breaking change of an x.Y.0 is named in its release notes; those that do not exist yet name none. */
 export function requireBreakingChangesInNotes(version, breaking, notes) {
   const missing = missingFromNotes(breaking, notes ?? '');
   assert.ok(
-    notes !== undefined || breaking.length === 0,
-    `${version}: ${breaking.length} breaking change(s) since the previous release, and the tag has no GitHub release with notes; create a draft GitHub release from typescript/RELEASE_NOTES_TEMPLATE.md first`,
-  );
-  assert.ok(
     missing.length === 0,
-    `${version}: the release notes do not name these breaking changes; list each under "Breaking", or on its "Pre-release changes" line (typescript/RELEASING.md「发布说明」), then re-run:\n${missing
+    `${version}: the release notes do not name these breaking changes; list each under "Breaking", or on its "Pre-release changes" line (typescript/RELEASE_NOTES_TEMPLATE.md), then re-run:\n${missing
       .map(
         commit =>
           `  ${commit.sha.slice(0, 9)} ${commit.message.split('\n')[0]}`,
@@ -626,29 +621,32 @@ export async function admit({
     git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(Boolean),
     version,
   );
-  if (previous)
-    await ask('the breaking changes', async () => {
-      // Merged pull requests labelled breaking-change since the previous
-      // release; a squash commit names its pull request in its subject.
-      const released = git('log', '-1', '--format=%cI', previous).trim();
-      const since = `${new Date(released).toISOString().slice(0, 10)}T00:00:00Z`;
-      const labelled = await fetchBreakingPullRequests(repo, since, { pages });
-      requireBreakingChangesInMinor(
+  // main holds v9.9.0, so a clone without an earlier tag is a shallow one.
+  assert.ok(
+    previous,
+    `no v* tag below ${version} in the history here, so nothing tells what broke since: run this in a clone with the whole history and its tags`,
+  );
+  await ask('the breaking changes', async () => {
+    // Merged pull requests labelled breaking-change since the previous
+    // release; a squash commit names its pull request in its subject.
+    const released = git('log', '-1', '--format=%cI', previous).trim();
+    const since = `${new Date(released).toISOString().slice(0, 10)}T00:00:00Z`;
+    const labelled = await fetchBreakingPullRequests(repo, since, { pages });
+    const breaking = requireBreakingChangesInMinor(
+      version,
+      commitsSince(git, previous),
+      labelled,
+    );
+    log(`${version}: ${breaking.length} breaking commit(s) since ${previous}`);
+    if (kind === 'x.Y.0')
+      requireBreakingChangesInNotes(
         version,
-        commitsSince(git, previous),
-        labelled,
+        commitsSince(git, previous, { firstParent: true }).filter(commit =>
+          isBreakingCommit(commit, labelled),
+        ),
+        notes,
       );
-      // Notes that are missing are a reason of their own.
-      if (notes)
-        requireBreakingChangesInNotes(
-          version,
-          commitsSince(git, previous, { firstParent: true }).filter(commit =>
-            isBreakingCommit(commit, labelled),
-          ),
-          notes,
-        );
-    });
-  else log('no earlier v* tag: breaking changes are not looked for');
+  });
 
   // Whichever branch is released, the patrol and the nightly look at main.
   const commitsOfMain = () =>
@@ -728,8 +726,7 @@ export async function admit({
   }
 
   const required = REQUIRED.map(({ workflow }) => workflow);
-  if (kind === 'x.Y.0' || (kind === 'patch' && !previous))
-    required.push(...Object.keys(LONG_RUNS));
+  if (kind === 'x.Y.0') required.push(...Object.keys(LONG_RUNS));
   else if (kind === 'patch')
     required.push(
       ...longRunsFor(
