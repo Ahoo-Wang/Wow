@@ -25,12 +25,12 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 
 /**
- * Whether a manual run of a job instance waits for the ticks before it (#9014). A manual run calls the job's handlers
- * in-process, beside nothing but its own node's gate, while each subscription bound to the job handles the instance's
- * ticks on the node that owns its partition, under that node's gate. So a manual run goes ahead only once every
- * subscription bound to the job has handled the instance's last committed stream. A run that took the claim of the
- * instance's tick timer holds it, renewed, through the check and the run, so no tick is sent after the check; a run
- * that found no timer to claim (parked, fired, cancelled, or not written yet) has no such hold.
+ * Whether a manual run of a job instance waits for the ticks before it (#9014). A run that does not send a due
+ * slot's own tick calls the job's handlers in-process, beside nothing but its own node's gate, while each subscription
+ * bound to the job handles the instance's ticks on the node that owns its partition, under that node's gate. So such a
+ * run goes ahead only once every subscription bound to the job has handled the instance's last committed stream. A run
+ * that took the claim of the instance's tick timer holds it, renewed, through the check and the run, so no tick is sent
+ * after the check; a run that found no timer to claim (parked, fired, cancelled, or not written yet) has no such hold.
  */
 internal object PriorTicks {
     /**

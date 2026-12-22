@@ -16,7 +16,7 @@
 
 - React、Saga、Project 的上下文提供确定性的 `executionId = (订阅, AggregateRef, 版本)`，用户拿它给外部调用做幂等键（KaeX mvp 的 `executionId` 做法）。
 - 订阅其他上下文发布的流、而上游关闭了状态时，处理函数声明可空的状态：`StateEvent<OrderView?>`；上游不带状态而 `S` 不可空，启动即失败（D140）。
-- `Decision` 有三种：`Events(list)`、`NoOp` 与 `Rejected(Rejection)`。拒绝是一个值；一个返回类型表达全部结局（实现时由「`Decision` 加单独的 `Rejection` 返回」收敛而来）。写法上也可以抛出：`scope.reject(code, message)`（`RejectedException`），以及决定函数里的 `require`（→ `wow.command.invalid`，400）与 `check`/`error()`（→ `wow.command.refused`，409），内核都把它们收敛为同一个 `Rejected`；其他异常是技术故障（D311）；只认这两个类本身、不认子类，远程调用的故障是技术故障，决定函数里调用 Wow 客户端时对方的拒绝即本命令的拒绝，远程调用须幂等（D314）。
+- `Decision` 有三种：`Events(list)`、`NoOp` 与 `Rejected(Rejection)`。拒绝是一个值；一个返回类型表达全部结局（实现时由「`Decision` 加单独的 `Rejection` 返回」收敛而来）。写法上也可以抛出（D311）：`scope.reject(code, message)`（`RejectedException`），以及领域代码里的 `require`（→ `wow.command.invalid`，400；不认子类），内核把两者收敛为同一个 `Rejected`；其他异常是技术故障（`wow.command.failed`，500），`check`/`error()` 也是（#8442）；远程调用的故障是技术故障，决定函数里调用 Wow 客户端时对方的拒绝即本命令的拒绝，远程调用须幂等（D314）。
 - `@OnError` 删除：错误路径就是返回 `Rejection` 的分支；失败后的补偿动作写成 Saga。
 - 9.x 的证据：处理器运行时发现、参数无法解析时注入 `null`（B11、B15）；`@OnError` 在重试循环内执行（B4）。
 
@@ -85,7 +85,7 @@ class CartState(val id: String) {
 | `@AfterCommand` | after 钩子（D39） | 同名 |
 | `@Name`、`@Revision`、`@Alias` | 命令与事件的名字、事件的 revision 与旧名（D22、D55） | `@Name`、`Revision` |
 | `@Projection`、`@Reactor`、`@Saga` | 订阅处理器的种类 | `@ProjectionProcessor`、`@EventProcessor`、`@StatelessSaga` |
-| `@OnEvent` | 订阅处理函数，唯一一个；种类由所在类的注解决定，每个函数编成一个订阅（[04](04-subscriptions.md) §1）；`aggregates = ["ctx.agg"]` 可指向其他上下文（D138） | `@OnEvent`、`@OnStateEvent`、`@OnMessage` |
+| `@OnEvent` | 订阅处理函数，唯一一个；种类由所在类的注解决定，默认每个函数编成一个订阅（[04](04-subscriptions.md) §1）；`aggregates = ["ctx.agg"]` 可指向其他上下文（D138） | `@OnEvent`、`@OnStateEvent`、`@OnMessage` |
 | `@Sends` | Saga 处理器声明派生、定时或同步调用的命令：`@Sends(derives = [...], schedules = [...], calls = [...])`，四种 Saga 处理器均可标注，Saga 之外编译期拒绝，运行时强制（D372 S12） | — |
 | `@OnRejected` | Saga 处理所发命令被拒绝的回执，参数 `CommandReceipt.Rejected<C>`（或同时标 `@OnRejected` 与 `@OnCommitted` 接收密封类型 `CommandReceipt<C>`）与 `SagaContext`（D136、D372 S11/S16：四种 Saga 处理器共用一个 `SagaContext`） | — |
 | `@OnCommitted` | Saga 处理所发命令提交成功的回执，参数 `CommandReceipt.Committed<C>`（或 `CommandReceipt<C>`）与 `SagaContext`（D192、D372 S16） | — |

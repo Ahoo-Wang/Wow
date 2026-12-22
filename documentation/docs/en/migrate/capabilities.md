@@ -99,7 +99,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 
 | 9.x capability | In V10 | Notes |
 | --- | --- | --- |
-| Sagas, projections, event processors | Replaced | `@Saga`, `@Projection` and `@Reactor`; each handler function is its own subscription, with its own checkpoint. 9.x handled one aggregate's events in order across all of a service's saga functions; V10 orders nothing between two handlers, for one aggregate either, so steps that depend on each other are derived by one handler ([Order between handlers](../guide/sagas#order-between-handlers)). |
+| Sagas, projections, event processors | Replaced | `@Saga`, `@Projection` and `@Reactor`; each handler function is by default its own subscription, with its own checkpoint. 9.x handled one aggregate's events in order across all of a service's saga functions; V10 orders nothing between two subscriptions, for one aggregate either, so steps that depend on each other are derived by one handler, or by handlers of one saga that share a subscription ([Order between handlers](../guide/sagas#order-between-handlers)). |
 | `@OnStateEvent`, `@OnMessage` | Replaced | `@OnEvent`, taking the state event, or one event type of it. |
 | Handling another context's events | Kept | Through its published stream. |
 | Decoding another context's events into shared classes | Kept | With the other context's API jar on the classpath. |

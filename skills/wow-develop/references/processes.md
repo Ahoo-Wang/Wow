@@ -11,7 +11,7 @@ The job: something must happen because something was committed. Choose the kind 
 | Calls the outside world (mail, a payment gateway, a webhook) | `@Reactor` | Nothing; it sends no command |
 | Runs on a clock, not on an event | `@Saga` with `@OnSchedule(name, cron, …)` | The commands it derives |
 
-One kind per class. Each handler (`@OnEvent`) is its own subscription `<processor>.<function>` (or `<processor>.<name>` with `@Name` on the function, which keeps a renamed handler's subscription), with its own checkpoint, retries and parked entries. Constructor parameters are beans.
+One kind per class. Each handler (`@OnEvent`) is its own subscription `<processor>.<function>` (or `<processor>.<name>` with `@Name` on the function, which keeps a renamed handler's subscription), with its own checkpoint, retries and parked entries, unless handlers of one saga share one (`@OnEvent(subscription = "…")`). Constructor parameters are beans.
 
 ## Handler input
 
