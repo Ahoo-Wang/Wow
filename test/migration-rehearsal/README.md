@@ -31,13 +31,13 @@ The comparisons above set one decoder's answer against another's: `migrate-data 
 
 - **[`rehearsal/seed-hostile.js`](rehearsal/seed-hostile.js)** writes a few whole views, their streams and their snapshot, straight into the 9.x store, under ids no book of the driver's holds. 9.x never loads them, so it never rewrites them: an object with `$ref`, `$id` and a third member; a `$ref` that is no text; keys holding `.` and `$`; 2^53 + 1; decimals with their scale; NaN and the infinities; versions stored as doubles; `null` inside a list; empty objects and arrays; `İ`; a text holding `\u0000`.
 - **[`rehearsal/hostile-expected.json`](rehearsal/hostile-expected.json)** holds the state each must have in V10, written by hand: write a new row's state from the rule, never from what a run prints. Each cut-over reads the rows from V10 once its hosts serve (`offline-hostile`, `hostile`) and compares them, numbers by their digits. A row a store cannot hold names that store and the reason under `refusedBy`: the map of an import into it leaves the row out, and V10 must not hold it.
-- **`refused_by_name`** in `rehearse.sh` runs `check` with a map that leaves none of them out: it must fail and name each row the store cannot hold.
+- **`refused_by_name`** in `rehearse.sh` runs `check` with a map that leaves none of them out: it must fail and name each row the store cannot hold, and pass where there is none, or only one that is a known defect (below). A `check` that fails for another reason, or does not run, ends the rehearsal.
 
 [`rehearsal/hostile.sh`](rehearsal/hostile.sh) runs them alone, on both stores, on this checkout's code: it needs neither 9.x nor a runner. [`test/mutations/check.sh`](../mutations/check.sh) runs it over patches that put a fixed defect back, and requires that it fails on each: #9297, #7983 and #9004.
 
 ### What the hostile rows do not show
 
-- **`check` does not name a text holding `\u0000` before an import into PostgreSQL**, whose `jsonb` does not take it. `check`, `check --decode` and `import --dry-run` pass, and `import` stops part way, at that stream. The row is listed in `UNNAMED` in `rehearse.sh`; the run fails once `check` names it, so the fix takes it out.
+- **`check` does not name a text holding `\u0000` before an import into PostgreSQL**, whose `jsonb` does not take it. `check`, `check --decode` and `import --dry-run` pass, and `import` stops part way, at that stream. The row is listed in `UNNAMED` in `rehearse.sh`; the run fails once `check` names it, so the fix takes it out, and out of the [migration page](../../documentation/docs/en/migrate/data.md), which tells operators.
 - **`compare` does not read a 9.x snapshot whose version is stored as a double**: it fails the instance with "has no version", though the import takes the same version of a stream. So the row's snapshot has an integer version, and only its streams' are doubles.
 - Checkpoints of one 9.x store used against another (#9850): a run has one 9.x store. migrate-data's own tests hold it.
 - A value in a typed field: the rows are views, whose config is free-form.
@@ -45,7 +45,7 @@ The comparisons above set one decoder's answer against another's: `migrate-data 
 
 ## Running
 
-The heavy run is on GitHub Actions: push a branch `ci-repro/migration-rehearsal/<name>`. Settings come from `rehearsal/run.json` at the pushed commit, or from the workflow's inputs once it is on the default branch. See [`migration-rehearsal.yml`](../../.github/workflows/migration-rehearsal.yml).
+The heavy run is on GitHub Actions: push a branch `ci-repro/migration-rehearsal/<name>`. Settings come from `rehearsal/run.json` at the pushed commit, or from the workflow's inputs once it is on the default branch. See [`migration-rehearsal.yml`](../../.github/workflows/migration-rehearsal.yml). Without settings a push runs the runner arm alone, with MongoDB as the offline cut-over's store. A `run.json` of `{"offline_store": "postgres", "migrate_in": "both"}`, in a commit for that push alone, runs the other store order and the kind arm.
 
 A smoke run on a workstation, small sizes only:
 
@@ -61,7 +61,7 @@ The V10 hosts, migrate-data and the Manifests are this checkout's own builds unl
 
 ## Explained differences
 
-`compare` may differ only in what `rehearse.sh` lists as explained for each aggregate (`EXPLAINED_KINDS`), each signed off under design 07 §3 step 4:
+`compare` may differ only in what `rehearse.sh` lists as explained for each aggregate (`EXPLAINED_KINDS`), each signed off under design 07 §3 step 4. A stream the V10 log lacks, and a reserved key or an execution that differs, ends the run. The explained kinds:
 
 - `example-service.order`, `$access.province`: 9.x merged the tags its extractor derived into the ones it kept, so an order whose address changed after its last tags kept its former province among them. V10's `province` attribute is the current one. This is an intended change; `check` warns of those snapshots.
 

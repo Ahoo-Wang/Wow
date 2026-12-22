@@ -184,9 +184,10 @@ step() {
 EXPLAINED_KINDS="${EXPLAINED_KINDS:-example-service.order:\$access.province view-store.dataset_wording:@deleted \
 view-store.view:config.decimals[] view-store.view:config.doubles[]}"
 
-# compared NAME CMD…: a comparison that passes, or whose every DIFFERS line differs only in what EXPLAINED_KINDS
-# explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary writes a
-# kind), or anything of an instance 9.x deleted (aggregate:@deleted).
+# compared NAME CMD…: a comparison that passes, or whose every DIFFERS line is a state that differs only in what
+# EXPLAINED_KINDS explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary
+# writes a kind), or anything of an instance 9.x deleted (aggregate:@deleted). A stream the log lacks (MISSING), and a
+# reserved key or an execution that differs, is never explained.
 compared() {
   local name="$1"
   shift
@@ -203,8 +204,12 @@ import re, sys
 explained = set(sys.argv[2].split())
 unexplained = set()
 for line in open(sys.argv[1]):
-    match = re.match(r"^DIFFERS (\S+) \S+ v\d+: (.*)$", line.rstrip("\n"))
+    line = line.rstrip("\n")
+    if not line.startswith(("DIFFERS ", "MISSING ")):
+        continue
+    match = re.match(r"^DIFFERS (\S+) \S+ v\d+: (.*)$", line)
     if not match:
+        unexplained.add(line)
         continue
     aggregate, rendered = match.groups()
     if f"{aggregate}:@deleted" in explained and "$deleted: 9.x true" in rendered:
@@ -214,7 +219,7 @@ for line in open(sys.argv[1]):
         if f"{aggregate}:{kind}" not in explained:
             unexplained.add(f"{aggregate}:{kind}")
 if unexplained:
-    print(" ".join(sorted(unexplained)))
+    print("\n".join(sorted(unexplained)[:40]))
     sys.exit(1)
 PY
   then
@@ -531,17 +536,25 @@ seed_hostile() { step seed-hostile 0 mongosh_run --eval "var example = 'wow_exam
 
 # The hostile rows check passes over though the target's store cannot hold them, so that the import would stop part way:
 # a known defect (README, "What the hostile rows do not show"). The run ends once check names one of them, so that its
-# fix takes it out of here.
+# fix takes it out of here, of the README and of the migration page.
 UNNAMED="${UNNAMED-hostile-nul}"
 
-# refused_by_name NAME: check, with a map that leaves out none of the hostile rows, names each one TARGET_DB's store
-# cannot hold and fails, before anything is imported; but for UNNAMED. The runner arm's: the kind arm runs one map.
+# refused_by_name NAME: check, with a map that leaves out none of the hostile rows, before anything is imported. It fails
+# with a PROBLEM that names each row TARGET_DB's store cannot hold; where there is none, or UNNAMED ones alone, it passes.
+# Any other outcome ends the rehearsal: a check that never ran, or failed for another reason, has shown nothing. The
+# runner arm's: the kind arm runs one map.
 refused_by_name() {
   local name="$1" start code=0 data
   [ "$MIGRATE_IN" = runner ] || return 0
   cp "$REHEARSAL/migration-map.json" "$WORK/migration-map.json"
-  sed 's/"migration-map-[a-z]*[.]json"/"migration-map.json"/' "$WORK/migrate-data-$TARGET_DB.json" \
-    >"$WORK/migrate-data-$TARGET_DB-whole.json"
+  python3 - "$WORK/migrate-data-$TARGET_DB" <<'PY'
+import json, sys
+with open(f"{sys.argv[1]}.json") as written:
+    config = json.load(written)
+config["map"] = "migration-map.json"
+with open(f"{sys.argv[1]}-whole.json", "w") as whole:
+    json.dump(config, whole, indent=2)
+PY
   start="$(now_ms)"
   TARGET_DB="$TARGET_DB-whole" migrate check >"$WORK/$name.log" 2>&1 || code=$?
   if ! data="$(
@@ -549,19 +562,24 @@ refused_by_name() {
 import json, sys
 expected, store, log, code, unnamed = sys.argv[1:]
 views = json.load(open(expected))["views"]
+problems = [line for line in open(log) if line.startswith("PROBLEM ")]
 refused = {view for view, row in views.items() if store in row.get("refusedBy", {})}
-printed = open(log).read() if code != "0" else ""
-named = {view for view in refused if view in printed}
+named = {view for view in refused if any(view in problem for problem in problems)}
 known = refused & set(unnamed.split())
-for view in sorted(refused - named - known):
-    print(f"P1 {view}: {store} cannot hold it, and check does not name it", file=sys.stderr)
-for view in sorted(named & known):
-    print(f"check names {view} now: take it out of UNNAMED", file=sys.stderr)
+wanted = "1" if named or refused - known else "0"
+broken = [f"P1 {view}: {store} cannot hold it, and check does not name it" for view in sorted(refused - named - known)]
+broken += [f"check names {view} now: take it out of UNNAMED" for view in sorted(named & known)]
+if code != wanted:
+    broken.append(f"check exited with {code}, not {wanted}")
+for problem in broken:
+    print(problem, file=sys.stderr)
 print(json.dumps({"refused": len(refused), "named": len(named)}))
-sys.exit(refused - named != known)
+sys.exit(bool(broken))
 PY
   )"; then
     record "$name" "$start" 1 "$data"
+    log "$name: check's log:"
+    tail -40 "$WORK/$name.log" >&2
     exit 1
   fi
   record "$name" "$start" 0 "$data"

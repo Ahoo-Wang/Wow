@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.File
@@ -27,7 +26,8 @@ import java.nio.file.Path
 /**
  * The functions of `rehearsal/rehearse.sh` that put a cut-over on its store, taken from the script as they are: one
  * variable, `OFFLINE_STORE`, chooses the store of either cut-over, and what the target of an import, a host's settings
- * and the map say follows from it; and `refused_by_name`, which holds `check` to naming what a store cannot hold.
+ * and the map say follows from it; and the steps that judge what migrate-data printed: `refused_by_name`, which holds
+ * `check` to naming what a store cannot hold, and `compared`.
  */
 class RehearsalStoresTest {
     @TempDir
@@ -127,46 +127,109 @@ class RehearsalStoresTest {
         output.assert().contains("OFFLINE_STORE=oracle is no V10 store").doesNotContain("started")
     }
 
-    /** `refused_by_name` on PostgreSQL, with `check` printing [printed] and exiting with [code]. */
-    private fun refusedByName(code: Int, printed: String, unnamed: String): Pair<Int, String> {
-        work.resolve("migrate-data-example.json").toFile().writeText("""{"map": "migration-map-postgres.json"}""")
-        return run(
-            "mongo",
-            listOf("store_of", "refused_by_name"),
-            """
-                TARGET_DB=example UNNAMED='$unnamed'
-                now_ms() { echo 0; }
-                record() { echo "${'$'}1 ${'$'}3 ${'$'}4"; }
-                migrate() { grep -q '"migration-map.json"' "${'$'}WORK/migrate-data-${'$'}TARGET_DB.json"; echo '$printed'; return $code; }
-                refused_by_name refused
-            """.trimIndent(),
-        )
+    /**
+     * `refused_by_name` for a cut-over into [store], whose configuration `write_config` wrote, with a `check` that
+     * prints [printed] and exits with [code]. The `check` runs on the map its configuration names, and one that leaves
+     * a row out is not the check the step is for: it says so and exits with 99.
+     */
+    private fun refusedByName(store: String, unnamed: String, code: Int, printed: String): Pair<Int, String> = run(
+        if (store == "postgres") "mongo" else "postgres",
+        listOf("store_of", "write_map", "target_json", "write_config", "refused_by_name"),
+        """
+            write_config example
+            TARGET_DB=example UNNAMED='$unnamed'
+            now_ms() { echo 0; }
+            log() { echo "${'$'}*"; }
+            record() { echo "${'$'}1 ${'$'}3 ${'$'}4"; }
+            migrate() {
+              python3 -c '$LEFT_OUT' "${'$'}WORK/migrate-data-${'$'}TARGET_DB.json" || return 99
+              echo '$printed'
+              return $code
+            }
+            refused_by_name refused
+        """.trimIndent(),
+    )
+
+    @ParameterizedTest
+    @CsvSource(
+        // PostgreSQL cannot hold hostile-nul: check fails and names it.
+        "postgres, '', 1, PROBLEM the stream hostile-nul holds a NUL, 1, 1",
+        "postgres, hostile-other, 1, PROBLEM the stream hostile-nul holds a NUL, 1, 1",
+        // A known defect: check passes over it.
+        "postgres, hostile-nul, 0, Mapping check passed., 1, 0",
+        // MongoDB holds every row: there is nothing to name.
+        "mongo, hostile-nul, 0, Mapping check passed., 0, 0",
+    )
+    fun `check says what it must of the rows a store cannot hold`(
+        store: String,
+        unnamed: String,
+        code: Int,
+        printed: String,
+        refused: Int,
+        named: Int,
+    ) {
+        refusedByName(store, unnamed, code, printed)
+            .assert().isEqualTo(0 to """refused 0 {"refused": $refused, "named": $named}""")
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["", "hostile-other"])
-    fun `check names a row the store cannot hold, and passing over it breaks the rule`(unnamed: String) {
-        refusedByName(1, "PROBLEM the stream hostile-nul holds a NUL", unnamed)
-            .assert().isEqualTo(0 to """refused 0 {"refused": 1, "named": 1}""")
-
-        val (exit, output) = refusedByName(0, "WARNING hostile-nul", unnamed)
-        exit.assert().isEqualTo(1)
-        output.assert().contains("P1 hostile-nul: postgres cannot hold it, and check does not name it")
-            .contains("""refused 1 {"refused": 1, "named": 0}""")
+    @CsvSource(
+        "postgres, '', 0, WARNING the stream hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
+        "postgres, '', 1, no connection to hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
+        "postgres, '', 5, PROBLEM the stream hostile-nul holds a NUL, 'check exited with 5, not 1'",
+        // The defect is fixed.
+        "postgres, hostile-nul, 1, PROBLEM the stream hostile-nul holds a NUL, check names hostile-nul now: take it out of UNNAMED",
+        // A check that never ran, or failed for another reason, has shown nothing.
+        "postgres, hostile-nul, 127, No such file or directory, 'check exited with 127, not 0'",
+        "postgres, hostile-nul, 1, connection refused, 'check exited with 1, not 0'",
+        "mongo, hostile-nul, 1, PROBLEM the stream hostile-dbref is refused, 'check exited with 1, not 0'",
+    )
+    fun `any other outcome of check ends the rehearsal, with its log`(
+        store: String,
+        unnamed: String,
+        code: Int,
+        printed: String,
+        why: String,
+    ) {
+        val (exit, output) = refusedByName(store, unnamed, code, printed)
+        exit.assert().describedAs(output).isEqualTo(1)
+        output.lines().assert().contains(why, printed)
+        output.assert().contains("refused 1 ")
     }
 
-    @Test
-    fun `a known defect passes until check names the row`() {
-        refusedByName(0, "Mapping check passed.", "hostile-nul")
-            .assert().isEqualTo(0 to """refused 0 {"refused": 1, "named": 0}""")
-
-        val (exit, output) = refusedByName(1, "PROBLEM the stream hostile-nul holds a NUL", "hostile-nul")
-        exit.assert().isEqualTo(1)
-        output.assert().contains("check names hostile-nul now: take it out of UNNAMED")
+    @ParameterizedTest
+    @CsvSource(
+        // The hostile row whose difference is explained makes every comparison exit with 4.
+        "''",
+        "MISSING view-store.view t0/v-1 v2: 9.x stream s-2 (command c-2) is not in the log",
+        "'DIFFERS PrepareKey order_no/1: 9.x t0/o-1, V10 t0/o-2'",
+        "DIFFERS 9.x execution e-1: V10 does not park it",
+    )
+    fun `a comparison passes on explained states alone, not on what else compare found`(found: String) {
+        work.resolve("printed").toFile().writeText(
+            "DIFFERS view-store.view t0/hostile-non-finite v1: config.decimals[0]: 9.x NaN, V10 \"NaN\"\n$found\n",
+        )
+        val (exit, output) = run(
+            "mongo",
+            listOf("compared"),
+            """
+                STEPS="${'$'}WORK/steps.jsonl" EXPLAINED_KINDS='view-store.view:config.decimals[]'
+                log() { echo "${'$'}*"; }
+                step() { cp "${'$'}WORK/printed" "${'$'}WORK/${'$'}1.log"; echo '{"exit": 4}' >"${'$'}STEPS"; }
+                compared compare migrate compare
+            """.trimIndent(),
+        )
+        exit.assert().describedAs(output).isEqualTo(if (found.isEmpty()) 0 else 1)
+        if (found.isNotEmpty()) output.lines().assert().contains(found)
     }
 
     private companion object {
         val MAPPER: JsonMapper = JsonMapper.builder().build()
         val HERE_DOCUMENT = Regex("<<'?(\\w+)'?")
+
+        /** Python: prints the instances the map of the configuration in `argv[1]` leaves out, and fails if any. */
+        const val LEFT_OUT = "import json, pathlib, sys; config = pathlib.Path(sys.argv[1]); " +
+            """map = config.parent / json.loads(config.read_text())["map"]; """ +
+            """out = json.loads(map.read_text()).get("excluded", []); print(*out); sys.exit(bool(out))"""
     }
 }
