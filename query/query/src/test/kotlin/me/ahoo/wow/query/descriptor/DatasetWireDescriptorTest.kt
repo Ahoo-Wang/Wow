@@ -343,7 +343,6 @@ class DatasetWireDescriptorTest {
         }
         built.tags.assert().containsExactly("a", "b")
         built.exactNumbers[QueryField("n")].assert().isEqualTo(true)
-        built.referenceFields().assert().isEmpty()
 
         val storage = InMemoryDatasetStorage()
         val orders = richOrdersDataset(storage)

@@ -59,7 +59,6 @@ class DatasetDirectoryTest {
                 "version" to "v1-etag",
                 "tags" to listOf("retail", "daily"),
                 "path" to "/api/datasets/ordering/wow/dataset/shop/sales/query",
-                "actionsPath" to "/api/datasets/ordering/wow/dataset/shop/sales/actions",
             ),
             mapOf(
                 "name" to "shop.minimal",
@@ -96,12 +95,10 @@ class DatasetDirectoryTest {
                     description = "Daily sales",
                     version = "v1-etag",
                     tags = listOf("retail", "daily"),
-                    actionsPath = "/api/datasets/ordering/wow/dataset/shop/sales/actions",
                 ),
             )
             entries[0].datasetName.assert().isEqualTo(DatasetName.of("shop", "sales"))
             entries[1].tags.assert().isEmpty()
-            entries[1].actionsPath.assert().isNull()
 
             directory.list(tag = "retail & ops").assert().isEmpty()
         }
@@ -209,7 +206,6 @@ class DatasetDirectoryTest {
             description = "desc",
             version = "v1",
             tags = listOf("a"),
-            actionsPath = "/actions",
         )
         full.description.assert().isEqualTo("desc")
         full.version.assert().isEqualTo("v1")

@@ -11,7 +11,7 @@
   }, {
     "name" : "wow.bff.datasets",
     "type" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
-    "description" : "Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix."
+    "description" : "Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix."
   }, {
     "name" : "wow.clickhouse",
     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",

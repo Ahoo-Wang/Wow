@@ -59,7 +59,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 ## `wow.bff.datasets`
 
-Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix.
+Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

@@ -77,7 +77,6 @@ public abstract interface class me/ahoo/wow/client/DatasetDirectory {
 public final class me/ahoo/wow/client/DatasetEntry {
 	public static final field Companion Lme/ahoo/wow/client/DatasetEntry$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getActionsPath ()Ljava/lang/String;
 	public final fun getContext ()Ljava/lang/String;
 	public final fun getDataset ()Ljava/lang/String;
 	public final fun getDatasetName ()Lme/ahoo/wow/api/read/DatasetName;
@@ -93,7 +92,6 @@ public final class me/ahoo/wow/client/DatasetEntry {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/client/DatasetEntry;
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -103,8 +101,7 @@ public final class me/ahoo/wow/client/DatasetEntry$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/client/DatasetEntry;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/client/DatasetEntry;
-	public static synthetic fun of$default (Lme/ahoo/wow/client/DatasetEntry$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/DatasetEntry;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/DatasetEntry$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/client/DatasetEntry;
 }
 
 public abstract interface class me/ahoo/wow/client/EndpointResolver {

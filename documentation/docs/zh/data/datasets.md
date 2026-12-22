@@ -99,7 +99,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 
 ## 查询数据集 {#query-a-dataset}
 
-数据集像快照模型一样查询，使用同样的[查询语言](../reference/query-language)和同样的能力描述符，可以通过 HTTP、Kotlin 中的 `QueryApi.of(caller).datasets(…)` 或 TypeScript 的 `DatasetClient`。每个调用方只读到自己租户、所有者和空间的行，以主体的列为准。以共享维度为主体的数据集没有租户列：它以 tenantless 方式提供，由默认租户的调用方以及读取该租户的跨租户调用方读取，其他租户的调用方读不到（[数据集](../guide/datasets)）。引用聚合的列，即 Wow 表的 `aggregate_id` 或源声明的引用，把每一行链接到拥有该聚合的服务。10.0.0 的宿主不提供数据集的行操作：`GET /wow/dataset` 不给出 `actionsPath`，`wow-http` 的行操作路由不挂载，视图只能通过其应用声明的命令对一行执行操作。
+数据集像快照模型一样查询，使用同样的[查询语言](../reference/query-language)和同样的能力描述符，可以通过 HTTP、Kotlin 中的 `QueryApi.of(caller).datasets(…)` 或 TypeScript 的 `DatasetClient`。每个调用方只读到自己租户、所有者和空间的行，以主体的列为准。以共享维度为主体的数据集没有租户列：它以 tenantless 方式提供，由默认租户的调用方以及读取该租户的跨租户调用方读取，其他租户的调用方读不到（[数据集](../guide/datasets)）。引用聚合的列，即 Wow 表的 `aggregate_id` 或源声明的引用，把每一行链接到拥有该聚合的服务。数据集只读：它没有自己的命令，视图通过其应用声明的命令对一行执行操作。
 
 数据集查询在自己的舱壁下运行，每个节点 `wow.query.dataset.max-concurrent`（8），所以分析永远不会从正在写入数仓的 Sink 那里抢走数仓。超出的查询会短暂等待，然后以 429 `wow.query.busy` 回答。未知的数据集以 404 `wow.query.dataset-not-found` 回答。
 

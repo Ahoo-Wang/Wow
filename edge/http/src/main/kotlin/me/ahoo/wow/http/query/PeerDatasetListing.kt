@@ -64,7 +64,6 @@ internal class PeerDatasetListing(
         val caller = authenticator.authenticate(request)
         val named = headers.queryTarget(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
-        val actions = queries.datasetActions
         val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
             val dataset = gateway.dataset
             val tags = datasetTags(dataset)
@@ -92,11 +91,6 @@ internal class PeerDatasetListing(
                 description = dataset.description,
                 version = version,
                 tags = tags.takeIf { it.isNotEmpty() },
-                actionsPath = if (actions?.hasActions(dataset) == true) {
-                    QueryHandler.datasetActionsPath(dataset.name)
-                } else {
-                    null
-                },
             )
         }
         val body = HttpJson.write(DatasetList(listed))

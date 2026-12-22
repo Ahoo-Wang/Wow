@@ -123,7 +123,6 @@ class DatasetBffAutoConfigurationTest {
                                         "title" to "Orders",
                                         "tags" to listOf("retail"),
                                         "path" to "/wow/dataset/shop/orders/query",
-                                        "actionsPath" to "/wow/dataset/shop/orders/actions",
                                     ),
                                 ),
                             ),
@@ -182,16 +181,14 @@ class DatasetBffAutoConfigurationTest {
                 val entry = WowJson.mapper.readTree(listBytes)["datasets"][0]
                 entry["path"].asString().assert()
                     .isEqualTo("/custom/datasets/ordering/wow/dataset/shop/orders/query")
-                entry["actionsPath"].asString().assert()
-                    .isEqualTo("/custom/datasets/ordering/wow/dataset/shop/orders/actions")
                 observedAuth.assert().contains("Bearer bff-user||")
 
-                client.get().uri("/custom/datasets/ordering/wow/dataset/shop/orders/actions/orderId/state?id=o-9")
+                client.get().uri("/custom/datasets/ordering/wow/dataset/shop/orders/query?id=o-9")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer bff-user")
                     .exchange()
                     .expectStatus().isOk
                     .expectBody(String::class.java)
-                    .isEqualTo("""{"proxiedPath":"/wow/dataset/shop/orders/actions/orderId/state","query":"id=o-9"}""")
+                    .isEqualTo("""{"proxiedPath":"/wow/dataset/shop/orders/query","query":"id=o-9"}""")
             }
         } finally {
             server.stop(0)

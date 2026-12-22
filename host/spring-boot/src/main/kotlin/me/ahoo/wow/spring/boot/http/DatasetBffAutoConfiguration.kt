@@ -104,7 +104,6 @@ class DatasetBffAutoConfiguration {
                         description = entry.description,
                         version = entry.version,
                         tags = entry.tags,
-                        actionsPath = entry.actionsPath,
                     )
                 }
             }
