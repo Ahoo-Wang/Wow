@@ -32,8 +32,9 @@ package me.ahoo.wow.api.annotation
  * On any other class a state, a command, an event or a service route holds (a value, an enumeration, a subtype), it is
  * the class's name among the Manifest's schemas, `context.Name`, and so in the documents and the clients generated from
  * them, in place of its simple name after the name of the class that encloses it (`context.Payment.Card`); a class it
- * encloses is named after it. The build refuses two such classes of one name in a context: this names one apart. The
- * JSON says nothing of it: a subtype's type id stays the one Jackson's annotations give.
+ * encloses is named after it. The build refuses two such classes of one name in a context: this names one apart, and
+ * the build holds it to the same form when it writes the schemas. The JSON says nothing of it: a subtype's type id stays
+ * the one Jackson's annotations give.
  *
  * A parameter's dependency is named by [DependencyName], not by this.
  *

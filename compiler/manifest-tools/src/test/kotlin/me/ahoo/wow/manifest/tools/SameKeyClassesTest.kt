@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.compat.SchemaReferences
 import me.ahoo.wow.manifest.tools.schema.NeutralSchemaKeys
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
@@ -85,6 +86,35 @@ class SameKeyClassesTest {
         var tree: Shipping.TreeV2 = Shipping.TreeV2.Leaf(0)
     }
 
+    /** A generic type a subtype of which holds it: the generator describes `Node<String>` twice, and numbers it. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    sealed interface Expr<T> {
+        data class Leaf<T>(val value: T) : Expr<T>
+
+        data class Node<T>(val children: List<Expr<T>>) : Expr<T>
+    }
+
+    class ExprState(val id: String) {
+        var expr: Expr<String> = Expr.Leaf("")
+        var former: Expr<String>? = null
+    }
+
+    @Name("Address/V2")
+    data class MisnamedAddress(val street: String)
+
+    @Name("")
+    data class UnnamedAddress(val street: String)
+
+    class MisnamedState(val id: String) {
+        var address: MisnamedAddress = MisnamedAddress("")
+        var former: MisnamedAddress? = null
+    }
+
+    class UnnamedState(val id: String) {
+        var address: UnnamedAddress = UnnamedAddress("")
+        var former: UnnamedAddress? = null
+    }
+
     private fun obj(vararg refs: String): Map<String, Any?> = mapOf(
         "type" to "object",
         "properties" to refs.withIndex().associate { (at, key) -> "p$at" to Manifest.refSchema(key) },
@@ -137,6 +167,30 @@ class SameKeyClassesTest {
         classOf("shop.Tree").assert().isEqualTo(Shipping.TreeV2::class.java.name)
         completed.defs.keys.filter { "TreeV2" in it }.assert().isEmpty()
         completed.defs.keys.assert().anyMatch { it.startsWith("shop.Tree.Node") }
+    }
+
+    @Test
+    fun `a parameterized class described twice is no clash with itself`() {
+        val completed = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(ExprState::class.java))
+        completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
+        completed.defs.keys.filter { ".Node" in it }.assert().containsExactlyInAnyOrder(
+            "shop.SameKeyClassesTest.Expr.Node-1(String)",
+            "shop.SameKeyClassesTest.Expr.Node-2(String)",
+        )
+        SchemaReferences.check(completed, "shop.json")
+    }
+
+    @Test
+    fun `a name of a class a payload holds is held to the rule of every name`() {
+        listOf(
+            MisnamedState::class.java to "@Name(\"Address/V2\") of ${MisnamedAddress::class.java.name} is not a name",
+            UnnamedState::class.java to "@Name(\"\") of ${UnnamedAddress::class.java.name} is not a name",
+        ).forEach { (state, problem) ->
+            assertThrows<IllegalStateException> {
+                SchemaIntrospector(javaClass.classLoader).complete(SchemaIntrospectorFixtures.stateFragment(state))
+            }.message.assert().contains(problem, "Write a name of that form.")
+        }
     }
 
     @Test

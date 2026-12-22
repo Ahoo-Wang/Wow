@@ -94,6 +94,8 @@ class DefinitionStabilityTest {
         var otherLines: Page<Array<Line>>? = null
         var lists: Page<List<Line?>>? = null
         var otherLists: Page<List<Line?>>? = null
+        var state: Page<Thread.State>? = null
+        var otherState: Page<Thread.State>? = null
         var map: Map<String, Map<String, Line>> = emptyMap()
     }
 
@@ -177,6 +179,7 @@ class DefinitionStabilityTest {
             "shop.DefinitionStabilityTest.Page(shop.DefinitionStabilityTest.Line)",
             "shop.DefinitionStabilityTest.Page(Array(shop.DefinitionStabilityTest.Line))",
             "shop.DefinitionStabilityTest.Page(List(shop.DefinitionStabilityTest.Line?))",
+            "shop.DefinitionStabilityTest.Page(State)",
             // Nothing refers to a nested map's own type, whose schema stands in place beside it.
             "shop.Map(String,shop.DefinitionStabilityTest.Line)",
         )

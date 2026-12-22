@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.annotation.Name
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 
 /**
@@ -34,18 +35,23 @@ internal class ClassKeys(private val context: String, private val loadOrNull: (S
     /** The key of the class [binary]; [held] gives an argument the key it has otherwise, a payload's or a system command's. */
     fun keyOf(binary: String, held: (String) -> String?): String = keyOf(binary, held, ::classKey)
 
-    /** The key [raw] gives the class of [binary], with its arguments' when it has any. */
+    /**
+     * The key [raw] gives the class of [binary], with its arguments' when it has any. The generator numbers a class it
+     * describes twice, a recursive subtype, after its arguments (`a.Tree$Node(a.Item)-1`); its key does after its name.
+     */
     private fun keyOf(binary: String, held: (String) -> String?, raw: (String) -> String): String {
-        val open = binary.indexOf('(')
-        if (open < 0) return raw(binary)
-        val arguments = argumentsOf(binary.substring(open + 1, binary.length - 1))
-        return raw(binary.substring(0, open)) + arguments.joinToString(",", "(", ")") { argumentKey(it, held) }
+        val number = NUMBER.find(binary)?.value.orEmpty()
+        val type = binary.removeSuffix(number)
+        val open = type.indexOf('(')
+        if (open < 0) return raw(type) + number
+        val arguments = argumentsOf(type.substring(open + 1, type.length - 1))
+        return raw(type.substring(0, open)) + number + arguments.joinToString(",", "(", ")") { argumentKey(it, held) }
     }
 
     private fun argumentKey(argument: String, held: (String) -> String?): String {
         val binary = argument.removeSuffix("?")
         val key = when {
-            isPlatform(binary) -> keyOf(binary, held) { it.substringAfterLast('.') }
+            isPlatform(binary) -> keyOf(binary, held) { it.substringAfterLast('.').substringAfterLast('$') }
             isArray(binary) -> "Array(${argumentKey(binary.drop(1), held)})"
             else -> held(binary) ?: keyOf(binary, held)
         }
@@ -60,15 +66,18 @@ internal class ClassKeys(private val context: String, private val loadOrNull: (S
 
     private fun classKey(binary: String): String {
         if (binary.startsWith(WOW_PACKAGE)) return WOW + binary.removePrefix(WOW_PACKAGE).replace('$', '.')
-        // The generator numbers a class it describes twice, a recursive subtype: `a.Tree$Node-1`.
-        val number = NUMBER.find(binary)?.value.orEmpty()
-        val name = loadOrNull(binary.removeSuffix(number))?.let { nameOf(it) + number }
-        return "$context.${name ?: binary.substringAfterLast('.').replace('$', '.')}"
+        val name = loadOrNull(binary)?.let(::nameOf) ?: binary.substringAfterLast('.').replace('$', '.')
+        return "$context.$name"
     }
 
-    private fun nameOf(type: Class<*>): String =
-        type.getAnnotation(Name::class.java)?.value?.trim()?.takeIf { it.isNotEmpty() }
-            ?: listOfNotNull(type.enclosingClass?.let(::nameOf), type.simpleName).joinToString(".")
+    /** The name of [type]; a `@Name` that is no name ([NameRules]) stops the build, as it does on a command. */
+    private fun nameOf(type: Class<*>): String {
+        val declared = type.getAnnotation(Name::class.java)?.value
+            ?: return listOfNotNull(type.enclosingClass?.let(::nameOf), type.simpleName).joinToString(".")
+        val problem = NameRules.nameProblem(declared)
+        check(problem == null) { "@Name(\"$declared\") of ${type.name} $problem. Write a name of that form." }
+        return declared
+    }
 
     private companion object {
         /** The packages of Wow's programming model, and the prefix their classes' keys take in their place. */
