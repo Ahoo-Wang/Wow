@@ -13,8 +13,13 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -26,11 +31,11 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
@@ -54,14 +59,18 @@ import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -69,7 +78,8 @@ import kotlin.time.Duration.Companion.seconds
  * node's authorizer before anything is written, as before, and by the stock service's own at its intake, told that the
  * caller is one a calling service vouches for. What only the stock service's authorizer refuses comes back through the
  * command's wait, as any refusal of the serving node does (#7676): the default wait and COMMITTED answer it, a plan
- * that ends at ACCEPTED does not see it. The service's own commands, relayed as itself or routed through its own topic,
+ * that ends at ACCEPTED does not see it. An authorizer that gives no answer refuses nothing: the command is retried, and
+ * parked when it keeps failing, never settled. The service's own commands, relayed as itself or routed through its own topic,
  * are not asked about at the intake.
  */
 class RelayedAuthorizationTest {
@@ -246,78 +256,125 @@ class RelayedAuthorizationTest {
         asked.map { it.third.vouched }.assert().containsExactly(false)
     }
 
-    /** How the stock's authorizer answers a request of clerk's: throws what it holds, or allows. */
+    /** What the stock's authorizer throws for a request of clerk's instead of an answer; it allows anyone else. */
     @Volatile
-    private var stockFailure: Throwable? = null
+    private var stockFailure: (suspend () -> Nothing)? = null
 
-    /** The stock's authorizer: it fails with [stockFailure] while one is set, else allows. */
-    private val failing = authorizer("stock") { _, _ -> stockFailure?.let { throw it } ?: Authorization.Allowed }
+    /** The stock's authorizer: for clerk it fails with [stockFailure] while one is set, else it allows. */
+    private val failing = CommandAuthorizer { caller, action ->
+        asked += Triple("stock", caller, action)
+        stockFailure?.takeIf { caller == clerk }?.invoke()
+        Authorization.Allowed
+    }
+
+    private fun askedOf(caller: Caller) = asked.count { it.first == "stock" && it.second == caller }
 
     private suspend fun ServiceNode.intakeProgress(): Long? =
         context(STOCK).intake!!.progress(CommandIntake.NAME, PARTITIONS)
 
+    private val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+
+    private suspend fun ServiceNode.parkedItem() = parked.get(intakeId, ITEM.ref(TENANT, "i"))
+
     /**
-     * Under the real subscription, a failure of the serving node's authorizer is that request's alone, as at the port:
-     * the relaying node's caller is answered FAILED, for the default plan and for the stream, `wow.storage.unavailable`
-     * for a store's outage (busy included, among the causes too) and `wow.command.failed` for anything else, an `Error`
-     * included. The entry is settled: the authorizer is asked once per request (nothing retried, the partition not
-     * paused), the aggregate is not parked (its next command commits), and the intake's checkpoint passes every entry.
+     * A command the sender was told is accepted is not settled while the serving node's authorizer gives no answer
+     * because its store is out or busy: the authorizer is asked again, nothing is parked nor passed by the checkpoint,
+     * and the command commits once it answers.
      */
     @Test
-    fun `a failure of the authorizer fails that request alone, under the subscription, and the next command commits`():
+    fun `an accepted command waits for an authorizer whose store is out, and commits once it answers`(): Unit =
+        runBlocking {
+            val node = stockNode(failing)
+            val sales = salesNode()
+            val outages = listOf(
+                StorageUnavailableException("The policy store is unavailable."),
+                StorageBusyException("The policy store is busy."),
+                IllegalStateException("No answer.", StorageUnavailableException("The store is down.")),
+            )
+            outages.forEachIndexed { index, outage ->
+                stockFailure = { throw outage }
+                val before = askedOf(clerk)
+                val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
+                accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                eventually { askedOf(clerk) >= before + 2 }
+                stock.decided.assert().describedAs(outage.toString()).doesNotContain(accepted.commandId)
+                (node.intakeProgress() ?: 0L).assert().describedAs(outage.toString()).isEqualTo(index.toLong())
+                node.parkedItem().assert().describedAs(outage.toString()).isNull()
+                stockFailure = null
+                eventually { accepted.commandId in stock.decided }
+                eventually { node.intakeProgress() == index + 1L }
+            }
+            stock.decided.assert().hasSize(outages.size)
+        }
+
+    /**
+     * Any other failure of the authorizer, an `Error` or a timeout of its own among them, is retried within the
+     * intake's budget; then the command is in the failure ledger, its reason naming the failure's class and none of its
+     * message, and its waiting caller is answered FAILED, parked. A command to another aggregate of the same partition
+     * commits meanwhile, and the parked one commits when it is retried once the authorizer answers.
+     */
+    @Test
+    fun `a command whose authorizer keeps failing is parked where it can be retried, and other aggregates go on`():
         Unit = runBlocking {
         val node = stockNode(failing)
         val sales = salesNode()
-        val failures = listOf(
-            IllegalStateException("The policy service is down.") to FrameworkCodes.COMMAND_FAILED,
-            NotImplementedError("An operation is not implemented: the policy check.") to FrameworkCodes.COMMAND_FAILED,
-            StorageUnavailableException("The policy store is unavailable.") to FrameworkCodes.STORAGE_UNAVAILABLE,
-            StorageBusyException("The policy store is busy.") to FrameworkCodes.STORAGE_UNAVAILABLE,
-            IllegalStateException("A policy check failed.", StorageUnavailableException("The policy store is down.")) to
-                FrameworkCodes.STORAGE_UNAVAILABLE,
+        val buyer = Caller(TENANT, Scope("buyer"), subject = "buyer")
+        val partition = Partitioner.partitionOf(ITEM.ref(TENANT, "i"), PARTITIONS)
+        val others = generateSequence(1) { it + 1 }.map { ITEM.ref(TENANT, "other-$it") }
+            .filter { Partitioner.partitionOf(it, PARTITIONS) == partition }.iterator()
+        val failures = mapOf<String, suspend () -> Nothing>(
+            IllegalStateException::class.java.name to { error("The policy service at secret-host:8443 is down.") },
+            NotImplementedError::class.java.name to { throw NotImplementedError("The policy check at secret-host.") },
+            TimeoutCancellationException::class.java.name to { withTimeout(1.milliseconds) { awaitCancellation() } },
         )
-        failures.forEach { (thrown, code) ->
-            stockFailure = thrown
-            val failed = sales.gateway.execute(reserve())
+        failures.forEach { (thrown, fail) ->
+            val release = CompletableDeferred<Unit>()
+            val before = askedOf(clerk)
+            stockFailure = {
+                // The last attempt fails only once the other aggregate's command has committed.
+                if (askedOf(clerk) >= before + ATTEMPTS) release.await()
+                fail()
+            }
+            val waiting = async { sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(20.seconds))) }
+            eventually { askedOf(clerk) > before }
+            val other = sales.gateway.execute(
+                ServerCommandRequest.of(
+                    Reserve(1),
+                    others.next(),
+                    caller = buyer,
+                    wait = WaitPlan.COMMITTED.within(10.seconds),
+                ),
+            )
+            other.status.assert().describedAs(other.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            node.parkedItem().assert().describedAs(thrown).isNull()
+            release.complete(Unit)
+            val failed = waiting.await()
             failed.status.assert().describedAs(failed.toString()).isEqualTo(CommandResult.Status.FAILED)
-            failed.error!!.code.assert().describedAs(thrown.toString()).isEqualTo(code)
-            val streamed = sales.gateway.send(reserve()).toList().last()
-            streamed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            streamed.error!!.code.assert().describedAs(thrown.toString()).isEqualTo(code)
-            streamed.hop.assert().isEqualTo(Hop.committed(STOCK))
+            failed.error!!.code.assert().describedAs(thrown).isEqualTo(ResultCodes.SUBSCRIPTION_PARKED)
+            stock.decided.assert().doesNotContain(failed.commandId)
+            node.parkedItem()!!.entry.reason.assert().contains(thrown).doesNotContain("secret-host")
+            stockFailure = null
+            node.parked.retry(intakeId, ITEM.ref(TENANT, "i"))
+            eventually { failed.commandId in stock.decided }
+            eventually { node.parkedItem() == null }
         }
-        asked.count { it.first == "stock" }.assert().isEqualTo(2 * failures.size)
-        stockFailure = null
-        val next = sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
-        next.status.assert().describedAs(next.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-        stock.decided.assert().containsExactly(next.commandId)
-        eventually { node.intakeProgress() == 2L * failures.size + 1 }
     }
 
-    /**
-     * A plan that ends at ACCEPTED is told ACCEPTED of a request whose authorizer fails, as of a denial, whatever the
-     * failure, an outage of its store or any other: the command is not run, and the stock node logs one WARN line for
-     * each.
-     */
+    /** An authorizer that hangs is ended by the intake's timeout of an attempt, and the command parked, not settled. */
     @Test
-    fun `an authorizer's failure for an ACCEPTED-only plan runs nothing and logs one WARN line`(): Unit = runBlocking {
-        val node = stockNode(failing)
-        val sales = salesNode()
-        val failures = listOf(
-            StorageUnavailableException("The policy store is unavailable."),
-            IllegalStateException("The policy service is down."),
-        )
-        LoggedEvents.of<CommandIntake>().use { logged ->
-            failures.forEachIndexed { index, thrown ->
-                stockFailure = thrown
-                val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
-                accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-                eventually { node.intakeProgress() == index + 1L }
-                logged.messages.filter { accepted.commandId in it }.assert().describedAs(thrown.toString()).hasSize(1)
-            }
-        }
+    fun `a command whose authorizer hangs is parked once its attempts time out`(): Unit = runBlocking {
+        val node = stockNode(failing, options = { options ->
+            val subscription = options.subscription
+            options.copyWith(
+                subscription = subscription.copyWith(retry = subscription.retry.copyWith(timeout = 100.milliseconds)),
+            )
+        })
+        stockFailure = { awaitCancellation() }
+        salesNode().gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
+        eventually { node.parkedItem() != null }
+        node.parkedItem()!!.entry.reason.assert().contains(HandlerTimeoutException::class.java.name)
+        askedOf(clerk).assert().isEqualTo(ATTEMPTS)
         stock.decided.assert().isEmpty()
-        stockFailure = null
     }
 
     data class Fill(val amount: Int)
@@ -387,6 +444,9 @@ class RelayedAuthorizationTest {
         val WALLET = AggregateType(STOCK, "wallet")
 
         const val PARTITIONS = 4
+
+        /** The attempts of the intake's budget ([fastNodeOptions]). */
+        const val ATTEMPTS = 3
         const val COMMANDS = PREFIX + "wow.stock.commands"
 
         val DENIAL: Authorization.Denied =

@@ -209,7 +209,7 @@ class RelayedPlatformRolesTest {
             authorizer = byRole,
             platformRoles = PlatformRoles.of(STOCK_ADMIN),
         )
-        suspend fun refusalOf(wire: CommandWire) = admission.callerRefusalOf(stock.model, reserveType, wire)?.error
+        suspend fun refusalOf(wire: CommandWire) = admission.callerRefusalOf(stock.model, reserveType, wire)
         val roleRefusal = "The caller of tenant t holds stock.admin, a platform role, which counts only for a caller " +
             "of tenant (platform)."
         // Admission alone would answer wow.command.malformed: the ref names t, the type is fixed to warehouse.
