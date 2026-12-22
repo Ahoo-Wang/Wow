@@ -265,7 +265,10 @@ A 9.x service that consumes no other service's events, sends no other service co
 
 ### The offline switch
 
-1. **Announce the window, stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, drain their command queues, and stop the compensation service with them. Check that no 9.x writer is left.
+1. **Announce the window, stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, and drain their command queues. Let the service drain until none of its 9.x consumer groups lags on any topic (`kafka-consumer-groups --describe` shows each group's `LAG`), and look again until a pass finds none, since a command a saga sends makes events that are consumed in turn. Then stop its nodes, and the compensation service with them, and check that no 9.x writer is left.
+
+   V10 does not take up what 9.x had not handled: its sagas and reactors pass over the imported history. An event a 9.x consumer had not handled when the nodes stopped is handled by no one, and `compare` does not show it.
+
 2. **Take and verify the backup** of the 9.x stores.
 3. **Import:** `check`, then `import`.
 4. **Gate:** `compare` shows only the signed-off kinds of difference, and no unexplained unresolved key or execution. Otherwise stop here and restart 9.x: V10 has written nothing.
