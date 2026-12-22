@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.Manifest
@@ -67,13 +68,17 @@ class DatasetPolicyAuditTest {
         field("lines") {
             items { property("sku") { types(QueryValueType.STRING) } }
         }
+        // Documents of no declared shape.
+        field("doc") { kind(QueryValueKind.OBJECT) }
+        field("docs") { items { kind(QueryValueKind.OBJECT) } }
         sensitive("phone", SensitivityLevel.DISPLAY, QueryMask.Keep.of(suffix = 4))
     }
 
     private fun gateway(actions: Map<String, ColumnAction>): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
             val row = """{"tenant_id":"t1","order_id":"o1","region":"east","email":"a@example.com","margin":"7",""" +
-                """"note":"vip","phone":"13800138000","address":{"city":"Lyon","zip":"1"},"lines":[{"sku":"a"}]}"""
+                """"note":"vip","phone":"13800138000","address":{"city":"Lyon","zip":"1","door":"7"},"lines":[{"sku":"a"}],""" +
+                """"doc":{"secret":"s","open":"o"},"docs":[{"secret":"s"}]}"""
             put("orders_audited", listOf(WowJson.mapper.readTree(row) as ObjectNode))
         }
         return QueryEngine.Builder(Manifest())
@@ -162,8 +167,24 @@ class DatasetPolicyAuditTest {
     }
 
     @Test
+    fun `a value the policy keeps back below an object that does not declare it is named too`(): Unit = runTest {
+        val within = listOf("doc.secret", "docs.secret", "address.door")
+        listOf(ColumnAction.MASK, ColumnAction.REDACT, ColumnAction.DENY).forEach { action ->
+            val gateway = gateway(within.associateWith { action })
+            suspend fun named(projection: Projection = Projection.ALL) =
+                masked { gateway.list(ListQuery(MatchAllFilter, projection), ann).toList() }
+            named().assert().describedAs("$action").containsExactlyInAnyOrderElementsOf(within + "phone")
+            named(Projection(include = listOf(QueryField("doc"), QueryField("address.city")))).assert()
+                .describedAs("$action").containsExactly("doc.secret")
+            named(Projection(exclude = listOf(QueryField("doc"), QueryField("docs")))).assert()
+                .describedAs("$action").containsExactlyInAnyOrder("phone", "address.door")
+        }
+    }
+
+    @Test
     fun `a column the policy names and the dataset does not have is in no response and in no audit`(): Unit = runTest {
-        val gateway = gateway(mapOf("salary" to ColumnAction.DENY, "not a path" to ColumnAction.DENY))
+        val absent = listOf("salary", "not a path", "salary.base", "region.name", "lines.sku.code")
+        val gateway = gateway(absent.associateWith { ColumnAction.DENY })
         masked { gateway.list(ListQuery(MatchAllFilter), ann).toList() }.assert().containsExactly("phone")
     }
 
