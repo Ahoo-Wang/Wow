@@ -10,7 +10,7 @@ Fixes #ISSUE_ID
 
 ## Changes
 
-<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. -->
+<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`. -->
 
 ## Verification
 
@@ -20,7 +20,7 @@ Fixes #ISSUE_ID
 
 None.
 
-<!-- Or: what changes in the structure of REST or of stored data, and where the owner agreed to it. What the owner decided in a chat stands in the body as `Owner: <what, when>`. -->
+<!-- Or: what changes in the structure of REST or of stored data, and where the owner agreed to it. -->
 
 ## Behaviour changes
 
@@ -39,7 +39,7 @@ None.
 ## Review
 
 <!-- One line, by the table in CONTRIBUTING.md, "Who reviews":
-Review: deep <commit> <findings of medium or above> <link to the report, when there are any>
+Review: deep <commit> <findings of medium or above> <link to the report when there are any, or "below" when it stands in this body>
 Review: quick <commit> <findings of medium or above>
 Review: none <why>
 Only a pure move, a rename or comments may go below the table, in these words:

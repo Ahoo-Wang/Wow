@@ -90,6 +90,7 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       'deploy/ops/values.yaml',
       'documentation/designs/exceptions.md',
       'documentation/designs/constitution.md',
+      'documentation/designs/principles.md',
       'platform/ops/ops-server/Dockerfile',
       'typescript/wow-client/vitest.config.ts',
     ],
@@ -257,7 +258,27 @@ test('what a body says of its review, against what the change asks for', () => {
     // A finding makes the quick review a deep one.
     [SPI, 'Review: quick eccdb011dc 5', 'refused'],
     [SPI, 'Review: quick eccdb011dc 5\nReview: quick a0920c5140 0', 'refused'],
-    [SPI, 'Review: quick eccdb011dc 5\nReview: deep a0920c5140 0', 'pass'],
+    [
+      SPI,
+      `Review: quick eccdb011dc 5 ${REPORT}\nReview: deep a0920c5140 0`,
+      'pass',
+    ],
+    [SPI, 'Review: quick eccdb011dc 5\nReview: deep a0920c5140 0', 'refused'],
+    [SPI, 'Review: deep eccdb011dc 5 below\n\n1. x', 'pass'],
+    // Whoever read a small change found something: it is no small one.
+    [{ 'README.md': 9 }, `Review: quick eccdb011dc 5 ${REPORT}`, 'refused'],
+    [
+      SPI,
+      `Review: quick eccdb011dc 5 ${REPORT}\nReview: none only a move`,
+      'refused',
+    ],
+    // An example is no word of its own.
+    [
+      SPI,
+      'Review: quick eccdb011dc 0\n```\nReview: quick eccdb011dc 5\n```',
+      'pass',
+    ],
+    [SPI, '~~~text\r\nReview: quick eccdb011dc 0\r\n~~~', 'refused'],
     // One wording lowers a level.
     [RELEASE, 'Review: none only a move: ManifestTree in two', 'lowered'],
     [SPI, 'Review: none only comments.', 'lowered'],
@@ -281,7 +302,7 @@ test('a refusal names the files and the lines to write, as the template and CONT
   // Copied as they stand, they work.
   assert.match(
     judge(SPI, 'Review: deep eccdb011dc 2').message,
-    /\nReview: deep <commit> 2 <link>$/,
+    /\nReview: deep <commit> <findings of medium or above> <link>$/,
   );
   assert.equal(judge(SPI, `Review: deep eccdb011dc 2 ${REPORT}`).findings, 2);
   assert.equal(judge(SPI, 'Review: none only a move').findings, undefined);
@@ -292,7 +313,7 @@ test('a refusal names the files and the lines to write, as the template and CONT
     5,
   );
   assert.match(
-    judge(SPI, 'Review: quick eccdb011dc 2').message,
+    judge(SPI, `Review: quick eccdb011dc 2 ${REPORT}`).message,
     /so a deep one follows/,
   );
   const { message } = judge(SPI, 'Review: quick eccdb011dc');

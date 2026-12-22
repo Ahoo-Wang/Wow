@@ -41,7 +41,7 @@ const file = (path, additions = 1) => ({ path, additions, deletions: 0 });
 function opened({
   patrols = [],
   pulls = FIXES,
-  files = [],
+  files = {},
   runs = '',
   issues = [],
   asked = [],
@@ -58,7 +58,10 @@ function opened({
       return JSON.stringify(issues.filter(({ open }) => !open));
     if (question.startsWith('pr list')) return JSON.stringify(pulls);
     if (question.includes('/runs?')) return runs;
-    if (command === 'api') return JSON.stringify([files.slice(0, 1), files]);
+    if (command === 'api') {
+      const all = files[/\/pulls\/(\d+)\//.exec(question)[1]];
+      return JSON.stringify([all.slice(0, 1), all.slice(1)]);
+    }
     if (command === 'issue') issue = { title: args[5], body: args[7], args };
     return '';
   };
@@ -160,7 +163,10 @@ test('the issue lists what the patrol reads, by number', () => {
     asked,
     pulls: [
       ...FIXES,
-      pull(1, { files: source(200), body: 'Review: none only a move' }),
+      pull(1, {
+        files: [file('test/tck/src/test/kotlin/Log.kt')],
+        body: '<!-- x -->\nReview: none only a move',
+      }),
       pull(2, { files: source(150), body: 'Review: quick abcdef1 0' }),
       pull(3, { files: source(160), body: 'Review: quick abcdef1 0' }),
       pull(4, { files: source(60) }),
@@ -203,7 +209,19 @@ test('the issue lists what the patrol reads, by number', () => {
       { number: 24, title: 'The Rule: x', open: true },
       { number: 25, title: 'Rules of a page', open: true },
     ],
-    files: [{ filename: 'codecov.yml', additions: 1, deletions: 1 }],
+    files: {
+      // The list of `gh pr list` does not say that it came out of the SPI.
+      1: [
+        {
+          filename: 'test/tck/src/test/kotlin/Log.kt',
+          previous_filename:
+            'core/spi/src/main/kotlin/me/ahoo/wow/spi/log/Log.kt',
+          additions: 1,
+          deletions: 1,
+        },
+      ],
+      8: [{ filename: 'codecov.yml', additions: 1, deletions: 1 }],
+    },
   });
   const sections = body
     .split('\n## ')
@@ -255,7 +273,7 @@ const RUNS = [
   ['a', '2', 'success', '1'],
   ['b', '3', 'cancelled', '1'],
   ['c', '4', 'success', '1'],
-  ['e', '6', 'failure', '1'],
+  ['e', '6', 'timed_out', '1'],
   ['not-merged', '5', 'failure', '1'],
 ];
 
@@ -360,17 +378,26 @@ test('what sends somebody to raise an issue gives it a title the patrol looks fo
     readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
   const [rule, decision, skill] = RAISED;
   assert.ok(read('AGENTS.md').includes(`\`${rule}<`));
-  assert.ok(
-    read('.github/ISSUE_TEMPLATE/owner_decision.md').includes(
-      `title: "${decision}"`,
-    ),
-  );
+  // Blank issues are off, so without a form the web has no way in.
+  for (const [form, start] of [
+    ['rule', rule],
+    ['owner_decision', decision],
+    ['skill', skill],
+  ])
+    assert.match(
+      read(`.github/ISSUE_TEMPLATE/${form}.md`),
+      new RegExp(`^title: ['"]${start.replace(/[[\]]/g, '\\$&')}['"]$`, 'm'),
+    );
   const skills = JSON.parse(read('skills/plugins.json')).plugins.flatMap(
     ({ skills: some }) => some.include ?? some,
   );
   assert.ok(skills.length >= 7);
+  for (const name of skills)
+    assert.ok(
+      read(`skills/${name}/SKILL.md`).includes(`\`${skill}${name}: <`),
+      name,
+    );
   for (const path of [
-    ...skills.map(name => `skills/${name}/SKILL.md`),
     'documentation/docs/en/start/skills.md',
     'documentation/docs/zh/start/skills.md',
   ])
@@ -423,7 +450,7 @@ test('the script opens the issue, and asks for every pull request since the last
     pulls: FIXES,
   });
   for (const command of [
-    'issue list --label patrol --state all --json ',
+    'issue list --label patrol --state all --limit 1000 --json ',
     // Without a limit, gh gives 30.
     `pr list --state merged --base main --search merged:>=${closedAt} --limit 1000 --json `,
     `issue list --state closed --search closed:>=${closedAt} --limit 1000 --json `,

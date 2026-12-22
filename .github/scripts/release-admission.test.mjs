@@ -866,7 +866,12 @@ const record = (days, extra) => ({
 
 const ANSWERED = PATROL.questions.map(q => `## ${q}\n\nYes.\n`).join('\n');
 const patrolled = (days, extra) =>
-  record(days, { title: 'Patrol since x', body: ANSWERED, ...extra });
+  record(days, {
+    title: 'Patrol since x',
+    body: ANSWERED,
+    created_at: daysAgo(days),
+    ...extra,
+  });
 
 test('the patrol refuses a week after 7 days and 100 merged fixes, whichever came last, or after 28 days', () => {
   const merged = (count, days, subject = 'fix(runtime): x (#1)') =>
@@ -925,6 +930,22 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
       true,
     ],
     ['none yet: counted from the rule', [], merged(500, 60), true],
+    [
+      'what merged while the last one was done counts',
+      [patrolled(14, { created_at: daysAgo(20) })],
+      merged(100, 18),
+      true,
+    ],
+    [
+      'an answer may name the mark',
+      [
+        patrolled(3, {
+          body: `${ANSWERED}\nNone was left \`${PATROL.unanswered}\`.`,
+        }),
+      ],
+      merged(500, 19),
+      false,
+    ],
   ]) {
     const asked = () => requirePatrol(patrols, commits, NOW);
     if (overdue)

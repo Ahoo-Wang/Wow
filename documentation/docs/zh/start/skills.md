@@ -16,7 +16,7 @@ description: 安装七个 Wow Agent Skills，为手头的工作选择合适的�
 
 安装后的 Skill 只读取它自己的目录。插件的版本与框架独立：升级之后，刷新或重新安装插件，并确认七个 Skill 都能被发现。更新插件之后，你才会拿到更正过的内容。
 
-Skill 说错了，或者该加载时没有加载，请告诉我们：先更新插件，再开一个 [issue](https://github.com/Ahoo-Wang/Wow/issues/new/choose)，标题写 `[Skill] <名称>: <那句话>`。没有加载的，写出你当时的请求原文。不要带上你应用里的任何内容。
+Skill 说错了，或者该加载时没有加载，请告诉我们：先更新插件，再[开一个 issue](https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md)，标题写 `[Skill] <名称>: <那句话>`；没有加载的写 `<名称>: not loaded`，并附上当时的请求原文。不要带上你应用里的任何内容。
 
 9.x 应用安装 `v9` 分支上的插件，它教的是 9.x；本插件只教 Wow 10。
 

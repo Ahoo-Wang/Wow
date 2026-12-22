@@ -5,7 +5,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { cli } from './nightly-issues.mjs';
-import { review } from './pr-rules.mjs';
+import { LOWERED, review } from './pr-rules.mjs';
 import { readProjectVersion } from './project-version.mjs';
 import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
@@ -48,10 +48,10 @@ export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
 
 /** How each question of a patrol is answered, in the order of PATROL.questions. */
 const answering = (before, since) => [
-  'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When none is listed, ask the owner what had to be said twice.',
+  'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
   'Run the search that was written down for each.',
-  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it.',
-  `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it. For a rule that went: did its mistake come back?`,
+  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
+  `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
   `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
   'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
 ];
@@ -77,7 +77,7 @@ export function results(since, changes, runs) {
     const commits = heads.get(branch);
     commits?.set(
       commit,
-      commits.get(commit) || conclusion === 'failure' || Number(attempt) > 1,
+      commits.get(commit) || RED.has(conclusion) || Number(attempt) > 1,
     );
   }
   const seen = [...heads.values()].filter(({ size }) => size);
@@ -103,6 +103,12 @@ export function results(since, changes, runs) {
   ].join(' | ')} |`;
 }
 
+/** A line that lowers the review, as pr-rules.mjs takes it. */
+const MOVED = new RegExp(`Review:\\W*none,? (${LOWERED.join('|')})`, 'i');
+
+/** How a run ends that somebody has to look at; one that was cancelled made way for the next push. */
+const RED = new Set(['failure', 'timed_out', 'startup_failure']);
+
 /** The rows of the table in the body of a patrol's issue. */
 const rowsOf = body =>
   body
@@ -122,7 +128,7 @@ export function patrol({
 
   // Any other issue with the label is somebody's mistake, and holds up none.
   const patrols = ask(
-    `issue list --label ${label} --state all --json number,title,state,stateReason,createdAt,closedAt,body`,
+    `issue list --label ${label} --state all --limit 1000 --json number,title,state,stateReason,createdAt,closedAt,body`,
   ).filter(({ title }) => title.startsWith(PATROL.title));
   const open = patrols.find(({ state }) => state === 'OPEN');
   const done = patrols
@@ -153,9 +159,10 @@ export function patrol({
         isCrossRepository || !/^(renovate|dependabot)\//.test(headRefName),
     )
     .map(({ number, title, body, labels, headRefName, files: some }) => {
-      // That list stops at 100 files.
+      // That list stops at 100 files, and does not say where one came from,
+      // which a line such as "only a move" is judged by.
       const files =
-        some.length < 100
+        some.length < 100 && !MOVED.test(body.replace(/<!--[\s\S]*?-->/g, ''))
           ? some.map(file => ({ ...file, filename: file.path }))
           : ask(
               `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
@@ -212,7 +219,7 @@ export function patrol({
     '```bash',
     `gh pr list --state merged --base main --limit 1000 --search '${merged} fix in:title'`,
     '```\n',
-    'What to do with them is in CONTRIBUTING.md, "How the rules correct themselves". Answer each question in its place here, and close this as completed: it is the record, and the next patrol counts from the day this was opened.',
+    'What to do with them is in CONTRIBUTING.md, "How the rules correct themselves". Answer each question in its place here, in this text and not in a comment. What the owner has to decide goes into "Ask the owner" issues, at most three, linked here at the top. Then close this as completed: it is the record, and the next patrol counts from the day this was opened.',
     ...answering(done.slice(-2), since).map(
       (how, n) =>
         `\n## ${PATROL.questions[n]}\n\n${how}\n\n${PATROL.unanswered}`,

@@ -50,16 +50,16 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 | Level | Change | Review |
 |---|---|---|
 | deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
 - *Goes wrong unseen*: access and masking; queries, statistics and the analytics catalog; concurrency, retries, leases and cancellation.
 
-The body carries `Review: deep <commit> <findings of medium or above>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
+The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
-- Post the report on the pull request, linked in the review line when it has findings, with a line for each: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue.
+- Post the report on the pull request or in its body, with a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. When one is of medium or above, the review line ends with the link to it, or "below".
 - `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 
@@ -123,10 +123,8 @@ What an `x.Y.0` needs is in [RELEASING.md](RELEASING.md#what-a-version-must-have
 
 **A rule or a Skill stays for what it does.** One that guards against a defect is judged by putting the defect back, however rare that is. One meant to make work better says in its pull request how that will show: which column of the table moves, which way and how far, or how the same tasks came out with it and without it, judged by one who does not know which is which. When nothing shows after two patrols, it is changed once, then deleted. A number says where to look, not why.
 
-**What counts as corrected.** A type, a default, a scan of the whole repository or a table run against every backend holds it. A sentence does not, nor a test of only the place that failed. A rule that is written down and still broken becomes a check, not a louder sentence, or is deleted with the evidence. Stored formats, isolation and permissions, contracts several backends share, and whatever a text scan can hold get their check the first time; of the rest, the patrol picks the two heaviest kinds.
+**What counts as corrected.** A type, a default, a scan of the whole repository or a table run against every backend holds it. A sentence does not, nor a test of only the place that failed. A rule that is written down and still broken becomes a check, not a louder sentence, or is deleted with the evidence. Stored formats, isolation, permissions, contracts of several backends and whatever a text scan can hold get theirs the first time; of the rest, the patrol picks two.
 
 **Deleting.** That a check never fired is no reason to delete it: put back the defect it guards against. If it turns red, keep it; if not, repair it. A false alarm is a defect, so a new check brings cases it must let through, taken from an existing list. Once a check holds a rule, the text goes and the check's name stays.
 
 **Keeping the ruler honest.** Tighten freely. Loosening says why in its pull request, and the patrol reads each; what the owner alone may loosen is in AGENTS.md.
-
-**For the owner.** What the patrol needs decided it asks in "Ask the owner" issues, at most three, linked at the top of its own.

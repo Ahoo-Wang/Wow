@@ -16,7 +16,7 @@ The plugin `ahoo-wow-skills` holds all seven. Either:
 
 An installed Skill reads only its own directory. The plugin is versioned apart from the framework: after an upgrade, refresh or reinstall it and check that all seven are found. A correction reaches you only when you update the plugin.
 
-Tell us when a Skill says something wrong, or was not loaded when you needed it: update the plugin first, then open an [issue](https://github.com/Ahoo-Wang/Wow/issues/new/choose) titled `[Skill] <name>: <the sentence>`. For one that was not loaded, give the words of your request. Leave out everything of your application.
+Tell us when a Skill says something wrong, or was not loaded when you needed it: update the plugin first, then [open an issue](https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md) titled `[Skill] <name>: <the sentence>`, or `<name>: not loaded` with the words of your request. Leave out everything of your application.
 
 A 9.x application installs the plugin of the `v9` branch, which teaches 9.x; this one teaches Wow 10 only.
 

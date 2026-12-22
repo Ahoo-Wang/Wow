@@ -42,4 +42,4 @@ What you would do, so that a "yes" is enough of an answer.
 
 ## Answer
 
-<!-- Filled in by the session that hears it: what the owner decided and when, in English and not as a quotation. Then search the rule files, the design pages, the site, `typescript/` and `skills/` for the old words with `git grep`, and list each place here as a checkbox. The issue stays open until the last one is merged. -->
+To be filled in by the session that hears it: what the owner decided and when, in English and not as a quotation. That session takes the assignee off, so that an open issue without one is a decision waiting to be carried out; searches the whole repository for the old words with `git grep`; and lists each place here as a checkbox. The issue closes when the last one is merged.

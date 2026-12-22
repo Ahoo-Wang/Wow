@@ -29,11 +29,11 @@ They win over this file.
 | What happens | What it asks |
 | --- | --- |
 | A fix | The lesson goes into a test. Correct each sentence, of a page or a Skill, that it makes false or that you find false |
-| A design changes | Its page, and each Skill that says the old, change in the same pull request |
+| A feature, or a changed design | Its page, and each Skill that says the old, in the same pull request |
 | A new mechanism | The same; first an issue with the gain and how to measure it, and the measured result at the merge |
 | A decision that is costly to reverse, that someone who sees only code and tests would undo, and that turned a real alternative down | A short record in that page, in the same pull request |
 
-**What comes first**: lost data and crossed access; then a red CI on `main`; then open nightly failures, patrol issues and answered decisions; then what is furthest from the goal; then what users keep meeting; then the rest. Fix a low-severity defect when you work in that place; one that breaks a sentence of the constitution is not low.
+**What comes first**: lost data and crossed access; then a red CI on `main`; then open nightly failures, patrol issues and answered decisions; then what is furthest from the goal; then what users meet; then the rest. Fix a low-severity defect when you work in that place; one that breaks a sentence of the constitution is not low.
 
 **A defect in a narrow case**: ask four questions before you write code. The ways out are to fix it, to refuse it, or to declare it unsupported; never to be silently wrong.
 
@@ -54,7 +54,7 @@ One defect may be guarded where that is cheap and declared where it is not.
 
 **When you are questioned**, give your original grounds, then check. Change the answer only for a new fact, and name it. Before you recommend overturning an old decision, find it and read it.
 
-**When a rule or a Skill is wrong, missing or useless, change it**, with a measurement, a real use, simpler code or the owner's word as proof; without one, open an issue `Rule: <file or kind>` with what it cost. **A new one says how it will show that it works**, and goes when it does not ([how](CONTRIBUTING.md#how-the-rules-correct-themselves)). Private memory holds only how to work with the owner: what the owner corrects about the project is in the repository before the chat ends.
+**When a rule or a Skill is wrong, missing or useless, change it**, with a measurement, a real use, simpler code or the owner's word as proof; without one, open an issue `Rule: <file or kind>` with what it cost. **A new one says how it will show that it works**, and goes when it does not ([how](CONTRIBUTING.md#how-the-rules-correct-themselves)). Private memory holds only how to work with the owner: what the owner corrects about the project is in a pull request or an issue before the chat ends.
 
 **Language**: talk to the owner in Chinese. Code, commits and pull requests are in English, with no tool or AI attribution; the design pages are in Chinese.
 

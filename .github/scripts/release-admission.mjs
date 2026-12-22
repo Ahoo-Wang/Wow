@@ -482,7 +482,7 @@ export const PATROL = {
 export const isAnswered = ({ title, body }) =>
   title.startsWith(PATROL.title) &&
   PATROL.questions.every(question => body?.includes(`## ${question}`)) &&
-  !body.includes(PATROL.unanswered);
+  !body.split(/\r?\n/).some(line => line.trim() === PATROL.unanswered);
 
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
 export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
@@ -495,18 +495,18 @@ const isRecord = issue => issue.state_reason === 'completed';
  * none: `patrols` are the issues with its label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
  */
 export function requirePatrol(patrols, commits, now) {
-  const last =
-    patrols
-      .filter(isRecord)
-      .filter(isAnswered)
-      .map(issue => issue.closed_at)
-      .sort()
-      .at(-1) ?? PATROL.since;
+  const done = patrols
+    .filter(issue => isRecord(issue) && isAnswered(issue))
+    .sort((a, b) => a.closed_at.localeCompare(b.closed_at))
+    .at(-1);
+  const last = done?.closed_at ?? PATROL.since;
+  // As the patrol counts: what merged while the last one was done is the next one's.
+  const from = done?.created_at ?? last;
   const aWeekAgo = now - 7 * DAY;
   const fixes = commits.filter(
     ({ date, subject }) =>
       isFix(subject) &&
-      Date.parse(date) > Date.parse(last) &&
+      Date.parse(date) > Date.parse(from) &&
       Date.parse(date) <= aWeekAgo,
   );
   assert.ok(
