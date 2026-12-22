@@ -133,7 +133,7 @@ Wow 的 JSON 运行在 Jackson 3.1 和 3.2 上，也就是它的测试运行的�
 
 ```kotlin
 // One Jackson, Spring Boot's, on every class path this build resolves. A dependency scope: nothing is published.
-val bootBom = "org.springframework.boot:spring-boot-dependencies:4.2.0"
+val bootBom = "org.springframework.boot:spring-boot-dependencies:4.2.1"
 val jacksonPlatform = configurations.dependencyScope("jacksonPlatform") {
     withDependencies {
         val databind = "tools.jackson.core:jackson-databind"

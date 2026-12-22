@@ -167,7 +167,10 @@ Besides itself, V10 is compared before GA with Axon Framework 4 on PostgreSQL (u
 
 So an Axon 5 measured on these terms would run with no cache, snapshots in memory and a call to a sequence per event: not Axon 5 at its best, and unfair to it. Axon 4 stores its events in PostgreSQL through its JDBC engine, with the strong-reference cache below, the closest match on one store and the line most of Axon's users run. The server takes the latest 4.x BOM, `axon-bom` 4.13.3, whose framework modules are 4.13.2, the latest of them ([Maven Central](https://repo1.maven.org/maven2/org/axonframework/axon-bom/4.13.3/axon-bom-4.13.3.pom)). The comparison is to be looked at again when Axon 5's open-source modules have a JDBC or PostgreSQL engine, or an entity cache. Axon 5 with Axon Server, a dedicated event store, is another deployment, not measured before GA.
 
-One difference stays: Axon Framework 4 runs on Spring Boot 3, so the Axon server is on Spring Boot 3.5.16, and Wow on 4.2.0. Both serve HTTP with WebFlux on Reactor Netty, but their Spring, Reactor and Netty versions differ.
+Two differences stay:
+
+- **Versions.** Axon Framework 4 runs on Spring Boot 3, so the Axon server is on Spring Boot 3.5.16, and Wow on the version in `gradle/libs.versions.toml` (4.2.0 in the published runs). Both run on Reactor Netty, but their Spring, Reactor and Netty versions differ.
+- **The HTTP path.** Axon's routes are WebFlux router functions (`AccountRoutes.kt`). Wow answers commands ahead of WebFlux, on its direct Reactor Netty ingress (`FastCommandHandler`, `wow.http.direct-ingress.enabled`, on by default), as it did in all 19 Wow launches of [`gcp-axon.md`](results/reports/gcp-axon.md): only Wow bypassed WebFlux. What the bypass alone is worth was not measured; Wow started with `--wow.http.direct-ingress.enabled=false` among its `--server-args` serves its commands through WebFlux too.
 
 **Axon's side of the comparison** (`axon-server/`, as Axon's reference guide configures production):
 

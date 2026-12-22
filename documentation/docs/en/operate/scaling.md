@@ -20,9 +20,9 @@ When a node joins or leaves, about one partition in N moves, and its subscriptio
 
 ## Commands go to the owner
 
-A command can arrive at any node; if another node owns the aggregate's partition, the receiving node forwards it to the owner over the pooled internal HTTP/1.1 cluster channel (`HttpClusterChannel.pooled`), so each aggregate's commands still run sequentially on one node from its cached state. A plain round-robin load balancer works out of the box because forwarding handles placement transparently.
+A command can arrive at any node; if another node owns the aggregate's partition, the receiving node forwards it to the owner over the pooled internal HTTP/1.1 cluster channel (`HttpClusterChannel.pooled`), so each aggregate's commands still run sequentially on one node from its cached state. Forwarding costs one hop inside the cluster. A load balancer cannot route by aggregate, and does not need to: plain round-robin works, because forwarding finds the owner.
 
-For latency-sensitive or high-throughput multi-node deployments, **partition-aware ingress routing** is a first-class production pattern: configuring your API gateway or L7 load balancer to consistently hash requests by aggregate ID (or tenant + aggregate ID) directs most commands straight to the partition owner. Eliminating the extra inter-node hop avoids double HTTP/JSON serialization and network I/O, cutting tail latency, CPU per operation, and allocations per operation across the cluster. If a route drifts during a scale event or failover, the receiving node still forwards seamlessly to the current owner, so routing hints are purely an optimization and never a correctness requirement.
+**Hashing by aggregate ID at an API gateway or an L7 load balancer does not save the hop.** Wow assigns the partitions to its nodes itself and holds them by leases in the store. A balancer's hash ring knows neither, so it reaches the owner for one command in N, as often as round-robin does. With N nodes, (N − 1) / N of the commands are forwarded either way; [Where it stops scaling](./performance#where-it-stops) has what that costs.
 
 ## Limits a node enforces
 

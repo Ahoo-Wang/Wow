@@ -18,15 +18,15 @@ The Wow repository holds the framework's JVM modules, its TypeScript packages, t
 | `backends/` | One module per technology: `:postgres`, `:mongo`, `:elasticsearch`, `:clickhouse`, `:kafka` |
 | `edge/` | `:http`, the routes from the Manifest; `:openapi`; `:client`, the typed HTTP clients; `:cosec`; `:observability` |
 | `host/` | `:spring-boot`, the auto-configuration that composes a node |
-| `extensions/` | `:cosid`, `:cocache-api`, `:cocache`, `:spring-cloud`, `:models` |
+| `extensions/` | `:cosid`, `:cocache-api`, `:cocache`, `:spring-cloud`, `:models`; `:gateway-affinity`, incubating and not published |
 | `migration/` | `:migrate-data`, which imports 9.x event streams |
-| `test/` | `:test-dsl` (artifact `wow-test`), `:test-query`, `:test-spring-boot`, `:tck` and `:tck-containers`, `:test-matrix` (the frame every matrix suite shares), `:architecture`, the benchmarks, the coverage report |
+| `test/` | `:test-dsl` (artifact `wow-test`), `:test-query`, `:test-spring-boot`, `:tck` and `:tck-containers`, `:test-matrix` (the frame every matrix suite shares), `:simulation` (several writers over one log), `:architecture`, the benchmarks, the coverage report |
 | `bom/` | `:bom` (`wow-bom`) and `:wow-dependencies` |
-| `platform/` | The ops service and console, the view store, the analytics catalog |
+| `platform/` | The ops service and console, the view store, the analytics catalog, Wow Insights |
 | `examples/` | The eShop's five contexts and their e2e tests, the quickstart, the Java smoke test |
 | `typescript/` | The npm packages and their Storybook, with rules of their own in `typescript/AGENTS.md` |
 | `documentation/` | The site (`docs/`) and the design records (`designs/`) |
-| `skills/` | The six agent Skills |
+| `skills/` | The seven agent Skills |
 
 Gradle project names carry no `wow-` prefix (`:kernel` in `core/kernel`); the build publishes each as `wow-<name>`.
 
