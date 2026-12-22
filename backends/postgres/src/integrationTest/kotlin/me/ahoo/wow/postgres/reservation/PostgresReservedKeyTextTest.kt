@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
@@ -28,6 +29,8 @@ import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -84,10 +87,15 @@ class PostgresReservedKeyTextTest {
     private val canary = "canary-${UUID.randomUUID()}@example.com"
     private var sequence = 0
 
+    /** Executes [body] on [id], its caller waiting beyond the commit, so that its entry carries a transport. */
     private suspend fun execute(id: String, body: Any): CommandOutcome {
         val n = ++sequence
-        return kernel.execute(model, Command("c-$n", "r-$n", model.type.ref("t", id), body))
+        val wait = WaitContext("$WAIT-$n", Origin("users", "node-1"), listOf(Hop.snapshot(context)), Long.MAX_VALUE)
+        return kernel.execute(model, Command("c-$n", "r-$n", model.type.ref("t", id), body), wait)
     }
+
+    /** Whether this row, as text, holds [text]: as it is, or in a `bytea` column, which prints its bytes as hex. */
+    private fun String.holds(text: String): Boolean = text in this || text.toByteArray().toHexString() in this
 
     /** Every row of the tables of this test's context, as text. */
     private fun rows(): List<String> = PostgresFixture.dataSource.connection.use { connection ->
@@ -121,11 +129,14 @@ class PostgresReservedKeyTextTest {
         val digest = ReservationScope.of(model.type, "t", NAMES).digestOf(canary)
         rows.count { NAMES in it }.assert().isEqualTo(5)
         rows.count { digest in it }.assert().isEqualTo(4)
-        rows.filter { canary in it }.assert().isEmpty()
+        // Each commit's transport is searched too, where the log held the keys' text before.
+        rows.count { it.holds(WAIT) }.assert().isEqualTo(3)
+        rows.filter { it.holds(canary) }.assert().isEmpty()
     }
 
     private companion object {
         const val NAMES = "user.email"
+        const val WAIT = "wait-for"
         val TTL = 30.seconds
     }
 }

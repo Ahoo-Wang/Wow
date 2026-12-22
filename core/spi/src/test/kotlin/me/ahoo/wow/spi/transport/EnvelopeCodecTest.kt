@@ -356,8 +356,7 @@ class EnvelopeCodecTest {
     fun `a record of a commit whose events were all retired should hold none, and read back so`() {
         val retired = record().copyWith(events = emptyList())
         val read = EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(retired)))
-        // The transport's reservations stay in the context: the envelope carries the rest of it.
-        read.copyWith(transport = retired.transport).assert().isEqualTo(retired)
+        read.assert().isEqualTo(retired)
         tree(String(EnvelopeCodec.message(retired).value))["payload"]["events"].size().assert().isZero()
     }
 

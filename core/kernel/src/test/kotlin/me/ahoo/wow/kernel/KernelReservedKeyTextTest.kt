@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.EventLog
@@ -36,6 +37,8 @@ import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -173,16 +176,20 @@ class KernelReservedKeyTextTest {
         logger.level = level
     }
 
-    /** Executes [body] on [id], keeping what its caller is told: the outcome's text, or its failure's. */
+    /**
+     * Executes [body] on [id], its caller waiting beyond the commit so that its entry carries a transport, and keeps
+     * what the caller is told: the outcome's text, or its failure's.
+     */
     private suspend fun execute(id: String, body: Any): Any = runCatching {
         val n = ++sequence
-        kernel.execute(model, Command("c-$n", "r-$n", user(id), body))
+        val wait = WaitContext("$WAIT-$n", Origin("users", "node-1"), listOf(Hop.snapshot("shop")), Long.MAX_VALUE)
+        kernel.execute(model, Command("c-$n", "r-$n", user(id), body), wait)
     }.fold({ it }, { it }).also { told += if (it is Throwable) it.stackTraceToString() else it.toString() }
 
-    /** Every text that left the kernel. */
+    /** Every text that left the kernel, what an entry shows only the size of written out: its keys and its transport. */
     private suspend fun texts(commits: Int): List<String> {
         val entries = log.tail(0).take(commits).toList()
-        val streams = entries.map { "$it ${it.stream.keyChanges?.text}" }
+        val streams = entries.map { "$it ${it.stream.keyChanges?.text} ${it.transport?.decodeToString()}" }
         val lines = logged.list.map { event ->
             event.formattedMessage + event.throwableProxy?.let(ThrowableProxyUtil::asString).orEmpty()
         }
@@ -215,12 +222,15 @@ class KernelReservedKeyTextTest {
         val texts = texts(commits = 4)
         val digest = ReservationScope(model.type, "t", NAMES).digestOf(CANARY)
         texts.assert().anyMatch { "the key is lost" in it }.anyMatch { "\"released\"" in it && digest in it }
+        // The transports are among them, where the log held the keys' text before.
+        texts.count { WAIT in it }.assert().isEqualTo(4)
         texts.filter { CANARY in it }.assert().isEmpty()
     }
 
     private companion object {
         const val NAMES = "user.email"
         const val CANARY = "canary.secret@example.com"
+        const val WAIT = "wait-for"
         val TTL = 1.seconds
     }
 }

@@ -56,7 +56,7 @@ import kotlin.io.path.writeText
  *   (`wow-format`, `wow-kind`, `wow-type`).
  * - Committed and rejected receipt payloads and their Kafka headers (`wow-format`, `wow-kind`, `wow-type`).
  * - StateEvent envelope with non-null `access` values & `accessVersion` and `wow-partitions` header.
- * - `Transport` JSON with `reservations` and `releases` element names.
+ * - `Transport` JSON with `wait` and `trace` element names.
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate format change.
  */
@@ -82,7 +82,7 @@ class FrozenWireShapesGuardTest {
             "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
             "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
             "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
-            "transport_with_reservations" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
+            "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
         )
         val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
         assertGolden(rendered, GOLDEN_DIR.resolve("runtime-wire.json"))

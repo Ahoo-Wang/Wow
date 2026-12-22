@@ -181,7 +181,7 @@ class MongoShardingTest {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val stores = routers.map { MongoReservationStore(it, MongoLogFixture.DATABASE) }
             val scope = ReservationScope.of(type, "tenant", "name")
-            val keys = (1..KEYS).map { "key-$it" }
+            val keys = (1..KEYS).map { scope.digestOf("key-$it") }
             val won = keys.flatMap { key ->
                 (1..OWNERS).map { owner ->
                     async(Dispatchers.IO) {

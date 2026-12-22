@@ -361,7 +361,7 @@
       }
     }
   },
-  "transport_with_reservations" : {
+  "transport" : {
     "wait" : {
       "waitId" : "w-7",
       "origin" : {

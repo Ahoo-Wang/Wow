@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
@@ -28,7 +29,11 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.MutableClock
+import org.bson.Document
+import org.bson.types.Binary
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.UUID
@@ -84,17 +89,23 @@ class MongoReservedKeyTextTest {
     private val canary = "canary-${UUID.randomUUID()}@example.com"
     private var sequence = 0
 
+    /** Executes [body] on [id], its caller waiting beyond the commit, so that its entry carries a transport. */
     private suspend fun execute(id: String, body: Any): CommandOutcome {
         val n = ++sequence
-        return kernel.execute(model, Command("c-$n", "r-$n", model.type.ref("t", id), body))
+        val wait = WaitContext("$WAIT-$n", Origin("users", "node-1"), listOf(Hop.snapshot(context)), Long.MAX_VALUE)
+        return kernel.execute(model, Command("c-$n", "r-$n", model.type.ref("t", id), body), wait)
     }
 
-    /** Every document of the collections of this test's context, as JSON. */
+    /** This document as JSON, and its binary fields as text, which JSON prints as base64. */
+    private fun Document.asText(): String =
+        toJson() + values.filterIsInstance<Binary>().joinToString { it.data.decodeToString() }
+
+    /** Every document of the collections of this test's context, as text. */
     private fun rows(): List<String> {
         val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
         val collections = database.listCollectionNames().filter { NameRules.storagePart(context) in it }
         collections.assert().anyMatch { it.startsWith("wow_log__") }.anyMatch { it.startsWith("wow_reservation__") }
-        return collections.flatMap { name -> database.getCollection(name).find().map { it.toJson() } }
+        return collections.flatMap { name -> database.getCollection(name).find().map { it.asText() } }
     }
 
     @Test
@@ -115,11 +126,14 @@ class MongoReservedKeyTextTest {
         val digest = ReservationScope.of(model.type, "t", NAMES).digestOf(canary)
         rows.count { NAMES in it }.assert().isEqualTo(5)
         rows.count { digest in it }.assert().isEqualTo(4)
+        // Each commit's transport is searched too, where the log held the keys' text before.
+        rows.count { WAIT in it }.assert().isEqualTo(3)
         rows.filter { canary in it }.assert().isEmpty()
     }
 
     private companion object {
         const val NAMES = "user.email"
+        const val WAIT = "wait-for"
         val TTL = 30.seconds
     }
 }
