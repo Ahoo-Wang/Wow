@@ -71,7 +71,7 @@ internal class ReservationPlan(
 
     /** Why [key], whose value names the owner [id], is not imported, whatever 9.x holds of that owner; null when it may be. */
     private fun refusalOf(key: NineXPreparedKey, id: String?): String? = when {
-        !keepsNul && NineXBson.NUL in key.key -> "it holds \\u0000, which PostgreSQL keeps in no text"
+        !keepsNul && NineXBson.NUL in key.key -> key.holdingNul()
         id != null -> exclusionOf(aggregate.source, id)
             ?.let { "its owner, the ${it.subject()}, is excluded: ${it.reason}" }
         mapping.ownerId == null -> "its value is not an id"

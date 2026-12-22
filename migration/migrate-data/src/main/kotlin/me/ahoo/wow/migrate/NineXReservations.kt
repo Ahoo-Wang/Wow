@@ -43,6 +43,10 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
         return node?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
     }
 
+    /** Why a target that keeps no U+0000 ([MigrationPlan.keepsNul]) cannot reserve it; null when the key holds none. */
+    fun holdingNul(): String? =
+        "it holds \\u0000, which PostgreSQL keeps in no text".takeIf { NineXBson.NUL in key }
+
     override fun toString(): String = "$name/${RefusedIds.shown(key)}"
 
     companion object {

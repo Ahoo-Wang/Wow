@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -128,21 +129,87 @@ internal class UnstorableTextsStoreTest {
         imported().assert().hasSize(4)
     }
 
+    /**
+     * Every walk stands at an id or a key that holds it, last in its page of one: an excluded instance by its id, one by
+     * its tenant, a reserved key and a parked execution. The checkpoints are kept in the PostgreSQL target, as the
+     * Kubernetes recipe keeps them. Each command goes on past them, and one stopped there resumes.
+     */
     @Test
-    fun `the checkpoints' row says what keeps an id that holds it`() {
-        val table = PostgresCheckpointTable(dataSource).also { it.createSchema() }
-        val order = NineXAggregate("example-service", "order")
-        fun at(id: String) = ImportCheckpoints.EMPTY
-            .with(order, AggregateCheckpoint(0, ranges = listOf(RangeCheckpoint(after = NineXAggregateId(id, "(0)")))))
-        assertThrows<MigrationException> { table.write("m", 0, at("z\u0000b"), emptyMap()) }.message.assert()
-            .startsWith("The checkpoints hold \\u0000 in [aggregates.").endsWith("give \"checkpoint\" a file.")
-        table.write("m", 0, at("z\\u0000b"), emptyMap()).assert().isTrue()
+    fun `walks stand at ids and keys that hold it, their checkpoints kept in PostgreSQL`() {
+        val nineX = NineXMongoStore.example()
+        fun insert(id: String, tenant: String, streamId: String) {
+            val stream = WowJson.mapper.readTree(NineXExample.resource("order-stream-v1.json")) as ObjectNode
+            stream.put("id", streamId).put("aggregateId", id).put("tenantId", tenant)
+            stream.put("commandId", "c-$streamId").put("requestId", "r-$streamId")
+            NineXMongoStore.insert(nineX, WowJson.mapper.writeValueAsString(stream))
+            val snapshot = WowJson.mapper.readTree(NineXExample.resource("order-snapshot.json")) as ObjectNode
+            snapshot.put("aggregateId", id).put("tenantId", tenant)
+            NineXMongoStore.saveSnapshot(nineX, WowJson.mapper.writeValueAsString(snapshot))
+        }
+        insert("y", "a\u0000b", "s-tenant")
+        insert("z\u0000b", "(0)", "s-id")
+        val owner = Document("orderId", NineXExample.stream("order-stream-v1.json").aggregateId.id)
+        listOf("no-1", "no-2\u0000").forEach {
+            NineXMongoStore.prepare(nineX, "order_no", it, owner, NineXPreparedKey.TTL_FOREVER)
+        }
+        val map = NineXExample.MAP_TEXT.replaceFirst(
+            "{",
+            """{ "excluded": [
+              { "aggregate": "example-service.order", "stream": "y", "reason": "U+0000" },
+              { "aggregate": "example-service.order", "stream": "z\u0000b", "reason": "U+0000" }],""",
+        ).replace(
+            "\"to\": \"example.order\",",
+            "\"to\": \"example.order\", " +
+                "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", \"ownerId\": \"orderId\" }],",
+        )
+        postgresLog()
+        val config = config(nineX.name, map, """"checkpoint": "target:orders", "pageSize": 1, "readParallelism": 1,""")
+        run("check", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        // Stopped after every third page it imports, the import resumes until it is done: after one page alone it would
+        // read an instance whose position is cut before U+0000 again for ever.
+        val importing = {
+            val printed = output.toString()
+            "Conversion check passed" in printed || "has begun" in printed && "Converting the" !in printed
+        }
+        var runs = 0
+        var pages = 0
+        do {
+            output.reset()
+            run("import", config, running = { !importing() || ++pages % 3 != 0 }).assert()
+                .describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        } while ("Import done." !in output.toString() && ++runs < 50)
+        output.toString().assert().contains("Import done.")
+        runs.assert().isGreaterThan(1)
+        listOf("compare", "snapshot").forEach { command ->
+            output.reset()
+            run(command, config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        }
+        val example = NineXExample.stream("order-stream-v1.json").aggregateId
+        val ref = NineXExample.orderModel.type.ref(example.tenantId, example.id)
+        runBlocking { postgresLog().read(ref).toList() }.assert().hasSize(4)
     }
 
-    private fun run(command: String, config: Path): Int =
-        MigrateData(PrintStream(output, true)).run(listOf(command, "--config", config.toString()))
+    /** What the tail reads of the log first names the stream's id and tenant, which PostgreSQL refuses as they are. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("me.ahoo.wow.migrate.UnstorableTextsTest#late")
+    fun `the tail names a stream PostgreSQL cannot hold`(why: String, change: NineXStream.() -> NineXStream) {
+        val source = InMemoryNineXEventSource(NineXExample.streams())
+        val plan = MigrationPlan(NineXExample.map, NineXExample.manifest, keepsNul = false)
+        val log = postgresLog()
+        val importer = EventStreamImporter(source, plan, { log }, InMemoryCheckpointRepository())
+        runBlocking { importer.importAll(ORDER) }
+        source.add(order("late") { copy(createTime = System.currentTimeMillis()) }.change())
+        assertThrows<MigrationException> { runBlocking { importer.tailOnce(ORDER) } }.message.assert()
+            .startsWith("9.x stream s-late ").contains(why)
+    }
 
-    private fun config(nineX: String, map: String): Path {
+    private fun run(command: String, config: Path, running: () -> Boolean = { true }): Int = MigrateData(
+        PrintStream(output, true),
+        running = running,
+        models = { MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel)) },
+    ).run(listOf(command, "--config", config.toString()))
+
+    private fun config(nineX: String, map: String, more: String = ""): Path {
         Files.writeString(directory.resolve("migration-map.json"), map)
         Files.writeString(directory.resolve("manifest.json"), NineXExample.MANIFEST_TEXT)
         return directory.resolve("migrate-data.json").also {
@@ -151,7 +218,7 @@ internal class UnstorableTextsStoreTest {
                 """
                 {
                   "map": "migration-map.json",
-                  "manifests": ["manifest.json"],
+                  "manifests": ["manifest.json"], $more
                   "source": { "uri": "${WowContainers.mongoUrl}", "database": "$nineX" },
                   "target": { "type": "postgres", "jdbcUrl": "$jdbcUrl", "username": "${postgres.username}",
                               "password": "${postgres.password}" },
@@ -164,5 +231,6 @@ internal class UnstorableTextsStoreTest {
 
     private companion object {
         const val PARTITIONS = 4
+        val ORDER = NineXAggregate("example-service", "order")
     }
 }

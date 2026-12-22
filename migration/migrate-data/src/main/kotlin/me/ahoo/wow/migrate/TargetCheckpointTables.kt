@@ -90,7 +90,7 @@ internal class PostgresCheckpointTable(
     ): Boolean = dataSource.connection.use { connection ->
         connection.prepareStatement(if (version == 0L) INSERT else UPDATE).use { write ->
             write.setLong(1, version + 1)
-            write.setString(2, jsonbOf(checkpoints))
+            write.setString(2, WowJson.mapper.writeValueAsString(checkpoints.withoutNul()))
             write.setString(3, WowJson.mapper.writeValueAsString(fences))
             write.setLong(4, clock())
             write.setString(5, name)
@@ -99,19 +99,6 @@ internal class PostgresCheckpointTable(
             }
             write.executeUpdate() == 1
         }
-    }
-
-    /**
-     * [checkpoints] as the row's JSON; refused when they hold U+0000, which `jsonb` does not take: in an id or a key of
-     * 9.x's, where a walk stands or among the instances that failed.
-     */
-    private fun jsonbOf(checkpoints: ImportCheckpoints): String {
-        val json = WowJson.mapper.writeValueAsString(checkpoints)
-        val held = NineXBson.textsHoldingNul(json)
-        if (held.isNotEmpty()) {
-            throw MigrationException("The checkpoints hold \\u0000 in $held, but $CHECKPOINTS_KEEP_NO_NUL")
-        }
-        return json
     }
 
     override fun addKeys(name: String, keys: List<ImportedKey>, admit: (Map<String, Long>) -> Unit) {
@@ -469,10 +456,6 @@ internal class MongoCheckpointTable(
         )
     }
 }
-
-/** Why checkpoints kept in a PostgreSQL target do not record an id holding U+0000, and what does. */
-internal const val CHECKPOINTS_KEEP_NO_NUL = "the checkpoints a PostgreSQL target keeps (\"checkpoint\": " +
-    "\"target:<name>\") cannot record a 9.x id holding \\u0000: give \"checkpoint\" a file."
 
 /** The fences of a PostgreSQL row, a JSON object of epochs by role. */
 private fun fencesOf(json: String): Map<String, Long> =

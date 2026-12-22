@@ -79,12 +79,16 @@ internal class EventStreamImporter(
         return stats.report(done = true).also(progress)
     }
 
-    /** The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. */
+    /**
+     * The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. A bound
+     * is only where the ids are split, so one holding U+0000 is cut before it, as not every target records it.
+     */
     private suspend fun rangesOf(aggregate: NineXAggregate, stats: ImportStats): List<RangeCheckpoint> {
         val boundaries = stats.timed(stats.read) {
             blocking { source.idBoundaries(aggregate, options.readParallelism) }
         }
-        return IdRange.split(boundaries).map { RangeCheckpoint(it.from, it.until) }
+        val bounds = boundaries.map { it.cut() }.filter { it.isNotEmpty() }.distinct()
+        return IdRange.split(bounds).map { RangeCheckpoint(it.from, it.until) }
     }
 
     /**

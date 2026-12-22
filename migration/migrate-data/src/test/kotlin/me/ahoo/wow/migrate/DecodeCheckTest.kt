@@ -112,9 +112,8 @@ class DecodeCheckTest {
         report.passed.assert().isFalse()
         report.render().assert().endsWith(", 0 events do not read; 1 streams do not convert")
         reported.single().render().assert().isEqualTo(
-            "PROBLEM decode: 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped v4) " +
-                "does not convert: 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped " +
-                "v4): the 9.x event cart_cleared@0.0.1 has no mapping.",
+            "PROBLEM 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped v4) " +
+                "does not convert: the 9.x event cart_cleared@0.0.1 has no mapping.",
         )
     }
 
@@ -137,7 +136,7 @@ class DecodeCheckTest {
         report.unconverted.assert().isEqualTo(1)
         report.streams.assert().isEqualTo(4)
         reported.single().render().assert().isEqualTo(
-            "PROBLEM decode: the 9.x streams of example-service.cart/(0)/cart-broken from v1 does not convert: " +
+            "PROBLEM the 9.x streams of example-service.cart/(0)/cart-broken from v1 does not convert: " +
                 "9.x stream s-broken has no commandId.",
         )
     }

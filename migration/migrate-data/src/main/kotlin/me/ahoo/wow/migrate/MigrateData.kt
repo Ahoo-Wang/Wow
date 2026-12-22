@@ -28,7 +28,7 @@ import kotlin.system.exitProcess
  *
  * ```text
  * migrate-data draft-map --config <file> [--out <file>] [--force] [--dry-run]
- * migrate-data check    --config <file> [--decode]            the mapping check: a dry run that writes nothing
+ * migrate-data check    --config <file> [--decode]            the checks before the import, which write nothing
  * migrate-data import   --config <file> [--dry-run] [--restart | --final] [--snapshots]
  * migrate-data tail     --config <file> [--once]
  * migrate-data compare  --config <file> [--sample <percent>] [--restart]
@@ -41,10 +41,10 @@ import kotlin.system.exitProcess
  *   ([MapDrafter]): every name it matches mapped, every other listed in the draft's `exceptions` and printed, for a
  *   person to resolve. It writes the map the configuration names, or `--out`, and never over an existing file
  *   without `--force`; `--dry-run` prints the draft and writes nothing. `check` then reads the draft as any map.
- * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]). Once
- *   that passed, it converts every 9.x stream of the mapped aggregates when the target does not keep every text 9.x's
- *   store holds ([ConversionCheck]), and with `--decode` reads every 9.x event of theirs with the V10 models
- *   ([DecodeCheck]), printing each that does not convert or read, and fails when one does not.
+ * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]);
+ *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
+ *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Into PostgreSQL, which does not keep
+ *   every text a 9.x store holds, it converts every stream without `--decode` too, and names each that does not convert.
  * - `import` checks first, the streams of an aggregate before its first one is imported, and does not start on a failed
  *   check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
@@ -244,7 +244,7 @@ internal class MigrateData(
         val restart = RESTART in options
         if (checksModelsEagerly(command, options, config)) blocking { alignedModels(plan, config) }
         return when (command) {
-            CHECK -> CheckCommand(out, plan, config, connections)
+            CHECK -> CheckCommand(out, plan, config, connections, running)
                 .check(if (DECODE in options) ({ alignedModels(plan, config) }) else null)
             IMPORT -> import(plan, checkpoints, options)
             TAIL -> if (!mapMatchesManifests(plan)) {
@@ -371,13 +371,12 @@ internal class MigrateData(
         val connections = checkpoints.connections
         val config = checkpoints.config
         val loaded = if (SNAPSHOTS in options) blocking { alignedModels(plan, config) } else null
-        val checks = CheckCommand(out, plan, config, connections)
+        val checks = CheckCommand(out, plan, config, connections, running)
         if (!checks.mapping()) {
             return FAILED
         }
         val passes = ImportPasses(out, running)
         if (DRY_RUN in options) {
-            if (!checks.conversion(plan.aggregates.keys)) return FAILED
             return passes.importAll(
                 plan,
                 config,
@@ -398,9 +397,7 @@ internal class MigrateData(
                     keys,
                     overwriteCompensation = OVERWRITE_COMPENSATION in options,
                 )
-                // Before an aggregate's first stream is imported, not in a run again, which would read them all twice.
-                !checks.conversion(repository.load().let { at -> plan.aggregates.keys.filter { at.of(it) == null } }) ->
-                    FAILED
+                !checks.conversion(repository.load()) -> FAILED
                 else -> passes.importAll(plan, config, connections, options, repository, keys)
             }
             if (done != OK || loaded == null) {
@@ -543,9 +540,9 @@ internal class MigrateData(
               draft-map [--out <file>] [--force] [--dry-run]  drafts migration-map.json from the names the 9.x store
                         holds and the V10 Manifest, listing what it cannot match as exceptions; never replaces a
                         file without --force; --dry-run prints the draft and writes nothing
-              check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, then
-                        with --decode reads every 9.x event with the V10 models, listing each that fails; writes
-                        nothing
+              check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, and that
+                        a PostgreSQL target keeps every text of the 9.x streams; with --decode reads every 9.x
+                        event with the V10 models; lists each that fails, and writes nothing
               import    [--dry-run] [--restart | --final] [--snapshots] [--overwrite-compensation]  imports the 9.x
                         event streams into the V10 log, then writes the V10 snapshots with --snapshots; --final is
                         the final pass after 9.x stops: the tail from its checkpoint, then the reservations and

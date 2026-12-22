@@ -102,19 +102,19 @@ internal object NineXBson {
     }
 
     /**
-     * Field paths in [json], a JSON text, holding a string with U+0000 in it, which PostgreSQL refuses
-     * ([MigrationPlan.keepsNul]). No field's name holds one: BSON ends a name with it. JSON text writes the character
-     * as its escape alone, so one without the escape is not read.
+     * Field paths in [node] holding a text with U+0000 in it, which PostgreSQL refuses ([MigrationPlan.keepsNul]). No
+     * field's name holds one: BSON ends a name with it.
      */
-    fun textsHoldingNul(json: String): List<String> = if (NUL_ESCAPE !in json) {
-        emptyList()
-    } else {
-        buildList {
-            values(WowJson.mapper.readTree(json), "") { path, value ->
-                if (value.isString && NUL in value.stringValue()) add(path)
-            }
-        }
+    fun textsHoldingNul(node: JsonNode): List<String> = buildList {
+        values(node, "") { path, value -> if (value.isString && NUL in value.stringValue()) add(path) }
     }
+
+    /**
+     * Whether a text in [json], a JSON text, holds U+0000. JSON writes the character as its escape alone, so one
+     * without the escape is not read.
+     */
+    fun holdsNul(json: String): Boolean =
+        NUL_ESCAPE in json && textsHoldingNul(WowJson.mapper.readTree(json)).isNotEmpty()
 
     /** Hands [each] value in [node], at [path], that is neither an object nor an array, with its own path. */
     private fun values(node: JsonNode, path: String, each: (String, JsonNode) -> Unit) {

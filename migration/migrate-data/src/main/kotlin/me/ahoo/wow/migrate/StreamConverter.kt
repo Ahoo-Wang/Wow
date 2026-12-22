@@ -53,7 +53,7 @@ import tools.jackson.databind.node.ObjectNode
  *   ([tagsProblem]): the tail checks only the map's targets ([MappingCheck.mapProblems]), so a key 9.x began to write since is never dropped unsaid.
  *
  * - **Texts.** Kept as they are. A stream with one the target does not keep ([MigrationPlan.keepsNul]) fails, naming
- *   each: the log would refuse it half-way through the import. [ConversionCheck] lists such streams before it starts.
+ *   each: the log would refuse it half-way through the import. [DecodeCheck] lists such streams before it starts.
  *
  * Every failure is a [MigrationException] naming the stream: the mapping check passed, so one means the store changed
  * since, or a stream is malformed. A stream of an aggregate id V10 refuses ([RefusedIds]) fails too, naming the entry
@@ -70,7 +70,14 @@ internal class StreamConverter(
         return if (writtenAt == stream.createTime) mapped else mapped + (EventStreamRecord.WRITTEN_AT to "$writtenAt")
     }
 
-    fun convert(stream: NineXStream): EventStreamRecord {
+    /** The V10 stream the import appends for [stream]. */
+    fun convert(stream: NineXStream): EventStreamRecord = converted(stream).first
+
+    /**
+     * [convert]'s stream, and the events of [stream], each with the V10 records it holds of it: none for an event the
+     * map drops, and the mapped event then its lifecycle event for one composed with it.
+     */
+    fun converted(stream: NineXStream): Pair<EventStreamRecord, List<Pair<NineXEvent, List<EventRecord>>>> {
         val aggregate = plan.of(stream.aggregate)
         val subject = subjectOf(stream)
         val ref = refOf(stream)
@@ -92,7 +99,7 @@ internal class StreamConverter(
         refuseOwner(aggregate, stream, scope, subject)
         val filled = mapOf(FILLED_OWNER_HEADER to MissingOwner.AGGREGATE_ID.wire).takeIf { aggregate.fills(recorded) }
         val correlationId = stream.header[NineXHeaders.TRACE_ID]?.takeIf { it.isNotBlank() } ?: stream.commandId
-        return EventStreamRecord(
+        val record = EventStreamRecord(
             ref = ref,
             version = stream.version,
             commandId = stream.commandId,
@@ -104,13 +111,18 @@ internal class StreamConverter(
             causation = Causation(correlationId, correlationId),
             headers = headersOf(aggregate, stream) + filled.orEmpty(),
             operator = NineXOperators.operatorOf(stream.header, tenantId),
-        ).also { if (!plan.keepsNul) refuseNul(stream, it, converted, subject) }
+        )
+        if (!plan.keepsNul) {
+            refuseNul(stream, record, converted, subject)
+        }
+        return record to converted
     }
 
     /**
      * Fails [stream], which [subject] names, when its [record] holds U+0000 where PostgreSQL's log has a `text` or a
-     * `jsonb` column: in a payload of its [converted] events, or in a field of its own. Each is named by where the 9.x
-     * stream holds it, never by its value. The headers the map keeps are written as JSON text, which holds the escape.
+     * `jsonb` column: in a payload of its [converted] events, or in a field of its own; its id too, which the import
+     * writes into a request id another instance holds ([InstanceAppends]). Each is named by where the 9.x stream holds
+     * it, never by its value. The headers the map keeps are written as JSON text, which holds the escape.
      */
     private fun refuseNul(
         stream: NineXStream,
@@ -119,16 +131,22 @@ internal class StreamConverter(
         subject: String,
     ) {
         val fields = listOf(
+            "_id" to stream.id,
             "commandId" to stream.commandId,
             "requestId" to stream.requestId,
-            "ownerId" to record.scope.ownerId,
-            "spaceId" to record.scope.spaceId,
+            // Not one an ownership leaves out, or a transfer among the events replaces.
+            "ownerId" to stream.ownerId.takeIf { it == record.scope.ownerId },
+            "spaceId" to stream.spaceId.takeIf { it == record.scope.spaceId },
             NineXHeaders.TRACE_ID to stream.header[NineXHeaders.TRACE_ID],
             NineXOperators.HEADER to stream.header[NineXOperators.HEADER],
         ).filter { (_, text) -> text != null && NineXBson.NUL in text }.map { it.first }
         val payloads = converted.flatMapIndexed { position, (event, records) ->
-            records.flatMap { NineXBson.textsHoldingNul(it.body) }.distinct()
-                .map { path -> "event $position (${event.name}) ${RefusedIds.shown(path)}" }
+            if (records.none { NineXBson.holdsNul(it.body) }) {
+                emptyList()
+            } else {
+                NineXBson.textsHoldingNul(event.body)
+                    .map { path -> "event $position (${event.name}) ${RefusedIds.shown(path)}" }
+            }
         }
         if (fields.isNotEmpty() || payloads.isNotEmpty()) {
             throw MigrationException(
@@ -190,14 +208,6 @@ internal class StreamConverter(
     private fun exclusionOf(stream: NineXStream): String =
         "{\"aggregate\": \"${stream.aggregate}\", \"stream\": " +
             "${RefusedIds.quoted(RefusedIds.nameOf(stream.aggregateId.id))}, \"reason\": \"…\"}"
-
-    /**
-     * The events of [stream], each with the V10 records [convert] writes of it: none for an event the map drops, and
-     * the mapped event then its lifecycle event for one composed with it. A stream that does not convert fails as
-     * [convert] fails it.
-     */
-    fun eventsOf(stream: NineXStream): List<Pair<NineXEvent, List<EventRecord>>> =
-        eventsOf(plan.of(stream.aggregate), stream, subjectOf(stream))
 
     /** [stream] as a message names it, its ids shown safely ([RefusedIds.shown]). */
     fun subjectOf(stream: NineXStream): String =

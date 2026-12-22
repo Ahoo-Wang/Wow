@@ -19,17 +19,18 @@ import java.io.PrintStream
 
 /**
  * `check` ([MigrateData]), and what of it `import` asks first: the map against the 9.x store and the V10 Manifests
- * ([mapping]), then every 9.x stream converted when the target does not keep every text 9.x's store holds
- * ([conversion]), then with `--decode` every 9.x event read with the V10 models. It prints to [out], and writes
- * nothing.
+ * ([mapping]), then the 9.x streams themselves ([DecodeCheck]): read with the V10 models under `--decode`, and without
+ * it converted alone, when the target does not keep every text 9.x's store holds ([conversion]). It prints to [out],
+ * writes nothing, and stops at a page once [running] says the stop signal came.
  */
 internal class CheckCommand(
     private val out: PrintStream,
     private val plan: MigrationPlan,
     private val config: MigrationConfig,
     private val connections: MigrationConnections,
+    private val running: () -> Boolean = { true },
 ) {
-    /** The checks, those of the streams once the map passed; [models] gives `--decode`'s V10 models, null without it. */
+    /** The checks, that of the streams once the map passed; [models] gives `--decode`'s V10 models, null without it. */
     suspend fun check(models: (() -> MigrationModels)?): Int {
         if (!mapping()) {
             if (models != null) {
@@ -37,29 +38,19 @@ internal class CheckCommand(
             }
             return FAILED
         }
-        // Both, so that one run names every stream to mend.
-        val converts = conversion(plan.aggregates.keys)
-        val decodes = models == null || decoding(models)
-        return if (converts && decodes) OK else FAILED
+        if (!plan.keepsNul) {
+            blocking { leftOut() }
+        }
+        val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
+        return if (passed) OK else FAILED
     }
 
-    /** Whether the map passes ([MappingCheck]), and the checkpoints can record what it excludes ([positionProblem]). */
+    /** Whether the map passes ([MappingCheck]): its reads of the 9.x store block, inside [blocking]. */
     suspend fun mapping(): Boolean {
-        // Its reads of the 9.x store block.
-        val found = blocking { mappingReport() }
-        val report = found.copy(problems = found.problems + listOfNotNull(positionProblem()))
+        val report = blocking { mappingReport() }
         out.println(report.render())
         return report.passed
     }
-
-    /**
-     * The problem of the instances the map excludes whose id holds U+0000, when the checkpoints are kept in a target
-     * that does not keep it: a walk passes over them, and could not record that it stands at one. Null when none is.
-     */
-    private fun positionProblem(): String? = plan.map.excluded.mapNotNull { it.excludedStream()?.second }
-        .filter { config.checkpointName != null && !plan.keepsNul && NineXBson.NUL in it }
-        .takeIf { it.isNotEmpty() }
-        ?.let { "the map excludes ${it.joinToString(transform = RefusedIds::quoted)}, and $CHECKPOINTS_KEEP_NO_NUL" }
 
     private fun mappingReport(): MappingReport = MappingCheck(plan).check(
         connections.source.inventoryOrFail(),
@@ -76,19 +67,66 @@ internal class CheckCommand(
     )
 
     /**
-     * Whether every stream of [aggregates] converts to what the target keeps ([ConversionCheck]), each that does not
-     * printed. A target that keeps every text of 9.x's store has nothing to find there, and none is read for it.
+     * Warns of each reserved key and each unresolved execution the target cannot hold: the import leaves them out, each
+     * by its name (`UNRESOLVED`), and goes on, so a person learns of them before it starts.
      */
-    suspend fun conversion(aggregates: Collection<NineXAggregate>): Boolean {
+    private fun leftOut() {
+        val keys = connections.reservations
+        plan.reservations.keys.forEach { name ->
+            pages({ after: NineXPreparedKey? -> keys.keys(name, after?.key, config.pageSize) }) { key ->
+                key.takeIf { it.confirmed }?.holdingNul()?.let { warnLeftOut("PrepareKey $key", it) }
+            }
+        }
+        connections.compensation?.let { executions ->
+            pages({ after: NineXExecutionFailed? -> executions.unresolved(after?.id, config.pageSize) }) { execution ->
+                execution.takeIf { plan.compensation.covers(it.function) }?.holdingNul()
+                    ?.let { warnLeftOut("9.x execution $execution", it) }
+            }
+        }
+    }
+
+    private fun warnLeftOut(subject: String, reason: String) {
+        out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason")
+    }
+
+    /** Hands [each] item of the pages [read] gives after the last item of the one before, from the first, to the end. */
+    private fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
+        var last: T? = null
+        do {
+            val page = read(last)
+            page.forEach(each)
+            last = page.lastOrNull()
+        } while (last != null)
+    }
+
+    /**
+     * [conversion] of the aggregates whose import has not begun by [checkpoints], before their first stream is imported:
+     * a run again would read the others' streams twice, inside the write stop of a final pass.
+     */
+    suspend fun conversion(checkpoints: ImportCheckpoints): Boolean {
+        val (begun, first) = plan.aggregates.keys.partition { checkpoints.of(it) != null }
+        if (!plan.keepsNul && begun.isNotEmpty()) {
+            out.println(
+                "The import of $begun has begun, so their 9.x streams are not converted first again: after a change of " +
+                    "the map, check converts them.",
+            )
+        }
+        return conversion(first)
+    }
+
+    /**
+     * Whether every stream of [aggregates] converts to what the target keeps, each that does not printed. A target that
+     * keeps every text of 9.x's store has nothing to find there, and none is read for it.
+     */
+    private suspend fun conversion(aggregates: Collection<NineXAggregate>): Boolean {
         if (plan.keepsNul || aggregates.isEmpty()) {
             return true
         }
-        val checking = ConversionCheck(connections.source, plan, config.options(), out::println)
-        val reports = aggregates.map { checking.check(it).also { report -> out.println(report.render()) } }
-        val unconverted = reports.sumOf { it.unconverted }
+        out.println("Converting the 9.x streams of $aggregates, as PostgreSQL does not keep every text MongoDB does.")
+        val unconverted = streams(aggregates, null).sumOf { it.unconverted }
         out.println(
             if (unconverted == 0L) {
-                "Conversion check passed: the target keeps every 9.x stream."
+                "Conversion check passed: every 9.x stream converts, and none holds \\u0000 where PostgreSQL keeps none."
             } else {
                 "Conversion check failed: $unconverted 9.x streams would stop the import, each named above."
             },
@@ -96,17 +134,9 @@ internal class CheckCommand(
         return unconverted == 0L
     }
 
-    /** Whether the V10 models read every 9.x event of the mapped aggregates ([DecodeCheck]); each unread is printed. */
+    /** Whether the V10 models read every 9.x event of the mapped aggregates, each that does not printed. */
     private suspend fun decoding(models: () -> MigrationModels): Boolean {
-        val decoding = DecodeCheck(
-            source = connections.source,
-            plan = plan,
-            models = blocking { models() },
-            options = config.options(),
-            report = { out.println(it.render()) },
-        )
-        val reports = plan.aggregates.keys.map { decoding.check(it).also { report -> out.println(report.render()) } }
-        val failed = reports.filterNot { it.passed }
+        val failed = streams(plan.aggregates.keys, blocking { models() }).filterNot { it.passed }
         if (failed.isEmpty()) {
             out.println("Decode check passed: the V10 models read every 9.x event.")
             return true
@@ -118,6 +148,18 @@ internal class CheckCommand(
                 "its old shape.",
         )
         return false
+    }
+
+    private suspend fun streams(aggregates: Collection<NineXAggregate>, models: MigrationModels?): List<DecodeReport> {
+        val checking = DecodeCheck(
+            source = connections.source,
+            plan = plan,
+            models = models,
+            options = config.options(),
+            report = { out.println(it.render()) },
+            running = running,
+        )
+        return aggregates.map { checking.check(it).also { report -> out.println(report.render()) } }
     }
 }
 
