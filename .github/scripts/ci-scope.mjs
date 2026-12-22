@@ -55,8 +55,8 @@ const WORKFLOWS = 'workflows';
 const PACKAGE = 'package';
 // ci.yml's JVM jobs: `:check` and the integration
 // tests. Not a TypeScript scope. Decided apart from RULES, by JVM_PATH: the
-// Wow modules, their tests and spikes, the examples (the eShop, the Java
-// smoke test and the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
+// Wow modules, their tests and spikes, the examples (the eShop and
+// the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
 // reports), the migration rehearsal's host and scripts (test/migration-rehearsal), the platform
 // they import, the coverage reports ci.yml uploads (test/code-coverage-report:
 // coverageReport), and the root build and Gradle configuration every module
@@ -68,7 +68,7 @@ const PACKAGE = 'package';
 // so a change to any of them runs the JVM checks before merge, not in the nightly.
 const JVM = 'jvm';
 const JVM_PATH =
-  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart|java-smoke)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's architecture job: `:architecture:test`, for a change no JVM
 // job runs but the design-ID rule reads (DesignIdRule.designIdScope in
 // test/architecture): every page of the user documentation and every README

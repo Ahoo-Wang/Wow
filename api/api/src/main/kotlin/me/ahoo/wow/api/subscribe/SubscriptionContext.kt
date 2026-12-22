@@ -212,9 +212,6 @@ interface SagaContext : SubscriptionContext {
      * `@Sends(calls)`, which puts it in the Manifest; a command of a class it does not declare fails the handling,
      * which no retry changes, as every send it does not declare does ([me.ahoo.wow.api.annotation.Sends]).
      *
-     * It is a `suspend` function, so a Java saga cannot call it (a blocking bridge is planned for
-     * 10.x): a Java saga derives its commands instead.
-     *
      * The shorthand takes the command itself, its id and a block of the request's other fields
      * (`context.call(SubmitOrder(items))`, `import me.ahoo.wow.api.subscribe.call`).
      *

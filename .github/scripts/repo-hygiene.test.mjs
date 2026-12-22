@@ -335,7 +335,8 @@ test('Kotlin and Java sources under src/ must open with the Apache 2.0 license h
   const texts = {
     'api/query-api/src/main/kotlin/Ok.kt': header,
     'api/query-api/src/test/kotlin/Missing.kt': 'package me.ahoo.wow\n',
-    'examples/java-smoke/src/main/java/Missing.java': 'package me.ahoo.wow;\n',
+    'compiler/manifest-tools/src/test/java/Missing.java':
+      'package me.ahoo.wow;\n',
     'api/query-api/src/main/kotlin/LateHeader.kt':
       'package me.ahoo.wow\n/* Licensed under the Apache License, Version 2.0 */\n',
     'skills/wow-migrate/evals/h5-inputs/src/main/kotlin/Fixture.kt':
@@ -346,7 +347,7 @@ test('Kotlin and Java sources under src/ must open with the Apache 2.0 license h
     missingLicenseHeaders(Object.keys(texts), file => texts[file]),
     [
       'api/query-api/src/test/kotlin/Missing.kt',
-      'examples/java-smoke/src/main/java/Missing.java',
+      'compiler/manifest-tools/src/test/java/Missing.java',
       'api/query-api/src/main/kotlin/LateHeader.kt',
     ],
   );

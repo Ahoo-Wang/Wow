@@ -158,7 +158,7 @@ class EventUpgradeFloorsFunctionalTest {
             "contexts[shop].aggregates[cart].events[ItemAdded].upgrades: the earliest revision a typed consumer on " +
                 "the JVM reads of the event ItemAdded",
             "raised from 1 to 3: a consumer that takes this api parks its records published at revisions 1 to 2",
-            "in the companion object of shop.api.ItemAdded (",
+            "in the companion object of shop.api.ItemAdded, in its api module",
         )
     }
 

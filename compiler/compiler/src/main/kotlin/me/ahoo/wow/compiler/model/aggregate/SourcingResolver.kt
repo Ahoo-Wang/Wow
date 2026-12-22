@@ -237,7 +237,7 @@ internal object SourcingResolver {
         if (event.isOpenConcrete()) {
             problems += "sourcing function $name takes ${eventType.render()}, an open (non-final) class: the " +
                 "kernel finds a sourcing function by its event's class, so a subclass of " +
-                "${event.simpleName.asString()} would not be handled under it. Make it final (or a Java record), " +
+                "${event.simpleName.asString()} would not be handled under it. Make it final, " +
                 "or make it sealed and take each event class"
             return null
         }

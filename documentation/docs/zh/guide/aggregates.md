@@ -100,11 +100,11 @@ data class ChangeBasketItemQuantity(
 
 于是命令的 schema 中有 `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`。生成的 TypeScript 客户端把两者写成该属性的文档注释，OpenAPI 文档在命令的组件中带上它们，对端从契约生成的状态视图把状态的写成 KDoc。状态属性的文字还会到达查询模型的描述符，成为字段的 `title` 与 `description`。
 
-这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性）、标在它的字段上（`@field:Summary`），也可以标在 Java 字段上，record 的组件即是。属性自身未声明摘要或描述时，会按字段各自继承它所实现的接口或父类中最近的同名属性/getter 上的声明（具体类优先于直接父类/接口，直接接口优先于父接口）。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
+这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性），也可以标在它的字段上（`@field:Summary`）。属性自身未声明摘要或描述时，会按字段各自继承它所实现的接口或父类中最近的同名属性/getter 上的声明（具体类优先于直接父类/接口，直接接口优先于父接口）。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
 
 用 swagger 为类写过文档的服务，这些文字可以保留。类或属性上没有 `@Summary` 时，它上面的 `io.swagger.v3.oas.annotations.media.Schema` 的 `title` 被读作它的摘要；没有 `@Description` 时，`@Schema` 的 `description` 被读作它的描述。属性和类型的 schema 如此，命令、事件和聚合在 Manifest 中的描述也如此：它紧跟在 `@Description` 之后，先于 KDoc。同一个类或属性上，Wow 自己的注解优先；空白的值等于没有值。
 
-`@Schema` 的其他内容一概不读：它的 `name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、各种界限、`defaultValue`、示例和 `deprecated` 不改变任何 schema，schema 的名字、是否必填和形状仍是 Jackson 写出的、Kotlin 类型说明的；其他 swagger 注解也都不读。在 Kotlin 属性上，能看到的写法有 `@get:Schema`、`@field:Schema`、构造函数属性上不带目标的 `@Schema`（Kotlin 把它放在构造函数的参数上，等同 `@param:Schema`）、类体属性上不带目标的 `@Schema`（在它的字段上）；计算属性用 `@get:Schema`。`@set:Schema` 和 `@setparam:Schema` 看不到；具体属性自身未提供时，会继承所实现接口或父类属性上的 `@get:Schema`。在 Java 中，字段、getter 和 record 的组件上的都能看到。Wow 为此不需要任何 swagger 制品：没有它的构建不受影响。
+`@Schema` 的其他内容一概不读：它的 `name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、各种界限、`defaultValue`、示例和 `deprecated` 不改变任何 schema，schema 的名字、是否必填和形状仍是 Jackson 写出的、Kotlin 类型说明的；其他 swagger 注解也都不读。在 Kotlin 属性上，能看到的写法有 `@get:Schema`、`@field:Schema`、构造函数属性上不带目标的 `@Schema`（Kotlin 把它放在构造函数的参数上，等同 `@param:Schema`）、类体属性上不带目标的 `@Schema`（在它的字段上）；计算属性用 `@get:Schema`。`@set:Schema` 和 `@setparam:Schema` 看不到；具体属性自身未提供时，会继承所实现接口或父类属性上的 `@get:Schema`。在库的 Java 类型中，字段、getter 和 record 的组件上的都能看到。Wow 为此不需要任何 swagger 制品：没有它的构建不受影响。
 
 ### 在命令体中指明聚合 {#name-the-aggregate-in-the-body}
 
@@ -135,7 +135,7 @@ data class RestockProduct(
 
 Wow 10 只按 `@AggregateId` 从命令体取得命令的聚合，从不按属性名推断。因此，命令有 `String` 类型、名为 `id` 的属性却没有 `@AggregateId`，而它本可以指明聚合时，无论命令在哪里编译（包括上下文的 api 模块），编译器都会报告它。这个 `id` 可以是存储的或计算的，可以是命令自己的、超类的，也可以来自接口，例如 9.x 的 `Identifier.id`。由于 9.x 是从命令对象读取这个 `id` 的，报告也涵盖 Wow 的 JSON 不写出的（`@JsonIgnore`）或私有的 `id`，并指出这个 `id` 来自哪里、是什么使它无法标注。
 
-对创建聚合的命令（`@CreateAggregate` 或 `@AllowCreate`），这个报告是编译错误：创建命令不带 ID 发送时（例如 Saga 用 `body.toCommandRequest()` 发送），会得到生成的 ID，无论它的 `id` 是什么，都会成为一个新聚合。其他命令不带 ID 发送时会在发送处被拒绝，错误码为 `wow.command.malformed`（"`<command>` needs an aggregate id."）：由网关拒绝；Saga 或定时器发出的命令则由目标的准入拒绝，Saga 的 `@OnRejected` 处理器会收到这个拒绝。所以对它们，报告是一个更早说明这一点的警告。如果这个 `id` 指明的是聚合，就给它标注 `@AggregateId`：命令体指明聚合的 9.x 命令都需要这样做；如果它还不是 Wow 的 JSON 写出的公开属性，先把它改成这样。如果 9.x 从路径绑定它，它只是重复了路由：删掉它，改读 `command.ref.id`（[命令体承载什么](../migrate/source#what-a-command-body-holds)）。指明其他东西的 `id` 保留不动，用 `@Suppress("UnmarkedAggregateId")` 说明这一点：标在命令类上；命令类在另一个模块中编译时（例如上下文的 api 模块，它的 `@Suppress` 到不了领域模块的编译），标在它的命令函数上。Java 命令标注它的字段，由公开的 getter 读取；Java record 标注它的组件，如 `public record RenameAccount(@AggregateId String id, String owner)`，无论在领域模块还是 api 模块中编译都一样。在函数中只有 record 的组件接受这个标注：标在其他任何函数上都是编译错误。
+对创建聚合的命令（`@CreateAggregate` 或 `@AllowCreate`），这个报告是编译错误：创建命令不带 ID 发送时（例如 Saga 用 `body.toCommandRequest()` 发送），会得到生成的 ID，无论它的 `id` 是什么，都会成为一个新聚合。其他命令不带 ID 发送时会在发送处被拒绝，错误码为 `wow.command.malformed`（"`<command>` needs an aggregate id."）：由网关拒绝；Saga 或定时器发出的命令则由目标的准入拒绝，Saga 的 `@OnRejected` 处理器会收到这个拒绝。所以对它们，报告是一个更早说明这一点的警告。如果这个 `id` 指明的是聚合，就给它标注 `@AggregateId`：命令体指明聚合的 9.x 命令都需要这样做；如果它还不是 Wow 的 JSON 写出的公开属性，先把它改成这样。如果 9.x 从路径绑定它，它只是重复了路由：删掉它，改读 `command.ref.id`（[命令体承载什么](../migrate/source#what-a-command-body-holds)）。指明其他东西的 `id` 保留不动，用 `@Suppress("UnmarkedAggregateId")` 说明这一点：标在命令类上；命令类在另一个模块中编译时（例如上下文的 api 模块，它的 `@Suppress` 到不了领域模块的编译），标在它的命令函数上。标在函数上是编译错误；用作命令的库中 Java record 标在它的组件上。
 
 ### 只在内部受理的命令 {#keep-a-command-internal}
 
@@ -194,9 +194,9 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 | 一个事件，或一个事件列表 | 这些事件 |
 | `Unit`、`null` 或空列表 | 什么都不改变 |
 
-第一个参数指明一个命令类：内核按它读到的命令的类找到命令函数，这个类从不是密封类型、接口或抽象类，而开放的（非 final）具体类会让它的子类无人处理。所以接收密封类型、接口、抽象类或开放（非 final）类的命令函数，例如对密封的 `CartCommand` 写 `fun onCommand(command: CartCommand)`，会让构建失败，并写明密封类型的各个命令，或提示把该类改成 final（或 Java record）。为每个命令类写一个函数；共用代码的函数调用聚合根的一个私有函数。演化函数仍可接收密封的事件类型，因为事件不是路由，但它的具体事件类同样必须是 final；每个命令都是一条路由，有自己的名称和创建方式。以代码写成的模型在构建时守同一条规则：对接口、抽象类（密封与否）、开放（非 final）类、`Any` 或 `Command<X>` 调用 `decide` 或 `evolve`，为没有 `evolve` 的类声明 `upgrade`，以及 `include` 或 `exclude` 写了模型不决定的类的命令后钩子，会以写明该类的 `IllegalArgumentException` 失败。
+第一个参数指明一个命令类：内核按它读到的命令的类找到命令函数，这个类从不是密封类型、接口或抽象类，而开放的（非 final）具体类会让它的子类无人处理。所以接收密封类型、接口、抽象类或开放（非 final）类的命令函数，例如对密封的 `CartCommand` 写 `fun onCommand(command: CartCommand)`，会让构建失败，并写明密封类型的各个命令，或提示把该类改成 final。为每个命令类写一个函数；共用代码的函数调用聚合根的一个私有函数。演化函数仍可接收密封的事件类型，因为事件不是路由，但它的具体事件类同样必须是 final；每个命令都是一条路由，有自己的名称和创建方式。以代码写成的模型在构建时守同一条规则：对接口、抽象类（密封与否）、开放（非 final）类、`Any` 或 `Command<X>` 调用 `decide` 或 `evolve`，为没有 `evolve` 的类声明 `upgrade`，以及 `include` 或 `exclude` 写了模型不决定的类的命令后钩子，会以写明该类的 `IllegalArgumentException` 失败。
 
-处理函数属于它的模型，编译器不会在别处绑定它。标注了 `@OnCommand`、`@AfterCommand` 或 `@OnSourcing`、却不是聚合根或其状态之成员的函数，会让构建失败，并写明它和它应在的类：文件顶层的函数、局部函数或扩展函数，或者别的类、对象或处理器里的函数。标注了 `@OnEvent`、`@OnSchedule`、`@OnRejected` 或 `@OnCommitted`、却不是处理器之成员的函数也一样；在聚合根上，构建会写明它是聚合根，以及这个函数应在 `@Projection`、`@Reactor` 或 `@Saga` 类里。一个函数只是它的聚合的一个处理函数：按注解（它自己的，或它所覆盖的函数的）或按名称，同时是命令函数、命令后钩子和演化函数中两种的函数，会让构建失败，并写明该函数和这两者；把它写成两个函数。根由状态构造时，状态上名为 `onCommand` 或 `afterCommand` 的非私有函数，或者根上名为 `onSourcing` 的非私有函数，也会让构建失败，并写明它和它应在的类：命令函数和命令后钩子只在根上读取，演化函数只在状态上读取。正确的类也有的函数，例如继承了状态的根从状态继承来的演化函数，在那里绑定。抽象类、密封类或接口里的函数留给继承它们的类，那些类可能声明在别的模块里；开放类里的聚合处理函数也一样。枚举里的处理器处理函数则不留给任何类：没有类能继承枚举，所以声明了这类函数的枚举会让构建失败，javac 标为抽象的、带常量体的 Java 枚举也是如此。开放类里的处理器处理函数则不然：既非 final 也非抽象、又声明了这类函数的类会被当作处理器读取，没有 `@Projection`、`@Reactor` 或 `@Saga` 就会让构建失败。它若是处理器的基类，就把它改成抽象类；它若本身就是处理器，就给它加上注解。加了处理器种类注解的基类自己也是一个处理器：它的处理函数接收的每个事件，除了继承它的每个处理器各处理一次，它自己还会再处理一次。
+处理函数属于它的模型，编译器不会在别处绑定它。标注了 `@OnCommand`、`@AfterCommand` 或 `@OnSourcing`、却不是聚合根或其状态之成员的函数，会让构建失败，并写明它和它应在的类：文件顶层的函数、局部函数或扩展函数，或者别的类、对象或处理器里的函数。标注了 `@OnEvent`、`@OnSchedule`、`@OnRejected` 或 `@OnCommitted`、却不是处理器之成员的函数也一样；在聚合根上，构建会写明它是聚合根，以及这个函数应在 `@Projection`、`@Reactor` 或 `@Saga` 类里。一个函数只是它的聚合的一个处理函数：按注解（它自己的，或它所覆盖的函数的）或按名称，同时是命令函数、命令后钩子和演化函数中两种的函数，会让构建失败，并写明该函数和这两者；把它写成两个函数。根由状态构造时，状态上名为 `onCommand` 或 `afterCommand` 的非私有函数，或者根上名为 `onSourcing` 的非私有函数，也会让构建失败，并写明它和它应在的类：命令函数和命令后钩子只在根上读取，演化函数只在状态上读取。正确的类也有的函数，例如继承了状态的根从状态继承来的演化函数，在那里绑定。抽象类、密封类或接口里的函数留给继承它们的类，那些类可能声明在别的模块里；开放类里的聚合处理函数也一样。枚举里的处理器处理函数则不留给任何类：没有类能继承枚举，所以声明了这类函数的枚举会让构建失败。开放类里的处理器处理函数则不然：既非 final 也非抽象、又声明了这类函数的类会被当作处理器读取，没有 `@Projection`、`@Reactor` 或 `@Saga` 就会让构建失败。它若是处理器的基类，就把它改成抽象类；它若本身就是处理器，就给它加上注解。加了处理器种类注解的基类自己也是一个处理器：它的处理函数接收的每个事件，除了继承它的每个处理器各处理一次，它自己还会再处理一次。
 
 返回 `Decision` 的函数没有告诉编译器它能产生哪些事件，所以要在 `@OnCommand(produces = [...])` 里列出它们。Manifest 会发布这份列表。返回类型本身已经指明事件的函数，例如返回某个事件类或它们的密封类型，不必重复列出。
 
@@ -420,7 +420,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 ### 构造初始状态 {#construct-the-initial-state}
 
-生成的模型在聚合的第一个事件之前，用状态类属于以下四种形状之一的构造函数构建它的状态：Kotlin 类的主构造函数属于其中之一时用它，否则在生成的模型能调用、且属于其中之一的构造函数中，用参数最少的那个。Java 类没有主构造函数，与构造函数的顺序无关：有 `(String id, String tenantId)` 和 `()` 两个时，用 `()` 构建。没有构造函数属于这四种形状的状态，编译器会拒绝：
+生成的模型在聚合的第一个事件之前，用状态类属于以下四种形状之一的构造函数构建它的状态：Kotlin 类的主构造函数属于其中之一时用它，否则在生成的模型能调用、且属于其中之一的构造函数中，用参数最少的那个。没有构造函数属于这四种形状的状态，编译器会拒绝：
 
 | 构造函数 | 状态怎样构建 |
 | --- | --- |

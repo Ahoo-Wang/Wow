@@ -65,4 +65,3 @@ description: 按任务说明怎样编写 Wow 服务：从领域模型到读侧�
 | 页面 | 说明怎样 |
 | --- | --- |
 | [在 Spring Boot 上运行](./spring-boot) | 运行服务：宿主装配什么、用哪个后端、用哪些 Bean |
-| [用 Java 编写领域](./java) | 用 Java 编写领域，以及 Java 目前还做不到的事 |

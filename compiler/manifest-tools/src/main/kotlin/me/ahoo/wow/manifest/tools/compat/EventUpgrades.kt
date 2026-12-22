@@ -164,8 +164,8 @@ internal fun Changes.floorRaised(
             "stream ${topics.joinToString(", ")} carries, raised from $was to $now: a consumer that takes this api " +
             "parks its records published at $from for good, as nothing on the event's class upgrades them. Write " +
             "the @Upgrade functions of ${current.name} from $from in the companion object of " +
-            "${schemaClassName(current.schema, schemas.currentDefs)?.replace('$', '.') ?: "the event's class"} " +
-            "(a static method of a Java class), in its api module, not in the domain module",
+            "${schemaClassName(current.schema, schemas.currentDefs)?.replace('$', '.') ?: "the event's class"}, " +
+            "in its api module, not in the domain module",
     )
 }
 

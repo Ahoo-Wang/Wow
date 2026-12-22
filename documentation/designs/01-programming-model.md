@@ -62,7 +62,7 @@ class CartState(val id: String) {
 }
 ```
 
-两者都编译成同一个 `AggregateModel`：命令表、演化表、身份规则、创建语义、守卫。注解写法由 KSP 在编译期生成绑定代码，运行时不扫描、不反射（D37）。Java 用户照样写注解：KSP 能分析 Java 源文件，构建里加上 Kotlin Gradle 插件与 KSP 即可；不想引入 Kotlin 插件的 Java 项目，用 Builder 写 Decider（D8）。V10 的注解是重新设计的，不沿用 9.x 的注解；9.x 代码由迁移 Skill 改写（[07](07-migration.md)）。
+两者都编译成同一个 `AggregateModel`：命令表、演化表、身份规则、创建语义、守卫。注解写法由 KSP 在编译期生成绑定代码，运行时不扫描、不反射（D37）。领域用 Kotlin 编写，Java 不受支持（D657）；命令、事件与状态可以持有库里的 Java 类型，KSP 读得懂它们。V10 的注解是重新设计的，不沿用 9.x 的注解；9.x 代码由迁移 Skill 改写（[07](07-migration.md)）。
 
 **注解写法怎样绑定**（H4 的结论，D49）：
 
@@ -70,7 +70,7 @@ class CartState(val id: String) {
 - 其后的参数是领域服务，成为生成的工厂函数 `xxxModel(context, 服务…)` 的参数，由宿主在构建模型时绑定一次；`DecideScope` 类型的参数传入本次决定的作用域。依赖因此在构造期绑定，运行时不按类型解析。
 - 返回给调用方的附加结果（9.x 的 `CommandResultAccessor`）经 `DecideScope.putResult` 写入，随提交结果返回，不持久化，所以重复请求得到的回答不含它。
 - 创建语义三态：`@CreateAggregate` 必须新建，`@AllowCreate` 新建或已有皆可，其余只作用于已有聚合。
-- 非 private 的函数都会被找到（Java 的包级可见函数也算），生成代码与聚合根同包。
+- 非 private 的函数都会被找到，生成代码与聚合根同包。
 - 9.x 框架类型（`CommandMessage`、`ServerCommandExchange`、`CommandResultAccessor` 等）不能出现在 V10 的签名里，编译期报错，由迁移 Skill 改写成上面的形式。
 
 **V10 注解集**（D67）。H4 为了度量覆盖率，直接绑定了 9.x 的注解；V10 的注解集从 38 个收敛为下表，KSP 只认它们，9.x 注解由迁移 Skill 映射：
@@ -137,7 +137,7 @@ H3 的基准分别测同步与 `suspend` 处理函数，作为这条快速路径
 协程是内核与 SPI 的唯一模型（D9）。用户的编程模型仍然可以用 Reactor，由独立模块 `wow-reactor` 适配，内核不感知：
 
 - **处理函数**：Decide、React、Saga、Project 可以返回 `Mono`、`Flux` 或 `Publisher`。KSP 在编译期识别返回类型，生成经 `wow-reactor` 转换的调用；类路径上没有 `wow-reactor` 时编译报错。
-- **调用方**：`wow-reactor` 目前只提供处理函数的 Reactor 适配（`awaitResult`），没有 `ReactiveCommandGateway`、`ReactiveQueryGateway`；调用网关用协程。Java 用户可以用它，或用 `CompletableFuture` 形式。
+- **调用方**：`wow-reactor` 目前只提供处理函数的 Reactor 适配（`awaitResult`），没有 `ReactiveCommandGateway`、`ReactiveQueryGateway`；调用网关用协程。
 - **边界**：只适配用户编程模型。SPI（日志、快照、租约）只有协程形式；存储实现者需要桥接 Reactor 驱动时，自己在实现里用 kotlinx-coroutines-reactor。
 - **上下文**：`ReactorContext` 在适配时传递，返回 `Mono` 的处理函数仍能读到它。
 
@@ -176,4 +176,4 @@ H3 的基准分别测同步与 `suspend` 处理函数，作为这条快速路径
 
 ## 9. 边界说明
 
-- 构建：10.0 只支持 Gradle（KSP 与 Gradle Worker 里的 Manifest 补全，D239 ②）；纯 Maven 项目不在 10.0 范围内。Java 用户可用注解写法（配合 KSP）或 `AggregateModelBuilder`。
+- 构建：10.0 只支持 Gradle（KSP 与 Gradle Worker 里的 Manifest 补全，D239 ②）；纯 Maven 项目不在 10.0 范围内。

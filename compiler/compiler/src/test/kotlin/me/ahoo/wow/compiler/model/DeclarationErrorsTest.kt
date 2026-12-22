@@ -139,7 +139,7 @@ class DeclarationErrorsTest {
         val (_, result) = compileModel("generate", source)
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains(
-            "in Placed's companion object (a static method of a Java class), where it travels with the event to the " +
+            "in Placed's companion object, where it travels with the event to the " +
                 "modules that read it, or in this module",
         )
     }

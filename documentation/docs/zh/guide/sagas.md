@@ -37,7 +37,7 @@ fun onOrderSubmitted(
 | `body.toCommandRequest(to = ref)` | 一条发往 `ref` 所指聚合的命令，可以是任何类型和租户 |
 | `body.toCommandRequest { type(type) }` | 一条发往 `type` 类型新聚合的创建命令，由目标为它分配 ID |
 
-`toCommandRequest` 是每个命令都有的函数，从客户端的包导入：`import me.ahoo.wow.api.client.toCommandRequest`。它的块按 Java 调用方在 `CommandRequest.builder(body)` 上链式调用的名字设置请求的其他字段：`to(ref)`、`type`、`targetTenant`、`targetScope`、`requestId`、`expectedVersion`。`CommandRequest.of`、`CommandRequest.to` 与 builder 造出的是同一个请求。
+`toCommandRequest` 是每个命令都有的函数，从客户端的包导入：`import me.ahoo.wow.api.client.toCommandRequest`。它的块按 `CommandRequest.Builder` 的名字设置请求的其他字段：`to(ref)`、`type`、`targetTenant`、`targetScope`、`requestId`、`expectedVersion`。`CommandRequest.of`、`CommandRequest.to` 与 builder 造出的是同一个请求。
 
 命令体指明了聚合的命令（[在命令体中指明聚合](./aggregates#name-the-aggregate-in-the-body)）不需要 ID，无论发往本上下文还是另一个上下文：在命令体之外又给出 ID 的请求必须指明同一个聚合，指明另一个聚合，或命令体里的 ID 为空白时，处理函数失败。没有类型的请求从各上下文声明的命令中找出目标的类型：本服务自己的 Manifest，以及每个对端 api jar 携带的契约。类路径上没有任何上下文决定这个类，或者有多个聚合决定它时，处理函数失败；这时给请求指定类型。`targetScope`（`TargetScope.of(tenant, scope)`）或只写 `targetTenant`，把命令发往另一个租户或作用域：不写作用域则保留提交的作用域，ref 的租户（`to(ref)`）也是如此。`expectedVersion` 要求目标处于那个版本。
 
@@ -261,7 +261,6 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 - 创建命令可以不带 ID，就像结账的 `SubmitOrder`：由目标给聚合分配 ID（ordering 为订单编号，`SO-261031-42`），结果里写明它。重试或重放是同一个请求，得到同一个聚合，不会再取别的 ID。
 - 拒绝会抛出 `CommandRejectedException`，这是业务结果，不会重试。处理函数放过它时，它像派生命令的拒绝一样交给 Saga 处理被调用命令的 `@OnRejected` 处理函数；没有这样的处理函数时，聚合立即停放。失败或没有得到结果的调用抛出 `WowProblemException`，可以用同一个请求 ID 重试：处理函数失败并重试，之后停放这个聚合。它们就是 `CommandClient` 抛出的异常。
 - 节点通过目标的内部端口访问它：按目标契约声明的服务经 DNS 找到它的节点，或者使用 `wow.peers.<context>.url`（[配置对端](./calling-services#configure-a-peer-over-http)）。处理函数调用的上下文无法到达时，节点不会启动。服务自己各上下文的命令和系统命令总是派生，从不调用：构建会拒绝这样的调用，就像拒绝调用服务的上下文与类路径上的对端契约都不决策的命令一样，并指明处理函数和命令。
-- `call` 是一个 `suspend` 函数，所以用 Java 写的 Saga 改为派生它的命令。
 
 ## 定时命令 {#schedule-a-command}
 

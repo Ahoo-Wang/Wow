@@ -48,7 +48,7 @@ rows.map { it.state.price }.assert().containsExactly(BigDecimal("5.00"), BigDeci
 | `countQuery { }` | 有多少个匹配项，以及计数是否精确 |
 | `aggregationQuery { }` | 分组和指标：terms、直方图、日期；计数、求和、平均值等 |
 
-Kotlin 用 DSL 构建查询；Java 没有 DSL，用同样类型的工厂方法构建，例如 `ListQuery.of(filter)` 和 `Sort.of(field, Sort.Direction.ASC)`。查询类型是普通的值：可以比较，但要改动时重新构建一个，而不是复制。
+DSL 构建的查询类型是普通的值：可以比较，但要改动时重新构建一个，而不是复制。
 
 整体读取的列表受它的 limit 限制。要读取一个很大的结果的每一行，就流式读取：`stream(query)` 按键集分块读取，每块都是一次独立的查询，并给每一行一个位置，同一个查询可以从这个位置继续，在本节点或另一个节点上都可以。
 
@@ -186,7 +186,7 @@ sms.send(customer.state.phone, text)
 - **对端。** 处理函数的 `revealed()` 查询也会向对端要 `DISPLAY` 值（`Wow-Reveal`，在对端的内部端口上）。对端返回原值，除非它关掉了 `wow.query.sensitivity.display-shared`，那时它以 403 拒绝，而不是返回脱敏值；以用户模式访问的对端是为终端用户读取，会拒绝。Wow 不在内部端口上认证服务，所以能访问它的任何工作负载都能这样要（[内部端口上的 `DISPLAY` 值](../operate/security#display-values-on-the-internal-port)）。
 - **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出，字段取自遮蔽它们的 schema：该类型快照查询的 schema，快照不被查询的类型则是 Manifest 的。状态读取列出状态的字段（`state.<path>`），轨迹列出其状态的字段和事件体的字段（`events.body.<path>`，与事件模型的命名一致）。事件查询和轨迹还会列出它们返回的每个定时命令的字段（`events.body.command.<path>`），字段取自定时所指命令类型的 schema。
 
-遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件和排序不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后才允许比较（此时范围条件可逐步逼近原值）；`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。Java 代码写作 `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`。
+遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件和排序不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后才允许比较（此时范围条件可逐步逼近原值）；`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。
 
 ### 服务需要读回的密钥 {#a-secret-a-service-reads-back}
 

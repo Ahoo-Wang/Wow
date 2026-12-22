@@ -23,12 +23,11 @@ import kotlin.reflect.KClass
  *
  * The function takes the payload as a Jackson `JsonNode` or `ObjectNode` (`tools.jackson.databind`) and returns the
  * upgraded one as either; it is pure, does no I/O and does not suspend. Since the generated model calls it with no
- * instance, it is a top-level function, or a member of an `object` (a companion object included) or a Java static
- * method, and not private. A member of the aggregate root or of its state is not accepted: put it in their companion
- * object.
+ * instance, it is a top-level function, or a member of an `object` (a companion object included), and not
+ * private. A member of the aggregate root or of its state is not accepted: put it in their companion object.
  *
  * It is written in one of two places. On the event's own class, in its companion object (or in the event itself when
- * it is an `object`, or as a static method of a Java class): the function is then in the event's api module and
+ * it is an `object`): the function is then in the event's api module and
  * travels with the event to every module that depends on it, so it is public and upgrades that event alone. Or in
  * the aggregate's module, anywhere: the function then upgrades the service's own records only. One chain may take
  * its upgrades from both places, but one revision has one upgrade.

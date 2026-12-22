@@ -18,7 +18,7 @@ outline: deep
 | 9.x 能力 | V10 中 | 说明 |
 | --- | --- | --- |
 | 命令网关：发送、等待、执行 | 保留 | 基于协程；结果以命令结果的 flow 到达。 |
-| Reactor 形态的命令网关 | 10.x | 10.0 不提供，视需求决定是否在后续 10.x 提供。在协程里调用网关（或用 `.asFlux()` 转换结果流），或者在 Java 里通过客户端的 `CompletableFuture` 门面调用。处理函数仍可以返回 `Mono` 或 `Flux`。 |
+| Reactor 形态的命令网关 | 10.x | 10.0 不提供，视需求决定是否在后续 10.x 提供。在协程里调用网关（或用 `.asFlux()` 转换结果流）。处理函数仍可以返回 `Mono` 或 `Flux`。 |
 | 等待阶段 `SENT`、`PROCESSED`、`SNAPSHOT`、`PROJECTED`、`EVENT_HANDLED`、`SAGA_HANDLED` | 替代 | 三个阶段 `accepted`、`committed` 和 `handled(subscription)`，默认 `snapshot`，在线上都是小写。见[等待结果](../concepts/waits)。 |
 | 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳的 `Wow-Wait` 计划。 |
 | 跨上下文等待 | 保留 | 信号直接发往发起节点。 |
@@ -67,7 +67,7 @@ outline: deep
 | 生命周期命令：删除、恢复、转移所有者或空间 | 保留 | — |
 | `@EntityObject`、`@ValueObject`、`@Order`、`Identifier` | 放弃 | — |
 | `@OnError` | 放弃 | 从决定函数返回拒绝，需要记录这次拒绝时带上事件；把补偿放进 Saga 的 `@OnRejected` 处理函数。 |
-| 用 Java 写的领域模型 | 保留 | 编译器读取 Java 源码。面向 Java 的测试 API 计划在 10.x 提供。 |
+| 用 Java 写的领域模型 | 放弃 | 不支持：Wow 10 的语言是 Kotlin，迁移时请把领域改写为 Kotlin。Kotlin 领域的命令、事件或状态仍可持有库中的 Java 类型。 |
 | 注入命令函数的领域服务 | 保留 | 通过生成的模型工厂绑定一次。 |
 | 错误事件（`IgnoreSourcing`） | 替代 | 带事件的拒绝（`reject(code, message, events)`），每个事件有溯源函数，不改变状态时为空，并在该函数的 `@OnCommand(produces = […])` 中声明；它们与拒绝一起提交（[拒绝](../guide/rejections#reject-with-events)）。 |
 | 状态类独立的聚合 | 保留 | — |
@@ -184,7 +184,7 @@ outline: deep
 | 聚合测试 | 保留 | V10 的测试 DSL，制品 `wow-test`。 |
 | `fork`、`givenState`、按类型的 `expectError` | 保留 | — |
 | Saga、投影与反应器测试 | 保留 | — |
-| Java 测试 API | 10.x | 在此之前测试 DSL 只支持 Kotlin。 |
+| Java 测试 API | 放弃 | 用测试 DSL 以 Kotlin 编写测试。 |
 | `TestValidator` | 放弃 | — |
 | TCK 与 Testcontainers 测试夹具 | 保留 | 每个端口一个 spec，整个存储用 `StoreTck`；总线与分发器的 spec 随总线一起去掉，查询的 spec 在 `wow-query-tck` 中，测试夹具不再有 Redis。见[从 9.x 的 TCK 迁来](../contribute/backends#from-9x)。 |
 | `wow-mock` | 放弃 | — |

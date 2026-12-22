@@ -178,14 +178,11 @@ object ArchitectureRules {
      */
     val QUICKSTART = WowProject("quickstart", "examples/quickstart")
 
-    /** The Java smoke test (decision D229 G-8): a domain module written in Java, built on the kernel only. */
-    val JAVA_SMOKE = WowProject("java-smoke", "examples/java-smoke")
-
     /**
-     * The examples, the eShop (decisions D159, D204), the quickstart (D217) and the Java smoke test (D229 G-8):
-     * applications of the Wow modules, not ones of them, and the end-to-end tests across them.
+     * The examples, the eShop (decisions D159, D204) and the quickstart (D217): applications of the Wow modules, not
+     * ones of them, and the end-to-end tests across them.
      */
-    val EXAMPLES = ESHOP + QUICKSTART + JAVA_SMOKE
+    val EXAMPLES = ESHOP + QUICKSTART
 
     /**
      * The projects that are neither modules, platform services nor examples (review R2.5-7): the BOM, these
@@ -216,7 +213,7 @@ object ArchitectureRules {
 
     /** Whether [project] belongs to an example ([EXAMPLES]). */
     fun isExample(project: String): Boolean =
-        project.startsWith("eshop-") || project == QUICKSTART.name || project == JAVA_SMOKE.name
+        project.startsWith("eshop-") || project == QUICKSTART.name
 
     /**
      * Whether [project] is one of the examples' domain or API modules: an example project that is neither a server

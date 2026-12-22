@@ -29,9 +29,6 @@ import kotlin.reflect.KClass
  *   domain event and a lifecycle event), with [produces] listing them; the kernel holds the function to that list.
  *   Without [produces], the Manifest lists no events for it, and the kernel does not check them.
  *
- * Java has no `DecideScope` receiver: a Java function returns its event, or `null`, and rejects by throwing
- * `RejectedException`, or returns a `Decision`.
- *
  * @param produces the events of the aggregate the function can decide, which the Manifest lists as the command's
  *   `produces`: all of them for a function whose return type does not say (a `Decision`, a `Mono<Decision>`, `Any`),
  *   and, beside a return type that names its events (an event, a sealed type, a list of them), the others, such as

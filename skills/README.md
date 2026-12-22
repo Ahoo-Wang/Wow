@@ -8,7 +8,7 @@
 
 | 你在做的事 | Skill | 交付物 | 不负责 |
 |---|---|---|---|
-| 开发、审查或诊断一个 V10 服务（Kotlin/Java）：聚合、拒绝、Saga、投影、查询、测试、Spring Boot 宿主 | `wow-develop` | 代码与测试；审查结论与合并准备度；根因与修复（修复需授权） | 9.x 服务的迁移（`wow-migrate`）；生产运维与扩缩容（`wow-operate`）；TypeScript 代码 |
+| 开发、审查或诊断一个 V10 服务（Kotlin）：聚合、拒绝、Saga、投影、查询、测试、Spring Boot 宿主 | `wow-develop` | 代码与测试；审查结论与合并准备度；根因与修复（修复需授权） | 9.x 服务的迁移（`wow-migrate`）；生产运维与扩缩容（`wow-operate`）；TypeScript 代码 |
 | 部署、运维、升级、重建或排障运行中的 V10 服务与集群：运维控制台、停放/失败台账、订阅管理、访问遍历、快照重建、滚动升级、五大存储后端、扩缩容与监控告警 | `wow-operate` | 运维排障结论、可执行的只读检查与授权后变更方案、升级/重建/扩缩容 Runbook 及验证信号 | 编写或修改领域源码（`wow-develop`）；9.x 迁移（`wow-migrate`）；业务数据问答（`wow-data-query`）；非 Wow 基础设施 |
 | 写调用 Wow 服务的 TypeScript 代码：从 Manifest 生成客户端，发命令并等待，查询与流，React hooks，CoSec 鉴权 | `wow-client` | 生成的或手写的客户端代码，以及在 CI 里重新生成的检查 | 服务端代码；视图引擎的定义与接入；9.x 客户端的迁移（`wow-migrate`） |
 | 用运行中服务的实时数据回答业务问题 | `wow-data-query` | 答案、所用的只读查询、注意事项（含数据集 409、舱壁 429） | 交付代码（`wow-client`）；查询报错或结果异常的诊断（`wow-develop`） |
@@ -16,7 +16,7 @@
 | 把视图引擎接到宿主应用：引擎与数据源、数据集、视图存储、`ViewHost`、路由、把命令声明成操作 | `wow-view-host` | 宿主接线代码，以及 `actionHarness`、`resolveNavigation`、`admit` 测试 | 定义里声明什么（`wow-view-definition`）；引擎之外的客户端代码；改视图引擎本身 |
 | 把 9.x 服务迁到 V10：Kotlin 源码、配置、HTTP 与 TypeScript 客户端、数据导入与校验、切换与回滚 | `wow-migrate` | 改写后的源码与 `migration-map.json`、数据演练与切换的证据、回滚方案 | 首次采用（`wow-develop`）；V10 内部的常规升级；与 Wow 无关的数据库迁移 |
 
-**按交付物选，不按涉及的组件名选。** 答案来自运行中服务的数据选 `wow-data-query`；视图定义、系统视图、看板或它们的故事选 `wow-view-definition`；引擎在宿主里的接线选 `wow-view-host`；下游 TypeScript 应用里的代码选 `wow-client`。部署运维、停放台账处置、滚动升级、快照重建、访问遍历、后端存储排障与扩缩容告警选 `wow-operate`。Kotlin/Java 服务中，起点是 9.x 的源码、配置、客户端或数据时选 `wow-migrate`（包括对这类迁移的审查与诊断），其余开发、审查与代码级诊断都选 `wow-develop`。
+**按交付物选，不按涉及的组件名选。** 答案来自运行中服务的数据选 `wow-data-query`；视图定义、系统视图、看板或它们的故事选 `wow-view-definition`；引擎在宿主里的接线选 `wow-view-host`；下游 TypeScript 应用里的代码选 `wow-client`。部署运维、停放台账处置、滚动升级、快照重建、访问遍历、后端存储排障与扩缩容告警选 `wow-operate`。服务中，起点是 9.x 的源码、配置、客户端或数据时选 `wow-migrate`（包括对这类迁移的审查与诊断），其余开发、审查与代码级诊断都选 `wow-develop`。
 
 ## 何时激活
 

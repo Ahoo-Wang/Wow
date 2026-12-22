@@ -73,7 +73,7 @@ The price of mutable state is that nothing at run time stops decide from changin
 
 ## Two ways to write it
 
-A service's domain model is written with annotations on Kotlin or Java classes. At build time the compiler reads both Kotlin and Java sources and generates the binding code (`ModelProvider`) and the Manifest fragment that the host, HTTP routes, OpenAPI, generated clients and compatibility checks rely on; at run time nothing is scanned and nothing is called by reflection.
+A service's domain model is written with annotations on Kotlin classes. At build time the compiler reads the module's sources and generates the binding code (`ModelProvider`) and the Manifest fragment that the host, HTTP routes, OpenAPI, generated clients and compatibility checks rely on; at run time nothing is scanned and nothing is called by reflection.
 
 For kernel-level embedding and unit tests (`aggregateSpec`), `wow-kernel` also provides the Kotlin Decider DSL (`aggregate(...)` / `AggregateModelBuilder`), which constructs the same `AggregateModel` in code without running KSP. Serving a DSL-built model in a full Wow service would require writing a `ModelProvider` and a Manifest fragment by hand, so service domains use annotations.
 

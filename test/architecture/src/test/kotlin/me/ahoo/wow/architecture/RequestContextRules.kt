@@ -33,7 +33,6 @@ object RequestContextRules {
     }
 
     private const val HTTP = "edge/http/src/main/kotlin/me/ahoo/wow/http"
-    private const val CLIENT = "edge/client/src/main/kotlin/me/ahoo/wow/client"
     private const val HOST = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot"
     private const val CATALOG =
         "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server"
@@ -63,9 +62,6 @@ object RequestContextRules {
             "the node's loop over one origin's signals",
         "$HTTP/internal/HttpSignalSender.kt dispatch: launch" to
             "one batch of signals, of many commands",
-        "$CLIENT/java/JavaFlows.kt async: future" to "called from Java, on no coroutine whose context it could carry",
-        "$CLIENT/java/JavaFlows.kt stream: produceIn" to
-            "called from Java, on no coroutine whose context it could carry",
         "$HOST/http/PeerDiscoveries.kt collectLate: launch" to "one lookup of DNS, shared by every caller",
         "$HOST/http/PeerDiscoveries.kt lookUp: async" to "one lookup of DNS, shared by every caller",
         "$HOST/node/TopologySyncer.kt start: launch" to "the node's own work, at its start",

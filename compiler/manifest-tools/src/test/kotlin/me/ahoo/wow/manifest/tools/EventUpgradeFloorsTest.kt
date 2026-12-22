@@ -147,7 +147,7 @@ class EventUpgradeFloorsTest {
                 "stream wow.shop.cart.state carries, raised from 1 to 2",
             "a consumer that takes this api parks its records published at revision 1 for good, as nothing on the " +
                 "event's class upgrades them. Write the @Upgrade functions of ItemAdded from revision 1 in the " +
-                "companion object of shop.ItemAdded (a static method of a Java class), in its api module, not in the " +
+                "companion object of shop.ItemAdded, in its api module, not in the " +
                 "domain module",
         )
     }
@@ -294,9 +294,9 @@ class EventUpgradeFloorsTest {
             "current",
             floors = floors,
         ).breaking.single { it.path == "$EVENT.upgrades" }.description
-        refusal(nested).assert().contains("in the companion object of shop.Cart.ItemAdded (")
+        refusal(nested).assert().contains("in the companion object of shop.Cart.ItemAdded, in its api module")
         refusal(published.itemAdded { it.copyWith(schema = "inline") }).assert()
-            .contains("in the companion object of the event's class (")
+            .contains("in the companion object of the event's class, in its api module")
     }
 
     @Test

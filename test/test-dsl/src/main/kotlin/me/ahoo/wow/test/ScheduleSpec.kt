@@ -77,7 +77,7 @@ fun scheduleSpec(
  * Specifies a saga's `@OnSchedule` handlers with default start time and one partition.
  *
  * Explicit 2-parameter overload so both `scheduleSpec(handlers) { ... }` and positional
- * `scheduleSpec(handlers, block)` resolve unambiguously in Kotlin and Java.
+ * `scheduleSpec(handlers, block)` resolve unambiguously.
  */
 fun scheduleSpec(
     handlers: List<ProcessorBinding<*>>,
@@ -105,7 +105,7 @@ fun scheduleSpecTests(
  * The specification [scheduleSpec] runs with default options, as a tree of tests for a JUnit `@TestFactory`.
  *
  * Explicit 2-parameter overload so both `scheduleSpecTests(handlers) { ... }` and positional
- * `scheduleSpecTests(handlers, block)` resolve unambiguously in Kotlin and Java.
+ * `scheduleSpecTests(handlers, block)` resolve unambiguously.
  */
 fun scheduleSpecTests(
     handlers: List<ProcessorBinding<*>>,

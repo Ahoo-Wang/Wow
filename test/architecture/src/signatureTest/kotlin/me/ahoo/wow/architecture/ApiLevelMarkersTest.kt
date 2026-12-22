@@ -33,14 +33,8 @@ class ApiLevelMarkersTest {
             .canonicalFile
 
     @Test
-    fun `JavaRowQueries and dataset client declarations should be public without ExperimentalWowApi`() {
-        val methods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaRowQueries")
-        methods.getValue("aggregate").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
-        methods.getValue("aggregateAsync").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
-        val modelMethods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaQueryModels")
-        modelMethods.getValue("datasets").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+    fun `dataset client declarations should be public without ExperimentalWowApi`() {
         listOf(
-            "me/ahoo/wow/client/java/JavaDatasetQueries",
             "me/ahoo/wow/client/DatasetDirectory",
             "me/ahoo/wow/client/DatasetEntry",
         ).forEach { internalName ->

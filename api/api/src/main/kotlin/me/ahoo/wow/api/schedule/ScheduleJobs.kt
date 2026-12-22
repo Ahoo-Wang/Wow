@@ -298,7 +298,7 @@ class ScheduleTick @InternalWowApi constructor(
         return age(now) > maxLateness
     }
 
-    /** [isStale] taking a [java.time.Duration], for Java callers. */
+    /** [isStale] taking a [java.time.Duration]. */
     @JvmOverloads
     fun isStale(
         maxLateness: JavaDuration,

@@ -13,24 +13,16 @@
 
 package me.ahoo.wow.client
 
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
-import me.ahoo.wow.api.read.NodeQueryApi
-import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.read.datasets
 import me.ahoo.wow.api.read.dynamic
-import me.ahoo.wow.client.java.JavaDatasetQueries
-import me.ahoo.wow.client.java.JavaQueryApi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -68,37 +60,5 @@ class HttpDatasetQueriesTest {
         dynamic.name.assert().isEqualTo(sales)
         val nodes = dynamic.list(ListQuery(MatchAllFilter)).toList()
         nodes.single().get("id").stringValue().assert().isEqualTo("o-1")
-    }
-
-    @Test
-    fun `JavaQueryModels exposes JavaDatasetQueries with typed, ObjectNode, name, and dynamic`() {
-        val sales = DatasetName.of("shop", "sales")
-        val typedNode = ClientJson.mapper.createObjectNode().put("id", "o-1")
-        val dynamicDelegate = mockk<DatasetQueries<ObjectNode>> {
-            every { name } returns sales
-            coEvery { single(SingleQuery(MatchAllFilter)) } returns typedNode
-        }
-        val typedDelegate = mockk<DatasetQueries<String>> {
-            every { name } returns sales
-            coEvery { single(SingleQuery(MatchAllFilter)) } returns "row-1"
-            every { dynamic(ObjectNode::class.java) } returns dynamicDelegate
-        }
-        val trusted = mockk<TrustedQueries> {
-            every { datasets(sales, String::class.java) } returns typedDelegate
-            every { datasets(sales, ObjectNode::class.java) } returns dynamicDelegate
-        }
-        val javaModels = JavaQueryApi.of(mockk<NodeQueryApi> { every { trusted() } returns trusted }).trusted()
-
-        val typed: JavaDatasetQueries<String> = javaModels.datasets(sales, String::class.java)
-        typed.name.assert().isEqualTo(sales)
-        typed.single(SingleQuery(MatchAllFilter)).assert().isEqualTo("row-1")
-
-        val fromDynamic: JavaDatasetQueries<ObjectNode> = typed.dynamic(ObjectNode::class.java)
-        fromDynamic.name.assert().isEqualTo(sales)
-        fromDynamic.single(SingleQuery(MatchAllFilter))?.get("id")?.stringValue().assert().isEqualTo("o-1")
-
-        val directObjectNode: JavaDatasetQueries<ObjectNode> = javaModels.datasets(sales)
-        directObjectNode.name.assert().isEqualTo(sales)
-        directObjectNode.single(SingleQuery(MatchAllFilter))?.get("id")?.stringValue().assert().isEqualTo("o-1")
     }
 }

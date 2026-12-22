@@ -22,7 +22,7 @@ A 9.x application installs the plugin of the `v9` branch, which teaches 9.x; thi
 
 | You are | Skill | It delivers | It leaves to others |
 | --- | --- | --- | --- |
-| Developing, reviewing or diagnosing a Wow 10 service in Kotlin or Java: aggregates, rejections, sagas, projections, queries, tests, the Spring Boot host; first adoption too | `wow-develop` | Code and tests; review findings and merge readiness; a root cause, fixed when authorized | 9.x migration (`wow-migrate`), running it in production (`wow-operate`), TypeScript |
+| Developing, reviewing or diagnosing a Wow 10 service in Kotlin: aggregates, rejections, sagas, projections, queries, tests, the Spring Boot host; first adoption too | `wow-develop` | Code and tests; review findings and merge readiness; a root cause, fixed when authorized | 9.x migration (`wow-migrate`), running it in production (`wow-operate`), TypeScript |
 | Deploying, operating, upgrading, rebuilding or troubleshooting a running Wow 10 service or cluster: parked aggregates, subscriptions, snapshot rebuilds, rolling upgrades, the stores, scaling and alerts | `wow-operate` | A triage report or a runbook with its checks; changes once authorized | Domain code (`wow-develop`), 9.x migration (`wow-migrate`), business questions (`wow-data-query`) |
 | Writing TypeScript that calls a Wow service: clients generated from the Manifest, commands with waits, queries and streams, React hooks, CoSec | `wow-client` | Generated or hand-written client code, and the CI check that regenerates it | Service code, view-engine definitions and hosts, 9.x client migration |
 | Answering a business question from a running service's live data | `wow-data-query` | The answer, the read-only queries it ran, and its caveats | Query code (`wow-client`), diagnosing a failing query (`wow-develop`) |
@@ -30,7 +30,7 @@ A 9.x application installs the plugin of the `v9` branch, which teaches 9.x; thi
 | Wiring the view engine into a host application: sources, datasets, the view store, `ViewHost`, routes, commands as actions | `wow-view-host` | Host wiring, with `actionHarness`, `resolveNavigation` and `admit` tests | What a definition declares (`wow-view-definition`) |
 | Moving a 9.x service to Wow 10: source, configuration, HTTP and TypeScript clients, data import, cut-over and rollback | `wow-migrate` | The rewritten source and `migration-map.json`, the data rehearsal's and cut-over's evidence, the rollback plan | First adoption (`wow-develop`), upgrades within 10 |
 
-Pick by the deliverable, not by the components a task mentions. Numbers from live data are `wow-data-query`; a view definition, a system view or a board is `wow-view-definition`; the engine's wiring in a host is `wow-view-host`; TypeScript in an application is `wow-client`; a deployment to run, upgrade, scale or repair is `wow-operate`. In a Kotlin or Java service, work that starts from 9.x source, configuration, clients or data is `wow-migrate`; everything else is `wow-develop`.
+Pick by the deliverable, not by the components a task mentions. Numbers from live data are `wow-data-query`; a view definition, a system view or a board is `wow-view-definition`; the engine's wiring in a host is `wow-view-host`; TypeScript in an application is `wow-client`; a deployment to run, upgrade, scale or repair is `wow-operate`. In a service, work that starts from 9.x source, configuration, clients or data is `wow-migrate`; everything else is `wow-develop`.
 
 ## When they apply
 

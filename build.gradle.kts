@@ -72,9 +72,8 @@ val eshopProjects = listOf("catalog", "basket", "ordering", "inventory", "paymen
     listOf("api", "domain", "server").map { "eshop-$context-$it" }
 } + "eshop-e2e"
 // The quickstart (D217): the sample of documentation/docs/{en,zh}/start/quickstart.md, one module that is its
-// domain and its server, built and tested like the eShop, never published. The Java smoke test (D229 G-8): a domain
-// written in Java, built by the compiler and tested with the test DSL, never published.
-val exampleNames = eshopProjects + "quickstart" + "java-smoke"
+// domain and its server, built and tested like the eShop, never published.
+val exampleNames = eshopProjects + "quickstart"
 val exampleProjects = includedProjects(*exampleNames.map { ":$it" }.toTypedArray())
 
 val codeCoverageReportProject = project(":code-coverage-report")
@@ -90,7 +89,7 @@ val e2eBenchmarkProjects = includedProjects(
 )
 // The modules (documentation/designs/06-modules.md). Every module builds on JDK 21 (decision D29); these stay
 // incubating until their API settles; :architecture (Wow's dependency rules), :routing-spike (spike H2), :lease-spike
-// (spike H6) and the examples (:eshop-*, :quickstart, :java-smoke) are never published.
+// (spike H6) and the examples (:eshop-*, :quickstart) are never published.
 val moduleProjects = listOf(
     "annotations", "api", "manifest", "query-api", "spi", "kernel", "runtime", "reactor", "query", "query-tck",
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
@@ -227,7 +226,7 @@ val checkShards = mapOf(
         ":console-relay", ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
         ":analytics-insights-server",
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
-        ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
+        ":eshop-payment-server", ":quickstart", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",
     ),
     "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud", ":gateway-affinity"),

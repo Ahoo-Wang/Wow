@@ -22,7 +22,7 @@ description: 安装七个 Wow Agent Skills，为手头的工作选择合适的�
 
 | 你在做的事 | Skill | 交付物 | 留给其他 Skill |
 | --- | --- | --- | --- |
-| 用 Kotlin 或 Java 开发、审查或诊断 Wow 10 服务：聚合、拒绝、Saga、投影、查询、测试、Spring Boot 宿主；也包括首次采用 | `wow-develop` | 代码与测试；审查结论与合并准备度；根因，经授权后修复 | 9.x 迁移（`wow-migrate`）、生产运维（`wow-operate`）、TypeScript |
+| 用 Kotlin 开发、审查或诊断 Wow 10 服务：聚合、拒绝、Saga、投影、查询、测试、Spring Boot 宿主；也包括首次采用 | `wow-develop` | 代码与测试；审查结论与合并准备度；根因，经授权后修复 | 9.x 迁移（`wow-migrate`）、生产运维（`wow-operate`）、TypeScript |
 | 部署、运维、升级、重建或排障运行中的 Wow 10 服务或集群：停放的聚合、订阅、快照重建、滚动升级、各存储、扩缩容与告警 | `wow-operate` | 排障结论，或带检查步骤的 Runbook；变更经授权后执行 | 领域代码（`wow-develop`）、9.x 迁移（`wow-migrate`）、业务数据问答（`wow-data-query`） |
 | 编写调用 Wow 服务的 TypeScript：从 Manifest 生成的客户端、带等待的命令、查询与流、React hooks、CoSec | `wow-client` | 生成的或手写的客户端代码，以及在 CI 中重新生成它的检查 | 服务端代码、视图引擎的定义与宿主、9.x 客户端迁移 |
 | 用运行中服务的实时数据回答业务问题 | `wow-data-query` | 答案、它运行的只读查询，以及注意事项 | 查询代码（`wow-client`）、诊断失败的查询（`wow-develop`） |
@@ -30,7 +30,7 @@ description: 安装七个 Wow Agent Skills，为手头的工作选择合适的�
 | 把视图引擎接到宿主应用：数据源、数据集、视图存储、`ViewHost`、路由、把命令作为操作 | `wow-view-host` | 宿主接线，以及 `actionHarness`、`resolveNavigation` 和 `admit` 测试 | 定义声明什么（`wow-view-definition`） |
 | 把 9.x 服务迁到 Wow 10：源码、配置、HTTP 与 TypeScript 客户端、数据导入、切换与回退 | `wow-migrate` | 改写后的源码与 `migration-map.json`、数据演练与切换的证据、回退方案 | 首次采用（`wow-develop`）、10 之内的升级 |
 
-按交付物选择，而不是按任务提到的组件选择。来自实时数据的数字选 `wow-data-query`；视图定义、系统视图或仪表盘选 `wow-view-definition`；引擎在宿主中的接线选 `wow-view-host`；应用中的 TypeScript 选 `wow-client`；要运行、升级、扩缩容或修复的部署选 `wow-operate`。在 Kotlin 或 Java 服务中，起点是 9.x 源码、配置、客户端或数据的工作选 `wow-migrate`；其余一切选 `wow-develop`。
+按交付物选择，而不是按任务提到的组件选择。来自实时数据的数字选 `wow-data-query`；视图定义、系统视图或仪表盘选 `wow-view-definition`；引擎在宿主中的接线选 `wow-view-host`；应用中的 TypeScript 选 `wow-client`；要运行、升级、扩缩容或修复的部署选 `wow-operate`。在服务中，起点是 9.x 源码、配置、客户端或数据的工作选 `wow-migrate`；其余一切选 `wow-develop`。
 
 ## 何时适用 {#when-they-apply}
 

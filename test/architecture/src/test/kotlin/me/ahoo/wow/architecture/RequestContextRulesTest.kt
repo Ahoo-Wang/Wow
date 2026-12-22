@@ -60,7 +60,7 @@ class RequestContextRulesTest {
                 suspend fun whole() = scope.launch(requestContext() + CoroutineName("whole")) { work() }
                 suspend fun children() = coroutineScope { launch { work() }; async { work() }.await() }
                 suspend fun wholeBody() = ServerResponse.ok().bodyAndAwait(rows.flowOn(requestContext()))
-                fun named() = JavaFlows.async { work() }
+                fun named() = Lookups.async { work() }
                 fun subscribe(listener: Listener) = listeners.add(listener)
                 """.trimIndent(),
             )

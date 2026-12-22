@@ -51,7 +51,7 @@ internal class UnavailableQueryStorageAdapter(val message: String) : QueryStorag
  * path, the capabilities its native structures can execute and the physical location each binds to, with the
  * projection and response locations; and the storage's model-wide support. Which native types, index kinds or
  * mapping options prove a capability is the storage's knowledge; what a logical value must be for a capability to
- * apply at all is the Catalog's. An adapter builds them with [build] (or [builder] from Java).
+ * apply at all is the Catalog's. An adapter builds them with [build] or [builder].
  */
 @WowSpi
 class QueryStorageFacts @InternalWowApi constructor(
@@ -166,7 +166,7 @@ class QueryStorageFacts @InternalWowApi constructor(
     }
 
     companion object {
-        /** A [Builder] of a model's facts, as a Java adapter builds them. */
+        /** A [Builder] of a model's facts. */
         @JvmStatic
         fun builder(): Builder = Builder()
 

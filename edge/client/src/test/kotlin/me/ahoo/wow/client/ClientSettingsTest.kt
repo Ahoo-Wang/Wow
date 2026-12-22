@@ -304,6 +304,7 @@ class ClientSettingsTest {
     @Test
     fun `a retry policy should wait Retry-After within its bound, else its doubling backoff`() {
         val policy = RetryPolicy.of(maxAttempts = 4, maxRetryAfter = 2.seconds, backoff = 100.milliseconds)
+        RetryPolicy.of(4, java.time.Duration.ofSeconds(2), java.time.Duration.ofMillis(100)).assert().isEqualTo(policy)
         policy.delayBefore(1, null).assert().isEqualTo(100.milliseconds)
         policy.delayBefore(3, null).assert().isEqualTo(400.milliseconds)
         policy.delayBefore(1, 2.seconds).assert().isEqualTo(2.seconds)

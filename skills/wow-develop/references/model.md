@@ -86,7 +86,7 @@ class Account(private val state: AccountState) {
 
 ## Rejections and error codes
 
-- Reject with `reject(code, message)` (`me.ahoo.wow.api.decide`; it throws a `RejectedException`, which the kernel answers as the rejection), or `Decision.reject(code, message)` from a function returning `Decision`; Java throws `RejectedException(Rejection.of(code, message))`. A domain-originated `require` / `requireNotNull` (exact `IllegalArgumentException`, not a subclass and not from JDK/stdlib/libraries) answers `wow.command.invalid` (400). `check`, `checkNotNull`, `error` (`IllegalStateException`), and any other exception thrown by decide are failures (`wow.command.failed`), answered as 500, the read API's errors included.
+- Reject with `reject(code, message)` (`me.ahoo.wow.api.decide`; it throws a `RejectedException`, which the kernel answers as the rejection), or `Decision.reject(code, message)` from a function returning `Decision`. A domain-originated `require` / `requireNotNull` (exact `IllegalArgumentException`, not a subclass and not from JDK/stdlib/libraries) answers `wow.command.invalid` (400). `check`, `checkNotNull`, `error` (`IllegalStateException`), and any other exception thrown by decide are failures (`wow.command.failed`), answered as 500, the read API's errors included.
 - Codes: `@ErrorCode(description, status = 422)` on a `const val String` in an `object` nested in the `@AggregateRoot` class, by local name (`const val EMPTY = "empty"`); the compiler and the kernel name it `<context>.<aggregate>.empty`. A code with a dot is full (`<context>.<code>` for a context-wide one). Never the `wow.` prefix; each code once per module. Peers compare with the api's generated `<Context>Contract.<Aggregate>.Errors.<NAME>`.
 - A code is for a rule that needs the state or the caller (not the owner, not found, empty, insufficient); a rule about the command alone is a constraint on its class, with no code.
 - Choose the status for the caller: 422 (the default) for a rule the request breaks, 409 for a conflict with the current state. The framework's own codes are in `FrameworkCodes` (`me.ahoo.wow.api.result`); a domain does not reject with them.
@@ -120,6 +120,6 @@ Events are permanent. Change one only so that every stored version still reads:
 - `@AggregateRoot(retiredEvents = [...])` for an event no longer produced: stored ones are skipped on load, their streams still a version.
 - The service module's `check` (`checkWowManifest`) compares the Manifest with its baseline and fails a break, and any change the baseline does not record yet (an event's schema changed without a revision, a removed event without retiring it). Update the baseline only for an intended, reviewed change.
 
-## Java domains
+## Language
 
-A module of Java sources applies `kotlin("jvm")` beside `id("me.ahoo.wow")` (the generated models are Kotlin). Java decide functions return an event or a `Decision` from `Decision.events(…)`, `Decision.reject(code, message)`, `Decision.NoOp.INSTANCE`; `@ErrorCode` goes on a `public static final String` field. Java cannot call the `suspend` APIs (`DecideScope.reserve`, `SagaContext.call`), and the test DSL is Kotlin only. State and event classes need public getters or record components.
+Write the domain, its tests and the code that calls it in Kotlin; a domain written in Java is not supported. A command, an event or a state may hold a library's Java type, which needs public getters or record components for Wow's JSON to write it.
