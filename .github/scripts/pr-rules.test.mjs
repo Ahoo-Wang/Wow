@@ -308,10 +308,6 @@ test('every rule file and design page has its limit', () => {
   assert.ok(pages.length > 10);
   for (const [page, limit] of pages)
     assert.equal(limitOf(`${designs}/${page}`), limit * 1024, page);
-  assert.equal(
-    limitOf(`${designs}/2026-12-15-dataset-insights-design.md`),
-    undefined,
-  );
 });
 
 test('no file grows over its limit, and one that is over it may stay or shrink', () => {

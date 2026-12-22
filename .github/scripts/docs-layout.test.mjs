@@ -29,7 +29,6 @@ const allowed = [
   'wow-core/README.zh-CN.md',
   'documentation/docs/en/guide/index.md',
   'documentation/designs/00-architecture.md',
-  'documentation/designs/2026-10-26-security-review-design.md',
   'documentation/designs/README.md',
   'typescript/wow-view-engine/docs/design/ui/theme.md',
   'typescript/storybook/docs/scenarios.md',
@@ -210,7 +209,6 @@ test('a test, script, workflow or page that is named exists', t => {
       ].join('\n'),
       'core/kernel/src/Kernel.kt':
         '// v10-local-baseline.md, documentation/designs/02-write.md §3',
-      [`${DESIGNS}/decisions.md`]: '| D1 | `LongGoneTest` |',
     }),
   );
   assert.deepEqual(

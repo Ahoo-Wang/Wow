@@ -23,8 +23,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 
 /**
- * The request facts the edge records: the listed headers and, on the public port, the client's address and `User-Agent`
- * (09 §17 G-10); the caller's application (decision D232) is admission's (`CallerAdmission.factsOf`).
+ * The request facts the edge records: the listed headers and, on the public port, the client's address and `User-Agent`;
+ * the caller's application (decision D232) is admission's (`CallerAdmission.factsOf`).
  */
 class RequestFactsTest {
     private val statuses = ErrorStatuses(cartManifest(), emptyMap())

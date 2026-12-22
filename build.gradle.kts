@@ -1052,8 +1052,8 @@ configure(publishProjects) {
 }
 
 // A module's test fixtures (`:runtime`'s, say) are for Wow's own modules and stay unpublished: the published TCKs are
-// `:tck`, `:query-tck` and `:tck-containers` (09-capability-parity.md §11, review R3.3-2). `java-test-fixtures` would add
-// them to the `java` component, so the release would build and ship a `-test-fixtures` jar.
+// `:tck`, `:query-tck` and `:tck-containers`. `java-test-fixtures` would add them to the `java` component, so the release
+// would build and ship a `-test-fixtures` jar.
 configure(releaseProjects) {
     pluginManager.withPlugin("java-test-fixtures") {
         val java = components["java"] as AdhocComponentWithVariants

@@ -285,7 +285,7 @@ test('a path under the retired example directory is reported, packages, routes a
     'ci.sh': `docker build local|${retired}eshop/basket\n`,
     'link.md': `https://github.com/Ahoo-Wang/Wow/tree/main/${retired}eshop\n`,
     'Kept.kt': `package path me/ahoo/wow/${retired}eshop; GET /${retired}cart; examples/eshop\n`,
-    'documentation/designs/decisions.md': `${retired}eshop\n`,
+    'documentation/designs/00-architecture.md': `${retired}eshop\n`,
     'skills/wow-migrate/evals/h5-inputs/README.md': `${retired}example-api\n`,
     'logo.png': `${retired}x`,
   };
@@ -294,7 +294,7 @@ test('a path under the retired example directory is reported, packages, routes a
     { file: 'README.md', line: 1 },
     { file: 'ci.sh', line: 1 },
     { file: 'link.md', line: 1 },
-    { file: 'documentation/designs/decisions.md', line: 1 },
+    { file: 'documentation/designs/00-architecture.md', line: 1 },
   ]);
 });
 

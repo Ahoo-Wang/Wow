@@ -1,6 +1,6 @@
 # `@ahoo-wang/wow-ai-tools`
 
-Tools over Wow for an assistant, tied to no provider's protocol. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md); why the tools have this shape is in [the design](../../documentation/designs/2026-12-15-view-engine-ai-tools-design.md).
+Tools over Wow for an assistant, tied to no provider's protocol. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md); why the tools have this shape is in [the design](../../documentation/designs/11-ai-tools.md).
 
 ## What an entry may not load
 

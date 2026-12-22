@@ -29,7 +29,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** The state and event payloads masked by their Manifest schemas, as a snapshot query masks its records (09 §17 G-2). */
+/** The state and event payloads masked by their Manifest schemas, as a snapshot query masks its records. */
 class PayloadMasksTest {
     private val manifest = Manifest(
         contexts = listOf(
