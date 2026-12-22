@@ -81,9 +81,9 @@ class ClusterReadersTest {
             when (path) {
                 "/eshop-catalog/product/snapshot/query" -> {
                     val record = productSnapshot("mug", "8.50", "PUBLISHED")
-                    200 to if (bareArray) "[$record]" else """{"list":[$record]}"""
+                    200 to if (bareArray) "[$record]" else """{"list":[$record],"limited":false}"""
                 }
-                "/eshop-catalog/product/events/query" -> 200 to """{"list":[${productEventStream("mug")}]}"""
+                "/eshop-catalog/product/events/query" -> 200 to """{"list":[${productEventStream("mug")}],"limited":false}"""
                 else -> 404 to NOT_FOUND_JSON
             }
         }) { shop ->
@@ -121,7 +121,10 @@ class ClusterReadersTest {
         withServer({ method, path, body, _ ->
             if (method == "POST") seenBodies += body
             when (path) {
-                "/ops/parked/snapshot/query" -> 200 to """{"list":[${parkedSnapshot("parked-1", "exhausted", 1_700_000_000L)}]}"""
+                "/ops/parked/snapshot/query" -> {
+                    val parked = parkedSnapshot("parked-1", "exhausted", 1_700_000_000L)
+                    200 to """{"list":[$parked],"limited":false}"""
+                }
                 "/ops/parked/parked-1/state" -> 200 to parkedSnapshot("parked-1", "resolved", 1_700_000_000L)
                 "/ops/parked/missing/state" -> 404 to NOT_FOUND_JSON
                 else -> 404 to NOT_FOUND_JSON
