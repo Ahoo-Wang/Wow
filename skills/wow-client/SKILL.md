@@ -1,6 +1,6 @@
 ---
 name: "wow-client"
-description: "Write TypeScript code that calls Wow V10 services: clients generated from the service's Manifest with wow-generator, @ahoo-wang/wow-client commands with wait plans, state reads, snapshot/events/dataset queries and the filter and aggregation DSL, exact numbers, problem+json errors, CoSec, @ahoo-wang/wow-react hooks. Exclude Kotlin/Java services, view-engine definitions and hosts, 9.x client migration (wow-migrate), and developing these packages inside the Wow repository."
+description: "Write TypeScript code that calls Wow V10 services: clients generated from the service's Manifest with wow-generator, @ahoo-wang/wow-client commands with wait plans, state reads, snapshot/events/dataset queries and the filter and aggregation DSL, exact numbers, problem+json errors, CoSec, @ahoo-wang/wow-react hooks. Exclude Kotlin services, view-engine definitions and hosts, 9.x client migration (wow-migrate), and developing these packages inside the Wow repository."
 ---
 
 # wow-client
@@ -10,7 +10,7 @@ The job: an application written in TypeScript has to send a Wow V10 service comm
 ## Scope
 
 - Downstream TypeScript code that imports `@ahoo-wang/wow-client`, `@ahoo-wang/wow-react` or `@ahoo-wang/wow-generator`, or is asked to call a Wow service.
-- Not: Kotlin or Java code (`wow-develop`); view definitions and hosts (`wow-view-definition`, `wow-view-host`); answering a data question (`wow-data-query`); an application still on `@ahoo-wang/fetcher-wow`, `@ahoo-wang/fetcher-generator` or the 9.x `@ahoo-wang/wow-client` (`wow-migrate`); the packages themselves inside the Wow repository.
+- Not: a service's Kotlin code (`wow-develop`); view definitions and hosts (`wow-view-definition`, `wow-view-host`); answering a data question (`wow-data-query`); an application still on `@ahoo-wang/fetcher-wow`, `@ahoo-wang/fetcher-generator` or the 9.x `@ahoo-wang/wow-client` (`wow-migrate`); the packages themselves inside the Wow repository.
 
 ## Workflow
 
@@ -43,7 +43,7 @@ Confirm every signature in the installed typings (`node_modules/@ahoo-wang/wow-c
 
 ## Related Skills
 
-- $wow-develop: the Kotlin/Java service behind the client.
+- $wow-develop: the Kotlin service behind the client.
 - $wow-view-host and $wow-view-definition: views over the same query routes.
 - $wow-data-query: answering a question from the data instead of writing code.
 - $wow-migrate: an application moving from 9.x clients.

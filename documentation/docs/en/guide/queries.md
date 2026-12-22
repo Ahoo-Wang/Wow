@@ -48,7 +48,7 @@ rows.map { it.state.price }.assert().containsExactly(BigDecimal("5.00"), BigDeci
 | `countQuery { }` | How many match, with whether the count is exact |
 | `aggregationQuery { }` | Groups and metrics: terms, histograms, dates; count, sum, average, … |
 
-The DSL is how Kotlin builds a query; Java, which has no DSL, builds the same types with their factories, such as `ListQuery.of(filter)` and `Sort.of(field, Sort.Direction.ASC)`. The query types are plain values: compare them, but build a changed one anew rather than copying it.
+The DSL builds the query types, which are plain values: compare them, but build a changed one anew rather than copying it.
 
 A list read whole is bounded by its limit. To read every row of a large result, stream it: `stream(query)` reads keyset chunks, each its own query, and gives each row a position from which the same query can go on, on this node or another.
 
@@ -186,7 +186,7 @@ sms.send(customer.state.phone, text)
 - **Peers.** A handler's `revealed()` queries ask a peer for its `DISPLAY` values too (`Wow-Reveal`, on its internal port). The peer answers them raw unless it turns `wow.query.sensitivity.display-shared` off, and then refuses with 403 rather than answer masked; a peer reached in user mode reads for an end user and refuses. Wow does not authenticate services on the internal port, so whoever reaches it can ask the same ([`DISPLAY` values on the internal port](../operate/security#display-values-on-the-internal-port)).
 - **Audit.** Each revealing read is recorded as one: its audit names the fields it returned raw (`revealedFields`) apart from those it masked, from the schema that masked them: the type's snapshot queries', or the Manifest's for a type whose snapshots are not queried. A state read names its state's fields (`state.<path>`), a trace its states' and its events' bodies' (`events.body.<path>`, as the events model names them). An events query and a trace also name the fields of each scheduled command they return (`events.body.command.<path>`), from the schema of the command type its schedule names.
 
-Masking a `DISPLAY` value is a display control, not secrecy: filters and sorts do not compare its raw value unless `wow.query.sensitivity.display-comparable` is turned on (in which case range conditions can approach the raw value), and `@Sensitive` governs what queries and reads return, not what Wow stores ([Where masking stops](#where-masking-stops)). Why the word must be said all the same: the result of a trusted read often goes straight into a response, so a read that revealed by default would leak a field the day it is marked `DISPLAY`. Never return revealed queries' results to a caller. Java code writes `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`.
+Masking a `DISPLAY` value is a display control, not secrecy: filters and sorts do not compare its raw value unless `wow.query.sensitivity.display-comparable` is turned on (in which case range conditions can approach the raw value), and `@Sensitive` governs what queries and reads return, not what Wow stores ([Where masking stops](#where-masking-stops)). Why the word must be said all the same: the result of a trusted read often goes straight into a response, so a read that revealed by default would leak a field the day it is marked `DISPLAY`. Never return revealed queries' results to a caller.
 
 ### A secret a service reads back {#a-secret-a-service-reads-back}
 

@@ -14,7 +14,7 @@ Pick the path that matches what you came to do. Each lists the pages to read in 
 3. [Concepts](../concepts/): the log, the write path, subscriptions, read models and the contract.
 4. [Tutorial](./tutorial): two contexts working together, from a basket to an order.
 
-## Building a service in Kotlin or Java
+## Building a service in Kotlin
 
 1. [Quickstart](./quickstart), or [Add Wow to an Existing Service](./existing-project).
 2. [Guide](../guide/): aggregates and rejections, sagas, projections, reading and querying, calling other services, testing, and the Spring Boot host.

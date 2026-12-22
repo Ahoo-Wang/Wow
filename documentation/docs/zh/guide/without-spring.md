@@ -23,8 +23,6 @@ val client = WowClient.service(
 client.commands.of(caller).wait(SubmitOrder(items), to = OrderingContract.Order.ref(tenant, orderId))
 ```
 
-  Java 代码通过 `JavaCommandClient.of(client.commands)` 和 `JavaQueryApi.of(client.queries)` 使用它（[调用其他服务](./calling-services)）。
-
 ## 仍然需要宿主的部分 {#what-still-takes-the-host}
 
 提供服务，即它的路由、带订阅、定时器和集群的节点，以及它的读取侧，是许多部分的组合；在 10.0 中，组合它们的类是内部 API（`@InternalWowApi`）：服务节点、查询引擎，以及提供状态读取和查询的读取门面。应用不选择使用内部 API 就无法用它们构建节点，而任何版本都不承诺保留内部 API（[API 级别](../reference/api-levels)）。HTTP 路由 `wow-http` 构建在 Spring WebFlux 之上。

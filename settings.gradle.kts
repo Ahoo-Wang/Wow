@@ -259,8 +259,6 @@ project(":eshop-e2e").projectDir = file("examples/eshop/e2e")
 // The quickstart (decision D217): the sample the quickstart page shows, one module, its domain and its server.
 include(":quickstart")
 project(":quickstart").projectDir = file("examples/quickstart")
-include(":java-smoke")
-project(":java-smoke").projectDir = file("examples/java-smoke")
 // The 10.x side of the end-to-end architecture benchmark (decision D224): the twin benchmark domain
 // and its server on Wow modules only. Never published.
 include(":benchmark-server")

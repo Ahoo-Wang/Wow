@@ -21,9 +21,8 @@ import org.gradle.util.GradleVersion
 import java.util.Properties
 
 /**
- * `me.ahoo.wow`: builds a domain module ([DomainRole.domain]). It needs the Kotlin JVM plugin (`kotlin("jvm")`), also
- * for a module of Java sources only: KSP processes the module's Java sources within the Kotlin compilation, and the
- * models it generates are Kotlin. A module that applies this plugin without it fails to configure, naming the fix,
+ * `me.ahoo.wow`: builds a domain module ([DomainRole.domain]). It needs the Kotlin JVM plugin (`kotlin("jvm")`):
+ * KSP runs within the Kotlin compilation, and the models it generates are Kotlin. A module that applies this plugin without it fails to configure, naming the fix,
  * instead of building without models. It
  *
  * - adds `platform("me.ahoo.wow:wow-bom:<plugin version>")` and `me.ahoo.wow:wow-kernel` to `implementation`, the
@@ -209,8 +208,7 @@ class WowPlugin : Plugin<Project> {
         internal fun missingKotlinJvm(path: String, id: String = ID): String =
             "Project '$path' applies the Wow plugin ($id) without the Kotlin JVM plugin " +
                 "(org.jetbrains.kotlin.jvm), so it would compile no Wow models: the Wow compiler runs as a KSP " +
-                "processor of the Kotlin compilation. Apply kotlin(\"jvm\") in the module as well; a module of " +
-                "Java sources only needs it too, and its Java sources are then processed."
+                "processor of the Kotlin compilation. Apply kotlin(\"jvm\") in the module as well."
 
         /** The version of KSP the markers of the domain and service plugins bring, which [missingKsp] names. */
         internal val kspVersion: String by lazy { properties.getProperty("kspVersion") }

@@ -163,8 +163,8 @@ class Hop @InternalWowApi constructor(
  * taken as asked, so a snapshot hop the aggregate cannot reach is rejected at admission rather than left to time out.
  * [within] keeps the mark.
  *
- * Build a plan with [of] or take one of the constants, and give it a timeout with [within] (from Java, its
- * `java.time.Duration` overload); read it back with [javaTimeout]. Fields may be added, so the
+ * Build a plan with [of] or take one of the constants, and give it a timeout with [within] (it takes
+ * a `java.time.Duration` too); read it back with [timeout] or [javaTimeout]. Fields may be added, so the
  * constructor is internal to Wow.
  */
 class WaitPlan @InternalWowApi constructor(

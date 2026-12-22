@@ -90,4 +90,4 @@ V10 改变了路由、请求头、错误和客户端包，并且不保留兼容�
 5. 搜索类型检查看不到的东西：9.x 错误码、`bodyType`、fetch 中的 9.x 路径、网关规则和 CoSec 策略、不带时区或仍写 9.x `zoneId` 的相对时间、对精确数字的算术。
 6. 在开发或预发环境中，让应用对着 V10 服务运行：一条带等待的命令、一次状态读取、一次查询，以及一次展示给用户的拒绝。
 
-调用 9.x 服务路由的 Kotlin 和 Java 调用方，即 `wow-apiclient` 和 `CommandGateway`，改用 `CommandClient` 和 `QueryApi` 客户端（[调用其他服务](../guide/calling-services)）。
+调用 9.x 服务路由的 JVM 调用方，即 `wow-apiclient` 和 `CommandGateway`，改用 `CommandClient` 和 `QueryApi` 客户端（[调用其他服务](../guide/calling-services)）。

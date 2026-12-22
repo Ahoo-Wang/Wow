@@ -170,7 +170,7 @@ test('main sources are Kotlin and Java main code and the packages’ sources, no
   for (const path of [
     KT,
     TS,
-    'examples/java-smoke/src/main/java/A.java',
+    'core/kernel/src/main/java/A.java',
     'typescript/wow-react/src/a.tsx',
   ])
     assert.ok(isMainSource(path), path);

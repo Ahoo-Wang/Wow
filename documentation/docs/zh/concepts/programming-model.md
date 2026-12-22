@@ -73,7 +73,7 @@ after 钩子在命令函数之后、在同一个状态上运行，可以往同�
 
 ## 两种写法 {#two-ways-to-write-it}
 
-服务的领域模型在 Kotlin 或 Java 类上用注解来写。编译器在构建期同时读取 Kotlin 和 Java 源码，生成运行时绑定代码（`ModelProvider`）与 Manifest 片段，供宿主、HTTP 路由、OpenAPI、生成的客户端和兼容性检查使用；运行时不扫描，也不经反射调用。
+服务的领域模型在 Kotlin 类上用注解来写。编译器在构建期读取模块的源码，生成运行时绑定代码（`ModelProvider`）与 Manifest 片段，供宿主、HTTP 路由、OpenAPI、生成的客户端和兼容性检查使用；运行时不扫描，也不经反射调用。
 
 面向内核级嵌入与单元测试（`aggregateSpec`），`wow-kernel` 也提供了 Kotlin 的 Decider DSL（`aggregate(...)` / `AggregateModelBuilder`），无需 KSP 即可用代码构造同一个 `AggregateModel`。如果要在完整的 Wow 服务中对外提供用 DSL 构造的模型，需要手写 `ModelProvider` 和 Manifest 片段，因此服务领域统一使用注解写法。
 

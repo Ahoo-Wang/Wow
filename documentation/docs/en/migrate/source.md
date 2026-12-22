@@ -356,7 +356,7 @@ In 9.x, sibling `whenCommand` calls inside one `on { … }` or `givenEvent(…) 
 | An event's `aggregateId`, `version`, `commandId`, `requestId`, `header` | `expectEventEnvelope<E> { ref.id; version; commandId; requestId; headers }` |
 | An event's operator and create time | `expectEventEnvelope<E> { operator; commitTime }`, for a command that committed one event |
 | `expectState { … }`, `expectState(Consumer)` | `expectState { … }` or `expectState(expected)` |
-| Every `Consumer` and `Class` overload | Removed: the test DSL is Kotlin only, and a Java domain is tested with it ([Write the Domain in Java](../guide/java#test-it)). A `Consumer` overload beside each lambda would make Kotlin's calls ambiguous |
+| Every `Consumer` and `Class` overload | Removed: the test DSL is Kotlin only. A `Consumer` overload beside each lambda would make Kotlin's calls ambiguous |
 | `expectStateAggregate { aggregateId }` | The spec's `id` |
 | `expectStateAggregate { version }` | `expectVersion(n)`: the committed version, or the version the aggregate stayed at when the command appended nothing |
 | `expectStateAggregate { deleted }` | `expectDeleted()` |
@@ -399,7 +399,7 @@ Some 9.x constructs have no V10 form. The Skill reports each one the service use
 - custom routes, methods and path or header variables: clients and gateway rules change;
 - `bindingErrors`, `@VoidCommand`, `@Order`, and swagger annotations, with one exception: the `title` and `description` of a `@Schema` are read as the summary and the description of the class or property it stands on ([Document its fields](../guide/aggregates#document-its-fields)), so those words need no rewriting; everything else of `@Schema`, and every other swagger annotation, has no V10 form;
 - a 9.x Redis event store: the data tool reads MongoDB only;
-- Java tests on `AggregateVerifier`, and Java calls of `suspend` APIs (`DecideScope.reserve`, `SagaContext.call`): Kotlin only;
+- a domain written in Java, its tests on `AggregateVerifier` included: not supported, so it is rewritten in Kotlin;
 - Jackson modules found on the class path, and fields without public getters: `WowJson` applies neither;
 - the host's Jackson settings: Wow's JSON is its own mapper, so `spring.jackson.*`, a Jackson customizer bean and an `ObjectMapper` or `JsonMapper` bean reach none of what Wow reads and writes, a command's body included. A 9.x service that read enum values case-insensitively through its Spring configuration refuses `"paid"` for `PAID`; a property that should accept any case says so itself, `@field:JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_VALUES])` (on the enum class it has no effect);
 - a client that sent a value of another JSON kind than its property's, `"7"` for a number, `1` for a `String`, `1.5` for an integer: 9.x's JSON coerced it, Wow's refuses it as `wow.command.malformed`, naming the property ([JSON Values](../reference/json-values)). The client sends the form the Manifest's schema gives;

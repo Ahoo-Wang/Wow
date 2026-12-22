@@ -98,7 +98,7 @@ fun <S : Any> aggregateSpec(
  * Specifies an aggregate's behaviour with default id, caller, tenant, start time and no access policy.
  *
  * Explicit 2-parameter overload so both `aggregateSpec(model) { ... }` and positional `aggregateSpec(model, block)`
- * resolve unambiguously in Kotlin and Java.
+ * resolve unambiguously.
  */
 fun <S : Any> aggregateSpec(
     model: AggregateModel<S>,
@@ -149,7 +149,7 @@ fun <S : Any> aggregateSpecTests(
  * The specification [aggregateSpec] runs with default options, as a tree of tests for a JUnit `@TestFactory`.
  *
  * Explicit 2-parameter overload so both `aggregateSpecTests(model) { ... }` and positional
- * `aggregateSpecTests(model, block)` resolve unambiguously in Kotlin and Java.
+ * `aggregateSpecTests(model, block)` resolve unambiguously.
  */
 fun <S : Any> aggregateSpecTests(
     model: AggregateModel<S>,

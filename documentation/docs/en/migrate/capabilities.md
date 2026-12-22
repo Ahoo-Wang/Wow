@@ -18,7 +18,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | 9.x capability | In V10 | Notes |
 | --- | --- | --- |
 | Command gateway: send, wait, execute | Kept | Coroutine-based; results arrive as a flow of command results. |
-| Reactor-shaped command gateway | 10.x | Not in 10.0; planned only if needed. Call the gateway from coroutines (or convert the flow with `.asFlux()`), or from Java through the client's `CompletableFuture` facade. Handlers may still return `Mono` or `Flux`. |
+| Reactor-shaped command gateway | 10.x | Not in 10.0; planned only if needed. Call the gateway from coroutines (or convert the flow with `.asFlux()`). Handlers may still return `Mono` or `Flux`. |
 | Wait stages `SENT`, `PROCESSED`, `SNAPSHOT`, `PROJECTED`, `EVENT_HANDLED`, `SAGA_HANDLED` | Replaced | Three stages, `accepted`, `committed` and `handled(subscription)`, with `snapshot` as the default, all lowercase on the wire. See [Waiting for outcomes](../concepts/waits). |
 | Wait chain tail headers (`Command-Wait-Tail-*`) | Replaced | A multi-hop `Wow-Wait` plan. |
 | Waiting across contexts | Kept | Signals go straight to the originating node. |
@@ -67,7 +67,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Lifecycle commands: delete, restore, transfer owner or space | Kept | — |
 | `@EntityObject`, `@ValueObject`, `@Order`, `Identifier` | Dropped | — |
 | `@OnError` | Dropped | Return a rejection from decide, with events when the refusal is to be recorded; put compensation in a saga's `@OnRejected` handler. |
-| Domain models written in Java | Kept | The compiler reads Java sources. A Java-friendly test API is planned for 10.x. |
+| Domain models written in Java | Dropped | Not supported: Kotlin is the language of Wow 10, so rewrite the domain in Kotlin as you migrate. A Kotlin domain may still hold a library's Java type in its commands, events or state. |
 | Domain services injected into command functions | Kept | Bound once, through the generated model factory. |
 | Error events (`IgnoreSourcing`) | Replaced | A rejection that carries the events (`reject(code, message, events)`), each with a sourcing function, empty when it changes nothing, and declared in the function's `@OnCommand(produces = […])`; they are committed with the rejection ([Rejections](../guide/rejections#reject-with-events)). |
 | Aggregate with a separate state class | Kept | — |
@@ -184,7 +184,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Aggregate tests | Kept | The V10 test DSL, artifact `wow-test`. |
 | `fork`, `givenState`, `expectError` by type | Kept | — |
 | Saga, projection and reactor tests | Kept | — |
-| Java test API | 10.x | The test DSL is Kotlin-only until then. |
+| Java test API | Dropped | Write the tests in Kotlin with the test DSL. |
 | `TestValidator` | Dropped | — |
 | TCK and Testcontainers fixtures | Kept | One spec per port, and `StoreTck` for a whole store; the bus and dispatcher specs are gone with the buses, the query specs are in `wow-query-tck`, and the fixtures have no Redis. See [From the 9.x TCK](../contribute/backends#from-9x). |
 | `wow-mock` | Dropped | — |

@@ -473,7 +473,6 @@ test('Wow modules skip the TypeScript workflow jobs', () => {
     'examples/eshop/e2e/src/integrationTest/kotlin/A.kt',
     'examples/eshop/README.md',
     'examples/quickstart/src/main/kotlin/A.kt',
-    'examples/java-smoke/src/main/java/A.java',
     'build-logic/wow-gradle-plugin/build.gradle.kts',
     'test/publication-consumer/catalog-api/build.gradle.kts',
   ])
@@ -513,7 +512,6 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'examples/eshop/e2e/build.gradle.kts',
     'examples/eshop/DX-GAPS.md',
     'examples/quickstart/build.gradle.kts',
-    'examples/java-smoke/build.gradle.kts',
     // The end-to-end benchmark against 9.x (D224): its 10.x side is in :check.
     'test/benchmarks/server/build.gradle.kts',
     'test/benchmarks/load/src/main/kotlin/A.kt',

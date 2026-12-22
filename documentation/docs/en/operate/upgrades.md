@@ -188,7 +188,7 @@ Rebuild every module against 10.0.0 and refresh all generated contract artifacts
 
 - **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
 - **Regenerate clients and OpenAPI.** Regenerate every TypeScript client with the matching `@ahoo-wang/wow-generator` and rebuild peer api modules so contract changes (such as reserved aggregate names or result wrapper shapes) are caught at compile time.
-- **Follow compiler and test feedback.** Resolve any Kotlin, Java or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
+- **Follow compiler and test feedback.** Resolve any Kotlin or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
 
 ### The analytics catalog {#the-analytics-catalog}
 

@@ -45,7 +45,7 @@
 | 后端 | `wow-clickhouse` | 数据集查询后端、数仓 Sink（D18、D142） | wow-clickhouse、wow-bi |
 | 后端 | `wow-kafka` | Kafka Router、Sink、Kafka 来源的订阅、跨上下文命令的传输；只依赖 `wow-spi` 与 `kafka-clients`，语义在运行时（D31、D33、D132） | wow-kafka |
 | 边缘 | `wow-http` | 由 Manifest 物化路由、problem+json、SSE、信号入口（D30、D35）；只做协议适配，读的语义在 `wow-query` 与 `wow-runtime`（D231） | wow-webflux、wow-rest-contract |
-| 边缘 | `wow-client` | 无 Spring 的 JVM 位置透明客户端（JDK HttpClient）：类型化 `CommandClient`、`QueryApi` 与 Java 门面；依赖 `wow-api`、`wow-manifest`、`wow-query-api`、`wow-spi`（D257、D293） | wow-apiclient |
+| 边缘 | `wow-client` | 无 Spring 的 JVM 位置透明客户端（JDK HttpClient）：类型化 `CommandClient` 与 `QueryApi`；依赖 `wow-api`、`wow-manifest`、`wow-query-api`、`wow-spi`（D257、D293） | wow-apiclient |
 | 边缘 | `wow-openapi` | Manifest → OpenAPI；swagger 依赖只在这里 | wow-openapi、wow-schema |
 | 集成 | `wow-cosec` | CoSec 身份映射（`CallerResolver`）与命令授权（实验性，D374） | wow-cosec |
 | 集成 | `wow-observability` | 观测接缝的追踪与指标（D289、D326 由 `:opentelemetry` 改名） | wow-opentelemetry |
@@ -162,7 +162,7 @@ extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）
 platform/       console-relay/  console-kit/  ops/  view-store/  analytics/catalog/  analytics/insights/（平台服务、共享中继与控制台组件；只发布 `:ops-api` 与 `:view-store-api`）
-examples/       eshop/（D204）  quickstart/（D217）  java-smoke/
+examples/       eshop/（D204）  quickstart/（D217）
 deploy/         各服务的 Kubernetes 清单与 Helm chart（helm/wow-service 等）
 typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-store  wow-ai-tools（D644）  storybook  integration-test
 documentation/  docs/（文档站）  designs/（本目录）；skills/  build-logic/  config/ 在根目录
@@ -174,7 +174,7 @@ documentation/  docs/（文档站）  designs/（本目录）；skills/  build-l
 
 ## 5. 平台基线
 
-- JVM：最低 21，CI 同时在 25 上测试（D29）；换取虚拟线程（`@Blocking` 派发，D36）与 Java 的 record、sealed、模式匹配。
+- JVM：最低 21，CI 同时在 25 上测试（D29）；换取虚拟线程（`@Blocking` 派发，D36）。
 - 异步：协程（D9）；Reactor 写法由 `wow-reactor` 适配，WebFlux 宿主也经它接入。
 - PostgreSQL 驱动：D27。
 - Maven 坐标：`groupId` 仍是 `me.ahoo.wow`，`artifactId` 与 §2 的模块名相同；不使用 Gradle 特性变体（D44）。

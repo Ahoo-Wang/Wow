@@ -85,7 +85,7 @@ function runOf({
 test('isDokkaInput classifies Kotlin, Java, Gradle, Dokka assets, and workflow changes accurately', () => {
   const triggering = [
     'api/api/src/main/kotlin/me/ahoo/wow/api/Ids.kt',
-    'examples/java-smoke/src/main/java/Demo.java',
+    'api/api/src/main/java/me/ahoo/wow/api/Demo.java',
     'test/test-dsl/src/main/kotlin/me/ahoo/wow/test/AggregateSpec.kt',
     'test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/WowServer.kt',
     'build.gradle.kts',

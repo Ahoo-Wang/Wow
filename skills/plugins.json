@@ -24,7 +24,6 @@
         "saga",
         "aggregate",
         "kotlin",
-        "java",
         "spring-boot",
         "reactor",
         "operations",

@@ -133,7 +133,6 @@ test/benchmarks/            :benchmark-server, :benchmark-search-server, :benchm
 examples/eshop/<context>/   :eshop-<context>-{api,domain,server}: the example, the eShop's five contexts (D159, D204); never published
 examples/eshop/e2e/         :eshop-e2e      The eShop's services end to end on PostgreSQL, Kafka and ClickHouse
 examples/quickstart/        :quickstart     Quickstart sample service
-examples/java-smoke/        :java-smoke     Java domain smoke test
 ```
 
 - Gradle project names and directories carry no `wow-` prefix (`:kernel` in `core/kernel`); the root build sets their jar name and Maven artifactId to `wow-<name>` (D87). `:architecture` forbids including or depending on a deleted 9.x project (`DELETED_9X`).

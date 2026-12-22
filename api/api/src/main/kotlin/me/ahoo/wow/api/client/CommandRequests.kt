@@ -39,7 +39,7 @@ annotation class CommandRequestDsl
  * It is the request a saga's handler returns, and the one every entry that takes a command sends
  * ([SagaContext.call][me.ahoo.wow.api.subscribe.call], [SagaContext.schedule][me.ahoo.wow.api.subscribe.schedule],
  * [CommandClient.send], [CommandClient.wait], [CommandClient.stream]): `context.call(command, id) { ... }` is
- * `context.call(command.toCommandRequest(id) { ... })`. Java builds the same request with [CommandRequest.builder].
+ * `context.call(command.toCommandRequest(id) { ... })`. [CommandRequest.builder] builds the same request.
  *
  * A request is not a command: one already built is passed as it is, and its fields changed with
  * [CommandRequest.toBuilder]; making a request of it fails as [CommandRequest] says.
