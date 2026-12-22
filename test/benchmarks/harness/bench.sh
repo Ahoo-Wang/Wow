@@ -47,6 +47,9 @@
 #          build, such as a baseline's, or test/benchmarks/axon-server/build/install/axon-server for the Axon
 #          comparison), --server-args="<args>" (more arguments for every server, such as --wow.transport=none),
 #          --server-java=<JDK home> (the servers' JDK, 21 at least, for a runtime calibration; by default JAVA_HOME's),
+#          --gateway=round-robin|affinity (a Spring Cloud Gateway before the nodes, the load sent through it alone; the
+#          second routes a command to its partition's owner once wow-gateway-affinity has learnt it, for nodes with
+#          --server-args="--wow.http.route-hint.enabled=true"; its CPU is reported as the process `gateway`),
 #          --no-bus (no Kafka: for servers that use none, such as a Wow node with --wow.transport=none, and Axon's),
 #          --seed-concurrency=32 (accounts opened at once), --seed-unnamed (up only: the accounts are opened without
 #          their ids, each under a request id of its own, and the servers draw the ids; what a creation that names no id
@@ -84,6 +87,8 @@ PUBLIC_PORT=18080
 MONGO_PORT="${WOW_BENCH_MONGO_PORT:-27017}"
 export WOW_BENCH_MONGO_PORT="$MONGO_PORT"
 INTERNAL_PORT=19090
+# The gateway's port (--gateway), above the span of the nodes' ports a session refuses while busy.
+GATEWAY_PORT=18099
 SERVER_PIDS=()
 TARGETS=()
 # Each node's launch (ms since the epoch), and what it was like once it answered: startup.json's entries.
@@ -99,7 +104,7 @@ CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e
 CLICKHOUSE_URL=http://127.0.0.1:18123
 
 usage() {
-  sed -n '14,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '14,65p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -212,7 +217,8 @@ sampler_cpus() {
 
 build() {
   log "building the servers and the load generator"
-  (cd "$REPO" && ./gradlew --console=plain -q :benchmark-server:installDist :benchmark-load:installDist)
+  (cd "$REPO" && ./gradlew --console=plain -q :benchmark-server:installDist :benchmark-load:installDist \
+    :gateway-affinity:installBenchGateway)
 }
 
 down() {
@@ -252,7 +258,7 @@ parse() {
     esac
     OPTIONS="$OPTIONS${argument#--}
 "
-    case " --backend --nodes --label --out --heap --jfr --jfr-settings --settle --accounts --install --server-args --server-java --no-bus --seed-concurrency --seed-unnamed --load-cpus --server-cpus --store-cpus --bus-cpus --prime --reuse --tmpfs --store-write-iops --mongo-cache-gb --sql --dump-every --mode " in
+    case " --backend --nodes --label --out --heap --jfr --jfr-settings --settle --accounts --install --server-args --server-java --no-bus --seed-concurrency --seed-unnamed --load-cpus --server-cpus --store-cpus --bus-cpus --prime --reuse --tmpfs --store-write-iops --mongo-cache-gb --sql --dump-every --mode --gateway " in
       *" $key "*) ;;
       *) PASS+=("$argument") ;;
     esac
@@ -368,6 +374,38 @@ await_node() {
   log "node $n did not start in 120s"; tail -40 "$OUT/node-$n.log" >&2; return 1
 }
 
+# Starts the --gateway before the nodes, on GATEWAY_PORT, its output in $OUT/gateway.log, and sends the load to it
+# alone. The seeding, the check and the prime went to the nodes themselves, so an affinity gateway starts having learnt
+# nothing: the warm-up teaches it. Stopped with the nodes (SERVER_PIDS); its CPU is sampled beside theirs.
+start_gateway() {
+  local mode; mode=$(opt gateway "")
+  [ -n "$mode" ] || return 0
+  case "$mode" in
+    round-robin | affinity) ;;
+    *) log "--gateway is round-robin or affinity, not $mode"; exit 2 ;;
+  esac
+  local install="$REPO/extensions/gateway-affinity/build/install/bench-gateway"
+  if [ ! -d "$install" ]; then log "no $install: run bench.sh build"; exit 2; fi
+  local n nodes=""
+  for n in $(seq 1 "$NODES"); do nodes="${nodes}node-$n=${TARGETS[$((n - 1))]},"; done
+  log "starting the $mode gateway"
+  "$SERVER_JAVA/bin/java" -Xms"$HEAP" -Xmx"$HEAP" -XX:+UseG1GC -cp "$install/classes:$install/lib/*" \
+    me.ahoo.wow.gateway.affinity.bench.BenchGatewayKt --port="$GATEWAY_PORT" --mode="$mode" --nodes="${nodes%,}" \
+    >"$OUT/gateway.log" 2>&1 &
+  local pid=$! attempt
+  SERVER_PIDS+=("$pid")
+  for attempt in $(seq 1 150); do
+    if grep -q '^bench-gateway ready' "$OUT/gateway.log" 2>/dev/null; then
+      TARGET_LIST="http://127.0.0.1:$GATEWAY_PORT"
+      PIDS="$PIDS,gateway:$pid"
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  log "the gateway did not start:"; tail -40 "$OUT/gateway.log" >&2; exit 1
+}
+
 # The measurement mode (#8669) in MODE: clean (the default) or diagnostic. Clean refuses what reads inside the measured
 # phase: the flight recordings, the periodic dumps and the servers' bench.pipeline line.
 mode_guard() {
@@ -475,6 +513,7 @@ setup() {
   PIDS=""
   for n in $(seq 1 "$NODES"); do PIDS="${PIDS}node-$n:${SERVER_PIDS[$((n - 1))]},"; done
   PIDS=${PIDS%,}
+  start_gateway
   # The full versions of the servers' JDK and the load generator's.
   local jvm load_jvm
   jvm=$("$SERVER_JAVA/bin/java" -version 2>&1 | tr '\n' ' ' | sed 's/;/,/g')
@@ -484,7 +523,7 @@ setup() {
   META="backend=$BACKEND;nodes=$NODES;heap=$HEAP;gc=G1;serverJvm=$jvm;loadJvm=$load_jvm;stores=$stores"
   META="$META;storeWriteIops=$(opt store-write-iops "");primed=$primed"
   META="$META;primeSeconds=$prime_seconds;settleSeconds=$settle_seconds;accounts=$ACCOUNTS"
-  META="$META;tmpfs=$(opt tmpfs false);mongoCacheGb=$(opt mongo-cache-gb 2);mode=$MODE"
+  META="$META;tmpfs=$(opt tmpfs false);mongoCacheGb=$(opt mongo-cache-gb 2);mode=$MODE;gateway=$(opt gateway none)"
   if [ "$UP" = true ]; then
     # results/e2e is ignored by git: a fresh checkout has no such directory until a run's output makes one.
     mkdir -p "$(dirname "$SESSION")"
@@ -557,6 +596,7 @@ resume() {
 # Starts a session (see the header): the stores and servers stay up for runs with --reuse until `down`.
 up() {
   parse "$@"
+  if [ -n "$(opt gateway "")" ]; then log "--gateway is for a run or a sweep of its own, not a session"; exit 2; fi
   UP=true
   setup
   trap - EXIT
