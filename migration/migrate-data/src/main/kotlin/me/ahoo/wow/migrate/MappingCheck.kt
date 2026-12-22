@@ -30,9 +30,9 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  * - no stream holds only dropped events, which would leave its version empty (map them with `retire` instead);
  * - every 9.x command name the store records maps to a V10 command of the aggregate, and streams that record none
  *   have a default command;
- * - no instance the map imports has an id V10 refuses ([RefusedIds]), streams that record no tenant, or streams but
- *   none at version 1, where a V10 log starts: the problems list each, by the name the map excludes it by
- *   ([Exclusion.stream]);
+ * - no instance the map imports has an id V10 refuses ([RefusedIds]), streams that record no tenant, or streams that
+ *   are not every version from 1 to their last, as a V10 log holds them: the problems list each, by the name the map
+ *   excludes it by ([Exclusion.stream]);
  * - no instance of an aggregate whose id is its owner's in V10 has streams that record another owner than their id,
  *   or none, which V10 records as no caller's own ([AggregatePlan.ownedAsRecorded], the kernel's rule): the problems
  *   list each, with the owners found, from [check]'s `ownersOf`. A stream that records none the map may fill with its
@@ -368,7 +368,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     /**
      * The warning of [exclusion], the streams of [aggregate]'s instance [id]: excluded with its reason, with the
      * tenants that hold it; or why it leaves nothing out, the store holding no such instance or the map not importing
-     * [aggregate]. The instances whose id V10 refuses, and those with no version-1 stream, are the inventory's; whether
+     * [aggregate]. The instances whose id V10 refuses, and those that lack a version, are the inventory's; whether
      * the store holds another is [tenantsOf]'s.
      */
     private fun streamWarning(
@@ -385,7 +385,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             held[aggregate]?.refusedIds.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
         } else {
             tenantsOf(aggregate, id)
-        } + held[aggregate]?.headless.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
+        } + held[aggregate]?.broken.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
         return if (tenants.isEmpty()) {
             "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
         } else {

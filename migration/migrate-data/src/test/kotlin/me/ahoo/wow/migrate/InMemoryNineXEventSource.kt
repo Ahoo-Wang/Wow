@@ -54,8 +54,9 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
                 .mapValues { it.value.toLong() },
             instancesByTenant = held.filter { it.version == 1 && it.aggregateId.tenantId.isNotBlank() }
                 .groupingBy { it.aggregateId.tenantId }.eachCount().mapValues { it.value.toLong() },
-            headless = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy { it.aggregateId }
-                .filterValues { streams -> streams.none { it.version == 1 } }.mapValues { it.value.size.toLong() },
+            broken = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy({ it.aggregateId }) { it.version }
+                .mapValues { it.value.sorted() }.filterValues { it != (1..it.size).toList() }
+                .mapValues { (_, at) -> NineXVersions(at.size.toLong(), "${at.first()}", "${at.last()}") },
         )
     }
 

@@ -34,7 +34,7 @@ import org.bson.conversions.Bson
  * What the mapping check and `draft-map` count of a 9.x MongoDB event store ([MongoNineXEventSource.inventory]), one
  * collection of [database] at a time: events by type, commands, streams without a command, the sets of event types
  * streams hold, the instances whose id V10 refuses, those that record no tenant, the instances in each tenant, and
- * those with streams but none at version 1.
+ * those whose streams are not every version from 1 to their last.
  */
 internal class MongoNineXInventory(private val database: MongoDatabase) {
     fun inventoryOf(collectionName: String): List<NineXInventory> {
@@ -68,7 +68,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         val refused = refusedIdsOf(collection)
         val tenantless = tenantlessOf(collection)
         val tenants = instancesByTenantOf(collection)
-        val headless = headlessOf(collection)
+        val broken = brokenOf(collection)
         return (events.map { it.first.aggregate() } + commands.map { it.first.aggregate() }).distinct().map { aggregate ->
             val ofAggregate = commands.filter { it.first.aggregate() == aggregate }
             NineXInventory(
@@ -89,7 +89,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 refusedIds = refused[aggregate].orEmpty(),
                 tenantless = tenantless[aggregate].orEmpty(),
                 instancesByTenant = tenants[aggregate].orEmpty(),
-                headless = headless[aggregate].orEmpty(),
+                broken = broken[aggregate].orEmpty(),
             )
         }
     }
@@ -205,12 +205,16 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .mapValues { (_, tenants) -> tenants.toMap() }
 
     /**
-     * The number of streams of each instance with streams but none at version 1, per aggregate, those that record no
-     * tenant or a blank one left out ([tenantlessOf] counts them): every stream, grouped by its instance on its lowest
-     * version, as no index of 9.x tells them apart. The groups may outgrow the memory a stage has, so they may spill to
-     * the disk.
+     * The versions of each instance whose streams are not every version from 1 to their last, per aggregate, those that
+     * record no tenant or a blank one left out ([tenantlessOf] counts them): every stream, grouped by its instance, as no
+     * index of 9.x tells them apart. The versions of an instance are distinct (9.x's unique index), so n of them are 1 to
+     * n when they start at 1, end at n and add up to what 1 to n do: a version missing between, a fraction, and one that
+     * is no number, which adds nothing, each break one of the three. The groups may outgrow the memory a stage has, so
+     * they may spill to the disk.
      */
-    private fun headlessOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<NineXAggregateId, Long>> =
+    private fun brokenOf(
+        collection: MongoCollection<Document>
+    ): Map<NineXAggregate, Map<NineXAggregateId, NineXVersions>> =
         collection.aggregate(
             listOf(
                 Aggregates.match(Filters.regex(TENANT_ID, "\\S")),
@@ -221,23 +225,46 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                         Document("context", "\$$CONTEXT_NAME").append("aggregate", "\$$AGGREGATE_NAME")
                             .append("id", Document("\$ifNull", listOf("\$$AGGREGATE_ID", "")))
                             .append("tenant", "\$$TENANT_ID"),
-                    ).append(FIRST, Document("\$min", "\$$VERSION")).append("count", Document("\$sum", 1)),
+                    ).append(FIRST, Document("\$min", "\$$VERSION")).append(LAST, Document("\$max", "\$$VERSION"))
+                        .append(SUM, Document("\$sum", "\$$VERSION")).append("count", Document("\$sum", 1)),
                 ),
-                Aggregates.match(Filters.ne(FIRST, 1)),
+                Aggregates.match(Filters.expr(BROKEN)),
             ),
-        ).allowDiskUse(true).map { it.get("_id", Document::class.java) to it.count() }.toList()
-            .groupBy({ it.first.aggregate() }) { (id, count) ->
-                NineXAggregateId(id.getString("id"), id.getString("tenant")) to count
+        ).allowDiskUse(true).toList()
+            .groupBy({ it.get("_id", Document::class.java).aggregate() }) { group ->
+                val id = group.get("_id", Document::class.java)
+                NineXAggregateId(id.getString("id"), id.getString("tenant")) to
+                    NineXVersions(group.count(), jsonOf(group[FIRST]), jsonOf(group[LAST]))
             }
             .mapValues { (_, instances) -> instances.toMap() }
+
+    private fun jsonOf(version: Any?): String = NineXBson.toNode(version).toString()
 
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 
     private fun Document.count(): Long = (get("count") as Number).toLong()
 
     internal companion object {
-        /** The lowest version of an instance's streams, as [headlessOf] groups them. */
+        /** The lowest and the highest version of an instance's streams, and what they add up to ([brokenOf]). */
         private const val FIRST = "first"
+        private const val LAST = "last"
+        private const val SUM = "sum"
+
+        /** Whether `count` streams from [FIRST] to [LAST], adding up to [SUM], are not the versions 1 to `count`. */
+        private val BROKEN: Document = Document(
+            "\$or",
+            listOf(
+                Document("\$ne", listOf("\$$FIRST", 1)),
+                Document("\$ne", listOf("\$$LAST", "\$count")),
+                Document(
+                    "\$ne",
+                    listOf(
+                        Document("\$multiply", listOf("\$$SUM", 2)),
+                        Document("\$multiply", listOf("\$count", Document("\$add", listOf("\$count", 1)))),
+                    ),
+                ),
+            ),
+        )
 
         /**
          * The characters an id V10 refuses may begin or end with, more than it refuses: every control character and

@@ -67,11 +67,45 @@ class HeadlessInstancesTest {
         insertHeadless()
         val config = config(NineXExample.MAP_TEXT).toString()
         run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
-        output.toString().lines().single { it.startsWith("PROBLEM example-service.order: these 1 9.x instances") }
-            .assert().endsWith(": \"headless\" (3 streams of the tenants [(0)])")
+        output.toString().lines().single { it.startsWith("PROBLEM example-service.order: the streams of these 1 9.x") }
+            .assert().endsWith(": \"headless\" (3 streams, versions 2 to 4, of the tenant [(0)])")
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         output.toString().assert().doesNotContain("streams imported")
         versionsOf(NineXExample.stream("order-stream-v1.json").aggregateId.id).assert().isEmpty()
+    }
+
+    /**
+     * #10378: a history that lacks a version in the middle, or holds one that is no whole number, by the versions of its
+     * streams, JSON each: `check` names the instance before anything is imported, as one with no version-1 stream.
+     */
+    @Test
+    fun `check fails on a history with a gap, or a version that is no whole number, and on no whole one`() {
+        val broken = mapOf(
+            "gap" to listOf("1", "2", "4"),
+            "text" to listOf("1", "2", "\"3\""),
+            "null" to listOf("1", "2", "null"),
+            "fraction-last" to listOf("1", "2", "2.5"),
+            "fraction-within" to listOf("1", "2.5", "3"),
+        )
+        val whole = mapOf("doubles" to listOf("1.0", "2.0", "3.0"), "one" to listOf("1"))
+        (broken + whole).forEach { (id, versions) ->
+            versions.forEachIndexed { index, version ->
+                val stream = WowJson.mapper.readTree(NineXExample.resource("order-stream-v4.json")) as ObjectNode
+                stream.put("id", "$id-$index").put("aggregateId", id).put("commandId", "c-$id-$index")
+                    .put("requestId", "r-$id-$index")
+                NineXMongoStore.insert(
+                    database,
+                    WowJson.mapper.writeValueAsString(stream).replace("\"version\":4", "\"version\":$version"),
+                )
+            }
+        }
+        val config = config(NineXExample.MAP_TEXT).toString()
+        run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
+        val problem = output.toString().lines().single { it.startsWith("PROBLEM") }
+        broken.keys.forEach { problem.assert().contains("\"$it\" (") }
+        whole.keys.forEach { problem.assert().doesNotContain("\"$it\" (") }
+        run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
+        output.toString().assert().doesNotContain("streams imported")
     }
 
     @Test
