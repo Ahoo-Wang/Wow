@@ -9,7 +9,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 
 ## 检查清单 {#checklist}
 
-- 只有网关能访问公开端口。
+- 只有网关能访问公开端口，除非由服务自己的 CoSec 做决定（[CoSec 在哪里决定](#where-cosec-decides)）。
 - 平台之外永远访问不到内部端口、Kafka 和存储：用网络策略只让平台自己的 Pod 访问它们。`deploy/` 里的网络策略覆盖 MongoDB 和 migrate-data（`deploy/mongodb/networkpolicy.yaml`、`deploy/migrate-data/networkpolicy.yaml`），chart 为每个服务生成它自己的；Kafka 和其他存储的网络策略由平台自己提供。
 - 网关自己写转发头，并去掉客户端发来的 `CoSec-Identity`；它从不把客户端发来的传下去。网关之后的服务显式设置 `server.request.header.forwarded.strategy: web-server`（默认为 `none`）。
 - 如果公开 API 的模式不应对外公开，在网关或 Ingress 上限制 `GET /wow/openapi`，或设置 `wow.http.openapi.enabled: false`（`GET /wow/manifest` 在公开端口上默认关闭）。
@@ -33,7 +33,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 有两个主体前缀保留给框架自己：`service:`（服务身份）和 `system:`（自行发出命令的框架组件）。不是服务身份的调用方，其主体以其中之一开头时（不区分大小写，`System:importer` 也算），在每个路由上都答 403 `wow.auth.forbidden` 并说明这条规则，不论调用方来自哪个解析器；节点的准入也拒绝它，所以应用自己的代码用它以这样的前缀构造的调用方经网关发送命令也会被拒绝；读取侧同样如此：以这样的调用方经节点自己的 `QueryApi` 读取，不论读什么，都在读取任何东西之前得到同样的答复。不是终端用户发出的命令（服务自己的命令、定时器的命令）记录下来的调用方不带主体（`Command.recordedCaller`），所以它的决策以命令所在租户和作用域里的匿名调用方读取；以这个调用方读取对端或向对端发送命令时，对端看到的也是匿名调用方：服务模式的客户端所声明的根不带操作员。请给这样的客户端本服务自己的身份（以其 `wow.service`、未设置时以 `spring.application.name` 构造的 `Caller.ofService`），对端把它当作调用方服务本身；或者给别的主体：对端拒绝以保留前缀开头、又不是调用方服务自己的根。签发这类主体的身份系统请把它们改名。
 
 ::: warning wow-cosec 在 10.0 中是实验性的
-`wow-cosec` 运行在 CoSec 8 的正式版 CoSec 8.0.0 上，在 10.0 中仍是实验性的：它的接口尚未作为稳定 API 审查过，所以在 10.x 内可能改变。它的类型（`CoSecCallerResolver`、`CoSecCallerOptions`、`CoSecCommandAuthorizer`、`CoSecServiceRouteAuthorizer`、`CoSecActions`）以及宿主的 `CoSecAutoConfiguration`、`CoSecRouteMapAutoConfiguration` 和 `CoSecAuthorizersAutoConfiguration` 都是 `@ExperimentalWowApi`（[API 级别](../reference/api-levels)），`wow.cosec.*` 配置键也可能随之改变。只靠依赖和配置键启用 CoSec 的服务无需再做什么；在 Kotlin 代码里用到这些类型时，以 `@OptIn(ExperimentalWowApi::class)` 选择使用。一个 10.x 的次版本会去掉这个标记。不用 CoSec 的服务不受影响：其余 API 的级别不变。
+`wow-cosec` 运行在 CoSec 8.1.0 上，在 10.0 中仍是实验性的：它的接口尚未作为稳定 API 审查过，所以在 10.x 内可能改变。它的类型（`CoSecCallerResolver`、`CoSecCallerOptions`、`CoSecCommandAuthorizer`、`CoSecServiceRouteAuthorizer`、`CoSecActions`）以及宿主的 `CoSecAutoConfiguration`、`CoSecRouteMapAutoConfiguration` 和 `CoSecAuthorizersAutoConfiguration` 都是 `@ExperimentalWowApi`（[API 级别](../reference/api-levels)），`wow.cosec.*` 配置键也可能随之改变。只靠依赖和配置键启用 CoSec 的服务无需再做什么；在 Kotlin 代码里用到这些类型时，以 `@OptIn(ExperimentalWowApi::class)` 选择使用。一个 10.x 的次版本会去掉这个标记。不用 CoSec 的服务不受影响：其余 API 的级别不变。
 :::
 
 类路径上有 `wow-cosec` 以及 CoSec 的 starter 和 WebFlux 模块（`me.ahoo.cosec:cosec-spring-boot`、`me.ahoo.cosec:cosec-webflux`）时，除非应用自己定义了 `CallerResolver`，CoSec 的解析器就是宿主的解析器。CoSec 的管道认证每个请求并解析它的作用域，即决定这个请求时所在的应用和空间；解析器把 CoSec 构建的安全上下文变成调用方：

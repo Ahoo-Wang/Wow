@@ -105,4 +105,4 @@ The body is a query of the [Query Language](../reference/query-language): a buye
 
 ## Datasets across services
 
-A dataset that joins the tables of several services, or that analysts define and review without a release, belongs to the analytics catalog, which publishes each version as a ClickHouse view that every node serves the same way ([Platform Services](../migrate/platform)).
+A dataset that joins the tables of several services, or that analysts define and review without a release, belongs to the analytics catalog, which publishes each version as a ClickHouse view. Its own nodes serve it, and those of each service that subscribes with `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).

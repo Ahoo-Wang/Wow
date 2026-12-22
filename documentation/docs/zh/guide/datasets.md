@@ -105,4 +105,4 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 ## 跨服务的数据集 {#datasets-across-services}
 
-关联多个服务的表的数据集，或者由分析师定义和评审、不需要发版的数据集，属于分析目录，它把每个版本发布为一个 ClickHouse 视图，每个节点都以同样的方式提供它（[平台服务](../migrate/platform)）。
+关联多个服务的表的数据集，或者由分析师定义和评审、不需要发版的数据集，属于分析目录，它把每个版本发布为一个 ClickHouse 视图，由它自己的节点提供，也由以 `wow.query.dataset.catalog.enabled: true` 订阅的每个服务的节点提供（[数据集与分析目录](../data/datasets)）。

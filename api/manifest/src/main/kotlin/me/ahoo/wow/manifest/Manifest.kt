@@ -131,8 +131,9 @@ class Manifest @InternalWowApi constructor(
 
         /**
          * Where a module lists, beside its fragment, the earliest revision a typed consumer of another context reads of
-         * each of its events whose class carries its `@Upgrade` functions (`<module>.json`, `context.aggregate.Event`
-         * to that revision; none when no event's does): what the compiler writes and the Manifest gate reads (#7644).
+         * each of its events whose class comes from a dependency, its api module (`<module>.json`,
+         * `context.aggregate.Event` to that revision, the event's own when its class carries no `@Upgrade` function;
+         * none when no event's does): what the compiler writes and the Manifest gate reads (#7644).
          */
         @InternalWowApi
         const val EVENT_UPGRADES_DIRECTORY: String = "META-INF/wow/event-upgrades"

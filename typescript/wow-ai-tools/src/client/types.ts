@@ -66,8 +66,8 @@ export interface WowServiceEndpoint {
    * names to: the read tools send the context and name the model gives, each
    * one encoded path segment of this service's routes, and the service
    * decides whether the caller may read that aggregate. A read after a failed
-   * Manifest read says so in its warnings; a Manifest read answered 401, 403,
-   * 404 or 501 is not tried again by the same tools, another failure is.
+   * Manifest read says so in its warnings; a Manifest read answered 404 or 501
+   * is not tried again by the same tools, another failure is.
    */
   readonly allowManifestFetch?: boolean;
   /** Optional exact-number marks for command bodies, keyed by full command name. */
