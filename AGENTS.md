@@ -21,7 +21,7 @@ They win over this file.
 | What | Who |
 | --- | --- |
 | Implementation, internal structure, refactoring, how to test, removing unused code and documents | You. Say why in the pull request |
-| Published main code: `api`, `core`, `backends`, `query`, `edge`, `compiler`, `host`, `extensions`, `migration`, `platform`, `typescript/wow-*`; workflows that publish or hold a secret; limits, exception lists and check scripts | You, with the review [CONTRIBUTING.md](CONTRIBUTING.md#who-reviews) asks for: by its size, and at any size for what cannot be taken back (stored and message formats, REST) or goes wrong unseen (access, queries, concurrency) |
+| Published main code: `api`, `core`, `backends`, `query`, `edge`, `compiler`, `host`, `extensions`, `migration`, `platform`, `typescript/wow-*` and the test libraries `test/matrix`, `test/tck*`, `test/test-*`; workflows that publish or hold a secret; limits, exception lists and check scripts | You, with the review [CONTRIBUTING.md](CONTRIBUTING.md#who-reviews) asks for: by its size, and at any size for what cannot be taken back (stored and message formats, REST) or goes wrong unseen (access, queries, concurrency) |
 | [The list below](#ask-the-owner-first) | The owner, before the pull request |
 
 **The more often a thing happens, the less we ask of it; the harder it is to undo, the more.** In documents:

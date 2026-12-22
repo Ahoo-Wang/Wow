@@ -1,0 +1,272 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
+ */
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { readProjectVersion } from './project-version.mjs';
+
+// The two checks CONTRIBUTING.md puts on every pull request: the review line of
+// its body, and that no rule file or design page over its limit grows.
+//
+// pr-safety.sh runs this from the base commit, with `{pr, files}` on stdin as
+// GitHub answered them. The pull request is never checked out or run: its body
+// and its paths are only compared, and escaped before they are printed.
+
+/** Published main code, as AGENTS.md names it: its changed lines count. */
+const MAIN =
+  /^(api|core|backends|query|edge|compiler|host|extensions|migration|platform|typescript\/wow-[^/]+|test\/(matrix|tck[^/]*|test-[^/]+))\/(.+\/)?src\/(?!test\/|\w+Test\/|testFixtures\/)/;
+
+/** The paths that ask for a review whatever the size of the change. */
+export const PATHS = {
+  // Published main code that cannot be taken back (stored structures, message
+  // formats, REST) or goes wrong unseen (access, queries, concurrency). Whole
+  // modules: naming their packages one by one spared no pull request and forgot
+  // some.
+  main: [
+    /^(api|core|backends|query|edge|migration|platform)\/.+\/src\/main\//,
+    /^extensions\/(gateway-affinity|models)\//,
+    /^host\/spring-boot\/.+\/(query|security)\//,
+    /^compiler\/compiler\/.+\/route\//,
+    /^typescript\/(wow-client\/src|wow-view-engine\/src\/(analysis|filter))\//,
+    /(access|authoriz|mask|sensitive)[^/]*$/i,
+  ],
+  // From 10.0.0 on, what is published and the configuration keys.
+  from10: [
+    /\/api\/[^/]+\.api$/,
+    /^typescript\/[^/]+\/test\/(api|surface)\//,
+    /\/spring-configuration-metadata\.json$/,
+  ],
+  // Workflows that publish or hold a secret.
+  publishing: [
+    /^\.github\/workflows\/(chart-deploy|documentation-deploy|gitee-sync|image-deploy|package-deploy|renovate)\.yml$/,
+  ],
+  ci: [
+    // What starts with a capital in .github is for people, such as a template.
+    /^\.github\/[^A-Z]/,
+    /^(bom|build-logic|config|deploy|gradle|scripts)\//,
+    /^[^/]+$/,
+    /\.gradle\.kts$/,
+    /\/(Dockerfile|\w+\.config\.[jt]s|tsconfig[^/]*\.json)$/,
+    // Limits, coverage exclusions, exception lists, check scripts.
+    /^test\/(architecture|mutations)\//,
+    /^typescript\/[^/]+\/scripts\//,
+    /^documentation\/designs\/exceptions\.md$/,
+  ],
+};
+
+/**
+ * What nobody has to read: tests and stories beside their source, generated
+ * code, documents (an API report is none), and two files that hold little but
+ * the number a release writes. It writes each nested package.json too: no list
+ * has those, and what one takes in shows in pnpm-lock.yaml.
+ */
+const SKIPPED =
+  /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api|\/exceptions)\.md$|^gradle\.properties$|\/Chart\.yaml$/;
+
+/** The reasons that lower a level, in the words a refusal prints. */
+export const LOWERED = ['only a move', 'only a rename', 'only comments'];
+
+const LEVELS = ['none', 'quick', 'deep'];
+
+/**
+ * The review a pull request asks for (CONTRIBUTING.md, "Who reviews"), from
+ * GitHub's list of its files, and whether its body has it: a `verdict` of pass,
+ * lowered or refused. `version` is the base's.
+ */
+export function review({ files, body, bot }, version) {
+  const matching = (patterns, of) =>
+    of.filter(({ filename, previous_filename = '' }) =>
+      [filename, previous_filename].some(
+        path => !SKIPPED.test(path) && patterns.some(p => p.test(path)),
+      ),
+    );
+  // A dependency bot is exempt for what it updates. Only the name of its branch
+  // tells it, so the code and the limits it changes are read as anyone's.
+  const byHand =
+    /\.(kt|[cm]?[jt]sx?)$|^(codecov\.yml$|config\/)|(ratchet|budget)\.json$/;
+  const judged = bot
+    ? files.filter(({ filename }) => byHand.test(filename))
+    : files;
+  const main = matching([MAIN], judged);
+  const lines = main.reduce((sum, f) => sum + f.additions + f.deletions, 0);
+  const asks = [
+    [
+      lines > 300 ? 'deep' : lines > 100 ? 'quick' : 'none',
+      `${lines} changed lines of published main code`,
+      main,
+    ],
+    [
+      'deep',
+      'a workflow that publishes or holds a secret',
+      matching(PATHS.publishing, judged),
+    ],
+    [
+      'quick',
+      'what cannot be taken back or goes wrong unseen',
+      matching(PATHS.main, main).concat(
+        version.startsWith('10.0.0-') ? [] : matching(PATHS.from10, judged),
+      ),
+    ],
+    [
+      'quick',
+      'CI, build, deployment, or a check and its limits',
+      matching(PATHS.ci, judged),
+    ],
+  ].filter(([, , asking]) => asking.length > 0);
+  const level =
+    LEVELS.findLast(name => asks.some(([asked]) => asked === name)) ?? 'none';
+
+  // The lines of the body that start with "Review:", without what a comment
+  // hides. The last one stands, but a quick review with a finding of medium or
+  // above has become a deep one, whatever a later line says.
+  const said = [
+    ...(body ?? '')
+      .replace(/<!--[\s\S]*?-->|[*_`]/g, '')
+      .matchAll(/^[ \t\d.>#-]*Review:(.*)$/gim),
+  ].map(([, words]) => words.trim().toLowerCase());
+  const line = said.at(-1);
+  const [, given] = /^(quick|deep) [0-9a-f]{7,40},? \d+\b/.exec(line) ?? [];
+  const needed = said.some(words => /^quick [0-9a-f]+,? 0*[1-9]/.test(words))
+    ? 'deep'
+    : level;
+  const lowered = new RegExp(`^none,? (${LOWERED.join('|')})([.:]|$)`);
+  const verdict =
+    level === 'none' || LEVELS.indexOf(given) >= LEVELS.indexOf(needed)
+      ? 'pass'
+      : lowered.test(line)
+        ? 'lowered'
+        : 'refused';
+
+  const because = asks
+    .filter(([asked]) => asked === level)
+    .map(([, why, asking]) => {
+      const paths = asking.slice(0, 5).map(({ filename }) => filename);
+      if (asking.length > 5) paths.push(`and ${asking.length - 5} more`);
+      return `- ${why}: ${paths.join(', ')}`;
+    });
+  const message = {
+    pass: [],
+    lowered: [
+      `"Review: ${line}" takes the place of a ${level} review, and the patrol reads each. What asks for it:`,
+      ...because,
+    ],
+    refused: [
+      `This change asks for a ${level} review (CONTRIBUTING.md, "Who reviews"):`,
+      ...because,
+      line === undefined
+        ? 'Its body has no line that starts with "Review:", outside comments.'
+        : `Its body says "Review: ${line}".`,
+      needed === level
+        ? 'Once somebody who did not write it has read it, the body carries:'
+        : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
+      `Review: ${needed} <commit> <findings of medium or above>`,
+      'A change that is nothing but a move, a rename or comments carries one of these instead:',
+      ...LOWERED.map(reason => `Review: none ${reason}`),
+    ],
+  }[verdict].join('\n');
+  return { level, lines, verdict, message };
+}
+
+/** KiB a rule file or a design page may have; the first that matches counts. */
+const LIMITS = [
+  // What is longer goes unread: one tool stops at 32 KiB from the root down to
+  // where it works (16 + 8 + 8), another at 24,000 bytes of a file.
+  [16, /^(AGENTS|CONTRIBUTING|(typescript\/)?RELEASING)\.md$/],
+  [16, /^test\/benchmarks\/README\.md$/],
+  // The view engine's has none while its agentsStructure.test.ts asks it for a
+  // line with every source file.
+  [8, /(?<!wow-view-engine)\/AGENTS\.md$/],
+  // The table in documentation/designs/README.md.
+  [6, /^documentation\/designs\/constitution\.md$/],
+  [4, /^documentation\/designs\/exceptions\.md$/],
+  [26, /^documentation\/designs\/principles\.md$/],
+  [20, /^documentation\/designs\/\d\d-[^/]+\.md$/],
+];
+
+/** The bytes `path` may have; undefined when it has no limit. */
+export function limitOf(path) {
+  const limit = LIMITS.find(([, pattern]) => pattern.test(path));
+  return limit && limit[0] * 1024;
+}
+
+/**
+ * An error for each file a pull request makes larger that ends over its limit.
+ * One that is over it already stops nobody else, and may shrink step by step.
+ * `before` and `after` hold every file's bytes, at the merge base and the head.
+ */
+export function sizeErrors(files, before, after) {
+  return files.flatMap(({ filename, previous_filename = filename }) => {
+    const limit = limitOf(filename);
+    const was = before[previous_filename] ?? 0;
+    const now = after[filename];
+    if (!(now > limit && now > was)) return [];
+    return `${filename} may have ${limit} bytes, and this pull request takes it from ${was} to ${now}. Take out what a check already holds or another page already says.`;
+  });
+}
+
+function main() {
+  const { pr, files } = JSON.parse(readFileSync(0, 'utf8'));
+  const { base, head } = pr;
+  const repository = base.repo.full_name;
+  const print = (kind, message) =>
+    console.log(
+      `::${kind} title=PR Safety::${message
+        .replaceAll('%', '%25')
+        .replaceAll('\r', '%0D')
+        .replaceAll('\n', '%0A')}`,
+    );
+  const refuse = message => {
+    print('error', message);
+    process.exitCode = 1;
+  };
+
+  // Renovate runs under the owner's account, so its branch tells it, and a fork
+  // may give its own the same name.
+  const bot =
+    head.repo?.full_name === repository &&
+    /^(renovate|dependabot)\//.test(head.ref);
+  const { level, lines, verdict, message } = review(
+    { files, body: pr.body, bot },
+    readProjectVersion(),
+  );
+  console.log(
+    `Review: ${level}, with ${lines} changed lines of published main code: ${verdict}`,
+  );
+  if (verdict === 'refused') refuse(message);
+  if (verdict === 'lowered') print('warning', message);
+
+  if (!files.some(({ filename }) => limitOf(filename))) return;
+  const github = path =>
+    JSON.parse(
+      execFileSync('gh', ['api', `repos/${repository}/${path}`], {
+        encoding: 'utf8',
+        maxBuffer: 1 << 28,
+      }),
+    );
+  const sizes = commit => {
+    const { tree, truncated } = github(`git/trees/${commit}?recursive=1`);
+    if (truncated) throw new Error(`the tree of ${commit} is cut off`);
+    return Object.fromEntries(tree.map(({ path, size }) => [path, size]));
+  };
+  try {
+    // By the branch: a pull request's base commit stays behind it.
+    const { merge_base_commit: fork } = github(
+      `compare/${encodeURIComponent(base.ref)}...${head.sha}?per_page=1`,
+    );
+    sizeErrors(files, sizes(fork.sha), sizes(head.sha)).forEach(refuse);
+  } catch (error) {
+    refuse(
+      `GitHub gave no file sizes, which says nothing of this change. Re-run this check. (${error.message})`,
+    );
+  }
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main();
+}

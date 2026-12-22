@@ -59,7 +59,7 @@ A git pre-push script † runs the ones that take seconds. It may be skipped, si
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
 - *Goes wrong unseen*: access and masking; queries, statistics and the analytics catalog; concurrency, retries, leases and cancellation.
 
-The body carries `Review: deep <commit> <findings of medium or above>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one †. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it, and the patrol reads each. Dependency bots are exempt.
+The body carries `Review: deep <commit> <findings of medium or above>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
 - Post the report on the pull request with a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue.
@@ -115,7 +115,7 @@ A mistake made once must not come back because nobody remembered it, and a rule 
 
 The other conditions bind only an `x.Y.0`. For an `x.Y.0`, admission also checks † that the principles name a test for every article of the constitution, that no violation is open and no exception has expired, and that the four workflows the principles name passed on the released commit, starting those that have not run.
 
-**Two checks on every pull request**, both in PR Safety †: the review line, and that no rule file or design page over its limit grows.
+**Two checks on every pull request**, both in PR Safety: the review line, and that no rule file or design page over its limit grows.
 
 **Where a check goes**, so that people and all three tools (Claude Code, Codex, Antigravity) meet it:
 - what must hold: CI;
