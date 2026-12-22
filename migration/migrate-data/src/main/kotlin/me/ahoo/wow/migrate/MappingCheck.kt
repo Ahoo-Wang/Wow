@@ -123,7 +123,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         }
         walkIndexes.forEach { (collection, create) ->
             problems += "the 9.x collection $collection has no (aggregateId, version) index that holds every stream " +
-                "and is not hidden, which 9.x creates and the import walks it in: on the 9.x side, run $create"
+                "in the collection's own collation and is not hidden, which 9.x creates and the import walks it in: " +
+                "on the 9.x side, run $create"
         }
         return MappingReport(problems, warnings, inventories, prepareKeys, compensation)
     }

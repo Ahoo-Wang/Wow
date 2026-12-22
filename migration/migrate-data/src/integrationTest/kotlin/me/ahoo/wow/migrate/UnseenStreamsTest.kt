@@ -25,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
+import org.bson.types.Binary
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -106,13 +107,15 @@ class UnseenStreamsTest {
     fun `streams of an aggregate id that is no text are named`() {
         orders.updateMany(Filters.eq("aggregateName", "order"), Updates.set("aggregateId", 7))
         orders.updateOne(Filters.eq("version", 2), Updates.set("aggregateId", ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")))
+        orders.updateOne(Filters.eq("version", 3), Updates.set("aggregateId", Binary(byteArrayOf(1, 2, 3))))
         NineXMongoStore.insert(database, NineXExample.resource("order-stream-v1.json")) {
             it.append("_id", "tenantless").append("aggregateId", listOf("a/b")).append("tenantId", null)
         }
         problems().assert().containsExactly(
             "PROBLEM example-service.order: these 9.x aggregate ids are no text, as 9.x writes every id, so the import " +
                 "would pass over their streams or stop at them; correct them in the 9.x store: " +
-                "65f0c0c0c0c0c0c0c0c0c0c0 (ObjectId): 1 streams, 7 (Integer): 3 streams, [a/b] (ArrayList): 1 streams",
+                "7 (Integer): 2 streams, [\"a/b\"] (ArrayList): 1 streams, {\"\$binary\": {\"base64\": \"AQID\", " +
+                "\"subType\": \"00\"}} (Binary): 1 streams, {\"\$oid\": \"65f0c0c0c0c0c0c0c0c0c0c0\"} (ObjectId): 1 streams",
         )
     }
 
@@ -128,8 +131,15 @@ class UnseenStreamsTest {
                     ".createIndex({ createTime: 1, _id: 1 }, { name: \"createTime__id_every\" })",
             ),
         )
+        // Under a name that is free, whatever a person called theirs.
+        orders.dropIndex(key)
+        orders.createIndex(
+            key,
+            IndexOptions().name("createTime__id_every").partialFilterExpression(Filters.eq("tenantId", "another")),
+        )
         source.ensureCommitTimeIndex(order.single())
         source.missingCommitTimeIndexes(order).assert().isEmpty()
+        MongoNineXIndexes.nameOf(orders, "createTime", "_id").assert().isEqualTo("createTime__id_every_")
     }
 
     @Test
@@ -233,7 +243,8 @@ class UnseenStreamsTest {
 
     private companion object {
         const val NO_INDEX = "PROBLEM the 9.x collection order_event_stream has no (aggregateId, version) index that " +
-            "holds every stream and is not hidden, which 9.x creates and the import walks it in: on the 9.x side, run"
+            "holds every stream in the collection's own collation and is not hidden, which 9.x creates and the import " +
+            "walks it in: on the 9.x side, run"
 
         val databases = AtomicInteger()
     }

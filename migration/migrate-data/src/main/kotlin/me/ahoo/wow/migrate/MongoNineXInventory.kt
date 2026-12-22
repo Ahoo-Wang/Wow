@@ -220,8 +220,9 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
     private fun unseenIdsOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<String, Long>> =
         refusedOf(collection, Filters.expr(Document("\$not", listOf(TEXT_ID))))
             .groupBy({ it.first.aggregate() }) { (group, count) ->
-                val id = group["id"]
-                "$id (${id?.javaClass?.simpleName})" to count
+                // As MongoDB's shell takes it: a binary one has no text of its own in Java.
+                val id = Document("id", group["id"]).toJson().removeSurrounding("{\"id\": ", "}")
+                "$id (${group["id"]?.javaClass?.simpleName})" to count
             }
             .mapValues { (_, ids) -> ids.groupBy({ it.first }) { it.second }.mapValues { it.value.sum() } }
 

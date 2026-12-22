@@ -85,7 +85,12 @@ internal object MongoNineXIndexes {
         val usable: Document? = whole.firstOrNull { !it.getBoolean("hidden", false) }
         val hidden: Document? = whole.firstOrNull { it.getBoolean("hidden", false) }
 
-        /** The name of one created beside another of its key, whose name MongoDB would give it too; null for none. */
-        val newName: String? = if (alike.isEmpty()) null else "${fields.joinToString("_")}_every"
+        /** A free name for one created beside another of its key, whose name MongoDB would give it too; null for none. */
+        val newName: String? = if (alike.isEmpty()) {
+            null
+        } else {
+            generateSequence("${fields.joinToString("_")}_every") { "${it}_" }
+                .first { name -> all.none { it["name"] == name } }
+        }
     }
 }

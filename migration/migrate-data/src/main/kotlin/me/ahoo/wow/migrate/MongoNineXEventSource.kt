@@ -235,8 +235,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         val name = aggregate.name + SUFFIX
         missingWalkIndexOf(name)?.let { create ->
             throw MigrationException(
-                "The 9.x collection $name has no ($AGGREGATE_ID, $VERSION) index that holds every stream and is not " +
-                    "hidden, which 9.x creates and the import walks it in: run $create.",
+                "The 9.x collection $name has no ($AGGREGATE_ID, $VERSION) index that holds every stream in the " +
+                    "collection's own collation and is not hidden, which 9.x creates and the import walks it in: run $create.",
             )
         }
         // A page after [after] is within its range, whose ids it starts from otherwise.

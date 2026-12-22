@@ -88,8 +88,9 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         )
         report.passed.assert().isFalse()
         report.problems.assert().containsExactly(
-            "the 9.x collection cart_event_stream has no (aggregateId, version) index that holds every stream and is " +
-                "not hidden, which 9.x creates and the import walks it in: on the 9.x side, run " +
+            "the 9.x collection cart_event_stream has no (aggregateId, version) index that holds every stream in the " +
+                "collection's own collation and is not hidden, which 9.x creates and the import walks it in: on the " +
+                "9.x side, run " +
                 "db.getCollection(\"cart_event_stream\").createIndex(…)",
         )
     }
@@ -119,5 +120,14 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         apart.passed.assert().describedAs(apart.render()).isTrue()
         apart.warnings.filter { "$gone" in it }.assert().singleElement().asString().contains("is excluded: Left")
         reportOf("order_event_stream").problems.single().assert().contains("order_event_stream holds")
+        // The import reads the streams of its own context alone, in a collection two contexts share.
+        val other = example.first().copy(
+            aggregate = NineXAggregate("other-service", "cart"),
+            strayIn = "order_event_stream"
+        )
+        val left = NineXExample.map.copy(
+            excluded = listOf(Exclusion(aggregate = "other-service.cart", reason = "Its own"))
+        )
+        MappingCheck(MigrationPlan(left, NineXExample.manifest)).check(example + other).passed.assert().isTrue()
     }
 }
