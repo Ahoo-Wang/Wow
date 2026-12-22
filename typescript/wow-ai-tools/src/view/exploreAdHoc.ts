@@ -24,11 +24,7 @@ import type { SurfaceRegistrationEntry } from './types.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { blankConditionRefusal } from './filterShape.js';
-import {
-  entryFilterFields,
-  entryFiltersRefusal,
-  filterInputRefusal,
-} from './filterMembers.js';
+import { configFiltersRefusal } from './filterMembers.js';
 import {
   buildAdHocValidationError,
   validateAdHocKindMatch,
@@ -106,13 +102,7 @@ export async function handleOpenAdHoc(
   if (kindError) return kindError;
   const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
   if (mask) return mask;
-  const unheld =
-    filterInputRefusal(rawConfig.filter, def.fields) ??
-    entryFiltersRefusal(
-      rawConfig.elements,
-      rawConfig.metrics,
-      entryFilterFields(def, rawConfig.elements),
-    );
+  const unheld = configFiltersRefusal(def, rawConfig);
   if (unheld) return toolError('invalid_arguments', unheld);
   const config = normalizeAdHocConfig(
     def,

@@ -23,12 +23,8 @@
 import type {
   DataViewDefinition,
   FieldDefinition,
-  FilterOperatorName,
 } from '@ahoo-wang/wow-view-engine';
-import {
-  analysisScope,
-  isPresenceOperator,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
 import {
@@ -51,50 +47,62 @@ import { FilterOperators, SearchModes, StringComparisons } from './wire.js';
 type Given = Readonly<Record<string, unknown>>;
 type Fields = readonly FieldDefinition[];
 
-/** Whether the operator is the whole condition, and no value of it is read. */
-function takesNoValue(op: string): boolean {
-  return (
-    isPresenceOperator(op as FilterOperatorName) ||
-    NO_VALUE_OPERATORS.has(op) ||
-    ownValue(CALENDAR_OP_TO_PRESET, op) !== undefined
-  );
+function each(
+  ops: Iterable<string>,
+  ...members: readonly string[]
+): Record<string, readonly string[]> {
+  return Object.fromEntries([...ops].map(op => [op, members]));
 }
 
 /**
- * The members an expression of `op` is read from, beside its field;
- * `undefined` for an operator no condition of a view has.
+ * What an expression of each operator is read from, beside its field. An
+ * operator that is not here makes no condition of a view.
  */
-function operandsOf(op: string): readonly string[] | undefined {
-  if (op === FilterOperators.BEFORE_NOW || op === FilterOperators.AFTER_NOW)
-    return ['offset'];
-  if (takesNoValue(op) || op === FilterOperators.MATCH_ALL) return [];
-  if (STRING_OPERATORS.has(op)) return ['value', 'stringComparison'];
-  if (LIST_VALUE_OPERATORS.has(op) || ownValue(METADATA_OP_TO_KIND, op))
-    return ['value', 'values'];
-  if (
-    ORDER_OPERATORS.has(op) ||
-    op === FilterOperators.EQ ||
-    op === FilterOperators.NE
-  )
-    return ['value'];
-  switch (op) {
-    case FilterOperators.BETWEEN:
-      return ['lowerBound', 'upperBound'];
-    case FilterOperators.RECENT_DAYS:
-      return ['days'];
-    case FilterOperators.ELEMENT_MATCH:
-      return ['predicate'];
-    case FilterOperators.DELETION:
-      return ['state'];
-    case FilterOperators.SEARCH:
-      return ['query', 'fields', 'mode'];
-    default:
-      return undefined;
-  }
-}
+const OPERANDS: Readonly<Record<string, readonly string[]>> = {
+  ...each([
+    FilterOperators.MATCH_ALL,
+    FilterOperators.IS_NULL,
+    FilterOperators.IS_NOT_NULL,
+    FilterOperators.EXISTS,
+    FilterOperators.NOT_EXISTS,
+    ...NO_VALUE_OPERATORS,
+    ...Object.keys(CALENDAR_OP_TO_PRESET),
+  ]),
+  ...each([FilterOperators.BEFORE_NOW, FilterOperators.AFTER_NOW], 'offset'),
+  ...each(
+    [FilterOperators.EQ, FilterOperators.NE, ...ORDER_OPERATORS],
+    'value',
+  ),
+  ...each(STRING_OPERATORS, 'value', 'stringComparison'),
+  ...each(
+    [...LIST_VALUE_OPERATORS, ...Object.keys(METADATA_OP_TO_KIND)],
+    'value',
+    'values',
+  ),
+  [FilterOperators.BETWEEN]: ['lowerBound', 'upperBound'],
+  [FilterOperators.RECENT_DAYS]: ['days'],
+  [FilterOperators.ELEMENT_MATCH]: ['predicate'],
+  [FilterOperators.DELETION]: ['state'],
+  [FilterOperators.SEARCH]: ['query', 'fields', 'mode'],
+};
 
-/** Operands of an expression that a view's own condition holds as its value. */
+/** Operands that a view's own condition, `{ field, operator, value }`, has not. */
 const EXPRESSION_ONLY: readonly string[] = ['predicate', 'state', 'query'];
+
+/** Operands that are the condition's value by another name. */
+const VALUE_NAMES: readonly string[] = [
+  'values',
+  'lowerBound',
+  'upperBound',
+  'days',
+];
+
+/** The kind of the view's field that an operator naming none is read on. */
+const KIND_OF: Readonly<Record<string, FieldDefinition['kind']>> = {
+  ...METADATA_OP_TO_KIND,
+  [FilterOperators.DELETION]: 'deletion',
+  [FilterOperators.SEARCH]: 'search',
+};
 
 /** The members of each kind of date value (`DateTimeFilterValue`). */
 const DATE_VALUE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
@@ -103,13 +111,17 @@ const DATE_VALUE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   preset: ['type', 'preset'],
 };
 
+const NO_GROUP =
+  'a condition is no group. Put it in one: { op, children: [ ... ] }';
+
 /** Why a view holds none of these members, and what to write instead. */
 const WHY: Readonly<Record<string, string>> = {
   offset:
     'it compares with now itself. Compare with a time instead, by gte or lte and a value',
   timeZone:
     'it reads days in the time zone of the viewer. Leave it out, or give the days as { type: "absolute", from, to, timeZone }',
-  op: 'a condition is no group. Put it in one: { op, children: [ ... ] }',
+  op: NO_GROUP,
+  logic: NO_GROUP,
   mode: 'a filter is put in force by "merge" or "replace"',
 };
 
@@ -121,13 +133,8 @@ function unheld(member: string, on: string, why: string): string {
 function isNothing(value: unknown): boolean {
   const held = isRecordObject(value)
     ? (value.children ?? value.items ?? value)
-    : value;
-  return (
-    held === undefined ||
-    held === null ||
-    held === '' ||
-    (Array.isArray(held) && held.length === 0)
-  );
+    : (value ?? '');
+  return held === '' || (Array.isArray(held) && held.length === 0);
 }
 
 /** Why `given` says more than `members`, naming the first that does. */
@@ -139,9 +146,13 @@ function beyondRefusal(
   const beyond = Object.keys(given).find(
     key => !members.includes(key) && !isNothing(given[key]),
   );
-  if (beyond === undefined) return undefined;
-  const why = ownValue(WHY, beyond) ?? `it reads ${members.join(', ')} alone`;
-  return unheld(beyond, on, why);
+  return beyond === undefined
+    ? undefined
+    : unheld(
+        beyond,
+        on,
+        ownValue(WHY, beyond) ?? `it reads ${members.join(', ')} alone`,
+      );
 }
 
 /**
@@ -161,77 +172,103 @@ export function dateValueRefusal(
 }
 
 /**
- * How `field` compares text or searches, by the expression's names. The
- * defaults are the engine's, which none of its entries exports; what the
- * source is asked in `test/view/filterMembersHeldOrRefused.test.ts` holds
- * them to it. Of a kind a host adds nothing is known.
+ * How `field` compares text and searches, by the members of an expression
+ * that say it: the view holds them at these values alone. The defaults are
+ * the engine's, which none of its entries exports; what the source is asked
+ * in `test/view/filterMembersHeldOrRefused.test.ts` holds them to it. Of a
+ * kind a host adds nothing is known.
  */
-function ownMembersOf(field: FieldDefinition): Given {
-  if (field.kind === 'string')
-    return {
-      stringComparison:
-        field.stringComparison ?? StringComparisons.CASE_INSENSITIVE,
-    };
-  if (field.kind === 'search')
-    return {
-      fields: field.searchFields ?? [],
-      mode: field.searchMode ?? SearchModes.TERMS,
-    };
-  return {};
+const OWN: Readonly<
+  Record<string, (field: FieldDefinition) => string | readonly string[]>
+> = {
+  stringComparison: field =>
+    field.kind === 'string'
+      ? (field.stringComparison ?? StringComparisons.CASE_INSENSITIVE)
+      : '',
+  fields: field => field.searchFields ?? [],
+  mode: field =>
+    field.kind === 'search' ? (field.searchMode ?? SearchModes.TERMS) : '',
+};
+
+/** A name, or a list of names in any order, as one text. */
+function named(value: unknown): string {
+  return Array.isArray(value) ? [...value].sort().join(', ') : String(value);
 }
 
-function isSame(given: unknown, own: unknown): boolean {
-  return Array.isArray(given) && Array.isArray(own)
-    ? given.every(item => own.includes(item)) &&
-        own.every(item => given.includes(item))
-    : given === own;
-}
-
-/** Why a member the view holds at the field's own value alone is given another. */
-function ownMemberRefusal(
+/** Why a member the view holds at one value alone is given another. */
+function otherRefusal(
   given: Given,
-  field: FieldDefinition,
+  field: FieldDefinition | undefined,
   on: string,
 ): string | undefined {
-  const own = ownMembersOf(field);
-  const other = ['stringComparison', 'fields', 'mode'].find(
-    key =>
-      given[key] !== undefined &&
-      given[key] !== null &&
-      !isSame(given[key], own[key]),
-  );
-  return other === undefined
-    ? undefined
-    : unheld(
-        other,
+  if (!isNothing(given.offset) && !isZeroDuration(given.offset))
+    return unheld('offset', on, WHY.offset);
+  if (!field) return undefined;
+  for (const [member, ownOf] of Object.entries(OWN)) {
+    const value = given[member] ?? undefined;
+    const own = named(ownOf(field));
+    if (value !== undefined && named(value) !== own)
+      return unheld(
+        member,
         on,
-        `it is the field's own to say${isNothing(own[other]) ? '' : `, ${String(own[other])}`}. Leave it out`,
+        `it is the field's own to say${own && `, ${own}`}. Leave it out`,
       );
+  }
+  return undefined;
 }
 
 /**
- * Why a condition cannot be held as written: a member beyond `members`, one
- * value given twice, or a member the view holds at one value alone.
+ * Why a condition cannot be held as written, `inTree` as a view writes it
+ * (`{ field, operator, value }`), else as Wow's expression does
+ * (`{ op, field, ...operands }`): a member that is not read, a value given
+ * twice, or a member the view holds at another value.
  */
 function conditionRefusal(
   given: Given,
-  op: string,
-  field: FieldDefinition | undefined,
-  members: readonly string[],
-  on: string,
+  inTree: boolean,
+  fields: Fields,
 ): string | undefined {
-  const beyond = beyondRefusal(given, members, on);
-  if (beyond) return beyond;
-  if (!isNothing(given.offset) && !isZeroDuration(given.offset))
-    return unheld('offset', on, WHY.offset);
-  const again = ['values', 'lowerBound', 'upperBound', 'days'].find(
-    key => !isNothing(given[key]),
+  const op = String(inTree ? given.operator : given.op);
+  const operands = ownValue(OPERANDS, op) ?? (inTree ? ['value'] : undefined);
+  if (!operands)
+    return unheld(op, 'as an operator', 'none of its conditions has it');
+  const kind = inTree ? undefined : ownValue(KIND_OF, op);
+  const field = fields.find(entry =>
+    kind ? entry.kind === kind : entry.name === given.field,
   );
-  if (!isNothing(given.value) && again !== undefined)
-    return unheld('value', on, `"${again}" gives it too. Give one of them`);
-  if (!field) return undefined;
-  const own = ownMemberRefusal(given, field, on);
-  if (own) return own;
+  const on =
+    typeof given.field === 'string'
+      ? `on "${given.field}" (${op})`
+      : `on "${op}"`;
+  const readsField = kind
+    ? !field || field.name === given.field
+    : inTree || op !== FilterOperators.MATCH_ALL;
+  // Presence, a calendar window or now is the whole condition.
+  const isWhole = operands.every(member => member === 'offset');
+  const readsValue = isWhole
+    ? given.value === true
+    : (inTree || operands.includes('value')) &&
+      !operands.some(
+        member => VALUE_NAMES.includes(member) && !isNothing(given[member]),
+      );
+  // "All of" and "any of" one condition is that condition; "none of" is not.
+  const saysOne = (key: string) =>
+    [FilterOperators.AND, FilterOperators.OR, op].includes(
+      String(given[key]).toLowerCase(),
+    );
+  const members = [
+    ...(readsField ? ['field'] : []),
+    ...(inTree ? ['operator', ...['op', 'logic'].filter(saysOne)] : ['op']),
+    ...(readsValue ? ['value'] : []),
+    ...operands.filter(
+      member =>
+        member !== 'value' && !(inTree && EXPRESSION_ONLY.includes(member)),
+    ),
+  ];
+  const refused =
+    beyondRefusal(given, members, on) ?? otherRefusal(given, field, on);
+  // A field the view has not is validation's to refuse.
+  if (refused || !field) return refused;
   if (op === FilterOperators.ELEMENT_MATCH)
     return nodeRefusal(
       given.predicate ?? given.value,
@@ -246,80 +283,8 @@ function conditionRefusal(
     : undefined;
 }
 
-/** A condition as a view writes it, `{ field, operator, value }`. */
-function leafRefusal(
-  leaf: Given & { readonly field: string; readonly operator: string },
-  fields: Fields,
-): string | undefined {
-  const { op, logic, ...given } = leaf;
-  const { field: name, operator } = leaf;
-  const on = `on "${name}" (${operator})`;
-  // "All of" and "any of" one condition is that condition; "none of" is not.
-  const said: readonly unknown[] = [
-    FilterOperators.AND,
-    FilterOperators.OR,
-    operator,
-  ];
-  if (
-    [op, logic].some(
-      group =>
-        !isNothing(group) &&
-        !said.includes(typeof group === 'string' ? group.toLowerCase() : group),
-    )
-  )
-    return unheld('op', on, WHY.op);
-  const operands = (operandsOf(operator) ?? []).filter(
-    member => !EXPRESSION_ONLY.includes(member),
-  );
-  return conditionRefusal(
-    given,
-    operator,
-    fields.find(field => field.name === name),
-    [
-      'field',
-      'operator',
-      ...operands,
-      ...(takesNoValue(operator) && given.value !== true ? [] : ['value']),
-    ],
-    on,
-  );
-}
-
-/** A condition as Wow's expression writes it, `{ op, field, ...operands }`. */
-function expressionRefusal(
-  given: Given,
-  op: string,
-  fields: Fields,
-): string | undefined {
-  const operands = operandsOf(op);
-  if (!operands)
-    return unheld(op, 'as an operator', 'none of its conditions has it');
-  // An operator that names no field is read as the view's field of its kind.
-  const kind =
-    ownValue(METADATA_OP_TO_KIND, op) ??
-    (op === FilterOperators.DELETION || op === FilterOperators.SEARCH
-      ? op
-      : undefined);
-  const field = fields.find(entry =>
-    kind ? entry.kind === kind : entry.name === given.field,
-  );
-  const named =
-    op !== FilterOperators.MATCH_ALL &&
-    (!kind || !field || field.name === given.field);
-  return conditionRefusal(
-    given,
-    op,
-    field,
-    [
-      'op',
-      ...(named ? ['field'] : []),
-      ...operands,
-      ...(takesNoValue(op) && given.value === true ? ['value'] : []),
-    ],
-    typeof given.field === 'string'
-      ? `on "${given.field}" (${op})`
-      : `on "${op}"`,
-  );
+function conditionsOf(group: Given): readonly unknown[] {
+  return NESTS.map(key => group[key]).find(Array.isArray) ?? [];
 }
 
 /** Whether a node says no condition: match-all, or all of nothing else. */
@@ -334,39 +299,33 @@ function isMatchAll(node: unknown): boolean {
   );
 }
 
-function conditionsOf(group: Given): readonly unknown[] {
-  return NESTS.flatMap(key => {
-    const nested = group[key];
-    return Array.isArray(nested) ? (nested as unknown[]) : [];
-  });
-}
-
 /** Why a node, or one below it, cannot be held as written. */
 function nodeRefusal(node: unknown, fields: Fields): string | undefined {
   if (!isRecordObject(node)) return undefined;
-  if (typeof node.field === 'string') {
-    if (typeof node.operator === 'string')
-      return leafRefusal(node as Parameters<typeof leafRefusal>[0], fields);
-    // Neither form: its reader says that it cannot be read.
-    if (typeof node.op !== 'string') return undefined;
-  }
+  const { op } = node;
+  const namesField = typeof node.field === 'string';
+  const inTree = namesField && typeof node.operator === 'string';
+  // Neither form of a condition: its reader says that it cannot be read.
+  if (namesField && !inTree && typeof op !== 'string') return undefined;
   if (
-    typeof node.op === 'string' &&
-    !GROUP_OPS.has(node.op.toLowerCase()) &&
-    !NESTS.some(key => node[key] !== undefined)
+    inTree ||
+    (typeof op === 'string' &&
+      !GROUP_OPS.has(op.toLowerCase()) &&
+      !NESTS.some(key => node[key] !== undefined))
   )
-    return expressionRefusal(node, node.op, fields);
+    return conditionRefusal(node, inTree, fields);
   const beyond = beyondRefusal(node, ['op', 'logic', ...NESTS], 'on a group');
   if (beyond) return beyond;
-  const op = node.op ?? node.logic ?? FilterOperators.AND;
+  const group = op ?? node.logic ?? FilterOperators.AND;
   for (const child of conditionsOf(node)) {
-    if (op !== FilterOperators.AND && isMatchAll(child))
-      return unheld(
-        FilterOperators.MATCH_ALL,
-        `under "${String(op)}"`,
-        'it has no condition that every record meets, and would drop this one',
-      );
-    const refused = nodeRefusal(child, fields);
+    const refused =
+      group !== FilterOperators.AND && isMatchAll(child)
+        ? unheld(
+            FilterOperators.MATCH_ALL,
+            `under "${String(group)}"`,
+            'it has no condition that every record meets, and would drop this one',
+          )
+        : nodeRefusal(child, fields);
     if (refused) return refused;
   }
   return undefined;
@@ -415,20 +374,24 @@ export function entryFilterFields(
   };
 }
 
-/** Why a filter of analysis elements or metrics cannot be put in force, if so. */
-export function entryFiltersRefusal(
-  elements: unknown,
-  metrics: unknown,
-  fields: ReturnType<typeof entryFilterFields>,
+/**
+ * Why a filter of a view's configuration cannot be put in force as written:
+ * the view's own, one of its elements' or of its metrics'.
+ */
+export function configFiltersRefusal(
+  definition: DataViewDefinition,
+  config: Given,
+  entryFields = entryFilterFields(definition, config.elements),
 ): string | undefined {
-  const refusals = (list: unknown, on: (at: number) => Fields) =>
+  const entries = (list: unknown, on: (at: number) => Fields) =>
     (Array.isArray(list) ? list : []).map((entry: unknown, at) =>
       isRecordObject(entry)
         ? filterInputRefusal(entry.filter, on(at))
         : undefined,
     );
   return [
-    ...refusals(elements, fields.element),
-    ...refusals(metrics, () => fields.metrics),
-  ].find(found => found !== undefined);
+    filterInputRefusal(config.filter, definition.fields),
+    ...entries(config.elements, entryFields.element),
+    ...entries(config.metrics, () => entryFields.metrics),
+  ].find(refused => refused !== undefined);
 }

@@ -48,7 +48,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { entryFilterFields, entryFiltersRefusal } from './filterMembers.js';
+import { configFiltersRefusal, entryFilterFields } from './filterMembers.js';
 import { blankConditionRefusal, filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '@ahoo-wang/wow-view-engine';
 import { withheldPaths } from './withheldConditions.js';
@@ -123,11 +123,8 @@ function patchAnalysisFields(
       ? analysisArg.elements
       : current.elements,
   );
-  const unheld = entryFiltersRefusal(
-    analysisArg.elements,
-    analysisArg.metrics,
-    fields,
-  );
+  const { elements, metrics } = analysisArg;
+  const unheld = configFiltersRefusal(def, { elements, metrics }, fields);
   if (unheld)
     return { ok: false, error: toolError('invalid_arguments', unheld) };
   let nextConfig = current;

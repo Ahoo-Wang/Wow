@@ -17,11 +17,7 @@ import type { OwnedView } from '@ahoo-wang/wow-view-engine';
 import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
-import {
-  entryFilterFields,
-  entryFiltersRefusal,
-  filterInputRefusal,
-} from './filterMembers.js';
+import { configFiltersRefusal } from './filterMembers.js';
 import { blankConditionRefusal } from './filterShape.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
@@ -49,13 +45,7 @@ function readOwnedFilters(
   if (definition?.kind !== 'data' || !isRecordObject(raw)) return { panel };
   const mask = shownMaskRefusal(withheldPaths(definition), raw);
   if (mask) return { error: mask };
-  const unheld =
-    filterInputRefusal(raw.filter, definition.fields) ??
-    entryFiltersRefusal(
-      raw.elements,
-      raw.metrics,
-      entryFilterFields(definition, raw.elements),
-    );
+  const unheld = configFiltersRefusal(definition, raw);
   if (unheld) return { error: toolError('invalid_arguments', unheld) };
   // Without a kind its filters are read as an analysis's, the only view a
   // panel owns; admission then says the kind is missing.
