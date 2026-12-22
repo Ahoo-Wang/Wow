@@ -56,17 +56,13 @@ import me.ahoo.wow.spring.boot.openapi.WowOpenApiSecurity
 import me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
-import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
-import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.BeanPostProcessor
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
 import org.springframework.boot.context.properties.bind.Binder
-import org.springframework.boot.reactor.netty.NettyRouteProvider
 import org.springframework.boot.reactor.netty.NettyServerCustomizer
 import org.springframework.boot.web.server.autoconfigure.ServerProperties
 import org.springframework.context.annotation.Bean
@@ -424,62 +420,6 @@ internal class NodePublicPort {
             mappers.orderedStream().toList()
         )
     }
-
-    /**
-     * Holder for the direct Reactor Netty public command ingress fast path ([FastCommandHolder]): registered without
-     * eager dependencies so `NettyReactiveWebServerFactory` can mount [wowFastCommandRouteProvider] during
-     * `onRefresh()` before singleton initialization finishes.
-     */
-    @Bean
-    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-    @ConditionalOnClass(NettyRouteProvider::class)
-    @InternalWowApi
-    fun wowFastCommandHolder(): FastCommandHolder = FastCommandHolder()
-
-    /**
-     * Mounts the direct Reactor Netty public command ingress route ahead of WebFlux's `ReactorHttpHandlerAdapter`.
-     * Stays a no-op until [wowFastCommandActivation] publishes an active handler after passing the Startup Safety Guard.
-     */
-    @Bean
-    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-    @ConditionalOnClass(NettyRouteProvider::class)
-    @InternalWowApi
-    fun wowFastCommandRouteProvider(holder: FastCommandHolder): NettyRouteProvider =
-        NettyRouteProvider { routes -> routes.route(holder::matches, holder::handle) }
-
-    /**
-     * Evaluates the Startup Safety Guard once all singletons and `BeanPostProcessor`s have initialized and activates
-     * the direct Reactor Netty public command ingress handler on [holder] when safe.
-     */
-    @Bean
-    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-    @ConditionalOnClass(NettyRouteProvider::class)
-    @InternalWowApi
-    fun wowFastCommandActivation(
-        properties: WowProperties,
-        holder: FastCommandHolder,
-        beanFactory: ListableBeanFactory,
-        environment: Environment,
-        manifest: Manifest,
-        node: ServiceNode,
-        callers: CallerResolver,
-        options: WowHttpOptions,
-        routes: RoutesScope,
-        mappers: ObjectProvider<ProblemMapper>,
-        codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
-    ): SmartInitializingSingleton = FastCommandActivation(
-        holder = holder,
-        beanFactory = beanFactory,
-        environment = environment,
-        manifest = manifest,
-        gateway = node.gateway,
-        callerResolver = callers,
-        options = options,
-        scope = routes.scope,
-        mappers = mappers,
-        codecConfigurer = codecConfigurer,
-        enabled = properties.http.directIngress.enabled,
-    )
 
     internal companion object {
         /**

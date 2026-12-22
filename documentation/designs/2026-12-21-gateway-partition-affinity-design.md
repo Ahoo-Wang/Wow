@@ -103,7 +103,7 @@ $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
    - `CommandRouter.kt:155` 本地命中分支（`ownership.runIfAccepting(partition)`，99.99% 稳态）**完全不触碰 Hint，0 ns 额外分支、0 对象分配、0 额外响应头**。
    - 仅当 `CommandRouter.kt:158-176` 进入跨节点转发慢路径（已确切掌握权威 `slot`、`ownership.partitions` 与 `LeaseStore` 中的 `peer.node`）且服务端开启网关亲和提示（Opt-in 开关或 `onlyGateway` 模式）时，将 `(slot, ownership.partitions, peer.node)` 写入请求级 `@InternalWowApi` `RoutingHintSlot`。
 2. **零改动公开 `CommandResult` API**：
-   - 在 `FastCommandHandler` / `CommandHandler` 挂请求级 `RoutingHintSlot`，并在 `WaitCoordinator.kt:678`（`settleCommittedOnly`）与 `settle()` 启动执行协程 `executions.launch(...)` 时随 `traceContext` 一并透传；
+   - 在 `CommandHandler` 挂请求级 `RoutingHintSlot`，并在 `WaitCoordinator.kt:678`（`settleCommittedOnly`）与 `settle()` 启动执行协程 `executions.launch(...)` 时随 `traceContext` 一并透传；
    - `COMMITTED` 与 `SNAPSHOT` 两种模式（`WaitCoordinator.kt:386`）均在写 HTTP 响应头之前完成 `settle()`，响应写回时顺手附带 `Wow-Route-Hint`；
    - `ACCEPTED`-only（202，`WaitCoordinator.kt:445-454`）与 SSE（`WaitCoordinator.kt:393-402` 先写 200 响应头）直接跳过附带 Hint，不影响普通写请求毫秒级填满 `P` 槽位。
 
@@ -134,7 +134,7 @@ $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
      - **网关消费后默认剥离 `Wow-Partition-Key`**（零老节点 400 风险、零修改 `PublicRequests.KNOWN` / `FrozenHttpRoutesGuardTest` / `http-routes.json`）；
      - 严禁将头值或解析字段写入 Metric Label 或默认日志（仅输出低基数枚举 `outcome=hit|miss|fallback`）。
 2. **路径兜底规则（零 Body 解析、零正则分配）**：
-   - 必须解析 **`GATEWAY_REQUEST_URL_ATTR.rawPath`**（而非入站 `request.path`，兼容 `StripPrefix` / `RewritePath`）；遇 `%`、`//`、`.`、`..`、`;`（矩阵参数）直接 Fail-Safe 回退 RR，防止与 Wow `FastCommandHandler` 及原始 UTF-8 `Partitioner` 语义漂移；
+   - 必须解析 **`GATEWAY_REQUEST_URL_ATTR.rawPath`**（而非入站 `request.path`，兼容 `StripPrefix` / `RewritePath`）；遇 `%`、`//`、`.`、`..`、`;`（矩阵参数）直接 Fail-Safe 回退 RR，防止与 Wow 的路由匹配及原始 UTF-8 `Partitioner` 语义漂移；
    - 仅命中 **4 段 `POST /{ctx}/{agg}/{id}/{cmd}`**（`ctx != "wow"`、末段非 `query`/`state`/`trace`）与 **3 段 `DELETE /{ctx}/{agg}/{id}`**（`ctx != "wow"`）；
    - 提供 `exclude-path-patterns` 排除偶发 4 段 `@ServiceRoute`，并提供 `sse-enabled` 开关按需控制命令 SSE 长连接亲和。
 
