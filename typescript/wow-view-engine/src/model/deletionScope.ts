@@ -26,9 +26,11 @@ import { FilterOperators } from './wire.js';
  * It is where Wow reads a snapshot query's deletion scope
  * (`QueryModelProfile.defaultScope`): a query with no `DELETION` condition
  * there answers only records that are not deleted, whatever a condition under
- * OR or NOR says (#9923). The rule's one home, for what is sent
- * ({@link hasDeletionScope}) and for a tree still being written
- * (`activeDeletionLeaves`). Internal: no entry exports this module.
+ * OR or NOR says (#9923). The rule's one home in this package, for what is
+ * sent ({@link hasDeletionScope}) and for a tree still being written
+ * (`activeDeletionLeaves`). Internal: no entry exports this module, so
+ * `@ahoo-wang/wow-ai-tools` has a copy of the rule in
+ * `view/normalizeFilter.ts` (`atRootAnd`), and a change here changes it too.
  */
 export function conjunctsAtRoot<Node>(
   root: Node,

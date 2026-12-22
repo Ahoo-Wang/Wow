@@ -129,6 +129,13 @@ function convertTemporalPreset(
   return null;
 }
 
+/**
+ * @param atRootAnd - Whether the leaf stands at the root or down its AND
+ * chain, where Wow reads a deletion condition: one there that asks for what
+ * is not deleted says what Wow answers anyway. A copy of the rule that
+ * `@ahoo-wang/wow-view-engine` keeps in `model/deletionScope.ts` and exports
+ * from no entry; `test/view/deletionDefault.test.ts` holds it to the engine.
+ */
 function normalizeLeaf(
   leaf:
     | FilterLeaf
