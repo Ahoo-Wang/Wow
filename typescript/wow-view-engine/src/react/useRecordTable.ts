@@ -364,8 +364,8 @@ export interface RecordTableController {
   /**
    * Whether there is a page after this one: the next cursor for a cursor
    * source; for a paged one, the pages it can reach against the page that
-   * ran. A source that reports no total cannot say, so it is taken as
-   * "there may be" — up to its window, where it declares one.
+   * ran, and "there may be" where it reports no total — up to its window,
+   * where it declares one. Under a kanban, whether any lane has more.
    */
   hasNext: boolean;
   /** No-op at the end, where there is no next page to ask for. */

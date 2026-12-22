@@ -44,6 +44,7 @@ import {
   type FilterCompileContext,
 } from '../filter/index.js';
 import { summaryMetrics } from './compile.js';
+import type { RecordPaging } from './paging.js';
 import {
   projectRecord,
   type RecordLaneView,
@@ -267,9 +268,24 @@ export function projectKanban(
     columns: first.columns,
     card: first.card,
     rows: lanes.flatMap(lane => lane.rows),
-    paging: first.paging,
+    paging: kanbanPaging(first.paging, lanes),
     lanes,
   };
+}
+
+/**
+ * What a kanban as a whole says of its paging: whether some lane has more.
+ * Each lane counts and pages on its own, so a total, a page count, a window's
+ * reach or a cursor here would be one lane's read as the whole's.
+ */
+function kanbanPaging(
+  paging: RecordPaging,
+  lanes: readonly RecordLaneView[],
+): RecordPaging {
+  const hasNext = lanes.some(lane => lane.next !== null);
+  return paging.mode === 'cursor'
+    ? { mode: 'cursor', nextCursor: null, hasNext }
+    : { mode: 'paged', index: paging.index, size: paging.size, hasNext };
 }
 
 /**
@@ -305,7 +321,12 @@ export function appendLane(
         }
       : lane,
   );
-  return { ...view, rows: merged.flatMap(lane => lane.rows), lanes: merged };
+  return {
+    ...view,
+    rows: merged.flatMap(lane => lane.rows),
+    paging: kanbanPaging(view.paging, merged),
+    lanes: merged,
+  };
 }
 
 /** The rows not yet seen, marking them seen. */
