@@ -306,6 +306,13 @@ test('every rule file and design page has its limit', () => {
     [...links.matchAll(/\((.*?)\)/g)].map(([, page]) => [page, Number(limit)]),
   );
   assert.ok(pages.length > 10);
+  // A page the table does not name is one nobody is sent to.
+  assert.deepEqual(
+    pages.map(([page]) => `${designs}/${page}`).sort(),
+    TRACKED.filter(
+      file => file.startsWith(`${designs}/`) && !file.endsWith('/README.md'),
+    ).sort(),
+  );
   for (const [page, limit] of pages)
     assert.equal(limitOf(`${designs}/${page}`), limit * 1024, page);
 });

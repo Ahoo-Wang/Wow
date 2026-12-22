@@ -81,7 +81,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The operator table, row by row: every operator's target, value rule, capability and cost (design §6.1). A change
+ * The operator table, row by row: every operator's target, value rule, capability and cost. A change
  * here is a change to what every operator requires.
  */
 class FilterOperatorSpecTest {

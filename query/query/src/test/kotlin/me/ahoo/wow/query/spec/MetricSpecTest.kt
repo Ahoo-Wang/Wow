@@ -24,7 +24,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** The metric table (design §6.1), row by row: a change here is a change to what every metric requires. */
+/** The metric table, row by row: a change here is a change to what every metric requires. */
 class MetricSpecTest {
     private val field = QueryField("state.amount")
     private val input = AggregationExpression.Field(field)

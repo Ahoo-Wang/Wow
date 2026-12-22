@@ -16,7 +16,7 @@
 
 `ACCEPTED` 只表示通过了准入；走命令主题的，才表示 broker 已经收下。
 
-网关可以省下转发这一跳：打开 `wow.http.route-hint.enabled`（默认关），转发过的命令在答复里带 `Wow-Route-Hint`；`wow-gateway-affinity` 记下属主，之后直发，并剥掉这个头。它只为省 CPU，门槛事先定在 `gateway-affinity.sh`：每条命令至少省 10%（中位数），仍要转发的不超过 5%，不到就删；量得 14.2% 与 0.1%（#10292）。
+网关可以省下转发这一跳：打开 `wow.http.route-hint.enabled`（默认关），转发过的命令在答复里带 `Wow-Route-Hint`；`wow-gateway-affinity` 记下属主，之后直发，并剥掉这个头。它只为省 CPU，存储先到上限、只有一两个节点或走 topic 时没有收益，读从不转发、也用不上它；门槛事先定在 `gateway-affinity.sh`：每条命令至少省 10%（中位数），仍要转发的不超过 5%，不到就删；量得 14.2% 与 0.1%（#10292）。
 
 ### 命令默认送到分区属主那里执行
 

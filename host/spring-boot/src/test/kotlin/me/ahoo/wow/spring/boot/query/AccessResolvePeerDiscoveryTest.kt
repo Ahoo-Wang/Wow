@@ -99,7 +99,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * `wow.peer.services`) and explicit `wow.peers.<context>.url` override precedence.
  */
 @OptIn(ExperimentalWowApi::class)
-class SchemeDServicePeerResolutionTest {
+class AccessResolvePeerDiscoveryTest {
     private data class CustomerState(val id: String)
 
     private val customerType = AggregateType("crm", "customer")

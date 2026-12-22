@@ -82,6 +82,7 @@ test('Markdown outside the canonical locations fails', () => {
     'documentation/designs/archive/old-design.md',
     'documentation/designs/notes/a.md',
     'documentation/designs/v10/decisions.md',
+    'documentation/designs/decisions.md',
     'documentation/designs/2026-12-22-new-design.md',
     'documentation/designs/roadmap.md',
     'typescript/wow-client/docs/superpowers/plans/a.md',

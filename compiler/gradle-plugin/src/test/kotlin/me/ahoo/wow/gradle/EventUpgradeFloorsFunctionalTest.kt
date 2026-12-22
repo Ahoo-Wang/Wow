@@ -21,7 +21,7 @@ import java.io.File
 
 /**
  * The Manifest gate keeps the earliest revision a typed consumer reads of a published event from rising (#7644,
- * D635 §6) on a service whose aggregate is in the service module and whose event is in its api module (Gradle
+ * D635) on a service whose aggregate is in the service module and whose event is in its api module (Gradle
  * TestKit): the floor the compiler lists beside the service module's own fragment reaches the gate, which records it
  * and refuses a later revision whose upgrade stays in the service module. (An event whose class the service compiles is
  * listed by no floor and not judged: `TravellingUpgradesTest` and `EventUpgradeFloorsTest` hold that.)

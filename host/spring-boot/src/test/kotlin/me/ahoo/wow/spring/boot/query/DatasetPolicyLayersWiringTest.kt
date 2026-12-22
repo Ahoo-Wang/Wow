@@ -115,12 +115,12 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * End-to-end verification of Scheme D wiring across Layers 1 (declarative IR), 2 (internal HTTP partial evaluation
+ * End-to-end verification of a dataset's policy across Layers 1 (declarative IR), 2 (internal HTTP partial evaluation
  * with forwarded `CoSec-Identity` and fail-closed caching), and 3 (multi-bean `@WowSpi DatasetPolicyResolver`
  * composition via `AND` + per-role HTTP `ETag` isolation).
  */
 @OptIn(ExperimentalWowApi::class)
-class SchemeDEndToEndWiringTest {
+class DatasetPolicyLayersWiringTest {
     private data class OrderState(val id: String)
     private data class CustomerState(val id: String)
 

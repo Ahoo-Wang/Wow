@@ -51,7 +51,7 @@ enum class ColumnAction(val severity: Int) {
 }
 
 /**
- * Enterprise policy overlay decision returned by [DatasetPolicyResolver.resolve] (Scheme D Layer 3):
+ * Enterprise policy overlay decision returned by [DatasetPolicyResolver.resolve] (Layer 3):
  *
  * - [authorized]: whether the caller may run the action at all; when false, [denyCode] names the problem code
  *   (defaulting to [FrameworkCodes.AUTH_FORBIDDEN]) and [rowFilter] is [AccessPredicate.Denied].
@@ -140,9 +140,10 @@ class DatasetPolicyDecision @InternalWowApi constructor(
 }
 
 /**
- * Layer 3 enterprise dataset policy overlay SPI (Scheme D): integrates external PDPs (such as CoSec 8 data policies)
- * to add row filters, dynamic per-column actions, and k-anonymity thresholds on top of source aggregate access
- * policies.
+ * Layer 3 of a dataset's policy, the enterprise's own: integrates external PDPs (such as CoSec 8 data policies) to add
+ * row filters, dynamic per-column actions, and k-anonymity thresholds on top of the source aggregates' access policies.
+ * Those come first: Layer 1 is a policy's declarative rule, published with the dataset and judged on any node; Layer 2
+ * asks the service that owns a source whose policy is code.
  *
  * Implementations are strictly tighten-only: every [DatasetPolicyDecision] is intersected via `AND` with source
  * aggregate policies ([DatasetPolicyDecisions.intersectRowFilter]) and cannot downgrade static
