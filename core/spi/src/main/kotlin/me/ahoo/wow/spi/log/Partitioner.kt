@@ -25,9 +25,11 @@ import me.ahoo.wow.api.annotation.WowSpi
  * **Slots**. An aggregate hashes first to one of [SLOTS] fixed slots, `slot = floorMod(mix(hash(key)), 4096)`,
  * which never changes; its partition is `slot mod P`. P must be a power of two that divides [SLOTS] (1, 2, 4, …,
  * 4096, [isValidPartitions]): a log, a command topic or a host configured with another count fails at start. Since P
- * divides 4096, `floorMod(mix(hash), 4096) mod P = floorMod(mix(hash), P)`. Slots are there for the online splits of
- * 10.x, which double P: partition p splits into p and p + P by the next bit of the slot, so an aggregate only ever
- * moves from its partition to that partition's own child, and history stays where it is.
+ * divides 4096, `floorMod(mix(hash), 4096) mod P = floorMod(mix(hash), P)`. Slots leave room for a later release to
+ * double P: by the next bit of its slot, an aggregate of partition p then stays in p or moves to p + P, never to
+ * another. That is all they settle. The count of a log that holds entries is fixed: an online split is not designed yet
+ * (#8888). After one, p would go on taking the appends of the slots that stay, and an aggregate that moved would have
+ * streams in both partitions, which a unique key that leads with the partition (MongoDB's) does not cover.
  *
  * **Distribution.** FNV-1a's low bits depend only on the low bits of each byte, so finishing it with [mix]
  * (MurmurHash3's `fmix64`) spreads every bit of every byte across all 64 bits before the low 12 bits are taken for the
@@ -65,8 +67,10 @@ object Partitioner {
      * The slot of the request [requestId] within [tenantId] in aggregate type [type], in `0 until` [SLOTS]: fixed
      * whatever the partition count, hashed from `context.aggregate/tenant?request` and finished with [mix]. A creation
      * that names no id aims at this slot ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn]) where its type's generator
-     * can aim across [SLOTS], so every attempt of the request meets the others in one partition and stays in the same
-     * child partition after an online split that doubles the partition count.
+     * can aim across [SLOTS], so the aggregate's partition is its request's at every partition count, and every attempt
+     * of the request meets the others there. They meet under one count: had the slot moved to another partition in
+     * between, an attempt there would not meet what the old one holds, on a log whose request key is within a partition
+     * ([EventLog.findByRequestId]).
      */
     fun slotOfRequest(type: AggregateType, tenantId: String, requestId: String): Int =
         slotOfRequest(type.context, type.name, tenantId, requestId)
@@ -114,14 +118,14 @@ object Partitioner {
 
     /**
      * Returns [partitions] when it is a valid partition count ([isValidPartitions]); fails with an
-     * [IllegalArgumentException] that says why otherwise. Every log, command topic and host configuration checks its
-     * partition count with it at start.
+     * [IllegalArgumentException] that says why otherwise, and that the count chosen instead stays. Every log, command
+     * topic and host configuration checks its partition count with it at start.
      */
     fun requirePartitions(partitions: Int): Int {
         require(isValidPartitions(partitions)) {
             "A log has $partitions partitions, but a partition count must be a power of two that divides $SLOTS " +
-                "(1, 2, 4, …, $SLOTS): partitions are the hash slots modulo the count, so that they " +
-                "split online by doubling. Choose one such as 64, the default."
+                "(1, 2, 4, …, $SLOTS): a partition is a hash slot modulo the count, so each holds as many slots. " +
+                "Choose one such as 64, the default: it is fixed once the log holds entries."
         }
         return partitions
     }

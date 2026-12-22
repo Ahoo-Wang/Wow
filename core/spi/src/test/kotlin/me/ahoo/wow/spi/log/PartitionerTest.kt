@@ -221,8 +221,10 @@ class PartitionerTest {
         listOf(Int.MIN_VALUE, -64, -1, 0, 3, 6, 12, 48, 63, 65, 100, 1000, 4095, 4097, 8192, Int.MAX_VALUE)
             .forEach { invalid ->
                 Partitioner.isValidPartitions(invalid).assert().isFalse()
+                // The count an operator chooses here stays: nothing in the refusal says it can be raised later.
                 assertThrows<IllegalArgumentException> { Partitioner.partitionOf(ref, invalid) }
                     .message.assert().contains("$invalid partitions").contains("power of two")
+                    .contains("fixed once the log holds entries").doesNotContain("split")
             }
         (1..Partitioner.SLOTS).count { Partitioner.isValidPartitions(it) }.assert().isEqualTo(13)
     }

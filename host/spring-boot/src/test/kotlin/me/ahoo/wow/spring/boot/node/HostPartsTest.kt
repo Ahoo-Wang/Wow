@@ -445,8 +445,14 @@ class WowPropertiesTest {
         }
         refused.key.assert().isEqualTo("wow.memory.topic-retention")
         refused.value.assert().isEqualTo(0)
-        assertThrows<WowConfigurationException> { bind("wow.log.partitions" to "3").log.partitions }
-            .key.assert().isEqualTo("wow.log.partitions")
+    }
+
+    @Test
+    fun `a partition count that divides no slots should be refused with its key, as one the log keeps`() {
+        val refused = assertThrows<WowConfigurationException> { bind("wow.log.partitions" to "3").log.partitions }
+        refused.key.assert().isEqualTo("wow.log.partitions")
+        refused.value.assert().isEqualTo(3)
+        refused.message.assert().contains("fixed once the log holds entries").doesNotContain("split")
     }
 
     @Test

@@ -142,7 +142,7 @@ interface CommittedRequests {
  *   generator can aim ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn], as Wow's UUIDv7 ids do): admission checks
  *   idempotency in that single partition ([CommittedRequests.find] taking [AggregateRef]), nothing is claimed, an
  *   attempt that runs while an earlier one of its request is still deciding commits or is answered as its duplicate at
- *   the key, and aimed ids stay in the same child partition across online 2× splits;
+ *   the key;
  * - else looked up across the aggregate type ([CommittedRequests.find] taking [AggregateType]), drawn, and claimed for
  *   its request ([CommittedRequests.claim]): the request's first claim holds, so every attempt targets the earlier
  *   one's aggregate, one partition, on a log whose key is narrower than the aggregate type (MongoDB's, within a

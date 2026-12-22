@@ -67,8 +67,8 @@ fun interface AggregateIdGenerator {
      *
      * Admission asks it first for the request's full slot ([Partitioner.slotOfRequest] of [Partitioner.SLOTS]), and
      * falls back to the log's partition count ([Partitioner.partitionOfRequest]) when a custom generator returns null
-     * for [Partitioner.SLOTS]. Aiming at the full slot ensures ids generated before an online 2× split stay in the same
-     * child partition after the split.
+     * for [Partitioner.SLOTS]. An id in its request's slot is in its request's partition at every partition count, one
+     * aimed at a smaller count only up to that count.
      */
     fun nextIn(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String? = null
 
