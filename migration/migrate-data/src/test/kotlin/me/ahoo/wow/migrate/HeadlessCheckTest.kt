@@ -24,6 +24,9 @@ import org.junit.jupiter.api.Test
 class HeadlessCheckTest {
     private val order = NineXAggregate("example-service", "order")
 
+    /** The id of the example's version-2 stream of the order. */
+    private val second = NineXExample.stream(NineXExample.ORDER_STREAMS[1]).id
+
     /** The example's streams, and those of the order `headless` of [tenants] from version 2 on. */
     private fun inventories(vararg tenants: String): List<NineXInventory> {
         val source = InMemoryNineXEventSource(NineXExample.streams())
@@ -39,16 +42,18 @@ class HeadlessCheckTest {
 
     @Test
     fun `an instance with no version-1 stream should fail the check, by name, with its streams and tenants`() {
-        inventories("t1", "t2").single { it.aggregate == order }.headless.assert().isEqualTo(
-            mapOf(NineXAggregateId("headless", "t1") to 3L, NineXAggregateId("headless", "t2") to 3L),
+        inventories("t1", "t2").single { it.aggregate == order }.broken.assert().isEqualTo(
+            listOf("t1", "t2").associate { NineXAggregateId("headless", it) to NineXBreak(3, "$second-$it", "2", 1) },
         )
         val report = MappingCheck(NineXExample.plan).check(inventories("t1", "t2"))
         report.passed.assert().isFalse()
         report.problems.assert().containsExactly(
-            "example-service.order: these 2 9.x instances have streams but none at version 1, where a V10 log " +
-                "starts every aggregate, so their streams cannot be imported; restore the missing streams in the " +
-                "9.x store, or exclude each with {\"aggregate\": \"example-service.order\", \"stream\": <the id as " +
-                "listed>, \"reason\": \"…\"}: \"headless\" (6 streams of the tenants [t1, t2])",
+            "example-service.order: the streams of these 2 9.x instances are not every version from 1 to their last, " +
+                "each a whole number and held once, as a V10 log holds them, so the import would stop at them; mend " +
+                "the 9.x store (restore a missing stream, correct a wrong version, remove a stream that is there " +
+                "twice), or exclude each with {\"aggregate\": \"example-service.order\", \"stream\": <the id as " +
+                "listed>, \"reason\": \"…\"}: \"headless\" (3 streams of the tenant [t1]: \"$second-t1\" is at " +
+                "version 2, and none at 1; 3 streams of the tenant [t2]: \"$second-t2\" is at version 2, and none at 1)",
         )
     }
 
