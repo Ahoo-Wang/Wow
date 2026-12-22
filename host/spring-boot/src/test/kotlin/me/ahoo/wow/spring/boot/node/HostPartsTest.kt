@@ -452,7 +452,7 @@ class WowPropertiesTest {
         val refused = assertThrows<WowConfigurationException> { bind("wow.log.partitions" to "3").log.partitions }
         refused.key.assert().isEqualTo("wow.log.partitions")
         refused.value.assert().isEqualTo(3)
-        refused.message.assert().contains("fixed once the log holds entries").doesNotContain("split")
+        refused.message.assert().contains("fixed once the log is created").doesNotContain("split")
     }
 
     @Test

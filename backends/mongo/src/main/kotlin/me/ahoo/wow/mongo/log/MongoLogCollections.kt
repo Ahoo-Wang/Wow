@@ -74,7 +74,7 @@ internal class AggregateCollection(
 ) {
     val log: MongoCollection<Document> = database.getCollection(name)
 
-    /** The entries a majority has committed: every read. */
+    /** The entries a majority has committed: every read but a write's checks on the primary ([MongoEventLog]). */
     val committed: MongoCollection<Document> = committed(log)
 
     /** The appends and placeholders, acknowledged by a majority within the append timeout. */

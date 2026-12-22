@@ -101,7 +101,7 @@ class ClickHouseSinks internal constructor(
 
     @InternalWowApi
     companion object {
-        /** The processor name of the ClickHouse Sink's subscriptions: `wow.clickhouse-sink.<aggregate>`. */
+        /** The processor name of the first generation's subscriptions, `wow.clickhouse-sink.<aggregate>`. */
         const val PROCESSOR: String = "wow.clickhouse-sink"
 
         /**

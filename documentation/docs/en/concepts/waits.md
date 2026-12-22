@@ -67,7 +67,7 @@ A timeout says only that the waiter stopped waiting. It does not mean the comman
 
 ## Duplicates
 
-A request that is a duplicate was committed earlier, and its later stages may have happened long ago, with their signals long sent. For subscriptions in the same context, the node checks their checkpoints and parked aggregates: a subscription whose checkpoint is past the commit, and that has not parked the aggregate, has handled it. A hop in another context cannot be checked that way. The result then stops at `committed`, marked as a duplicate, and the caller decides what to do.
+A request that is a duplicate was committed earlier, and its later stages may have happened long ago, with their signals long sent. When the plan's only hop after `committed` is a subscription in the same context, the node checks its checkpoint and its parked aggregates: a subscription whose checkpoint is past the commit, and that has not parked the aggregate, has handled it. A longer chain, or a hop in another context, cannot be checked that way. The result then stops at `committed`, marked as a duplicate, and the caller decides what to do.
 
 ## How a wait works
 
@@ -87,7 +87,7 @@ sequenceDiagram
 ```
 
 - **The wait is registered before the command is sent.** A later hop's signal can arrive before an earlier one's, for example when a derived command commits before the saga's own hop is reported. The originating node keeps early signals and replays them in chain order.
-- **The wait context travels with the messages.** It is transport data, written only when a wait goes past `committed`: in the log entry, in a command sent to another context, in the envelope of a published stream. Domain code never sees it.
+- **The wait context travels with the messages.** It is transport data. A command on a command topic carries it for a wait that ends at `committed` too; the log entry and the envelope of a published stream only when the wait goes past `committed`. Domain code never sees it.
 - **A signal goes straight to the originating node.** The wait context names only that node's service and node id — never an internal address. The signalling node resolves that `(service, node)` to an internal `host:port` on its own side (from its live lease membership within the same service, or from peer discovery and `GET /wow/internal/members` across services), so a hop in any service reaches the origin in one step, without a load balancer and without relaying. A request that fails only for a moment, the node refusing connections or answering 503 while it starts or is replaced, invalidates the cached address on connection failure and is sent again with a short backoff while the wait lasts; the node takes a signal it receives twice once. If the node has gone or cannot be resolved, the caller's connection has gone with it, and the signal is dropped.
 - **Signals do not slow the handlers down.** A subscription sends its signal after it has handled an entry, outside its checkpoint and its failure handling.
 - **Signals stay inside.** The signal endpoint is on the internal port only, never on the public one: if signals could arrive from outside, anyone could fake the result of any command. The network policy that lets only the platform's own pods reach the internal port is its boundary, and it takes a signal from any service of the system that names itself (`Wow-Service`). See [Identity, tenancy and access](./identity#the-internal-port).

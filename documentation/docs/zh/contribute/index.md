@@ -42,7 +42,7 @@ flowchart BT
     SPI[spi] --> API & QAPI
     KER[kernel] --> SPI
     RT[runtime] --> KER & MAN
-    RX[reactor] --> KER
+    RX[reactor] --> SPI
     Q[query] --> QAPI & SPI & MAN
     BE[backends] --> SPI
     BE -. 查询后端 .-> Q
@@ -58,8 +58,8 @@ flowchart BT
 - `:query-api` 只依赖本身无依赖的 `:annotations`，不导入任何 JSON 库；`:manifest` 建立在 `:api` 之上，不导入 JSON 库，也不导入协程。`:api` 多了两个库，各有一个理由：协程的 `Flow`，它的 `QueryApi` 用它流式返回行；Jackson 的树类型（`tools.jackson.databind.node`），自由形状内容的唯一形状。不指明类的读取，即按聚合类型读状态，或读到模型里没有类的事件，结果是 `ObjectNode`，进程内与 HTTP 下一样。`:api` 不导入 Jackson 的其他部分，也不导入任何框架。
 - 内核对集群、订阅、等待或驱动一无所知；运行时只依赖协程和 Jackson，不依赖 Spring、Reactor 或驱动。
 - 后端依赖 `:spi`，提供查询时还依赖 `:query`；后端之间从不相互依赖。
-- Reactor 只出现在 `:reactor` 和 WebFlux 边缘，只有 `:spring-boot` 依赖 Spring Boot。
-- eShop 的 domain 和 API 模块从不触及运行时，每个应用都针对公开 API 编译：没有哪个选择使用 `@InternalWowApi`。
+- 契约、内核、运行时、查询引擎和客户端不导入 Reactor，只有 `:spring-boot` 和 `:test-spring-boot` 导入 Spring Boot。
+- eShop 的 domain 和 API 模块从不触及运行时，每个应用都针对公开 API 编译：只有 `InternalOptInTest` 列出的声明选择使用 `@InternalWowApi`，每个都写明理由。
 - 生产源码中没有兼容代码：没有 `@Deprecated` 声明、没有 `compat(...)` 标记、没有 9.x 类型或已删除的 9.x 项目。
 - Wow 自己的路由在路径里除聚合 id 外不放数据：`:http` 的路由声明的路径变量，以及 `:http` 或 `:spring-boot` 读取的路径变量，只能是聚合 id 或 Manifest 声明的名字（聚合、命令、数据集），所以租户、所有者或任何长度由数据决定的值都放在请求体里（`RouteSegmentRules`）。应用在自己的服务路由上声明的路径变量由应用负责。
 

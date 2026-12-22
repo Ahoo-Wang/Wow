@@ -37,6 +37,7 @@ import me.ahoo.wow.compiler.model.symbol.unreachableReason
  * command function of that aggregate takes, or whose name a command of it has, is a problem, and so are a blank
  * aggregate, a `transformsTo` entry that names no command class and a class with type parameters ([GenericPayloads]).
  * Its `@Alias` former names are a command's ([AliasCheck]), which the model mounts it under too (#7315).
+ * It may be sealed or open, as a command function's parameter may not (#8432): admission finds it by its name.
  */
 internal object MountedCommandResolver {
     val MOUNTED_COMMAND: String = MountedCommand::class.java.name

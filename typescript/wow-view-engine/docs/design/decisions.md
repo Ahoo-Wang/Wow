@@ -852,7 +852,7 @@
   - **阶段 6 移到首发前**，方案 [view-store-backend.md](view-store-backend.md)。
   - **放在 Wow 仓的一组新模块**：api、domain、**wow-view-store-starter**（Spring Boot 自动配置，业务服务引入即获得视图能力）与 **wow-view-store-server**（引入 starter 的独立宿主服务），加随后端合同发布的 TS 客户端。
   - **第一版范围**：端口的 8 个方法，加就地改受众（D18 第 10 条）；订阅、版本历史、注释在首发后。
-  - **隔离沿用 Wow 与 CoSec 的约定**：租户与所有者在路径里（fetcher-cosec 从令牌自动填），所有者段就是受众（共享为 `(shared)`），应用取自 `CoSec-App-Id`，聚合 id 由服务端生成，鉴权由 CoSec 网关负责；视图与偏好不按 space 隔离，前置修复框架：没有开启 `spaced` 的聚合不写入、不过滤 spaceId（用户：原契约是错的）。
+  - **隔离沿用 Wow 与 CoSec 的约定**：租户与所有者在路径里（fetcher-cosec 从令牌自动填），所有者段就是受众（共享为 `(shared)`），应用取自 `CoSec-App-Id`，聚合 id 由服务端生成，鉴权由 CoSec 网关负责；视图与偏好不按 space 隔离（V10 起按空间隔离，见 [view-store-backend.md](view-store-backend.md) 10.3），前置修复框架：没有开启 `spaced` 的聚合不写入、不过滤 spaceId（用户：原契约是错的）。
   - **验证宿主**：`typescript/integration-test` 连示例服务端，外加内存实现与 Wow 实现共用的端口一致性测试；**补偿控制台也迁移**——补偿服务引入 starter，控制台不登录，由自己插入的 fetcher 拦截器注入缺省的租户、所有者、应用。
 - **落点**：[view-store-backend.md](view-store-backend.md)、[todo.md](todo.md)「首发前」、[management.md](management.md)。
 

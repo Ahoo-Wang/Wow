@@ -2,7 +2,7 @@
 
 ## Cluster, partitions and scaling
 
-- **Partitions:** `wow.log.partitions` defaults to `64` (power of two up to `4096`) and **cannot change once the log has entries**. With `N` nodes, each owns ~`partitions / N` partitions. Adding nodes beyond `partitions` adds no partition owners (extra nodes only forward commands).
+- **Partitions:** `wow.log.partitions` defaults to `64` (power of two up to `4096`) and **cannot change once the log is created**. With `N` nodes, each owns ~`partitions / N` partitions. Adding nodes beyond `partitions` adds no partition owners (extra nodes only forward commands).
 - **Forwarding & internal port:** Any node can receive a command and forwards it over the internal port to the partition owner. Restrict the internal port strictly to cluster peers via `NetworkPolicy` (never expose publicly); verify `wow.node.address` is reachable between pods (in dev profiles it defaults to `127.0.0.1` unless `wow.internal.host` is set).
 - **Failover & graceful drain:** Graceful shutdown hands off partitions cleanly before closing connections; size Kubernetes `terminationGracePeriodSeconds` to cover drain. An abrupt node crash holds leases until `wow.cluster.lease-ttl` (10 s) expires, then surviving nodes acquire the partitions and resume subscriptions from checkpoints.
 

@@ -42,8 +42,9 @@ object PositiveRules {
 
     /**
      * What each core module imports besides the Kotlin standard library and the JDK: the libraries 06 §3 grants it and
-     * the packages of the modules it may depend on. The contracts carry no runtime dependency, the kernel and the
-     * runtime only coroutines, Jackson and logging, and none of them Spring, Reactor, a driver or another edge.
+     * the packages of the modules it may depend on. The contracts carry no runtime dependency but `:api`'s coroutines
+     * and Jackson, the kernel and the runtime only coroutines, Jackson and logging, and none of them Spring, Reactor, a
+     * driver or another edge.
      */
     val CORE_IMPORTS: List<ImportAllowList> = listOf(
         // The programming model: the query protocol, the coroutines' Flow (decision D260) and Jackson's trees, the

@@ -27,7 +27,7 @@ Otherwise say this Skill does not apply and stop using it.
 - **Verify against the target deployment.** Confirm the exact Wow 10.x version, `application.yaml` / environment variables, health responses (`/actuator/health/wow`), logs, metrics and backend state before recommending irreversible changes; label unverified items explicitly.
 - **No live cluster is no reason to stop.** When only logs, metrics, error codes or configuration snippets are provided, still deliver the triage, the exact inspection commands to run, what each result distinguishes, and the authorized remediation with verification and rollback criteria.
 - **Respect production safety invariants:**
-  - `wow.log.partitions` and command-topic partition counts are fixed once entries exist.
+  - `wow.log.partitions` and command-topic partition counts are fixed once the log and the topic are created.
   - Never run `POST /wow/ops/query-indexes/drop-unplanned` while nodes of two different versions are running side by side.
   - Never skip a parked entry until you have confirmed its side effects are unnecessary or already compensated, and always pass `failedAt` so a newer parking is never discarded (`409 wow.ledger.stale` / `ops.parked.stale`).
   - Back up the event log, checkpoints, leases, failure ledger, reservations and timers together.

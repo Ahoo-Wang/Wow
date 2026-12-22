@@ -36,8 +36,9 @@ import kotlin.time.Duration.Companion.seconds
  * its statements and lock waits stop a margin before the client gives up ([serverMillis]), and it may sit idle at most
  * twice as long, so a crashed node's open transaction is ended by the server. `SET LOCAL` ends with the transaction:
  * nothing stays on a connection the application's own pool lends again. An autocommitted statement carries no server
- * bound: a client-side query timeout would have pgjdbc open a connection to cancel it, which, against a database that
- * stopped answering, holds the caller past its own timeout.
+ * bound, except the log's append, which sends its own with the insert ([PostgresAppendDeadline]): a client-side query
+ * timeout would have pgjdbc open a connection to cancel it, which, against a database that stopped answering, holds
+ * the caller past its own timeout.
  */
 @InternalWowApi
 object PostgresTimeouts {

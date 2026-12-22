@@ -243,7 +243,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `command_id`, `request_id`, `command_type` | The command that made the commit: its id, its idempotency key and its type |
 | `commit_time` | When it was committed, in UTC, to the millisecond |
 | `owner_id`, `space_id` | The scope of the aggregate after the commit, empty when none |
-| `deleted`, `access` | Whether the aggregate is deleted, and its access attributes at the commit as JSON text, the built-in `owner` and `space` among them: information only, never what authorizes a read |
+| `deleted`, `access` | Whether the aggregate is deleted, and its access attributes at the commit as JSON text, the built-in `owner` and `space` among them: information only in `_state_events`; in `_state` the access columns below are computed from it |
 | `correlation_id`, `causation_id` | The root command's id and the direct cause, empty for a command a caller sent directly |
 | `headers` | The request facts the command carried, leaving out `remote_ip` and `user_agent` by default (set `wow.clickhouse.sink.include-client-facts: true` to retain them for audit); `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |

@@ -224,7 +224,7 @@ class PartitionerTest {
                 // The count an operator chooses here stays: nothing in the refusal says it can be raised later.
                 assertThrows<IllegalArgumentException> { Partitioner.partitionOf(ref, invalid) }
                     .message.assert().contains("$invalid partitions").contains("power of two")
-                    .contains("fixed once the log holds entries").doesNotContain("split")
+                    .contains("fixed once the log is created").doesNotContain("split")
             }
         (1..Partitioner.SLOTS).count { Partitioner.isValidPartitions(it) }.assert().isEqualTo(13)
     }

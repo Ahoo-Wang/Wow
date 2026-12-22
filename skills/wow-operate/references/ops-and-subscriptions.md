@@ -34,7 +34,7 @@ Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAut
 ### Cross-context saga rejections & receipts
 
 - An unhandled rejection receipt from another context parks the saga's source aggregate under the **deriving handler's subscription** (not `wow.receipts.<context>`), so retrying re-runs the deriving handler.
-- Only compensation rejections or receipts whose deriving handler no longer exists park under `wow.receipts.<context>` (marked `unrecoverable` until skipped or fixed by a release).
+- Only a compensation's rejection, or one whose deriving handler is gone, no longer takes the source aggregate or reads a source that cannot be re-read by version, parks under `wow.receipts.<context>` marked `unrecoverable`, until skipped or fixed by a release.
 - `wow.commands` / `wow.ledger.commands` parks a command if its receipt could not be written to a missing or unwritable receipts topic — create/grant `Write` on the receipts topic before retrying; skipping drops the receipt permanently.
 
 ## Subscription inspection, failures, rename and rewind

@@ -52,7 +52,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 @WowSpi
 interface EventLog {
     /**
-     * The number of partitions: a power of two that divides [Partitioner.SLOTS], fixed once the log holds entries. A
+     * The number of partitions: a power of two that divides [Partitioner.SLOTS], fixed once the log is created. A
      * later release may double it (#8888, not designed yet), so a caller reads it here rather than keep it for the
      * context's lifetime.
      */

@@ -171,7 +171,7 @@ The design rests on a few assumptions about the environment. A deployment that b
 - **Synchronized clocks.** Leases expire by the nodes' clocks. The clock skew between nodes must be far below the lease time to live, 10 seconds by default.
 - **One tenant space.** All the contexts of a system share one set of tenant ids. A tenant id crosses services as it is, in commands, published streams, receipts and timers, so every service must resolve a caller's tenant the same way.
 - **Adjacent versions.** During a rolling upgrade, the nodes of a service may run two adjacent minor versions of the same major version, and no wider range. A major version upgrade is a blue-green switch.
-- **A fixed partition count.** A context's partition count cannot change once its log holds entries. It must be a power of two that divides 4,096. Choose it before the first deployment; 64 suits most services.
+- **A fixed partition count.** A context's partition count cannot change once its log is created. It must be a power of two that divides 4,096. Choose it before the first deployment; 64 suits most services.
 
 ## Starting and stopping
 
@@ -217,7 +217,7 @@ Through the dual-run window of an [online 9.x cut-over](../migrate/data#online-c
 
 - They serve state reads and queries of what the tail imports.
 - They report ready (`/actuator/health/readiness` is `UP`, with their lease groups and topics marked `standby`), so the load balancer sends them those reads.
-- They refuse every command with `wow.node.standby` (503), so nothing writes to V10 before the cut-over.
+- They refuse every command with `wow.node.standby` (503), so V10 commits nothing of its own before the cut-over.
 - They join no lease group: no subscription handles anything, no parked entry is retried, no job or schedule runs. A saga or a reactor that starts at the end of its stream starts where the stream ends at the activation, so it never acts on the imported 9.x history.
 
 At the cut-over, once 9.x has stopped and the final pass, `compare` and `snapshot` have run, activate each node on its internal port, naming the node's service in `Wow-Service`. The body names who activates it and why, for the audit:

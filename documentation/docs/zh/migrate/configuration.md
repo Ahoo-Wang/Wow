@@ -5,7 +5,7 @@ description: 每组 9.x `wow.*` 配置项在 V10 中的去向，哪些配置项�
 
 # 配置项
 
-V10 的配置项也在 `wow.*` 之下，但大多数 9.x 配置项不沿用：V10 不认识的 9.x 配置项不绑定任何东西，服务会拒绝启动，指出这个配置项并指向本页。少数配置项保留名字和含义：`wow.kafka.bootstrap-servers`、`wow.kafka.properties`、`wow.query.sensitivity.display-comparable`。把 9.x 服务设置的每个配置项映射到 V10 的对应项，或者把它连同它所配置的东西一起记录为已移除。`wow-migrate` Skill 在改写源码时一并完成这件事。[配置项](../reference/configuration)是从代码生成的 V10 配置项完整列表；[配置服务](../operate/configuration)按任务解释它们。
+V10 的配置项也在 `wow.*` 之下，但大多数 9.x 配置项不沿用：V10 不认识的 9.x 配置项不绑定任何东西，服务会拒绝启动，指出这个配置项并指向本页。环境变量只有在 `WOW_` 之后的第一个词是某个 V10 配置项的第一个词时才会被拒绝：V10 没有的分组的变量（如 `WOW_EVENTSOURCING_…`）不受检查，要自己找出来。少数配置项保留名字和含义：`wow.kafka.bootstrap-servers`、`wow.kafka.properties`、`wow.query.sensitivity.display-comparable`。把 9.x 服务设置的每个配置项映射到 V10 的对应项，或者把它连同它所配置的东西一起记录为已移除。`wow-migrate` Skill 在改写源码时一并完成这件事。[配置项](../reference/configuration)是从代码生成的 V10 配置项完整列表；[配置服务](../operate/configuration)按任务解释它们。
 
 ## 服务与节点 {#the-service-and-its-node}
 
@@ -64,4 +64,4 @@ V10 的配置项也在 `wow.*` 之下，但大多数 9.x 配置项不沿用：V1
 | `wow.bi.script.*` | 随 BI 同步一起移除：改用 ClickHouse Sink，`wow.clickhouse.sink.*`（[ClickHouse](../operate/clickhouse)） |
 | 代码中每个聚合固定的租户 | `wow.aggregates.[<context>.<aggregate>].tenant` |
 
-V10 新增、没有 9.x 对应项的：`wow.log.partitions`（日志有了条目之后就固定）、`wow.internal.*`（内部端口，默认 9090）、`wow.node.*`、`wow.wait.*`、`wow.tenant.default`、`wow.health.*`、`wow.timers.*` 和 `wow.node.standby`。
+V10 新增、没有 9.x 对应项的：`wow.log.partitions`（日志建成之后就固定）、`wow.internal.*`（内部端口，默认 9090）、`wow.node.*`、`wow.wait.*`、`wow.tenant.default`、`wow.health.*`、`wow.timers.*` 和 `wow.node.standby`。

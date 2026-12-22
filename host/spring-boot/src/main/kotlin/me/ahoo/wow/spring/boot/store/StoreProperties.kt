@@ -34,7 +34,7 @@ import kotlin.time.toKotlinDuration
 @InternalWowApi
 class LogProperties {
     /**
-     * The partitions of each context's log: fixed once the log holds entries, a power of two that divides 4096,
+     * The partitions of each context's log: fixed once the log is created, a power of two that divides 4096,
      * refused at start otherwise.
      */
     var partitions: Int = DEFAULT_PARTITIONS
@@ -45,7 +45,7 @@ class LogProperties {
                 "wow.log.partitions",
                 field,
                 "Set a power of two that divides ${Partitioner.SLOTS}, such as $DEFAULT_PARTITIONS.",
-            ) { "A partition is a hash slot modulo the count, which is fixed once the log holds entries." }
+            ) { "A partition is a hash slot modulo the count, which is fixed once the log is created." }
             return field
         }
 
