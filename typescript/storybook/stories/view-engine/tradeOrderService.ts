@@ -12,6 +12,7 @@
  */
 
 import type { RecordData } from '@ahoo-wang/wow-view-engine';
+import { EVENT_PACKAGE } from './eventPackage.js';
 import { installRecordedWowService } from './recordedWowService.js';
 
 /**
@@ -31,8 +32,7 @@ interface Product {
   price: number;
 }
 
-// The shapes of the three switches the live service sells, under a
-// made-up brand.
+// Three switches of a made-up brand.
 const RED: Product = {
   code: 'BTN-22R',
   brand: '示例电器',
@@ -142,7 +142,7 @@ function order(
       orderNo,
       status,
       orderType: 'NORMAL',
-      channel: 'trade-web',
+      channel: 'web',
       currency: 'CNY',
       customerId,
       buyerOrderNo: null,
@@ -183,7 +183,7 @@ function order(
   };
 }
 
-const API = 'com.linyikj.trading.api.order';
+const API = `${EVENT_PACKAGE}.trading.api.order`;
 
 /** Wow names an event by its type, in snake case. */
 function eventName(type: string): string {

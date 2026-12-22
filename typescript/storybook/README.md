@@ -113,9 +113,10 @@ View Engine 的每个场景都放在宿主应用里评判：`shared/AppShell.tsx
 
   再以对应的环境变量启动（如 `STORYBOOK_WOW_CRM_HOST=http://localhost:8085 pnpm --filter wow-storybook storybook`），或打开后在 Controls 面板改 `host`。场景连不上时画的是查询失败，不是空结果——先看集群地址能否解析、端口转发是否还活着。
 
+- 事件类型写的是类的全名，根包名只在 `stories/view-engine/eventPackage.ts` 里写一次：默认 `com.example`，录制服务用的就是它。事件流分析台连自己的服务时，用环境变量 `STORYBOOK_WOW_EVENT_PACKAGE` 换成那些服务的根包名；不换，事件照样读得出来，只是显示类的全名，按事件类型筛选也对不上。
 - 客户、交易订单与商品定价只读，不发命令。
 - 真实数据每次都不同，这些故事标记为 `!test`，不进入回归测试；文档页用 `docs.autoMount: false` 只列出场景链接，不挂载示例，因此打开目录不会调用服务。
-- 变的只是数据；定义、系统视图和读取数据的方式是确定的，View Engine 的规则一变就可能让它们失效。每个场景都有一个回归孪生故事（`*.test.stories.tsx`），指向录制服务：`recordedWowService.ts` 用 `rowSource` 按服务的方式应答一个查询资源的 `paged`／`cursor`／`aggregation`（包括元素展开）。客户、交易订单与商品定价各有自己的录制服务（`customerService.ts`、`tradeOrderService.ts`、`productPricingService.ts`），录了快照与事件流各几条；录制服务按服务的方式计算去重计数（`DISTINCT_COUNT`，由 `rowSource` 应答）。这类失效因此在 CI 里暴露，不必等有人打开目录才发现。
+- 变的只是数据；定义、系统视图和读取数据的方式是确定的，View Engine 的规则一变就可能让它们失效。每个场景都有一个回归孪生故事（`*.test.stories.tsx`），指向录制服务：`recordedWowService.ts` 用 `rowSource` 按服务的方式应答一个查询资源的 `paged`／`cursor`／`aggregation`（包括元素展开）。客户、交易订单与商品定价各有自己的录制服务（`customerService.ts`、`tradeOrderService.ts`、`productPricingService.ts`），录了快照与事件流各几条——形状照服务的，名称、编号、价格与时间都是编的；录制服务按服务的方式计算去重计数（`DISTINCT_COUNT`，由 `rowSource` 应答）。这类失效因此在 CI 里暴露，不必等有人打开目录才发现。
 
 ## 补偿域的回归夹具
 

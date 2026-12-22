@@ -521,15 +521,15 @@ describe('ChartSpec.colors across all chart families (#9508)', () => {
       omitted: 0,
       nodes: [
         {
-          group: '买道传感科技（上海）有限公司',
+          group: '示例传感科技（上海）有限公司',
           value: 100,
-          path: { entity: '买道传感科技（上海）有限公司' },
+          path: { entity: '示例传感科技（上海）有限公司' },
           children: [
             {
               group: '三流已平',
               value: 80,
               path: {
-                entity: '买道传感科技（上海）有限公司',
+                entity: '示例传感科技（上海）有限公司',
                 status: '三流已平',
               },
             },
@@ -537,7 +537,7 @@ describe('ChartSpec.colors across all chart families (#9508)', () => {
               group: '待回款',
               value: 20,
               path: {
-                entity: '买道传感科技（上海）有限公司',
+                entity: '示例传感科技（上海）有限公司',
                 status: '待回款',
               },
             },
