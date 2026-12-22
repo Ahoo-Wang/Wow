@@ -490,7 +490,7 @@ class NodeHealth(
         )
     }
 
-    /** Every subscription runtime of the node: each context's log groups' and intake's, each topic's once joined. */
+    /** Every subscription runtime of the node: each context's log groups' and intake's, each topic's once it reads. */
     private fun runtimes(): List<SubscriptionRuntime> = node.contexts.values.flatMap { context ->
         context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)
     } + node.topicSubscriptions.values.mapNotNull { it.runtime }
