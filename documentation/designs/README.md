@@ -9,6 +9,8 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [宪法](constitution.md) | 目标、三条价值、十条条文与附则；高于其他一切文档与代码，只有所有者能改。**从这里读起** | 已定稿（2026-12-22） |
+| [准则](principles.md) | 把宪法每一句变成拿代码就能判对错的要求，各由哪个测试守、还缺哪个；另有代价与上限、发布的要求 | 已定稿（2026-12-22） |
+| [例外](exceptions.md) | 现在守不住宪法哪一句、为什么、何时结束；只有所有者能逐条批准 | 已定稿（2026-12-22） |
 | [00 目标架构](00-architecture.md) | 立场、公理、总体架构、关键取舍；§9 是 GA 的不变式 G1～G9 与不改之处（R5 审查） | 已实现 |
 | [01 领域编程模型](01-programming-model.md) | 五类函数、可变与不可变状态、两种写法、调用形态与快速路径、Reactor 适配、生命周期事件、事件演进 | 已实现 |
 | [02 写平面](02-write-path.md) | 命令生命周期、准入、路由、集群通道 | 已实现 |
@@ -29,7 +31,7 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | [类型化消费者读发布事件的旧 revision](2026-12-20-published-event-upgrades-design.md) | D635 的设计：升级函数随事件类进入 api，消费者的编译器绑定、`PeerEvents` 执行；消费者先升级与从头读主题的逐步过程，门禁的拒绝与报告，三个 PR 的次序 | 已实施 |
 | [网关分区亲和性设计](2026-12-21-gateway-partition-affinity-design.md) | D654 的设计：GCP 实测物理依据、对抗式盲审否决本地 HRW 与主动轮询、Passive Mismatch Hint（`Wow-Route-Hint`）+ SCG 5.1.0 原生 `ReactorServiceInstanceLoadBalancer`、`Partitioner` 零分配重载与安全防线、CoSec 零改动边界、Urda `ADR-008 Q6` 对齐及三阶段演进路线 | 实施中 |
 
-阅读顺序：宪法 → 00 → 决策台账；接手推进先看 GitHub 的里程碑与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
+阅读顺序：宪法 → 准则与例外 → 00 → 决策台账；接手推进先看 GitHub 的里程碑与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
 
 ## 跟踪在 GitHub，不在本目录
 
