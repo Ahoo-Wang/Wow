@@ -19,6 +19,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -370,6 +371,10 @@ class HttpNode(
     @Volatile
     var unavailable: Boolean = false
 
+    /** While set, a version no read of [log] gives, as a log that lost that stream of each aggregate. */
+    @Volatile
+    var lost: Int? = null
+
     /** The streams read from [log] by [EventLog.read], by the kernel, the state reads and the queries. */
     val streamsRead = AtomicInteger()
 
@@ -377,7 +382,8 @@ class HttpNode(
     private val store: EventLog = object : EventLog by log {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
             ensureAvailable()
-            return log.read(ref, fromVersion, toVersion).onEach { streamsRead.incrementAndGet() }
+            return log.read(ref, fromVersion, toVersion).filter { it.version != lost }
+                .onEach { streamsRead.incrementAndGet() }
         }
 
         override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String) =

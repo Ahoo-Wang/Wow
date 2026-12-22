@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.runtime.node
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
+import me.ahoo.wow.spi.StorageUnavailableException
 import java.time.Instant
 
 /**
@@ -48,6 +52,31 @@ internal class InstanceOutcome(
             ?: reason,
     )
 }
+
+/**
+ * What [run], the manual run of [job]'s instance [ref], came to: a failure of the instance's own, such as a history the
+ * log does not hold whole, is its outcome, with the reason [classification] gives, and does not stop the job's other
+ * instances, which may have run already. A store that is unavailable is every instance's: thrown.
+ */
+@Suppress("TooGenericExceptionCaught") // Whatever fails an instance is that instance's outcome.
+internal inline fun ownOutcome(
+    job: ScheduleJob,
+    ref: AggregateRef,
+    classification: FailureClassification,
+    run: () -> InstanceOutcome,
+): InstanceOutcome = try {
+    run()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (unavailable: StorageUnavailableException) {
+    throw unavailable
+} catch (failure: Exception) {
+    logger.warn(failure) { "The manual run of job '${job.name}' on $ref failed." }
+    InstanceOutcome(TriggerStatus.FAILED, reason = "$ref failed: ${classification.reasonOf(failure)}")
+}
+
+/** The runs' own category: [ScheduleOps]'s. */
+private val logger = KotlinLogging.logger(ScheduleOps::class.java.name)
 
 /**
  * The outcomes of the handlers of one job instance's manual run, in the order they ran ([add]), out of [handlers]

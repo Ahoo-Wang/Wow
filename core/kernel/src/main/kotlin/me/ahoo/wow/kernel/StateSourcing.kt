@@ -310,8 +310,8 @@ internal class StateSourcing(
 
 /**
  * The log of [ref] handed out a stream of version [actual] where [expected] was next, breaking the `EventLog` contract
- * of contiguous versions from 1. Extends [IllegalStateException] so command execution refuses before deciding with a
- * message naming the aggregate and both versions, while state reads catch it, log a warning, and answer nothing.
+ * of contiguous versions from 1. Extends [IllegalStateException]: command execution refuses before deciding, and a state
+ * read fails ([StateHistory]), with a message naming the aggregate and both versions and nothing of its data.
  */
 internal class NonContiguousHistoryException(
     val ref: AggregateRef,

@@ -185,8 +185,23 @@ class KernelStateReadsTest {
             registry,
             mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(FirstStreamLost(log)), snapshots)),
         )
-        // Without version 1 the history is not contiguous, so the state read answers null rather than folding [2, 3].
-        lost.latest(cart).assert().isNull()
+        // Without version 1 the history is not whole: every read of it fails, rather than folding [2, 3] or answering
+        // that there is none.
+        mapOf<String, suspend () -> Any?>(
+            "the latest" to { lost.latest(cart) },
+            "the latest at a minimum version" to { lost.latest(cart, 3) },
+            "a version" to { lost.at(cart, 3) },
+            "the lost version" to { lost.at(cart, 1) },
+            "a time" to { lost.at(cart, Instant.MAX) },
+            "a trace" to { lost.trace(cart, 1, 3, 10) },
+            "a trace of the lost version" to { lost.trace(cart, 1, 1, 10) },
+        ).forEach { (what, read) ->
+            val failure = runCatching { read() }.exceptionOrNull()
+            failure.assert().describedAs(what).isInstanceOf(IllegalStateException::class.java)
+            failure!!.message.assert().describedAs(what).contains(cart.toString()).contains("not contiguous")
+        }
+        // An aggregate with no commit is still not found.
+        lost.latest(cart.type.ref("t", "none")).assert().isNull()
         // A verified snapshot at version 2 keeps the first commit: stream 1 is not needed.
         snapshots.save(
             EventCodec().snapshotOf(
