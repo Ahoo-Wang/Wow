@@ -231,13 +231,13 @@ class TopicSubscriptions internal constructor(
 
     /**
      * Where this node is in joining the topic's lease group, for a health model to report: a node
-     * [JoinState.JOINING] for long reads nothing of the topic. See [joinFailures] for why it waits.
+     * [JoinState.JOINING] for long does not read all its share. See [joinFailures] for why it waits.
      */
     val joinState: JoinState get() = state
 
     /**
      * The attempts to join that failed since the node last joined: to read the topic's partitions (none yet counts)
-     * or to join its lease group; zero once it reads them.
+     * or to join its lease group; zero once it joined.
      */
     @Volatile
     var joinFailures: Int = 0
@@ -255,8 +255,15 @@ class TopicSubscriptions internal constructor(
         }
     }
 
-    /** The runtime reading the partitions, once started. */
-    val runtime: SubscriptionRuntime? get() = running?.runtime
+    /** The runtime of the join begun last: it reads the partitions it has, before the join is done. */
+    @Volatile
+    private var begun: SubscriptionRuntime? = null
+
+    /**
+     * The runtime reading the partitions: once the group is joined, and before that as soon as it reads one, which is
+     * then acted on here ([retry], [skip]) though the join still waits for another's lease (#10316).
+     */
+    val runtime: SubscriptionRuntime? get() = running?.runtime ?: begun?.takeIf { it.partitions.isNotEmpty() }
 
     /**
      * The group its subscriptions run in now, as their parked entries, notices, metrics and views carry it: the
@@ -396,6 +403,7 @@ class TopicSubscriptions internal constructor(
             membership = membership,
             observer = observer,
         )
+        begun = runtime
         ownership.start()
         if (steppedOut) {
             // Joined as the node stepped out: out again at once.
@@ -565,8 +573,8 @@ class TopicSubscriptions internal constructor(
         STOPPED,
 
         /**
-         * Started, but not reading the topic: waiting for its partitions, retrying a join that failed, or joining
-         * again over partitions added.
+         * Started, but not reading its whole share of the topic: waiting for its partitions, retrying a join that
+         * failed, joining over the leases of its share, or joining again over partitions added.
          */
         JOINING,
 
