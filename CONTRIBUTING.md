@@ -23,21 +23,21 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 **Scope: one concern.**
 - Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed.
-- A place found after the review began goes into an issue. A pull request merges when what it changes is right and nothing is worse than on `main`.
+- Of the changes that make the rule hold, make the smallest. The rule is what the report shows broken. What only stands near it goes into an issue: another cause, another feature, a gap that needs machinery or a public signature of its own. So does a place found once the review has begun.
+- A pull request merges when what it changes is right and nothing is worse than on `main`: what worked before still works.
 - `severity: low` defects, and medium ones of wording or display only, may share a pull request per module: a commit each, at most about ten fixes or 300 lines outside tests.
 - A defect found while moving code gets a pull request of its own: inside a move nobody would see it.
 
 **Title.** A conventional commit, with `!` when it breaks: `fix(kernel): handle an empty event stream`. It becomes the commit on `main`, and its type picks the release-notes label (`title-label.mjs`).
 
-**Labels.** Add one `compat:` label by hand, the highest that holds; a breaking level goes with `breaking-change`. `pr-labeler.yml` adds `breaking-change` itself, from the title, the body, or a line taken out of an ABI dump, an API report or a surface list. When such a line breaks nobody, a maintainer removes the label after the last push and says why. `allow-large-removal` is given by hand, after review. Each label's description on GitHub says when it applies.
+**Labels.** Add one `compat:` label by hand, the highest that holds; a breaking level goes with `breaking-change`. `pr-labeler.yml` adds `breaking-change` itself, from the title, the body, or a line taken out of an ABI dump, an API report or a surface list. When such a line breaks nobody, a maintainer removes the label after the last push and says why. `allow-large-removal` is given by hand, after review.
 
 **Body.** Fill in the template, so that a reader can check it without asking:
 - the goal; which behaviour changes and which does not; what was run and what it answered;
 - `Fixes #N` for each issue this fixes, and for no other: GitHub closes any issue named after "closes", "fixes" or "resolves", whatever the sentence says. For the rest write "see #N";
 - whether the structure of REST or of stored data changes, and where the owner agreed to it;
 - what a new refusal would stop in real services, in numbers;
-- `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`. What is visible but breaks nobody goes under `## Behaviour changes`;
-- the review line (next section).
+- `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`. What is visible but breaks nobody goes under `## Behaviour changes`.
 
 **Runs that CI does not make on a pull request.** Start them on your branch, link them in the body, and read the result before merging: auto-merge does not wait for them.
 - MongoDB collections, indexes or shard keys: `mongo-cluster.yml`. Otherwise only the nightly meets a sharded cluster.
@@ -75,7 +75,6 @@ Checks already hold module boundaries, compatibility code and internal types on 
 - **Cost.** No extra round trip, allocation or lock in deciding, appending or handling an entry, and no blocked thread. A lock is per partition, never global.
 - **Tests.** They assert behaviour, not implementation, and wait for an event, not for time. A test that something does *not* happen is shown to fail with the guard taken out.
 - **Words.** An error says what to do. Comments and KDoc are in English, say why, state contracts, limits and failures, and are still true after the change; no code is commented out. What a change takes along is in AGENTS.md; a page changes in English and in Chinese.
-- **Size.** Small enough to read whole, or split.
 
 ## Moving code
 
@@ -88,14 +87,14 @@ Checks already hold module boundaries, compatibility code and internal types on 
 ## When CI fails
 
 - Your change broke it: fix that before anything else.
-- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day as `Failing test: <class or file> > <test>`, in the log's words and labelled `nightly-failure`, unless the nightly run already has, and find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not pass over it as unrelated, and do not raise a timeout: behind one timeout was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
+- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day as `Failing test: <class or file> > <test>`, in the log's words and labelled `nightly-failure`, unless the nightly run already has, and find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not raise a timeout: behind one was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
 - The regression test holds the interleaving with a gate, not a sleep, and is red on `main`.
 - The runner or the network failed: re-run the failed job of the *current* head and push nothing. Re-running an older head's run cancels the current one.
 
 ## Records and issues
 
 - Issues and milestones on GitHub are the only tracker. Each finding or postponed item is one issue, with its type, `area:` and `severity:` labels from the start (a script's, when it is taken up). A milestone is a release's scope; an open issue without one is backlog.
-- A change that takes several pull requests starts as an issue of about a screen: the goal, the invariants with the test that holds each, the order, what will be measured. Detail that needs a line-by-line review goes into its design page with the first code that uses it; before there is code, into a comment there. Issues are public: no security holes, no real businesses.
+- A change that takes several pull requests starts as an issue of about a screen: the goal, the invariants with the test that holds each, the order, what will be measured. Detail that needs a line-by-line review goes into its design page with the first code that uses it; before there is code, into a comment there.
 - A defect in a first-party dependency (CoSec, CoSky and the like) is filed in its own repository, and the two issues name each other.
 - Report what you saw: a pushed commit from `git ls-remote`, a pull request number or a test count from the output. When a figure you reported proves wrong, correct it where you reported it and look again at what was decided on it.
 
