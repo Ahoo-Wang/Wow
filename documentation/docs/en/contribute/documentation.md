@@ -119,7 +119,11 @@ A cleanup follows the same procedure, one reviewable pull request per batch:
 - a file is tracked under `document/` or `docs/superpowers/`;
 - Markdown is added outside the locations in [Canonical Locations](#canonical-locations);
 - PlantUML is added outside `documentation/diagrams/`;
-- an SVG sits beside a `.mmd` or PlantUML source of the same name.
+- an SVG sits beside a `.mmd` or PlantUML source of the same name;
+- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`) or a design page leads nowhere;
+- one of them names in backticks a test, a script or a workflow that is gone, or a source names a design page that is; a line of a design page that says what was not taken may;
+- "Read this first" in the root `AGENTS.md` names a directory or a page that does not exist;
+- a decision in a design page has more than 1,000 bytes.
 
 `.github/scripts/docs-samples.mjs` (`pnpm check:docs-samples`) runs in the same job. A fenced block after `<!-- sample: <path>[#<region>] -->` must equal that file of the repository, without its license header, or that `// region` of it; the module that owns the file compiles and tests it. A Kotlin or Java block with a `package` or `import` line must be such a sample, or say `<!-- sample: fragment -->`. A block that shows 9.x code, as a migration does, says `<!-- sample: 9.x -->` instead. In a Kotlin or Java block that is no sample, each `import me.ahoo.wow.…` must name a declaration of a published module's ABI dump (`<module>/api/*.api`). It reads the site's pages, the root READMEs and the Skills.
 
@@ -128,6 +132,8 @@ A cleanup follows the same procedure, one reviewable pull request per batch:
 The reference pages of the configuration keys, the platform modules' configuration keys, the error codes, the annotations, the Manifest format, the published modules and the API levels (`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`) are generated from their sources by `.github/scripts/docs-reference.mjs`, and so is the list of the TypeScript packages' `@experimental` declarations in `typescript/compatibility.md`, which also fails when a TypeScript declaration named as an `@ExperimentalWowApi` one of the query API is not `@experimental`; the same job fails when a committed page is not what the sources give. Regenerate them with `pnpm docs:reference` in the change that changes a source.
 
 The Documentation job of the same workflow builds the VitePress site with the locked dependency graph whenever the site or its samples change. The check is structural: whether a document is current, has one owner, or is working material in disguise remains a review question.
+
+`scripts/pre-push.sh` runs the checks of the `docs-layout` job and the formatting check before a push, in a few seconds. The command at its head installs it; `git push --no-verify` skips it.
 
 ## Review Checklist
 
