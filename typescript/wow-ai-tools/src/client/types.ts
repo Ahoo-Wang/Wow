@@ -165,8 +165,8 @@ export interface WowModelTarget {
 /**
  * Identifies a catalog or protocol resource evaluated by
  * {@link WowCatalogProviderOptions.canAccess} so host applications (for example
- * CoSec / `@linyi/saas-ui` `useCan()`) can filter out unauthorized aggregates,
- * commands, datasets, and routes before exposing them to an LLM.
+ * with the CoSec permission check of their own UI) can filter out unauthorized
+ * aggregates, commands, datasets, and routes before exposing them to an LLM.
  *
  * @experimental
  */
@@ -226,9 +226,10 @@ export interface WowCatalogProviderOptions {
   /** Optional route policy used to annotate allowlist status in catalog output. */
   readonly routePolicy?: WowRoutePolicy;
   /**
-   * Optional host access predicate (for example wired to `@linyi/saas-ui`'s
-   * `useCan()`) evaluated before exposing aggregates, commands, datasets, or
-   * custom routes to the LLM and before executing protocol tools against them.
+   * Optional host access predicate (for example wired to the permission check
+   * of the host's own UI) evaluated before exposing aggregates, commands,
+   * datasets, or custom routes to the LLM and before executing protocol tools
+   * against them.
    */
   readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
   /** Soft UTF-8 byte budget for catalog tool outputs; defaults to `24_576`. */

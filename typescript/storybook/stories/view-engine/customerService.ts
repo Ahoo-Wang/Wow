@@ -12,6 +12,7 @@
  */
 
 import type { RecordData } from '@ahoo-wang/wow-view-engine';
+import { EVENT_PACKAGE } from './eventPackage.js';
 import { installRecordedWowService } from './recordedWowService.js';
 
 /**
@@ -216,7 +217,7 @@ function snapshot(customer: Customer): RecordData {
 
 export const RECORDED_CUSTOMERS: RecordData[] = CUSTOMERS.map(snapshot);
 
-const API = 'com.linyikj.crm.api.customer';
+const API = `${EVENT_PACKAGE}.crm.api.customer`;
 
 /** Wow names an event by its type, in snake case. */
 function snake(type: string): string {

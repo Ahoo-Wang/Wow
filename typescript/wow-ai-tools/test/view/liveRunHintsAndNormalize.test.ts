@@ -111,7 +111,7 @@ function createTestDashboardDef(): DashboardDefinition {
   };
 }
 
-describe('Prajna live-test LLM hints & normalization hardening', () => {
+describe('LLM hints & normalization hardening from a live run', () => {
   it('normalizes partial table, top, and chart in open_ad_hoc and returns crisp analysis/table hints on validation failure', async () => {
     const def = createTestDataDef();
     const source = memorySource([

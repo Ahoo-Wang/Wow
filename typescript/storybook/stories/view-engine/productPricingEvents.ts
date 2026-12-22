@@ -12,6 +12,7 @@
  */
 
 import type { Fetcher } from '@ahoo-wang/fetcher';
+import { EVENT_PACKAGE } from './eventPackage.js';
 import { queryRoute, routeSource } from './recordedWowService.js';
 import {
   AggregationDateUnit,
@@ -54,8 +55,8 @@ const { HOUR, DAY, WEEK, MONTH } = AggregationDateUnit;
  * not list — the streams hold it all the same, so it is named too.
  */
 export const PRICING_EVENT = {
-  saved: 'com.linyikj.pricing.api.product.ProductPricingSaved',
-  statusChanged: 'com.linyikj.pricing.api.product.ProductPricingStatusChanged',
+  saved: `${EVENT_PACKAGE}.pricing.api.product.ProductPricingSaved`,
+  statusChanged: `${EVENT_PACKAGE}.pricing.api.product.ProductPricingStatusChanged`,
   tagsApplied: 'me.ahoo.wow.api.abac.DefaultResourceTagsApplied',
 } as const;
 
@@ -164,7 +165,7 @@ const PRICINGS = {
  *   same on every stream; `tenantId` is the one tenant, `ownerId` and
  *   `spaceId` are empty;
  * - `commandId`: one per stream and opaque; `requestId` stays, since the
- *   service's batch imports name their requests (`pricing-tier-20260917-…`);
+ *   service's batch imports name their requests after the import;
  * - `header`: an open map with no capability — and it carries the caller's
  *   address and user agent, which a console has no business showing;
  * - the rest of a saved pricing's payload (delivery, quantity, deadline, the

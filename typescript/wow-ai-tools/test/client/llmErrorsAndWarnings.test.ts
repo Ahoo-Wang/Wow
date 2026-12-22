@@ -649,7 +649,7 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
   });
 
   it('suggestClosestNames boosts same parent-prefix siblings and longest matching dot-prefixes', () => {
-    // Prajna real-world scenario: state.items.quantity on a large order aggregate
+    // From a live run: state.items.quantity on a large order aggregate
     const orderFields = [
       'access',
       'access.contactId',

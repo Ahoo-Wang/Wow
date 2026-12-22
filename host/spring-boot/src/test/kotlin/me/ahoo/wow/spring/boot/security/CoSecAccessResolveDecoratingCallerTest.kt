@@ -191,9 +191,9 @@ class CoSecAccessResolveDecoratingCallerTest {
             // and injects authoritative visibleMembers, and TeamDecorator (via BeanPostProcessor) appends team.
             val identityHeader = encodeIdentity(
                 subject = "user-42",
-                tenant = "mydao",
+                tenant = "acme",
                 roles = listOf("(employee)"),
-                app = "trading-web",
+                app = "web",
                 attributes = mapOf("visibleAll" to listOf("true")),
                 exp = Instant.now().epochSecond + 3600,
             )
@@ -217,7 +217,7 @@ class CoSecAccessResolveDecoratingCallerTest {
             postAccessResolve(client, identityHeader = null).expectStatus().isUnauthorized
             val expiredHeader = encodeIdentity(
                 subject = "user-42",
-                tenant = "mydao",
+                tenant = "acme",
                 exp = Instant.now().epochSecond - 60,
             )
             postAccessResolve(client, expiredHeader).expectStatus().isUnauthorized
@@ -275,7 +275,7 @@ class CoSecAccessResolveDecoratingCallerTest {
     fun `access resolve fails closed when DecoratingCallerResolver denies or throws and cleans up attributes`() {
         val validHeader = encodeIdentity(
             subject = "user-42",
-            tenant = "mydao",
+            tenant = "acme",
             exp = Instant.now().epochSecond + 3600,
         )
 

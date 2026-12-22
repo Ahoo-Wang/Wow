@@ -21,7 +21,7 @@ Every name `@ahoo-wang/wow-ai-tools/client` exports — 32 — with its kind and
 | `ToolApprovalRequest` | interface | Context passed to `ToolApprovalPolicy.requestApproval` when user confirmation is required. | — |
 | `ToolApprovalRunResult` | type | Discriminated outcome returned by `runWowToolWithApproval`. | — |
 | `WowAggregateOutput` | interface | Successful output payload returned by the `wow_aggregate` tool. | — |
-| `WowCatalogAccessSubject` | interface | Identifies a catalog or protocol resource evaluated by `WowCatalogProviderOptions.canAccess` so host applications (for example CoSec / `@linyi/saas-ui` `useCan()`) can filter out unauthorized aggregates, commands, datasets, and routes before exposing them to an LLM. | — |
+| `WowCatalogAccessSubject` | interface | Identifies a catalog or protocol resource evaluated by `WowCatalogProviderOptions.canAccess` so host applications (for example with the CoSec permission check of their own UI) can filter out unauthorized aggregates, commands, datasets, and routes before exposing them to an LLM. | — |
 | `WowCatalogDegradedItem` | interface | Describes a catalog discovery endpoint that degraded gracefully (for example after a CoSec gateway `403 Forbidden`, `404 Not Found`, or disabled runtime Manifest fetch) without collapsing the rest of the catalog response. | — |
 | `WowCatalogProviderOptions` | interface | Configuration options for `createWowCatalogProvider`. | — |
 | `WowCommandExecuteOutput` | type | Successful output payload returned by the `wow_command_execute` tool. | — |

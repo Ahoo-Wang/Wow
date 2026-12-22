@@ -72,20 +72,20 @@ class NeutralSchemaKeysPeerCollisionTest {
                 aggregates = listOf(
                     AggregateManifest(
                         name = "work_order",
-                        state = StateManifest(schemaRef("com.linyikj.workorder.api.WorkOrderState")),
+                        state = StateManifest(schemaRef("com.example.workorder.api.WorkOrderState")),
                         commands = listOf(
                             CommandManifest(
                                 name = "MountAdjust",
-                                schema = schemaRef("com.linyikj.workorder.api.MountAdjust"),
+                                schema = schemaRef("com.example.workorder.api.MountAdjust"),
                                 mounted = true,
-                                transformsTo = listOf(schemaRef("com.linyikj.wms.api.command.AdjustStock")),
+                                transformsTo = listOf(schemaRef("com.example.wms.api.command.AdjustStock")),
                             ),
                         ),
-                        schedules = listOf(schemaRef("com.linyikj.wms.api.command.RecountStock")),
+                        schedules = listOf(schemaRef("com.example.wms.api.command.RecountStock")),
                     ),
                     AggregateManifest(
                         name = "dispatch",
-                        state = StateManifest(schemaRef("com.linyikj.workorder.api.DispatchState")),
+                        state = StateManifest(schemaRef("com.example.workorder.api.DispatchState")),
                     ),
                 ),
                 subscriptions = listOf(
@@ -94,10 +94,10 @@ class NeutralSchemaKeysPeerCollisionTest {
                         kind = SubscriptionKind.SAGA,
                         source = SubscriptionSource(
                             events = listOf("StockChanged"),
-                            eventSchemas = listOf(schemaRef("com.linyikj.wms.api.event.StockChanged")),
+                            eventSchemas = listOf(schemaRef("com.example.wms.api.event.StockChanged")),
                         ),
                         function = FunctionManifest(FunctionKind.SAGA, "work-order", "StockSaga", "onStockChanged"),
-                        derives = listOf(schemaRef("com.linyikj.wms.api.command.ReserveStock")),
+                        derives = listOf(schemaRef("com.example.wms.api.command.ReserveStock")),
                     ),
                 ),
                 routes = listOf(
@@ -108,7 +108,7 @@ class NeutralSchemaKeysPeerCollisionTest {
                             RouteParameterManifest(
                                 name = "filter",
                                 location = RouteParameterManifest.Location.QUERY,
-                                schema = refProp("com.linyikj.workorder.api.FilterKind"),
+                                schema = refProp("com.example.workorder.api.FilterKind"),
                             ),
                         ),
                     ),
@@ -118,61 +118,61 @@ class NeutralSchemaKeysPeerCollisionTest {
     )
 
     private fun ownDefs(): Map<String, Map<String, Any?>> = mapOf(
-        "com.linyikj.workorder.api.WorkOrderState" to obj(
-            "com.linyikj.workorder.api.WorkOrderState",
+        "com.example.workorder.api.WorkOrderState" to obj(
+            "com.example.workorder.api.WorkOrderState",
             mapOf(
-                "inventoryType" to refProp("com.linyikj.workorder.api.common.inventory.InventoryType"),
-                "page" to refProp("com.linyikj.workorder.api.Page(java.lang.String)"),
-                "line" to refProp("com.linyikj.workorder.api.OrderLine"),
-                "reason" to refProp("com.linyikj.workorder.api.AdjustReason"),
-                "money" to refProp("com.linyikj.common.Money"),
+                "inventoryType" to refProp("com.example.workorder.api.common.inventory.InventoryType"),
+                "page" to refProp("com.example.workorder.api.Page(java.lang.String)"),
+                "line" to refProp("com.example.workorder.api.OrderLine"),
+                "reason" to refProp("com.example.workorder.api.AdjustReason"),
+                "money" to refProp("com.example.common.Money"),
             ),
         ),
-        "com.linyikj.workorder.api.DispatchState" to obj(
-            "com.linyikj.workorder.api.DispatchState",
+        "com.example.workorder.api.DispatchState" to obj(
+            "com.example.workorder.api.DispatchState",
             mapOf(
-                "inventoryType" to refProp("com.linyikj.workorder.api.common.inventory.InventoryType"),
-                "page" to refProp("com.linyikj.workorder.api.Page(java.lang.String)"),
+                "inventoryType" to refProp("com.example.workorder.api.common.inventory.InventoryType"),
+                "page" to refProp("com.example.workorder.api.Page(java.lang.String)"),
             ),
         ),
-        "com.linyikj.workorder.api.MountAdjust" to obj("com.linyikj.workorder.api.MountAdjust"),
-        "com.linyikj.workorder.api.common.inventory.InventoryType" to
-            enumDef("com.linyikj.workorder.api.common.inventory.InventoryType", "OWN"),
-        "com.linyikj.workorder.api.Page(java.lang.String)" to obj("com.linyikj.workorder.api.Page"),
-        "com.linyikj.workorder.api.OrderLine" to obj("com.linyikj.workorder.api.OrderLine"),
-        "com.linyikj.workorder.api.AdjustReason" to enumDef("com.linyikj.workorder.api.AdjustReason", "LOCAL"),
-        "com.linyikj.workorder.api.FilterKind" to enumDef("com.linyikj.workorder.api.FilterKind", "OPEN"),
-        "com.linyikj.common.Money" to obj("com.linyikj.common.Money"),
+        "com.example.workorder.api.MountAdjust" to obj("com.example.workorder.api.MountAdjust"),
+        "com.example.workorder.api.common.inventory.InventoryType" to
+            enumDef("com.example.workorder.api.common.inventory.InventoryType", "OWN"),
+        "com.example.workorder.api.Page(java.lang.String)" to obj("com.example.workorder.api.Page"),
+        "com.example.workorder.api.OrderLine" to obj("com.example.workorder.api.OrderLine"),
+        "com.example.workorder.api.AdjustReason" to enumDef("com.example.workorder.api.AdjustReason", "LOCAL"),
+        "com.example.workorder.api.FilterKind" to enumDef("com.example.workorder.api.FilterKind", "OPEN"),
+        "com.example.common.Money" to obj("com.example.common.Money"),
     )
 
     private fun peerDefs(): Map<String, Map<String, Any?>> = mapOf(
-        "com.linyikj.wms.api.event.StockChanged" to obj(
-            "com.linyikj.wms.api.event.StockChanged",
+        "com.example.wms.api.event.StockChanged" to obj(
+            "com.example.wms.api.event.StockChanged",
             mapOf(
-                "inventoryType" to refProp("com.linyikj.wms.api.inventory.InventoryType"),
-                "page" to refProp("com.linyikj.wms.api.Page(java.lang.String)"),
-                "filter" to refProp("com.linyikj.wms.api.FilterKind"),
-                "money" to refProp("com.linyikj.common.Money"),
+                "inventoryType" to refProp("com.example.wms.api.inventory.InventoryType"),
+                "page" to refProp("com.example.wms.api.Page(java.lang.String)"),
+                "filter" to refProp("com.example.wms.api.FilterKind"),
+                "money" to refProp("com.example.common.Money"),
             ),
         ),
-        "com.linyikj.wms.api.command.ReserveStock" to obj(
-            "com.linyikj.wms.api.command.ReserveStock",
-            mapOf("inventoryType" to refProp("com.linyikj.wms.api.inventory.InventoryType")),
+        "com.example.wms.api.command.ReserveStock" to obj(
+            "com.example.wms.api.command.ReserveStock",
+            mapOf("inventoryType" to refProp("com.example.wms.api.inventory.InventoryType")),
         ),
-        "com.linyikj.wms.api.command.RecountStock" to obj(
-            "com.linyikj.wms.api.command.RecountStock",
-            mapOf("line" to refProp("com.linyikj.wms.api.OrderLine")),
+        "com.example.wms.api.command.RecountStock" to obj(
+            "com.example.wms.api.command.RecountStock",
+            mapOf("line" to refProp("com.example.wms.api.OrderLine")),
         ),
-        "com.linyikj.wms.api.command.AdjustStock" to obj(
-            "com.linyikj.wms.api.command.AdjustStock",
-            mapOf("reason" to refProp("com.linyikj.wms.api.AdjustReason")),
+        "com.example.wms.api.command.AdjustStock" to obj(
+            "com.example.wms.api.command.AdjustStock",
+            mapOf("reason" to refProp("com.example.wms.api.AdjustReason")),
         ),
-        "com.linyikj.wms.api.inventory.InventoryType" to
-            enumDef("com.linyikj.wms.api.inventory.InventoryType", "WMS"),
-        "com.linyikj.wms.api.Page(java.lang.String)" to obj("com.linyikj.wms.api.Page"),
-        "com.linyikj.wms.api.OrderLine" to obj("com.linyikj.wms.api.OrderLine"),
-        "com.linyikj.wms.api.AdjustReason" to enumDef("com.linyikj.wms.api.AdjustReason", "WMS"),
-        "com.linyikj.wms.api.FilterKind" to enumDef("com.linyikj.wms.api.FilterKind", "WMS_FILTER"),
+        "com.example.wms.api.inventory.InventoryType" to
+            enumDef("com.example.wms.api.inventory.InventoryType", "WMS"),
+        "com.example.wms.api.Page(java.lang.String)" to obj("com.example.wms.api.Page"),
+        "com.example.wms.api.OrderLine" to obj("com.example.wms.api.OrderLine"),
+        "com.example.wms.api.AdjustReason" to enumDef("com.example.wms.api.AdjustReason", "WMS"),
+        "com.example.wms.api.FilterKind" to enumDef("com.example.wms.api.FilterKind", "WMS_FILTER"),
     )
 
     private fun wmsPeerContract(): Manifest = Manifest(
@@ -196,11 +196,11 @@ class NeutralSchemaKeysPeerCollisionTest {
             ),
         ),
         defs = mapOf(
-            "wms.stock" to obj("com.linyikj.wms.api.StockState"),
-            "wms.stock.ReserveStock" to obj("com.linyikj.wms.api.command.ReserveStock"),
-            "wms.stock.RecountStock" to obj("com.linyikj.wms.api.command.RecountStock"),
-            "wms.stock.AdjustStock" to obj("com.linyikj.wms.api.command.AdjustStock"),
-            "wms.stock.StockChanged" to obj("com.linyikj.wms.api.event.StockChanged"),
+            "wms.stock" to obj("com.example.wms.api.StockState"),
+            "wms.stock.ReserveStock" to obj("com.example.wms.api.command.ReserveStock"),
+            "wms.stock.RecountStock" to obj("com.example.wms.api.command.RecountStock"),
+            "wms.stock.AdjustStock" to obj("com.example.wms.api.command.AdjustStock"),
+            "wms.stock.StockChanged" to obj("com.example.wms.api.event.StockChanged"),
         ),
     )
 
@@ -211,30 +211,30 @@ class NeutralSchemaKeysPeerCollisionTest {
 
         // Own-context types keep their clean unsuffixed keys in the fragment even when peer packages sort earlier.
         (rewritten.defs.getValue("work-order.InventoryType") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.workorder.api.common.inventory.InventoryType")
+            .assert().isEqualTo("com.example.workorder.api.common.inventory.InventoryType")
         (rewritten.defs.getValue("work-order.Page(String)") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.workorder.api.Page")
+            .assert().isEqualTo("com.example.workorder.api.Page")
         (rewritten.defs.getValue("work-order.FilterKind") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.workorder.api.FilterKind")
+            .assert().isEqualTo("com.example.workorder.api.FilterKind")
         (rewritten.defs.getValue("work-order.work_order.OrderLine") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.workorder.api.OrderLine")
+            .assert().isEqualTo("com.example.workorder.api.OrderLine")
         (rewritten.defs.getValue("work-order.work_order.AdjustReason") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.workorder.api.AdjustReason")
+            .assert().isEqualTo("com.example.workorder.api.AdjustReason")
         // A shared class used by one own aggregate and a peer event stays owned by that aggregate.
         (rewritten.defs.getValue("work-order.work_order.Money") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.common.Money")
+            .assert().isEqualTo("com.example.common.Money")
 
         // Colliding peer-only types take the displaced keys in the fragment.
         (rewritten.defs.getValue("work-order.InventoryType_2") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.wms.api.inventory.InventoryType")
+            .assert().isEqualTo("com.example.wms.api.inventory.InventoryType")
         (rewritten.defs.getValue("work-order.Page_2(String)") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.wms.api.Page")
+            .assert().isEqualTo("com.example.wms.api.Page")
         (rewritten.defs.getValue("work-order.FilterKind_2") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.wms.api.FilterKind")
+            .assert().isEqualTo("com.example.wms.api.FilterKind")
         (rewritten.defs.getValue("work-order.work_order.OrderLine_2") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.wms.api.OrderLine")
+            .assert().isEqualTo("com.example.wms.api.OrderLine")
         (rewritten.defs.getValue("work-order.work_order.MountAdjust.AdjustReason") as Map<*, *>)[CLASS_KEYWORD]
-            .assert().isEqualTo("com.linyikj.wms.api.AdjustReason")
+            .assert().isEqualTo("com.example.wms.api.AdjustReason")
 
         // After manifest assembly resolves peer references, peer copies are pruned with zero orphaned _2 keys.
         val assembled = ManifestAssembly.assemble(

@@ -24,63 +24,42 @@ export const RECORDED_PRICING_HOST = 'https://pricing.example.test';
 export const RECORDED_PRICING_EVENTS_HOST =
   'https://pricing-events.example.test';
 
-/** The products the recorded pricings price, as the service holds them. */
+/** 2026-05-20 10:00 in Shanghai: every time below is counted from it. */
+const START = Date.parse('2026-05-20T02:00:00.000Z');
+const DAY_MS = 86_400_000;
+const at = (days: number, seconds = 0) =>
+  START + days * DAY_MS + seconds * 1000;
+
+/** A product as a pricing holds it: `searchCode` is its code and its brand. */
+function product(
+  id: string,
+  brandId: string,
+  brandName: string,
+  code: string,
+  bizId: string,
+) {
+  return {
+    id,
+    brandId,
+    code,
+    isComposite: false,
+    brandName,
+    bizId,
+    orderNo: '',
+    searchCode: `${code.replace(/[^A-Z0-9]/g, '')}||${brandName}`,
+  };
+}
+
+/** The products the recorded pricings price. */
 const SKU = {
-  'SK-1000J': {
-    id: 'SK-1000J',
-    brandId: '6G7',
-    code: 'LA423PF-10R',
-    isComposite: false,
-    brandName: '上海天逸电器',
-    bizId: '626440',
-    orderNo: '',
-    searchCode: 'LA423PF10R||上海天逸电器',
-  },
-  'SK-1000T': {
-    id: 'SK-1000T',
-    brandId: '6G7',
-    code: 'LA423PSDF-01/AC220V S',
-    isComposite: false,
-    brandName: '上海天逸电器',
-    bizId: '626455',
-    orderNo: '',
-    searchCode: 'LA423PSDF01AC220VS||上海天逸电器',
-  },
-  'SK-QSH6': {
-    id: 'SK-QSH6',
-    brandId: '6BR',
-    code: 'IGYX 12N17B3/L',
-    isComposite: false,
-    brandName: 'Baumer 堡盟',
-    bizId: '2266',
-    orderNo: '',
-    searchCode: 'IGYX12N17B3L||Baumer 堡盟',
-  },
-  'SK-1JDF0': {
-    id: 'SK-1JDF0',
-    brandId: '6EF',
-    code: 'EA9AN3C32A',
-    isComposite: false,
-    brandName: 'Schneider 施耐德',
-    bizId: '1553623',
-    orderNo: '',
-    searchCode: 'EA9AN3C32A||Schneider 施耐德',
-  },
-  'SK-10001': {
-    id: 'SK-10001',
-    brandId: '6G7',
-    code: 'LA423PDF-10/DC6V Y',
-    isComposite: false,
-    brandName: '上海天逸电器',
-    bizId: '',
-    orderNo: '',
-    searchCode: 'LA423PDF10DC6VY||上海天逸电器',
-  },
+  'SK-1': product('SK-1', 'B1', '示例电器', 'BTN-22Y/DC6V Y', ''),
+  'SK-2': product('SK-2', 'B1', '示例电器', 'BTN-22R', '1001'),
+  'SK-3': product('SK-3', 'B1', '示例电器', 'BTN-22W/AC220V S', '1002'),
+  'SK-4': product('SK-4', 'B3', '示例断路器', 'MCB-3P-32A', '3001'),
+  'SK-5': product('SK-5', 'B2', '示例传感', 'ANG 12N/L', '2001'),
 } as const;
 
 type SkuId = keyof typeof SKU;
-
-const DAY_MS = 86_400_000;
 
 /**
  * The last millisecond of the day `days` from today, which is how the
@@ -95,49 +74,49 @@ function deadlineIn(days: number): number {
 }
 
 /**
- * Pricings as the service returned them for `product_pricing`, a slice of
- * its own records: one forward product's four quantity tiers, one proxy
- * spot product's three, and one pricing each of three more products. The
- * live service holds only prices in force, so the last two were moved to
- * the other statuses — one stopped, one lapsed — for the status views to
- * have something to show.
+ * Pricings shaped like the snapshots the pricing service returns for
+ * `product_pricing`, with the brands, the products, the ids, the prices and
+ * the times made up: one forward product's four quantity tiers, one proxy
+ * spot product's three, and one pricing each of three more products — one
+ * of them stopped and one lapsed, for the status views to have something to
+ * show.
  */
 export const RECORDED_PRICINGS: RecordData[] = [
-  pricing('PP-SK-1000J-40812-1000', 'SK-1000J', 1000, 3000, {
-    eventTime: 1789611587493,
+  pricing('PP-SK-2-FORWARD-1000', 'SK-2', 1000, 3200, {
+    eventTime: at(120, 13),
   }),
-  pricing('PP-SK-1000J-40812-100', 'SK-1000J', 100, 3400, {
-    eventTime: 1789611583162,
+  pricing('PP-SK-2-FORWARD-100', 'SK-2', 100, 3600, {
+    eventTime: at(120, 9),
   }),
-  pricing('PP-SK-1000J-40812-10', 'SK-1000J', 10, 3800, {
-    eventTime: 1789611578716,
+  pricing('PP-SK-2-FORWARD-10', 'SK-2', 10, 3900, {
+    eventTime: at(120, 4),
   }),
-  pricing('PP-SK-1000J-40812-1', 'SK-1000J', 1, 4200, {
-    eventTime: 1789611574587,
+  pricing('PP-SK-2-FORWARD-1', 'SK-2', 1, 4400, {
+    eventTime: at(120),
   }),
-  pricing('PP-SK-1000T-20000-500', 'SK-1000T', 500, 79.8, {
-    eventTime: 1789611514623,
+  pricing('PP-SK-3-PROXY-500', 'SK-3', 500, 84.5, {
+    eventTime: at(119, 8),
   }),
-  pricing('PP-SK-1000T-20000-50', 'SK-1000T', 50, 99.8, {
-    eventTime: 1789611510383,
+  pricing('PP-SK-3-PROXY-50', 'SK-3', 50, 96.4, {
+    eventTime: at(119, 4),
   }),
-  pricing('PP-SK-1000T-20000-1', 'SK-1000T', 1, 148.8, {
-    eventTime: 1789611506397,
+  pricing('PP-SK-3-PROXY-1', 'SK-3', 1, 139.9, {
+    eventTime: at(119),
   }),
-  pricing('PP-SK-QSH6-20000-10', 'SK-QSH6', 10, 123.75, {
-    firstEventTime: 1779981962596,
-    eventTime: 1785754325607,
+  pricing('PP-SK-5-PROXY-10', 'SK-5', 10, 126.25, {
+    firstEventTime: at(0),
+    eventTime: at(70, 300),
     version: 4,
     deadline: deadlineIn(60),
   }),
-  pricing('PP-SK-1JDF0-20000-1', 'SK-1JDF0', 1, 110, {
-    eventTime: 1779981963000,
+  pricing('PP-SK-4-PROXY-1', 'SK-4', 1, 95, {
+    eventTime: at(0, 1),
     status: 'INACTIVE',
     deadline: deadlineIn(250),
   }),
-  pricing('PP-SK-10001-10000-1', 'SK-10001', 1, 120, {
-    firstEventTime: 1784010624756,
-    eventTime: 1784016897110,
+  pricing('PP-SK-1-SPOT-1', 'SK-1', 1, 130, {
+    firstEventTime: at(45),
+    eventTime: at(45, 6002),
     version: 9,
     status: 'EXPIRED',
     deadline: deadlineIn(-10),
@@ -146,9 +125,9 @@ export const RECORDED_PRICINGS: RecordData[] = [
 
 /** A pricing's delivery, which its id spells: forward 8–12 weeks, proxy spot or spot. */
 function deliveryOf(id: string) {
-  if (id.includes('-40812-'))
+  if (id.includes('-FORWARD-'))
     return { type: 'FORWARD', deliveryCycle: { start: 8, end: 12 } };
-  if (id.includes('-20000-'))
+  if (id.includes('-PROXY-'))
     return { type: 'PROXY_SPOT', deliveryCycle: { start: 0, end: 0 } };
   return { type: 'SPOT', deliveryCycle: { start: 0, end: 0 } };
 }
@@ -175,7 +154,7 @@ function pricing(
   return {
     contextName: 'pricing-service',
     aggregateName: 'product_pricing',
-    tenantId: 'mydao',
+    tenantId: 'tenant-a',
     ownerId: '',
     spaceId: '',
     version,
@@ -227,248 +206,82 @@ function saved(
   };
 }
 
-const TAGS = { tags: { 'mock.pricing.namespace': ['default'] } };
+const TAGS = { tags: { 'example.namespace': ['default'] } };
 const ACTIVE = { status: DeletionState.ACTIVE };
 
+/** The two pricings saved more than once, and what a save says of each. */
+const SPOT = 'PP-SK-1-SPOT-1';
+const REPRICED = 'PP-SK-5-PROXY-10';
+const saveSpot = () => saved(SPOT, 'SK-1', 1, 130, at(410));
+const reprice = (price: number) => saved(REPRICED, 'SK-5', 10, price, at(225));
+
 /**
- * The event streams of five pricings, as the service returned them for
- * `product_pricing` — the caller's headers left out: one saved three times
- * over, each save followed by its tags and its status; one repriced from
- * 108.9 to 123.75; two of a batch import's tiers; and one saved once.
+ * The event streams of five of those pricings, shaped like the ones the
+ * service returns for `product_pricing` — the caller's headers left out:
+ * one saved three times over, each save followed by its tags and its
+ * status; one repriced from 104.6 to 126.25; two of one product's tiers;
+ * and one saved once.
  */
 export const RECORDED_PRICING_EVENTS: RecordData[] = [
+  stream(SPOT, 1, at(45), 'saved', saveSpot()),
+  stream(SPOT, 2, at(45, 1), 'tagsApplied', TAGS),
+  stream(SPOT, 3, at(45, 2), 'statusChanged', ACTIVE),
+  stream(SPOT, 4, at(45, 5900), 'saved', saveSpot()),
+  stream(SPOT, 5, at(45, 5901), 'tagsApplied', TAGS),
+  stream(SPOT, 6, at(45, 5902), 'statusChanged', ACTIVE),
+  stream(SPOT, 7, at(45, 6000), 'saved', saveSpot()),
+  stream(SPOT, 8, at(45, 6001), 'tagsApplied', TAGS),
+  stream(SPOT, 9, at(45, 6002), 'statusChanged', ACTIVE),
   stream(
-    'PP-SK-10001-10000-1',
+    'PP-SK-2-FORWARD-1',
     1,
-    1784010624756,
+    at(120),
     'saved',
-    [
-      '0VPKIlvQ00gp0xm',
-      '0VPKIlvK00gp0xl',
-      'mock-request-861e1ca36ebf75b4302e571d37ed2ac546302604',
-      '0VPKIlvQ00gp0xn',
-    ],
-    saved('PP-SK-10001-10000-1', 'SK-10001', 1, 120, 1815546611000),
+    saved('PP-SK-2-FORWARD-1', 'SK-2', 1, 4400, at(590)),
   ),
   stream(
-    'PP-SK-10001-10000-1',
-    2,
-    1784010625310,
-    'tagsApplied',
-    [
-      '0VPKIm4M00gp0xt',
-      '0VPKIm3d00gp0xr',
-      'mock-request-acdc2979afbc00dd3d68036e9f8fc4de787cc8f3',
-      '0VPKIm4M00gp0xu',
-    ],
-    TAGS,
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    3,
-    1784010625858,
-    'statusChanged',
-    [
-      '0VPKImDC00gp0xy',
-      '0VPKImD700gp0xx',
-      'mock-request-ee5d379f4469377f886a82cf68f3ba861353602a',
-      '0VPKImDC00gp0xz',
-    ],
-    ACTIVE,
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    4,
-    1784016858265,
-    'saved',
-    [
-      '0VPKivXt00gp1La',
-      '0VPKivXo00gp1LZ',
-      'mock-request-bf9dddd197688fb2fdce5d5d38f16807c4e62323',
-      '0VPKivXt00gp1Lb',
-    ],
-    saved('PP-SK-10001-10000-1', 'SK-10001', 1, 120, 1815552840000),
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    5,
-    1784016858899,
-    'tagsApplied',
-    [
-      '0VPKivi700gp1Lg',
-      '0VPKivi100gp1Lf',
-      'mock-request-b56af0cd34274adfb29ad1220de9f448b03f22ea',
-      '0VPKivi700gp1Lh',
-    ],
-    TAGS,
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    6,
-    1784016859591,
-    'statusChanged',
-    [
-      '0VPKivtH00gp1Lm',
-      '0VPKivsL00gp1Ll',
-      'mock-request-13e653f4f2878f412b34b81e660467d781ea446b',
-      '0VPKivtH00gp1Ln',
-    ],
-    ACTIVE,
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    7,
-    1784016896052,
-    'saved',
-    [
-      '0VPKj5NM00gp1OZ',
-      '0VPKj5NH00gp1OY',
-      'mock-request-7a3cf86205bc488995e3a6c60b46399827db25fa',
-      '0VPKj5NM00gp1Oa',
-    ],
-    saved('PP-SK-10001-10000-1', 'SK-10001', 1, 120, 1815552883000),
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    8,
-    1784016896610,
-    'tagsApplied',
-    [
-      '0VPKj5WM00gp1Og',
-      '0VPKj5V800gp1Oe',
-      'mock-request-e58c694bc51b248f774cc59afab88d94c1ad926d',
-      '0VPKj5WM00gp1Oh',
-    ],
-    TAGS,
-  ),
-  stream(
-    'PP-SK-10001-10000-1',
-    9,
-    1784016897110,
-    'statusChanged',
-    [
-      '0VPKj5eR00gp1Ol',
-      '0VPKj5dw00gp1Ok',
-      'mock-request-8512dba03aa7210218867fa4b01b892f20287daa',
-      '0VPKj5eR00gp1Om',
-    ],
-    ACTIVE,
-  ),
-  stream(
-    'PP-SK-1000J-40812-1',
+    'PP-SK-2-FORWARD-10',
     1,
-    1789611574587,
+    at(120, 4),
     'saved',
-    [
-      '0VVRLmpv002O63N',
-      '0VVRLmpq002O63M',
-      'pricing-tier-20260917-pp-sk-1000j-40812-1',
-      '0VVRLmpv002O63O',
-    ],
-    saved('PP-SK-1000J-40812-1', 'SK-1000J', 1, 4200, 1830297599999),
+    saved('PP-SK-2-FORWARD-10', 'SK-2', 10, 3900, at(590)),
   ),
   stream(
-    'PP-SK-1000J-40812-10',
+    'PP-SK-4-PROXY-1',
     1,
-    1789611578716,
+    at(0, 1),
     'saved',
-    [
-      '0VVRLnuW002O63U',
-      '0VVRLnuR002O63T',
-      'pricing-tier-20260917-pp-sk-1000j-40812-10',
-      '0VVRLnuW002O63V',
-    ],
-    saved('PP-SK-1000J-40812-10', 'SK-1000J', 10, 3800, 1830297599999),
+    saved('PP-SK-4-PROXY-1', 'SK-4', 1, 95, at(310)),
   ),
-  stream(
-    'PP-SK-1JDF0-20000-1',
-    1,
-    1779981963000,
-    'saved',
-    [
-      '0VKveuy000h200X',
-      '0VKveueY00h200U',
-      '0VKveuIU00h200R-0',
-      '0VKveuy000h200Y',
-    ],
-    saved('PP-SK-1JDF0-20000-1', 'SK-1JDF0', 1, 110, 1806508799999),
-  ),
-  stream(
-    'PP-SK-QSH6-20000-10',
-    1,
-    1779981962596,
-    'saved',
-    [
-      '0VKveurV00h200V',
-      '0VKvetkr00h200N',
-      '0VKvesrA00h200G-2',
-      '0VKveurV00h200W',
-    ],
-    saved('PP-SK-QSH6-20000-10', 'SK-QSH6', 10, 108.9, 1799423999999),
-  ),
-  stream(
-    'PP-SK-QSH6-20000-10',
-    2,
-    1785754026104,
-    'saved',
-    [
-      '0VREHuG000hr1de',
-      '0VREHuC700hr1dU',
-      '0VREHuBI00hr1dR-2',
-      '0VREHuG000hr1df',
-    ],
-    saved('PP-SK-QSH6-20000-10', 'SK-QSH6', 10, 123.75, 1799423999999),
-  ),
-  stream(
-    'PP-SK-QSH6-20000-10',
-    3,
-    1785754026558,
-    'saved',
-    [
-      '0VREHuNK00hr1dr',
-      '0VREHuLV00hr1dm',
-      '0VREHuHY00hr1di-2',
-      '0VREHuNK00hr1ds',
-    ],
-    saved('PP-SK-QSH6-20000-10', 'SK-QSH6', 10, 123.75, 1799423999999),
-  ),
-  stream(
-    'PP-SK-QSH6-20000-10',
-    4,
-    1785754325607,
-    'saved',
-    [
-      '0VREJAAh00hr1f9',
-      '0VREJA7L00hr1f4',
-      '0VREJA5t00hr1f0-2',
-      '0VREJAAh00hr1fA',
-    ],
-    saved('PP-SK-QSH6-20000-10', 'SK-QSH6', 10, 123.75, 1799423999999),
-  ),
+  stream(REPRICED, 1, at(0), 'saved', reprice(104.6)),
+  stream(REPRICED, 2, at(70), 'saved', reprice(126.25)),
+  stream(REPRICED, 3, at(70, 1), 'saved', reprice(126.25)),
+  stream(REPRICED, 4, at(70, 300), 'saved', reprice(126.25)),
 ];
 
+/** One stream: what one command appended to one pricing. */
 function stream(
   aggregateId: string,
   version: number,
   createTime: number,
   kind: EventKind,
-  [id, commandId, requestId, eventId]: [string, string, string, string],
   body: object,
 ): RecordData {
+  const id = `${aggregateId}-v${version}`;
   return {
     contextName: 'pricing-service',
     aggregateName: 'product_pricing',
     header: { upstream_name: EVENT_NAME[kind] },
     aggregateId,
-    tenantId: 'mydao',
+    tenantId: 'tenant-a',
     ownerId: '',
     spaceId: '',
-    commandId,
-    requestId,
+    commandId: `${id}-command`,
+    requestId: `${id}-request`,
     version,
     body: [
       {
-        id: eventId,
+        id: `${id}-event`,
         name: EVENT_NAME[kind],
         revision: '0.0.1',
         bodyType: PRICING_EVENT[kind],

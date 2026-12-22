@@ -245,7 +245,8 @@ describe('tools/snapshots', () => {
       now: () => clock,
     });
 
-    // Same callId across different turns with non-aborting signals (simulating prajna-chat-sdk bounded())
+    // Same callId across different turns with non-aborting signals: a chat host
+    // may stop forwarding the turn's abort once confirmation() has returned.
     const neverAbortsA = new AbortController().signal;
     const neverAbortsB = new AbortController().signal;
     const keyTurn1 = snapshotKeyOf({ turnId: 'turn-1', callId: 'call-1' });

@@ -83,27 +83,27 @@ export const SnapshotConsole: Story = {
     const table = await canvas.findByRole('table');
     await waitFor(() =>
       expect(readColumn(table, '定价 ID')).toEqual([
-        'PP-SK-QSH6-20000-10',
-        'PP-SK-1000J-40812-1',
-        'PP-SK-1000J-40812-10',
-        'PP-SK-1000J-40812-100',
-        'PP-SK-1000J-40812-1000',
-        'PP-SK-1000T-20000-1',
-        'PP-SK-1000T-20000-50',
-        'PP-SK-1000T-20000-500',
+        'PP-SK-5-PROXY-10',
+        'PP-SK-2-FORWARD-1',
+        'PP-SK-2-FORWARD-10',
+        'PP-SK-2-FORWARD-100',
+        'PP-SK-2-FORWARD-1000',
+        'PP-SK-3-PROXY-1',
+        'PP-SK-3-PROXY-50',
+        'PP-SK-3-PROXY-500',
       ]),
     );
     // Nested members read in words and money, not codes and bare numbers.
     await expect(readColumn(table, '商品编码').slice(0, 2)).toEqual([
-      'IGYX 12N17B3/L',
-      'LA423PF-10R',
+      'ANG 12N/L',
+      'BTN-22R',
     ]);
     await expect(readColumn(table, '货期类型').slice(0, 2)).toEqual([
       '代理现货',
       '期货',
     ]);
     const prices = readColumn(table, '单价');
-    await expect(prices[1]).toMatch(/4,200\.00/);
+    await expect(prices[1]).toMatch(/4,400\.00/);
     await expect(prices[1]).toMatch(/¥/);
     await expect(readColumn(table, '状态')[0]).toBe('生效中');
     // The deadline is epoch milliseconds, read as a date.
@@ -114,7 +114,7 @@ export const SnapshotConsole: Story = {
     await userEvent.click(view('半年内到期'));
     await waitFor(() =>
       expect(readColumn(canvas.getByRole('table'), '定价 ID')).toEqual([
-        'PP-SK-QSH6-20000-10',
+        'PP-SK-5-PROXY-10',
       ]),
     );
 
@@ -138,9 +138,9 @@ export const SnapshotConsole: Story = {
     await waitFor(() => expect(bars(canvasElement)).toHaveLength(3));
 
     // Where the prices sit, in bands of five hundred: each band reads as
-    // the band it is, not as its lower bound — 「¥0.00」「¥3,000.00」 on
-    // this service's own data said nothing about which band a bar was
-    // (2026-09-23). The reading table names each bar as the axis does.
+    // the band it is, not as its lower bound — 「¥0.00」「¥3,000.00」 said
+    // nothing about which band a bar was (2026-09-23). The reading table
+    // names each bar as the axis does.
     await userEvent.click(view('价格区间分布'));
     await waitFor(() => {
       const reading = canvasElement.querySelector<HTMLTableElement>(
@@ -160,9 +160,9 @@ export const SnapshotConsole: Story = {
       expect(readColumn(canvas.getByRole('table'), '品牌')).toHaveLength(3),
     );
     const analysis = canvas.getByRole('table');
-    await expect(readColumn(analysis, '品牌')[0]).toBe('上海天逸电器');
+    await expect(readColumn(analysis, '品牌')[0]).toBe('示例电器');
     await expect(readColumn(analysis, '定价数')).toEqual(['8', '1', '1']);
-    await expect(readColumn(analysis, '最低单价')[0]).toMatch(/79\.80/);
+    await expect(readColumn(analysis, '最低单价')[0]).toMatch(/84\.50/);
     const [earliest] = readColumn(analysis, '最早到期');
     await expect(earliest).toMatch(/\d{4}年\d{1,2}月\d{1,2}日/);
     await expect(earliest).not.toMatch(/^\d{12,}$/);
