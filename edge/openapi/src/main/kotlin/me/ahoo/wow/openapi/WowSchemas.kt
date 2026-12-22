@@ -31,8 +31,10 @@ import me.ahoo.wow.openapi.Json.type
 /**
  * The schemas of the framework's own bodies, as the public port writes them: the command result (`CommandResult`),
  * the problem, the snapshot, the state trace, the query bodies and records
- * and the lifecycle commands. Their names start with `wow.`; a Manifest's
- * schema is named after its class ([SchemaComponents]), so the two never meet.
+ * and the lifecycle commands. A name is `wow.` and a type's (`wow.CommandResult`, `wow.Manifest.Service`), or a system
+ * command's (`wow.lifecycle.TransferOwner`). A Manifest's definition of one of Wow's own classes is keyed under `wow.`
+ * too, but by its package first (`wow.result.CommandResult`, [SchemaComponents]), so the two never meet: a name added
+ * here begins with a capital after `wow.`.
  */
 internal object WowSchemas {
     const val PREFIX: String = "wow."
