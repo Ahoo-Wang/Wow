@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.FireTimerRequest
+import me.ahoo.wow.runtime.node.PriorTicks
 import me.ahoo.wow.runtime.node.RunJobRequest
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.TriggerStatus
@@ -173,6 +174,10 @@ class ManualRunDueSlotTickTest {
         return (context(SHOP).kernel.stateAt(model, ref, MAX_INSTANT)?.state as? StockState)?.quantity
     }
 
+    /** Whether each of [handlers] has handled the job instance's last tick, and so left the instance's lock. */
+    private suspend fun ServiceNode.handledTheLastTick(handlers: List<ProcessorBinding<*>>): Boolean =
+        PriorTicks.waitReason(context(SHOP), handlers, PAIR, PAIR_REF, known = 0, ticks = 0) == null
+
     private suspend fun ServiceNode.rounds(count: Int) {
         val start = timerLoop.rounds
         eventually { timerLoop.rounds >= start + count }
@@ -252,8 +257,8 @@ class ManualRunDueSlotTickTest {
 
     @Test
     fun `a due-slot manual run handles unreadable rule and unchanged tick cleanly (#9026)`(): Unit = runBlocking {
-        val counts = Counts()
-        val n = singleNode(counts.pair())
+        val handlers = Counts().pair()
+        val n = singleNode(handlers)
         val loaded = n.tick(PAIR_REF)
         val badRule = loaded.copyWith(
             id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@99",
@@ -271,11 +276,13 @@ class ManualRunDueSlotTickTest {
         val first = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
         first.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
         eventually { n.received("first-item") == 1 && n.received("second-item") == 1 }
+        // A handler leaves the instance's lock after its command has committed: a run before that is in progress.
+        eventually { n.handledTheLastTick(handlers) }
 
         val staleSlot = loaded.copyWith(id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@1", version = 101, slot = 1L)
         n.timers().put(staleSlot)
         val unchanged = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
-        unchanged.status.assert().isEqualTo(TriggerStatus.NO_WORK)
+        unchanged.status.assert().describedAs(unchanged.reason).isEqualTo(TriggerStatus.NO_WORK)
         unchanged.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.UNCHANGED)
         unchanged.reason!!.assert().contains("made no change")
     }

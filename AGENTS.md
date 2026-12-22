@@ -282,6 +282,7 @@ How changes are designed, reviewed and merged, and what a review holds a change 
 ### The user's standing requirements
 
 - The [constitution](documentation/designs/constitution.md) (goal, values and articles, settled by the user on 2026-12-22, D656) stands above every other document and the code: what disagrees with it is a defect, not a reason to change it. Only the user changes it.
+- The [principles](documentation/designs/principles.md) (settled on 2026-12-22, D658) turn each sentence of the constitution into a requirement that code is judged by, with the test that holds it or the one still missing. Judge a change by them before anything else in this file; where this file disagrees, they win. What cannot be held yet is an [exception](documentation/designs/exceptions.md), which only the user approves.
 - Talk to the user in Chinese. Code, commits and pull requests are in English, and commit and merge messages carry no tool or AI attribution.
 - Proceed on the recommendation by default; a major decision is registered in `decisions.md` before the work goes on (D511). A `10.0.0-beta.N` release the coordinator runs and reports afterwards. Asked of the user first, every time (D202): tagging or releasing an rc or GA, adding a third-party dependency, and changing release automation, security settings, workflows or the Renovate configuration.
 - The API freeze at this stage (2026-12-05, D510) covers two things only: the structure of the RESTful API and the structure of the storage layer. A change to either needs the user's explicit approval, item by item.

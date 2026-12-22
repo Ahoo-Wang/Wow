@@ -10,10 +10,10 @@
 
 | 类 | 数量 |
 |---|---|
-| A 已有 | 73 |
+| A 已有 | 72 |
 | B 替代 | 50 |
-| C 放弃 | 26 |
-| D 推迟或 10.x | 11 |
+| C 放弃 | 28 |
+| D 推迟或 10.x | 10 |
 | 合计 | 160 |
 
 ## 2. 命令侧
@@ -72,7 +72,7 @@
 | 领域事件实现 `OwnerTransferred` | 事件接口 | B | Saga 派生 `TransferOwner`；Skill「Ownership」覆盖 |
 | `@EntityObject`、`@ValueObject`、`@Order`、`Identifier` | 注解 | C | D67、D186 |
 | `@OnError` | 注解 | C | D7 |
-| Java 领域模型（注解） | 反射 | A | KSP 处理 Java 源（D8）；体验缺口见 G-8 |
+| Java 领域模型（注解） | 反射 | C | D657：Java 不受支持，迁移时改写为 Kotlin（迁移 Skill 覆盖）；Kotlin 领域仍可持有库里的 Java 类型 |
 | 领域服务注入 | `ServiceProvider` | A | `Dependencies`、生成的工厂（D107、D119） |
 | 错误事件（`IgnoreSourcing` + `ErrorInfo`） | `api/event/IgnoreSourcing` | B | `Rejection`（D121）或空溯源函数；Skill「State classes」覆盖 |
 | 聚合模式（命令类 + 状态类分离） | `@AggregateRoot` | A | `compiler/.../RootStateResolver.kt` |
@@ -189,7 +189,7 @@
 | 聚合测试 | `AggregateSpec`、`aggregateVerifier` | A | `test/test-dsl` `aggregateSpec`（artifact `wow-test`，已发布） |
 | `fork`/`ref`、`givenState`、按类型 `expectError` | `wow-test` | A | T.1：`fork` 复制状态，`aggregateSpecTests`/`sagaSpecTests` 测试树（D245） |
 | Saga/投影/反应器测试 | `SagaSpec` | A | `sagaSpec`、`projectionSpec`、`reactorSpec`（`ProcessorSpec.kt`） |
-| Java 测试 API | `AggregateVerifier`（Java 可用） | D | D229 G-8：GA 前已补 `:java-smoke` 与文档限制；Java 测试门面与阻塞/Future 桥归 10.x |
+| Java 测试 API | `AggregateVerifier`（Java 可用） | C | D657：测试用 Kotlin 的测试 DSL 编写，不再计划 Java 测试门面与阻塞/Future 桥 |
 | `TestValidator` | `test/validation` | C | D200 |
 | TCK 与 Testcontainers 夹具 | `wow-tck` | A | `:tck`、`:query-tck`（查询后端的契约）、`:tck-containers`（D196，已发布） |
 | `wow-mock` | 模块 | C | D186 |
@@ -219,7 +219,7 @@
 |---|---|---|---|
 | `wow-models` | 模块 | A | `extensions/models`（D187，P.8） |
 | `wow-cocache` | 模块 | B | `extensions/cocache`（D364 修订 D187）：提供方按 `wow.cocache.publish` 写入，读者注入 `StateViewCache<V>`；读者自建的按索引、按联接的缓存无对应（D364 ⑦，迁移 Skill 覆盖）；基于 CoCache 8（D401） |
-| `wow-apiclient` | 模块 | C | D187、D257（D187 的「生成的客户端」只有 TypeScript；D257 已交付：`:client`（`edge/client`，artifact `wow-client`，JDK HttpClient，无 Spring）提供位置透明的类型化 `CommandClient` 与 `QueryApi`，含 Java 门面；9.x `wow-apiclient` 的迁移映射在迁移 Skill） |
+| `wow-apiclient` | 模块 | C | D187、D257（D187 的「生成的客户端」只有 TypeScript；D257 已交付：`:client`（`edge/client`，artifact `wow-client`，JDK HttpClient，无 Spring）提供位置透明的类型化 `CommandClient` 与 `QueryApi`，供 Kotlin 使用（D657）；9.x `wow-apiclient` 的迁移映射在迁移 Skill） |
 | CosId | `wow-core` `id` | A | `extensions/cosid` |
 | Spring 集成与 starter 变体 | `wow-spring`、starter features | B | `host/spring-boot` + 每技术一个模块（D44）；Skill 覆盖 |
 

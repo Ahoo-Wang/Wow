@@ -97,11 +97,10 @@ class ManualRunHeldTickTest {
         owner.slotOne(dueAt = SLOT_DUE)
         eventually { probe.runs.get() == 1 && owner.tick().slot == 2L }
 
-        // Between two attempts the owner's gate is free: the check holds the run there as well.
+        // Between two attempts the owner's gate is free, once the first has left it: the check holds the run there too.
         listOf(other, owner).forEach { node ->
-            val waiting = node.schedules.runJob(full)
+            val waiting = node.waitedOut("handler '${probe.handler.name}' has not handled the instance's last tick")
             waiting.status.assert().isEqualTo(TriggerStatus.IN_PROGRESS)
-            waiting.reason.assert().contains("handler '${probe.handler.name}' has not handled the instance's last tick")
         }
 
         probe.runs.get().assert().isEqualTo(1)
