@@ -53,6 +53,8 @@ function extractCartesianInsights(chart: CartesianData): ToolJsonObject {
       };
     }),
     unfinished: chart.unfinished ?? null,
+    // The periods the extremes, references and trend were read without.
+    partial: chart.partial ?? [],
     gaps: chart.gaps ?? [],
     crowded: chart.crowded ?? false,
   });

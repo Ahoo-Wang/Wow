@@ -41,7 +41,6 @@ import { totalsHidden } from './totalsScope.js';
 import { analysisCellValue } from '../../analysis/chartRows.js';
 import {
   isApproximate,
-  AggregationMetricTypes,
   type AnalysisSort,
   type RecordData,
   type RecordSort,
@@ -557,9 +556,7 @@ export function AnalysisTable({
           {messages.label('label.drill.span-hint')}
         </span>
       )}
-      {view.columns.some(
-        column => column.function === AggregationMetricTypes.PERCENTILE,
-      ) && (
+      {view.columns.some(isApproximate) && (
         <span id={approximateId} className="fve:sr-only">
           {messages.label('label.analysis.approximate')}
         </span>

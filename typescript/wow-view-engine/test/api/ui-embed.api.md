@@ -2301,6 +2301,8 @@ const enCatalogue: {
     'label.chart.gap.shares': string;
     'label.chart.gap.statistic-split': string;
     'label.chart.gap.none-measured': string;
+    'label.chart.gap.none-whole': string;
+    'label.chart.gap.too-few-whole': string;
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.axis.min-ignored': string;
     'label.chart.axis.max-ignored': string;
@@ -2337,8 +2339,14 @@ const enCatalogue: {
     'label.chart.sentence.uncertain': string;
     'label.chart.ongoing': string;
     'label.chart.ongoing.band': string;
+    'label.chart.cut-period': string;
+    'label.chart.cut-period.note': string;
+    'label.chart.cut-period.note-one': string;
     'label.chart.sentence.partial': string;
+    'label.chart.sentence.partial.several': string;
     'label.chart.sentence.unfinished': string;
+    'label.chart.sentence.unfinished.several': string;
+    'label.chart.sentence.whole-one': string;
     'label.chart.sentence.trend-of': string;
     'label.chart.sentence.other-axis': string;
     'label.chart.sentence.scatter': string;
@@ -2567,6 +2575,7 @@ const enCatalogue: {
     'label.chart.statistic.average': string;
     'label.chart.statistic.median': string;
     'label.chart.statistic.caption': string;
+    'label.chart.statistic.basis': string;
     'label.chart.extreme.high': string;
     'label.chart.extreme.low': string;
     'label.chart.donut': string;

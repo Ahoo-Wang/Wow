@@ -39,6 +39,8 @@ import { datePartValue } from './datePart.js';
 import { formatNumber } from './numbers.js';
 import type { MessageKey } from './messages.js';
 import type { MessageFormatters } from './MessagesProvider.js';
+import { conditionedTitle } from './conditionedTitle.js';
+import { estimatedTitle } from './estimated.js';
 import { badgeEntries, optionLabel, type BadgeEntry } from './badges.js';
 import { bucket, format, readTime } from './displayTime.js';
 
@@ -329,7 +331,8 @@ export function columnTitle(
    */
   estimated: readonly string[] = DEFAULT_APPROXIMATE_METRICS,
 ): string {
-  // A name the analyst gave is the whole title (D20 显示名). A derived
+  // A name the analyst gave is the whole title (D20 显示名), 「≈」 aside: the
+  // name does not make an estimated number exact. A derived
   // metric's text marks each metric it refers to (`metricReferenceText`);
   // each is worded as that metric's own column is, condition included.
   // A key in it is said here, where the title is shown (D2).
@@ -342,11 +345,16 @@ export function columnTitle(
           ...(condition ? { condition } : {}),
         },
         messages,
-        estimated,
+        // An exact derived metric has no estimated operand, whatever the
+        // types a caller without the source's list takes for estimates.
+        column.approximate === false ? [] : estimated,
       ),
     ),
   );
-  if (column.named) return label;
+  const approximate =
+    column.approximate ??
+    (column.function !== undefined && estimated.includes(column.function));
+  if (column.named) return approximate ? estimatedTitle(label) : label;
   if (column.function === undefined) {
     if (column.datePart !== undefined)
       return messages.label(`label.analysis.part.${column.datePart}`, {
@@ -360,7 +368,8 @@ export function columnTitle(
   }
   // A derived metric is arithmetic over other metrics: no field stands behind
   // it, so its stored name is all there is to show.
-  if (column.function === AggregationMetricTypes.DERIVED) return label;
+  if (column.function === AggregationMetricTypes.DERIVED)
+    return approximate ? estimatedTitle(label) : label;
   const title =
     column.function === AggregationMetricTypes.COUNT
       ? messages.label('label.analysis.row-count')
@@ -369,31 +378,11 @@ export function columnTitle(
           fn: messages.label(summaryFunctionKey(column.function, column.cell)),
         });
   return conditionedTitle(
-    (column.approximate ?? estimated.includes(column.function))
-      ? `${APPROXIMATELY} ${title}`
-      : title,
+    approximate ? estimatedTitle(title) : title,
     column.condition,
     messages,
   );
 }
-
-/** A metric's title and, after a 「·」, the condition it counts under. */
-function conditionedTitle(
-  metric: string,
-  condition: Pick<MetricCondition, 'value'> | undefined,
-  messages: MessageFormatters,
-): string {
-  if (condition === undefined) return metric;
-  return condition.value === undefined
-    ? messages.label('label.analysis.metric-conditioned', { metric })
-    : messages.label('label.analysis.metric-where', {
-        metric,
-        value: condition.value,
-      });
-}
-
-/** The one character that says a number is not exact. */
-const APPROXIMATELY = '≈';
 
 /**
  * The bucket of records with no value, in the surface's words — 「（空）」 —

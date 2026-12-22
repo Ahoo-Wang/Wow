@@ -66,6 +66,7 @@ const context = (spec: ChartSpec): CartesianContext => ({
     other: 'other',
     ongoing: 'ongoing',
     ongoingPeriod: period => period,
+    cutPeriod: (period: string) => `${period} (part)`,
   },
 });
 

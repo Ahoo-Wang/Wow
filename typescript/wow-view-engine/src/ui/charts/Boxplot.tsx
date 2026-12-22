@@ -15,6 +15,7 @@ import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { BoxplotData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { boxplotOption, drawnBoxes } from './boxplotOption.js';
 import { chartNotes } from './ChartNotes.js';
@@ -66,6 +67,12 @@ export function Boxplot({
     [onPick, data, spec, label],
   );
   const notes = [
+    // The axis is titled by the median, and the quartiles have a note of
+    // their own.
+    ...estimateNotes(
+      messages,
+      (['low', 'high'] as const).map(slot => column(spec?.boxplot?.[slot])),
+    ),
     ...(hasMixedChartCurrencies(data)
       ? [messages.label('label.chart.mixed-currencies')]
       : []),

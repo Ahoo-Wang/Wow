@@ -15,6 +15,7 @@ import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { ChartLegend } from './ChartLegend.js';
@@ -47,6 +48,7 @@ export function TimeCharts({
   toneOf,
   name,
   onPick,
+  cutShort,
   highlight,
 }: FamilyProps<CalendarData | ThemeRiverData>) {
   const animate = useChartMotion();
@@ -133,6 +135,17 @@ export function TimeCharts({
     color: stream.color,
   }));
   const notes = [
+    ...estimateNotes(messages, [
+      column(
+        data.type === 'calendar'
+          ? spec?.calendar?.value
+          : spec?.themeRiver?.value,
+      ),
+    ]),
+    // A river's height at a point is its streams added up.
+    ...(data.type === 'themeRiver' && cutShort
+      ? [messages.label('label.chart.waterfall.total-basis')]
+      : []),
     ...(data.type === 'calendar' && hasMixedChartCurrencies(data)
       ? [messages.label('label.chart.mixed-currencies')]
       : []),

@@ -318,6 +318,7 @@ describe('the share line as drawn', () => {
       other: 'Other',
       ongoing: 'In progress',
       ongoingPeriod: period => period,
+      cutPeriod: (period: string) => `${period} (part)`,
     },
   };
 

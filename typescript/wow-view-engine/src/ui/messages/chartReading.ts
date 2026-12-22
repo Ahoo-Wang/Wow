@@ -46,6 +46,9 @@ export const chartReadingMessages = {
   'label.chart.gap.statistic-split':
     'a split draws a line per value, and an average or median line is drawn on an unsplit chart only.',
   'label.chart.gap.none-measured': 'there is no measured value to take it of.',
+  // Values were measured, in periods that are not whole alone (#10247).
+  'label.chart.gap.none-whole': 'no period with a value is a whole one.',
+  'label.chart.gap.too-few-whole': 'fewer than two periods are whole.',
   'label.chart.gap.statistic-not-additive':
     'this line adds up its points, and these are amounts in different currencies.',
   // Said over a bar or stacked area chart whose saved bound would cut its marks (#9935).
@@ -123,10 +126,24 @@ export const chartReadingMessages = {
   'label.chart.sentence.uncertain': 'with some points that have no number',
   'label.chart.ongoing': '{period} (in progress)',
   'label.chart.ongoing.band': 'In progress',
+  // A period the question's dates cut short (#10247), in the tooltip and
+  // over the plot.
+  'label.chart.cut-period': '{period} (part of it)',
+  'label.chart.cut-period.note':
+    'Only parts of {periods} are in the question’s dates',
+  'label.chart.cut-period.note-one':
+    'Only part of {periods} is in the question’s dates',
   'label.chart.sentence.partial':
     ' Only part of {periods} is in the question’s dates, and it is not counted.',
+  'label.chart.sentence.partial.several':
+    ' Only parts of {periods} are in the question’s dates, and they are not counted.',
   'label.chart.sentence.unfinished':
     ' {period} is not over yet and is not counted.',
+  'label.chart.sentence.unfinished.several':
+    ' {periods} are not over yet and are not counted.',
+  // One whole period beside others that are not (#10247).
+  'label.chart.sentence.whole-one':
+    'The one whole period, {period}: {readings}.',
   'label.chart.sentence.trend-of': '{measure} {trend}',
   'label.chart.sentence.other-axis':
     ' On the other axis, {measures}: highest {high}, {highValue}; lowest {low}, {lowValue}.',

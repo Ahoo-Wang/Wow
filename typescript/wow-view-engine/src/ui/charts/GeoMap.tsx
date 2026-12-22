@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { MapData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { chartNotes } from './ChartNotes.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -118,6 +119,7 @@ export function GeoMap({
   );
   const unplaced = ready ? drawn.filter(region => !region.placed).length : 0;
   const notes = [
+    ...estimateNotes(messages, [column(spec?.map?.value)]),
     ...(hasMixedChartCurrencies(data)
       ? [messages.label('label.chart.mixed-currencies')]
       : []),

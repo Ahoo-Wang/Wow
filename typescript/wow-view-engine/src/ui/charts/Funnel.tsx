@@ -15,6 +15,7 @@ import { useCallback, useMemo } from 'react';
 import { stageValue } from '../../analysis/funnel.js';
 import type { FunnelData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -88,6 +89,10 @@ export function Funnel({
       : undefined;
   const cumulative = data.cumulative === true;
   const stages = spec?.funnel?.stages;
+  // Stages that are a group's values do not name what they measure.
+  const estimates = estimateNotes(messages, [
+    stages?.from === 'group' ? column(stages.value) : undefined,
+  ]);
   // The dimension a stage is a value of, when it is one.
   const category = stages?.from === 'group' ? stages.category : undefined;
   const pickable = onPick !== undefined && category !== undefined;
@@ -152,6 +157,7 @@ export function Funnel({
           : undefined
       }
       notes={[
+        ...estimates,
         ...(cumulative
           ? [messages.label('label.chart.column.cumulative')]
           : []),
@@ -159,11 +165,16 @@ export function Funnel({
         ...(drawn.length > 1 ? [messages.label('label.chart.funnel.key')] : []),
       ]}
       legend={
-        drawn.length > 1 || cumulative
+        drawn.length > 1 || cumulative || estimates.length > 0
           ? {
               at: 'top',
               node: (
                 <span className="fve:flex fve:flex-wrap fve:gap-x-3 fve:text-muted-foreground">
+                  {estimates.map(note => (
+                    <span key={note} data-slot="funnel-estimate-note">
+                      {note}
+                    </span>
+                  ))}
                   {cumulative && (
                     <span data-slot="funnel-cumulative-note">
                       {messages.label('label.chart.column.cumulative')}

@@ -15,6 +15,7 @@ import type { EChartsCoreOption } from 'echarts/core';
 import { scatterCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { groupKeyText, type ScatterData } from '../../analysis/index.js';
 import type { AxisSpec, ChartSpec } from '../../model/index.js';
+import { typedOr } from '../kit/estimated.js';
 import { logScaleFits } from '../../analysis/logScale.js';
 import { allWhole, logBounds, sideTitle, specTick } from './axis.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
@@ -92,7 +93,7 @@ export function scatterOption(
   const axis = (which: 'x' | 'y') => {
     const alias = measured?.[which];
     const set = scatterAxis(spec, which);
-    const name = set?.label ?? column(alias) ?? fallback[which];
+    const name = typedOr(set?.label, column(alias)) ?? fallback[which];
     const style = { color: theme.axis.color, fontWeight: 500 };
     const log = scatterLogOn(data, spec, which);
     const text = (value: number) =>
