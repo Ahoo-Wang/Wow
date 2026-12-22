@@ -42,7 +42,7 @@ Each such type, once V10 writes it in production, makes the export refuse: the f
 
 ## The offline switch (default)
 
-1. **Announce the window; stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, and drain their command queues, and stop the 9.x compensation service with them. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
+1. **Announce the window; stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, and drain their command queues. **Then drain the events:** wait until no 9.x consumer group of the service has any `LAG` (`kafka-consumer-groups --describe`), and look again until a pass finds none, since a saga's command makes new events. Only then stop the 9.x nodes, and the compensation service with them. V10's sagas and reactors pass over the imported history, so an event a 9.x consumer had not handled at the stop is handled by no one, and neither `compare` nor any V10 metric shows it. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
 2. **Take and verify the backup** of the 9.x stores.
 3. **Import:** `check`, then `import` (the streams, then the reservations and the unresolved executions; resumable from its checkpoint if it stops).
 4. **Gate:** `compare` shows only the signed-off kinds; no unexplained `UNRESOLVED` key or execution. Otherwise stop here and restart 9.x: V10 has written nothing.
@@ -65,7 +65,7 @@ From the first import until the switch, 9.x serves and V10 waits on standby. Sta
 
 ### The switch
 
-1. **Announce the window; stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, and drain their command queues, and stop the 9.x compensation service with them. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
+1. **Announce the window; stop 9.x's writes** as offline does: ingress, command queues, then every 9.x consumer group's `LAG` at zero before the 9.x nodes and the compensation service stop. `tail` copies the streams, not the work 9.x's consumers still owe. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
 2. **Take and verify the final backup** of the 9.x stores.
 3. **Final pass**, then `compare` and `snapshot`:
    - **`import --final`** when `tail` followed 9.x continuously until it stopped. It first checks that every mapped aggregate's full import completed and that its tail's last pass ended within `final.maxTailAgeMillis` (10 minutes by default); otherwise it writes nothing, says why and exits `1`, and the final pass is `import --restart`. It then runs one tail pass from the checkpoint, reading again `final.lookbackMillis` before it (60 s by default; size it as twice the larger of the 9.x nodes' clock skew and the slowest 9.x commit latency), then the reservations and the unresolved executions again. Its cost is what 9.x committed since the tail last read.
@@ -94,7 +94,7 @@ Order: the producers stop with the 9.x ingress, stay stopped through the import,
 Two paths, never confused:
 
 - **V10 has not written yet** (stopped at the gate or, online, before the activation; or traffic switched back before the first V10 commit): stop V10, switch traffic back, restart 9.x on its untouched stores. Nothing to reconcile.
-- **V10 has written**: 9.x does not have V10's streams, so restarting 9.x alone loses them. Stop V10's writes and keep 9.x stopped. Run `migrate-data export --dry-run`: it scans each V10 context's log up to its heads and prints per aggregate type how many streams 9.x lacks, `REFUSED` for each stream of a type with no 9.x form (as listed above) and `CONFLICT` for a stream 9.x holds otherwise; either stops the export before anything is written. Each context ends with a `VERDICT` line, which is the answer to give the user:
+- **V10 has written**: 9.x does not have V10's streams, so restarting 9.x alone loses them. Stop ingress to V10 and let every subscription's backlog reach zero (`wow.subscription.backlog`) before its nodes stop: after another cut-over V10's sagas pass over what they had not handled. Keep 9.x stopped. Run `migrate-data export --dry-run`: it scans each V10 context's log up to its heads and prints per aggregate type how many streams 9.x lacks, `REFUSED` for each stream of a type with no 9.x form (as listed above) and `CONFLICT` for a stream 9.x holds otherwise; either stops the export before anything is written. Each context ends with a `VERDICT` line, which is the answer to give the user:
   - `roll back by switching back`: 9.x holds every stream V10 holds;
   - `roll back by export: N streams go back to 9.x`;
   - `no rollback by export: the window closed at <time>`: the commit time of the first stream V10 wrote that 9.x cannot read;
