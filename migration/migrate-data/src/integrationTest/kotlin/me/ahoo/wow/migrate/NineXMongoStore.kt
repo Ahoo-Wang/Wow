@@ -75,8 +75,9 @@ internal object NineXMongoStore {
     /**
      * Inserts the stream whose JSON is [text] into [database], as 9.x would have, into a collection with the index
      * 9.x creates and the import walks it in: `{aggregateId: 1, version: 1}`, unique, unless [collidable] made it not.
+     * [change] is what a person changed in the document since.
      */
-    fun insert(database: MongoDatabase, text: String) {
+    fun insert(database: MongoDatabase, text: String, change: (Document) -> Unit = {}) {
         @Suppress("UNCHECKED_CAST")
         val stream = WowJson.mapper.readValue(text, LinkedHashMap::class.java) as LinkedHashMap<String, Any?>
         val document = Document(stream)
@@ -86,7 +87,7 @@ internal object NineXMongoStore {
             if (listIndexes().none { it.get("key", Document::class.java)?.keys?.toList() == VERSIONS_KEY }) {
                 createIndex(Indexes.ascending(VERSIONS_KEY), IndexOptions().unique(true))
             }
-            insertOne(document)
+            insertOne(document.also(change))
         }
     }
 
