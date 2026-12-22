@@ -12,6 +12,8 @@ import { pathToFileURL } from 'node:url';
 
 export const MIN_SAVING = 0.1;
 export const MAX_FORWARDED = 0.05;
+/** How far from the threshold each saving must lie for two rounds to settle a suite. */
+export const CLEAR_MARGIN = 0.05;
 
 const median = (values) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -67,6 +69,15 @@ export function verdict(rounds) {
       `more than ${MAX_FORWARDED * 100}% of the commands were forwarded`,
     );
   return { savings, median: median(savings), stays: !reasons.length, reasons };
+}
+
+/** Whether [rounds] settle the suite already: every saving clear of the threshold on one side of it. */
+export function decided(rounds) {
+  const { savings } = verdict(rounds);
+  return (
+    savings.every((it) => it >= MIN_SAVING + CLEAR_MARGIN) ||
+    savings.every((it) => it <= MIN_SAVING - CLEAR_MARGIN)
+  );
 }
 
 const percent = (value) =>
@@ -126,6 +137,9 @@ export function render(rounds, control, candidate) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [root, control, candidate] = process.argv.slice(2);
-  console.log(render(readRounds(root, control, candidate), control, candidate));
+  const early = process.argv[2] === '--decided';
+  const [root, control, candidate] = process.argv.slice(early ? 3 : 2);
+  const rounds = readRounds(root, control, candidate);
+  if (early) process.exitCode = decided(rounds) ? 0 : 1;
+  else console.log(render(rounds, control, candidate));
 }

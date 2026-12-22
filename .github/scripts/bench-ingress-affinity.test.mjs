@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  decided,
   forwarded,
   readRun,
   verdict,
@@ -27,6 +28,13 @@ test('a candidate stays on a tenth less CPU in the median and some in every roun
   assert.equal(verdict(rounds([1, 0.85], [1, 0.9])).stays, true);
   assert.equal(verdict(rounds([1, 0.95], [1, 0.94])).stays, false);
   assert.equal(verdict(rounds([1, 0.5], [1, 0.5], [1, 1.01])).stays, false);
+});
+
+test('two rounds settle a suite only when each saving is clear of the threshold on one side', () => {
+  assert.equal(decided(rounds([1, 0.8], [1, 0.8])), true);
+  assert.equal(decided(rounds([1, 0.97], [1, 1.03])), true);
+  assert.equal(decided(rounds([1, 0.8], [1, 0.87])), false);
+  assert.equal(decided(rounds([1, 0.8], [1, 0.97])), false);
 });
 
 test('a failed command or too many forwards refuse a candidate that saves enough', () => {
