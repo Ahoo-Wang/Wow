@@ -27,7 +27,6 @@
 | [host-integration.md](host-integration.md)                   | 宿主接入：事实归机器、选择归宿主——**defineView**、按资源注册与 Provider、声明式操作、skills、描述符要补的事实、批次（裁定见 D67） |
 | [decisions.md](decisions.md)                                 | 界面已经体现的产品决定，以及搁置待议的问题                                                                                        |
 | [todo.md](todo.md)                                           | 已决定但尚未做的事；完成即删                                                                                                      |
-| [progress.md](progress.md)                                   | 本轮到哪了：已落地的、复验过的、暂停点与下一步；每个暂停点重写                                                                    |
 | [screen-reader-walkthrough.md](screen-reader-walkthrough.md) | 首发前真人读屏（VoiceOver）走查的逐步清单：准备、十个任务与应听到的话、记录表与严重程度                                           |
 
 ## 定位与第一性原理
@@ -118,6 +117,7 @@ src/
 - 仓库根三条：`pnpm lint:stories`、`pnpm typecheck:stories`、`pnpm test:storybook`——最后一条带 `PLAYWRIGHT_BROWSERS_PATH=$HOME/Library/Caches/ms-playwright-user`，Chromium 装在自己拥有的目录里（默认缓存可能是旧版本或归 root 所有，做法见上面那页）；
 - 改动过的每个文件 `prettier --check`；
 - 根目录 `pnpm build` 会经 wiki 的 `prebuild` 重写 `wiki/llms-full.txt`，不是改动的一部分就还原。
+- 合并前核对改动范围：`gh pr diff <N> --name-only` 里出现范围之外的路径就不合。#3573 曾因以旧的 base 压缩提交，悄悄回退了后端的改动；压缩提交只用 `git reset --soft $(git merge-base HEAD origin/main)`。
 
 ## 交付顺序与搬迁规则
 

@@ -29,11 +29,11 @@
 注解 / DSL ─▶ wow-compiler ─▶ Manifest ─┬▶ HTTP 路由（运行时）
                                        ├▶ OpenAPI（投影）
                                        ├▶ wow-generator ─▶ TS 客户端
-                                       ├▶ view-engine 的能力与默认视图
+                                       ├▶ 查询路由的能力描述（加上所选后端，D128）─▶ view-engine 的定义
                                        └▶ Agent Skills
 ```
 
-**读者**：运行时（命令按类型名解码、HTTP 路由、等待链校验、错误码、查询路由）、OpenAPI / TS 生成器 / view-engine、其他上下文（发布的 `StateEvent` 是公开语言，D23、D58）、迁移工具与 Skill（事件名、revision、别名）、兼容性门禁。
+**读者**：运行时（命令按类型名解码、HTTP 路由、等待链校验、错误码、查询路由）、OpenAPI 与 TS 生成器、其他上下文（发布的 `StateEvent` 是公开语言，D23、D58）、迁移工具与 Skill（事件名、revision、别名）、兼容性门禁。
 
 **结构**（以 `wow-manifest` 的数据类为准，下列为主要字段）：
 
@@ -76,7 +76,7 @@
   - 状态 schema 指纹调用内核的 `EventCodec.stateSchemaFingerprint`，与运行时一致。限制：运行时若定制了 ObjectMapper，构建期的值会不同。
 - **查询**（D128、D390）：`queries` 在聚合下，编译器在开启快照时写 `snapshot`，另加 `events`；能力不进 Manifest，因为它取决于按类路径选择的后端（D110），由查询路由的 `GET` 返回（D127）。可查询的快照字段：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`state.*`（含声明为 `@Access` 的访问属性，取代原 `tags`）；9.x 的 `eventId`、`snapshotTime` 去掉（D163、D390）。
 - **对端契约**（D139，由 D234 修订）：上游 domain 的编译器片段筛出对端需要的部分，装进上游 `*-api` 的 jar（`META-INF/wow/contract.json`）；下游只依赖上游的 api，运行时从类路径加载进 `ContractDirectory`，用于发送前的命令校验、跨上下文的链校验与命令类型名；`wowPeers` 删除。
-- **数据集不并入**（D75）：数据集由 analytics 目录服务（`platform/analytics/catalog`，D238、D251）在运行时提供，不进 Manifest（D267 ⑦）；Manifest 只描述编译期的代码契约，view-engine 两者都读。
+- **数据集不并入**（D75）：数据集由 analytics 目录服务（`platform/analytics/catalog`，D238、D251）在运行时提供，不进 Manifest（D267 ⑦）；Manifest 只描述编译期的代码契约。view-engine 两者都不直接读：它读查询路由与数据集目录给出的描述符（§4）。
 - **兼容性门禁**（D76）：CI 比较本次构建与上一个已发布版本的 Manifest，把差异分为加法（新增可选字段、新增命令）与破坏（删除命令或事件、新增必填字段、事件 schema 变化却没有升 revision 或没有升级函数）。主版本内出现破坏即失败（D48、D59、R5-1）；线上契约的兼容性由它守，不靠 ABI 转储。
 
 
@@ -100,4 +100,4 @@ M5 的定稿（D92～D118）：准入顺序与扩展点（D92）、`Caller` 与 
 - `wow-client` 只保留 `FilterExpression` 与 Manifest 驱动的客户端，删除 `/legacy` 与 fetcher 旧名。
 - `wow-generator` 以 Manifest 为主输入，生成类型化的命令、查询与状态客户端；也可读任意 OpenAPI 3 文档生成模型与装饰器客户端（OpenAPI 路径不带 Wow 语义）。
 - springdoc 桥接（D233）：有 springdoc 的 Spring Boot 宿主把 Manifest 的 OpenAPI 合并进 springdoc 的默认文档并另设 `wow` 分组；冲突即启动失败；securitySchemes 由宿主按调用方解析器填写；只含公开端口的路由。
-- view-engine 从 Manifest 派生默认视图。
+- view-engine 不读 Manifest，也不为聚合派生默认视图：聚合的视图定义由宿主用 `defineView` 写出，字段、类型与能力来自查询路由 `GET` 返回的能力描述（D127），取舍、措辞与系统视图由宿主声明。数据集在运行时发布，没有随代码交付的定义，由 `defineDataset` 从它的描述符派生定义与默认视图（D623）。
