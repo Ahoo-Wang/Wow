@@ -146,13 +146,10 @@ internal object CatalogEntries {
             CatalogAccessAttribute(attr.name, type, attr.multiple)
         }
 
-    /** The marks of the top-level properties that are flat columns, by the column's name. */
+    /** The marks of the properties the flat [columns] hold, each at its column's name. */
     private fun flat(state: List<Mark>, columns: List<FlatColumn>): List<Mark> {
-        val byProperty = columns.associateBy { it.property }
-        return state.mapNotNull { mark ->
-            val property = mark.path.removePrefix("$STATE.").takeUnless { it == mark.path || '.' in it }
-            property?.let(byProperty::get)?.let { mark.copy(path = it.name) }
-        }
+        val byPath = state.associateBy { it.path }
+        return columns.mapNotNull { column -> byPath["$STATE.${column.property}"]?.copy(path = column.name) }
     }
 
     /** `state_numbers` holds top-level numbers of `state`: marked whole when `state` or a top-level property is sensitive. */

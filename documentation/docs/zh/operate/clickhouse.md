@@ -259,7 +259,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 
 - **`replacing_order`**，由 `version`、`access_as_of` 和 `access_is_stamp` 计算：ClickHouse 合并时保留一个聚合的哪一行。先取最新的提交；同一提交的多行中，取访问属性所属版本最新的；再相同时，取盖章写入的，而不是提交自己的；同一版本的两次盖章，取后插入的。所以无论插入以什么顺序到达，较早版本的属性都不会替换更新的属性。
 - **每个访问属性一列**，`access_<name>`，从 `access` 读取：先是内置的 `owner` 与 `space`，`Nullable(String)`，再是聚合声明的每一个，按属性的类型是 `Nullable(String)`、`Nullable(Int64)` 或 `Nullable(Bool)`，多值属性是 `Array(String)`、`Array(Int64)` 或 `Array(Bool)`。没有该属性的行是 `NULL` 或空数组。声明的属性不会叫 `owner` 或 `space`，所以不会有两列同名。绑定到该聚合的数据集按这些列读取其访问策略的限制（[数据集](../guide/datasets)）。
-- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（小数从 `state_numbers` 读取）。
+- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（小数从 `state_numbers` 读取），列名与类型见下文。
 
 **`_state_flat`** 是 `_state FINAL` 的视图：`id`、`tenant_id`、`aggregate_id`、`version`、`commit_time`、`owner_id`、`space_id`、`deleted` 和 `access`，随后是展平列：
 
@@ -271,7 +271,15 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | 其他 `number` | `Float64` |
 | `boolean` | `Bool` |
 
-允许 `null` 的属性是 `Nullable`。对象、数组、引用和组合不生成列；用 ClickHouse 的 JSON 函数从 `state` 读取。与 `_state` 已有的列（存储列或访问列）重名的属性加前缀 `state_`，加后仍重名就再加，示例中的 `version` 就是如此。
+允许 `null` 的属性是 `Nullable`。列取决于属性的类型，与 schema 的写法无关：就地写出的类型、指向共享定义的 `$ref`（例如模块里用到两次的枚举）、可空的引用，以及展开成员（`@JsonUnwrapped`）的属性，得到的列都相同。对象、数组和有多种类型的值不生成列；用 ClickHouse 的 JSON 函数从 `state` 读取。
+
+**列名**就是属性名。属性名属于 Wow，或者去掉开头的 `state_` 之后属于 Wow 时，加前缀 `state_`：
+
+- `_state` 在展平列之外已有的列名：上面列出的各列，以及 `replacing_order`；
+- 以 `access_` 开头的名字，访问属性的列就是这样命名的；
+- 以 `wow_` 开头的名字，Wow 以后的版本给 `_state` 增加的列都这样命名。
+
+所以 `version` 的列是 `state_version`（见示例），`state_version` 的列是 `state_state_version`，`access_region` 的列是 `state_access_region`，而 `state_note` 保持原名。此外没有别的因素影响列名：新增属性或访问属性不会让任何列改名。
 
 ## 投递一次，读取一次 {#delivered-once-read-once}
 

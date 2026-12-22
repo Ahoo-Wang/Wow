@@ -259,7 +259,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 
 - **`replacing_order`**, read from `version`, `access_as_of` and `access_is_stamp`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, a stamp's over the commit's own; of two stamps as of one version, the one inserted last. So attributes of an earlier version never replace newer ones, whatever order the inserts arrive in.
 - **an access column per access attribute**, `access_<name>`, read from `access`: the built-in `owner` and `space` first, `Nullable(String)`, then each the aggregate declares, `Nullable(String)`, `Nullable(Int64)` or `Nullable(Bool)` by the attribute's type, or `Array(String)`, `Array(Int64)` or `Array(Bool)` for a multiple one. A row without the attribute has `NULL`, or an empty array. A declared attribute is never named `owner` or `space`, so no two columns share a name. A dataset bound to the aggregate reads its access policy's restriction from these columns ([Datasets](../guide/datasets)).
-- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`).
+- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`), named and typed as below.
 
 **`_state_flat`** is a view of `_state FINAL`: `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted` and `access`, then the flat columns:
 
@@ -271,7 +271,15 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | any other `number` | `Float64` |
 | `boolean` | `Bool` |
 
-A property that admits `null` is `Nullable`. Objects, arrays, references and compositions are not columns; read them from `state` with ClickHouse's JSON functions. A property named as a column `_state` has already, a stored one or an access column, takes the prefix `state_`, again while the name is still taken, as the sample's `version` does.
+A property that admits `null` is `Nullable`. The column follows the property's type, not how the schema spells it: a type written in place, a `$ref` to a shared definition such as an enumeration the module uses twice, a nullable reference and the properties of an unwrapped member (`@JsonUnwrapped`) all give the same columns. Objects, arrays and values of several types are not columns; read them from `state` with ClickHouse's JSON functions.
+
+**A column's name** is its property's. It takes the prefix `state_` when the name is one of Wow's own, or would be without the `state_` it starts with:
+
+- a column `_state` has besides the flat ones: those listed above, and `replacing_order`;
+- a name that starts with `access_`, as an access attribute's column does;
+- a name that starts with `wow_`, as each column a later version of Wow adds to `_state` does.
+
+So `version` is `state_version`, as in the sample, `state_version` is `state_state_version`, `access_region` is `state_access_region`, and `state_note` keeps its name. Nothing else changes a name: adding a property or an access attribute renames no column.
 
 ## Delivered once, read once
 

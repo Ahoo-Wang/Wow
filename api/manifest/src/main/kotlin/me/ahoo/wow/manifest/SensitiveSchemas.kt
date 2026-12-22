@@ -63,7 +63,7 @@ object SensitiveSchemas {
     internal const val PREFIX_ITEMS = "prefixItems"
     internal const val ADDITIONAL = "additionalProperties"
     internal val ALTERNATIVES = listOf("anyOf", "oneOf")
-    private val SCALARS = setOf("string", "integer", "number", "boolean")
+    internal val SCALARS = setOf("string", "integer", "number", "boolean")
 
     /**
      * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
@@ -550,17 +550,9 @@ object SensitiveSchemas {
             return when {
                 kinds.isNotEmpty() ->
                     anyOf(kinds.map { if (it == OBJECT) obj(schema, resolving) else array(schema, resolving) })
-                listed != null -> ScalarShape(listed.map(::scalarType).toSet())
+                listed != null -> ScalarShape(listed.map(::jsonTypeOf).toSet())
                 else -> null
             }
-        }
-
-        private fun scalarType(value: Any?): String = when (value) {
-            is String -> "string"
-            is Boolean -> "boolean"
-            is Int, is Long -> "integer"
-            is Number -> "number"
-            else -> "null"
         }
 
         private fun array(schema: Map<*, *>, resolving: Set<String>): Shape {

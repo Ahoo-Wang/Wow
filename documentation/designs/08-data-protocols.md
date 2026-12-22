@@ -213,7 +213,7 @@ value    = { "format": 1, "kind": "state-event" | "command" | "command-receipt",
 | `<ctx>__<agg>__state` | 物化视图 | ReplacingMergeTree(replacing_order)，ORDER BY (tenant_id, aggregate_id)；`replacing_order` 依次由 `version`、`access_as_of`、`access_is_stamp` 计算（D636） | 当前状态 |
 | `<ctx>__<agg>__events` | 物化视图（`ARRAY JOIN events`） | ReplacingMergeTree | 每个事件一行 |
 | `wow_catalog` | Sink（D241） | ReplacingMergeTree(written_at)，ORDER BY (database, table, fingerprint, writer) | 每张 Wow 表的增补元数据：聚合身份、所有权、作用域列、按路径的敏感性与脱敏、聚合引用、事件 revision、指纹、期望列哈希；`writer` 为 `MATERIALIZED currentUser()`，约束 `writer_is_the_account` 拒绝声明他人的插入；`ddl=none` 时 Sink 只需此表的 INSERT 权限 |
-| `<ctx>__<agg>__state_flat` | 视图（建在 `_state` 上） | — | Manifest 状态 schema 的顶层标量展开为类型化列，作为数据集源表；嵌套展开推迟 |
+| `<ctx>__<agg>__state_flat` | 视图（建在 `_state` 上） | — | Manifest 状态 schema 的每个顶层标量展开为一个类型化列，作为数据集源表；嵌套展开推迟。列只取决于属性自己：类型不论就地写出、用 `$ref` 引用、可空引用还是来自展开成员，得到同一列；列名就是属性名，只在它（或去掉开头的 `state_` 之后）是 `_state` 自有的列名、或以 `access_`、`wow_` 开头时加前缀 `state_`，与相邻属性和访问属性无关；Wow 以后给 `_state` 增加的列一律以 `wow_` 开头 |
 
 按聚合可配 `history.ttl`（历史保留期）或 `history=false`（只留当前状态）；物化视图链路开 `deduplicate_blocks_in_dependent_materialized_views`，重试插入不重复。
 

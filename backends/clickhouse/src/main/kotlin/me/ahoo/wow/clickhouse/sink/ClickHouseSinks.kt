@@ -148,20 +148,13 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
 
         @Suppress("UNCHECKED_CAST")
         val schema = manifest.defs[Manifest.schemaKey(aggregate.state.schema)] as? Map<String, Any?>
-        val access = AccessColumns.of(aggregate.access)
-        // A flat column takes no name `_state` has already: a stored column's or an access column's.
-        val reserved = STORED_NAMES + ReplacingOrder.NAME + access.map { it.name }
         return ClickHouseSinkSchema(
             type = type,
             database = options.database,
             aggregate = options.aggregate(type),
-            flatColumns = FlatColumns.of(schema, reserved),
+            flatColumns = FlatColumns.of(schema, manifest.defs),
             deduplicationWindow = options.deduplicationWindow,
-            accessColumns = access,
+            accessColumns = AccessColumns.of(aggregate.access),
         )
-    }
-
-    private companion object {
-        val STORED_NAMES: Set<String> = ClickHouseSinkSchema.STATE_COLUMNS.mapTo(HashSet()) { it.name }
     }
 }

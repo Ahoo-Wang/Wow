@@ -396,7 +396,8 @@ class ClickHouseSinkSchema(
         /**
          * The columns of `_state`, the current state: the base table's, but the events and the headers, which only the
          * history needs; then whether an access stamp wrote the row ([STATE_ONLY]). The Sink inserts these alone when
-         * it keeps no history.
+         * it keeps no history. A column added to them is named `wow_…`: any other name would rename the flat column of
+         * a property that has it ([FlatColumns]).
          */
         val STATE_COLUMNS: List<ClickHouseColumn> = BASE_COLUMNS.filterNot { it.name in HISTORY_ONLY } + STATE_ONLY
 

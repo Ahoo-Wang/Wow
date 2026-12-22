@@ -23,9 +23,9 @@ import me.ahoo.wow.clickhouse.sink.CatalogEntry
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
+import me.ahoo.wow.clickhouse.sink.FlatColumn
 import me.ahoo.wow.clickhouse.sink.SinkTables
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSources
@@ -143,7 +143,7 @@ class ClickHouseDatasetSources(
     ): List<Pair<String, QueryDatasetSource>> {
         val schema = sink.schemaOf(type)
         val entries = sink.catalogOf(schema).associateBy { it.role }
-        val flat = flatOf(schema, entries[CatalogEntries.STATE_FLAT], writeOnlyOf(type))
+        val flat = flatOf(schema, entries[CatalogEntries.STATE_FLAT])
         fun source(table: String, columns: Map<String, QueryDatasetSource.Column>) = table to QueryDatasetSource(
             "$database.$table, the ClickHouse Sink's table of $type",
             columns,
@@ -172,32 +172,19 @@ class ClickHouseDatasetSources(
 
     /**
      * Each flat column the state protects: its property's value, at its level and mask; one of a property the state
-     * marks write-only ([writeOnly]) says so.
+     * marks write-only ([FlatColumn.writeOnly]) says so.
      */
-    private fun flatOf(
-        schema: ClickHouseSinkSchema,
-        entry: CatalogEntry?,
-        writeOnly: Set<String>,
-    ): Map<String, QueryDatasetSource.Column> = entry?.sensitive.orEmpty().associate { mark ->
-        val property = schema.flatColumns.first { it.name == mark.path }.property
-        mark.path to QueryDatasetSource.Masked(
-            "$STATE.$property",
-            levelOf(mark.path, mark.level),
-            maskOf(mark.mask),
-            writeOnly = property in writeOnly,
-        )
-    }
-
-    /** The top-level properties [type]'s state schema marks write-only (#7711): what its flat columns hold. */
-    private fun writeOnlyOf(type: AggregateType): Set<String> {
-        val aggregate = manifest.contexts.firstOrNull { it.name == type.context }
-            ?.aggregates?.firstOrNull { it.name == type.name } ?: return emptySet()
-        val ref = aggregate.state.schema
-        val state = (if (Manifest.isSchemaRef(ref)) manifest.defs[Manifest.schemaKey(ref)] else null) as? Map<*, *>
-            ?: return emptySet()
-        return (state["properties"] as? Map<*, *>).orEmpty()
-            .filter { (_, property) -> SensitiveSchemas.writeOnly(property, manifest.defs) }
-            .keys.mapTo(HashSet()) { "$it" }
+    private fun flatOf(schema: ClickHouseSinkSchema, entry: CatalogEntry?): Map<String, QueryDatasetSource.Column> {
+        val columns = schema.flatColumns.associateBy { it.name }
+        return entry?.sensitive.orEmpty().associate { mark ->
+            val column = columns.getValue(mark.path)
+            mark.path to QueryDatasetSource.Masked(
+                "$STATE.${column.property}",
+                levelOf(mark.path, mark.level),
+                maskOf(mark.mask),
+                writeOnly = column.writeOnly,
+            )
+        }
     }
 
     /** The mask `wow_catalog` records, the state's `x-wow-mask` as written: read as a snapshot read reads it. */
