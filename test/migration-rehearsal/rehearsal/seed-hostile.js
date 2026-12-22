@@ -29,7 +29,7 @@ const created = (title, config) =>
   });
 const renamed = (title) => event("view_renamed", "ViewRenamed", { title });
 
-/** Writes the view [id]: a stream for each of [events], then its snapshot; [versionOf] makes a stream's version a BSON number. */
+/** Writes the view [id]: a stream for each of [events], then its snapshot; [versionOf] makes a version, a stream's or the snapshot's, a BSON number. */
 function view(id, events, versionOf = (version) => version) {
   const scope = { tenantId: TENANT, ownerId: OWNER, spaceId: "" };
   const state = { id };
@@ -60,7 +60,7 @@ function view(id, events, versionOf = (version) => version) {
     contextName: "view-store",
     aggregateName: "view",
     ...scope,
-    version: events.length,
+    version: versionOf(events.length),
     eventId: `${id}-${events.length}-e`,
     firstOperator: OWNER,
     operator: OWNER,
@@ -99,8 +99,7 @@ view("hostile-non-finite", [
     doubles: [NaN, Infinity, -Infinity],
   }),
 ]);
-// Its streams' versions as the old mongo shell wrote every number. Its snapshot's is the integer 9.x writes: compare
-// reads no other yet (README, "What the hostile rows do not show").
+// Its versions, the streams' and the snapshot's, as the old mongo shell wrote every number.
 view("hostile-double-version", [created("Double", { kind: "record" }), renamed("Double, renamed")], Double);
 view("hostile-empties", [
   created("Empties", { kind: "record", none: null, list: [1, null, [null]], object: {}, array: [], nested: [[], {}] }),

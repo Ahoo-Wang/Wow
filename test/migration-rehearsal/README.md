@@ -37,7 +37,6 @@ The comparisons above set one decoder's answer against another's: `migrate-data 
 
 ### What the hostile rows do not show
 
-- **`compare` does not read a 9.x snapshot whose version is stored as a double**: it fails the instance with "has no version", though the import takes the same version of a stream. So the row's snapshot has an integer version, and only its streams' are doubles.
 - Checkpoints of one 9.x store used against another (#9850): a run has one 9.x store. migrate-data's own tests hold it.
 - A value in a typed field: the rows are views, whose config is free-form.
 - The rollback: V10 writes nothing to these views, so `export` writes none of their values back.
