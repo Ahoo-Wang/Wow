@@ -20,8 +20,11 @@ import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.backend.withUniqueSort
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.resolve.ResolvedField
@@ -29,6 +32,8 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.aggregationTieKey
+import me.ahoo.wow.query.schema.uniqueKey
+import me.ahoo.wow.query.spec.SystemField
 import java.time.Duration
 import java.util.IdentityHashMap
 
@@ -94,14 +99,40 @@ class AdmittedQuery<out Q : Any> internal constructor(
     }
 
     /**
+     * What a list or an offset page of [query] orders its records by after the query's own sort, so that the order is
+     * total: the fields of the model's [unique key][uniqueKey] a cursor of that sort would append ([withUniqueSort]),
+     * each at its physical path. They stand beside the query's sort, which is the caller's and whose fields a budget
+     * and [Sort.MAX_FIELDS] count. Under a [pinned tenant][pinnedTenant] the key's tenant is left out, a constant that
+     * orders nothing. Empty for a cursor, whose sort admission ends with the key already, and for a model without an
+     * identity, whose ties are in no stated order.
+     */
+    @InternalWowApi
+    val tieBreakers: List<Sort>
+        get() {
+            val sort = (query as? Queryable<*>)?.sort?.map { Sort(field(it.field).logicalField, it.direction) }
+                ?: return emptyList()
+            val constant = pinnedTenant?.let { schema.profile?.systemField(SystemField.TENANT_ID) }
+            return sort.withUniqueSort(schema.uniqueKey().filterNot { it == constant }).drop(sort.size)
+                .mapNotNull { tie -> sortedAt(tie.field)?.let { Sort(it, tie.direction) } }
+        }
+
+    /**
      * The physical fields that order the records an ANY, FIRST or LAST metric chooses among, after the metric's own
      * order ([aggregationTieKey]): a snapshot's aggregate id, then tenant; a stream's aggregate id, tenant and
-     * version; a dataset's id. Empty for a model without an identity, whose ties are in no stated order. A key field
-     * the store cannot sort by (one with no SORT binding) is left out, and the rest order the tie.
+     * version; a dataset's identity, then tenant. Empty for a model without an identity, whose ties are in no stated
+     * order.
      */
     @InternalWowApi
     val aggregationTieKey: List<QueryField<*>>
-        get() = schema.aggregationTieKey().mapNotNull { schema.field(it)?.binding(QueryCapability.SORT)?.physicalField }
+        get() = schema.aggregationTieKey().mapNotNull(::sortedAt)
+
+    /**
+     * Where the store sorts by [key], a field of the model's unique key; `null` when it cannot (no SORT binding): the
+     * rest of the key then orders the tie. A protected field, a dataset's tenant column, is one like any other: no
+     * caller may sort by it, but without it the order is not total.
+     */
+    private fun sortedAt(key: QueryField<*>): QueryField<*>? =
+        schema.field(key)?.binding(QueryCapability.SORT)?.physicalField
 
     /** The resolution of one field reference of [query], by the identity of its [QueryField] instance. */
     fun field(reference: QueryField<*>): ResolvedField = resolved(reference)

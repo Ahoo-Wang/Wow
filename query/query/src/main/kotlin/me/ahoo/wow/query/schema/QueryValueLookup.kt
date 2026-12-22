@@ -141,6 +141,26 @@ private class QueryValueLookupWalk(private val path: QueryPathTemplate) {
     }
 }
 
+/**
+ * Whether a response may hold a value at [path], property names below this value read through its arrays: one this
+ * schema describes, or one below a value of no known structure or an open object, which a read answers as it stands
+ * ([DeclaredOnly][me.ahoo.wow.query.mask.DeclaredOnly]) though no query can name it.
+ */
+internal fun QueryValueSchema.mayHold(path: List<String>): Boolean {
+    val name = path.firstOrNull() ?: return true
+    return when (kind) {
+        QueryValueKind.UNKNOWN -> true
+        QueryValueKind.UNION -> alternatives.any { it.mayHold(path) }
+        QueryValueKind.ARRAY -> checkNotNull(items).mayHold(path)
+        QueryValueKind.OBJECT -> {
+            val child = properties[name] ?: additionalProperties
+            name !in removedNames &&
+                (child?.mayHold(path.drop(1)) ?: declaredNames?.contains(name) ?: true)
+        }
+        else -> false
+    }
+}
+
 /** Visits each real node once per tree position, retaining union branches at the same path. */
 internal fun QueryValueSchema.valuePaths(): List<Pair<QueryPathTemplate, QueryValueSchema>> = buildList {
     fun visit(value: QueryValueSchema, segments: List<QueryPathSegment>, keyCount: Int) {

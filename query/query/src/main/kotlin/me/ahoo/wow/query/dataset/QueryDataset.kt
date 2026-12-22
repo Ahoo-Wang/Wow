@@ -61,6 +61,10 @@ class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateTyp
  */
 @Poko
 class QueryDatasetScope @InternalWowApi constructor(
+    /**
+     * The column of each row's tenant, a record's key with the dataset's identity. Unlike the identity it may be
+     * protected, and it then still orders the ties of a read across tenants, compared raw.
+     */
     val tenant: QueryField<*>? = null,
     val owner: QueryField<*>? = null,
     val space: QueryField<*>? = null,
@@ -128,9 +132,9 @@ class QueryDataset @InternalWowApi constructor(
     val scope: QueryDatasetScope,
     val declaration: QuerySchemaDeclaration,
     /**
-     * The column that identifies one record: the target of id filters and the tie-breaker of every cursor. Compared
-     * raw, so a dataset whose declaration or [lineage] protects it is refused, and a model whose schema does cannot be
-     * queried.
+     * The column that identifies one record within its tenant: the target of id filters and, after the [scope]'s tenant
+     * column, the tie-breaker of every list, page and cursor. Compared raw, so a dataset whose declaration or [lineage]
+     * protects it is refused, and a model whose schema does cannot be queried.
      */
     val identity: QueryField<*>? = null,
     /**

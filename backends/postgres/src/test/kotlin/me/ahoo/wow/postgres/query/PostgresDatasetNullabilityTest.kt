@@ -16,13 +16,17 @@ package me.ahoo.wow.postgres.query
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.UNPROVEN
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -157,10 +161,37 @@ class PostgresDatasetNullabilityTest {
         sql.assert().contains(" AND (FALSE) ORDER BY $order LIMIT ?")
     }
 
+    @Test
+    fun `a list ends with the tenant and the identity, each in its own null order, or the identity under one tenant`() {
+        fun order(keys: PostgresDatasetNullability, filter: FilterExpression, vararg sort: Sort) = runBlocking {
+            readSql(table("NOT_NULL", keys)) { schema ->
+                stream(QueryAdmission.Trusted.list(ListQuery(filter, sort = sort.toList()), schema)).toList()
+            }.substringAfter(" ORDER BY ").substringBefore(" LIMIT ")
+        }
+        val descending = Sort(QueryField("k"), Sort.Direction.DESC)
+        order(NOT_NULL, MatchAllFilter).assert().isEqualTo("$T ASC, $I ASC")
+        order(NOT_NULL, MatchAllFilter, descending).assert().isEqualTo("$K DESC, $T DESC, $I DESC")
+        order(UNPROVEN, MatchAllFilter, descending).assert()
+            .isEqualTo("$K DESC, $T DESC NULLS LAST, $I DESC NULLS LAST")
+        order(NOT_NULL, TenantIdFilter("t1"), descending).assert().isEqualTo("$K DESC, $I DESC")
+    }
+
     private suspend fun cursorPageSql(
         table: PostgresDatasetTable,
         direction: Sort.Direction,
         position: List<String?>,
+    ): String = readSql(table) { schema ->
+        val query = QueryAdmission.Trusted.cursor(
+            CursorQuery(MatchAllFilter, sort = listOf(Sort(QueryField("k"), direction)), size = 2),
+            schema,
+        )
+        page(query, PageWindow.Keyset(CursorPosition(position), 3))
+    }
+
+    /** The ordered statement [read] runs over [table], which holds no row. */
+    private suspend fun readSql(
+        table: PostgresDatasetTable,
+        read: suspend PostgresDatasetQueryBackend.(QueryModelSchema) -> Unit,
     ): String {
         val dataset = dataset()
         val schema = compile(dataset, table)
@@ -188,11 +219,7 @@ class PostgresDatasetNullabilityTest {
             PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
             Dispatchers.Unconfined,
         )
-        val query = QueryAdmission.Trusted.cursor(
-            CursorQuery(MatchAllFilter, sort = listOf(Sort(QueryField("k"), direction)), size = 2),
-            schema,
-        )
-        backend.page(query, PageWindow.Keyset(CursorPosition(position), 3))
+        backend.read(schema)
         return prepared.single { "ORDER BY" in it }
     }
 

@@ -38,7 +38,6 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
@@ -97,7 +96,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
  * query's timeout as `max_execution_time`, and a count stops after `limit + 1` matches.
  *
  * A record carries the dataset's declared fields at its root, decimals exact and dates as ISO-8601
- * instants. A list and an offset page end their sort with the dataset's identity, so ties page stably; a keyset page
+ * instants. A list and an offset page end their sort with the record's key, so ties page stably; a keyset page
  * orders by the cursor sort, whose fields are non-`Nullable` scalar columns (the only ones
  * granted cursor sort), and reads each row's position from extra columns: a date as epoch milliseconds, a decimal as
  * its exact text, anything else as its JSON value.
@@ -272,20 +271,12 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         private val placeholder: String? = if (columns.isEmpty()) table.ownName("__record") else null
 
         /**
-         * A list or an offset page, its sort ended by the dataset's identity when the sort lacks it:
-         * rows that tie on the sort keep one order from page to page. A dataset without an identity has no unique
-         * key to end it with.
+         * A list or an offset page, its order made total by the record's key ([AdmittedQuery.tieBreakers]): rows that
+         * tie on the sort keep one order from page to page.
          */
-        fun records(limit: Int?, offset: Long, withTotal: Boolean = false): ClickHouseStatement =
-            statement(plan.where, limit, offset, withTotal = withTotal, order = sort + tieBreaker())
-
-        private fun tieBreaker(): List<Pair<TypedColumn, Sort.Direction>> {
-            val identity = dataset.identity?.let { plan.effectiveTable.column(it.path) } ?: return emptyList()
-            return if (sort.any { (column, _) -> column.name == identity.name }) {
-                emptyList()
-            } else {
-                listOf(identity to query.sort.tieBreakerDirection())
-            }
+        fun records(limit: Int?, offset: Long, withTotal: Boolean = false): ClickHouseStatement {
+            val ties = admitted.tieBreakers.map { plan.effectiveTable.column(it.field.path) to it.direction }
+            return statement(plan.where, limit, offset, withTotal = withTotal, order = sort + ties)
         }
 
         fun keyset(window: PageWindow.Keyset): ClickHouseStatement {

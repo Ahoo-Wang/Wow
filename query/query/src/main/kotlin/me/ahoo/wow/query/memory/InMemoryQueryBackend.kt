@@ -38,7 +38,6 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
-import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.backend.toQueryRecord
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -57,7 +56,6 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.alternativesOrSelf
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
-import me.ahoo.wow.query.schema.uniqueKey
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
@@ -159,27 +157,17 @@ class InMemoryQueryBackend internal constructor(
         val filters = InMemoryFilters(query, access)
         val view = view(query, query.query.filter)
         val matched = view.rows.filter { filters.matches(view.filter, RecordScope(it)) }
-        return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query)))
+        return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query.tieBreakers)))
     }
 
-    /**
-     * The order of records tied on [query]'s sort: by each field of the model's unique key the sort does not name, in
-     * the sort's [tie-breaker direction][tieBreakerDirection], read where this storage keeps every field, at its
-     * logical path. A cursor's sort names them all already; a model without an identity has none, so its ties keep
-     * the stored order.
-     */
-    private fun tieBreaker(query: AdmittedQuery<Queryable<*>>): Comparator<ObjectNode> {
-        val sort = query.query.sort
-        val named = sort.mapTo(hashSetOf()) { query.field(it.field).logicalField.path }
-        val keys = query.schema.uniqueKey().filter { it.path !in named }
-        val ascending = sort.tieBreakerDirection() == Sort.Direction.ASC
-        return Comparator { left, right ->
-            keys.firstNotNullOfOrNull { key ->
-                val comparison =
-                    orderOf(left.valuesAt(key).sortKey(ascending, null), right.valuesAt(key).sortKey(ascending, null), null)
-                (if (ascending) comparison else -comparison).takeIf { it != 0 }
-            } ?: 0
-        }
+    /** The order of records tied on a query's sort, by its [ties]; without any, its ties keep the stored order. */
+    private fun tieBreaker(ties: List<Sort>): Comparator<ObjectNode> = Comparator { left, right ->
+        ties.firstNotNullOfOrNull { tie ->
+            val ascending = tie.direction == Sort.Direction.ASC
+            fun ObjectNode.key() = valuesAt(tie.field).sortKey(ascending, null)
+            val comparison = orderOf(left.key(), right.key(), null)
+            (if (ascending) comparison else -comparison).takeIf { it != 0 }
+        } ?: 0
     }
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
