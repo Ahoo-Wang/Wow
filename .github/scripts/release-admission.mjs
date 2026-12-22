@@ -6,30 +6,44 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { tookNewBaselines } from './ci-run.mjs';
+import { testedInFull } from './ci-run.mjs';
 import { workflowCheckShards, workflowShards } from './integration-shards.mjs';
 import {
   compareVersions,
   parseVersion,
   readProjectVersion,
+  ROOT,
 } from './project-version.mjs';
 
-// Admits a release of the commit checked out at HEAD, the commit of a v* tag:
+// Admits a release of the commit checked out at HEAD, the commit of a v* tag, or
+// refuses it with every reason it finds (RELEASING.md, "What a version must have
+// passed"). 1 to 3 bind every version, 4 a stable one, 5 a candidate and an
+// x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
+//
+//   GITHUB_REPOSITORY=<owner/repo> node .github/scripts/release-admission.mjs --dry-run [<version>]
+//
+// answers for HEAD, as if it were tagged with that version, and starts nothing.
+//
+// The rules that only read refuse before any run is started, since what they ask
+// for takes a new commit or a person. What GitHub does not answer refuses too.
+// Of what others wrote only the titles of commits are printed.
 //
 // 1. The commit is on main or on a maintenance branch (release-x.y), so a tag
 //    cannot ship a commit that no pull request brought in. The 9.x line
 //    releases from v9, with its own copy of this script.
-// 2. Every workflow in REQUIRED has a completed full run on exactly this
-//    commit, and its gate job (plus every JVM test job for ci.yml) passed in
-//    it. Only manual dispatch runs count: a dispatch run has no base to diff
-//    against, so its scope job turns every job on, whereas a push run tests
-//    only what that push changed. Evaluating the gate and required jobs
-//    directly (rather than the run's overall conclusion) keeps advisory jobs
-//    outside ci-gate, such as coverage-trend, from blocking a release (#8814).
-//    When the commit has no dispatch run yet, other than one that took new
-//    screenshot baselines (which compares none), admission dispatches one on
-//    the release tag and waits for it.
+// 2. ci.yml has a completed full run on exactly this commit, and its gate job
+//    and every JVM test job passed in it; so has each of LONG_RUNS for an
+//    x.Y.0, and for a patch those that run what it changed. Only manual
+//    dispatch runs count: a dispatch run has no base to diff against, so its
+//    scope job turns every job on, whereas a push run tests only what that push
+//    changed. One with inputs of its own, or that took new screenshot
+//    baselines, left something out (ci-run.mjs). Evaluating ci.yml's gate and
+//    required jobs directly (rather than the run's overall conclusion) keeps
+//    advisory jobs outside ci-gate, such as coverage-trend, from blocking a
+//    release (#8814). Admission starts the runs the commit lacks on the release
+//    tag and waits for them; the longest, the soak, takes about 65 minutes.
 // 3. Breaking changes ship only in x.Y.0: when any commit since the previous
 //    v* tag is a breaking conventional commit, or its pull request carries the
 //    `breaking-change` label, the release must be x.Y.0. The label catches
@@ -46,7 +60,19 @@ import {
 //    history imported through a merge. A commit is tied to its pull request
 //    by the `(#N)` a squash merge appends to the subject: a rebase merge, or
 //    a subject whose `(#N)` was edited away, is caught only by its own `!` or
-//    BREAKING CHANGE footer (typescript/RELEASING.md「发版准入」).
+//    BREAKING CHANGE footer.
+// 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
+//    themselves"). Its record is the issue labelled `patrol`, closed as
+//    completed.
+// 6. The nightly has finished on main within two days of a commit that merged,
+//    and the read-through is on record: an issue titled `Read-through:
+//    <version>` and labelled `read-through`, closed as completed.
+// 7. No open issue carries `violates-principles`, but for those an exception
+//    of exceptions.md names that has not ended; nor is the one open that stands
+//    for the violations only private advisories describe. No exception has
+//    ended, and principles.md marks no check as wanted by this version (缺).
+//    That it names a test for every article of the constitution is a test of
+//    ours, so the full ci.yml run holds it.
 //
 // ci.yml is the one CI workflow; its dispatch run turns every scope on, the
 // JVM jobs included, with their tests on JDK 25 and, as the floor, on JDK 21.
@@ -59,8 +85,37 @@ import {
 // `./gradlew :check :integrationTest` (integration-shards.mjs holds them to
 // build.gradle.kts).
 
-/** Workflows that must pass in full on the release commit, with their gate job. */
+/** Workflows that must pass in full on the commit of every release, with their gate job. */
 export const REQUIRED = [{ workflow: 'ci.yml', gate: 'ci-gate' }];
+
+/**
+ * The long runs an x.Y.0 needs, each with the directories that only some of the
+ * four run. A patch needs those whose directories it changed, and all of them
+ * for a change of `WOW`. Where a directory reaches further than its run, a run
+ * too many costs a machine half an hour; one too few goes out unseen.
+ */
+export const LONG_RUNS = {
+  'soak.yml': /^examples\/eshop\//,
+  'mongo-cluster.yml': /^test\/(?:mongo-cluster|tck|tck-containers)\//,
+  'ga-e2e.yml': /^(?:\.github\/ga-e2e|deploy|examples\/eshop|platform)\//,
+  'migration-rehearsal.yml':
+    /^(?:deploy\/migrate-data|migration|platform\/view-store|test\/migration-rehearsal)\//,
+};
+
+/** What all four run: the modules of Wow and what they are built with. */
+const WOW =
+  /^(?:api|backends|bom|build-logic|compiler|core|edge|extensions|gradle|host|query)\/|^[^/]+\.(?:kts|properties)$/;
+
+/** What none of them runs. */
+const NOT_RUN = /\.md$|\/src\/(?:test|integrationTest)\//;
+
+/** The LONG_RUNS that run what a patch changed. */
+export function longRunsFor(paths) {
+  const ran = paths.filter(path => !NOT_RUN.test(path));
+  return Object.keys(LONG_RUNS).filter(workflow =>
+    ran.some(path => WOW.test(path) || LONG_RUNS[workflow].test(path)),
+  );
+}
 
 /**
  * Page size for `actions/runs/<id>/jobs`: `per_page=100` straddles GitHub's ~10s
@@ -81,20 +136,6 @@ export function isTransientServerError(error) {
     .join('\n');
   return TRANSIENT_HTTP_5XX.test(detail);
 }
-
-const defaultExecPages = path =>
-  execFileSync('gh', ['api', '--paginate', '--slurp', path], {
-    encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-const defaultExecJson = path =>
-  execFileSync('gh', ['api', path], {
-    encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
 
 async function retryOnServerError(
   path,
@@ -121,24 +162,18 @@ async function retryOnServerError(
 }
 
 /**
- * Reads all JSON pages of `path` via `gh api --paginate --slurp`, retrying
+ * Reads all JSON pages of `path` via `exec` (`gh api --paginate --slurp`), retrying
  * transient HTTP 5xx errors with exponential backoff up to `maxAttempts` (#8296).
  */
-export async function fetchPages(
-  path,
-  { exec = defaultExecPages, ...retry } = {},
-) {
+export async function fetchPages(path, { exec, ...retry }) {
   return retryOnServerError(path, exec, retry);
 }
 
 /**
- * Reads one JSON payload from `path` via `gh api`, retrying transient HTTP 5xx
- * errors with exponential backoff up to `maxAttempts`.
+ * Reads one JSON payload from `path` via `exec` (`gh api`), retrying transient
+ * HTTP 5xx errors with exponential backoff up to `maxAttempts`.
  */
-export async function fetchJson(
-  path,
-  { exec = defaultExecJson, ...retry } = {},
-) {
+export async function fetchJson(path, { exec, ...retry }) {
   return retryOnServerError(path, exec, retry);
 }
 
@@ -147,11 +182,7 @@ export async function fetchJson(
  * on or after `since` (YYYY-MM-DD or ISO-8601 timestamp). Uses the uncapped REST
  * issues endpoint rather than the Search API (which caps at 1,000 results).
  */
-export async function fetchBreakingPullRequests(
-  repo,
-  since,
-  { pages = fetchPages } = {},
-) {
+export async function fetchBreakingPullRequests(repo, since, { pages }) {
   const sinceIso = since.includes('T') ? since : `${since}T00:00:00Z`;
   const path =
     `repos/${repo}/issues?state=closed&labels=breaking-change` +
@@ -169,11 +200,7 @@ export async function fetchBreakingPullRequests(
  * falls back to a draft release targeting `tag` (#8814). Returns `undefined`
  * when neither exists.
  */
-export async function fetchReleaseNotes(
-  repo,
-  tag,
-  { json = fetchJson, pages = fetchPages } = {},
-) {
+export async function fetchReleaseNotes(repo, tag, { json, pages }) {
   try {
     return (await json(`repos/${repo}/releases/tags/${tag}`)).body ?? '';
   } catch (error) {
@@ -198,13 +225,13 @@ const RELEASE_BRANCH = /^origin\/(?:main|release-\d+\.\d+)$/;
 export function requireReleaseBranch(branches, sha) {
   assert.ok(
     branches.some(branch => RELEASE_BRANCH.test(branch.trim())),
-    `${sha} is on neither main nor a release-x.y branch (found: ${branches.join(', ') || 'none'})`,
+    `${sha} is on neither main nor a release-x.y branch (found: ${branches.join(', ') || 'none'}); tag a commit that a pull request brought there`,
   );
 }
 
 /**
  * The newest manual dispatch run of a workflow for exactly this commit that
- * ran its tests whole: one that took new screenshot baselines compared none.
+ * tested everything (ci-run.mjs).
  */
 export function latestRun(runs, sha) {
   return runs
@@ -212,7 +239,7 @@ export function latestRun(runs, sha) {
       run =>
         run.head_sha === sha &&
         run.event === 'workflow_dispatch' &&
-        !tookNewBaselines(run),
+        testedInFull(run),
     )
     .sort((a, b) => b.id - a.id)[0];
 }
@@ -220,10 +247,10 @@ export function latestRun(runs, sha) {
 export function requireCompletedRun(run, sha, workflow = REQUIRED[0].workflow) {
   assert.ok(
     run && run.status === 'completed',
-    `${workflow}: the latest workflow_dispatch run for ${sha} must complete` +
+    `${workflow}: the latest workflow_dispatch run for ${sha} must complete ` +
       (run
-        ? ` (run ${run.html_url ?? run.id} is ${run.conclusion ?? run.status})`
-        : ''),
+        ? `(run ${run.html_url ?? run.id} is ${run.conclusion ?? run.status}); once it has, re-run this job, which takes that run`
+        : `(none is known); start one with \`gh workflow run ${workflow} --ref <a tag or branch at that commit>\`, and re-run this job once it has`),
   );
 }
 
@@ -364,8 +391,7 @@ export function missingFromNotes(breaking, rawNotes) {
 /**
  * Every stable release (`x.y.z`, no pre-release suffix) must already have
  * non-empty, non-placeholder release notes on GitHub (draft or published)
- * before publishing — including the first stable release of a new major line
- * where `previousReleaseTag` is `undefined` (such as `10.0.0` GA).
+ * before publishing.
  */
 export function requireStableReleaseNotes(version, rawNotes) {
   assert.ok(
@@ -384,16 +410,12 @@ export function requireStableReleaseNotes(version, rawNotes) {
   );
 }
 
-/** Every breaking change of an x.Y.0 is named in its release notes. */
+/** Every breaking change of an x.Y.0 is named in its release notes; those that do not exist yet name none. */
 export function requireBreakingChangesInNotes(version, breaking, notes) {
   const missing = missingFromNotes(breaking, notes ?? '');
   assert.ok(
-    notes !== undefined || breaking.length === 0,
-    `${version}: ${breaking.length} breaking change(s) since the previous release, and the tag has no GitHub release with notes; create a draft GitHub release from typescript/RELEASE_NOTES_TEMPLATE.md first`,
-  );
-  assert.ok(
     missing.length === 0,
-    `${version}: the release notes do not name these breaking changes; list each under "Breaking", or on its "Pre-release changes" line (typescript/RELEASING.md「发布说明」), then re-run:\n${missing
+    `${version}: the release notes do not name these breaking changes; list each under "Breaking", or on its "Pre-release changes" line (typescript/RELEASE_NOTES_TEMPLATE.md), then re-run:\n${missing
       .map(
         commit =>
           `  ${commit.sha.slice(0, 9)} ${commit.message.split('\n')[0]}`,
@@ -406,189 +428,439 @@ export function requireBreakingChangesInNotes(version, breaking, notes) {
  * Commits in previous..HEAD, excluding merge commits themselves; with
  * `firstParent`, only the commits on the release branch itself.
  */
-function commitsSince(previous, { firstParent = false } = {}) {
-  const log = execFileSync(
-    'git',
-    [
-      'log',
-      firstParent ? '--first-parent' : '--no-merges',
-      '--format=%H%x00%B%x1e',
-      `${previous}..HEAD`,
-    ],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  return log
+function commitsSince(git, previous, { firstParent = false } = {}) {
+  return git(
+    'log',
+    firstParent ? '--first-parent' : '--no-merges',
+    '--format=%H%x00%B%x1e',
+    `${previous}..HEAD`,
+  )
     .split('\x1e')
     .map(record => record.replace(/^\n/, ''))
     .filter(Boolean)
     .map(record => {
       const [sha, message] = record.split('\0');
-      return { sha, message: message.trim() };
+      return { sha, message: message.trim().replaceAll('\r', '') };
     });
+}
+
+/** `x.Y.0`, `patch`, `pre-release` for an `-alpha.n` or a `-beta.n`, and `candidate` for anything else. */
+export function releaseKind(version) {
+  const parsed = parseVersion(version);
+  assert.ok(parsed, `not a version: ${version}`);
+  if (parsed.prerelease === undefined)
+    return parsed.patch === 0 ? 'x.Y.0' : 'patch';
+  return /^(?:alpha|beta)\.\d+$/.test(parsed.prerelease)
+    ? 'pre-release'
+    : 'candidate';
+}
+
+const DAY = 24 * 3_600_000;
+
+/** When a patrol is due and refuses once it is 7 days late; the first one counts from the day the rule came in. */
+export const PATROL = {
+  label: 'patrol',
+  days: 7,
+  fixes: 100,
+  since: '2026-12-22T00:00:00Z',
+};
+
+/** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
+const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
+
+/** Whether an issue is the record of something done: closed, and not as "not planned". GitHub gives a pull request no reason. */
+const isRecord = issue => issue.state_reason === 'completed';
+
+/**
+ * The patrol is less than 7 days overdue: `patrols` are the issues with its
+ * label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
+ */
+export function requirePatrol(patrols, commits, now) {
+  const last =
+    patrols
+      .filter(isRecord)
+      .map(issue => issue.closed_at)
+      .sort()
+      .at(-1) ?? PATROL.since;
+  const aWeekAgo = now - 7 * DAY;
+  const fixes = commits.filter(
+    ({ date, subject }) =>
+      isFix(subject) &&
+      Date.parse(date) > Date.parse(last) &&
+      Date.parse(date) <= aWeekAgo,
+  );
+  assert.ok(
+    Date.parse(last) + PATROL.days * DAY > aWeekAgo ||
+      fixes.length < PATROL.fixes,
+    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)}. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
+  );
+}
+
+/**
+ * No commit of main has waited two days for a nightly run to finish. Whether
+ * that run passed is not asked here. `runs` are those nightly.yml started on
+ * main, the newest first, as are `commits`.
+ */
+export function requireNightly(runs, commits, now) {
+  const last = runs.find(run => run.conclusion !== 'cancelled');
+  const at = commits.findIndex(commit => commit.sha === last?.head_sha);
+  const waiting = commits.slice(0, at < 0 ? undefined : at).at(-1);
+  assert.ok(
+    !waiting || Date.parse(waiting.date) > now - 2 * DAY,
+    `main has moved, and no nightly run has finished on it for two days (the last: ${last?.created_at ?? 'none'}): mend what stopped them, start them with \`gh workflow run nightly.yml --ref main\`, and re-run this job when one has finished`,
+  );
+}
+
+/** The public issue that stands for the violations only private advisories describe. */
+const SECURITY_ISSUE = 9899;
+const EXCEPTIONS = 'documentation/designs/exceptions.md';
+const PRINCIPLES = 'documentation/designs/principles.md';
+
+/**
+ * The exceptions as `version` finds them. Each is a heading that ends with
+ * `（到 <x.y.z>）` and names its issue, `#<number>`, if it has one. An end
+ * without a digit is an event, which only a reader can tell has come; one that
+ * cannot be read counts as past.
+ */
+export function readExceptions(text, version) {
+  return [...text.matchAll(/^## (.*)$/gm)].map(([, heading]) => {
+    const end = /（到 ?([^（）]+)）\s*$/.exec(heading)?.[1];
+    const until = parseVersion(end);
+    return {
+      number: heading.split('.')[0],
+      issues: [...heading.matchAll(/#(\d+)/g)].map(([, issue]) =>
+        Number(issue),
+      ),
+      ended: until
+        ? compareVersions(parseVersion(version), until) >= 0
+        : !end || /\d/.test(end),
+    };
+  });
+}
+
+/** How many checks the principles still want by `version`: those marked ▲ by 10.0.0, all from 10.1.0 on. */
+export const checksWanted = (principles, version) =>
+  (principles.match(version === '10.0.0' ? /缺▲ /g : /缺▲? /g) ?? []).length;
+
+/**
+ * Admits `version` at `sha`, or throws what refuses it. The rules are at the
+ * head of this file; `git`, `gh` and `read` are how it asks, and a dry run
+ * starts nothing and does not wait.
+ */
+export async function admit({
+  version,
+  sha,
+  ref,
+  repo,
+  dryRun = false,
+  git,
+  gh,
+  read,
+  now = Date.now,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  log = console.log,
+}) {
+  const kind = releaseKind(version);
+  const json = path =>
+    fetchJson(path, { exec: asked => gh('api', asked), sleep, log });
+  const pages = path =>
+    fetchPages(path, {
+      exec: asked => gh('api', '--paginate', '--slurp', asked),
+      sleep,
+      log,
+    });
+  const issues = async query =>
+    (await pages(`repos/${repo}/issues?${query}&per_page=100`)).flat();
+
+  const reasons = [];
+  /** Asks one rule. What it asserts is a reason, and so is that it had no answer. */
+  const ask = async (what, rule) => {
+    try {
+      await rule();
+    } catch (error) {
+      const said = `${error?.stderr || error?.message || error}`.trim();
+      reasons.push(
+        error instanceof assert.AssertionError
+          ? error.message
+          : `no answer about ${what} (${said.split('\n')[0]}); re-run this job once there is one`,
+      );
+    }
+  };
+  const refuseIfAny = () => {
+    if (reasons.length > 0)
+      throw new Error(
+        `${version} is not admitted at ${sha}:\n${reasons.map(reason => `- ${reason}`).join('\n')}`,
+      );
+  };
+
+  await ask('the branches of the commit', () =>
+    requireReleaseBranch(
+      git(
+        'branch',
+        '--remotes',
+        '--contains',
+        'HEAD',
+        '--format=%(refname:short)',
+      )
+        .split('\n')
+        .filter(Boolean),
+      sha,
+    ),
+  );
+
+  let notes;
+  if (kind === 'patch' || kind === 'x.Y.0')
+    await ask('the release notes', async () => {
+      notes = await fetchReleaseNotes(repo, ref.slice('refs/tags/'.length), {
+        json,
+        pages,
+      });
+      requireStableReleaseNotes(version, notes);
+    });
+  const previous = previousReleaseTag(
+    git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(Boolean),
+    version,
+  );
+  // main holds v9.9.0, so a clone without an earlier tag is a shallow one.
+  assert.ok(
+    previous,
+    `no v* tag below ${version} in the history here, so nothing tells what broke since: run this in a clone with the whole history and its tags`,
+  );
+  await ask('the breaking changes', async () => {
+    // Merged pull requests labelled breaking-change since the previous
+    // release; a squash commit names its pull request in its subject.
+    const released = git('log', '-1', '--format=%cI', previous).trim();
+    const since = `${new Date(released).toISOString().slice(0, 10)}T00:00:00Z`;
+    const labelled = await fetchBreakingPullRequests(repo, since, { pages });
+    const breaking = requireBreakingChangesInMinor(
+      version,
+      commitsSince(git, previous),
+      labelled,
+    );
+    log(`${version}: ${breaking.length} breaking commit(s) since ${previous}`);
+    if (kind === 'x.Y.0')
+      requireBreakingChangesInNotes(
+        version,
+        commitsSince(git, previous, { firstParent: true }).filter(commit =>
+          isBreakingCommit(commit, labelled),
+        ),
+        notes,
+      );
+  });
+
+  // Whichever branch is released, the patrol and the nightly look at main.
+  const commitsOfMain = () =>
+    git('log', '--first-parent', '--format=%H%x09%cI%x09%s', 'origin/main')
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const [commit, date, subject] = line.split('\t');
+        return { sha: commit, date, subject };
+      });
+  if (kind === 'candidate' || kind === 'x.Y.0')
+    await ask('the patrols', async () =>
+      requirePatrol(
+        await issues(`state=closed&labels=${PATROL.label}`),
+        commitsOfMain(),
+        now(),
+      ),
+    );
+
+  if (kind === 'x.Y.0') {
+    await ask('the nightly', async () => {
+      const asked = async () => {
+        const { workflow_runs: runs } = await json(
+          `repos/${repo}/actions/runs?branch=main&event=workflow_dispatch&status=completed&actor=github-actions%5Bbot%5D&per_page=20`,
+        );
+        requireNightly(runs, commitsOfMain(), now());
+      };
+      // GitHub's first answer now and then lacks the runs of the last days.
+      await asked().catch(() => sleep(30_000).then(asked));
+    });
+    await ask('the read-through', async () => {
+      const title = `Read-through: ${version}`;
+      const done = await issues('state=closed&labels=read-through');
+      assert.ok(
+        done.some(issue => isRecord(issue) && issue.title.trim() === title),
+        `no read-through of ${version} is on record: have sessions that did not write the code read the whole repository, then close as completed an issue titled "${title}" with the label \`read-through\``,
+      );
+    });
+    const exceptions = readExceptions(read(EXCEPTIONS), version);
+    await ask('the exceptions', () => {
+      const ended = exceptions.filter(exception => exception.ended);
+      assert.ok(
+        ended.length === 0,
+        `exception ${ended.map(({ number }) => number).join(', ')} of ${EXCEPTIONS} ended by ${version}, or does not say when it ends as \`（到 <x.y.z>）\`: mend what it excuses and delete it, or ask the owner to extend it`,
+      );
+    });
+    await ask('the known violations', async () => {
+      const labelled = await issues('state=all&labels=violates-principles');
+      // One at least has carried it, so none means that the label is gone.
+      assert.ok(
+        labelled.length > 0,
+        'no issue carries the label `violates-principles`: put it back on the known violations',
+      );
+      const security = await json(`repos/${repo}/issues/${SECURITY_ISSUE}`);
+      const excused = exceptions
+        .filter(exception => !exception.ended)
+        .flatMap(exception => exception.issues);
+      const open = [...labelled, security]
+        .filter(issue => issue.state === 'open' && !issue.pull_request)
+        .map(issue => issue.number)
+        .filter(number => !excused.includes(number));
+      assert.ok(
+        open.length === 0,
+        `known violations of the principles are open: ${[...new Set(open)].map(number => `#${number}`).join(', ')}. Fix each, refuse the case or declare it unsupported, and close its issue; or ask the owner for an exception whose heading names it`,
+      );
+    });
+    await ask('the checks the principles want', () => {
+      const wanted = checksWanted(read(PRINCIPLES), version);
+      assert.ok(
+        wanted === 0,
+        `${PRINCIPLES} wants ${wanted} check(s) by ${version} that are not built (缺): build each and name it there (守)`,
+      );
+    });
+    log(
+      'Left to you: whether an exception that ends with an event has ended, and going up and back between this version and the minor before it (from 10.1.0 on)',
+    );
+  }
+
+  const required = REQUIRED.map(({ workflow }) => workflow);
+  if (kind === 'x.Y.0') required.push(...Object.keys(LONG_RUNS));
+  else if (kind === 'patch')
+    required.push(
+      ...longRunsFor(
+        git(
+          'diff',
+          '--no-renames',
+          '--numstat',
+          '-z',
+          // Every release moves the version of the build and of the chart.
+          '-I^(version=|version:|appVersion:)',
+          `${previous}..HEAD`,
+        )
+          .split('\0')
+          .map(line => line.replace(/^\S+\t\S+\t/, '')),
+      ),
+    );
+  log(`${version} (${kind}) needs a full run of ${required.join(', ')}`);
+
+  // Every half minute one question for all runs of the commit. A run that is
+  // there is taken, whoever started it. A reason found so far, a red run
+  // included, refuses before another is started.
+  const runsOfCommit = async () =>
+    (
+      await pages(
+        `repos/${repo}/actions/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`,
+      )
+    ).flatMap(page => page.workflow_runs);
+  const requirePassed = async (workflow, run) => {
+    // Every job of a long run counts, so its conclusion does.
+    if (workflow in LONG_RUNS)
+      return assert.ok(
+        run.conclusion === 'success',
+        `${workflow}: every job must pass in run ${run.html_url ?? run.id}; re-run its failed jobs, then re-run this job`,
+      );
+    const jobs = await pages(
+      `repos/${repo}/actions/runs/${run.id}/jobs?per_page=${JOBS_PER_PAGE}`,
+    );
+    return requireAdmittedRun(
+      run,
+      jobs.flatMap(page => page.jobs),
+      {
+        sha,
+        // The release's test gate: the preflight runs no tests of its own.
+        requiredJobs: jvmTestJobs(read('.github/workflows/ci.yml')),
+      },
+    );
+  };
+  const deadline = now() + (dryRun ? 0 : 90 * 60_000);
+  const started = new Set();
+  let waiting = required;
+  for (;;) {
+    // One question without an answer costs half a minute, not the release.
+    const runs = await runsOfCommit().catch(error => {
+      log(`GitHub does not say which runs there are: ${error.message}`);
+    });
+    const newest = workflow =>
+      latestRun(
+        (runs ?? []).filter(run =>
+          run.path.startsWith(`.github/workflows/${workflow}`),
+        ),
+        sha,
+      );
+    const done = waiting.filter(
+      workflow => newest(workflow)?.status === 'completed',
+    );
+    for (const workflow of done)
+      await ask(`the jobs of ${workflow}`, () =>
+        requirePassed(workflow, newest(workflow)),
+      );
+    waiting = waiting.filter(workflow => !done.includes(workflow));
+    if (now() >= deadline)
+      for (const workflow of waiting)
+        await ask(workflow, () =>
+          requireCompletedRun(newest(workflow), sha, workflow),
+        );
+    refuseIfAny();
+    if (waiting.length === 0) break;
+    for (const workflow of waiting) {
+      if (!runs || newest(workflow) || started.has(workflow)) continue;
+      await ask(`the start of ${workflow}`, () =>
+        fetchJson(`repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+          // GitHub answers with nothing.
+          exec: path =>
+            gh('api', '--method', 'POST', path, '-f', `ref=${ref}`) || 'null',
+          sleep,
+          log,
+        }),
+      );
+      started.add(workflow);
+    }
+    refuseIfAny();
+    log(`waiting for ${waiting.join(', ')} on ${sha}`);
+    await sleep(30_000);
+  }
+  log(
+    dryRun
+      ? `Nothing refuses ${version} at ${sha}`
+      : `Release admitted for ${sha}`,
+  );
 }
 
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
-    encoding: 'utf8',
-  }).trim();
+  const [flag, asked] = process.argv.slice(2);
+  const dryRun = flag === '--dry-run';
+  const version = (dryRun && asked) || readProjectVersion();
+  const program =
+    name =>
+    (...args) =>
+      execFileSync(name, args, {
+        cwd: ROOT,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000,
+      });
+  const git = program('git');
+  const sha = git('rev-parse', 'HEAD').trim();
   const repo = process.env.GITHUB_REPOSITORY;
   // The ref a missing run is dispatched on: the release tag.
-  const ref = process.env.ADMISSION_REF;
-  assert.match(sha, /^[a-f0-9]{40}$/);
+  const ref = dryRun ? `refs/tags/v${version}` : process.env.ADMISSION_REF;
   assert.match(repo ?? '', /^[\w.-]+\/[\w.-]+$/);
   assert.match(ref ?? '', /^refs\/tags\/v/, 'ADMISSION_REF must be a v* tag');
-  const version = readProjectVersion();
-
-  requireReleaseBranch(
-    execFileSync(
-      'git',
-      [
-        'branch',
-        '--remotes',
-        '--contains',
-        'HEAD',
-        '--format=%(refname:short)',
-      ],
-      { encoding: 'utf8' },
-    )
-      .split('\n')
-      .filter(Boolean),
+  // A refusal is thrown, and nothing here catches it: the process fails.
+  await admit({
+    version,
     sha,
-  );
-  console.log(`${sha} is on main or a release-x.y branch`);
-
-  const pages = path => fetchPages(path);
-  const runOf = async workflow =>
-    latestRun(
-      (
-        await pages(
-          `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`,
-        )
-      ).flatMap(page => page.workflow_runs),
-      sha,
-    );
-
-  // Dispatch the full runs this commit lacks; a run that exists (a maintainer
-  // dispatched it before tagging, or an earlier attempt of this release did)
-  // is reused, whatever its state.
-  for (const { workflow } of REQUIRED) {
-    if (await runOf(workflow)) continue;
-    execFileSync(
-      'gh',
-      [
-        'api',
-        '--method',
-        'POST',
-        `repos/${repo}/actions/workflows/${workflow}/dispatches`,
-        '-f',
-        `ref=${ref}`,
-      ],
-      { stdio: 'inherit' },
-    );
-    console.log(`${workflow}: dispatched a full run on ${ref}`);
-  }
-
-  // A full contract and Storybook run takes a while: wait for all of them.
-  const waitSeconds = Number(process.env.ADMISSION_WAIT_SECONDS ?? 5400);
-  const deadline = Date.now() + waitSeconds * 1000;
-  const runs = new Map();
-  for (;;) {
-    for (const { workflow } of REQUIRED)
-      runs.set(workflow, await runOf(workflow));
-    const pending = REQUIRED.filter(
-      ({ workflow }) => runs.get(workflow)?.status !== 'completed',
-    );
-    if (pending.length === 0 || Date.now() >= deadline) break;
-    console.log(
-      pending
-        .map(({ workflow }) => {
-          const run = runs.get(workflow);
-          return `${workflow}: ${run ? `run ${run.id} is ${run.status}` : 'no run yet'}`;
-        })
-        .join('; ') + `; waiting for ${sha}`,
-    );
-    await new Promise(resolve => setTimeout(resolve, 30_000));
-  }
-  for (const { workflow, gate } of REQUIRED) {
-    const run = runs.get(workflow);
-    requireCompletedRun(run, sha, workflow);
-    const jobs = (
-      await pages(
-        `repos/${repo}/actions/runs/${run.id}/jobs?per_page=${JOBS_PER_PAGE}`,
-      )
-    ).flatMap(page => page.jobs);
-    // The release's test gate: the preflight runs no tests of its own.
-    const requiredJobs =
-      workflow === 'ci.yml'
-        ? jvmTestJobs(readFileSync('.github/workflows/ci.yml', 'utf8'))
-        : [];
-    requireAdmittedRun(run, jobs, { sha, workflow, gate, requiredJobs });
-    const advisory =
-      run.conclusion === 'success'
-        ? ''
-        : ` (run conclusion was ${run.conclusion}; advisory jobs outside ${gate} do not block release)`;
-    console.log(
-      `${workflow}: run ${run.id} and ${gate} passed for ${sha}${advisory}`,
-    );
-    if (requiredJobs.length > 0) {
-      console.log(
-        `${workflow}: run ${run.id} ran and passed its ${requiredJobs.length} JVM test jobs (${requiredJobs.join(', ')})`,
-      );
-    }
-  }
-
-  const isStable = parseVersion(version).prerelease === undefined;
-  const tag = ref.slice('refs/tags/'.length);
-  const notes = isStable
-    ? await fetchReleaseNotes(repo, tag, { json: fetchJson, pages })
-    : undefined;
-  if (isStable) {
-    requireStableReleaseNotes(version, notes);
-    console.log(`${version}: non-empty stable release notes verified`);
-  }
-
-  const tags = execFileSync(
-    'git',
-    ['tag', '--merged', 'HEAD', '--list', 'v*'],
-    {
-      encoding: 'utf8',
-    },
-  )
-    .split('\n')
-    .filter(Boolean);
-  const previous = previousReleaseTag(tags, version);
-  if (previous) {
-    // Merged pull requests labelled breaking-change since the previous
-    // release; a squash commit names its pull request in its subject.
-    const previousCommitDate = execFileSync(
-      'git',
-      ['log', '-1', '--format=%cI', previous],
-      { encoding: 'utf8' },
-    ).trim();
-    const since = `${new Date(previousCommitDate).toISOString().slice(0, 10)}T00:00:00Z`;
-    const labelled = await fetchBreakingPullRequests(repo, since, { pages });
-    const breaking = requireBreakingChangesInMinor(
-      version,
-      commitsSince(previous),
-      labelled,
-    );
-    console.log(
-      `${version}: ${breaking.length} breaking commit(s) since ${previous}`,
-    );
-    if (isStable) {
-      const onMain = commitsSince(previous, { firstParent: true }).filter(
-        commit => isBreakingCommit(commit, labelled),
-      );
-      requireBreakingChangesInNotes(version, onMain, notes);
-      console.log(
-        `${version}: the release notes name all ${onMain.length} breaking pull request(s)`,
-      );
-    }
-  } else {
-    console.log(`${version}: no earlier v* tag; breaking-change rule skipped`);
-  }
-  console.log(`Release admitted for ${sha}`);
+    ref,
+    repo,
+    dryRun,
+    git,
+    gh: program('gh'),
+    read: path => readFileSync(join(ROOT, path), 'utf8'),
+  });
 }

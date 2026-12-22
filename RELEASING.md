@@ -32,25 +32,20 @@ On the very commit that is released:
 | | Pre-release | Patch | `x.Y.0` |
 | --- | --- | --- | --- |
 | A full `ci.yml` run | yes | yes | yes |
-| `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `migration-rehearsal.yml` | no | those that cover what changed † | all four † |
-| Known violations of the principles | allowed | none that the version it repairs did not have | none but the [exceptions](documentation/designs/exceptions.md), and none of those expired † |
+| `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `migration-rehearsal.yml` | no | those that cover what changed | all four |
+| Known violations of the principles | allowed | none that the version it repairs did not have | none but the [exceptions](documentation/designs/exceptions.md), and none of those expired |
 | Checks the principles want by this version | no | no | all built |
 | Breaking changes | allowed | none | each named in the notes |
 | Release notes | from a template, completed afterwards | written before | written before |
 | Up and back between it and the previous minor | no | no | from 10.1.0 on † |
-| The patrol is not overdue ([CONTRIBUTING.md](CONTRIBUTING.md#how-the-rules-correct-themselves)) | for a candidate † | no | yes †, with the nightly and the read-through |
+| The patrol is not overdue ([CONTRIBUTING.md](CONTRIBUTING.md#how-the-rules-correct-themselves)) | for a candidate | no | yes, with the nightly and the read-through |
 
-- **A full run** is one that was dispatched. A run after a push tests only what that push changed. The nightly's counts when it ran on this commit; if there is none, admission starts one on the tag and waits up to 90 minutes. It wants `ci-gate` and every JVM shard on both JDKs, by name.
-- **The four** cover: faults and hand-over under load; MongoDB sharded and failing over; the chart behind the gateway; the import from 9.x. They count with their default inputs only. A run that leaves a case out or writes new baselines has not passed.
-- **Known violations** are the open issues labelled `violates-principles`; #9899 stands for the security ones, with their number and severity only. What a patch leaves unfixed is named in its notes; a security problem goes to the owner alone.
+- **A full run** is one that was dispatched. A run after a push tests only what that push changed. The nightly's counts when it ran on this commit. Admission starts the runs that are missing on the tag and waits up to 90 minutes for all. Of `ci.yml` it wants `ci-gate` and every JVM shard on both JDKs, by name.
+- **The four** cover: faults and hand-over under load; MongoDB sharded and failing over; the chart behind the gateway; the import from 9.x. They count with their default inputs only. A run that leaves a case out or writes new baselines has not passed. Which of them a patch needs, admission reads from the directories it changed (`LONG_RUNS` in `release-admission.mjs`).
+- **Known violations** are the open issues labelled `violates-principles`; #9899 stands for the security ones, with their number and severity only. An exception names its issue in its heading, as `#<number>`: until it ends, that issue does not count. No check can tell which violation a patch brought: compare the list by hand. What a patch leaves unfixed is named in its notes; a security problem goes to the owner alone.
+- **The records** are issues closed as completed, never as "not planned": the patrol's carries the label `patrol`; the read-through's the label `read-through` and the title `Read-through: <version>`.
 - **Before a candidate**, build temporary copies of the real services with this commit, if you can reach them; otherwise write "not measured" in the pull request.
-- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. `main` also has no older stable tag in its history, so admission skips its check that the notes name every break: make it by hand, from the three lists below, and delete this bullet afterwards.
-
-  ```bash
-  git log --first-parent --format='%s' v9.9.0..<commit> | grep -E '^[a-z]+(\([^)]*\))?!:'
-  git log --first-parent --format='%h %s' --grep='^BREAKING[ -]CHANGE' -E v9.9.0..<commit>
-  gh pr list --state merged --base main --label breaking-change --limit 1000 --json number,title
-  ```
+- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. Admission compares it with v9.9.0, so the notes also name every break since then; those of code that no stable version had go on the "Pre-release changes" line. Delete this bullet afterwards.
 
 ## Steps
 
@@ -87,7 +82,13 @@ On the very commit that is released:
 
    `--ref main` runs the head of `main`. If that has moved on, push a branch at the release commit and name it instead.
 
-3. **Ask the owner**, with the runs and the notes. Then push the tag:
+3. **Ask admission, then the owner.** A dry run on that commit, in a clone with the whole history, names all that would refuse the version, and starts nothing. Only two reasons may be left, and both go with step 4: the GitHub release is missing, and so an `x.Y.0` names none of its breaks. Compare that list with the notes:
+
+   ```bash
+   GITHUB_REPOSITORY=Ahoo-Wang/Wow node .github/scripts/release-admission.mjs --dry-run   # [<version>]: earlier, before the commit carries it
+   ```
+
+   Show the owner its answer, the runs and the notes. Then push the tag:
 
    ```bash
    git tag -a v<version> <sha> -m "Release <version>" && git push origin v<version>
@@ -108,7 +109,7 @@ On the very commit that is released:
 
 `package-deploy.yml` starts nothing before the step in front of it is green:
 
-1. `admission`: the tag, the versions, the full run, the notes.
+1. `admission`: the tag, the versions, and what the table above asks.
 2. `npm-pack`, `npm-check` and `preflight` build, sign and check everything. Until all three are green, nothing has left.
 3. `github-deploy` and `central-deploy` upload to GitHub Packages and Maven Central what `preflight` signed, byte for byte.
 4. `npm-deploy`, then `images` and `chart`. The images go to GHCR, Docker Hub and Aliyun, the chart to GHCR and Docker Hub; both are signed on GHCR and Docker Hub.
@@ -135,9 +136,10 @@ A re-run uses the code and the workflows of the tag. When those are at fault, or
 
 | What failed | What to do |
 | --- | --- |
-| `admission`: the full run | Re-run that run's failed jobs, then `admission`. A test that failed once is a defect: see [CONTRIBUTING.md](CONTRIBUTING.md#when-ci-fails) |
+| `admission`: a run | Wait for it, or re-run its failed jobs; then re-run `admission`, which takes the runs there are. A test that failed once is a defect: see [CONTRIBUTING.md](CONTRIBUTING.md#when-ci-fails) |
 | `admission`: "breaking changes … ship only in x.Y.0" | Take a wrong label off, or release the `x.Y.0` |
 | `admission`: the notes are missing, empty or do not name a pull request | Create or edit the draft, then re-run |
+| `admission`: anything else | Each reason says what to do. If that takes a commit, this tag is spent: release the next version |
 | `npm-pack`, `npm-check`, `preflight` | Nothing is out yet. Re-run if the network failed |
 | `central-deploy` | Look at the staging repository on Sonatype first. If it was released, do not publish again. If not, close and release it by hand, or drop it and re-run |
 | `maven-check` | It waits an hour for Maven Central. Once `curl -sI` on the address it names answers 200, re-run it. If the upload was green and nothing ever appears, find out why before anything else |

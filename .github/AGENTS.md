@@ -24,7 +24,7 @@ Codecov, the coverage trend, the dependency graph and the stories in Firefox and
 | By hand | `bench.yml`, and any of the above: `gh workflow run <file> --ref <branch>`, once the file is on `main` |
 | A release | `package-deploy.yml`. It alone calls `image-deploy.yml` and `chart-deploy.yml`, so that a release is admitted once |
 
-- `gh workflow run ci.yml --ref <branch> -f update-screenshots=true` takes new Storybook baselines. It compares none, so neither a release nor the nightly counts it.
+- `gh workflow run ci.yml --ref <branch> -f update-screenshots=true` takes new Storybook baselines. It compares none, so neither a release nor the nightly counts it; nor one of `soak.yml`, `ga-e2e.yml` or `migration-rehearsal.yml` with other inputs than the defaults, which its `run-name` tells (`ci-run.mjs`).
 - `nightly-issues.yml` keeps one issue a workflow: it opens on a red run on `main`, collects the next ones, and closes on green, later only when it names a cause or a pull request †. A run that is missing will count as red †. It sweeps on a schedule, because GitHub sends no event for a run that a workflow dispatched. A new nightly workflow has no schedule of its own and goes into `nightly.yml`, `nightly-issues.yml` and `nightly-issues.mjs` (`nightly-issues.test.mjs`).
 
 ## Which jobs a change runs

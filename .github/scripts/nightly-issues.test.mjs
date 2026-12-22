@@ -25,7 +25,7 @@ import {
   SWEEP_HOURS,
   WORKFLOWS,
 } from './nightly-issues.mjs';
-import { NEW_BASELINES_RUN } from './ci-run.mjs';
+import { NEW_BASELINES_RUN, OWN_INPUTS_RUN } from './ci-run.mjs';
 
 const REPOSITORY = 'Ahoo-Wang/Wow';
 const SHA = 'ddb557db7bf0077ca3e5466624eb06909474b7ba';
@@ -953,14 +953,17 @@ test('a run that took new screenshot baselines is no nightly: the sweep passes o
     (await client.latestDispatchRun('ci.yml', SINCE)).id,
     green('CI').id,
   );
-  const step = plan({
-    run: baselines,
-    jobs: [],
-    issues: [issue({ number: 9682, title: 'Nightly: CI failed' })],
-    repository: REPOSITORY,
-  });
-  assert.equal(step.action, 'none');
-  assert.match(step.reason, /took new screenshot baselines/);
+  // Nor is one with inputs of its own, such as a soak of five minutes.
+  for (const display_title of [NEW_BASELINES_RUN, OWN_INPUTS_RUN]) {
+    const step = plan({
+      run: { ...baselines, display_title },
+      jobs: [],
+      issues: [issue({ number: 9682, title: 'Nightly: CI failed' })],
+      repository: REPOSITORY,
+    });
+    assert.equal(step.action, 'none');
+    assert.match(step.reason, /did not test everything/);
+  }
 });
 
 test('CI runs failing only in advisory Coverage trend with ci-gate passing count as green (#8814)', async () => {
