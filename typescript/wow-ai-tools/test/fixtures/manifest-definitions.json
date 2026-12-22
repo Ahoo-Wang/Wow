@@ -1,1092 +1,594 @@
 {
-  "shapes": {
-    "source": "compiler/manifest-tools/src/test/resources/writer-shapes/manifest.json",
-    "$defs": {
-      "shapes.board": {
-        "type": "object",
-        "properties": {
-          "payment": {
-            "anyOf": [
-              {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "string",
-                    "const": "ShapePayment$Card"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "amountMinor": {
-                        "type": "integer",
-                        "format": "int64"
-                      }
-                    },
-                    "required": ["amountMinor"],
-                    "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
-                  }
-                ],
-                "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
-              },
-              {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "string",
-                    "const": "ShapePayment$Cash"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "note": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["note"],
-                    "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
-                  }
-                ],
-                "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
-              }
-            ],
-            "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment"
-          },
-          "sku": {
-            "type": "string"
-          },
-          "tree": {
-            "$ref": "#/$defs/shapes.board.ShapeTree"
-          }
-        },
-        "required": ["payment", "sku", "tree"],
-        "x-wow-class": "me.ahoo.wow.manifest.tools.WriterShapes",
-        "allOf": [
-          {
-            "type": "object",
-            "properties": {
-              "home_street": {
-                "type": "string"
-              },
-              "home_zip": {
-                "type": "string"
-              }
-            },
-            "required": ["home_street", "home_zip"],
-            "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
-          }
-        ]
+  "keywords": {
+    "$ref": "value",
+    "type": "value",
+    "enum": "value",
+    "const": "value",
+    "properties": "named",
+    "items": "one",
+    "additionalProperties": "one",
+    "prefixItems": "list",
+    "allOf": "list",
+    "anyOf": "list",
+    "oneOf": "list",
+    "required": "value",
+    "$comment": "value",
+    "title": "value",
+    "description": "value",
+    "x-wow-enum-descriptions": "value",
+    "default": "value",
+    "examples": "value",
+    "deprecated": "value",
+    "readOnly": "value",
+    "writeOnly": "value",
+    "minLength": "value",
+    "minItems": "value",
+    "minProperties": "value",
+    "minimum": "value",
+    "exclusiveMinimum": "value",
+    "maxLength": "value",
+    "maxItems": "value",
+    "maxProperties": "value",
+    "maximum": "value",
+    "exclusiveMaximum": "value",
+    "pattern": "value",
+    "multipleOf": "value",
+    "format": "value",
+    "uniqueItems": "value",
+    "x-wow-class": "value",
+    "x-wow-sensitive": "value",
+    "x-wow-mask": "value",
+    "x-wow-temporal": "value",
+    "x-wow-decimal": "value",
+    "x-wow-money": "value",
+    "x-wow-duration": "value",
+    "x-wow-reference": "value",
+    "x-wow-alias": "value",
+    "x-wow-text": "value",
+    "x-wow-index": "value"
+  },
+  "$defs": {
+    "tools.order": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
       },
-      "shapes.board.MoveHome": {
-        "type": "object",
-        "properties": {
-          "sku": {
-            "type": "string"
-          }
-        },
-        "required": ["sku"],
-        "x-wow-class": "me.ahoo.wow.manifest.tools.MoveHome",
-        "allOf": [
-          {
-            "type": "object",
-            "properties": {
-              "home_street": {
-                "type": "string"
-              },
-              "home_zip": {
-                "type": "string"
-              }
-            },
-            "required": ["home_street", "home_zip"],
-            "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
-          }
-        ]
-      },
-      "shapes.board.Node-2": {
-        "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node",
-        "$ref": "#/$defs/shapes.board.Node-1",
-        "type": "object",
-        "properties": {
-          "type": {
-            "const": "node"
-          }
-        },
-        "required": ["type"]
-      },
-      "shapes.board.ShapeTree": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/shapes.board.Leaf"
-          },
-          {
-            "$ref": "#/$defs/shapes.board.Node-2"
-          }
-        ],
-        "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree"
-      },
-      "shapes.board.Node-1": {
-        "type": "object",
-        "properties": {
-          "children": {
+      "required": ["id"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$OrderState"
+    },
+    "tools.order.AdjustStock": {
+      "type": "object",
+      "properties": {
+        "batches": {
+          "type": "object",
+          "additionalProperties": {
             "type": "array",
             "items": {
-              "$ref": "#/$defs/shapes.board.ShapeTree"
+              "type": "integer",
+              "format": "int64"
             }
-          },
-          "size": {
-            "type": "integer",
-            "format": "int32"
           }
         },
-        "required": ["children", "size"],
-        "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
-      },
-      "shapes.board.Leaf": {
-        "allOf": [
-          {
-            "type": "object",
-            "properties": {
-              "size": {
-                "type": "integer",
-                "format": "int64"
-              }
-            },
-            "required": ["size"],
-            "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "const": "leaf"
-              }
-            },
-            "required": ["type"]
-          }
-        ],
-        "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
-      }
-    }
-  },
-  "grown": {
-    "source": "compiler/manifest-tools/src/test/resources/recorded-growths/grown-command.json",
-    "$defs": {
-      "shop.AddItem": {
-        "type": "object",
-        "properties": {
-          "productId": {
-            "type": "string"
-          },
-          "payment": {
-            "anyOf": [
-              {
-                "allOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "holder": {
-                        "type": "string"
-                      },
-                      "number": {
-                        "type": ["object", "null"],
-                        "properties": {
-                          "text": {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["text"],
-                        "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldNote"
-                      }
-                    },
-                    "required": ["holder"],
-                    "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldTwo$Bank"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "const": "bank"
-                      }
-                    },
-                    "required": ["kind"]
-                  }
-                ],
-                "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldTwo$Bank"
-              },
-              {
-                "allOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "holder": {
-                        "type": "string"
-                      },
-                      "number": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["holder", "number"],
-                    "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldTwo$Card"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "const": "card"
-                      }
-                    },
-                    "required": ["kind"]
-                  }
-                ],
-                "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldTwo$Card"
-              }
-            ],
-            "x-wow-class": "me.ahoo.wow.manifest.tools.GrowHeldTwo"
-          }
-        },
-        "required": ["productId"],
-        "x-wow-class": "shop.AddItem"
-      }
-    }
-  },
-  "computed": {
-    "source": "edge/openapi/src/test/resources/computed-inputs/manifest.json",
-    "$defs": {
-      "me.ahoo.probe.CreateOrder": {
-        "type": "object",
-        "required": ["product", "lines", "byCode", "payment", "note", "label"],
-        "properties": {
-          "product": {
-            "$ref": "#/$defs/me.ahoo.probe.ProductRef"
-          },
-          "lines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/me.ahoo.probe.ProductRef"
-            }
-          },
-          "byCode": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/$defs/me.ahoo.probe.ProductRef"
-            }
-          },
-          "payment": {
-            "oneOf": [
-              {
-                "$ref": "#/$defs/me.ahoo.probe.Card"
-              },
-              {
-                "$ref": "#/$defs/me.ahoo.probe.Wallet"
-              }
-            ]
-          },
-          "note": {
-            "type": "object",
-            "required": ["text", "length"],
-            "properties": {
-              "text": {
-                "type": "string"
-              },
-              "length": {
-                "type": "string",
-                "readOnly": true
-              }
-            }
-          },
-          "label": {
-            "type": "string",
-            "readOnly": true
-          }
-        }
-      },
-      "me.ahoo.probe.ProductRef": {
-        "type": "object",
-        "required": ["id", "code", "brandName", "searchCode"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string"
-          },
-          "brandName": {
-            "type": "string"
-          },
-          "searchCode": {
-            "type": "string",
-            "readOnly": true
-          }
-        }
-      },
-      "me.ahoo.probe.Card": {
-        "type": "object",
-        "required": ["kind", "masked"],
-        "properties": {
-          "kind": {
-            "const": "card"
-          },
-          "masked": {
-            "type": "string",
-            "readOnly": true
-          }
-        }
-      },
-      "me.ahoo.probe.Wallet": {
-        "type": "object",
-        "required": ["kind"],
-        "properties": {
-          "kind": {
-            "const": "wallet"
-          }
-        }
-      }
-    }
-  },
-  "inventory": {
-    "source": "examples/eshop/inventory/inventory-server/manifest/baseline.json",
-    "$defs": {
-      "wow.schedule.EnableJob": {
-        "type": "object",
-        "properties": {
-          "job": {
-            "type": "string"
-          },
-          "rule": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/$defs/wow.schedule.JobRule"
-              }
-            ]
-          }
-        },
-        "required": ["job"],
-        "x-wow-class": "me.ahoo.wow.api.schedule.EnableJob"
-      },
-      "wow.schedule.JobRule": {
-        "type": "object",
-        "properties": {
-          "cron": {
-            "type": ["string", "null"]
-          },
-          "misfire": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "type": "string",
-                "enum": ["coalesce", "catch-up"],
-                "x-wow-class": "me.ahoo.wow.api.schedule.Misfire"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": ["string", "null"]
-          }
-        },
-        "x-wow-class": "me.ahoo.wow.api.schedule.JobRule"
-      }
-    }
-  },
-  "ops": {
-    "source": "platform/ops/ops-server/manifest/baseline.json",
-    "$defs": {
-      "ops.topology.SyncTopology": {
-        "type": "object",
-        "properties": {
-          "context": {
-            "$ref": "#/$defs/ops.topology.TopologyContext"
-          },
-          "digest": {
-            "type": "string",
-            "minLength": 1
-          },
-          "service": {
-            "type": "string",
-            "minLength": 1
-          },
-          "syncedAt": {
+        "bySku": {
+          "type": "object",
+          "additionalProperties": {
             "type": "integer",
             "format": "int64"
-          },
-          "version": {
-            "type": ["string", "null"]
+          }
+        }
+      },
+      "required": ["batches", "bySku"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$AdjustStock"
+    },
+    "tools.order.CreateOrder": {
+      "type": "object",
+      "properties": {
+        "byCode": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/tools.order.Product"
           }
         },
-        "required": ["context", "digest", "service", "syncedAt"],
-        "title": "Sync a bounded context's static topology",
-        "x-wow-class": "me.ahoo.wow.ops.api.topology.SyncTopology"
-      },
-      "ops.topology.TopologyContext": {
-        "type": "object",
-        "properties": {
-          "aggregates": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "commands": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "creation": {
-                        "type": "string"
-                      },
-                      "description": {
-                        "type": ["string", "null"]
-                      },
-                      "internal": {
-                        "type": "boolean"
-                      },
-                      "mounted": {
-                        "type": "boolean"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "produces": {
-                        "type": ["array", "null"],
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "routes": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "method": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["method", "path"],
-                          "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyRoute"
-                        }
-                      },
-                      "system": {
-                        "type": "boolean"
-                      },
-                      "transformsTo": {
-                        "type": ["array", "null"],
-                        "items": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "required": ["name"],
-                    "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyCommand"
-                  }
-                },
-                "description": {
-                  "type": ["string", "null"]
-                },
-                "events": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "description": {
-                        "type": ["string", "null"]
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "revision": {
-                        "type": "integer",
-                        "format": "int32"
-                      }
-                    },
-                    "required": ["name"],
-                    "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyEvent"
-                  }
-                },
-                "name": {
-                  "type": "string"
-                },
-                "ownership": {
-                  "type": "string"
-                },
-                "queries": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "schedules": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": ["name"],
-              "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyAggregate"
-            }
-          },
-          "description": {
-            "type": ["string", "null"]
-          },
-          "name": {
-            "type": "string"
-          },
-          "published": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "aggregate": {
-                  "type": "string"
-                },
-                "includeState": {
-                  "type": "boolean"
-                },
-                "topic": {
-                  "type": "string"
-                }
-              },
-              "required": ["aggregate", "topic"],
-              "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyPublished"
-            }
-          },
-          "subscriptions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "calls": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "committed": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "derives": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "function": {
-                  "type": "string"
-                },
-                "job": {
-                  "type": ["object", "null"],
-                  "properties": {
-                    "cron": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "scope": {
-                      "type": "string"
-                    },
-                    "timeZone": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["cron", "name"],
-                  "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyJob"
-                },
-                "kind": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "processor": {
-                  "type": "string"
-                },
-                "rejected": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "schedules": {
-                  "type": ["array", "null"],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "source": {
+        "discount": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "aggregates": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    "amountMinor": {
+                      "type": "integer",
+                      "format": "int64"
                     },
-                    "context": {
-                      "type": ["string", "null"]
-                    },
-                    "events": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    "kind": {
+                      "type": "string",
+                      "readOnly": true
                     }
                   },
-                  "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologySource"
-                }
-              },
-              "required": ["function", "kind", "name", "processor"],
-              "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologySubscription"
-            }
-          }
-        },
-        "required": ["name"],
-        "x-wow-class": "me.ahoo.wow.ops.api.topology.TopologyContext"
-      }
-    }
-  },
-  "catalog": {
-    "source": "platform/analytics/catalog/server/manifest/baseline.json",
-    "$defs": {
-      "analytics-catalog.dataset.DraftDataset": {
-        "type": "object",
-        "properties": {
-          "context": {
-            "type": "string"
-          },
-          "definition": {
-            "$ref": "#/$defs/analytics-catalog.dataset.DatasetDefinition"
-          },
-          "name": {
-            "type": "string"
-          },
-          "title": {
-            "type": ["string", "null"]
-          }
-        },
-        "required": ["context", "definition", "name"],
-        "title": "Draft a dataset over the catalog's sources",
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset"
-      },
-      "analytics-catalog.dataset.DatasetDefinition": {
-        "type": "object",
-        "properties": {
-          "columns": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "description": {
-                  "type": ["string", "null"]
+                  "required": ["amountMinor", "kind"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Amount"
                 },
-                "enumValues": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/analytics-catalog.dataset.DatasetEnumValue"
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "amount"
+                    }
+                  },
+                  "required": ["kind"]
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Amount"
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "readOnly": true
+                    },
+                    "percent": {
+                      "type": "integer",
+                      "format": "int32"
+                    }
+                  },
+                  "required": ["kind", "percent"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Percent"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "percent"
+                    }
+                  },
+                  "required": ["kind"]
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Percent"
+            }
+          ],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount"
+        },
+        "label": {
+          "type": "string",
+          "readOnly": true
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.order.Product"
+          }
+        },
+        "payment": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "holder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["holder"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Bank"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "bank"
+                    }
+                  },
+                  "required": ["kind"]
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Bank"
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "holder": {
+                      "type": "string"
+                    },
+                    "masked": {
+                      "type": "string",
+                      "readOnly": true
+                    },
+                    "number": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["holder", "masked", "number"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Card"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "card"
+                    }
+                  },
+                  "required": ["kind"]
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Card"
+            }
+          ],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment"
+        },
+        "product": {
+          "$ref": "#/$defs/tools.order.Product"
+        },
+        "shipping": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "carrier": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "readOnly": true
+                    }
+                  },
+                  "required": ["carrier", "kind"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Express"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "express"
+                    }
+                  },
+                  "required": ["kind"]
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Express"
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "integer",
+                      "format": "int32"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "readOnly": true
+                    }
+                  },
+                  "required": ["days", "kind"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Standard"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "standard"
+                    }
                   }
-                },
-                "exactNumber": {
-                  "type": ["boolean", "null"]
-                },
-                "expression": {
-                  "type": ["string", "null"]
-                },
-                "from": {
-                  "type": ["string", "null"]
-                },
-                "group": {
-                  "type": ["string", "null"]
-                },
-                "name": {
-                  "type": "string"
-                },
-                "semantic": {
-                  "anyOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/$defs/analytics-catalog.dataset.DatasetColumnSemantic"
-                    }
-                  ]
-                },
-                "sensitivity": {
-                  "anyOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/$defs/analytics-catalog.dataset.DatasetSensitivity"
-                    }
-                  ]
-                },
-                "title": {
-                  "type": ["string", "null"]
                 }
-              },
-              "required": ["name"],
-              "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn"
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Standard"
+            }
+          ],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping"
+        }
+      },
+      "required": [
+        "byCode",
+        "discount",
+        "label",
+        "lines",
+        "payment",
+        "product",
+        "shipping"
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$CreateOrder"
+    },
+    "tools.order.EnableJob": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/tools.order.Rule"
+            }
+          ]
+        }
+      },
+      "required": ["job"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$EnableJob"
+    },
+    "tools.order.Leaf": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "format": "int64"
             }
           },
-          "description": {
-            "type": ["string", "null"]
+          "required": ["size"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "leaf"
+            }
           },
-          "eventTime": {
-            "type": ["string", "null"]
-          },
-          "filters": {
-            "type": "array",
-            "items": {
+          "required": ["type"]
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+    },
+    "tools.order.MoveHome": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string"
+        }
+      },
+      "required": ["sku"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.MoveHome",
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "home_street": {
+              "type": "string"
+            },
+            "home_zip": {
               "type": "string"
             }
           },
-          "identity": {
-            "type": ["string", "null"]
-          },
-          "joins": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "accessMode": {
-                  "anyOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/$defs/analytics-catalog.dataset.JoinAccessMode"
-                    }
-                  ]
-                },
-                "alias": {
-                  "type": "string"
-                },
-                "allowUnmatched": {
-                  "type": "boolean"
-                },
-                "kind": {
-                  "$ref": "#/$defs/analytics-catalog.dataset.DatasetJoinKind"
-                },
-                "on": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "left": {
-                        "type": "string"
+          "required": ["home_street", "home_zip"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
+        }
+      ]
+    },
+    "tools.order.Node-1": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.order.ShapeTree"
+          }
+        },
+        "size": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": ["children", "size"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
+    },
+    "tools.order.Node-2": {
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node",
+      "$ref": "#/$defs/tools.order.Node-1",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "node"
+        }
+      },
+      "required": ["type"]
+    },
+    "tools.order.Product": {
+      "type": "object",
+      "properties": {
+        "brandName": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "searchCode": {
+          "type": "string",
+          "readOnly": true
+        }
+      },
+      "required": ["brandName", "code", "id", "searchCode"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Product"
+    },
+    "tools.order.ReplaceRule": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/tools.order.Rule"
+        }
+      },
+      "required": ["rule"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$ReplaceRule"
+    },
+    "tools.order.Rule": {
+      "type": "object",
+      "properties": {
+        "cron": {
+          "type": "string"
+        },
+        "misfire": {
+          "type": "string",
+          "enum": ["coalesce", "catch-up"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Misfire"
+        }
+      },
+      "required": ["cron", "misfire"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Rule"
+    },
+    "tools.order.ShapeTree": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.order.Leaf"
+        },
+        {
+          "$ref": "#/$defs/tools.order.Node-2"
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree"
+    },
+    "tools.order.SyncTopology": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": "object",
+          "properties": {
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "commands": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "routes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "method": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["method", "path"],
+                            "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Route"
+                          }
+                        }
                       },
-                      "right": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["left", "right"],
-                    "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey"
-                  }
-                }
-              },
-              "required": ["alias", "on"],
-              "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin"
-            }
-          },
-          "metrics": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/analytics-catalog.dataset.DatasetMetric"
-            }
-          },
-          "rollups": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "alias": {
-                  "type": "string"
-                },
-                "filters": {
-                  "type": "array",
-                  "items": {
+                      "required": ["name", "routes"],
+                      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Command"
+                    }
+                  },
+                  "name": {
                     "type": "string"
                   }
                 },
-                "groupBy": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "from": {
-                        "type": "string"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["from", "name"],
-                    "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey"
-                  }
-                },
-                "metrics": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "from": {
-                        "type": ["string", "null"]
-                      },
-                      "function": {
-                        "type": "string",
-                        "enum": ["SUM", "COUNT", "MIN", "MAX"],
-                        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["function", "name"],
-                    "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric"
-                  }
-                },
-                "sourceId": {
-                  "type": "string"
-                }
-              },
-              "required": ["alias", "groupBy", "metrics", "sourceId"],
-              "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup"
-            }
-          },
-          "sources": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "alias": {
-                  "type": "string"
-                },
-                "sourceId": {
-                  "type": "string"
-                }
-              },
-              "required": ["alias", "sourceId"],
-              "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource"
-            }
-          },
-          "subject": {
-            "type": "string"
-          },
-          "unnests": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "alias": {
-                  "type": "string"
-                },
-                "from": {
-                  "type": "string"
-                }
-              },
-              "required": ["alias", "from"],
-              "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest"
-            }
-          }
-        },
-        "required": ["columns", "sources", "subject"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-      },
-      "analytics-catalog.dataset.DatasetEnumValue": {
-        "type": "object",
-        "properties": {
-          "description": {
-            "type": ["string", "null"]
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "required": ["value"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue"
-      },
-      "analytics-catalog.dataset.DatasetColumnSemantic": {
-        "type": "object",
-        "properties": {
-          "aggregateName": {
-            "type": ["string", "null"]
-          },
-          "contextName": {
-            "type": ["string", "null"]
-          },
-          "currency": {
-            "type": ["string", "null"]
-          },
-          "currencyField": {
-            "type": ["string", "null"]
-          },
-          "pattern": {
-            "type": ["string", "null"]
-          },
-          "scale": {
-            "type": ["integer", "null"],
-            "format": "int32"
-          },
-          "tenantField": {
-            "type": ["string", "null"]
-          },
-          "timeUnit": {
-            "type": ["string", "null"]
-          },
-          "type": {
-            "type": "string"
-          }
-        },
-        "required": ["type"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic"
-      },
-      "analytics-catalog.dataset.DatasetSensitivity": {
-        "type": "object",
-        "properties": {
-          "keepPrefix": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "keepSuffix": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "level": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/$defs/analytics-catalog.SensitivityLevel"
-              }
-            ]
-          }
-        },
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
-      },
-      "analytics-catalog.dataset.JoinAccessMode": {
-        "type": "string",
-        "enum": ["MASK_COLUMNS", "RESTRICT", "REFERENCE_ONLY"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode"
-      },
-      "analytics-catalog.dataset.DatasetJoinKind": {
-        "type": "string",
-        "enum": ["INNER", "LEFT"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
-      },
-      "analytics-catalog.dataset.DatasetMetric": {
-        "type": "object",
-        "properties": {
-          "description": {
-            "type": ["string", "null"]
-          },
-          "field": {
-            "type": ["string", "null"]
-          },
-          "filter": {
-            "type": ["object", "null"],
-            "properties": {
-              "field": {
-                "type": "string"
-              },
-              "value": {
-                "type": ["string", "null"]
-              },
-              "values": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "required": ["commands", "name"],
+                "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Aggregate"
               }
             },
-            "required": ["field"],
-            "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter"
+            "name": {
+              "type": "string"
+            }
           },
-          "group": {
-            "type": ["string", "null"]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "COUNT",
-              "SUM",
-              "AVG",
-              "MIN",
-              "MAX",
-              "DISTINCT_COUNT",
-              "STDDEV",
-              "VARIANCE",
-              "PERCENTILE"
-            ],
-            "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind"
-          },
-          "name": {
-            "type": "string"
-          },
-          "quantile": {
-            "type": ["number", "null"]
-          },
-          "semantic": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/$defs/analytics-catalog.dataset.DatasetColumnSemantic"
-              }
-            ]
-          },
-          "title": {
-            "type": ["string", "null"]
-          }
+          "required": ["aggregates", "name"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Context"
         },
-        "required": ["kind", "name"],
-        "x-wow-class": "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric"
+        "digest": {
+          "type": "string"
+        }
       },
-      "analytics-catalog.SensitivityLevel": {
-        "type": "string",
-        "enum": ["display", "confidential"],
-        "x-wow-class": "me.ahoo.wow.api.query.annotation.SensitivityLevel"
-      }
-    }
-  },
-  "viewStore": {
-    "source": "platform/view-store/view-store-server/manifest/baseline.json",
-    "$defs": {
-      "view-store.dataset_wording": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string"
-          },
-          "dataset": {
-            "type": "string"
-          },
-          "fields": {
-            "type": ["object", "null"]
-          },
-          "isEmpty": {
-            "type": "boolean",
-            "readOnly": true
-          },
-          "recordNoun": {
-            "type": ["string", "null"]
-          },
-          "title": {
-            "type": ["string", "null"]
-          }
+      "required": ["context", "digest"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$SyncTopology"
+    },
+    "tools.order.WriterShapes": {
+      "type": "object",
+      "properties": {
+        "payment": {
+          "anyOf": [
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "const": "ShapePayment$Card"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": ["amountMinor"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+            },
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "const": "ShapePayment$Cash"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["note"],
+                  "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+                }
+              ],
+              "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+            }
+          ],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment"
         },
-        "required": ["appId", "dataset", "isEmpty"],
-        "x-wow-class": "me.ahoo.wow.viewstore.domain.wording.DatasetWordingState"
-      }
+        "sku": {
+          "type": "string"
+        },
+        "tree": {
+          "$ref": "#/$defs/tools.order.ShapeTree"
+        }
+      },
+      "required": ["payment", "sku", "tree"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.WriterShapes",
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "home_street": {
+              "type": "string"
+            },
+            "home_zip": {
+              "type": "string"
+            }
+          },
+          "required": ["home_street", "home_zip"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
+        }
+      ]
     }
   }
 }

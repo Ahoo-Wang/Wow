@@ -13,30 +13,28 @@
 
 /*
  * The definitions a Manifest writes, read as the closed dialect they are
- * written in (`SchemaDialect` of `:manifest`). The schemas are the committed
- * ones, copied with what they refer to into `manifest-definitions.json`, each
- * beside the file it stands in: the services' baselines and the golden
- * fragments of the Kotlin modules, so a shape judged here is one the writer
- * writes.
+ * written in (`SchemaDialect` of `:manifest`). `manifest-definitions.json`
+ * holds what the Manifest's writer writes of commands of these shapes, and
+ * the dialect's keywords: `:manifest-tools`'s
+ * `TypeScriptManifestDefinitionsTest` writes it, and fails once the writer
+ * writes otherwise. A test that reads a schema of its own says so.
  */
 
 import type { Manifest } from '@ahoo-wang/wow-client';
 import { describe, expect, it } from 'vitest';
 import { createWowClientTools } from '../../src/client.js';
 import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
+import { schemaIssues } from '../../src/client/schemaIssues.js';
+import type { ToolJsonValue } from '../../src/core/contract.js';
 import { testFetcher } from '../fixtures/fetchStub.js';
-import committed from '../fixtures/manifest-definitions.json';
+import written from '../fixtures/manifest-definitions.json';
 import { TEST_MANIFEST } from './fixtures.js';
 
 type Definitions = Manifest['$defs'];
 type Json = Record<string, unknown>;
 
-/** `@JsonUnwrapped`, sealed types and a subtype that names its own. */
-const SHAPES: Definitions = committed.shapes.$defs;
-/** A command over a sealed type written inline. */
-const GROWN: Definitions = committed.grown.$defs;
-/** Computed properties, inline, in a list, in a map and in a subtype. */
-const COMPUTED: Definitions = committed.computed.$defs;
+/** The definitions the writer writes: `tools.order.<command>`, and what they refer to. */
+const DEFS: Definitions = written.$defs;
 
 const COMMAND = 'crm.customer.CreateCustomer';
 
@@ -150,10 +148,10 @@ describe('a value spelled like a reference is that value (#7798)', () => {
 
 describe('a keyword beside a $ref holds together with the definition (#6286)', () => {
   // `{ $ref: Node-1, type, properties: { type }, required: ['type'] }`.
-  const NODE = 'shapes.board.Node-2';
+  const NODE = 'tools.order.Node-2';
 
   it('shows the fields of the definition and the ones beside it', async () => {
-    const command = await shown(SHAPES, NODE);
+    const command = await shown(DEFS, NODE);
     expect(at(command, 'required')).toEqual(['type']);
     expect(at(command, 'properties', 'type')).toEqual({ const: 'node' });
     expect(at(command, 'allOf', 0, 'required')).toEqual(['children', 'size']);
@@ -164,60 +162,61 @@ describe('a keyword beside a $ref holds together with the definition (#6286)', (
   });
 
   it('asks a body for both', async () => {
-    expect(await refusal(SHAPES, NODE, { type: 'node' })).toBe(
+    expect(await refusal(DEFS, NODE, { type: 'node' })).toBe(
       'Missing required property "children". Missing required property "size".',
     );
-    expect(await refusal(SHAPES, NODE, { children: [], size: 1 })).toBe(
+    expect(await refusal(DEFS, NODE, { children: [], size: 1 })).toBe(
       'Missing required property "type".',
     );
     expect(
-      await refusal(SHAPES, NODE, { type: 'node', children: [], size: 1 }),
+      await refusal(DEFS, NODE, { type: 'node', children: [], size: 1 }),
     ).toBeUndefined();
   });
 
   it('judges a recursive value to its leaves', async () => {
     const node = (...children: Json[]) => ({ type: 'node', size: 1, children });
     const leaf = { type: 'leaf', size: '9007199254740995' };
-    expect(
-      await refusal(SHAPES, NODE, node(node(leaf), node())),
-    ).toBeUndefined();
-    expect(
-      await refusal(SHAPES, NODE, node(node(node({ type: 'leaf' })))),
-    ).toBe(
+    expect(await refusal(DEFS, NODE, node(node(leaf), node()))).toBeUndefined();
+    expect(await refusal(DEFS, NODE, node(node(node({ type: 'leaf' }))))).toBe(
       'Missing required property "children[0].children[0].children[0].size".',
     );
   });
 });
 
 describe('a deep definition is read whole', () => {
-  it.each([
-    ['wow.schedule.EnableJob', committed.inventory.$defs],
-    ['ops.topology.SyncTopology', committed.ops.$defs],
-    ['analytics-catalog.dataset.DraftDataset', committed.catalog.$defs],
-  ])('shows %s without a hole', async (key, defs) => {
-    expect(JSON.stringify(await shown(defs, key))).not.toMatch(
-      /[[:,]null[\],}]/,
-    );
+  const TOPOLOGY = 'tools.order.SyncTopology';
+
+  it.each([TOPOLOGY, 'tools.order.EnableJob', 'tools.order.CreateOrder'])(
+    'shows %s with every definition written out',
+    async key => {
+      const text = JSON.stringify(await shown(DEFS, key));
+      expect(text).not.toContain('"$ref"');
+      expect(text).not.toMatch(/[[:,]null[\],}]/);
+    },
+  );
+
+  it('shows a recursive definition once, and refers to it below', async () => {
+    const board = await shown(DEFS, 'tools.order.WriterShapes');
+    const tree = { $ref: '#/$defs/tools.order.ShapeTree' };
+    const node = at(board, 'properties', 'tree', 'anyOf', 1);
+    expect(at(node, 'allOf', 0, 'properties', 'children')).toEqual({
+      type: 'array',
+      items: tree,
+    });
+    expect(JSON.stringify(board).match(/"\$ref"/g)).toHaveLength(1);
   });
 
   it('judges a body below the eighth level', async () => {
-    const topology = (route: Json) => ({
-      digest: 'd',
-      service: 'shop',
-      syncedAt: 1,
-      context: {
-        name: 'shop',
-        aggregates: [
-          { name: 'cart', commands: [{ name: 'AddItem', routes: [route] }] },
-        ],
-      },
-    });
     const sync = (route: Json) =>
-      refusal(
-        committed.ops.$defs,
-        'ops.topology.SyncTopology',
-        topology(route),
-      );
+      refusal(DEFS, TOPOLOGY, {
+        digest: 'd',
+        context: {
+          name: 'shop',
+          aggregates: [
+            { name: 'cart', commands: [{ name: 'AddItem', routes: [route] }] },
+          ],
+        },
+      });
     expect(await sync({ method: 'POST', path: '/' })).toBeUndefined();
     expect(await sync({ method: 'POST' })).toBe(
       'Missing required property "context.aggregates[0].commands[0].routes[0].path".',
@@ -225,49 +224,57 @@ describe('a deep definition is read whole', () => {
   });
 });
 
-describe('a computed property is not asked of a caller (D460)', () => {
-  const unbranded = { id: '1', code: 'c' };
-  const product = { ...unbranded, brandName: 'b' };
-  const order = {
-    product,
-    lines: [product],
-    byCode: { c: product },
-    payment: { kind: 'card' },
-    note: { text: 'n' },
-  };
-  const create = (body: Json) =>
-    refusal(COMPUTED, 'me.ahoo.probe.CreateOrder', body);
+const ORDER = 'tools.order.CreateOrder';
+const unbranded = { id: '1', code: 'c' };
+const product = { ...unbranded, brandName: 'b' };
+const order = {
+  product,
+  lines: [product],
+  byCode: { c: product },
+  payment: { kind: 'card', holder: 'h', number: '4' },
+  discount: { kind: 'percent', percent: 10 },
+  shipping: { kind: 'express', carrier: 'c' },
+};
+/** Why a `CreateOrder` with `given` in it is refused. */
+const create = (given: Json) => refusal(DEFS, ORDER, { ...order, ...given });
 
+describe('a computed property is not asked of a caller (D460)', () => {
   it('takes a body without one, wherever it stands', async () => {
-    expect(await create(order)).toBeUndefined();
-    expect(
-      await refusal(committed.viewStore.$defs, 'view-store.dataset_wording', {
-        appId: 'ops',
-        dataset: 'orders',
-      }),
-    ).toBeUndefined();
+    expect(await create({})).toBeUndefined();
   });
 
   it('leaves one that is sent to the service, which does not read it', async () => {
-    expect(await create({ ...order, label: 1 })).toBeUndefined();
+    expect(await create({ label: 1 })).toBeUndefined();
   });
 
   it('still asks for the others, in a list and in a map too', async () => {
-    expect(
-      await create({ ...order, lines: [unbranded], byCode: { c: unbranded } }),
-    ).toBe(
+    expect(await create({ lines: [unbranded], byCode: { c: unbranded } })).toBe(
       'Missing required property "lines[0].brandName". Missing required property "byCode.c.brandName".',
     );
   });
 
   it('is required by what the service writes alone', async () => {
-    const key = 'me.ahoo.probe.CreateOrder';
-    const command = await shown(COMPUTED, key);
-    const route = await shownOfRoute(COMPUTED, key);
-    const sent = ['product', 'lines', 'byCode', 'payment', 'note'];
+    const command = await shown(DEFS, ORDER);
+    const route = await shownOfRoute(DEFS, ORDER);
+    const sent = [
+      'byCode',
+      'discount',
+      'lines',
+      'payment',
+      'product',
+      'shipping',
+    ];
     expect(command.required).toEqual(sent);
     expect(route.requestSchema.required).toEqual(sent);
-    expect(route.responseSchema.required).toEqual([...sent, 'label']);
+    expect(route.responseSchema.required).toEqual([
+      'byCode',
+      'discount',
+      'label',
+      'lines',
+      'payment',
+      'product',
+      'shipping',
+    ]);
     expect(at(command, 'properties', 'label')).toEqual({
       type: 'string',
       readOnly: true,
@@ -277,7 +284,7 @@ describe('a computed property is not asked of a caller (D460)', () => {
 
 describe('the parts, the alternatives and the constant of a value', () => {
   it('asks for the properties an unwrapped member writes beside its owner', async () => {
-    const move = (body: Json) => refusal(SHAPES, 'shapes.board.MoveHome', body);
+    const move = (body: Json) => refusal(DEFS, 'tools.order.MoveHome', body);
     expect(await move({ sku: 's' })).toBe(
       'Missing required property "home_street". Missing required property "home_zip".',
     );
@@ -291,15 +298,12 @@ describe('the parts, the alternatives and the constant of a value', () => {
 
   it('judges a nullable definition as the definition', async () => {
     const enable = (rule: unknown) =>
-      refusal(committed.inventory.$defs, 'wow.schedule.EnableJob', {
-        job: 'nightly',
-        rule,
-      });
+      refusal(DEFS, 'tools.order.EnableJob', { job: 'nightly', rule });
     expect(await enable(null)).toBeUndefined();
     expect(
       await enable({ cron: '0 0 * * *', misfire: 'catch-up' }),
     ).toBeUndefined();
-    expect(await enable({ misfire: 'skip' })).toBe(
+    expect(await enable({ cron: '0 0 * * *', misfire: 'skip' })).toBe(
       'Field "rule.misfire" must be one of: coalesce, catch-up.',
     );
     expect(await enable('0 0 * * *')).toBe(
@@ -308,23 +312,19 @@ describe('the parts, the alternatives and the constant of a value', () => {
   });
 
   it('tells the subtypes of a sealed type by their constant', async () => {
-    const add = (payment: Json) =>
-      refusal(GROWN, 'shop.AddItem', { productId: 'p', payment });
-    expect(await add({ kind: 'bank', holder: 'h' })).toBeUndefined();
-    expect(
-      await add({ kind: 'card', holder: 'h', number: '4' }),
-    ).toBeUndefined();
-    expect(await add({ kind: 'card', holder: 'h' })).toBe(
+    const pay = (payment: Json) => create({ payment });
+    expect(await pay({ kind: 'bank', holder: 'h' })).toBeUndefined();
+    expect(await pay({ kind: 'card', holder: 'h' })).toBe(
       'Missing required property "payment.number".',
     );
-    expect(await add({ kind: 'cash', holder: 'h' })).toBe(
+    expect(await pay({ kind: 'cash', holder: 'h' })).toBe(
       'Field "payment" is none of the 2 shapes it may be; of the closest: Field "payment.kind" must be "bank".',
     );
   });
 
   it('reads the positions of a type written as a pair', async () => {
     const board = (payment: unknown) =>
-      refusal(SHAPES, 'shapes.board', {
+      refusal(DEFS, 'tools.order.WriterShapes', {
         sku: 's',
         home_street: 'a',
         home_zip: 'b',
@@ -335,6 +335,61 @@ describe('the parts, the alternatives and the constant of a value', () => {
     expect(await board(['ShapePayment$Card', { note: 'n' }])).toBe(
       'Missing required property "payment[1].amountMinor".',
     );
+  });
+});
+
+describe("the dialect's keywords", () => {
+  const defs: Definitions = { text: { type: 'string' } };
+  const reference = { $ref: '#/$defs/text' };
+  const KEYWORDS = Object.entries(written.keywords);
+
+  it('are each read as holding schemas, or a value, as the dialect says', () => {
+    for (const [keyword, how] of KEYWORDS) {
+      const holding = (schema: unknown) =>
+        how === 'list' ? [schema] : how === 'named' ? { name: schema } : schema;
+      expect(
+        resolveManifestSchema(
+          { [keyword]: holding(reference) },
+          defs,
+          'output',
+        ),
+        keyword,
+      ).toEqual({
+        // A value spelled like a reference is that value.
+        [keyword]: holding(how === 'value' ? reference : defs.text),
+      });
+    }
+  });
+
+  it('that hold schemas are each read of a body', () => {
+    /** A value whose part under the keyword is no text. */
+    const wrong: Record<string, ToolJsonValue> = {
+      properties: { name: 1 },
+      items: [1],
+      additionalProperties: { name: 1 },
+      prefixItems: [1],
+      allOf: 1,
+      anyOf: 1,
+      oneOf: 1,
+    };
+    const holding: Record<string, unknown> = {
+      one: reference,
+      list: [reference],
+      named: { name: reference },
+    };
+    const schemas = KEYWORDS.filter(([, how]) => how !== 'value');
+    expect(Object.keys(wrong).sort()).toEqual(
+      schemas.map(([keyword]) => keyword).sort(),
+    );
+    for (const [keyword, how] of schemas) {
+      const schema = { properties: { at: { [keyword]: holding[how] } } };
+      expect(
+        schemaIssues({ at: wrong[keyword] }, schema, defs),
+        keyword,
+      ).toEqual([
+        expect.stringContaining('has invalid type; expected string.'),
+      ]);
+    }
   });
 });
 
@@ -350,13 +405,12 @@ describe('what is not judged is left to the service', () => {
   });
 
   it('refuses no value for being several of the alternatives', async () => {
-    const { payment } = COMPUTED['me.ahoo.probe.CreateOrder']
-      .properties as Json;
-    const twice = { oneOf: [...(payment as { oneOf: unknown[] }).oneOf, {}] };
-    const order = { type: 'object', properties: { payment: twice } };
+    const { payment } = DEFS[ORDER].properties as Json;
+    const twice = { oneOf: [...(payment as { anyOf: unknown[] }).anyOf, {}] };
+    const paid = { type: 'object', properties: { payment: twice } };
     expect(
-      await refusal({ ...COMPUTED, order }, 'order', {
-        payment: { kind: 'card' },
+      await refusal({ ...DEFS, paid }, 'paid', {
+        payment: { kind: 'bank', holder: 'h' },
       }),
     ).toBeUndefined();
   });
@@ -364,20 +418,20 @@ describe('what is not judged is left to the service', () => {
   it('calls no name unknown that an alternative or a missing definition may have', async () => {
     const closed = { type: 'object', additionalProperties: false };
     const unread: Json[] = [
-      { ...closed, anyOf: [{ $ref: '#/$defs/shapes.board.Leaf' }] },
-      { ...closed, $ref: '#/$defs/shapes.board.Gone' },
+      { ...closed, anyOf: [{ $ref: '#/$defs/tools.order.Leaf' }] },
+      { ...closed, $ref: '#/$defs/tools.order.Gone' },
       { ...closed, allOf: [{ $ref: 'https://wow.ahoo.me/leaf.json' }] },
       { ...closed, patternProperties: { '^s': { type: 'integer' } } },
     ];
     const leaf = { type: 'leaf', size: 1 };
     for (const schema of unread) {
-      expect(await refusal({ ...SHAPES, schema }, 'schema', leaf)).toBe(
+      expect(await refusal({ ...DEFS, schema }, 'schema', leaf)).toBe(
         undefined,
       );
     }
     expect(
       await refusal(
-        { ...SHAPES, schema: { ...closed, properties: { size: {} } } },
+        { ...DEFS, schema: { ...closed, properties: { size: {} } } },
         'schema',
         leaf,
       ),
