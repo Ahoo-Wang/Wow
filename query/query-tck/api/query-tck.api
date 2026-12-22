@@ -215,6 +215,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/que
 	public final fun a stream reads keyset chunks with positions and resumes strictly after one ()V
 	public final fun a text sorts and compares by code point ()V
 	public final fun an expression past the double range has no value, so no comparison matches it ()V
+	public final fun any, first and last choose one of two tenants' records sharing an identity ()V
 	public final fun boolean fields filter, project, sort, cursor-walk and group ()V
 	public final fun counts are bounded by their limit ()V
 	public final fun filter semantics matrix ()Ljava/util/List;
@@ -222,6 +223,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/que
 	public final fun keyset pages walk every record once in sort order ()V
 	public final fun offset pages carry the total ()V
 	public final fun offset pages over a sort with ties page every record once, ties in identity order ()V
+	public final fun records of two tenants sharing an identity keep one order, in a list, a page and a cursor ()V
 	public final fun records sort, project and limit ()V
 	public final fun rows tied on a sort follow its last direction, in a list, a page and a cursor ()V
 	public final fun the tenant filter reads the dataset's tenant column ()V

@@ -303,7 +303,7 @@ A caller whose budget lets more through (`max-filter-values: 0` sets no bound), 
 
 Text sorts and compares (`gt`, `between`, …) by code point on every backend, in-memory included, as each store orders it: `Ａ` (U+FF21) before `😀` (U+1F600), which UTF-16 code units would order the other way.
 
-Records that tie on every sort field are ordered by the record's unique key (`tenantId`, `aggregateId` on the snapshot model; a dataset's identity) in the direction of the last sort field, ascending when there is no sort. So a list, a page and a cursor sorted `lastEventTime` descending give tied records in descending key order, and the order is the same from page to page.
+Records that tie on every sort field are ordered by the record's unique key (`tenantId`, `aggregateId` on the snapshot model; a dataset's tenant column, when it has one, then its identity) in the direction of the last sort field, ascending when there is no sort. So a list, a page and a cursor sorted `lastEventTime` descending give tied records in descending key order, and the order is the same from page to page.
 
 `projection` is `{"include": [paths], "exclude": [paths]}`; with neither, records come whole. An included path keeps its descendants. A path given twice, as written or by another name of the same field, counts once.
 

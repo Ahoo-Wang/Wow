@@ -30,7 +30,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
  * Emits columns `g0`, `g1`, ... for groups and `m0`, `m1`, ... for metrics, keeping all user aliases out of the SQL
  * text. Plain-field `SUM`/`AVG`/`MIN`/`MAX` over `INTEGER`/`DECIMAL` columns compute in exact `numeric` (34-digit
  * scale on `AVG`); `FLOAT` columns, `STDDEV`, `VARIANCE`, `PERCENTILE`, and derived/computed expressions compute in
- * `float8`; `ANY`/`FIRST`/`LAST` break ties by the dataset's identity and order text metrics by `COLLATE "C"`.
+ * `float8`; `ANY`/`FIRST`/`LAST` break ties by the record's key and order text metrics by `COLLATE "C"`.
  */
 internal class PostgresDatasetAggregationCompiler(
     private val dataset: QueryDataset,
@@ -151,8 +151,9 @@ internal class PostgresDatasetAggregationCompiler(
             return if (isTextMetric || isTextGroup) "($column COLLATE \"C\")" else column
         }
 
+        /** The columns that order an ANY, FIRST or LAST tie: the record's key, none for a dataset without an identity. */
         private fun tieColumns(): List<String> =
-            listOfNotNull(dataset.identity?.let { filters.compared(table.column(it.path)) })
+            admitted.aggregationTieKey.map { filters.compared(table.column(it.path)) }
 
         private fun tieOrder(direction: String): String {
             val cols = tieColumns()

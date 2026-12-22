@@ -388,7 +388,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
         val NULL_GROUP = QueryMatrixRow("dataset-null-group")
 
-        /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the dataset's identity, its unique key. */
+        /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the record's key, the dataset's identity first. */
         val TIES = QueryMatrixRow("dataset-ties-by-identity")
 
         /** #7934 and #7915: an `in` of more values than a store's request holds. */
