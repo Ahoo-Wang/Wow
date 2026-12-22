@@ -40,9 +40,9 @@ import {
 } from '../../src/client/redact.js';
 import {
   formatClientError,
-  resolveManifestSchema,
   ServiceRegistry,
 } from '../../src/client/serviceRegistry.js';
+import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
 import {
   ConfirmationSnapshotStore,
   snapshotKeyOf,
@@ -469,11 +469,13 @@ describe('tools/serviceRegistry helpers', () => {
     expect(noFetchRequests).toHaveLength(0);
   });
 
-  it('resolves Manifest $defs recursively with arrays, primitives, cycle, and depth protection', () => {
-    const resolved = resolveManifestSchema(
-      '#/$defs/CreateCustomer',
-      TEST_MANIFEST.$defs,
-    ) as Record<string, unknown>;
+  it('writes out the definitions a schema refers to, and leaves a reference it cannot', () => {
+    const resolve = (schema: unknown) =>
+      resolveManifestSchema(schema, TEST_MANIFEST.$defs, 'output');
+    const resolved = resolve({ $ref: '#/$defs/CreateCustomer' }) as Record<
+      string,
+      unknown
+    >;
     expect(resolved.type).toBe('object');
     const props = resolved.properties as Record<
       string,
@@ -484,29 +486,21 @@ describe('tools/serviceRegistry helpers', () => {
     expect(metaProps.parent).toEqual({ $ref: '#/$defs/CustomerMeta' });
     expect(metaProps.missing).toEqual({ $ref: '#/$defs/DoesNotExist' });
 
-    expect(resolveManifestSchema('plain', TEST_MANIFEST.$defs)).toBe('plain');
-    expect(resolveManifestSchema(null, TEST_MANIFEST.$defs)).toBeNull();
-    expect(resolveManifestSchema([1, 'a'], TEST_MANIFEST.$defs)).toEqual([
-      1,
-      'a',
-    ]);
-    expect(resolveManifestSchema(true, TEST_MANIFEST.$defs)).toBe(true);
+    expect(resolve(true)).toBe(true);
+    expect(resolve('#/$defs/CreateCustomer')).toBe('#/$defs/CreateCustomer');
     expect(
-      resolveManifestSchema(
-        {
-          $ref: '#/$defs/SummaryResponse',
-          description: 'extra',
-          skip: undefined,
-        },
-        TEST_MANIFEST.$defs,
-      ),
-    ).toMatchObject({ type: 'object', description: 'extra' });
-    expect(
-      resolveManifestSchema({ $ref: 'external://schema' }, TEST_MANIFEST.$defs),
-    ).toBe('external://schema');
-    expect(
-      resolveManifestSchema({ a: 1 }, TEST_MANIFEST.$defs, new Set(), 9),
-    ).toBeNull();
+      resolve({
+        $ref: '#/$defs/SummaryResponse',
+        description: 'extra',
+        skip: undefined,
+      }),
+    ).toEqual({
+      description: 'extra',
+      allOf: [TEST_MANIFEST.$defs.SummaryResponse],
+    });
+    expect(resolve({ $ref: 'external://schema' })).toEqual({
+      $ref: 'external://schema',
+    });
   });
 
   it('formats all rc.20 error classes and abort signals cleanly', () => {

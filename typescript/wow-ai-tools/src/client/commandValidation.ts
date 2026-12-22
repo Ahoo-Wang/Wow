@@ -13,11 +13,7 @@
 
 import type { Manifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import {
-  VALID_WAITS,
-  validateSchemaValue,
-  type WaitOptionName,
-} from './commandSchema.js';
+import { VALID_WAITS, type WaitOptionName } from './commandSchema.js';
 import { commandSent } from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
@@ -25,11 +21,11 @@ import {
   formatBoundedList,
   suggestClosestNames,
 } from './errorHints.js';
+import { schemaIssues } from './schemaIssues.js';
 import {
   isAccessAllowed,
   rejectForbiddenArgs,
   type ResolvedManifestCommand,
-  resolveManifestSchema,
   type ServiceRegistry,
 } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
@@ -329,24 +325,18 @@ export async function validateAndResolveCommand(
     };
   }
 
-  const resolvedSchema = resolveManifestSchema(
-    found.command.schema,
-    manifest.$defs,
-  );
-  const schemaIssues: string[] = [];
-  validateSchemaValue(
+  const issues = schemaIssues(
     body,
-    resolvedSchema,
-    '',
-    schemaIssues,
+    { $ref: found.command.schema },
+    manifest.$defs,
     aggregateId !== undefined ? found.command.idProperty : undefined,
   );
-  if (schemaIssues.length > 0) {
+  if (issues.length > 0) {
     return {
       ok: false,
       code: 'validation_failed',
-      message: schemaIssues.join(' '),
-      details: { issues: schemaIssues },
+      message: issues.join(' '),
+      details: { issues },
       hints: [
         `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact-number string formats (int64/bigint/decimal).`,
       ],

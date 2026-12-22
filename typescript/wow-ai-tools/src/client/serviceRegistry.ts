@@ -66,7 +66,6 @@ export {
   isCommandAllowed,
   isRouteAllowed,
   modelAccessSubject,
-  resolveManifestSchema,
   summarizeDescriptor,
 } from './registryPolicies.js';
 
