@@ -45,6 +45,13 @@ const SCHEMA_KEYWORDS: ReadonlyMap<string, 'one' | 'list' | 'named'> = new Map([
 /** The keywords whose schemas are alternatives of the value they stand at. */
 const ALTERNATIVES: ReadonlySet<string> = new Set(['anyOf', 'oneOf']);
 
+/** The formats of a number a double may not hold, which is sent as text. */
+export const EXACT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
+  'int64',
+  'bigint',
+  'decimal',
+]);
+
 const DEFS_PREFIX = '#/$defs/';
 
 /**
@@ -139,6 +146,32 @@ function resolveHeld(
     return named;
   }
   return toToolJsonValue(held);
+}
+
+/** A schema that another holds, by the keyword and the name or position it has there. */
+export interface HeldSchema {
+  readonly keyword: string;
+  readonly at: string | number;
+  readonly schema: unknown;
+}
+
+/** The schemas `schema` holds, in the order it is written in. */
+export function heldSchemas(schema: SchemaPart): HeldSchema[] {
+  return Object.entries(schema).flatMap(([keyword, held]): HeldSchema[] => {
+    const how = SCHEMA_KEYWORDS.get(keyword);
+    if (how === 'one') return [{ keyword, at: '', schema: held }];
+    if (how === 'list' && Array.isArray(held)) {
+      return held.map((item, at) => ({ keyword, at, schema: item }));
+    }
+    if (how === 'named' && isPlainObject(held)) {
+      return Object.entries(held).map(([at, item]) => ({
+        keyword,
+        at,
+        schema: item,
+      }));
+    }
+    return [];
+  });
 }
 
 /**

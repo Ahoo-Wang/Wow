@@ -18,18 +18,13 @@ import { formatBoundedList } from '../core/textUtils.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
   definitionKeyOf,
+  EXACT_NUMBER_FORMATS,
   isComputed,
   type ManifestDefinitions,
   requiredOf,
   type SchemaPart,
   schemaPartsOf,
 } from './manifestSchema.js';
-
-const EXACT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
-  'int64',
-  'bigint',
-  'decimal',
-]);
 
 /**
  * Why `body` is not what `schema`, a schema over a Manifest's `defs`, takes:

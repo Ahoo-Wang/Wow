@@ -341,6 +341,26 @@ describe('a type id a subtype computes is asked of a caller', () => {
   });
 });
 
+describe('the numbers to send as text', () => {
+  it('are named in a map, in a list of a map and at a position', async () => {
+    const exact = async (key: string) => {
+      const answer = (await toolsTaking(DEFS, key).catalog.execute(
+        { action: 'command_schema', command: COMMAND },
+        { signal },
+      )) as { exactNumberFields: string[] };
+      return answer.exactNumberFields;
+    };
+    expect(await exact('tools.order.AdjustStock')).toEqual([
+      'batches{}[]',
+      'bySku{}',
+    ]);
+    expect(await exact('tools.order.WriterShapes')).toEqual([
+      'payment[1].amountMinor',
+      'tree.size',
+    ]);
+  });
+});
+
 describe('the parts, the alternatives and the constant of a value', () => {
   it('asks for the properties an unwrapped member writes beside its owner', async () => {
     const move = (body: Json) => refusal(DEFS, 'tools.order.MoveHome', body);
