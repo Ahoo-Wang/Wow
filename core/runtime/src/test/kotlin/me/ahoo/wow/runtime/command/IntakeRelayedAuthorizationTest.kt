@@ -39,6 +39,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -55,6 +56,8 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.subscription.HandledEntry
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -66,6 +69,7 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
@@ -93,11 +97,6 @@ class IntakeRelayedAuthorizationTest {
     }
 
     data class Packed(val label: String)
-
-    /** An outage of a store that says nothing of itself: answered by its class's name. */
-    class SilentOutage : StorageUnavailableException("unsaid") {
-        override val message: String? get() = null
-    }
 
     /** A parcel's shipping, mounted under it: no decide function of the parcel takes it. */
     data class Ship(val carrier: String)
@@ -162,15 +161,21 @@ class IntakeRelayedAuthorizationTest {
     /** The wait signals the intake sent, in order. */
     private val signalled = CopyOnWriteArrayList<WaitSignal>()
 
+    /** What the store of the creations does before it answers a lookup. */
+    @Volatile
+    private var lookup: () -> Unit = {}
+
     /** The store a creation that names no aggregate looks its request up in: each lookup is a step. */
     private val committed = object : CommittedRequests {
         override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
             steps += "store"
+            lookup()
             return CommittedRequests.NONE.find(ref, requestId)
         }
 
         override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
             steps += "store"
+            lookup()
             return CommittedRequests.NONE.find(type, tenantId, requestId)
         }
 
@@ -192,8 +197,11 @@ class IntakeRelayedAuthorizationTest {
         emptyList()
     }
 
-    /** The shop's intake, of [tenants], asking [authorizer]. */
-    private fun intake(tenants: TenantPolicy = TenantPolicy.CALLERS): CommandIntake {
+    /** The shop's intake, of [tenants], asking [authorizer], then [validator]. */
+    private fun intake(
+        tenants: TenantPolicy = TenantPolicy.CALLERS,
+        validator: CommandValidator = this.validator,
+    ): CommandIntake {
         val registry = WaitRegistry()
         val coordinator = WaitCoordinator(
             Executor(Kernel(log)),
@@ -302,80 +310,86 @@ class IntakeRelayedAuthorizationTest {
         result.error!!.let { it.code to it.message }.assert().isEqualTo(DENIAL.code to DENIAL.message)
     }
 
-    /**
-     * An authorizer that fails fails that request, never its aggregate, as it fails one request at the port: the
-     * intake settles the entry (nothing is retried or parked), signals FAILED `wow.command.failed` to the wait, naming
-     * the cause by its class alone, appends nothing and sends no receipt; the aggregate's next command runs.
-     */
-    @Test
-    fun `an authorizer that throws fails the request, not its aggregate, whose next command runs`(): Unit =
-        runBlocking {
-            val intake = intake()
-            failure = IllegalStateException("The policy service at secret-host:8443 is down.")
-            intake.execute(addItems(alice), waiting)
-            val result = signalled.single().result
-            result.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            result.hop.assert().isEqualTo(Hop.committed(SHOP))
-            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            result.error!!.message.assert().contains("java.lang.IllegalStateException").doesNotContain("secret-host")
-            refusals().assert().isEmpty()
-            log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
-            failure = null
-            allows = true
-            intake.execute(addItems(alice).copyWith(id = "c-next", requestId = "r-next"), null)
-            log.read(CART.ref("acme", "alice")).toList().single().commandId.assert().isEqualTo("c-next")
-        }
-
-    /** An authorizer's failure with no wait, or with a wait that is over, signals nothing and parks nothing. */
-    @Test
-    fun `an authorizer's failure with no wait, or a wait that is over, signals nothing`(): Unit = runBlocking {
-        failure = IllegalStateException("The policy service is down.")
-        val intake = intake()
-        intake.execute(addItems(alice), null)
-        intake.execute(addItems(alice), waiting.copyWith(deadline = System.currentTimeMillis() - 1))
-        signalled.assert().isEmpty()
-        log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
+    /** That [intake] does not settle a relayed request of alice's: what `execute` fails with, nothing being answered. */
+    private suspend fun unsettled(intake: CommandIntake): Throwable {
+        val thrown = assertThrows<Throwable> { intake.execute(addItems(alice), waiting) }
+        signalled.assert().describedAs(thrown.toString()).isEmpty()
+        refusals().assert().describedAs(thrown.toString()).isEmpty()
+        log.read(CART.ref("acme", "alice")).toList().assert().describedAs(thrown.toString()).isEmpty()
+        return thrown
     }
 
     /**
-     * A store's outage, busy or not, direct or among the causes, fails the request as the port answers one,
-     * `wow.storage.unavailable` with the store's words; any other `Error` is `wow.command.failed`; a node's fatal error
-     * leaves `execute`, as the subscription stops the lane for it.
+     * An authorizer that gives no answer refuses nothing, so the entry is not settled: `execute` fails, for its
+     * subscription to retry, pause or park by the failure's class, with nothing signalled, sent or appended. A store's
+     * outage pauses the partition, a busy one pushes back, and anything else is retried and then parked; the message
+     * names the failure's class alone. The same request commits once the authorizer answers.
      */
     @Test
-    fun `an outage fails the request as unavailable, any other Error as failed, and a fatal error leaves execute`() {
-        listOf(
-            StorageUnavailableException("The policy store is unavailable.") to "The policy store is unavailable.",
-            StorageBusyException("The policy store is busy.") to "The policy store is busy.",
-            IllegalStateException("A check failed.", StorageUnavailableException("The store is down.")) to
-                "The store is down.",
-            SilentOutage() to SilentOutage::class.java.name,
-        ).forEach { (thrown, words) ->
-            failure = thrown
-            signalled.clear()
-            runBlocking { intake().execute(addItems(alice), waiting) }
-            signalled.single().result.let { Triple(it.status, it.error!!.code, it.error!!.message) }.assert()
-                .isEqualTo(Triple(CommandResult.Status.FAILED, FrameworkCodes.STORAGE_UNAVAILABLE, words))
+    fun `an authorizer that gives no answer leaves the request unsettled, classified by what it failed with`(): Unit =
+        runBlocking {
+            val intake = intake()
+            mapOf(
+                StorageUnavailableException("secret-host is unavailable.") to FailureClass.SYSTEMIC,
+                IllegalStateException("A check failed.", StorageUnavailableException("secret-host is down.")) to
+                    FailureClass.SYSTEMIC,
+                StorageBusyException("secret-host is busy.") to FailureClass.BACKPRESSURE,
+                IllegalStateException("The policy service at secret-host:8443 is down.") to FailureClass.RECOVERABLE,
+                NotImplementedError("The policy check at secret-host.") to FailureClass.RECOVERABLE,
+                CancellationException("The policy check at secret-host timed out.") to FailureClass.RECOVERABLE,
+                FrameworkErrors.problemOf(FrameworkCodes.AUTH_FORBIDDEN, "secret-host refuses this service.") to
+                    FailureClass.RECOVERABLE,
+            ).forEach { (failed, kind) ->
+                failure = failed
+                val thrown = unsettled(intake)
+                RuntimeFailures.DEFAULT.classify(thrown, null).assert().describedAs(failed.toString()).isEqualTo(kind)
+                thrown.message.assert().contains(failed.javaClass.name).doesNotContain("secret-host")
+            }
+            failure = null
+            allows = true
+            intake.execute(addItems(alice), waiting)
+            log.read(CART.ref("acme", "alice")).toList().assert().hasSize(1)
         }
-        signalled.clear()
-        failure = NotImplementedError("An operation is not implemented: the policy check.")
-        runBlocking { intake().execute(addItems(alice), waiting) }
-        signalled.single().result.let { it.status to it.error!!.code }.assert()
-            .isEqualTo(CommandResult.Status.FAILED to FrameworkCodes.COMMAND_FAILED)
-        signalled.clear()
+
+    /** A node's fatal error leaves `execute` as it is, as the subscription stops the lane for it. */
+    @Test
+    fun `a fatal error of the authorizer leaves execute as it is`(): Unit = runBlocking {
         val fatal = InternalError("The node is broken.")
         failure = fatal
-        val thrown = assertThrows<InternalError> { runBlocking { intake().execute(addItems(alice), waiting) } }
-        thrown.assert().isSameAs(fatal)
+        unsettled(intake()).assert().isSameAs(fatal)
+    }
+
+    /**
+     * No step of the admission that gives no answer settles the command, whichever it is: the tenant policy, the
+     * validators and the store of the creations as the authorizer.
+     */
+    @Test
+    fun `no admission step that fails settles the command`(): Unit = runBlocking {
+        allows = true
+        val failed = IllegalStateException("No answer.")
+        unsettled(intake(tenants = TenantPolicy { throw failed })).assert().isSameAs(failed)
+        unsettled(intake(validator = { throw failed })).assert().isSameAs(failed)
+        lookup = { throw failed }
+        assertThrows<IllegalStateException> { intake().execute(pack(alice), waiting) }.assert().isSameAs(failed)
         signalled.assert().isEmpty()
+        refusals().assert().isEmpty()
+    }
+
+    /** A record whose id is blank never runs, whatever the authorizer would say: it is settled, not kept (#8089). */
+    @Test
+    fun `a record with a blank id is settled though its authorizer gives no answer`(): Unit = runBlocking {
+        failure = IllegalStateException("No answer.")
+        intake().execute(addItems(alice).copyWith(id = " "), waiting).assert().isEqualTo(HandledEntry.UNRECORDED)
+        signalled.assert().isEmpty()
+        refusals().assert().isEmpty()
     }
 
     /**
      * The lane's own cancellation, while the authorizer is asked, propagates: nothing is signalled, sent or appended.
-     * A cancellation of the authorizer's own, the lane still active (a timeout of its own), fails the request.
+     * A cancellation of the authorizer's own, the lane still active, is no answer (above).
      */
     @Test
-    fun `the lane's cancellation propagates, and the authorizer's own cancellation fails the request`(): Unit =
+    fun `the lane's cancellation propagates while the authorizer is asked`(): Unit =
         runBlocking {
             val intake = intake()
             gate = CompletableDeferred()
@@ -388,11 +402,6 @@ class IntakeRelayedAuthorizationTest {
             signalled.assert().isEmpty()
             refusals().assert().isEmpty()
             log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
-            gate = null
-            failure = CancellationException("The policy check timed out.")
-            intake.execute(addItems(alice), waiting)
-            signalled.single().result.let { it.status to it.error!!.code }.assert()
-                .isEqualTo(CommandResult.Status.FAILED to FrameworkCodes.COMMAND_FAILED)
         }
 
     /**
