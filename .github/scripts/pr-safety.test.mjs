@@ -29,12 +29,23 @@ test('pr-safety.sh passes its own self-test', () => {
   assert.match(output, /PR safety self-test passed\./);
 });
 
-test('PR Safety re-runs when a label is added or removed', () => {
+test('PR Safety re-runs on a push, an edited body and a label', () => {
   const workflow = read('.github/workflows/pr-safety.yml');
   const types = /^ {4}types: \[(.*)\]$/m.exec(workflow);
   assert.ok(types, 'pull_request_target types');
-  for (const type of ['labeled', 'unlabeled'])
+  for (const type of ['synchronize', 'edited', 'labeled', 'unlabeled'])
     assert.ok(types[1].split(/,\s*/).includes(type), type);
+});
+
+test('PR Safety runs the script, from the base commit', () => {
+  // Without that line the step passes on its self-test alone, on every pull
+  // request.
+  const workflow = read('.github/workflows/pr-safety.yml');
+  assert.match(workflow, /^ {10}bash \.github\/scripts\/pr-safety\.sh$/m);
+  assert.deepEqual(
+    workflow.match(/^\s*ref: .*$/gm).map(line => line.trim()),
+    ['ref: ${{ github.event.pull_request.base.sha }}'],
+  );
 });
 
 test('PR Safety cancels no run of its own', () => {
