@@ -3,16 +3,18 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-// The verdict of ingress-affinity.sh: `node ingress-affinity.mjs <suite root> <control> <candidate>`. The root holds a
-// directory `<round>-<arm>-postgres/fixed` a run, its result.json and, behind a gateway, gateway.log. The thresholds
-// are the ones ingress-affinity.sh states.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+// The verdict of gateway-affinity.sh: `node gateway-affinity.mjs [--decided] <root>`. The root holds a directory
+// `<round>-<arm>-postgres/fixed` a run, the arm roundrobin or affinity, its result.json and gateway.log. The threshold
+// is the one gateway-affinity.sh states.
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const CONTROL = 'roundrobin';
+const CANDIDATE = 'affinity';
 export const MIN_SAVING = 0.1;
 export const MAX_FORWARDED = 0.05;
-/** How far from the threshold each saving must lie for two rounds to settle a suite. */
+/** How far from the threshold each saving must lie for two rounds to settle the question. */
 export const CLEAR_MARGIN = 0.05;
 
 const median = (values) => {
@@ -48,7 +50,7 @@ export function readRun(result, gatewayLog) {
   };
 }
 
-/** The verdict on [rounds], each `{ control, candidate }`: whether the candidate stays, and why not. */
+/** The verdict on [rounds], each `{ control, candidate }`: whether affinity earns its place, and why not. */
 export function verdict(rounds) {
   const savings = rounds.map(
     ({ control, candidate }) => 1 - candidate.cpuMs / control.cpuMs,
@@ -71,7 +73,7 @@ export function verdict(rounds) {
   return { savings, median: median(savings), stays: !reasons.length, reasons };
 }
 
-/** Whether [rounds] settle the suite already: every saving clear of the threshold on one side of it. */
+/** Whether [rounds] settle the question already: every saving clear of the threshold on one side of it. */
 export function decided(rounds) {
   const { savings } = verdict(rounds);
   return (
@@ -84,10 +86,10 @@ const percent = (value) =>
   value == null ? '' : `${(value * 100).toFixed(1)}%`;
 
 /**
- * The rounds under [root] of the arms [control] and [candidate]; a round without both throws. The control's nodes send
- * no hint, so its gateway counts no forward: its share is unknown, not zero.
+ * The rounds under [root]; one without both arms throws. The control's nodes send no hint, so its gateway counts no
+ * forward: its share is unknown, not zero.
  */
-export function readRounds(root, control, candidate) {
+export function readRounds(root) {
   const read = (round, arm, counted) => {
     const run = join(root, `${round}-${arm}-postgres`, 'fixed');
     const log = join(run, 'gateway.log');
@@ -105,15 +107,15 @@ export function readRounds(root, control, candidate) {
   ].sort((a, b) => a - b);
   return numbers.map((round) => ({
     round,
-    control: read(round, control, false),
-    candidate: read(round, candidate, true),
+    control: read(round, CONTROL, false),
+    candidate: read(round, CANDIDATE, true),
   }));
 }
 
-export function render(rounds, control, candidate) {
+export function render(rounds) {
   const { savings, median: middle, stays, reasons } = verdict(rounds);
   const lines = [
-    `| Round | ${control} CPU ms | ${candidate} CPU ms | Saving | ${control} p50 / p99 ms | ${candidate} p50 / p99 ms | ${candidate} forwarded |`,
+    `| Round | ${CONTROL} CPU ms | ${CANDIDATE} CPU ms | Saving | ${CONTROL} p50 / p99 ms | ${CANDIDATE} p50 / p99 ms | ${CANDIDATE} forwarded |`,
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...rounds.map(({ round, control: a, candidate: b }, index) =>
       [
@@ -131,15 +133,15 @@ export function render(rounds, control, candidate) {
         .trim(),
     ),
     '',
-    `Median saving ${percent(middle)}: ${candidate} ${stays ? 'meets' : 'misses'} the threshold${reasons.length ? ` (${reasons.join('; ')})` : ''}.`,
+    `Median saving ${percent(middle)}: ${CANDIDATE} ${stays ? 'meets' : 'misses'} the threshold${reasons.length ? ` (${reasons.join('; ')})` : ''}.`,
   ];
   return lines.join('\n');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// By the real path: under a symbolic link the two differ, and an answer left out would read as a settled one.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const early = process.argv[2] === '--decided';
-  const [root, control, candidate] = process.argv.slice(early ? 3 : 2);
-  const rounds = readRounds(root, control, candidate);
+  const rounds = readRounds(process.argv[early ? 3 : 2]);
   if (early) process.exitCode = decided(rounds) ? 0 : 1;
-  else console.log(render(rounds, control, candidate));
+  else console.log(render(rounds));
 }
