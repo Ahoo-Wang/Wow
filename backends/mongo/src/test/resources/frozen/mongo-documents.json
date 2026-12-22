@@ -1,4 +1,58 @@
 {
+  "log_counter" : {
+    "create_filter" : {
+      "_id" : {
+        "$numberInt" : "0"
+      }
+    },
+    "create_update" : {
+      "$setOnInsert" : {
+        "sequence" : {
+          "$numberLong" : "0"
+        }
+      }
+    },
+    "reserve_filter" : {
+      "$and" : [ {
+        "_id" : {
+          "$numberInt" : "0"
+        }
+      }, {
+        "sequence" : {
+          "$lte" : {
+            "$numberLong" : "2251799813684991"
+          }
+        }
+      } ]
+    },
+    "reserve_pipeline" : [ {
+      "$set" : {
+        "blocks" : {
+          "$concatArrays" : [ {
+            "$ifNull" : [ "$blocks", [ ] ]
+          }, [ {
+            "node" : "node-1",
+            "from" : {
+              "$add" : [ "$sequence", {
+                "$numberLong" : "1"
+              } ]
+            },
+            "to" : {
+              "$add" : [ "$sequence", {
+                "$numberLong" : "256"
+              } ]
+            },
+            "collections" : [ "wow_log__shop__order" ]
+          } ] ]
+        },
+        "sequence" : {
+          "$add" : [ "$sequence", {
+            "$numberLong" : "256"
+          } ]
+        }
+      }
+    } ]
+  },
   "log_stream" : {
     "partition" : {
       "$numberInt" : "3"
