@@ -133,7 +133,7 @@ In a Gradle 9 build that does not apply Wow's Gradle plugin, keep one Jackson â€
 
 ```kotlin
 // One Jackson, Spring Boot's, on every class path this build resolves. A dependency scope: nothing is published.
-val bootBom = "org.springframework.boot:spring-boot-dependencies:4.2.0"
+val bootBom = "org.springframework.boot:spring-boot-dependencies:4.2.1"
 val jacksonPlatform = configurations.dependencyScope("jacksonPlatform") {
     withDependencies {
         val databind = "tools.jackson.core:jackson-databind"
