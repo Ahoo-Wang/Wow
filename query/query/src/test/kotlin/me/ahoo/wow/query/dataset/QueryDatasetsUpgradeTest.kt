@@ -283,6 +283,7 @@ class QueryDatasetsUpgradeTest {
                 "channel": "canary",
                 "etag": "3-xyz",
                 "status": "PUBLISHED",
+                "aFieldThisHostDoesNotKnow": "from a catalog of another version",
                 "unavailable": "rebuilding",
                 "tags": ["finance"],
                 "updatedAt": 12345
