@@ -30,7 +30,8 @@ import java.net.URLClassLoader
  * End-to-end build parity for compiled-library (`*-api` -> `*-domain`) bodied enum handler keys (#8465): KSP2 reports
  * deserialized enum classes as `FINAL` with empty entry declarations, so [SchemaIntrospector] refuses bodied enums
  * (whose constants are anonymous subclasses) during Manifest generation while accepting plain enums and empty-body
- * Kotlin enums that `kotlinc` compiles as `final`.
+ * Kotlin enums that `kotlinc` compiles as `final`. A library's Java record goes the same way, KSP then the schemas,
+ * into a Kotlin domain that takes it as a command, an event or a value of its state.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class HandlerKeysBuildTest {
@@ -90,9 +91,32 @@ class HandlerKeysBuildTest {
         """.trimIndent(),
     )
 
+    private val apiJavaRecords = arrayOf(
+        SourceFile.java(
+            "Reprice.java",
+            """
+            package sample;
+
+            import me.ahoo.wow.api.annotation.AggregateId;
+
+            public record Reprice(@AggregateId String sku, String note, long amount) {
+            }
+            """.trimIndent(),
+        ),
+        SourceFile.java(
+            "Repriced.java",
+            """
+            package sample;
+
+            public record Repriced(String note, long amount) {
+            }
+            """.trimIndent(),
+        ),
+    )
+
     private fun compileApi(): File {
         val compilation = KotlinCompilation().apply {
-            sources = listOf(apiKotlin, apiJavaBodied, apiJavaPlain)
+            sources = listOf(apiKotlin, apiJavaBodied, apiJavaPlain, *apiJavaRecords)
             inheritClassPath = true
             jvmTarget = "21"
             messageOutputStream = java.io.OutputStream.nullOutputStream()
@@ -209,6 +233,37 @@ class HandlerKeysBuildTest {
             val completed = SchemaIntrospector(it).complete(ManifestJson.read(fragment))
             completed.contexts.single().aggregates.single().events.map { event -> event.name }.assert()
                 .contains("LibPlainEnum", "LibPlainWithMembers", "LibEmptyBodyEnum", "JavaPlainEnum")
+        }
+    }
+
+    @Test
+    fun `a library's Java record a Kotlin domain holds should have the schema Wow's JSON reads it by`() {
+        val apiDir = compileApi()
+        val (loader, fragment) = compileDomain(
+            apiDir,
+            rootBody = "fun onCommand(command: Reprice): Repriced = Repriced(command.note(), command.amount())",
+            stateBody = """
+                var last: Repriced? = null
+                    private set
+                fun onSourcing(event: Repriced) { last = event }
+            """.trimIndent(),
+        )
+        loader.use {
+            val completed = SchemaIntrospector(it).complete(ManifestJson.read(fragment))
+            val cart = completed.contexts.single().aggregates.single()
+            cart.commands.single { command -> command.name == "Reprice" }.idProperty.assert().isEqualTo("sku")
+            cart.events.map { event -> event.name }.assert().contains("Repriced")
+            // A reference left out reads as null, and a primitive the record takes is refused (#7706).
+            listOf("sample.Reprice", "sample.Repriced").forEach { record ->
+                val schema = SchemaIntrospectorFixtures.defOf(completed, record)
+                val properties = schema["properties"] as Map<*, *>
+                (properties["note"] as Map<*, *>)["type"].assert().describedAs(record)
+                    .isEqualTo(listOf("string", "null"))
+                (properties["amount"] as Map<*, *>)["type"].assert().describedAs(record).isEqualTo("integer")
+                schema["required"].assert().describedAs(record).isEqualTo(listOf("amount"))
+            }
+            val state = SchemaIntrospectorFixtures.defOf(completed, "sample.CartState")
+            (state["properties"] as Map<*, *>).keys.assert().contains("last")
         }
     }
 }
