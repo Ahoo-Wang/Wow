@@ -167,7 +167,7 @@ interface ReservationStore {
 
 /**
  * Where a reserved key is unique: the aggregate [type] of its owners (within the type, not the bounded
- * context), the [tenantId] (axiom A6: every unique key includes the tenant) and the [namespace], such as `user.name`.
+ * context), the [tenantId] (every unique key includes the tenant) and the [namespace], such as `user.name`.
  * A key unique across the type's tenants has the tenant [SYSTEM_TENANT], which no aggregate's tenant ever is. The
  * scope names the type, not only its owner, because some reads have no owner: [ReservationStore.find] looks a key up.
  *

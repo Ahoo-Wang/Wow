@@ -17,13 +17,13 @@ Wow 10 was redesigned as a whole, and its records live together in [`documentati
 | `constitution.md` | The goal, the values and the articles, above every other document and the code: read it first |
 | `principles.md` | Each sentence of the constitution as a requirement code is judged by, with the test that holds it or the one still missing |
 | `exceptions.md` | What does not hold yet, why, and when it ends; the owner approves each |
-| `00-architecture.md` | The stance, the principles and the overall architecture |
+| `00-architecture.md` | The one-source rule, the overall picture, the hard structural limits and the decisions that span several pages |
 | `01`–`08` | One topic each: the programming model, the write path, the log and snapshots, subscriptions and waits, the read side and the contract, modules, migration, the wire formats |
 | `09-capability-parity.md` | Where every 9.x capability went |
 | `decisions.md` | The decision ledger |
 | `YYYY-MM-DD-<topic>-design.md` | A dated record of one decision's design, implementation or review, such as data permissions or contract shapes |
 
-`00` keeps to conclusions and reasons; detail lives in the topic records, and where they disagree the topic record wins and `00` is fixed in the same change. Each record states its date, baseline and status: draft, adopted, in progress, implemented or superseded.
+`00` keeps to the picture and to decisions that span several records; detail lives in the topic records, and where they disagree the topic record wins and `00` is fixed in the same change. Each record states its date, baseline and status: draft, adopted, in progress, implemented or superseded.
 
 ## The decision ledger
 
