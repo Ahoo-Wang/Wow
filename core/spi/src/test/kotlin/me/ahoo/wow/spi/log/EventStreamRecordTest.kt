@@ -88,10 +88,14 @@ class EventStreamRecordTest {
             released.toString(),
             reservation.toString(),
             taken.toString(),
-            changes.toString(),
-            changing.toString(),
         ).forEach { text ->
             text.assert().contains("email").doesNotContain(reserved.digest).doesNotContain(released.digest)
+        }
+        listOf(changes.toString(), changing.toString()).forEach { text ->
+            text.assert()
+                .contains("${changes.text.length} characters")
+                .doesNotContain(reserved.digest)
+                .doesNotContain(released.digest)
         }
         listOf(entry.toString(), append.toString()).forEach { text ->
             text.assert()

@@ -29,17 +29,20 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
@@ -100,12 +103,20 @@ class KeyReservationsFindTest {
         var lookups = 0
         var entryReads = 0
         var voids = 0
+
+        /** Answers each stream a lookup finds with changed keys no version wrote. */
+        var unreadable = false
         private var failNextRead = false
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             lookups++
             beforeLookup?.also { beforeLookup = null }?.invoke()
-            return delegate.findByRequestId(ref, requestId)
+            val found = delegate.findByRequestId(ref, requestId)
+            return if (unreadable && found is EventStreamRecord) {
+                found.copyWith(keyChanges = KeyChanges.ofText("{not-json"))
+            } else {
+                found
+            }
         }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
@@ -314,6 +325,21 @@ class KeyReservationsFindTest {
         keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
         (log.lookups - lookups).assert().isEqualTo(1)
         (log.entryReads - entryReads).assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `an expired reservation whose attempt committed keys that cannot be read is given to no one`() = runTest {
+        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        expire()
+        log.unreadable = true
+        // Neither answered as free nor taken over, and the holder's request is not voided: it may hold the key.
+        runCatching { keys.find(SCOPE, AHOO) }.exceptionOrNull().assert().isInstanceOf(JacksonException::class.java)
+        runCatching { keys.reserve(SCOPE, ReservationKey(NAMES, AHOO), user("u-2"), Holds.of("r-taker", 1)) }
+            .exceptionOrNull().assert().isInstanceOf(JacksonException::class.java)
+        log.voids.assert().isEqualTo(0)
+
+        log.unreadable = false
+        keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
     }
 
     @Test

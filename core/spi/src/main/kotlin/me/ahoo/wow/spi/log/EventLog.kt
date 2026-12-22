@@ -50,7 +50,8 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   change. Nothing correct depends on it;
  * - a stream's [EventStreamRecord.keyChanges] are a fact of it: every read that answers a stream gives them back, the
  *   request lookups ([findByRequestId], [voidRequest], [AppendOutcome.AlreadyCommitted]) included, which the kernel
- *   tells a committed key by.
+ *   tells a committed key by. A backend stores their [KeyChanges.text] as it is and never reads into it
+ *   ([KeyChanges.ofText]), so one this version cannot read stops no read of the partition.
  */
 @WowSpi
 interface EventLog {

@@ -14,8 +14,6 @@
 package me.ahoo.wow.spi.log
 
 import com.fasterxml.jackson.annotation.JsonInclude
-import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationKey
@@ -27,57 +25,42 @@ import me.ahoo.wow.spi.reservation.ReservationKey
  * the `reservation` subscription makes when the kernel's own never ran: the keys reserved first, then the keys
  * released, so a release is not lost to a crash after the append.
  *
- * A commit that changed no key has none at all, not an empty one. A backend stores them as the text
- * [KeyChangesCodec] writes, never reading into it.
+ * It is one [text], which a log stores beside the stream's other facts and gives back as it is ([ofText]), never
+ * reading into it. So a member a later version adds survives a log that does not know it, and a text this version
+ * cannot read stops no read of the log: it fails only who asks for the keys. The `reservation` subscription then parks
+ * that aggregate alone, and an expired reservation whose attempt it is about is not given away.
  *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ * A commit that changed no key has none at all, not an empty one.
  */
 @WowSpi
-@Poko
-class KeyChanges @InternalWowApi constructor(
-    val reserved: List<ReservationKey> = emptyList(),
-    val released: List<ReservationKey> = emptyList(),
+class KeyChanges private constructor(
+    /**
+     * `{"reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys and a key's `system` when
+     * false left out. A key is in it by its digest alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the
+     * log is never erased.
+     */
+    val text: String,
+    keys: Lazy<Keys>,
 ) {
-    init {
-        require(reserved.isNotEmpty() || released.isNotEmpty()) { "A commit that changed no key has no key changes." }
-    }
+    private val keys: Keys by keys
 
-    companion object {
-        /** The KeyChanges of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            reserved: List<ReservationKey> = emptyList(),
-            released: List<ReservationKey> = emptyList(),
-        ): KeyChanges = KeyChanges(reserved, released)
-    }
-}
+    /** The keys the decision reserved. Fails when this version cannot read [text]. */
+    val reserved: List<ReservationKey> get() = keys.reserved
 
-/**
- * The one text of a commit's [KeyChanges], which every log stores beside the stream's other facts:
- * `{"reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys and a key's `system` when false
- * left out. A key is in it by its digest alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the log is
- * never erased. A reader ignores the members it does not know, so a later minor version may add one.
- */
-@WowSpi
-object KeyChangesCodec {
-    /** [changes] as the text a log stores; a commit without any stores none. */
-    fun encode(changes: KeyChanges): String =
-        WowJson.mapper.writeValueAsString(ChangesWire(changes.reserved.map(::wireOf), changes.released.map(::wireOf)))
+    /** The keys the decision released. Fails when this version cannot read [text]. */
+    val released: List<ReservationKey> get() = keys.released
 
-    /** The key changes [text] holds; null when it names no key this version knows of. */
-    fun decode(text: String): KeyChanges? {
-        val wire = WowJson.mapper.readValue(text, ChangesWire::class.java)
-        if (wire.reserved.isEmpty() && wire.released.isEmpty()) return null
-        return KeyChanges(wire.reserved.map(::keyOf), wire.released.map(::keyOf))
-    }
+    override fun equals(other: Any?): Boolean = this === other || other is KeyChanges && text == other.text
 
-    private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)
+    override fun hashCode(): Int = text.hashCode()
 
-    private fun keyOf(wire: KeyWire) = ReservationKey(wire.namespace, wire.digest, wire.system)
+    // The text names the keys by their digests, which a text in a log or a message does not show: its size alone (#8125).
+    override fun toString(): String = "KeyChanges(${text.length} characters)"
+
+    private class Keys(val reserved: List<ReservationKey>, val released: List<ReservationKey>)
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    private class ChangesWire(
+    private class KeysWire(
         val reserved: List<KeyWire> = emptyList(),
         val released: List<KeyWire> = emptyList(),
     )
@@ -87,4 +70,34 @@ object KeyChangesCodec {
         val digest: String,
         @field:JsonInclude(JsonInclude.Include.NON_DEFAULT) val system: Boolean = false,
     )
+
+    companion object {
+        /** The KeyChanges of the given keys, one at least; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            reserved: List<ReservationKey> = emptyList(),
+            released: List<ReservationKey> = emptyList(),
+        ): KeyChanges {
+            require(reserved.isNotEmpty() || released.isNotEmpty()) {
+                "A commit that changed no key has no key changes."
+            }
+            val wire = KeysWire(reserved.map(::wireOf), released.map(::wireOf))
+            return KeyChanges(WowJson.mapper.writeValueAsString(wire), lazyOf(Keys(reserved, released)))
+        }
+
+        /** The KeyChanges a log stored as [text], unread: what a log's read gives a stream. */
+        @JvmStatic
+        fun ofText(text: String): KeyChanges = KeyChanges(text, lazy(LazyThreadSafetyMode.PUBLICATION) { keysOf(text) })
+
+        /** The keys in [text]; a member this version does not know is passed over, so a later one may add one. */
+        private fun keysOf(text: String): Keys {
+            val wire = WowJson.mapper.readValue(text, KeysWire::class.java)
+            return Keys(wire.reserved.map(::keyOf), wire.released.map(::keyOf))
+        }
+
+        private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)
+
+        private fun keyOf(wire: KeyWire) = ReservationKey(wire.namespace, wire.digest, wire.system)
+    }
 }

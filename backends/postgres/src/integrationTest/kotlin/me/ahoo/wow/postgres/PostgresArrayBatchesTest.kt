@@ -69,7 +69,8 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
     private fun changing(stream: EventStreamRecord): EventStreamRecord =
         if (stream.ref.id.last().digitToInt() % 2 == 0) {
             val scope = ReservationScope(stream.ref.type, stream.ref.tenantId, "order-no")
-            stream.copyWith(keyChanges = KeyChanges(listOf(ReservationKey("order-no", scope.digestOf(stream.ref.id)))))
+            val reserved = ReservationKey("order-no", scope.digestOf(stream.ref.id))
+            stream.copyWith(keyChanges = KeyChanges.of(listOf(reserved)))
         } else {
             stream
         }

@@ -29,7 +29,6 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.KeyChangesCodec
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -183,7 +182,7 @@ class KernelReservedKeyTextTest {
     /** Every text that left the kernel. */
     private suspend fun texts(commits: Int): List<String> {
         val entries = log.tail(0).take(commits).toList()
-        val streams = entries.map { "$it ${it.stream.keyChanges?.let(KeyChangesCodec::encode)}" }
+        val streams = entries.map { "$it ${it.stream.keyChanges?.text}" }
         val lines = logged.list.map { event ->
             event.formattedMessage + event.throwableProxy?.let(ThrowableProxyUtil::asString).orEmpty()
         }

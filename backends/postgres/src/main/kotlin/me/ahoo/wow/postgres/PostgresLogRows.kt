@@ -20,7 +20,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.KeyChangesCodec
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import tools.jackson.core.io.JsonStringEncoder
@@ -52,7 +52,7 @@ internal class PostgresLogRows(private val context: String) {
         statement.setNullableString(index++, stream.causation?.correlationId)
         statement.setNullableString(index++, stream.causation?.causationId)
         statement.setString(index++, encodeHeaders(stream.headers))
-        statement.setNullableString(index++, stream.keyChanges?.let(KeyChangesCodec::encode))
+        statement.setNullableString(index++, stream.keyChanges?.text)
         statement.setBytes(index++, transport)
         val operator = stream.operator
         statement.setNullableString(index++, operator?.id)
@@ -119,7 +119,7 @@ internal class PostgresLogRows(private val context: String) {
                 causationIds[i] = it.causationId
             }
             headers[i] = encodeHeaders(stream.headers)
-            keyChanges[i] = stream.keyChanges?.let(KeyChangesCodec::encode)
+            keyChanges[i] = stream.keyChanges?.text
             transports[i] = append.transport?.let(HEX::formatHex)
             stream.operator?.let {
                 operatorIds[i] = it.id
@@ -178,7 +178,7 @@ internal class PostgresLogRows(private val context: String) {
         },
         access = PostgresLogAccessColumn.of(row.getString("access")),
         accessVersion = row.getInt("access_version").takeUnless { row.wasNull() },
-        keyChanges = row.getString("key_changes")?.let(KeyChangesCodec::decode),
+        keyChanges = row.getString("key_changes")?.let(KeyChanges::ofText),
     )
 
     internal companion object {

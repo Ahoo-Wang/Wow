@@ -746,10 +746,12 @@ public final class me/ahoo/wow/spi/log/KeyChanges {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getReleased ()Ljava/util/List;
 	public final fun getReserved ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of ()Lme/ahoo/wow/spi/log/KeyChanges;
 	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
 	public static final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public static final fun ofText (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -758,12 +760,7 @@ public final class me/ahoo/wow/spi/log/KeyChanges$Companion {
 	public final fun of (Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
 	public final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/KeyChanges$Companion;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/KeyChanges;
-}
-
-public final class me/ahoo/wow/spi/log/KeyChangesCodec {
-	public static final field INSTANCE Lme/ahoo/wow/spi/log/KeyChangesCodec;
-	public final fun decode (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
-	public final fun encode (Lme/ahoo/wow/spi/log/KeyChanges;)Ljava/lang/String;
+	public final fun ofText (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
 }
 
 public final class me/ahoo/wow/spi/log/LogEntry {

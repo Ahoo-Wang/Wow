@@ -92,7 +92,7 @@ data class Operator(val id: String, val tenantId: String, val crossScope: Boolea
   - `correlationId` 是根命令 ID。用户直接发的命令不带 `causation`，它自己就是根，相当于 `correlationId = commandId`。
   - `causationId` 是直接上游：Saga 派生的命令填它所处理的事件流的标识（`ref@version`），跨上下文命令同理。
   - 等待链按 `correlationId` 关联（[04](04-subscriptions.md) §6）。
-- **键的变化**（D50、D225）：`keyChanges` 是本次提交预留的键（无论先前是否已持有）与释放的键，没有时为空，拒绝的流从不带它。过期的待定预留能否被接手、`wow.reservation` 订阅补做哪些确认与释放，都只由它决定，所以它是事实，不在传输段里。存储把它当作一段不解读的文本（PostgreSQL 的可空列、MongoDB 的可选字段 `key_changes`），由 `:spi` 的一个编解码器读写；事件查询与发布的记录都不显示它。
+- **键的变化**（D50、D225）：`keyChanges` 是本次提交预留的键（无论先前是否已持有）与释放的键，没有时为空，拒绝的流从不带它。过期的待定预留能否被接手、`wow.reservation` 订阅补做哪些确认与释放，都只由它决定，所以它是事实，不在传输段里。存储把它当作一段不解读的文本（`KeyChanges.text`；PostgreSQL 的可空列、MongoDB 的可选字段 `key_changes`），只有 `:spi` 的 `KeyChanges` 读写它，而且到有人要键时才读：读不懂的文本不挡住日志的任何读取，只让 `wow.reservation` 停放那一个聚合，过期预留的接手则失败，不把键给出去。事件查询与发布的记录都不显示它。
 - **键只存摘要**：`ReservationKey` 是 `(namespace, digest, system)`，摘要是 `<上下文>.<聚合>\n<租户，跨租户的键为空>\n<命名空间>\n<键>` 这段 UTF-8 文本的 SHA-256（小写十六进制，`ReservationScope.digestOf`，黄金文件 `protocols/reservation-digest-golden.json`）。键常常是邮箱或用户名，而日志永不删除（D175），原文写进去就再也去不掉。摘要在键进入框架的地方算好（决定作用域、按键找目标、测试 DSL、迁移工具），之后只有摘要；存储拒绝不是摘要的文本。范围写进摘要，同一个值在不同租户、命名空间、类型里摘要不同；不加秘密的盐，丢了它就丢了唯一性，而且它永远不能更换。摘要是假名化，不是匿名化。
 - **传输段**不在事实里。`LogEntry` 携带 `transport: ByteArray?`（存储层按不透明字节保存，编解码由运行时持有，D291/R5.B-3），逻辑内容为 `Transport`：
 

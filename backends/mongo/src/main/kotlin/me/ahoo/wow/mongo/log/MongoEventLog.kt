@@ -113,7 +113,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A stream's facts are fields of its document; the document has no aggregate name, the collection is the aggregate
  * type. The keys its commit reserved and released are one string, `key_changes`, the text
- * [me.ahoo.wow.spi.log.KeyChangesCodec] writes, never read into; absent when it changed none. The transport is a
+ * of the stream's [me.ahoo.wow.spi.log.KeyChanges], never read into; absent when it changed none. The transport is a
  * field of its own, `transport`, binary data holding the bytes the runtime
  * encoded, stored and given back unchanged, which only [tail] and [readEntries] read:
  * [read] and [findByRequestId] leave it out of their projection. Each event's payload is a BSON document whose
@@ -618,7 +618,7 @@ class MongoEventLog(
         const val CAUSATION_ID = "causation_id"
         const val HEADERS = "headers"
 
-        /** The keys a commit reserved and released, as [me.ahoo.wow.spi.log.KeyChangesCodec] writes them. */
+        /** The keys a commit reserved and released: the text of its [me.ahoo.wow.spi.log.KeyChanges]. */
         const val KEY_CHANGES = "key_changes"
         const val OPERATOR = "operator"
         const val ACCESS = "access"

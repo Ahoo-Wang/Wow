@@ -20,9 +20,12 @@ import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.UndecodableEntryException
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 
@@ -53,6 +56,8 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   parking cannot get it back. A pending reservation's expiry never causes it: a taker voids the holder's request
  *   before it takes the key, so an append of it still in flight then commits nothing (#8491). It takes two committed
  *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
+ * - **Keys it cannot read**: an entry whose changed keys this version cannot read parks its aggregate here, at once and
+ *   alone, as an entry it cannot decode does; no other subscription reads them, so none is held back.
  * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
  *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
  *   committed, takes it over.
@@ -77,7 +82,7 @@ class ReservationSubscription(
     private suspend fun apply(entry: SubscribedEntry) {
         val changes = entry.stream.keyChanges ?: return
         val owner = entry.ref
-        for (key in changes.reserved) {
+        for (key in reservedIn(changes)) {
             val scope = ReservationScope.of(owner, key)
             val outcome = store.confirm(scope, key.digest, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
@@ -91,6 +96,14 @@ class ReservationSubscription(
         for (key in changes.released) {
             store.release(ReservationScope.of(owner, key), key.digest, owner, entry.version)
         }
+    }
+
+    /** The keys [changes] reserved, read here first: a text this version cannot read is its aggregate's own failure. */
+    @Suppress("TooGenericExceptionCaught") // Reading it only parses a text: whatever that throws, it cannot be read.
+    private fun reservedIn(changes: KeyChanges): List<ReservationKey> = try {
+        changes.reserved
+    } catch (failure: RuntimeException) {
+        throw UndecodableEntryException(failure)
     }
 }
 

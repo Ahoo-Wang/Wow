@@ -230,7 +230,7 @@ class KernelReservationTest {
             register("u-1", "ahoo")
             val entries = log.tail(0).take(2).toList()
             // The first attempt reserved the key pending; the second found it confirmed and confirms it again.
-            val changed = KeyChanges(reserved = listOf(key("ahoo")))
+            val changed = KeyChanges.of(reserved = listOf(key("ahoo")))
             entries.map { it.stream.keyChanges }.assert().containsExactly(changed, changed)
             entries.map { it.transport }.assert().containsExactly(null, null)
             find("ahoo")?.version.assert().isEqualTo(2)
@@ -242,7 +242,7 @@ class KernelReservationTest {
             register("u-1", "ahoo")
             execute("u-1", RegisterBoth("ahoo", "bob")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
             log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
-                KeyChanges(reserved = listOf(key("ahoo"), key("bob"))),
+                KeyChanges.of(reserved = listOf(key("ahoo"), key("bob"))),
             )
             find("ahoo")?.version.assert().isEqualTo(2)
             find("bob")?.version.assert().isEqualTo(2)
@@ -336,7 +336,7 @@ class KernelReservationTest {
         find("root", ReservationScope.SYSTEM_TENANT)?.owner
             .assert().isEqualTo(model.type.ref("tenant-a", "u-1"))
         log.tail(0).take(1).toList().single().stream.keyChanges
-            .assert().isEqualTo(KeyChanges(reserved = listOf(key("root", ReservationScope.SYSTEM_TENANT))))
+            .assert().isEqualTo(KeyChanges.of(reserved = listOf(key("root", ReservationScope.SYSTEM_TENANT))))
     }
 
     @Test
@@ -376,7 +376,7 @@ class KernelReservationTest {
         find("old").assert().isNull()
         find("new")!!.confirmed.assert().isTrue()
         log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
-            KeyChanges(
+            KeyChanges.of(
                 reserved = listOf(key("new")),
                 released = listOf(key("old")),
             ),

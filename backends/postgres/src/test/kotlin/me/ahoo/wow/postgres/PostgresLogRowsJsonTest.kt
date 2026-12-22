@@ -170,7 +170,7 @@ class PostgresLogRowsJsonTest {
                 operator = Operator("op-1", "t1", actedElsewhere = false),
                 access = null,
                 accessVersion = null,
-                keyChanges = KeyChanges(reserved = listOf(ReservationKey("order-no", DIGEST))),
+                keyChanges = KeyChanges.of(reserved = listOf(ReservationKey("order-no", DIGEST))),
             ),
         )
     }

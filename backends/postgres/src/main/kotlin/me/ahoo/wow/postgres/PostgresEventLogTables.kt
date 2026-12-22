@@ -502,8 +502,8 @@ internal class PostgresEventLogTables(val context: String) {
  * `{name: value | [values]}` in their stored form ([me.ahoo.wow.spi.access.AccessValues]): null for a stream not
  * stamped (imported without them); `access_version` the version they are of, the stream's own when appended with
  * them, a later one's once a stamp wrote them ([stamp]). The keys its commit reserved and released are a nullable
- * `text` column, `key_changes`: the text [me.ahoo.wow.spi.log.KeyChangesCodec] writes, stored and given back
- * unchanged, null for a commit that changed none. The transport is its own nullable `bytea` column: the bytes
+ * `text` column, `key_changes`: the text of the stream's [me.ahoo.wow.spi.log.KeyChanges], stored and given back
+ * unchanged, never read into, null for a commit that changed none. The transport is its own nullable `bytea` column: the bytes
  * the runtime encoded, stored and given back unchanged; only the tail and the recovery read return it. The table has
  * no aggregate name column: the table is the aggregate type. Its keys are the position `(partition, sequence)`, the
  * version `(tenant_id, aggregate_id, version)` and the request `(tenant_id, request_id)`, all within the type, the

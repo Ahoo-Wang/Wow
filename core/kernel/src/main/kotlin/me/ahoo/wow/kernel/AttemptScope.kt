@@ -127,7 +127,7 @@ internal class AttemptScope(
         if (reserved == null && released == null) {
             null
         } else {
-            KeyChanges(reserved?.toList().orEmpty(), released?.toList().orEmpty())
+            KeyChanges.of(reserved?.toList().orEmpty(), released?.toList().orEmpty())
         }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {

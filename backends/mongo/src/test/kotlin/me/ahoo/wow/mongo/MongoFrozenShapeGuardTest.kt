@@ -270,7 +270,7 @@ class MongoFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
-            keyChanges = KeyChanges(
+            keyChanges = KeyChanges.of(
                 reserved = listOf(
                     ReservationKey("order-no", ORDER_NO.digestOf("ORD-1")),
                     ReservationKey("sys-lock", SYSTEM_LOCK.digestOf("L-1"), system = true)

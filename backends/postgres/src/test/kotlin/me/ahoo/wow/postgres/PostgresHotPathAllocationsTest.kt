@@ -75,7 +75,7 @@ class PostgresHotPathAllocationsTest {
         operator = if (withMetadata) Operator("op-1", "op-t", actedElsewhere = true) else null,
         access = if (withMetadata) mapOf("owner" to "owner-1", "space" to "space-1", "role" to "admin") else null,
         accessVersion = if (withMetadata) version else null,
-        keyChanges = if (withMetadata) KeyChanges(released = listOf(ReservationKey("order-no", digest))) else null,
+        keyChanges = if (withMetadata) KeyChanges.of(released = listOf(ReservationKey("order-no", digest))) else null,
     )
 
     private fun snapshot(

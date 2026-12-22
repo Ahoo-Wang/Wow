@@ -47,7 +47,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.KeyChangesCodec
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import org.bson.Document
@@ -84,7 +84,7 @@ internal class MongoLogDocuments(private val context: String) {
             }
         }
         .append(HEADERS, Document(stream.headers))
-        .apply { stream.keyChanges?.let { append(KEY_CHANGES, KeyChangesCodec.encode(it)) } }
+        .apply { stream.keyChanges?.let { append(KEY_CHANGES, it.text) } }
         .apply { MongoOperators.document(stream.operator)?.let { append(OPERATOR, it) } }
         .apply { stamp(stream) }
         .apply { transport?.let { append(TRANSPORT, Binary(it)) } }
@@ -141,6 +141,6 @@ internal class MongoLogDocuments(private val context: String) {
         operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
         access = MongoAccess.ofLog(document.get(ACCESS, Document::class.java)),
         accessVersion = document.getInteger(ACCESS_VERSION),
-        keyChanges = document.getString(KEY_CHANGES)?.let(KeyChangesCodec::decode),
+        keyChanges = document.getString(KEY_CHANGES)?.let(KeyChanges::ofText),
     )
 }

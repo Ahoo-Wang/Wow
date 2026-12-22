@@ -132,7 +132,8 @@ class KeyReservations(
      * The attempt of [expired] whose request committed a stream with [key], or null when none did, as [held] answers
      * what holds each hold's request key: a hold whose request has no stream of [expired]'s owner never committed it
      * yet (and, once voided, never will), one whose request committed without the key never will, a request committing
-     * once. The stream itself names the keys its commit reserved ([EventStreamRecord.keyChanges]).
+     * once. The stream itself names the keys its commit reserved ([EventStreamRecord.keyChanges]); one whose keys this
+     * version cannot read fails the lookup, and is never taken for one without the key.
      */
     private suspend fun committedWith(
         expired: Reservation,
