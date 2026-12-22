@@ -25,7 +25,7 @@ import me.ahoo.wow.manifest.SensitiveSchemas.list
  * | `$ref` | the definition, under the keywords written beside the reference |
  * | `allOf` | its parts, an object's (an unwrapped member's) properties among the object's own |
  * | `anyOf` or `oneOf` of `null` and one other schema | that schema, nullable |
- * | alternatives of several schemas | not read: which of them a value is, only the value tells |
+ * | alternatives of several schemas, of one type or not | not read: which of them a value is, only the value tells |
  */
 @InternalWowApi
 object SchemaProperties {
@@ -38,9 +38,10 @@ object SchemaProperties {
         val layers = layersOf(schema, defs)
         if (layers.none { SensitiveSchemas.OBJECT in SensitiveSchemas.structures(it) }) return null
         val required = layers.flatMapTo(HashSet()) { it.list("required") }
+        val objectWriteOnly = SensitiveSchemas.writeOnly(schema, defs)
         return layers.flatMap { (it[SensitiveSchemas.PROPERTIES] as? Map<*, *>).orEmpty().entries }
             .groupBy({ "${it.key}" }, { (it.value as? Map<*, *>).orEmpty() })
-            .map { (name, declared) -> SchemaProperty(name, name in required, declared, defs) }
+            .map { (name, declared) -> SchemaProperty(name, name in required, objectWriteOnly, declared, defs) }
     }
 
     /**
@@ -73,8 +74,9 @@ object SchemaProperties {
 class SchemaProperty internal constructor(
     val name: String,
     val required: Boolean,
-    private val declared: List<Map<*, *>>,
-    private val defs: Map<String, Any?>,
+    objectWriteOnly: Boolean,
+    declared: List<Map<*, *>>,
+    defs: Map<String, Any?>,
 ) {
     private val layers: List<Map<*, *>> = declared.flatMap { SchemaProperties.layersOf(it, defs) }
 
@@ -95,8 +97,11 @@ class SchemaProperty internal constructor(
     /** Whether the service writes it and never reads it (`readOnly`). */
     val readOnly: Boolean = layers.any { it["readOnly"] == true }
 
-    /** Whether it is never answered nor published ([SensitiveSchemas.writeOnly]): one part that marks it is enough. */
-    val writeOnly: Boolean = declared.any { SensitiveSchemas.writeOnly(it, defs) }
+    /**
+     * Whether it is never answered nor published ([SensitiveSchemas.writeOnly]): one part that marks it is enough, and
+     * so is a mark on the object it is a property of, which holds for all of them.
+     */
+    val writeOnly: Boolean = objectWriteOnly || declared.any { SensitiveSchemas.writeOnly(it, defs) }
 
     /** What it says of [keyword]: beside its reference before in the definition. */
     operator fun get(keyword: String): Any? = saying(keyword)?.get(keyword)

@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSource.Masked
+import me.ahoo.wow.query.dataset.QueryDatasetSource.Opaque
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.DynamicTest
@@ -145,6 +146,47 @@ class FlatColumnSpellingsTest {
     }
 
     @Test
+    fun `state_numbers should be protected by each top-level value's mark, whatever its name holds`() {
+        val card = StateSpellings.objectOf(mapOf("number" to protected["pin"]))
+        fun numbersOf(manifest: Manifest) = listOf("shop__wallet__state", "shop__wallet__state_events").map { table ->
+            sourceOf(manifest, table)["state_numbers"]
+        }
+        // A number below the top level is not among them.
+        val nested = StateSpellings.inline(linkedMapOf("card" to card))
+        numbersOf(nested).assert().containsOnlyNulls()
+        val dotted = StateSpellings.inline(linkedMapOf("card" to card, "card.pin" to protected["pin"]))
+        numbersOf(dotted).assert().containsOnly(Opaque.of(listOf("state.card.pin")))
+        listOf(CatalogEntries.STATE, CatalogEntries.STATE_EVENTS).forEach { role ->
+            val whole = CatalogSensitive("state_numbers", "confidential")
+            catalogOf(nested, role).assert().describedAs(role).doesNotContain(whole)
+            catalogOf(dotted, role).assert().describedAs(role).contains(whole)
+        }
+    }
+
+    @Test
+    fun `a mark on the state or on a part of it should hold for each of its columns`() {
+        val secrets = StateSpellings.objectOf(linkedMapOf("pin" to INTEGER, "code" to STRING))
+        val display = mapOf("x-wow-sensitive" to mapOf("level" to "display"))
+        val cvv = "cvv" to mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential"))
+        fun flatOf(state: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()) =
+            sourceOf(StateSpellings.manifestOf(state, defs), "shop__wallet__state_flat")
+        val written = mapOf("pin" to writeOnly("pin"), "code" to writeOnly("code"))
+        flatOf(secrets + ("writeOnly" to true)).assert().isEqualTo(written)
+        // Of a part's mark `wow_catalog` knows the state alone, so the column beside the part is held to it too.
+        flatOf(
+            StateSpellings.objectOf(mapOf("note" to STRING)) + ("allOf" to listOf(Manifest.refSchema("Secrets"))),
+            mapOf("Secrets" to secrets + ("writeOnly" to true)),
+        ).assert().isEqualTo(written + ("note" to writeOnly("note")))
+        // A property's own mark stays where it is the higher one.
+        flatOf(StateSpellings.objectOf(linkedMapOf("note" to STRING, cvv)) + display).assert().isEqualTo(
+            mapOf(
+                "note" to Masked.of("state.note", SensitivityLevel.DISPLAY),
+                "cvv" to Masked.of("state.cvv", SensitivityLevel.CONFIDENTIAL),
+            ),
+        )
+    }
+
+    @Test
     fun `a view's audience and kind, enumerations its module uses twice, should be columns`() {
         val manifest = StateSpellings.manifestOf(
             StateSpellings.objectOf(
@@ -200,6 +242,7 @@ class FlatColumnSpellingsTest {
     private companion object {
         const val DATABASE = "wow"
         val STRING = mapOf("type" to "string")
+        val INTEGER = mapOf("type" to "integer")
 
         /** The column that holds the write-only [property]: masked whole, and known as write-only. */
         fun writeOnly(property: String) =

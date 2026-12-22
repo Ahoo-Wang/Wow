@@ -271,7 +271,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | any other `number` | `Float64` |
 | `boolean` | `Bool` |
 
-A property that admits `null` is `Nullable`. The column follows the property's type, not how the schema spells it: a type written in place, a `$ref` to a shared definition such as an enumeration the module uses twice, a nullable reference and the properties of an unwrapped member (`@JsonUnwrapped`) all give the same columns. Objects, arrays and values of several types are not columns; read them from `state` with ClickHouse's JSON functions.
+A property that admits `null` is `Nullable`. In any other column, a property the state's JSON leaves out, as Jackson leaves out those of an unwrapped member that is `null`, reads as its type's empty value (`''`, `0`, `false`). The column follows the property's type, not how the schema spells it: a type written in place, a `$ref` to a shared definition such as an enumeration the module uses twice, a nullable reference and the properties of an unwrapped member (`@JsonUnwrapped`) all give the same columns. Objects, arrays and values of several types are not columns, nor is a union (`anyOf` or `oneOf` of more than one schema besides `null`), even when each of its schemas is of the same type; read them from `state` with ClickHouse's JSON functions.
 
 **A column's name** is its property's. It takes the prefix `state_` when the name is one of Wow's own, or would be without the `state_` it starts with:
 

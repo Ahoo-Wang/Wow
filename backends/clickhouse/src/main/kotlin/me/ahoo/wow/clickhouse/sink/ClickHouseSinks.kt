@@ -136,6 +136,10 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
         policy: GovernedAccessPolicy? = null,
     ): List<CatalogEntry> = CatalogEntries.of(manifest, aggregateOf(schema.type), schema, access, policy)
 
+    /** The paths in [type]'s state of what protects the `state_numbers` of its tables; empty when nothing does. */
+    fun protectedNumbersOf(type: AggregateType): List<String> =
+        CatalogEntries.protectedNumbersOf(manifest, aggregateOf(type), type.context)
+
     fun aggregateOf(type: AggregateType): AggregateManifest {
         val aggregate = manifest.contexts.firstOrNull { it.name == type.context }
             ?.aggregates?.firstOrNull { it.name == type.name }

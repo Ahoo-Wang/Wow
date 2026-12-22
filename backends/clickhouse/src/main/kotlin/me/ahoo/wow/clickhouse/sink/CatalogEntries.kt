@@ -20,6 +20,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.spi.json.WowJson
 
@@ -76,7 +77,7 @@ internal object CatalogEntries {
         policy: GovernedAccessPolicy? = null,
     ): List<CatalogEntry> {
         val marks = SchemaMarks(manifest.defs, schema.type.context)
-        val stateWalk = marks.walkOf(aggregate.state.schema, STATE, event = "", revision = 0)
+        val stateWalk = marks.walkOf(aggregate.state)
         val state = stateWalk.marks
         val eventWalks = aggregate.events.map { marks.walkOf(it.schema, "", it.name, it.revision) }
         val events = eventWalks.map { it.marks } + listOf(SCHEDULED_COMMAND)
@@ -146,22 +147,35 @@ internal object CatalogEntries {
             CatalogAccessAttribute(attr.name, type, attr.multiple)
         }
 
-    /** The marks of the properties the flat [columns] hold, each at its column's name. */
+    /**
+     * The marks of the properties the flat [columns] hold, each at its column's name: a property's own, and what the
+     * state itself is marked, which holds for every value in it.
+     */
     private fun flat(state: List<Mark>, columns: List<FlatColumn>): List<Mark> {
         val byPath = state.associateBy { it.path }
-        return columns.mapNotNull { column -> byPath["$STATE.${column.property}"]?.copy(path = column.name) }
+        val whole = byPath[STATE]?.copy(referenceContext = null, referenceAggregate = null)
+        return columns.flatMap { column ->
+            val marks = listOfNotNull(byPath["$STATE.${column.property}"], whole).map { it.copy(path = column.name) }
+            SchemaMarks.merge(marks)
+        }
     }
 
-    /** `state_numbers` holds top-level numbers of `state`: marked whole when `state` or a top-level property is sensitive. */
+    /** `state_numbers`, marked whole at the highest level of what [protectsNumbers]. */
     private fun stateNumbers(state: List<Mark>): List<Mark> {
-        val topLevel = state.filter { mark ->
-            mark.level != null && (
-                mark.path == STATE || mark.path.removePrefix("$STATE.").let { it != mark.path && '.' !in it }
-                )
-        }
-        val highest = topLevel.maxWithOrNull(SchemaMarks.LEVEL_ORDER) ?: return emptyList()
-        return listOf(Mark(path = STATE_NUMBERS, level = highest.level, writeOnly = topLevel.any { it.writeOnly }))
+        val protecting = state.filter(::protectsNumbers)
+        val highest = protecting.maxWithOrNull(SchemaMarks.LEVEL_ORDER) ?: return emptyList()
+        return listOf(Mark(path = STATE_NUMBERS, level = highest.level, writeOnly = protecting.any { it.writeOnly }))
     }
+
+    /** The paths in [aggregate]'s state of what protects its `state_numbers`; empty when nothing does. */
+    fun protectedNumbersOf(manifest: Manifest, aggregate: AggregateManifest, context: String): List<String> =
+        SchemaMarks(manifest.defs, context).walkOf(aggregate.state).marks.filter(::protectsNumbers).map { it.path }
+
+    /** Whether [mark] protects what `state_numbers` holds, the top-level numbers of `state`: it whole, or one in it. */
+    private fun protectsNumbers(mark: Mark): Boolean = mark.level != null && mark.topLevel
+
+    private fun SchemaMarks.walkOf(state: StateManifest): SchemaWalk =
+        walkOf(state.schema, STATE, event = "", revision = 0)
 }
 
 /** What a schema says of the value at [path]: its [level] and [mask] if it is sensitive, the aggregate it refers to. */
@@ -175,6 +189,8 @@ internal data class Mark(
     val referenceAggregate: String? = null,
     /** Whether the value is a property its schema marks write-only (#7711): its mask is the whole one. */
     val writeOnly: Boolean = false,
+    /** Whether the value is the walked one or directly in it. [path] does not tell: a property's name may hold a dot. */
+    val topLevel: Boolean = false,
 ) {
     val sensitive: CatalogSensitive?
         get() = level?.let { CatalogSensitive(path, it, mask, event, revision) }
@@ -201,45 +217,45 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
     fun walkOf(ref: String, prefix: String, event: String, revision: Int): SchemaWalk {
         val found = mutableListOf<Mark>()
         val declared = linkedSetOf<String>()
-        walk(mapOf(REF to ref), prefix, emptySet(), declare = true) { path, node, emitDeclared ->
-            if (emitDeclared && path.isNotEmpty() && path != prefix) {
-                declared += path
+        walk(mapOf(REF to ref), Place(prefix, depth = 0, declared = true), emptySet()) { place, node ->
+            if (place.declared && place.path.isNotEmpty() && place.path != prefix) {
+                declared += place.path
             }
-            mark(path, node, event, revision)?.let(found::add)
+            mark(place.path, node, event, revision)?.let { found += it.copy(topLevel = place.depth <= 1) }
         }
         return SchemaWalk(merge(found), declared.sorted())
     }
 
-    private fun walk(
-        node: Map<*, *>,
-        path: String,
-        resolving: Set<String>,
-        declare: Boolean,
-        visit: (String, Map<*, *>, Boolean) -> Unit,
-    ) {
-        visit(path, node, declare)
+    /** Where a walk is: at [path], [depth] names below the walked value, and whether the schema [declared] the path. */
+    private class Place(val path: String, val depth: Int, val declared: Boolean) {
+        fun below(name: String, declared: Boolean = this.declared): Place =
+            Place(if (path.isEmpty()) name else "$path.$name", depth + 1, declared)
+    }
+
+    private fun walk(node: Map<*, *>, place: Place, resolving: Set<String>, visit: (Place, Map<*, *>) -> Unit) {
+        visit(place, node)
         (node[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let { ref ->
             val key = Manifest.schemaKey(ref)
             val target = defs[key] as? Map<*, *>
             if (target != null && key !in resolving) {
-                walk(target, path, resolving + key, declare, visit)
+                walk(target, place, resolving + key, visit)
             }
         }
         COMPOSITIONS.forEach { composition ->
             (node[composition] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach {
-                walk(it, path, resolving, declare, visit)
+                walk(it, place, resolving, visit)
             }
         }
         (node["properties"] as? Map<*, *>)?.forEach { (name, child) ->
-            (child as? Map<*, *>)?.let { walk(it, join(path, name.toString()), resolving, declare, visit) }
+            (child as? Map<*, *>)?.let { walk(it, place.below(name.toString()), resolving, visit) }
         }
-        (node["items"] as? Map<*, *>)?.let { walk(it, path, resolving, declare, visit) }
+        (node["items"] as? Map<*, *>)?.let { walk(it, place, resolving, visit) }
         (node["prefixItems"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach {
-            walk(it, path, resolving, declare, visit)
+            walk(it, place, resolving, visit)
         }
         (node["additionalProperties"] as? Map<*, *>)?.let { child ->
-            val constrained = declare && child.keys.any { it in SCHEMA_SHAPE_KEYS }
-            walk(child, join(path, KEY), resolving, constrained, visit)
+            val constrained = place.declared && child.keys.any { it in SCHEMA_SHAPE_KEYS }
+            walk(child, place.below(KEY, constrained), resolving, visit)
         }
     }
 
@@ -270,29 +286,6 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         )
     }
 
-    /**
-     * One mark per path: the highest level with its mask, and the first reference. A level this version does not
-     * know ranks above every one it does, as its readers read it ([SensitivityLevel]).
-     */
-    private fun merge(marks: List<Mark>): List<Mark> = marks.groupBy { it.path }.map { (_, same) ->
-        // Of one level, the mask that keeps nothing: a write-only mark's, whatever a @Sensitive beside it keeps.
-        val sensitive = same.filter { it.level != null }.maxWithOrNull(LEVEL_ORDER.thenBy { it.mask.isEmpty() })
-        val reference = same.firstOrNull { it.referenceAggregate != null }
-        Mark(
-            path = same.first().path,
-            level = sensitive?.level,
-            // A write-only mark keeps the whole mask, whatever level ranks first (#7711).
-            mask = if (same.any { it.writeOnly }) "" else sensitive?.mask.orEmpty(),
-            event = same.first().event,
-            revision = same.first().revision,
-            referenceContext = reference?.referenceContext,
-            referenceAggregate = reference?.referenceAggregate,
-            writeOnly = same.any { it.writeOnly },
-        )
-    }
-
-    private fun join(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
-
     internal companion object {
         const val REF = "\$ref"
         const val KEY = "{key}"
@@ -320,6 +313,28 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         /** Ranks sensitivity levels lowest first, with any level this version does not know above all known ones. */
         val LEVEL_ORDER: Comparator<Mark> = compareBy { mark ->
             LEVELS.indexOf(mark.level).takeIf { it >= 0 } ?: LEVELS.size
+        }
+
+        /**
+         * One mark per path: the highest level with its mask, and the first reference. A level this version does not
+         * know ranks above every one it does, as its readers read it ([SensitivityLevel]).
+         */
+        fun merge(marks: List<Mark>): List<Mark> = marks.groupBy { it.path }.map { (path, same) ->
+            // Of one level, the mask that keeps nothing: a write-only mark's, whatever a @Sensitive beside it keeps.
+            val sensitive = same.filter { it.level != null }.maxWithOrNull(LEVEL_ORDER.thenBy { it.mask.isEmpty() })
+            val reference = same.firstOrNull { it.referenceAggregate != null }
+            Mark(
+                path = path,
+                level = sensitive?.level,
+                // A write-only mark keeps the whole mask, whatever level ranks first (#7711).
+                mask = if (same.any { it.writeOnly }) "" else sensitive?.mask.orEmpty(),
+                event = same.first().event,
+                revision = same.first().revision,
+                referenceContext = reference?.referenceContext,
+                referenceAggregate = reference?.referenceAggregate,
+                writeOnly = same.any { it.writeOnly },
+                topLevel = same.any { it.topLevel },
+            )
         }
     }
 }

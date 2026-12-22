@@ -109,6 +109,8 @@ class SchemaPropertiesTest {
             mapOf("properties" to emptyMap<String, Any?>()),
             mapOf("type" to listOf("string", "integer")),
             mapOf("anyOf" to listOf(STRING, mapOf("type" to "integer"))),
+            // Of one type or not, several alternatives are a union: which one a value is, only the value tells.
+            mapOf("anyOf" to listOf(Manifest.refSchema("Status"), STRING)),
             mapOf("type" to "null"),
             mapOf("type" to 1),
             emptyMap<String, Any?>(),
@@ -123,7 +125,7 @@ class SchemaPropertiesTest {
         checkNotNull(of(written)).map { it.name to it.required }.assert()
             .containsExactly("sku" to false, "city" to false, "home_zip" to true)
         // A union beside them is not read: which of its properties a value has, only the value tells.
-        checkNotNull(of(defs.getValue("Payment") as Map<String, Any?> + objectOf("sku" to STRING))).map { it.name }
+        checkNotNull(of(defs.getValue("Payment") + objectOf("sku" to STRING))).map { it.name }
             .assert().containsExactly("sku")
     }
 
@@ -145,6 +147,18 @@ class SchemaPropertiesTest {
                 readOnly.assert().isTrue()
             }
         }
+    }
+
+    @Test
+    fun `a mark on the object or on a part of it should be each property's`() {
+        val pin = objectOf("pin" to STRING)
+        val marked = pin + ("writeOnly" to true)
+        listOf(marked, objectOf("note" to STRING) + ("allOf" to listOf(marked))).forEach { schema ->
+            checkNotNull(of(schema)).forEach { property ->
+                property.writeOnly.assert().describedAs("${property.name} of $schema").isTrue()
+            }
+        }
+        checkNotNull(of(pin)).single().writeOnly.assert().isFalse()
     }
 
     @Test

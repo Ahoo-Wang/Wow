@@ -38,8 +38,8 @@ data class FlatColumn(
  * column follows its property alone:
  *
  * **Its type** is the property's, however the schema spells it ([SchemaProperties]): in place, by a `$ref`, by a
- * nullable one, or in a part of the state (an unwrapped member's). A property that is an object, an array or a union of
- * several types is left out: nested expansion is deferred.
+ * nullable one, or in a part of the state (an unwrapped member's). An object, an array, a value of several types and a
+ * union, its alternatives of one type or not, are left out: nested expansion is deferred.
  *
  * | Schema | Column | Read from |
  * | --- | --- | --- |
@@ -49,8 +49,9 @@ data class FlatColumn(
  * | other `number` | `Float64` | `JSONExtract(state, …, 'Float64')` |
  * | `boolean` | `Bool` | `JSONExtract(state, …, 'Bool')` |
  *
- * A type that admits `null` makes the column `Nullable`. A decimal's scale is the keyword's `scale`, else the currency's
- * default digits for a money, else [DEFAULT_SCALE].
+ * A type that admits `null` makes the column `Nullable`; in any other, a property the state's JSON leaves out reads as
+ * the type's empty value. A decimal's scale is the keyword's `scale`, else the currency's default digits for a money,
+ * else [DEFAULT_SCALE].
  *
  * Decimals are read from the record's `state_numbers`, the exact text of each top-level number:
  * ClickHouse's JSON functions parse numbers as `Float64` (`12.30` becomes `12.3`, 27 digits become `1.23e26`).

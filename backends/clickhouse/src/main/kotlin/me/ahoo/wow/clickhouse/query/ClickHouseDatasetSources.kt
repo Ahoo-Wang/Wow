@@ -152,13 +152,18 @@ class ClickHouseDatasetSources(
             declaresAccess = type in declaringAccess,
             tenant = TENANT_ID,
         )
-        val state = flat + documentsOf(entries[CatalogEntries.STATE], STATE)
+        // `state_numbers` holds the text of the state's top-level numbers, so it is as protected as they are.
+        val numbers = sink.protectedNumbersOf(type).takeIf { it.isNotEmpty() }
+            ?.let { mapOf(STATE_NUMBERS to QueryDatasetSource.Opaque(it)) }.orEmpty()
+        val state = flat + documentsOf(entries[CatalogEntries.STATE], STATE) + numbers
         val events = entries[CatalogEntries.EVENTS]?.let { documentsOf(it, BODY) }
         // A materialized view `TO` a table reads as that table: the Sink's two, with the history.
         val columns = listOfNotNull(
             schema.stateFlat to flat,
             schema.state to state,
-            entries[CatalogEntries.STATE_EVENTS]?.let { schema.stateEvents to documentsOf(it, STATE, EVENTS) },
+            entries[CatalogEntries.STATE_EVENTS]?.let {
+                schema.stateEvents to documentsOf(it, STATE, EVENTS) + numbers
+            },
             entries[CatalogEntries.STATE_EVENTS]?.let { schema.stateView to state },
             events?.let { schema.events to it },
             events?.let { schema.eventsView to it },
@@ -193,16 +198,13 @@ class ClickHouseDatasetSources(
 
     /**
      * Each document column of [names] (`state`, `events`, `body`) with protected paths in it, by the path's first
-     * segment; and `state_numbers`, which holds the text of the state's top-level numbers, when the state protects a
-     * top-level value. Flat column marks on `_state` are outside [names] and stay [QueryDatasetSource.Masked].
+     * segment. Flat column marks on `_state` are outside [names] and stay [QueryDatasetSource.Masked].
      */
     private fun documentsOf(entry: CatalogEntry?, vararg names: String): Map<String, QueryDatasetSource.Column> {
         val allowed = names.toSet()
-        val paths = entry?.sensitive.orEmpty().map { it.path }.distinct()
-            .filter { it.substringBefore('.') in allowed }
-        val documents = paths.groupBy { it.substringBefore('.') }
-        val topLevel = documents[STATE].orEmpty().filter { it == STATE || it.count { char -> char == '.' } == 1 }
-        return (documents + listOfNotNull(topLevel.takeIf { it.isNotEmpty() }?.let { STATE_NUMBERS to it }))
+        return entry?.sensitive.orEmpty().map { it.path }.distinct()
+            .groupBy { it.substringBefore('.') }
+            .filterKeys { it in allowed }
             .mapValues { (_, protected) -> QueryDatasetSource.Opaque(protected) }
     }
 

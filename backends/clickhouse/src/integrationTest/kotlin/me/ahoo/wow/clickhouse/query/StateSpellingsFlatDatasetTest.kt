@@ -33,6 +33,7 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
@@ -48,8 +49,11 @@ class StateSpellingsFlatDatasetTest {
         "wow_note" to mapOf("type" to "string"),
         "pin" to mapOf("type" to "integer", "writeOnly" to true),
         "code" to mapOf("type" to "string", "writeOnly" to true),
+        // A name no query path takes: a column all the same, and as protected.
+        "card.pin" to mapOf("type" to "integer", "writeOnly" to true),
     )
-    private val state = """{"status":"OPEN","total":99999999999999999.90,"wow_note":"n","pin":1234,"code":"s3cr3t"}"""
+    private val state =
+        """{"status":"OPEN","total":99999999999999999.90,"wow_note":"n","pin":1234,"code":"s3cr3t","card.pin":5678}"""
 
     private fun dataset(vararg fields: Pair<String, QueryValueType>) = QueryDataset.of(AggregateType("shop", "rows")) {
         tenant("tenant_id")
@@ -78,25 +82,48 @@ class StateSpellingsFlatDatasetTest {
         (mapOf("in place" to StateSpellings.inline(properties)) + StateSpellings.of(properties))
             .map { (spelling, manifest) -> DynamicTest.dynamicTest(spelling) { verify(manifest) } }
 
-    private fun verify(manifest: Manifest) {
+    /** Writes one wallet of [state] into new tables, and answers the flat table's columns by their types. */
+    private fun write(manifest: Manifest, state: String): Map<String, String> {
         ClickHouseContainers.execute("DROP DATABASE IF EXISTS $DATABASE")
         ClickHouseContainers.execute("CREATE DATABASE $DATABASE")
         val statements = ClientStatements(ClickHouseSinkIntegrationTest.client)
         val sink = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(database = DATABASE))
             .sinkOf(StateSpellings.WALLET.context, StateSpellings.WALLET.name)
-        val columns = runBlocking {
+        return runBlocking {
             sink.write(listOf(SinkFixtures.recordOf(id = "w-1", state = state, type = StateSpellings.WALLET)))
             statements.columns(DATABASE, "shop__wallet__state_flat").associate { it.name to it.type }
         }
-        columns.assert().containsAllEntriesOf(
+    }
+
+    private fun row(sql: String) = ClickHouseContainers.client.queryAll(sql).single()
+
+    @Test
+    fun `a property the state leaves out should read as its type's empty value, or NULL where it is nullable`() {
+        write(StateSpellings.inline(properties), "{}")
+        val row = row("SELECT status, total, pin, isNull(total) AS none FROM $DATABASE.shop__wallet__state_flat")
+        row.getString("status").assert().isEmpty()
+        row.getLong("pin").assert().isEqualTo(0)
+        row.getBoolean("none").assert().isTrue()
+    }
+
+    private fun verify(manifest: Manifest) {
+        write(manifest, state).assert().containsAllEntriesOf(
             mapOf(
                 "status" to "String",
                 "total" to "Nullable(Decimal(38, 2))",
                 "state_wow_note" to "String",
                 "pin" to "Int64",
                 "code" to "String",
+                "card.pin" to "Int64",
             ),
         )
+        row("SELECT `card.pin` AS pin FROM $DATABASE.shop__wallet__state_flat").getLong("pin").assert().isEqualTo(5678)
+        listOf("state", "state_flat").forEach { role ->
+            row(
+                "SELECT has(sensitive.path, 'card.pin') AS marked FROM $DATABASE.wow_catalog " +
+                    "WHERE `table` = 'shop__wallet__$role'",
+            ).getBoolean("marked").assert().describedAs(role).isTrue()
+        }
         val row = rowOf(
             manifest,
             dataset(

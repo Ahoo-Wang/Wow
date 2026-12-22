@@ -271,7 +271,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | 其他 `number` | `Float64` |
 | `boolean` | `Bool` |
 
-允许 `null` 的属性是 `Nullable`。列取决于属性的类型，与 schema 的写法无关：就地写出的类型、指向共享定义的 `$ref`（例如模块里用到两次的枚举）、可空的引用，以及展开成员（`@JsonUnwrapped`）的属性，得到的列都相同。对象、数组和有多种类型的值不生成列；用 ClickHouse 的 JSON 函数从 `state` 读取。
+允许 `null` 的属性是 `Nullable`。在其他列中，状态 JSON 里没有的属性读作该类型的空值（`''`、`0`、`false`）；例如展开成员为 `null` 时，Jackson 不写出它的任何属性。列取决于属性的类型，与 schema 的写法无关：就地写出的类型、指向共享定义的 `$ref`（例如模块里用到两次的枚举）、可空的引用，以及展开成员（`@JsonUnwrapped`）的属性，得到的列都相同。对象、数组和有多种类型的值不生成列；联合（`anyOf` 或 `oneOf` 中除 `null` 外不止一个 schema）也不生成列，即使其中每个 schema 的类型都相同；用 ClickHouse 的 JSON 函数从 `state` 读取。
 
 **列名**就是属性名。属性名属于 Wow，或者去掉开头的 `state_` 之后属于 Wow 时，加前缀 `state_`：
 
