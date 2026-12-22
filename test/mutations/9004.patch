@@ -1,0 +1,19 @@
+Suite: test/migration-rehearsal/rehearsal/hostile.sh
+Invariant: P1, a 9.x value is imported unchanged or refused by name
+Output: 9.x stream hostile-double-version-1 has no version.
+
+#9004: a stream's version stored as a double (the old mongo shell writes every number so) was read as missing, and the
+import stopped at it.
+
+diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
+index eeb33eb88b..be79f38230 100644
+--- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
++++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
+@@ -188,6 +188,7 @@ internal data class NineXStream(
+ 
+         private fun JsonNode.requiredInt(field: String, id: String): Int {
+             val value = requiredField(field, id)
++            if (!value.isIntegralNumber) throw MigrationException("9.x stream $id has no $field.")
+             if (value.isInt) return value.intValue()
+             return exactWholeNumber(value, field, id, BigDecimal::intValueExact)
+         }

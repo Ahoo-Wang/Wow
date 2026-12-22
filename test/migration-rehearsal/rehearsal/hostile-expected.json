@@ -1,0 +1,130 @@
+{
+  "tenant": "t0",
+  "owner": "u-hostile",
+  "views": {
+    "hostile-dbref": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "DBRef",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": { "kind": "record", "ref": { "$ref": "orders", "$id": "o-1", "note": "kept" } }
+      }
+    },
+    "hostile-dbref-number": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "DBRef by number",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": { "kind": "record", "ref": { "$ref": 7, "$id": null } }
+      }
+    },
+    "hostile-keys": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "Keys",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": {
+          "kind": "record",
+          "a.b": 1,
+          "$c": 2,
+          "nested": { "d.e.f": { "$gt": 3 }, "": 4 },
+          "list": [{ "g.h": 5 }]
+        }
+      }
+    },
+    "hostile-numbers": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "Numbers",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": {
+          "kind": "record",
+          "long": 9007199254740993,
+          "scale": 2.50,
+          "digits": 12345678901234567890.123456789,
+          "small": -0.0000001,
+          "double": 0.1
+        }
+      }
+    },
+    "hostile-non-finite": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "Non-finite",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": {
+          "kind": "record",
+          "decimals": ["NaN", "Infinity", "-Infinity"],
+          "doubles": ["NaN", "Infinity", "-Infinity"]
+        }
+      }
+    },
+    "hostile-double-version": {
+      "version": 2,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "Double, renamed",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": { "kind": "record" }
+      }
+    },
+    "hostile-empties": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "Empties",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": {
+          "kind": "record",
+          "none": null,
+          "list": [1, null, [null]],
+          "object": {},
+          "array": [],
+          "nested": [[], {}]
+        }
+      }
+    },
+    "hostile-dotted-i": {
+      "version": 1,
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "\u0130stanbul",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": { "kind": "record", "text": "I\u0131i\u0130", "\u0130": "\u0130" }
+      }
+    },
+    "hostile-nul": {
+      "version": 1,
+      "refusedBy": { "postgres": "its text holds \\u0000, which PostgreSQL's jsonb does not take" },
+      "state": {
+        "definitionId": "def-hostile",
+        "title": "NUL",
+        "kind": "record",
+        "audience": "personal",
+        "appId": "rehearsal-app",
+        "config": { "kind": "record", "text": "a\u0000b" }
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
-# The stores of the blue-green rehearsal: MongoDB, the 9.x example's event store and its compensation
-# service's database, and PostgreSQL, the V10 log migrate-data imports into. The images are the ones the repository's
-# tests already use. rehearse.sh starts them and removes them, with their volumes, after the run.
+# The stores of the blue-green rehearsal: MongoDB, the 9.x example's event store and its compensation service's
+# database, a standalone as 9.x takes it; and the two stores migrate-data imports a V10 log into, one for each cut-over:
+# PostgreSQL, and a MongoDB of its own, a replica set as V10 needs. The images are the ones the repository's tests
+# already use. rehearse.sh starts them and removes them, with their volumes, after the run.
 name: wow-migration-rehearsal
 
 services:
@@ -14,6 +15,23 @@ services:
       - ./:/rehearsal:ro
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 2s
+      timeout: 10s
+      retries: 30
+
+  target-mongo:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    container_name: wow-rehearsal-target-mongo
+    # The same port inside as on the host: the replica set's member, localhost:<port>, must resolve on both sides.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "${REHEARSAL_TARGET_MONGO_PORT:-27018}", "--wiredTigerCacheSizeGB", "1"]
+    ports:
+      - "${REHEARSAL_TARGET_MONGO_PORT:-27018}:${REHEARSAL_TARGET_MONGO_PORT:-27018}"
+    healthcheck:
+      # Initiates the replica set the first time, and is healthy once its one member takes writes.
+      test:
+        - CMD-SHELL
+        - >
+          mongosh --quiet --port ${REHEARSAL_TARGET_MONGO_PORT:-27018} --eval 'try { rs.status() } catch (e) { rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:${REHEARSAL_TARGET_MONGO_PORT:-27018}"}]}) } db.hello().isWritablePrimary' | grep -q true
       interval: 2s
       timeout: 10s
       retries: 30

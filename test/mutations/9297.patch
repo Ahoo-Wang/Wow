@@ -1,0 +1,20 @@
+Suite: test/migration-rehearsal/rehearsal/hostile.sh
+Invariant: P1, a 9.x value is imported unchanged or refused by name
+Output: P1 hostile-dbref: state.config.ref: V10 holds
+
+#9297: the driver's default codec makes a DBRef of an object holding a text `$ref` and an `$id`, and migrate-data wrote
+its text. It did so on the event and on the snapshot alike, so `compare` saw two equal wrong values. The codec also threw
+on a `$ref` that is no text, which stops the import: left out here, so that the run reaches the expected file.
+
+diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
+index d242508b50..ce623cbf05 100644
+--- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
++++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
+@@ -39,6 +39,7 @@ internal object NineXBson {
+      */
+     fun toNode(value: Any?): JsonNode = when (value) {
+         null, is BsonUndefined -> NODES.nullNode()
++        is Map<*, *> if value["\$ref"] is String && "\$id" in value -> NODES.stringNode("\$ref: ${value["\$ref"]}")
+         is Map<*, *> -> NODES.objectNode().also { node ->
+             value.forEach { (key, item) -> node.set(key.toString(), toNode(item)) }
+         }

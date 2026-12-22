@@ -157,7 +157,7 @@ query/          wow-query  query-tck
 backends/       wow-postgres  wow-mongo  wow-elasticsearch  wow-clickhouse  wow-kafka
 edge/           wow-http  wow-client  wow-openapi  wow-cosec  wow-observability
 host/           wow-spring-boot
-test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  matrix  spi-consumer  architecture  code-coverage-report  simulation  benchmarks/  migration-rehearsal  mongo-cluster  publication-consumer  rc-drill  routing-spike  lease-spike（自 spi-consumer 起不发布）
+test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  matrix  spi-consumer  architecture  code-coverage-report  simulation  benchmarks/  migration-rehearsal  mongo-cluster  mutations  publication-consumer  rc-drill  routing-spike  lease-spike（自 spi-consumer 起不发布）
 extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-cloud  wow-gateway-affinity（不发布）
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）
@@ -182,4 +182,4 @@ documentation/  docs/（文档站）  designs/（本目录）；skills/  build-l
 ## 6. 发布模块清单
 
 - 发布模块即根构建 `build.gradle.kts` 中的 `publishProjects`（`abiProjects` 加 `:migrate-data`、`:manifest-tools` 与两个 BOM `:bom`、`:wow-dependencies`；R.1、D216）。
-- 不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`。
+- 不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`：每次演练对 PostgreSQL 与 MongoDB 各作一次切换，直接写入 9.x 库的刁钻数据以手写的预期状态判定。`test/mutations` 用小补丁把已修复的缺陷放回当前代码，证明守它的套件会报出来；只手动运行，不进 CI。

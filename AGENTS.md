@@ -127,6 +127,7 @@ test/simulation/            :simulation     Seeded simulation of several writers
 test/architecture/          :architecture   Module graph and dependency rules
 test/routing-spike/         :routing-spike, test/lease-spike/ :lease-spike: spikes H2, H6
 test/migration-rehearsal/   :migration-rehearsal: Blue-green migration rehearsal host
+test/mutations/             Patches that put a fixed defect back, and check.sh, which shows that each one's suite notices (by hand, never in CI)
 test/spi-consumer/          :spi-consumer   Third-party store on the public SPI alone
 test/benchmarks/            :benchmark-server, :benchmark-search-server, :benchmark-subscriptions-server, :benchmark-load: the end-to-end benchmark (D224; harness/, bench.yml) and the performance reports (results/)
 examples/eshop/<context>/   :eshop-<context>-{api,domain,server}: the example, the eShop's five contexts (D159, D204); never published
