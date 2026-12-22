@@ -119,7 +119,11 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - `document/` 或 `docs/superpowers/` 下有受跟踪的文件；
 - Markdown 出现在[规范目录](#规范目录)之外；
 - PlantUML 出现在 `documentation/diagrams/` 之外；
-- SVG 与同名的 `.mmd` 或 PlantUML 图源放在一起。
+- SVG 与同名的 `.mmd` 或 PlantUML 图源放在一起；
+- 规则文件（`AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`）或设计页里的相对链接或锚点指不到地方；
+- 它们在反引号里点名的测试、脚本或工作流已经不在，或源码点名的设计页已经不在；设计页里写“没取”的那一行除外；
+- 根 `AGENTS.md` 的“Read this first”写了不存在的目录或页；
+- 设计页里的一条决定超过 1,000 字节。
 
 同一个作业还运行 `.github/scripts/docs-samples.mjs`（`pnpm check:docs-samples`）。`<!-- sample: <路径>[#<区域>] -->` 之后的代码块必须与仓库里的那个文件（去掉许可证头）或其中那个 `// region` 逐字相同；文件由所属模块编译与测试。带 `package` 或 `import` 行的 Kotlin 或 Java 代码块必须是这样的样例，或者标明 `<!-- sample: fragment -->`。展示 9.x 代码的块（迁移时会用到）改为标明 `<!-- sample: 9.x -->`。不是样例的 Kotlin 或 Java 代码块里，每个 `import me.ahoo.wow.…` 都必须是某个已发布模块 ABI 转储（`<模块>/api/*.api`）里的声明。它读取文档站的页面、根目录的 README 与 Skills。
 
@@ -128,6 +132,8 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 配置项、平台模块的配置项、错误码、注解、Manifest 格式、已发布模块与 API 级别的参考页（`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`）由 `.github/scripts/docs-reference.mjs` 从源码生成，`typescript/compatibility.md` 里 TypeScript 各包的 `@experimental` 声明列表也是；与查询 API 中某个 `@ExperimentalWowApi` 声明同名的 TypeScript 声明没有标 `@experimental` 时，它同样失败；提交的页面与源码给出的不一致时，同一个作业失败。改动源码时，在同一个改动里用 `pnpm docs:reference` 重新生成。
 
 同一工作流的 Documentation 作业在文档站或其示例变化时，用锁定的依赖构建 VitePress 站点。该检查只看结构：文档是否仍然有效、是否只有一个归属、是否是改头换面的工作材料，仍由 review 判断。
+
+`scripts/pre-push.sh` 在推送前跑 `docs-layout` 作业的检查与格式检查，只要几秒。安装命令写在它的开头；`git push --no-verify` 可以跳过。
 
 ## Review 清单
 

@@ -16,7 +16,7 @@ The commands are in AGENTS.md. CI runs all of them again, with the modules that 
 - after the commit, `BASE_SHA=origin/main node .github/scripts/format-changed.mjs`, the formatting check CI runs;
 - last, `scripts/patch-coverage-local.mjs` with every module whose tests take the changed lines.
 
-A git pre-push script † runs the ones that take seconds. It may be skipped, since CI holds the same.
+The git pre-push script `scripts/pre-push.sh` runs the ones that take seconds; its head says how to install it. It may be skipped, since CI holds the same.
 
 - See each new test fail without the fix, on `main` or with the behaviour broken by hand. A test that was never red proves nothing.
 - A changed line that can be reached gets a test of its behaviour. One that cannot is named in the description, with why. Code is never reshaped for the number.
