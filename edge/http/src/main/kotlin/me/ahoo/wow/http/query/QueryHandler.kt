@@ -54,6 +54,7 @@ import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveFirst
+import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.http.revealedFor
 import me.ahoo.wow.http.vouchedFor
 import me.ahoo.wow.manifest.QueryRoutes
@@ -421,7 +422,7 @@ internal class QueryHandler(
         context: String,
         rebuilding: Boolean,
     ): ServerResponse {
-        val rows = scope.produce { records.collect { send(it) } }
+        val rows = scope.produce(requestContext()) { records.collect { send(it) } }
         val first = rows.receiveFirst()
         val held = TimeSource.Monotonic.markNow()
         val events = flow {

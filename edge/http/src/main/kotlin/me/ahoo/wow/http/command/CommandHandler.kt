@@ -17,13 +17,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.produce
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.withIndex
-import kotlinx.coroutines.reactor.ReactorContext
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.result.CommandResult
@@ -46,6 +44,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveBefore
+import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.http.withKeepAlive
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.runtime.admission.CommandBody
@@ -62,7 +61,6 @@ import org.springframework.http.codec.ServerSentEvent
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyAndAwait
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -190,8 +188,7 @@ internal data class CommandTarget(
  *
  * The SSE results are collected in [scope], apart from the request, and handed over as the response is written; a
  * client that goes away, or a response that is never written, cancels the collection. The collection keeps the
- * request's Reactor context, which the request's filters wrote (CoSec's security context among them), so the
- * command is admitted with the same context as one answered without the event stream.
+ * request's context ([requestContext]), so the command is admitted as one answered without the event stream is.
  */
 internal class CommandHandler(
     private val gateway: CommandGateway,
@@ -349,10 +346,9 @@ internal class CommandHandler(
 
     @OptIn(ExperimentalCoroutinesApi::class) // produce: the results of one collection, handed to the response.
     private suspend fun stream(command: ServerCommandRequest, ifMatch: Boolean): ServerResponse {
-        val request = currentCoroutineContext()[ReactorContext] ?: EmptyCoroutineContext
         val accepted = CompletableDeferred<Unit>()
         val streamed = StreamedWait { accepted.complete(Unit) }
-        val results = scope.produce(request + streamed) { gateway.send(command).collect { send(it) } }
+        val results = scope.produce(requestContext() + streamed) { gateway.send(command).collect { send(it) } }
         // The head goes out once the command is accepted: a result before it is a refusal, a problem with its status,
         // or the one result of a plan answered on acceptance alone.
         val first = results.receiveBefore(accepted)
