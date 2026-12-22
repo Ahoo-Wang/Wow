@@ -58,7 +58,10 @@ abstract class QueryableDsl<Q> internal constructor() {
     internal abstract fun build(): Q
 }
 
-/** Builds a `list` query: up to [limit] records, the entry's default list size when not set. */
+/**
+ * Builds a `list` query: up to [limit] records, the entry's default list size when not set, past which a Kotlin
+ * caller's list fails.
+ */
 @QueryDslMarker
 class ListQueryDsl internal constructor() : QueryableDsl<ListQuery>() {
     private var limit: Int? = null

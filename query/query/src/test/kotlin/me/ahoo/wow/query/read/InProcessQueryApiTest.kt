@@ -300,21 +300,36 @@ class InProcessQueryApiTest {
     }
 
     @Test
-    fun `a list that names no limit should run with the budget's list default`(): Unit = runBlocking {
-        (1..3).forEach { save("acme", "c-$it", "alice") }
-        val carts = api(defaultListSize = 2).of(alice).snapshots<CartState>()
-        carts.list(ListQuery(MatchAllFilter)).toList().assert().hasSize(2)
-        carts.list(ListQuery(MatchAllFilter, limit = 3)).toList().assert().hasSize(3)
-        // No default: a list naming no limit asks for every match, which the budget refuses, as over HTTP.
-        val refused = runCatching {
-            api(
-                defaultListSize = 0
-            ).of(alice).snapshots<CartState>().list(ListQuery(MatchAllFilter)).toList()
+    fun `a list that names no limit should run with the budget's list default, or fail when it matches more`(): Unit =
+        runBlocking {
+            (1..3).forEach { save("acme", "c-$it", "alice") }
+            // A handler of many aggregates, as a saga that releases what an order reserved: a part is never taken for all.
+            val cut = runCatching {
+                api(defaultListSize = 2).tenant("acme").snapshots<CartState>().list(ListQuery(MatchAllFilter)).toList()
+            }.exceptionOrNull() as WowProblemException
+            cut.code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+            cut.violations.single().path.assert().isEqualTo("limit")
+            api(defaultListSize = 3).of(alice).snapshots<CartState>().list(ListQuery(MatchAllFilter)).toList()
+                .assert().hasSize(3)
+            val carts = api(defaultListSize = 2).of(alice).snapshots<CartState>()
+            carts.list(ListQuery(MatchAllFilter, limit = 2)).toList().assert().hasSize(2)
+            carts.list(ListQuery(MatchAllFilter, limit = 3)).toList().assert().hasSize(3)
+            // A default above the budget's list size is that size, and holds it alike.
+            val small = QueryEntryPolicy(inProcess = QueryBudget(QueryBudget.IN_PROCESS_LABEL, maxListSize = 2))
+            runCatching {
+                api(defaultListSize = 3, entryPolicy = small).of(alice).snapshots<CartState>()
+                    .list(ListQuery(MatchAllFilter)).toList()
+            }.exceptionOrNull().assert().isInstanceOf(WowProblemException::class.java)
+            // No default: a list naming no limit asks for every match, which the budget refuses, as over HTTP.
+            val refused = runCatching {
+                api(
+                    defaultListSize = 0
+                ).of(alice).snapshots<CartState>().list(ListQuery(MatchAllFilter)).toList()
+            }
+            (refused.exceptionOrNull() as WowProblemException).code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+            api(defaultListSize = 2).trusted().unbounded().snapshots<CartState>().list(ListQuery(MatchAllFilter))
+                .toList().assert().hasSize(3)
         }
-        (refused.exceptionOrNull() as WowProblemException).code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
-        api(defaultListSize = 2).trusted().unbounded().snapshots<CartState>().list(ListQuery(MatchAllFilter))
-            .toList().assert().hasSize(3)
-    }
 
     @Test
     fun `a cursor page that names no size should take the default list size, at most the budget's page size`(): Unit =

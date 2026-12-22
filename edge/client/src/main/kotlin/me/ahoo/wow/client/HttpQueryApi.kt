@@ -28,6 +28,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.requireUse
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -53,6 +54,7 @@ import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.schemaClassName
@@ -61,6 +63,7 @@ import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import me.ahoo.wow.spi.json.query.decode
 import me.ahoo.wow.spi.json.query.toEventStream
 import me.ahoo.wow.spi.json.query.toSnapshot
+import me.ahoo.wow.spi.read.defaultListSizeExceeded
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -205,7 +208,12 @@ internal class HttpQueryApi(
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
-            val items = envelopes.envelopeArray(ok(post(KIND_LIST, query)), LIST, KIND_LIST)
+            val answer = envelopes.envelopeObject(ok(post(KIND_LIST, query)), KIND_LIST, LIST)
+            val items = envelopes.arrayField(answer, LIST, KIND_LIST)
+            if (query.limit == null) {
+                val limited = envelopes.requiredField(answer, LIMITED, "boolean", KIND_LIST)
+                if (envelopes.requireBoolean(limited, LIMITED, KIND_LIST)) throw defaultSizeExceeded(items.size())
+            }
             emitAll(rowsOf(items, KIND_LIST).asFlow())
         }
 
@@ -385,6 +393,22 @@ internal class HttpQueryApi(
             )
         }
 
+        /** The refusal of a list that names no limit and that the peer cut at its default of [size] rows. */
+        private fun defaultSizeExceeded(size: Int): WowProblemException {
+            val violation = defaultListSizeExceeded(size)
+            val problem = FrameworkErrors.problemOf(FrameworkCodes.QUERY_INVALID, "${what()}: ${violation.message}")
+            return WowProblemException(
+                problem.code,
+                problem.status,
+                problem.retry,
+                problem.retryAfter,
+                problem.message.orEmpty(),
+                problem.result,
+                problem.cause,
+                listOf(violation),
+            )
+        }
+
         /** The rows of a [kind] query's [list], each read by [row]. */
         private fun rowsOf(list: ArrayNode, kind: String): List<R> =
             list.elements().map { row(envelopes.rowObject(it, kind)) }
@@ -503,6 +527,7 @@ internal class HttpQueryApi(
         private const val TOTAL = "total"
         private const val COUNT = "count"
         private const val LIST = "list"
+        private const val LIMITED = "limited"
         private const val ROWS = "rows"
         private const val EXACT = "exact"
         private const val NEXT_CURSOR = "nextCursor"

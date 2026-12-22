@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.read
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -70,6 +71,8 @@ import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.error.QueryError
+import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.policy.queryTenantOf
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryViolation
@@ -80,6 +83,7 @@ import me.ahoo.wow.spi.json.query.decode
 import me.ahoo.wow.spi.json.query.toEventStream
 import me.ahoo.wow.spi.json.query.toSnapshot
 import me.ahoo.wow.spi.read.TenantQueryApi
+import me.ahoo.wow.spi.read.defaultListSizeExceeded
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
@@ -97,8 +101,9 @@ import tools.jackson.databind.node.ObjectNode
  *   [revealsDisplay][QueryCaller.revealsDisplay] set; each keeps the other, and a handler's [SubscriptionQueries.revealed]
  *   keeps its tenant.
  * - A `list` that names no limit runs with the budget's list default ([defaultListSize], at most its list size), as over
- *   HTTP, and a `cursor` page that names no size with the same default, at most the budget's page size; a `stream`
- *   reads keyset chunks of [chunkSize].
+ *   HTTP, and is refused when it matches more ([defaultListSizeExceeded]), where HTTP answers it `limited`; a `cursor`
+ *   page that names no size runs with the same default, at most the budget's page size; a `stream` reads keyset chunks
+ *   of [chunkSize].
  * - A state read ([SnapshotQueries.state]) reads [latest] through the engine's [ReadFacade]: the caller's scope is
  *   checked against the state's (its owner only for an aggregate [QueryEngine.ownerships] says belongs to its owner), then the
  *   snapshot policies of its type, and it is masked and observed as the public port's state read is.
@@ -256,7 +261,14 @@ class InProcessQueryApi @InternalWowApi constructor(
             val caller = callerOf()
             val gateway = mapped(context) { gatewayOf(caller) }
             val default = gateway.entryPolicy.budget(caller.entry)?.listDefault(defaultListSize)
-            emitAll(gateway.list(query.withDefaultLimit(default), caller).mapped(context).map(row))
+            if (query.limit != null || default == null) {
+                emitAll(gateway.list(query, caller).mapped(context).map(row))
+            } else {
+                // Read whole before its first row, so nobody acts on a part of a list taken for every match.
+                val read = mapped(context) { gateway.listResult(query.withDefaultLimit(default), caller) }
+                if (read.limited) throw problemOf(defaultSizeExceeded(default), context)
+                emitAll(read.list.asFlow().map(row))
+            }
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
@@ -511,6 +523,11 @@ class InProcessQueryApi @InternalWowApi constructor(
     companion object {
         /** The list size a `list` that names none runs with by default, the public port's. */
         const val DEFAULT_LIST_SIZE: Int = 100
+
+        /** The refusal of a list that names no limit and matches more than its default of [size] rows. */
+        private fun defaultSizeExceeded(size: Int): RuntimeException = defaultListSizeExceeded(size).let {
+            QueryRequestException(it.message, it.code, it.path, problem = QueryErrors.INVALID)
+        }
 
         /** A typed row reads the whole record: a projection leaves out fields it needs. */
         private fun wholeRecords(query: Any) {

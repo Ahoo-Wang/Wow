@@ -51,6 +51,7 @@ import java.util.stream.Stream
  *
  * ```java
  * JavaTenantSnapshotQueries<OrderState> orders = JavaQueryApi.of(queryApi).of(caller).snapshots(OrderState.class);
+ * // Names no limit, so it fails when it matches more than the default list size: name one, or stream it.
  * List<Snapshot<OrderState>> open = orders.list(ListQuery.of(MatchAllFilter.INSTANCE));
  * Snapshot<OrderState> order = orders.state("order-1"); // null when there is none
  * // Read your writes: at version 3, the one the command answered, or later.

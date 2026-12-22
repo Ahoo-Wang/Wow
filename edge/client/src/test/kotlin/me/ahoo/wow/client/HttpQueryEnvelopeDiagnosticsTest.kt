@@ -125,7 +125,7 @@ class HttpQueryEnvelopeDiagnosticsTest {
                 .doesNotContain("12345")
         }
 
-        peer.reply(rawJson("""{"list":["$SECRET"]}"""))
+        peer.reply(rawJson("""{"list":["$SECRET"],"limited":false}"""))
         caught<IllegalStateException> {
             runBlocking { boxes.list(ListQuery(MatchAllFilter)).toList() }
         }.message.assert()
@@ -134,6 +134,18 @@ class HttpQueryEnvelopeDiagnosticsTest {
             .contains("row")
             .contains("got string")
             .doesNotContain(SECRET)
+    }
+
+    @Test
+    fun `a list that names no limit should fail when its answer does not say whether it is every match`() {
+        listOf("""{"list":[]}""" to "missing", """{"list":[],"limited":null}""" to "got null").forEach { (body, why) ->
+            peer.reply(rawJson(body))
+            caught<IllegalStateException> { runBlocking { boxes.list(ListQuery(MatchAllFilter)).toList() } }
+                .message.assert().contains(SNAPSHOT_PATH, "'limited'", why)
+        }
+        // One that names its limit asked for a part: nothing more is needed to read it.
+        peer.reply(rawJson("""{"list":[]}"""))
+        runBlocking { boxes.list(ListQuery(MatchAllFilter, limit = 1)).toList() }.assert().isEmpty()
     }
 
     @Test
