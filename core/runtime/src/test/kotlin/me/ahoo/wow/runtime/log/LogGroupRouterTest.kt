@@ -305,7 +305,6 @@ class LogGroupRouterTest {
         assertThrows<UnsupportedOperationException> { router.frontier(0) }
         assertThrows<UnsupportedOperationException> { router.heads(listOf(0)) }
         assertThrows<UnsupportedOperationException> { router.appendedElsewhere(mapOf(0 to 0L)) }
-        assertThrows<UnsupportedOperationException> { router.lineage(0) }
     }
 
     @Test

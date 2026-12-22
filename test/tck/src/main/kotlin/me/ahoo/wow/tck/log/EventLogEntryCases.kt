@@ -30,7 +30,6 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
@@ -296,20 +295,12 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         }
 
     @Test
-    fun `every partition is created with no parent at epoch 0, and keeps that lineage as entries land`(): Unit =
-        runBlocking {
-            val log = createLog(partitions = 4)
-            (0 until 4).forEach { log.lineage(it).assert().isEqualTo(PartitionLineage.ROOT) }
-            idsInPartitionZero(2, 4).forEach { log.append(stream(it, 1)) }
-            (0 until 4).forEach { log.lineage(it).assert().isEqualTo(PartitionLineage.ROOT) }
-            PartitionLineage.ROOT.parent.assert().isNull()
-            PartitionLineage.ROOT.epoch.assert().isZero()
-            assertThrows<IllegalArgumentException> { log.lineage(4) }
-            assertThrows<IllegalArgumentException> { log.lineage(-1) }
-            log.handedOff(0)
-            assertThrows<IllegalArgumentException> { log.handedOff(4) }
-            assertThrows<IllegalArgumentException> { log.handedOff(-1) }
-        }
+    fun `a hand-off is of one of the log's partitions`(): Unit = runBlocking {
+        val log = createLog(partitions = 4)
+        log.handedOff(0)
+        assertThrows<IllegalArgumentException> { log.handedOff(4) }
+        assertThrows<IllegalArgumentException> { log.handedOff(-1) }
+    }
 
     @Test
     fun `a partition count that is not a power of two dividing 4096 is refused`() {

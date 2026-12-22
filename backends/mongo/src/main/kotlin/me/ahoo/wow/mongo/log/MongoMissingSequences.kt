@@ -187,7 +187,7 @@ internal class MongoMissingSequences(
     }
 
     internal companion object {
-        /** Projection for [resolve]: the counter's open blocks alone, without `_id` or lineage fields. */
+        /** Projection for [resolve]: the counter's open blocks alone, without `_id` or the sequence. */
         private val BLOCKS_PROJECTION =
             Projections.fields(Projections.include(MongoSequencer.BLOCKS), Projections.excludeId())
 

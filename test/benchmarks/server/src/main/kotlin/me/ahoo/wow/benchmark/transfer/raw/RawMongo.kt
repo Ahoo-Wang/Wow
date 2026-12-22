@@ -183,9 +183,7 @@ class RawMongo(private val uri: String, private val databaseName: String) : Auto
                 database.getCollection(target).createIndex(index["key"] as Document, options)
             }
         }
-        database.getCollection(RAW_COUNTERS).insertMany(
-            List(partitions) { Document("_id", it).append(SEQUENCE, 0L).append("parent", null).append("epoch", 0) },
-        )
+        database.getCollection(RAW_COUNTERS).insertMany(List(partitions) { Document("_id", it).append(SEQUENCE, 0L) })
         sequencer = Sequencer(partitions)
         val first = snapshotTemplates.first()
         (0 until aggregates).chunked(PREPARE_BATCH).forEach { numbers ->

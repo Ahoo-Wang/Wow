@@ -28,7 +28,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.notAppendedAfter
 
@@ -36,7 +35,7 @@ import me.ahoo.wow.spi.log.notAppendedAfter
  * The log of a context whose aggregates are in several log groups, as its kernel and its readers by
  * aggregate see it: each call by aggregate goes to the log of the aggregate's group, [groups] for the types they name,
  * [default] for the others. A partition's entries are read per group, by the subscription runtime of each group, so
- * [tail], [head] and [lineage] are not served here: each group's log has its own sequences.
+ * [tail] and [head] are not served here: each group's log has its own sequences.
  *
  * Every group has the context's partitions; an append of streams of several groups appends each group's streams to
  * its own log, and the outcomes come back in the order of the streams. A group's log that throws once another group's
@@ -173,9 +172,6 @@ internal class LogGroupRouter(
 
     override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
         throw UnsupportedOperationException("Each log group is probed by its own log: its sequences are its own.")
-
-    override suspend fun lineage(partition: Int): PartitionLineage =
-        throw UnsupportedOperationException("Each log group has partitions of its own, and their lineage.")
 
     /** Every group's log is told: each gave the partition's owner sequences of its own. */
     override suspend fun handedOff(partition: Int) {

@@ -51,7 +51,6 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TailPacer
@@ -70,8 +69,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The log takes one collection per aggregate type, `wow_log__<context>__<aggregate>`; a context-level
  * collection holds one counter document per partition, so partitions, their sequences, leases and checkpoints stay
- * per context. A counter also holds its partition's lineage, `parent` (null) and `epoch` (0), which
- * [lineage] reads back, and the partition's open blocks.
+ * per context. A counter holds its partition's sequence and the partition's open blocks.
  *
  * **Appends**. An append is one `insertOne` acknowledged by a majority, at a sequence this node
  * allocated from a block it reserved on the partition's counter ([MongoSequencer]); no transaction. The unique keys
@@ -252,10 +250,7 @@ class MongoEventLog(
         val missing = (0 until partitions).filter { it !in existingIds }
         if (missing.isNotEmpty()) {
             collections.checkNoSurvivingEntries(counters, missing)
-            // Each counter carries its partition's lineage: no parent, epoch 0, reserved for the splits of 10.x.
-            for (partition in missing) {
-                upsertOnce(counters, partition, SEQUENCE to 0L, PARENT to null, EPOCH to 0)
-            }
+            missing.forEach(::createCounter)
         }
         val existing = counters.countDocuments()
         check(existing == partitions.toLong()) {
@@ -265,11 +260,14 @@ class MongoEventLog(
         collections.ensureServed()
     }
 
-    /** Inserts the document [id] of [collection] with [fields] unless it exists; a concurrent insert wins. */
-    private fun upsertOnce(collection: MongoCollection<Document>, id: Any, vararg fields: Pair<String, Any?>) {
+    /** Creates the counter of [partition] at sequence 0 unless it exists; a concurrent insert wins. */
+    private fun createCounter(partition: Int) {
         try {
-            val insert = Updates.combine(fields.map { (field, value) -> Updates.setOnInsert(field, value) })
-            collection.updateOne(Filters.eq(ID, id), insert, UpdateOptions().upsert(true))
+            counters.updateOne(
+                Filters.eq(ID, partition),
+                Updates.setOnInsert(SEQUENCE, 0L),
+                UpdateOptions().upsert(true),
+            )
         } catch (raced: MongoWriteException) {
             if (!raced.isDuplicateKey()) {
                 throw raced
@@ -513,22 +511,6 @@ class MongoEventLog(
     }
 
     /**
-     * The lineage of [partition] from its counter document: its `parent` (null for a partition the log was created
-     * with) and `epoch`.
-     */
-    override suspend fun lineage(partition: Int): PartitionLineage {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-        return dispatcher.mongo {
-            val counter = checkNotNull(
-                committedCounters.find(Filters.eq(ID, partition)).projection(LINEAGE_PROJECTION).first(),
-            ) {
-                "The log of $context has no counter of partition $partition."
-            }
-            PartitionLineage.of(counter.getInteger(PARENT), counter.getInteger(EPOCH))
-        }
-    }
-
-    /**
      * The highest sequence of a stream in [partition], in one aggregation over the collections this log knows; a
      * placeholder is no stream, and a reader that reads the tail up to the head waits for a stream there. The counter
      * is the blocks reserved, not the streams written. A stream may still land below it, in an open block: another
@@ -538,7 +520,7 @@ class MongoEventLog(
      * The aggregation also reads the context's registry: a collection another node registered since this log last
      * read it (a new aggregate type's first commit, written by the partition's previous owner) makes it read the
      * registry again and look once more, so the head never misses the streams of a collection it has not seen yet.
-     * It starts from the partition's counter: a partition without one is refused, as [lineage] refuses it.
+     * It starts from the partition's counter: a partition without one is refused.
      */
     override suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
@@ -580,9 +562,6 @@ class MongoEventLog(
         const val PARTITIONS_MARKER = "#partitions"
         const val PARTITIONS = "partitions"
 
-        /** The lineage fields of a partition's counter document. */
-        const val PARENT = "parent"
-        const val EPOCH = "epoch"
         const val AGGREGATE = "aggregate"
         const val BRANCH = "branch"
         const val HEAD = "head"
@@ -691,9 +670,5 @@ class MongoEventLog(
 
         /** A stream's facts: every field but the transport. */
         val FACTS: Bson = Projections.exclude(TRANSPORT)
-
-        /** Projection for [lineage]: parent and epoch alone, leaving out the counter's `blocks` array. */
-        private val LINEAGE_PROJECTION: Bson =
-            Projections.fields(Projections.include(PARENT, EPOCH), Projections.excludeId())
     }
 }
