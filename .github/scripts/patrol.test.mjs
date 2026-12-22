@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isCode, patrol, results, RESULTS } from './patrol.mjs';
+import { isCode, patrol, RAISED, results, RESULTS } from './patrol.mjs';
 import { isFix, PATROL } from './release-admission.mjs';
 
 const NOW = Date.parse('2027-01-20T06:30:00Z');
@@ -28,6 +28,13 @@ const pull = (number, overrides = {}) => ({
 const FIXES = Array.from({ length: 100 }, (_, n) =>
   pull(n + 1000, { title: 'fix(kernel): x' }),
 );
+/** What a patrol leaves behind. */
+const DONE = {
+  title: 'Patrol since x',
+  body: PATROL.questions.map(q => `## ${q}\n\nYes.\n`).join('\n'),
+  state: 'CLOSED',
+  stateReason: 'COMPLETED',
+};
 const file = (path, additions = 1) => ({ path, additions, deletions: 0 });
 
 /** The issue that a patrol opens, or undefined; `asked` collects the questions. */
@@ -61,8 +68,8 @@ function opened({
 
 test('a patrol is due 7 days and 100 fixes after the last one was closed as completed', () => {
   const closed = (closedAt, stateReason = 'COMPLETED') => ({
+    ...DONE,
     number: 1,
-    state: 'CLOSED',
     stateReason,
     createdAt: closedAt,
     closedAt,
@@ -99,13 +106,28 @@ test('a patrol is due 7 days and 100 fixes after the last one was closed as comp
     ],
     [
       'one is open',
-      { patrols: [{ number: 2, state: 'OPEN', stateReason: '' }] },
+      { patrols: [{ ...DONE, number: 2, state: 'OPEN', stateReason: '' }] },
     ],
     [
       'one that left a question open is none',
       {
         patrols: [
-          { ...closed('2027-01-15T00:00:00Z'), body: PATROL.unanswered },
+          {
+            ...closed('2027-01-15T00:00:00Z'),
+            body: `${DONE.body}\n${PATROL.unanswered}`,
+          },
+          { ...closed('2027-01-16T00:00:00Z'), body: '' },
+          { ...closed('2027-01-17T00:00:00Z'), title: 'Rule: x' },
+          closed('2027-01-02T00:00:00Z'),
+        ],
+      },
+      '2027-01-02',
+    ],
+    [
+      'another open issue with the label holds up none',
+      {
+        patrols: [
+          { ...DONE, number: 2, title: 'Rule: x', state: 'OPEN' },
           closed('2027-01-02T00:00:00Z'),
         ],
       },
@@ -167,6 +189,9 @@ test('the issue lists what the patrol reads, by number', () => {
         files: source(400),
         body: 'Review: deep abcdef1 2 https://github.com/a/b/pull/13#x',
       }),
+      // Merged before the line had to carry the link: the largest all the same.
+      pull(16, { files: source(500), body: 'Review: deep abcdef1 1' }),
+      pull(17, { files: [file('RELEASING.md')] }),
       pull(14, { files: [file('.github/file-size-ratchet.json')] }),
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
     ],
@@ -195,25 +220,29 @@ test('the issue lists what the patrol reads, by number', () => {
       '#22',
       '#23',
     ],
-    'Reviews that found something of medium or above': ['#13'],
-    'New, changed or deleted rules and Skills': ['#10', '#11'],
+    'Reviews that found something of medium or above': ['#13', '#16'],
+    'New, changed or deleted rules and Skills': ['#10', '#11', '#17'],
     'Lowered review levels': ['#1'],
     'The largest that asked for a deep, a quick and no review': [
-      '#13',
+      '#16',
       '#3',
       '#4',
     ],
     'Breaking changes that touched no design page': ['#5'],
-    'Changes of a limit or an exception list': ['#7', '#8', '#14'],
+    'Changes of a limit or an exception list': ['#7', '#8', '#14', '#15'],
   });
+  assert.match(body, /\n- #16: deep\n- #3: quick\n- #4: none\n/);
   // Each question waits for its answer, and nothing else says that it does:
   // an issue that holds the word does not count as a patrol.
   const asks = sections.filter(([heading]) => heading.endsWith('?'));
-  assert.equal(asks.length, 6);
+  assert.deepEqual(
+    asks.map(([heading]) => heading),
+    PATROL.questions,
+  );
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^115 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^117 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
@@ -296,9 +325,8 @@ test('each patrol puts its row under those of the patrols before', () => {
   );
 
   const done = (number, createdAt, closedAt, body) => ({
+    ...DONE,
     number,
-    state: 'CLOSED',
-    stateReason: 'COMPLETED',
     createdAt,
     closedAt,
     body,
@@ -309,7 +337,7 @@ test('each patrol puts its row under those of the patrols before', () => {
         9,
         '2027-01-04T00:00:00Z',
         '2027-01-06T00:00:00Z',
-        'somebody took the table out',
+        DONE.body, // somebody took the table out
       ),
       done(
         8,
@@ -325,6 +353,28 @@ test('each patrol puts its row under those of the patrols before', () => {
     '| 2027-01-04 | 100 | 0% | - | - | - |',
   ]);
   assert.match(second.body, /the two patrols before this one #8 #9: /);
+});
+
+test('what sends somebody to raise an issue gives it a title the patrol looks for', () => {
+  const read = path =>
+    readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const [rule, decision, skill] = RAISED;
+  assert.ok(read('AGENTS.md').includes(`\`${rule}<`));
+  assert.ok(
+    read('.github/ISSUE_TEMPLATE/owner_decision.md').includes(
+      `title: "${decision}"`,
+    ),
+  );
+  const skills = JSON.parse(read('skills/plugins.json')).plugins.flatMap(
+    ({ skills: some }) => some.include ?? some,
+  );
+  assert.ok(skills.length >= 7);
+  for (const path of [
+    ...skills.map(name => `skills/${name}/SKILL.md`),
+    'documentation/docs/en/start/skills.md',
+    'documentation/docs/zh/start/skills.md',
+  ])
+    assert.ok(read(path).includes(`\`${skill}<`), path);
 });
 
 test('a fix is told by its title', () => {
@@ -343,7 +393,7 @@ function script({ patrols = [], pulls = [] }, ...args) {
     `#!/bin/sh
 echo "$*" >> '${asked}'
 case "$*" in
-  'issue list --label'*) echo '${JSON.stringify(patrols)}' ;;
+  'issue list --label'*) printf '%s' '${JSON.stringify(patrols)}' ;;
   'issue list'*) echo '[]' ;;
   'pr list'*) echo '${JSON.stringify(pulls)}' ;;
 esac
@@ -367,12 +417,7 @@ esac
 
 test('the script opens the issue, and asks for every pull request since the last patrol', () => {
   const closedAt = '2026-01-01T00:00:00Z';
-  const last = {
-    number: 1,
-    state: 'CLOSED',
-    stateReason: 'COMPLETED',
-    createdAt: closedAt,
-  };
+  const last = { ...DONE, number: 1, createdAt: closedAt };
   const { asked } = script({
     patrols: [{ ...last, closedAt }],
     pulls: FIXES,

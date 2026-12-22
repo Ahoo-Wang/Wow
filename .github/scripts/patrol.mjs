@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { cli } from './nightly-issues.mjs';
 import { review } from './pr-rules.mjs';
 import { readProjectVersion } from './project-version.mjs';
-import { isFix, PATROL } from './release-admission.mjs';
+import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 // Opens the patrol's issue when one is due, with the pull requests it has to
 // read (CONTRIBUTING.md, "How the rules correct themselves"). Which paths hold
@@ -37,41 +37,23 @@ export const RESULTS = {
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
-  /(^|\/)(AGENTS|CONTRIBUTING|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
+  /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
 
-/** Limits and the lists of exceptions from a check, wherever they are. */
+/** Limits, the scripts that hold most of them, and the lists of exceptions from a check. */
 const LIMIT =
-  /^test\/(architecture|mutations)\/|^config\/|^codecov\.yml$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt|mjs)$/i;
+  /^test\/(architecture|mutations)\/|^config\/|^codecov\.yml$|^(\.github\/|typescript\/[^/]+\/)?scripts\/(?!test_)(?!.*\.test\.)|\/vitest\.config\.ts$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt)$/i;
 
 /** The titles of the issues by which what is wrong with a rule comes up. */
-const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
+export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
 
-/** What a patrol answers. Its issue counts once none is left as it was. */
-const questions = (before, since) => [
-  [
-    'What becomes of each issue listed below?',
-    'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When none is listed, ask the owner what had to be said twice.',
-  ],
-  [
-    'Did the two kinds corrected last time come back?',
-    'Run the search that was written down for each.',
-  ],
-  [
-    'Which two kinds of mistakes weigh most now?',
-    'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it.',
-  ],
-  [
-    'Did the rules and Skills changed before do what was promised?',
-    `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it. For a rule that went: did its mistake come back?`,
-  ],
-  [
-    'Are we nearer the goal?',
-    `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
-  ],
-  [
-    'Did the rulers hold?',
-    'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
-  ],
+/** How each question of a patrol is answered, in the order of PATROL.questions. */
+const answering = (before, since) => [
+  'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When none is listed, ask the owner what had to be said twice.',
+  'Run the search that was written down for each.',
+  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it.',
+  `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it. For a rule that went: did its mistake come back?`,
+  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
+  'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
 ];
 
 /** A change of code, by its title: what the results are counted over. */
@@ -138,15 +120,13 @@ export function patrol({
   const { label } = PATROL;
   const ask = command => JSON.parse(gh(...command.split(' ')));
 
+  // Any other issue with the label is somebody's mistake, and holds up none.
   const patrols = ask(
-    `issue list --label ${label} --state all --json number,state,stateReason,createdAt,closedAt,body`,
-  );
+    `issue list --label ${label} --state all --json number,title,state,stateReason,createdAt,closedAt,body`,
+  ).filter(({ title }) => title.startsWith(PATROL.title));
   const open = patrols.find(({ state }) => state === 'OPEN');
   const done = patrols
-    .filter(
-      ({ stateReason, body }) =>
-        stateReason === 'COMPLETED' && !body?.includes(PATROL.unanswered),
-    )
+    .filter(issue => issue.stateReason === 'COMPLETED' && isAnswered(issue))
     .sort((a, b) => a.closedAt.localeCompare(b.closedAt));
   const last = done.at(-1);
   // Due after the last one was done; what merged meanwhile is not lost.
@@ -198,12 +178,13 @@ export function patrol({
     ),
   );
   const list = (heading, found) =>
-    `\n## ${heading}\n\n${found.map(({ number }) => `- #${number}`).join('\n') || 'None.'}`;
+    `\n## ${heading}\n\n${found.map(({ number, note = '' }) => `- #${number}${note}`).join('\n') || 'None.'}`;
   const largest = ['deep', 'quick', 'none'].flatMap(asked =>
     changes
-      .filter(({ level, verdict }) => level === asked && verdict === 'pass')
+      .filter(({ level, verdict }) => level === asked && verdict !== 'lowered')
       .sort((a, b) => b.lines - a.lines)
-      .slice(0, 1),
+      .slice(0, 1)
+      .map(change => ({ ...change, note: `: ${asked}` })),
   );
 
   // GitHub gives at most 1,000 runs to one question, so each day is asked for.
@@ -225,15 +206,16 @@ export function patrol({
     RESULTS.first,
   ];
 
-  const title = `Patrol since ${since.slice(0, 10)}`;
+  const title = `${PATROL.title}${since.slice(0, 10)}`;
   const body = [
     `${pulls.length} pull requests merged since ${since}, and ${fixes} of them are fixes (GitHub's search gives 1,000 at most). To list the fixes:\n`,
     '```bash',
     `gh pr list --state merged --base main --limit 1000 --search '${merged} fix in:title'`,
     '```\n',
     'What to do with them is in CONTRIBUTING.md, "How the rules correct themselves". Answer each question in its place here, and close this as completed: it is the record, and the next patrol counts from the day this was opened.',
-    ...questions(done.slice(-2), since).map(
-      ([question, how]) => `\n## ${question}\n\n${how}\n\n${PATROL.unanswered}`,
+    ...answering(done.slice(-2), since).map(
+      (how, n) =>
+        `\n## ${PATROL.questions[n]}\n\n${how}\n\n${PATROL.unanswered}`,
     ),
     `\n## ${RESULTS.heading}\n`,
     ...RESULTS.head,

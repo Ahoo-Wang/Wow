@@ -285,6 +285,16 @@ test('a refusal names the files and the lines to write, as the template and CONT
   );
   assert.equal(judge(SPI, `Review: deep eccdb011dc 2 ${REPORT}`).findings, 2);
   assert.equal(judge(SPI, 'Review: none only a move').findings, undefined);
+  // A later line does not take back what an earlier one found.
+  assert.equal(
+    judge(SPI, 'Review: quick eccdb011dc 5\nReview: deep a0920c5140 0')
+      .findings,
+    5,
+  );
+  assert.match(
+    judge(SPI, 'Review: quick eccdb011dc 2').message,
+    /so a deep one follows/,
+  );
   const { message } = judge(SPI, 'Review: quick eccdb011dc');
   assert.match(message, /Its body says "Review: quick eccdb011dc"\.\n/);
   const [quick, ...lowered] = message.match(/^Review: .*$/gm);

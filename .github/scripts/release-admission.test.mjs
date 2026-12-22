@@ -864,30 +864,42 @@ const record = (days, extra) => ({
   ...extra,
 });
 
+const ANSWERED = PATROL.questions.map(q => `## ${q}\n\nYes.\n`).join('\n');
+const patrolled = (days, extra) =>
+  record(days, { title: 'Patrol since x', body: ANSWERED, ...extra });
+
 test('the patrol refuses a week after 7 days and 100 merged fixes, whichever came last, or after 28 days', () => {
   const merged = (count, days, subject = 'fix(runtime): x (#1)') =>
     Array.from({ length: count }, () => ({ date: daysAgo(days), subject }));
   for (const [name, patrols, commits, overdue] of [
-    ['closed 13 days ago', [record(13)], merged(500, 12), false],
-    ['closed 14 days ago', [record(14)], merged(500, 13), true],
-    ['the newest counts', [record(3), record(40)], merged(500, 39), false],
-    ['99 fixes', [record(34)], merged(99, 33), false],
-    ['no fix at all, for 35 days', [record(35)], [], true],
+    ['closed 13 days ago', [patrolled(13)], merged(500, 12), false],
+    ['closed 14 days ago', [patrolled(14)], merged(500, 13), true],
+    [
+      'the newest counts',
+      [patrolled(3), patrolled(40)],
+      merged(500, 39),
+      false,
+    ],
+    ['99 fixes', [patrolled(34)], merged(99, 33), false],
+    ['no fix at all, for 35 days', [patrolled(35)], [], true],
     [
       'the 100th merged 6 days ago',
-      [record(34)],
+      [patrolled(34)],
       [...merged(1, 6), ...merged(99, 33)],
       false,
     ],
     [
       'one that left a question open is no patrol',
-      [record(2, { body: `x\n${PATROL.unanswered}` }), record(20)],
+      [
+        patrolled(2, { body: `${ANSWERED}\n${PATROL.unanswered}` }),
+        patrolled(20),
+      ],
       merged(500, 19),
       true,
     ],
     [
       'only fixes count, and no update of a dependency',
-      [record(34)],
+      [patrolled(34)],
       [
         ...merged(300, 31, 'refactor(fix): x'),
         ...merged(300, 32, 'fix(deps): update spring'),
@@ -895,10 +907,20 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
       ],
       false,
     ],
-    ['fixes before it do not count', [record(30)], merged(500, 31), false],
+    [
+      'nor is an empty one, or another issue with its label',
+      [
+        patrolled(2, { body: null }),
+        patrolled(2, { title: 'Rule: x' }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    ['fixes before it do not count', [patrolled(30)], merged(500, 31), false],
     [
       'one given up is no patrol',
-      [record(2, { state_reason: 'not_planned' }), record(20)],
+      [patrolled(2, { state_reason: 'not_planned' }), patrolled(20)],
       merged(500, 19),
       true,
     ],
@@ -1127,7 +1149,7 @@ function release(
   const github = {
     [`releases/tags/v${version}`]: { body: '## Breaking\n\nNone.' },
     [BREAKING]: [],
-    [PATROLS]: [record(3)],
+    [PATROLS]: [patrolled(3)],
     [NIGHTLY]: { workflow_runs: [{ head_sha: sha, conclusion: 'failure' }] },
     [READ_THROUGHS]: [record(3, { title: `Read-through: ${version}` })],
     [VIOLATIONS]: [{ number: 3, state: 'closed' }],
@@ -1242,7 +1264,7 @@ test('each rule refuses the versions it binds and no other, before any run is st
   for (const [name, world, refused, admitted, reason] of [
     [
       'an overdue patrol',
-      { commits: fixes, answers: { [PATROLS]: [record(30)] } },
+      { commits: fixes, answers: { [PATROLS]: [patrolled(30)] } },
       [MINOR, '10.1.0-rc.2'],
       ['10.1.0-beta.1', '10.0.1'],
       /the patrol is overdue/,

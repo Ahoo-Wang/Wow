@@ -63,7 +63,7 @@ import {
 //    BREAKING CHANGE footer.
 // 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
 //    themselves"). Its record is the issue labelled `patrol`, closed as
-//    completed.
+//    completed with every question answered.
 // 6. The nightly has finished on main within two days of a commit that merged,
 //    and the read-through is on record: an issue titled `Read-through:
 //    <version>` and labelled `read-through`, closed as completed.
@@ -465,9 +465,24 @@ export const PATROL = {
   // Then it is due however few fixes there were.
   atMost: 28,
   since: '2026-12-22T00:00:00Z',
+  title: 'Patrol since ',
   // What stands under a question of its issue until somebody answers it.
   unanswered: '_unanswered_',
+  questions: [
+    'What becomes of each issue listed below?',
+    'Did the two kinds corrected last time come back?',
+    'Which two kinds of mistakes weigh most now?',
+    'Did the rules and Skills changed before do what was promised?',
+    'Are we nearer the goal?',
+    'Did the rulers hold?',
+  ],
 };
+
+/** Whether an issue with the patrol's label is the patrol's own, and answers every question. */
+export const isAnswered = ({ title, body }) =>
+  title.startsWith(PATROL.title) &&
+  PATROL.questions.every(question => body?.includes(`## ${question}`)) &&
+  !body.includes(PATROL.unanswered);
 
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
 export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
@@ -483,7 +498,7 @@ export function requirePatrol(patrols, commits, now) {
   const last =
     patrols
       .filter(isRecord)
-      .filter(({ body }) => !body?.includes(PATROL.unanswered))
+      .filter(isAnswered)
       .map(issue => issue.closed_at)
       .sort()
       .at(-1) ?? PATROL.since;

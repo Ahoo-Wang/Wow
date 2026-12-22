@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { readProjectVersion } from './project-version.mjs';
 
-// PR Safety holds two things on every pull request (CONTRIBUTING.md): the review
-// line of its body, and that no rule file or design page over its limit grows.
+// PR Safety holds two things on every pull request: the review line of its body
+// (CONTRIBUTING.md, "Who reviews"), and that no rule file or design page over its limit grows.
 //
 // pr-safety.sh runs this from the base commit, with `{pr, files}` on stdin as
 // GitHub answered them. The pull request is never checked out or run: its body
@@ -128,13 +128,16 @@ export function review({ files, body, bot }, version) {
       .matchAll(/^[ \t\d.>#-]*Review:(.*)$/gim),
   ].map(([, words]) => words.trim().toLowerCase());
   const line = said.at(-1);
-  const [, given, findings] =
-    /^(quick|deep) [0-9a-f]{7,40},? (\d+)\b/.exec(line) ?? [];
+  const READ = /^(quick|deep) [0-9a-f]{7,40},? (\d+)\b/;
+  const [, given, count] = READ.exec(line) ?? [];
+  // A line that takes an earlier one's place does not take its findings back.
+  const findings =
+    given && Math.max(...said.map(words => Number(READ.exec(words)?.[2] ?? 0)));
   const needed = said.some(words => /^quick [0-9a-f]+,? 0*[1-9]/.test(words))
     ? 'deep'
     : level;
   // The reader is gone by the time a patrol asks what was found.
-  const linked = !Number(findings) || /https:\/\/\S+/.test(line);
+  const linked = !Number(count) || /https:\/\/\S+/.test(line);
   const lowered = new RegExp(`^none,? (${LOWERED.join('|')})([.:]|$)`);
   const verdict =
     linked &&
@@ -157,33 +160,28 @@ export function review({ files, body, bot }, version) {
       `"Review: ${line}" takes the place of a ${level} review, and the patrol reads each. What asks for it:`,
       ...because,
     ],
-    refused: linked
-      ? [
-          `This change asks for a ${level} review (CONTRIBUTING.md, "Who reviews"):`,
-          ...because,
-          line === undefined
-            ? 'Its body has no line that starts with "Review:", outside comments.'
-            : `Its body says "Review: ${line}".`,
-          needed === level
-            ? 'Once somebody who did not write it has read it, the body carries:'
-            : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
-          `Review: ${needed} <commit> <findings of medium or above> <link to the report, when there are any>`,
-          'A change that is nothing but a move, a rename or comments carries one of these instead:',
-          ...LOWERED.map(reason => `Review: none ${reason}`),
-        ]
-      : [
-          'Its review found something of medium or above. Post the report on the pull request and end the line with the link to it, since nobody can ask the reader later:',
-          `Review: ${given} <commit> ${findings} <link>`,
-        ],
+    refused:
+      linked || LEVELS.indexOf(given) < LEVELS.indexOf(needed)
+        ? [
+            `This change asks for a ${level} review (CONTRIBUTING.md, "Who reviews"):`,
+            ...because,
+            line === undefined
+              ? 'Its body has no line that starts with "Review:", outside comments.'
+              : `Its body says "Review: ${line}".`,
+            needed === level
+              ? 'Once somebody who did not write it has read it, the body carries:'
+              : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
+            `Review: ${needed} <commit> <findings of medium or above> <link to the report, when there are any>`,
+            'A change that is nothing but a move, a rename or comments carries one of these instead:',
+            ...LOWERED.map(reason => `Review: none ${reason}`),
+          ]
+        : [
+            'Its review found something of medium or above. Post the report on the pull request and end the line with the link to it, since nobody can ask the reader later:',
+            `Review: ${given} <commit> ${count} <link>`,
+          ],
   }[verdict].join('\n');
-  // How many findings the reader had, or undefined when nobody else read it.
-  return {
-    level,
-    lines,
-    verdict,
-    message,
-    findings: given && Number(findings),
-  };
+  // `findings` is undefined when nobody else read it.
+  return { level, lines, verdict, message, findings };
 }
 
 /** KiB a rule file or a design page may have; the first that matches counts. */

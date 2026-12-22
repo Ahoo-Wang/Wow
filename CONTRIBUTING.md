@@ -50,7 +50,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 | Level | Change | Review |
 |---|---|---|
 | deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exception lists, check scripts | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
@@ -107,7 +107,7 @@ A mistake made once must not come back because nobody remembered it, and a rule 
 |---|---|---|---|---|
 | Every pull request | opened, pushed or its body edited | CI and PR Safety | the session that wrote it | without a result of the required checks nothing merges |
 | Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again | `main` moved and no nightly finished for two days: no `x.Y.0` |
-| Patrol | 7 days and 100 merged fixes, or 28 days, after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | at most two `Rule:` issues to correct first, each closed when its check, or the change or deletion of its rule, is merged | overdue by 7 days: no `x.Y.0` and no candidate |
+| Patrol | 7 days and 100 merged fixes, or 28 days, after the last; a script opens its issue | the script lists; a session sorts by kind, with numbers | at most two `Rule:` issues to correct first, each closed when its check is merged or, if the rule was wrong, its change | overdue by 7 days: no `x.Y.0` and no candidate |
 | A rule met at work | somebody finds one, or a Skill, wrong, missing or useless, or a kind of mistake no check holds | whoever meets it | that session, with proof; else a `Rule:` issue for the patrol; what only the owner settles, an "Ask the owner" issue, open until the answer is carried out | the patrol, when it finds none, asks the owner what had to be said twice |
 | Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
@@ -127,6 +127,6 @@ What an `x.Y.0` needs is in [RELEASING.md](RELEASING.md#what-a-version-must-have
 
 **Deleting.** That a check never fired is no reason to delete it: put back the defect it guards against. If it turns red, keep it; if not, repair it. A false alarm is a defect, so a new check brings cases it must let through, taken from an existing list. Once a check holds a rule, the text goes and the check's name stays.
 
-**Keeping the ruler honest.** Tighten freely. Loosening says why in the same pull request, and the patrol reads each; what the owner alone may loosen is in AGENTS.md.
+**Keeping the ruler honest.** Tighten freely. Loosening says why in its pull request, and the patrol reads each; what the owner alone may loosen is in AGENTS.md.
 
 **For the owner.** What the patrol needs decided it asks in "Ask the owner" issues, at most three, linked at the top of its own.
