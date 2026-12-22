@@ -29,7 +29,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
 /**
  * The built-in `reservation` subscription of one bounded [context]: confirms the keys a
  * committed entry reserved (held already or not), then releases the keys it released, as the kernel records them in
- * the entry's transport ([me.ahoo.wow.spi.log.Transport.reservations], [me.ahoo.wow.spi.log.Transport.releases]).
+ * the stream itself ([me.ahoo.wow.spi.log.EventStreamRecord.keyChanges]).
  * The kernel's after-append actions are only the fast path; this subscription applies them when they never ran,
  * because the process crashed between the append and them, they failed, or the append was answered unknown, so a
  * committed fact keeps a key it gave up for no longer than the subscription takes to reach it. Its pending
@@ -38,8 +38,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *
  * Register [subscription] in the context's [me.ahoo.wow.runtime.subscription.SubscriptionRuntime]: it then runs on
  * each partition's owner, checkpoints and parks like any subscription. A store that keeps failing parks the
- * aggregate; retrying it reads the aggregate's entries again with their transport
- * ([me.ahoo.wow.spi.log.EventLog.readEntries]) and applies what is left.
+ * aggregate; retrying it reads the aggregate's streams again and applies what is left.
  *
  * - **Owner and scope**: the entry's aggregate, field by field, and the key's scope in its context and tenant (or
  *   across tenants for a system key, [ReservationScope.of]), as the kernel reserves.
@@ -76,9 +75,9 @@ class ReservationSubscription(
     )
 
     private suspend fun apply(entry: SubscribedEntry) {
-        val transport = entry.transport ?: return
+        val changes = entry.stream.keyChanges ?: return
         val owner = entry.ref
-        for (key in transport.reservations) {
+        for (key in changes.reserved) {
             val scope = ReservationScope.of(owner, key)
             val outcome = store.confirm(scope, key.key, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
@@ -89,7 +88,7 @@ class ReservationSubscription(
                 observer.observed(ObservedEvent.ReservationLost(context))
             }
         }
-        for (key in transport.releases) {
+        for (key in changes.released) {
             store.release(ReservationScope.of(owner, key), key.key, owner, entry.version)
         }
     }

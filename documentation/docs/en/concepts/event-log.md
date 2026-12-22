@@ -26,9 +26,10 @@ An entry of the log is one event stream: the events one command produced, with t
 | Request | the command id, the request id and the command type that produced the events |
 | Who | the operator the commit is recorded under, the owner and space of the aggregate after the commit, and the request facts admission allowed through |
 | Causation | the root command of the chain and the direct cause, for commands a saga sent |
+| Keys | the [reserved keys](../guide/unique-keys) the decision took and those it gave up; no query shows them |
 | Time | the commit time |
 
-Beside the facts, an entry can carry transport data: what an open wait needs to be completed, reservations to confirm, trace context. Transport data only helps delivery. Domain code and queries never see it, and migration and replay drop it.
+Beside the facts, an entry can carry transport data: what an open wait needs to be completed, and trace context. Transport data only helps delivery, and nothing correct depends on it: domain code and queries never see it, and migration and replay drop it.
 
 ## Versions
 

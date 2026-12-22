@@ -41,9 +41,9 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
@@ -217,25 +217,25 @@ class KernelReservationTest {
     }
 
     @Test
-    fun `every key an attempt reserved travels with its entry, one its aggregate already held confirmed too`(): Unit =
+    fun `every key an attempt reserved is a fact of its stream, one its aggregate already held confirmed too`(): Unit =
         runTest {
             register("u-1", "ahoo")
             register("u-1", "ahoo")
             val entries = log.tail(0).take(2).toList()
             // The first attempt reserved the key pending; the second found it confirmed and confirms it again.
-            val carried = Transport(reservations = listOf(ReservationKey(NAMES, "ahoo")))
-            entries[0].decodedTransport.assert().isEqualTo(carried)
-            entries[1].decodedTransport.assert().isEqualTo(carried)
+            val changed = KeyChanges(reserved = listOf(ReservationKey(NAMES, "ahoo")))
+            entries.map { it.stream.keyChanges }.assert().containsExactly(changed, changed)
+            entries.map { it.transport }.assert().containsExactly(null, null)
             find("ahoo")?.version.assert().isEqualTo(2)
         }
 
     @Test
-    fun `every key a decision reserves, held already or not, travels with its entry and is confirmed at it`(): Unit =
+    fun `every key a decision reserves, held already or not, is a fact of its stream and confirmed at it`(): Unit =
         runTest {
             register("u-1", "ahoo")
             execute("u-1", RegisterBoth("ahoo", "bob")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            log.tail(0).take(2).toList()[1].decodedTransport.assert().isEqualTo(
-                Transport(reservations = listOf(ReservationKey(NAMES, "ahoo"), ReservationKey(NAMES, "bob"))),
+            log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
+                KeyChanges(reserved = listOf(ReservationKey(NAMES, "ahoo"), ReservationKey(NAMES, "bob"))),
             )
             find("ahoo")?.version.assert().isEqualTo(2)
             find("bob")?.version.assert().isEqualTo(2)
@@ -289,7 +289,7 @@ class KernelReservationTest {
         val refused = execute("u-1", Claim("bob")) as CommandOutcome.Committed
         refused.rejection!!.code.assert().isEqualTo("test.user.refused")
         // Its entry carries no key, so the reservation subscription has nothing to confirm.
-        log.tail(0).take(2).toList()[1].transport.assert().isNull()
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
         find("bob").assert().isNull()
         register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
@@ -298,7 +298,7 @@ class KernelReservationTest {
     fun `a rejection that commits events carries none of the keys its decision released`(): Unit = runTest {
         register("u-1", "ahoo")
         (execute("u-1", Drop("not now")) as CommandOutcome.Committed).rejection.assert().isNotNull()
-        log.tail(0).take(2).toList()[1].transport.assert().isNull()
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
         find("ahoo")!!.confirmed.assert().isTrue()
         // So in a batch, whose commands commit with one append.
         val batch = kernel.executeBatch(
@@ -306,7 +306,7 @@ class KernelReservationTest {
             listOf(QueuedCommand(Command("c-batch", "r-batch", model.type.ref("t", "u-1"), Drop("still not")))),
         )
         ((batch.single() as BatchOutcome.Done).outcome as CommandOutcome.Committed).rejection.assert().isNotNull()
-        log.tail(0).take(3).toList()[2].transport.assert().isNull()
+        log.tail(0).take(3).toList()[2].stream.keyChanges.assert().isNull()
         find("ahoo")!!.owner.assert().isEqualTo(model.type.ref("t", "u-1"))
     }
 
@@ -328,8 +328,8 @@ class KernelReservationTest {
         register("u-2", "root", tenant = "tenant-b").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         reservations.find(ReservationScope(model.type, ReservationScope.SYSTEM_TENANT, NAMES), "root")?.owner
             .assert().isEqualTo(model.type.ref("tenant-a", "u-1"))
-        log.tail(0).take(1).toList().single().decodedTransport
-            .assert().isEqualTo(Transport(reservations = listOf(ReservationKey(NAMES, "root", system = true))))
+        log.tail(0).take(1).toList().single().stream.keyChanges
+            .assert().isEqualTo(KeyChanges(reserved = listOf(ReservationKey(NAMES, "root", system = true))))
     }
 
     @Test
@@ -368,10 +368,10 @@ class KernelReservationTest {
         execute("u-1", Rename("new")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         find("old").assert().isNull()
         find("new")!!.confirmed.assert().isTrue()
-        log.tail(0).take(2).toList()[1].decodedTransport.assert().isEqualTo(
-            Transport(
-                reservations = listOf(ReservationKey(NAMES, "new")),
-                releases = listOf(ReservationKey(NAMES, "old"))
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
+            KeyChanges(
+                reserved = listOf(ReservationKey(NAMES, "new")),
+                released = listOf(ReservationKey(NAMES, "old")),
             ),
         )
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)

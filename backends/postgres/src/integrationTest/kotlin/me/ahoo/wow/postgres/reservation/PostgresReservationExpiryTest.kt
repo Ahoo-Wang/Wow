@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.reservation
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -58,7 +59,8 @@ class PostgresReservationExpiryTest {
     /**
      * The log, with a one-shot gate: the next append commits ([next] true) or not, and is answered unknown either way;
      * the read that would settle it fails, so the outcome stays unknown, as after a lost reply. [beforeAppend] runs
-     * once in the next append, before it writes, as while the append is in flight.
+     * once in the next append, before it writes, as while the append is in flight. Every entry is stored without its
+     * transport, on which no key may depend.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
@@ -67,10 +69,10 @@ class PostgresReservationExpiryTest {
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             beforeAppend?.also { beforeAppend = null }?.invoke()
-            val commits = next ?: return delegate.append(stream, transport)
+            val commits = next ?: return delegate.append(stream)
             next = null
             if (commits) {
-                delegate.append(stream, transport).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                delegate.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             }
             failNextRead = true
             return AppendOutcome.Unknown(IOException("The reply was lost."))
@@ -139,6 +141,7 @@ class PostgresReservationExpiryTest {
     fun `a key whose fact committed but was never confirmed stays the fact's after its pending reservation expired`():
         Unit = runBlocking {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        log.readEntries(user("u-1")).toList().single().transport.assert().isNull()
         clock.advance(TTL)
         reservations.find(scope, "ahoo").assert().isNull()
         crashing.crashing = false

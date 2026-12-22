@@ -41,7 +41,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.Test
@@ -357,8 +356,6 @@ class NodeWireCompatibilityTest {
                 "remaining": [{"stage": "replicated", "context": "bank"}],
                 "deadline": 9000
               },
-              "reservations": [{"namespace": "email", "key": "a@b.c", "extraKey": true}],
-              "releases": [{"namespace": "email", "key": "old@b.c", "system": true}],
               "trace": {"traceparent": "00-abc-def-01"},
               "futureField": 99
             }
@@ -366,16 +363,10 @@ class NodeWireCompatibilityTest {
         val decoded = TransportCodec.decode(raw.toByteArray())
         decoded.wait!!.origin.assert().isEqualTo(Origin("bank-service", "n-2"))
         decoded.wait!!.remaining.single().stage.assert().isEqualTo(Stage.UNKNOWN)
-        decoded.reservations.assert().containsExactly(ReservationKey("email", "a@b.c", system = false))
-        decoded.releases.assert().containsExactly(ReservationKey("email", "old@b.c", system = true))
         decoded.trace.assert().isEqualTo(mapOf("traceparent" to "00-abc-def-01"))
 
         val written = WowJson.mapper.readTree(TransportCodec.encode(decoded))
-        written.propertyNames().toSet().assert()
-            .containsExactlyInAnyOrder("wait", "reservations", "releases", "trace")
-        // Default `system = false` is omitted from serialized reservation keys.
-        written["reservations"][0].has("system").assert().isFalse()
-        written["releases"][0]["system"].asBoolean().assert().isTrue()
+        written.propertyNames().toSet().assert().containsExactlyInAnyOrder("wait", "trace")
     }
 
     @Test

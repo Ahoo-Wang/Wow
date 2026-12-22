@@ -29,7 +29,7 @@ class Append @InternalWowApi constructor(val stream: EventStreamRecord, val tran
 
     override fun hashCode(): Int = 31 * stream.hashCode() + transport.contentHashCode()
 
-    // The transport bytes may hold reserved keys: print their size, never their decoded text (#8125).
+    // The transport is opaque bytes: its size, not its content.
     override fun toString(): String =
         "Append(stream=$stream, transport=${transport?.let { "${it.size} bytes" }})"
 

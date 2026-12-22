@@ -290,7 +290,7 @@ internal class Batching(
         val appended = try {
             log.appendAll(
                 batch.mapIndexed { at, member ->
-                    val transport = member.attempt.transport(observations[at].trace, member.stream.rejection != null)
+                    val transport = member.attempt.transport(observations[at].trace)
                     Append.of(member.stream, transport?.let(TransportCodec::encode))
                 }
             ).onEach {

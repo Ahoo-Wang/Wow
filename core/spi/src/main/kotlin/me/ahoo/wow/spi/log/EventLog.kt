@@ -47,7 +47,10 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   when it is created;
  * - the transport section an append carries is opaque bytes ([TransportCodec]): a backend stores them as
  *   they are and [tail] and [readEntries] give them back unchanged, so a field a newer version adds needs no backend
- *   change.
+ *   change. Nothing correct depends on it;
+ * - a stream's [EventStreamRecord.keyChanges] are a fact of it: every read that answers a stream gives them back, the
+ *   request lookups ([findByRequestId], [voidRequest], [AppendOutcome.AlreadyCommitted]) included, which the kernel
+ *   tells a committed key by.
  */
 @WowSpi
 interface EventLog {
@@ -160,7 +163,7 @@ interface EventLog {
     /**
      * The entries of [ref] with versions in [fromVersion]..[toVersion], in version order, each with its position and
      * transport: the read of recovery. A subscription that handles a parked aggregate again reads its streams by
-     * version, and the `reservation` subscription needs the keys their transport carries.
+     * version.
      */
     fun readEntries(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<LogEntry>
 

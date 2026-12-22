@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Transport
@@ -184,7 +185,9 @@ class RecordValuesTest {
             stream(),
             "{}".toByteArray()
         ).toString().assert().isEqualTo("Append(stream=${stream()}, transport=2 bytes)")
-        valueSemantics({ Transport.of(wait, listOf(key), mapOf("traceparent" to "t"), listOf(key)) }, Transport.of())
+        valueSemantics({ Transport.of(wait, mapOf("traceparent" to "t")) }, Transport.of())
+        valueSemantics({ KeyChanges.of(listOf(key), listOf(key)) }, KeyChanges.of(released = listOf(key)))
+        valueSemantics({ stream().copyWith(keyChanges = KeyChanges.of(listOf(key))) }, stream())
         valueSemantics({ AppendOutcome.Committed.of(LogPosition(0, 1)) }, AppendOutcome.Committed.of(LogPosition(0, 2)))
         valueSemantics({ AppendOutcome.AlreadyCommitted.of(stream()) }, AppendOutcome.AlreadyCommitted.of(stream(2)))
         valueSemantics({ AppendOutcome.Conflict.of(1) }, AppendOutcome.Conflict.of(2))

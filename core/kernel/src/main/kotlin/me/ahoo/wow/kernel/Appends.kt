@@ -81,7 +81,7 @@ internal class Appends(
         return appending.observe {
             append(
                 stream,
-                attempt.transport(appending.trace, stream.rejection != null)?.let(TransportCodec::encode)
+                attempt.transport(appending.trace)?.let(TransportCodec::encode)
             ).also { appending.outcome(it.observedName) }
         }
     }

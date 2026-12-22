@@ -69,7 +69,7 @@ class EventStreamRecordTest {
     }
 
     @Test
-    fun `reserved key values and encoded transport bytes do not appear in text representations (#8125)`() {
+    fun `reserved key values and the transport's content do not appear in text representations (#8125)`() {
         val secretEmail = "alice.secret@example.com"
         val secretOld = "old.secret@example.com"
         val reserved = ReservationKey.of("email", secretEmail)
@@ -77,11 +77,12 @@ class EventStreamRecordTest {
         val scope = ReservationScope.of(ref, reserved)
         val reservation = Reservation.of(scope, secretEmail, ref, expiresAt = null, version = 1)
         val taken = ConfirmOutcome.Taken.of(reservation)
-        val transport = Transport.of(reservations = listOf(reserved), releases = listOf(released))
-        val encoded = TransportCodec.encode(transport)
-        val entry = LogEntry.of(LogPosition(0, 1L), stream(null), encoded)
+        val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released))
+        val changing = stream(null).copyWith(keyChanges = changes)
+        val encoded = TransportCodec.encode(Transport.of(trace = mapOf("traceparent" to "00-secret-01")))
+        val entry = LogEntry.of(LogPosition(0, 1L), changing, encoded)
         val entryNoTransport = LogEntry.of(LogPosition(0, 1L), stream(null), null)
-        val append = Append.of(stream(null), encoded)
+        val append = Append.of(changing, encoded)
         val appendNoTransport = Append.of(stream(null), null)
 
         listOf(
@@ -89,7 +90,8 @@ class EventStreamRecordTest {
             released.toString(),
             reservation.toString(),
             taken.toString(),
-            transport.toString(),
+            changes.toString(),
+            changing.toString(),
         ).forEach { text ->
             text.assert().contains("email").doesNotContain(secretEmail).doesNotContain(secretOld)
         }
@@ -98,6 +100,7 @@ class EventStreamRecordTest {
                 .contains("${encoded.size} bytes")
                 .doesNotContain(secretEmail)
                 .doesNotContain(secretOld)
+                .doesNotContain("00-secret-01")
         }
         entryNoTransport.toString().assert().contains("transport=null")
         appendNoTransport.toString().assert().contains("transport=null")

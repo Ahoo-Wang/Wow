@@ -112,7 +112,9 @@ import kotlin.time.Duration.Companion.seconds
  * kernel's lookup of a command's request, [findByRequestId] of its ref, reads the ref's partition of its collection.
  *
  * A stream's facts are fields of its document; the document has no aggregate name, the collection is the aggregate
- * type. The transport is a field of its own, `transport`, binary data holding the bytes the runtime
+ * type. The keys its commit reserved and released are one string, `key_changes`, the text
+ * [me.ahoo.wow.spi.log.KeyChangesCodec] writes, never read into; absent when it changed none. The transport is a
+ * field of its own, `transport`, binary data holding the bytes the runtime
  * encoded, stored and given back unchanged, which only [tail] and [readEntries] read:
  * [read] and [findByRequestId] leave it out of their projection. Each event's payload is a BSON document whose
  * decimals are `Decimal128`, exact ([ExactBson]); an append whose payload holds a number MongoDB cannot store exactly
@@ -615,6 +617,9 @@ class MongoEventLog(
         const val CORRELATION_ID = "correlation_id"
         const val CAUSATION_ID = "causation_id"
         const val HEADERS = "headers"
+
+        /** The keys a commit reserved and released, as [me.ahoo.wow.spi.log.KeyChangesCodec] writes them. */
+        const val KEY_CHANGES = "key_changes"
         const val OPERATOR = "operator"
         const val ACCESS = "access"
         const val ACCESS_VERSION = "access_version"

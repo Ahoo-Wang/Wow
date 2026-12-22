@@ -22,6 +22,7 @@
     "headers" : {
       "app_id" : "checkout-web"
     },
+    "key_changes" : "{\"reserved\":[{\"namespace\":\"order-no\",\"key\":\"ORD-1\"},{\"namespace\":\"sys-lock\",\"key\":\"L-1\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"key\":\"ORD-0\"}]}",
     "transport" : "{\"trace\":{\"traceparent\":\"00-abc-01\"}}",
     "operator_id" : "u-op",
     "operator_tenant_id" : "t1",

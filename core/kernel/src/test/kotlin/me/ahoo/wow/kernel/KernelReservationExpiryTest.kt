@@ -16,7 +16,6 @@ package me.ahoo.wow.kernel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -67,7 +66,7 @@ class KernelReservationExpiryTest {
     /** Reserves the new name and releases the old one. */
     data class Rename(val name: String)
 
-    /** Commits an event and reserves nothing: its entry carries no transport. */
+    /** Commits an event and reserves nothing: its stream names no key. */
     data class Touch(val note: String)
 
     class User(val id: String) {
@@ -113,8 +112,8 @@ class KernelReservationExpiryTest {
      * The log, with one-shot gates: the next append commits ([next]) or not, and is answered unknown either way, and
      * the read that would settle it fails, so the outcome stays unknown, as after a lost reply; [beforeLookup] runs
      * once in the next request lookup of its aggregate (a holder's, not the command's own request check), before it
-     * reads, and [emptyNextRead] makes the next entry read find nothing; [beforeAppend] and [afterAppend] run once
-     * around the next append, as while it is in flight, and [beforeVoid] once in the next void, before it writes.
+     * reads; [beforeAppend] and [afterAppend] run once around the next append, as while it is in flight, and
+     * [beforeVoid] once in the next void, before it writes.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
@@ -122,7 +121,6 @@ class KernelReservationExpiryTest {
         var afterAppend: (suspend () -> Unit)? = null
         var beforeVoid: (suspend () -> Unit)? = null
         var beforeLookup: Pair<AggregateRef, suspend () -> Unit>? = null
-        var emptyNextRead = false
         private var failNextRead = false
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
@@ -151,9 +149,6 @@ class KernelReservationExpiryTest {
             if (failNextRead) {
                 failNextRead = false
                 flow { throw IOException("The store did not answer.") }
-            } else if (emptyNextRead) {
-                emptyNextRead = false
-                emptyFlow()
             } else {
                 delegate.readEntries(ref, fromVersion, toVersion)
             }
@@ -441,8 +436,6 @@ class KernelReservationExpiryTest {
 
         log.beforeLookup = user("u-1") to { throw IOException("The log did not answer.") }
         runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
-        log.emptyNextRead = true
-        runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isNotNull()
         reservations.reserve(
             SCOPE,
             "ahoo",

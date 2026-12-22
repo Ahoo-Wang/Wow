@@ -34,7 +34,6 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -186,12 +185,7 @@ class FrozenWireShapesGuardTest {
 
     private fun sampleTransport(): Transport = Transport(
         wait = WAIT,
-        reservations = listOf(
-            ReservationKey("iban", "DE89-001", system = false),
-            ReservationKey("sys-unique", "U-1", system = true),
-        ),
         trace = linkedMapOf("traceparent" to "00-tr-01"),
-        releases = listOf(ReservationKey("iban", "DE89-000", system = false)),
     )
 
     private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(

@@ -67,7 +67,7 @@ class LogSourceIsolationTest {
     @Test
     fun `LogSource tail and retryEntries should isolate undecodable transport entries at their own version`(): Unit =
         runBlocking {
-            val badTransport = """{"reservations":[{"namespace":"n","key":"k","system":null}]}""".toByteArray()
+            val badTransport = """{"trace":{"traceparent":null}}""".toByteArray()
             log.append(record("a", 1))
             log.append(record("a", 2), transport = badTransport)
             log.append(record("b", 1))

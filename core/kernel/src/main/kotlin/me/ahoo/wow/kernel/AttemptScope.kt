@@ -31,6 +31,7 @@ import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -115,25 +116,19 @@ internal class AttemptScope(
     fun results(): Map<String, Any> = results ?: emptyMap()
 
     /**
-     * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED, the
-     * keys this attempt reserved (each confirmed for its commit) and released, and the append's [trace]; null when
-     * there is none of them. A [rejected] decision's append carries no keys: its reservations are given up and its
-     * releases undone with it, so the `reservation` subscription has nothing of it to confirm or release.
+     * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED and the append's
+     * [trace]; null when there is neither.
      */
-    fun transport(trace: Map<String, String>, rejected: Boolean): Transport? {
-        val reserved = reserved.takeUnless { rejected }
-        val released = released.takeUnless { rejected }
-        return if (wait == null && reserved == null && released == null) {
-            trace.takeIf { it.isNotEmpty() }?.let { Transport(trace = it) }
+    fun transport(trace: Map<String, String>): Transport? =
+        if (wait == null && trace.isEmpty()) null else Transport(wait, trace)
+
+    /** The keys this attempt reserved, each confirmed for its commit, and released: its stream's; null when neither. */
+    fun keyChanges(): KeyChanges? =
+        if (reserved == null && released == null) {
+            null
         } else {
-            Transport(
-                wait = wait,
-                reservations = reserved?.toList().orEmpty(),
-                trace = trace,
-                releases = released?.toList().orEmpty(),
-            )
+            KeyChanges(reserved?.toList().orEmpty(), released?.toList().orEmpty())
         }
-    }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")

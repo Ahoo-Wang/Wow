@@ -66,8 +66,10 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -268,6 +270,13 @@ class MongoFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
+            keyChanges = KeyChanges(
+                reserved = listOf(
+                    ReservationKey("order-no", "ORD-1"),
+                    ReservationKey("sys-lock", "L-1", system = true)
+                ),
+                released = listOf(ReservationKey("order-no", "ORD-0")),
+            ),
         )
         val doc = MongoLogDocuments(CONTEXT).documentOf(
             partition = 3,

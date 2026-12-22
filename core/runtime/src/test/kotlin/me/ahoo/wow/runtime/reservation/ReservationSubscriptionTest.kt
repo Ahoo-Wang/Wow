@@ -428,7 +428,7 @@ class ReservationSubscriptionTest {
     }
 
     @Test
-    fun `a failing store parks the aggregate, and retrying it confirms from the entries' transport`(): Unit =
+    fun `a failing store parks the aggregate, and retrying it confirms from the entries' streams`(): Unit =
         runBlocking {
             store.failing = true
             val runtime = runtime()

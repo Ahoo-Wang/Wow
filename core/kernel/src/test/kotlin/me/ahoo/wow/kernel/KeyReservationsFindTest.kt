@@ -14,7 +14,6 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -98,8 +97,8 @@ class KeyReservationsFindTest {
     private class InstrumentedLog(private val delegate: EventLog) : EventLog by delegate {
         var nextUnknownCommits: Boolean? = null
         var beforeLookup: (suspend () -> Unit)? = null
-        var emptyNextRead = false
         var lookups = 0
+        var entryReads = 0
         var voids = 0
         private var failNextRead = false
 
@@ -128,10 +127,8 @@ class KeyReservationsFindTest {
             if (failNextRead) {
                 failNextRead = false
                 flow { throw IOException("The store did not answer.") }
-            } else if (emptyNextRead) {
-                emptyNextRead = false
-                emptyFlow()
             } else {
+                entryReads++
                 delegate.readEntries(ref, fromVersion, toVersion)
             }
     }
@@ -305,17 +302,18 @@ class KeyReservationsFindTest {
     }
 
     @Test
-    fun `a log lookup failure or unreadable committed entry fails closed`() = runTest {
+    fun `a log lookup failure fails closed, and the stream a lookup answers tells its keys with no second read`() = runTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
 
         log.beforeLookup = { throw IOException("The log did not answer.") }
         runCatching { keys.find(SCOPE, "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
 
-        log.emptyNextRead = true
-        runCatching { keys.find(SCOPE, "ahoo") }.exceptionOrNull().assert().isNotNull()
-
+        val lookups = log.lookups
+        val entryReads = log.entryReads
         keys.find(SCOPE, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+        (log.lookups - lookups).assert().isEqualTo(1)
+        (log.entryReads - entryReads).assert().isEqualTo(0)
     }
 
     @Test

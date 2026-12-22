@@ -7,9 +7,9 @@
 ## 1. 原则
 
 1. **事实、视图、传输三层分开。**
-   - **事实**：事件流，只写一次，永不修改，进日志（A1）。
+   - **事实**：事件流，只写一次，永不修改，进日志（A1）。本次提交预留与释放的键也是事实。
    - **视图**：状态与快照，由事实推导，可丢弃、可重建（D54）。
-   - **传输元数据**：等待上下文、追踪、预留确认等，只为投递服务，不属于事实。领域代码与查询看不到，迁移与重放会丢弃（D25）。
+   - **传输元数据**：等待上下文与追踪，只为投递服务，不属于事实。任何正确性都不依赖它；领域代码与查询看不到，迁移与重放可以丢弃（D25）。
 2. **用名字，不用类名。** 命令、事件、错误码都用模型给的稳定名字（`上下文.聚合.名字`），类可以改名、换包，历史不受影响。
 3. **线上一律 JSON。** 载荷是 JSON 文本，结构的 schema 在 Manifest 里（D17）；有基准证据再换二进制（同 D26）。
 4. **每个结构带格式版本**（§9），加字段不升版本（R5-1），不兼容的变化只在主版本的迁移层处理（D22）。
@@ -66,8 +66,10 @@ data class EventStreamRecord(
     val operator: Operator? = null,         // 操作人（D163），审计的主依据
     val access: Map<String, Any?>? = null,  // 聚合当前的访问属性（D390、D420，取代原 tags）：null 未盖章；供 events 查询的访问策略下推
     val accessVersion: Int? = null,         // 最近一次盖章对应的聚合版本（D390）
+    val keyChanges: KeyChanges? = null,     // 本次提交预留与释放的键（D50、D225）；没有时为空
 )
 
+data class KeyChanges(val reserved: List<ReservationKey>, val released: List<ReservationKey>) // 至少一个键
 data class Scope(val ownerId: String?, val spaceId: String?) // wow-api 的值类型：所有者与空间的组合
 data class Causation(val correlationId: String, val causationId: String)
 data class Operator(val id: String, val tenantId: String, val crossScope: Boolean = false) // wow-api（D163）
@@ -90,15 +92,14 @@ data class Operator(val id: String, val tenantId: String, val crossScope: Boolea
   - `correlationId` 是根命令 ID。用户直接发的命令不带 `causation`，它自己就是根，相当于 `correlationId = commandId`。
   - `causationId` 是直接上游：Saga 派生的命令填它所处理的事件流的标识（`ref@version`），跨上下文命令同理。
   - 等待链按 `correlationId` 关联（[04](04-subscriptions.md) §6）。
+- **键的变化**（D50、D225）：`keyChanges` 是本次提交预留的键（无论先前是否已持有）与释放的键，没有时为空，拒绝的流从不带它。过期的待定预留能否被接手、`wow.reservation` 订阅补做哪些确认与释放，都只由它决定，所以它是事实，不在传输段里。存储把它当作一段不解读的文本（PostgreSQL 的可空列、MongoDB 的可选字段 `key_changes`），由 `:spi` 的一个编解码器读写；事件查询与发布的记录都不显示它。
 - **传输段**不在事实里。`LogEntry` 携带 `transport: ByteArray?`（存储层按不透明字节保存，编解码由运行时持有，D291/R5.B-3），逻辑内容为 `Transport`：
 
 ```kotlin
 data class LogEntry(val position: LogPosition, val stream: EventStreamRecord, val transport: ByteArray? = null)
 data class Transport(
     val wait: WaitContext? = null,                 // 只在等待超出 COMMITTED 时写（D25）
-    val reservations: List<ReservationKey> = emptyList(), // 本次尝试做过的预留，由订阅确认（D50）
     val trace: Map<String, String> = emptyMap(),   // W3C traceparent 等
-    val releases: List<ReservationKey> = emptyList(), // 提交后释放的键，由订阅兜底（D225）
 )   // 普通类，构造函数 @InternalWowApi，用 of(...) 创建（D228）
 ```
 

@@ -24,7 +24,6 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -51,7 +50,7 @@ import kotlin.io.path.writeText
  * - Header constants (`wow-format`, `wow-kind`, `wow-type`, `wow-partitions`) and `EnvelopeKind` wire names.
  * - Actual `ProducerRecord` key, partition, UTF-8 headers, and UTF-8 JSON value sent by [KafkaTopicProducer] for
  *   state-event (with non-null `access` values & `accessVersion`), command, and receipt envelopes.
- * - `Transport` JSON with `reservations` and `releases` element names (`namespace`, `key`, `system`).
+ * - `Transport` JSON: the wait context and the trace.
  * - Round-trip through [sourceMessageOf] / [KafkaHeaders].
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate format change.
@@ -139,12 +138,7 @@ class KafkaFrozenWireGuardTest {
             operator = Operator("u-op", "t1", actedElsewhere = true),
             transport = Transport(
                 wait = wait,
-                reservations = listOf(
-                    ReservationKey("order-no", "ORD-1", system = false),
-                    ReservationKey("sys-lock", "L-1", system = true),
-                ),
                 trace = linkedMapOf("traceparent" to "00-abc-def-01"),
-                releases = listOf(ReservationKey("order-no", "ORD-0", system = false)),
             ),
             imported = false,
             accessVersion = 2,
