@@ -37,6 +37,17 @@ test('PR Safety re-runs on a push, an edited body and a label', () => {
     assert.ok(types[1].split(/,\s*/).includes(type), type);
 });
 
+test('PR Safety runs the script, from the base commit', () => {
+  // Without that line the step passes on its self-test alone, on every pull
+  // request.
+  const workflow = read('.github/workflows/pr-safety.yml');
+  assert.match(workflow, /^ {10}bash \.github\/scripts\/pr-safety\.sh$/m);
+  assert.deepEqual(
+    workflow.match(/^\s*ref: .*$/gm).map(line => line.trim()),
+    ['ref: ${{ github.event.pull_request.base.sha }}'],
+  );
+});
+
 test('PR Safety cancels no run of its own', () => {
   // A required check whose latest run is cancelled blocks the pull request
   // with every check green: two label events a moment apart did that while

@@ -30,8 +30,8 @@ export const PATHS = {
     /^extensions\/(gateway-affinity|models)\//,
     /^host\/spring-boot\/.+\/(query|security)\//,
     /^compiler\/compiler\/.+\/route\//,
-    /^typescript\/(wow-client\/src|wow-view-engine\/src\/(analysis|filter))\//,
-    /(access|authoriz|mask|sensitive)[^/]*$/i,
+    /^typescript\/(wow-client\/src|wow-view-engine\/src\/(analysis|filter|record))\//,
+    /(access|authoriz|mask|sensitiv|redact|withh)[^/]*$/i,
   ],
   // From 10.0.0 on, what is published and the configuration keys.
   from10: [
@@ -176,9 +176,7 @@ const LIMITS = [
   // where it works (16 + 8 + 8), another at 24,000 bytes of a file.
   [16, /^(AGENTS|CONTRIBUTING|(typescript\/)?RELEASING)\.md$/],
   [16, /^test\/benchmarks\/README\.md$/],
-  // The view engine's has none while its agentsStructure.test.ts asks it for a
-  // line with every source file.
-  [8, /(?<!wow-view-engine)\/AGENTS\.md$/],
+  [8, /\/AGENTS\.md$/],
   // The table in documentation/designs/README.md.
   [6, /^documentation\/designs\/constitution\.md$/],
   [4, /^documentation\/designs\/exceptions\.md$/],

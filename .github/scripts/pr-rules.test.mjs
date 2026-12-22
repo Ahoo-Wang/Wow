@@ -77,7 +77,10 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       'host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/security/IdentityRelaying.kt',
       'platform/ops/ops-server/src/main/kotlin/me/ahoo/wow/ops/server/OpsAuthorizer.kt',
       'typescript/wow-ai-tools/src/core/maskConditions.ts',
+      'typescript/wow-ai-tools/src/core/redact.ts',
+      'typescript/wow-ai-tools/src/view/withheldToken.ts',
       'typescript/wow-view-engine/src/filter/compile.ts',
+      'typescript/wow-view-engine/src/record/compile.ts',
       `${COMPILER}/aggregate/AccessResolver.kt`,
       // CI, build, deployment and rulers.
       '.github/file-size-ratchet.json',
@@ -291,13 +294,9 @@ test('a refusal names the files and the lines to write, as the template and CONT
 // ---- The size of a rule file ----
 
 test('every rule file and design page has its limit', () => {
-  // The view engine's waits for the test that makes it grow; both go together.
-  const growing = 'typescript/wow-view-engine/test/agentsStructure.test.ts';
   assert.deepEqual(
     TRACKED.filter(file => /(^|\/)AGENTS\.md$/.test(file) && !limitOf(file)),
-    existsSync(join(ROOT, growing))
-      ? ['typescript/wow-view-engine/AGENTS.md']
-      : [],
+    [],
   );
   assert.equal(limitOf('CONTRIBUTING.md'), 16384);
   const designs = 'documentation/designs';
