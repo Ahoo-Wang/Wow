@@ -496,7 +496,7 @@ class HttpQueryApiTest {
                 Reply.json(
                     mapOf(
                         "list" to listOf(WowJson.mapper.readValue(record("b-1"), Map::class.java) + ("extra" to 1)),
-                        "limited" to true,
+                        "limited" to false,
                     ),
                 ),
             )

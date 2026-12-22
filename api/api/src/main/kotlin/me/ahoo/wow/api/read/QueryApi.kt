@@ -208,8 +208,10 @@ interface RowQueries<R : Any> {
     suspend fun single(query: SingleQuery): R?
 
     /**
-     * The rows [query] matches, at most its limit, or the budget's default list size when it names none (`null`); read
-     * whole within the query's timeout. To read every row of a large result, [stream] it.
+     * The rows [query] matches, at most its limit; read whole within the query's timeout. One that names no limit
+     * (`null`) reads up to the default list size of the budget, and is refused before its first row as
+     * `wow.query.invalid` (`size-out-of-range`) when it matches more, rather than stopping unannounced at the default:
+     * name a limit to read a part, or [stream] it to read every row of a large result.
      */
     fun list(query: ListQuery): Flow<R>
 

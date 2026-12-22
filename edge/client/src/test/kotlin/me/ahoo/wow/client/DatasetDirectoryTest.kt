@@ -117,8 +117,8 @@ class DatasetDirectoryTest {
         runBlocking {
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v2", "fields" to emptyList<Any>())))
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v3", "fields" to emptyList<Any>())))
-            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-1", "amount" to 42)))))
-            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-2")))))
+            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-1", "amount" to 42)), "limited" to false)))
+            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-2")), "limited" to false)))
             peer.reply(Reply.json(mapOf("count" to 7, "exact" to true)))
 
             val endpoints = EndpointResolver.of(emptyMap(), mapOf("ordering" to peer.base))

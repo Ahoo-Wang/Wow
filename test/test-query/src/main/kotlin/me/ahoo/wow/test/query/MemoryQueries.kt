@@ -48,6 +48,7 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
@@ -61,6 +62,7 @@ import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.query.schema.QueryModel
@@ -77,7 +79,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * A real read side for a processor spec ([ProcessorSpec.givenQueries]): the query engine of the Manifest the modules on
  * the class path declare, over snapshots held in memory. A handler's reads run as on a node: the filters, the scope and
- * tenant policies and the budgets apply, and the snapshots decode as the aggregates' state classes.
+ * tenant policies and the budgets apply (a host's defaults), and the snapshots decode as the aggregates' state classes.
  *
  * The Manifest and the state classes come from the modules' binding index ([ModelProvider]) and the peer contracts on
  * the class path ([ClassPathContracts], [PeerContracts.RESOURCE]): each local module's fragment and each
@@ -131,6 +133,7 @@ class MemoryQueries @InternalWowApi constructor(
             // refused where the spec reads it, as a node refuses it at its start.
             .refuseMissingAccessPoliciesAtRead(MISSING_ACCESS_POLICY)
             .filters(filters)
+            .entryPolicy(QueryEntryPolicy(inProcess = QueryBudget.IN_PROCESS_DEFAULT))
             .build()
     }
 

@@ -23,7 +23,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * @property filter The filter expression to apply to the query; [MatchAllFilter], every record, by default.
  * @property projection The field projection to control which fields are included in the results.
  * @param sort The order of the results; the query keeps a copy.
- * @property limit The most items to return, at least 1; `null`, the default, takes the entry's default list size.
+ * @property limit The most items to return, at least 1; `null`, the default, takes the entry's default list size, and
+ * a Kotlin caller's list that matches more is then refused, where the HTTP answer says `limited`.
  * Only trusted code that dropped the budget (`trusted().unbounded()`) lists every match with `null`; a stream
  * (`stream`) reads every match in chunks.
  *

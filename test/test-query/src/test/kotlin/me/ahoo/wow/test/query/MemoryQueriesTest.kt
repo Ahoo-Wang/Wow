@@ -21,10 +21,12 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
@@ -56,6 +58,19 @@ class MemoryQueriesTest {
         acme.state("mug")!!.state.assert().isEqualTo(Stock(7))
         // Another tenant's snapshot is not the caller's.
         acme.list(listQuery { }).toList().map { it.ref.id }.assert().containsExactlyInAnyOrder("mug", "cup")
+    }
+
+    @Test
+    fun `a handler's list that names no limit should fail past the default size, as on a node`(): Unit = runBlocking {
+        val queries = memoryQueries {
+            (1..101).forEach { snapshot(STOCK, "s-$it", Stock(1), tenantId = "acme") }
+        }
+        val stocks = queries.tenant("acme").snapshots<Stock>()
+        assertThrows<WowProblemException> { stocks.list(listQuery { }).toList() }
+            .code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        stocks.list(listQuery { limit(101) }).toList().assert().hasSize(101)
+        stocks.stream(listQuery { }).toList().assert().hasSize(101)
+        queries.trusted().unbounded().snapshots<Stock>().list(listQuery { }).toList().assert().hasSize(101)
     }
 
     @Test
