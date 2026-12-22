@@ -155,6 +155,121 @@ describe('equal definitions of one simple name', () => {
     });
   });
 
+  it('are one type with the words of those that have some', () => {
+    const definitions = (last: JsonSchema) => ({
+      'shop.cart': object({ last: { $ref: ref('shop.Close') } }),
+      'shop.order': object({ total: text }),
+      // The class's own key, which a value holds: only an aggregate's entry describes a command.
+      'shop.Close': object({ why: text }),
+      'shop.cart.Close': object({ why: text }, { description: 'Closes it.' }),
+      'shop.order.Close': object({ why: text }, last),
+      'shop.cart.Closed': object({}),
+      'shop.order.Closed': object({}),
+    });
+    const { model } = analyzeManifest(
+      shop(
+        { shop: ['cart', 'order'] },
+        definitions({ description: 'Closes it.' }),
+      ),
+    );
+    expect(types(model)).toEqual({
+      'shop.cart': ['Close', 'Closed'],
+      'shop.order': ['Close', 'Closed'],
+    });
+    expect(names(model).filter(name => name.endsWith('Close'))).toEqual([
+      'shop/types.ts#Close',
+    ]);
+    expect(
+      model.types.find(type => type.name === 'Close')?.description,
+    ).toEqual('Closes it.');
+
+    // Words that differ are two types, and the one without any is neither.
+    const told = analyzeManifest(
+      shop(
+        { shop: ['cart', 'order'] },
+        definitions({ description: 'Closes the order.' }),
+      ),
+    ).model;
+    expect(types(told)).toEqual({
+      'shop.cart': ['CartClose', 'Closed'],
+      'shop.order': ['OrderClose', 'Closed'],
+    });
+    expect(names(told)).toContain('shop/types.ts#ShopClose');
+  });
+
+  it('take the words of what is as they are, whatever another of the name refers to', () => {
+    const { model } = analyzeManifest(
+      shop(
+        { shop: ['cart', 'order'] },
+        {
+          'shop.cart': object({ last: { $ref: ref('shop.Close') } }),
+          'shop.order': object({ total: text }),
+          'shop.Close': object({ why: { $ref: ref('shop.Reason') } }),
+          'shop.cart.Close': object(
+            { why: { $ref: ref('shop.Reason') } },
+            { description: 'Closes it.' },
+          ),
+          'shop.order.Close': object(
+            { why: { $ref: ref('billing.Reason') } },
+            { description: 'Closes the order.' },
+          ),
+          'shop.Reason': object({ code: text }),
+          'billing.Reason': object({ note: text }),
+          'shop.cart.Closed': object({}),
+          'shop.order.Closed': object({}),
+        },
+      ),
+    );
+    expect(types(model)).toEqual({
+      'shop.cart': ['ShopClose', 'Closed'],
+      'shop.order': ['OrderClose', 'Closed'],
+    });
+  });
+
+  it('may refer to themselves and to each other', async () => {
+    const tree = (context: string, leaf: JsonSchema = text) => ({
+      [`${context}.Tree`]: object({
+        children: { type: 'array', items: { $ref: ref(`${context}.Tree`) } },
+        root: { $ref: ref(`${context}.Root`) },
+      }),
+      [`${context}.Root`]: object({
+        tree: { $ref: ref(`${context}.Tree`) },
+        leaf,
+      }),
+    });
+    const document = (leaf?: JsonSchema) =>
+      shop(
+        { shop: ['cart'], billing: ['invoice'] },
+        {
+          'shop.cart': object({ tree: { $ref: ref('shop.Tree') } }),
+          'shop.cart.Close': object({}),
+          'shop.cart.Closed': object({}),
+          'billing.invoice': object({ tree: { $ref: ref('billing.Tree') } }),
+          'billing.invoice.Close': object({}),
+          'billing.invoice.Closed': object({}),
+          ...tree('shop'),
+          ...tree('billing', leaf),
+        },
+      );
+    const named = (manifest: ManifestDocument) =>
+      names(analyzeManifest(manifest).model).filter(name =>
+        /(Tree|Root)$/.test(name),
+      );
+    expect(named(document())).toEqual([
+      'shop/types.ts#Root',
+      'shop/types.ts#Tree',
+    ]);
+    // What one of them holds two steps away tells the two trees apart.
+    expect(named(document({ type: 'boolean' }))).toEqual([
+      'billing/types.ts#BillingRoot',
+      'billing/types.ts#BillingTree',
+      'shop/types.ts#ShopRoot',
+      'shop/types.ts#ShopTree',
+    ]);
+    const generated = await generateCold(document(), directories);
+    expect(generated.errors).toEqual([]);
+  });
+
   it('are found through what they refer to, across contexts, whatever classes write them', async () => {
     const definitions = (named: (type: string) => JsonSchema) => ({
       ...Object.fromEntries(

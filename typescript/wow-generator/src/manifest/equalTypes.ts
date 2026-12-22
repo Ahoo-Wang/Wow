@@ -24,6 +24,9 @@ import { packagesOf, qualifiedName } from './typeNames';
 /** The keyword that names the class a definition is written from, which a public port's document leaves out. */
 const CLASS_KEYWORD = 'x-wow-class';
 
+/** The keyword a definition describes itself by, a command's as its aggregate's entry does. */
+const DESCRIPTION = 'description';
+
 /**
  * `manifest` with every reference to a definition that says the same as
  * another of its simple name naming the first of them, so the generated code
@@ -33,8 +36,9 @@ const CLASS_KEYWORD = 'x-wow-class';
  *
  * Definitions are compared with their words, which document the type, and
  * without the class each is written from, so a contract and the public port's
- * document of one service generate the same. Two that differ only in what they
- * refer to are one as soon as that is.
+ * document of one service generate the same. One without a description of its
+ * own is one with those that share one, and takes it: only an aggregate's entry
+ * describes a command, not the class a value holds (`shop.Close`).
  *
  * @param manifest - The Manifest
  * @param preferredNames - The simple names of the keys not named by their own
@@ -48,31 +52,19 @@ export function mergeEqualTypes(
   const keys = Object.keys(defs)
     .filter(key => isObject(defs[key]))
     .sort((a, b) => packagesOf(a) - packagesOf(b) || compareNames(a, b));
-  const firsts = new Map<string, string>();
-  const keyOf = (key: string): string => {
-    const first = firsts.get(key);
-    return first === undefined ? key : keyOf(first);
-  };
-  for (let found = true; found;) {
-    found = false;
-    const seen = new Map<string, string>();
-    for (const key of keys) {
-      if (firsts.has(key)) continue;
-      const said = JSON.stringify(
-        [qualifiedName(key, 0, preferredNames), renamed(defs[key], keyOf)],
-        (keyword, value: unknown) =>
-          keyword === CLASS_KEYWORD ? undefined : value,
-      );
-      const first = seen.get(said);
-      if (first === undefined) {
-        seen.set(said, key);
-      } else {
-        firsts.set(key, first);
-        found = true;
-      }
-    }
-  }
-  if (firsts.size === 0) return manifest;
+  const firsts = firstsOf(defs, keys, preferredNames);
+  if (firsts.size === new Set(firsts.values()).size) return manifest;
+  const keyOf = (key: string): string => firsts.get(key) ?? key;
+  const descriptions = new Map(
+    keys
+      .filter(key => descriptionOf(defs[key]) !== undefined)
+      .map(key => [keyOf(key), descriptionOf(defs[key])]),
+  );
+  /** `schema` described as the definitions it is one with are. */
+  const described = (key: string, schema: JsonSchema): JsonSchema =>
+    descriptions.has(key) && descriptionOf(schema) === undefined
+      ? { ...schema, [DESCRIPTION]: descriptions.get(key) }
+      : schema;
   const refOf = (ref: string): string => renamedRef(ref, keyOf);
   /** The inline schema `member` of a route, renamed; nothing when it has none. */
   const inline = (member: 'request' | 'response', schema: unknown) =>
@@ -106,10 +98,73 @@ export function mergeEqualTypes(
     $defs: Object.fromEntries(
       Object.entries(defs).map(([key, schema]) => [
         key,
-        renamed(schema, keyOf) as JsonSchema,
+        described(key, renamed(schema, keyOf) as JsonSchema),
       ]),
     ),
   };
+}
+
+/**
+ * The first of `keys` each of them says the same as, itself for the first:
+ * those of one simple name are taken as one, then told apart by what they say
+ * until nothing more tells two apart, so definitions that refer to themselves,
+ * or to each other, are one when all they refer to is.
+ */
+function firstsOf(
+  defs: Readonly<Record<string, JsonSchema>>,
+  keys: readonly string[],
+  preferredNames: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  let firsts: ReadonlyMap<string, string> = new Map();
+  /** Tells apart those `said` says otherwise of; whether there were any. */
+  const split = (said: (key: string) => unknown): boolean => {
+    const seen = new Map<string, string>();
+    const next = new Map<string, string>();
+    for (const key of keys) {
+      const one = JSON.stringify([firsts.get(key), said(key)]);
+      if (!seen.has(one)) seen.set(one, key);
+      next.set(key, seen.get(one)!);
+    }
+    const before = new Set(firsts.values()).size;
+    firsts = next;
+    return seen.size > before;
+  };
+  const keyOf = (key: string): string => firsts.get(key) ?? key;
+  /** How many descriptions the definitions a key is one with so far have. */
+  const words = (): ((key: string) => number) => {
+    const told = new Map<string, Set<unknown>>();
+    for (const key of keys) {
+      const description = descriptionOf(defs[key]);
+      if (description === undefined) continue;
+      told.set(
+        keyOf(key),
+        (told.get(keyOf(key)) ?? new Set()).add(description),
+      );
+    }
+    return key => told.get(keyOf(key))?.size ?? 0;
+  };
+  split(key => qualifiedName(key, 0, preferredNames));
+  for (let apart = true; apart;) {
+    while (split(key => withoutOwnWords(renamed(defs[key], keyOf))));
+    // Known to say the same but for their descriptions: several are as many types.
+    const described = words();
+    apart = split(key => described(key) > 1 && descriptionOf(defs[key]));
+  }
+  return firsts;
+}
+
+/** The description `schema` has of itself. */
+function descriptionOf(schema: JsonSchema): unknown {
+  return schema[DESCRIPTION];
+}
+
+/** The text of `schema` without its own description, and without the classes it and what it holds are written from. */
+function withoutOwnWords(schema: unknown): string {
+  return JSON.stringify(
+    { ...(schema as JsonSchema), [DESCRIPTION]: undefined },
+    (keyword, value: unknown) =>
+      keyword === CLASS_KEYWORD ? undefined : value,
+  );
 }
 
 /** `ref` naming the key `keyOf` gives the one it names. */
