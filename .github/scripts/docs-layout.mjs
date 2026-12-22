@@ -22,7 +22,7 @@ const DESIGNS = 'documentation/designs/';
 const RULE_FILE = /(?:^|\/)(?:AGENTS|CONTRIBUTING|RELEASING)\.md$/;
 // The pages of documentation/designs/, as its README.md lists them.
 const DESIGN_PAGE =
-  /^documentation\/designs\/(?:README|constitution|principles|exceptions|(?!09-)\d\d-[^/]+)\.md$/;
+  /^documentation\/designs\/(?:README|constitution|principles|exceptions|\d\d-[^/]+)\.md$/;
 
 /** Trees that must hold no tracked file at all. */
 export const RETIRED = ['document/', 'docs/superpowers/'];
@@ -37,8 +37,6 @@ export const MARKDOWN_LOCATIONS = [
   // The documentation site and the design spanning JVM modules.
   /^documentation\/docs\//,
   DESIGN_PAGE,
-  // Older notes, deleted once a page has taken them in; none is added.
-  /^documentation\/designs\/(?:decisions|09-capability-parity|2026-(?:10-26|11-02|12-04|12-15|12-20|12-21)-[^/]+)\.md$/,
   // The design of one TypeScript package or application.
   /^typescript\/[^/]+\/docs\/design\//,
   // Storybook's scenario catalog, which the stories cite by section.

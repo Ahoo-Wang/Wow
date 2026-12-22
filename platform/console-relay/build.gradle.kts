@@ -6,7 +6,7 @@ dependencies {
     implementation("me.ahoo.wow:wow-spring-boot")
     implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test-spring-boot")
-    // The generator of the configuration metadata of the console's own keys (design rule K8).
+    // The generator of the configuration metadata of the console's own keys.
     testImplementation(testFixtures(project(":spring-boot")))
     integrationTestImplementation(sourceSets["test"].output)
 }

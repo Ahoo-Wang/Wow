@@ -537,7 +537,7 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     assert.ok(scopes([path]).jvm, path);
   for (const path of [
     'typescript/wow-client/src/index.ts',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/docs/en/guide/aggregates.md',
     // Its samples are held by docs-samples.mjs, in the docs-layout job of every pull request.
     'documentation/docs/en/start/quickstart.md',
@@ -600,7 +600,7 @@ test('the view store client, what its suites import, the service and its modules
     'extensions/cosid/src/main/kotlin/A.kt',
     'test/architecture/src/test/kotlin/A.kt',
     'examples/eshop/e2e/build.gradle.kts',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     '.github/workflows/package-deploy.yml',
   ])
     assert.ok(!scopes([path]).viewStoreContract, path);
@@ -1269,7 +1269,7 @@ test('a change the design-ID rule reads runs the architecture rules, unless the 
   for (const path of [
     'typescript/wow-view-engine/src/runtime/referenceLabels.ts',
     'typescript/wow-view-engine/README.zh-CN.md',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/designs/README.md',
     'documentation/docs/public/logo.svg',
     'typescript/wow-view-engine/docs/design/README.md',
@@ -1310,7 +1310,7 @@ test('a query example DocumentedQueriesTest reads runs it, unless the JVM jobs d
     'README.md',
     'deploy/eshop/README.md',
     'test/benchmarks/README.md',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/docs/public/logo.svg',
     'skills/plugins.json',
   ])

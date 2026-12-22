@@ -187,4 +187,4 @@ The longest path that matches wins, and covers what is under it. Where a source 
 git show "$(git log -1 --diff-filter=D --format=%H -- documentation/designs/decisions.md)^:documentation/designs/decisions.md" | grep '^| D223 |'
 ```
 
-Not found in the pages does not mean void. Other numbers (`R5.B-13`, `A4-2`) name findings of old reviews: `git log -S'R5.B-13' --oneline -- documentation` shows the commit that removed the text. Under `typescript/`, look up numbers to D94 in `typescript/wow-view-engine/docs/design/decisions.md` first. New decisions get no number; this lists them all: `awk '/^### /{h=$0} /^- Not taken|^- 没取/{print FILENAME": "h}' documentation/designs/*.md`.
+Not found in the pages does not mean void. Other numbers (`R5.B-13`, `A4-2`) name findings of old reviews: `git log -S'A4-2' --oneline | tail -3` shows the commits that brought the number in. Under `typescript/`, look up numbers to D94 in `typescript/wow-view-engine/docs/design/decisions.md` first. New decisions get no number; this lists them all: `awk '/^### /{h=$0} /^- Not taken|^- 没取/{print FILENAME": "h}' documentation/designs/*.md`.

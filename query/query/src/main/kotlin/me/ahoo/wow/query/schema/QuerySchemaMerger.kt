@@ -154,7 +154,7 @@ private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
             "Masked query schema field must have STRING value type (or INTEGER, DECIMAL, or Temporal with CONFIDENTIAL + REDACT)."
         )
     }
-    // A removal holds on an object alone, as a mask on a string (#7711).
+    // A removal holds on an object alone (#7711).
     if (removed.isNotEmpty() && valueKind != QueryValueKind.OBJECT) {
         throw QuerySchemaConflictException("Query schema field that removes write-only names must be an object.")
     }

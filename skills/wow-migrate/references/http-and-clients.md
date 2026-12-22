@@ -1,6 +1,6 @@
 # HTTP and TypeScript clients, 9.x to V10
 
-The job: the applications that call a 9.x service keep working against its V10 service. V10 changes the routes, headers, errors and the client packages' API (decision D266): there is no compatibility layer, so every caller moves with the service. The order is fixed: the service's source migration produces its V10 Manifest first; the TypeScript clients are then regenerated from that Manifest, and the application code is fixed by what the type check reports. Verify every V10 name against the pinned packages (`node_modules/@ahoo-wang/wow-client/dist/*.d.ts`) and the service's Manifest; the 9.x names below are for recognition only.
+The job: the applications that call a 9.x service keep working against its V10 service. V10 changes the routes, headers, errors and the client packages' API: there is no compatibility layer, so every caller moves with the service. The order is fixed: the service's source migration produces its V10 Manifest first; the TypeScript clients are then regenerated from that Manifest, and the application code is fixed by what the type check reports. Verify every V10 name against the pinned packages (`node_modules/@ahoo-wang/wow-client/dist/*.d.ts`) and the service's Manifest; the 9.x names below are for recognition only.
 
 ## Recognize the 9.x side
 

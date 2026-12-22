@@ -111,7 +111,7 @@ function sampleDescriptor(
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('cross-layer wire contracts (D623/D624 §6.2)', () => {
+describe('cross-layer wire contracts (D623/D624)', () => {
   it('supports extended DatasetEntry metadata and authoritative BFF routes', () => {
     const entry: DatasetEntry = {
       name: 'eshop.sales_overview',

@@ -21,8 +21,8 @@ import kotlin.io.path.readText
 
 /**
  * The naming rules of the keys, on the host's metadata and every module's: a feature switch ends with `.enabled` and a policy switch is a
- * verb phrase, `require-*`, `allow-*` or `trust-*` (design rule K4); a retry's settings are named alike everywhere,
- * `max-attempts`, `initial-backoff`, `max-backoff`, `multiplier`, `jitter` (K5); a value a key takes is a word of its
+ * verb phrase, `require-*`, `allow-*` or `trust-*`; a retry's settings are named alike everywhere,
+ * `max-attempts`, `initial-backoff`, `max-backoff`, `multiplier`, `jitter`; a value a key takes is a word of its
  * own, never `on`, `off`, `yes` or `no`, and a switch the node may decide takes `auto`, `true` and `false`. A key that
  * is neither is on an allowlist with its reason, and an allowlisted key that no longer exists fails, so no entry
  * outlives its key.

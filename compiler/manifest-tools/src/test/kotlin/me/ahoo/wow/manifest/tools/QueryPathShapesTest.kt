@@ -31,7 +31,7 @@ import java.io.File
 import java.net.URLClassLoader
 
 /**
- * Where a state's query paths continue, as one table (contract shapes design §4.3): each row a state holding one shape,
+ * Where a state's query paths continue, as one table: each row a state holding one shape,
  * run through the real model processor and then the Manifest's generation, with the constants the compiler's
  * `<State>Properties` holds and why. A path continues only into a class the compiler can tell Jackson writes as a plain
  * bean (its kind, its supertypes, the annotations on it, a supertype or a member, bundled or not), else it ends at the

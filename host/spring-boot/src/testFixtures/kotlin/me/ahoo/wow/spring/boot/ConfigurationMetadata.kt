@@ -39,7 +39,7 @@ import kotlin.io.path.writeText
  * their KDoc, without the configuration processor: the [roots], each a properties class and its prefix, walked to their
  * leaves, a property whose type is a class of a package starting with [groupPackage] (not an enum) being a group. The
  * KDoc of each class and property is read from the Kotlin sources under [sources]. The host's and the platform
- * services' metadata come from it, so every `wow.*` key has a description (design rule K8). The [providers] add the
+ * services' metadata come from it, so every `wow.*` key has a description. The [providers] add the
  * `wow.<type>.<key>` options each declares for every instance of its type, described by the option itself: a store's,
  * a topic transport's, a Sink's or a dataset backend's. Providers of one type (the ClickHouse Sink's and dataset
  * backend's) share its group, and an option both declare is listed once.

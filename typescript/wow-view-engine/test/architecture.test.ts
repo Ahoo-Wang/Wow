@@ -1032,7 +1032,7 @@ describe('architecture', () => {
   describe('Wow protocol', () => {
     it('imports Wow only from its DSL entry', () => {
       // The engine speaks the query language alone except for the explicitly
-      // named integration modules below (D623/D624 §6.3–§6.4):
+      // named integration modules below (D623/D624):
       // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
       // - Dataset directory cache, view-store capabilities probe,
       //   `createWowViewApp`, and `QuickAnalysis` / `useQuickDataset`: use the

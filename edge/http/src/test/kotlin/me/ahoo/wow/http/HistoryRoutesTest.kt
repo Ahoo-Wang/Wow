@@ -362,7 +362,7 @@ class HistoryRoutesTest {
         node.get("/shop/cart/c-1/state/trace", user = null).assertCode(401, FrameworkCodes.AUTH_UNAUTHENTICATED)
         node.now = { 4000 }
         node.post("/shop/cart/c-1/wow.lifecycle.transfer-owner", """{"ownerId":"bob"}""").status.assert().isEqualTo(200)
-        // Bob holds the cart from version 4 on: its whole history is read as the cart is now, his (D390 §4.5).
+        // Bob holds the cart from version 4 on: its whole history is read as the cart is now, his (D390).
         node.get("/shop/cart/c-1/state/trace?from=4", user = "bob").status.assert().isEqualTo(200)
         node.get("/shop/cart/c-1/state/trace?from=3", user = "bob").body!!["commits"].size().assert().isEqualTo(2)
         node.get("/shop/cart/c-1/state?version=1", user = "bob").status.assert().isEqualTo(200)

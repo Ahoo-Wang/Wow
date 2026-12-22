@@ -46,7 +46,7 @@ A dataset is a JSON file named `<context>.<dataset>.json`, on the class path und
 | `lineage` | Where its protection comes from: `source`, the default, or `none` ([below](#protection)) |
 | `fields` | Each column: its `types`, `nullable`, an optional `semantic` type, `enum` values and a `description` |
 
-A field may also declare its own mask, with `"sensitive": {"level": "confidential", "keepSuffix": 4}`, stricter than its source's ([below](#protection)).
+A field may also declare its own mask, with `"sensitive": {"level": "confidential", "keepSuffix": 4}`, stricter than its source's ([below](#protection)). With `"redact": true` in place of `keepSuffix` the answer is `null`; that is how a confidential number is masked, as it has no text to keep a part of.
 
 A file in the working directory, `<wow.query.dataset.config-directory>/wow/dataset/` (`config/wow/dataset/` by default), takes precedence over the class path's file of the same name, so an operator can adjust a dataset without a new build.
 

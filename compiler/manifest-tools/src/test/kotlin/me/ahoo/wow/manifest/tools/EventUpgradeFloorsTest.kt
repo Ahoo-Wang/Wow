@@ -38,7 +38,7 @@ import java.util.zip.ZipOutputStream
 
 /**
  * The gate keeps the earliest revision a typed consumer reads of an event of a published stream from rising (#7644,
- * D635 §6.2): a consumer on the JVM with the service's api reads an earlier revision through the `@Upgrade` functions
+ * D635): a consumer on the JVM with the service's api reads an earlier revision through the `@Upgrade` functions
  * the event's class carries, which the compiler lists beside the module's fragment
  * ([Manifest.EVENT_UPGRADES_DIRECTORY]) and the baseline records (`eventUpgrades`). Each row records its first release,
  * then gates its second.
@@ -347,7 +347,7 @@ class EventUpgradeFloorsTest {
             Arguments.of("{ \"$ITEM_ADDED\" : 1.5 }", "at $ITEM_ADDED, expected a revision of 1 or more"),
         )
 
-        /** D635 §6.2's rows that pass, today and after. */
+        /** D635's rows that pass, today and after. */
         @JvmStatic
         fun passing(): List<Arguments> = listOf(
             // Revision 1 -> 2 with the upgrade from 1 on the event's class.
@@ -367,7 +367,7 @@ class EventUpgradeFloorsTest {
             Arguments.of(Release(2, floor = 1), Release(3, own = true)),
         )
 
-        /** D635 §6.2's rows the gate refuses, each passing on `main`. */
+        /** D635's rows the gate refuses, each passing on `main`. */
         @JvmStatic
         fun refused(): List<Arguments> = listOf(
             // Revision 1 -> 2 with the upgrade from 1 left in the domain module.
