@@ -14,7 +14,9 @@ The plugin `ahoo-wow-skills` holds all seven. Either:
 - **install the plugin** `ahoo-wow-skills` from the Ahoo Skills Hub with your agent's plugin command; or
 - **copy the Skills**: copy the seven Skill directories under [`skills/`](https://github.com/Ahoo-Wang/Wow/tree/main/skills) of an exact Wow tag into your agent's Skills directory, such as a project's `.claude/skills/<skill>/`. Each holds a `SKILL.md`, `agents/` and `references/`, and some `assets/` and `scripts/`; leave out `evals/`, which are for maintaining them.
 
-An installed Skill reads only its own directory. The plugin is versioned apart from the framework: after an upgrade, refresh or reinstall it and check that all seven are found.
+An installed Skill reads only its own directory. The plugin is versioned apart from the framework: after an upgrade, refresh or reinstall it and check that all seven are found. A correction reaches you only when you update the plugin.
+
+Tell us when a Skill says something wrong, or was not loaded when you needed it: update the plugin first, then open an [issue](https://github.com/Ahoo-Wang/Wow/issues/new/choose) titled `[Skill] <name>: <the sentence>`. For one that was not loaded, give the words of your request. Leave out everything of your application.
 
 A 9.x application installs the plugin of the `v9` branch, which teaches 9.x; this one teaches Wow 10 only.
 

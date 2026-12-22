@@ -57,6 +57,8 @@ FILESYSTEM_SUFFIXES = {
 }
 # A description is read on every turn to pick a skill; past this it fails.
 DESCRIPTION_MAX_WORDS = 60
+# An installed Skill has no other way back to this repository.
+REPORT_LINK = "https://github.com/Ahoo-Wang/Wow/issues/new/choose"
 # `claude plugin eval` suites: evals/<case>/prompt.md + graders/*.md.
 MIN_EVAL_CASES = 3
 # `results/`: run reports (git-ignored); `h5-inputs/`: wow-migrate's fixed 9.x sources for H5 (decision D262).
@@ -234,6 +236,8 @@ def _validate_skill_file(skill_dir: Path, errors: list[str]) -> str:
     _validate_runtime_text(skill_file, description, errors)
     if not body:
         errors.append(f"{skill_file}: body must not be empty")
+    if REPORT_LINK not in body:
+        errors.append(f"{skill_file}: body must say where to report that the Skill is wrong ({REPORT_LINK})")
     return body
 
 

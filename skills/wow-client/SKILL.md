@@ -47,3 +47,7 @@ Confirm every signature in the installed typings (`node_modules/@ahoo-wang/wow-c
 - $wow-view-host and $wow-view-definition: views over the same query routes.
 - $wow-data-query: answering a question from the data instead of writing code.
 - $wow-migrate: an application moving from 9.x clients.
+
+## When this Skill is wrong
+
+Where it disagrees with the source of the version in use, follow the source and say so. Then offer the user to report it: an issue `[Skill] <name of this Skill>: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new/choose, with nothing of their application in it. File it only when they agree.
