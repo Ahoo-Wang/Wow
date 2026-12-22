@@ -35,7 +35,8 @@
 # defaults below, over which `test/migration-rehearsal/rehearsal/run.json` at the pushed commit may set `orders`,
 # `dual_run_seconds`, `v10_seconds`, `concurrency`, `sample`, `final_pass`, `offline_store`, `nine_x_ref` and
 # `migrate_in`. Delete the branch afterwards. It can also be dispatched by hand once the file is on the default branch.
-# Never on a pull request or a schedule: the heavy run belongs here, not on a pull request's checks.
+# Once a week nightly.yml dispatches it on main, with the defaults. Never on a pull request: the heavy run belongs here,
+# not on a pull request's checks.
 name: Migration rehearsal
 # Other inputs than the defaults give a run this name, by which release admission
 # and nightly-issues.yml leave it out (.github/scripts/ci-run.mjs).

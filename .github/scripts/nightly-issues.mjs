@@ -3,479 +3,352 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { testedInFull } from './ci-run.mjs';
+import { fetchJson, fetchPages, JOBS_PER_PAGE } from './release-admission.mjs';
 
-// A failed nightly workflow opens an issue, and its next green run closes it
-// (decision D375). nightly.yml dispatches soak.yml, mongo-cluster.yml,
-// ga-e2e.yml, typescript-storybook-browsers.yml (the Storybook interactions in
-// Firefox and WebKit) and a full ci.yml on main every night main moved;
-// nightly-issues.yml runs this script when one of those dispatch runs on main
-// completes:
+// What failed though no change explains it opens an issue by itself
+// (CONTRIBUTING.md, "How the rules correct themselves"), labelled
+// `nightly-failure`:
 //
-//   GITHUB_REPOSITORY=<owner/repo> GH_TOKEN=<token> RUN_ID=<id> [RUN_ATTEMPT=<n>] \
-//     node .github/scripts/nightly-issues.mjs [--dry-run]
+// - `Nightly: <workflow> failed`, for a workflow that nightly.yml dispatches:
+//   it went red on main, or left no finished run though main had moved. A
+//   dispatch by hand counts as well.
+// - `Failing test: <name>`, for a test that ci.yml's log names: it was red on
+//   main, or passed in a pull request only on a re-run of the same commit. A
+//   person who meets it first files it under that title (CONTRIBUTING.md).
 //
-// Each workflow has at most one open issue, labelled `nightly-failure` and
-// titled `Nightly: <workflow> failed`. A failed run opens it, or comments on
-// the open one, with the run, its commit and its failed jobs; a successful run
-// comments on the open issue and closes it. A cancelled or skipped run, or a
-// run that is not a dispatch on main, changes nothing. A manual dispatch on
-// main counts as a nightly; release admission dispatches ci.yml on the release
-// tag, which is not main. `--dry-run` reads the run and the open issues and
-// prints what it would do without writing anything; without RUN_ATTEMPT it
-// reads the run's latest attempt.
+// A later failure comments on the issue, or opens it again. Green closes it
+// only once someone who may write here has named the cause after the last
+// failure; for a test, green is a sweep that did not meet it.
 //
-// The sweep (`--sweep`, or SWEEP=true) takes, for each workflow nightly.yml
-// dispatches, its latest completed dispatch run on main (one that took new
-// screenshot baselines passed over) in the last
-// SWEEP_HOURS (36 by default), and reports it the same way. nightly.yml
-// dispatches with the GITHUB_TOKEN, and GitHub emits no workflow_run event
-// for a run the GITHUB_TOKEN started, so nightly-issues.yml runs the sweep on
-// a schedule after the nightly window; workflow_run still reports a manual
-// dispatch as soon as it completes. A failure is reported once per run id: a
-// run the open issue already names, in its body or a comment, changes
-// nothing, so the sweep and workflow_run never report one run twice.
+//   [GH_REPO=<owner/repo>] node .github/scripts/nightly-issues.mjs [--dry-run]
 //
-//   GITHUB_REPOSITORY=<owner/repo> GH_TOKEN=<token> [SWEEP_HOURS=<n>] \
-//     node .github/scripts/nightly-issues.mjs --sweep [--dry-run]
+// nightly-issues.yml sweeps on a schedule, because GitHub sends no event for a
+// run that a workflow dispatched. Each sweep reads the last WINDOW anew and
+// leaves out the runs that the issue names, so that one that fails loses
+// nothing. `--dry-run` prints what it would write.
 
 export const LABEL = 'nightly-failure';
 
-/** The workflows nightly.yml dispatches, by file, in its order. */
+/** The workflows nightly.yml dispatches, in its order: each night, and the last one on Saturdays. */
 export const WORKFLOWS = [
   'soak.yml',
   'mongo-cluster.yml',
   'ga-e2e.yml',
   'typescript-storybook-browsers.yml',
   'ci.yml',
+  'migration-rehearsal.yml',
+];
+const WEEKLY = WORKFLOWS.at(-1);
+
+const HOUR = 3_600_000;
+/** The first night that is judged, a Saturday's, at the time nightly.yml has. */
+export const FIRST_NIGHT = Date.parse('2026-12-26T18:30:00Z');
+/** How late GitHub has started a night (2026-11-24). */
+export const LATEST_START = 9.5 * HOUR;
+/** The longest run takes an hour: the sweep of 06:30 is the first that judges a night. */
+const FINISHED_AFTER = LATEST_START + 1.5 * HOUR;
+/** Sweeps are at most 19 hours apart, and a job is re-run within a few. */
+const WINDOW = 36 * HOUR;
+/** A job that names more tests than this has one cause, a store that did not start, and gets one issue. */
+const MANY = 10;
+
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+/** The jobs of ci.yml that are no failure of their own: one sums the others up, and one only informs (#8814). */
+export const GATE = 'ci-gate';
+export const ADVISORY = 'Coverage trend';
+
+/** When the last night began that `workflow` has had the time to finish in. */
+export function lastNight(now, workflow) {
+  const every = (workflow === WEEKLY ? 7 * 24 : 24) * HOUR;
+  const since = now - FINISHED_AFTER - FIRST_NIGHT;
+  return FIRST_NIGHT + Math.floor(since / every) * every;
+}
+
+/** How each runner prints a test that failed, without what differs from run to run: parameters, rows, lines, browsers. */
+const FAILED_TESTS = [
+  // Gradle: Class > method(Parameters) > row FAILED
+  /^(\w[^>\n]* > .+?)(?:\([\w$.,<>?[\] ]*\)(?: > .+)?)? FAILED$/gm,
+  // Vitest, under pnpm or not: FAIL project (browser) file > describe > test
+  /^.*\bFAIL {2,}(?:.* )??(\S+\.(?:test|spec)\.\S+(?: > .+)?)(?: \[.*\])?$/gm,
+  // Playwright: 1) [project] › file:line:column › describe › test ─────
+  /^ *\d+\) (?:\[[^\]]+\] › )?(\S+?):\d+:\d+ › (.+?)[ ─]*$/gm,
+  // Node, in its summary: the file, then the test
+  /^test at (\S+?):\d+:\d+\n✖ (.+?)(?: \([\d.]+ms\))?$/gm,
 ];
 
-/** How far back the sweep looks for a workflow's latest run, by default. */
-export const SWEEP_HOURS = 36;
-const LABEL_COLOR = 'b60205';
-const LABEL_DESCRIPTION =
-  'A nightly workflow on main failed (nightly-issues.yml)';
+/** The names of the tests that failed, from a job's log: job, step and time before each line, a colour as it is or as `^[[31m`. */
+export function failedTests(log) {
+  const text = log
+    // eslint-disable-next-line no-control-regex
+    .replace(/(?:\u001b|\^\[)\[[\d;?]*[A-Za-z]|\r/g, '')
+    .replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\S+Z /gm, '');
+  const names = FAILED_TESTS.flatMap(pattern =>
+    [...text.matchAll(pattern)].map(([, ...parts]) =>
+      parts.filter(Boolean).join(' > ').replaceAll(' › ', ' > '),
+    ),
+  );
+  return [...new Set(names)];
+}
 
-/** Run and job conclusions that count as a failure. */
-const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+const TEST = 'Failing test: ';
+/**
+ * GitHub takes a title of 256 characters, and trims it. The runner takes a
+ * `##[` anywhere in a printed line for a command.
+ */
+const titleOf = name =>
+  `${TEST}${name.replace(/\s+/g, ' ').replaceAll('##[', '## [').slice(0, 240)}`.trim();
+
+/** A pull request may name its workflow and its jobs as it likes. */
+const plain = name => name.replace(/[^\w ().,/-]/g, '');
+
+/** Whose word closes an issue: anyone may comment on a public one. */
+const WRITERS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+/** A line `Cause: <what>`, but not one that says there is none yet. */
+const CAUSE =
+  /^[\s>*_#-]*(?:root )?cause[*_ ]*[:：][\s*_]*(?!un(?:known|clear)|not\b|none\b|n\/a|tb[ad]\b|flak)[^\s*_?<.…]/im;
+const NEXT =
+  'What failed once without a known cause fails again. Find it (CONTRIBUTING.md, "When CI fails") and name it here, in a comment that starts with `Cause:`; ' +
+  'the pull request that mends it will do. Green closes this only then, and red opens it again. `Fixes #…` in that pull request closes it at once.';
+
+/** Whether a job was stopped at its time limit. GitHub calls that cancelled, as it does what a newer push stopped. */
+const hung = async ({ id, conclusion }, { first }) =>
+  conclusion === 'cancelled' &&
+  (await first(`check-runs/${id}/annotations`)).some(({ message }) =>
+    message.includes('exceeded the maximum execution time'),
+  );
 
 /**
- * Advisory jobs outside a workflow's merge gate, by workflow name (matching
- * release-admission.mjs, #8814): when a failed run's gate job passed and every
- * failed job is advisory, the run counts as green for nightly-failure tracking.
+ * What speaks against a run: each job that failed, in any attempt, as
+ * `{ job, attempt, key, began, line }`. `key` is how a report names the run,
+ * `line` what it says. `next` is when a newer run began that cancelled this one.
  */
-export const ADVISORY_JOBS = {
-  CI: { gate: 'ci-gate', advisory: new Set(['Coverage trend']) },
-};
-
-/**
- * Whether a failed run failed only in advisory job(s) while its gate job
- * passed.
- */
-export function isAdvisoryOnlyFailure(run, jobs) {
-  if (!FAILED.has(run.conclusion)) return false;
-  const rule = ADVISORY_JOBS[run.name];
-  if (!rule) return false;
-  const failed = failedJobs(jobs);
-  if (failed.length === 0) return false;
-  const gatePassed = jobs.some(
-    job => job.name === rule.gate && job.conclusion === 'success',
-  );
-  return gatePassed && failed.every(job => rule.advisory.has(job.name));
-}
-
-export function issueTitle(workflow) {
-  return `Nightly: ${workflow} failed`;
-}
-
-/** The open issue of a workflow among the repository's issues, or null. */
-export function findIssue(issues, workflow) {
-  return (
-    issues
-      .filter(
-        issue =>
-          !issue.pull_request &&
-          issue.state === 'open' &&
-          issue.title === issueTitle(workflow) &&
-          issue.labels.some(label => (label.name ?? label) === LABEL),
-      )
-      .sort((a, b) => a.number - b.number)[0] ?? null
-  );
-}
-
-/** The ids of the runs an issue's texts (its body and comments) link to. */
-export function reportedRuns(texts) {
-  const ids = new Set();
-  for (const text of texts)
-    for (const [, id] of (text ?? '').matchAll(/\/actions\/runs\/(\d+)/g))
-      ids.add(Number(id));
-  return ids;
-}
-
-/** The jobs of a run that failed, in the run's order. */
-export function failedJobs(jobs) {
-  return jobs.filter(job => FAILED.has(job.conclusion));
-}
-
-/** The run, its commit and its failed jobs, as Markdown list items. */
-export function details({ run, jobs, repository }) {
-  const lines = [
-    `- Run: [${run.name} #${run.run_number}](${run.html_url}) (attempt ${run.run_attempt}, ` +
-      `${(run.run_started_at ?? run.created_at).slice(0, 10)}, ` +
-      `dispatched by \`${run.triggering_actor?.login ?? run.actor?.login ?? 'unknown'}\`): \`${run.conclusion}\``,
-    `- Commit: [\`${run.head_sha.slice(0, 10)}\`](https://github.com/${repository}/commit/${run.head_sha})`,
-  ];
-  if (FAILED.has(run.conclusion)) {
-    const failed = failedJobs(jobs);
-    lines.push(
-      failed.length
-        ? '- Failed jobs:'
-        : '- Failed jobs: none reported; the run shows why it failed',
-      ...failed.map(
-        job => `  - [${job.name}](${job.html_url}): \`${job.conclusion}\``,
+async function failuresOf(run, github, next) {
+  const pull = run.event === 'pull_request';
+  if (run.run_attempt === 1 && (pull || run.conclusion === 'success'))
+    return [];
+  const key = `[${plain(run.name)} #${run.run_number}](${run.html_url})`;
+  const failure = (line, job, attempt) => ({
+    job,
+    attempt,
+    key,
+    began: Date.parse(run.created_at),
+    line: `- ${line}, ${run.created_at.slice(0, 10)}, ${run.head_sha}`,
+  });
+  const attempts = [];
+  for (let attempt = 1; attempt <= run.run_attempt; attempt++)
+    attempts.push(
+      await github.all(
+        `actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=${JOBS_PER_PAGE}`,
+        'jobs',
       ),
     );
-  }
-  return lines.join('\n');
-}
-
-/**
- * What a completed run does to its workflow's issue: `{ action, reason }`
- * with `action` `none`, or `open` (`title`, `body`), `comment` or `close`
- * (`number`, `body`). `reported` holds the ids of the runs the open issue
- * already names: a failed run among them was reported, and changes nothing.
- */
-export function plan({ run, jobs, issues, repository, reported = new Set() }) {
-  if (run.event !== 'workflow_dispatch' || run.head_branch !== 'main')
-    return {
-      action: 'none',
-      reason: `${run.name} run ${run.id} is a ${run.event} run on ${run.head_branch}, not a dispatch on main`,
-    };
-  if (!testedInFull(run))
-    return {
-      action: 'none',
-      reason: `run ${run.id} did not test everything (${run.display_title}): no nightly`,
-    };
-  if (run.status !== 'completed')
-    return {
-      action: 'none',
-      reason: `${run.name} run ${run.id} is ${run.status}`,
-    };
-  const issue = findIssue(issues, run.name);
-  const text = details({ run, jobs, repository });
-  if (run.conclusion === 'success')
-    return issue
-      ? {
-          action: 'close',
-          number: issue.number,
-          reason: `${run.name} run ${run.id} passed; closing #${issue.number}`,
-          body: `Passed again; closing.\n\n${text}`,
-        }
-      : {
-          action: 'none',
-          reason: `${run.name} run ${run.id} passed; no open issue`,
-        };
-  if (isAdvisoryOnlyFailure(run, jobs)) {
-    const advisory = failedJobs(jobs)
-      .map(job => job.name)
-      .join(', ');
-    return issue
-      ? {
-          action: 'close',
-          number: issue.number,
-          reason: `${run.name} run ${run.id} passed (${advisory} advisory only); closing #${issue.number}`,
-          body: `Passed again (${advisory} advisory only); closing.\n\n${text}`,
-        }
-      : {
-          action: 'none',
-          reason: `${run.name} run ${run.id} passed (${advisory} advisory only); no open issue`,
-        };
-  }
-  if (!FAILED.has(run.conclusion))
-    return {
-      action: 'none',
-      reason: `${run.name} run ${run.id} is ${run.conclusion}`,
-    };
-  if (issue && reported.has(run.id))
-    return {
-      action: 'none',
-      reason: `${run.name} run ${run.id} failed; already reported on #${issue.number}`,
-    };
-  return issue
-    ? {
-        action: 'comment',
-        number: issue.number,
-        reason: `${run.name} run ${run.id} failed; commenting on #${issue.number}`,
-        body: `Failed again.\n\n${text}`,
-      }
-    : {
-        action: 'open',
-        title: issueTitle(run.name),
-        reason: `${run.name} run ${run.id} failed; opening an issue`,
-        body: [
-          `The nightly run of **${run.name}** on \`main\` failed.`,
-          '',
-          text,
-          '',
-          `Opened by \`nightly-issues.yml\` (D375): every later failed nightly run of ${run.name} comments here, ` +
-            'and its next successful one closes this issue.',
-        ].join('\n'),
-      };
-}
-
-/** Carries out a plan through the client; the issue number it touched, or null. */
-export async function apply(step, client) {
-  switch (step.action) {
-    case 'open': {
-      if (!(await client.labelExists())) await client.createLabel();
-      const issue = await client.createIssue({
-        title: step.title,
-        body: step.body,
-        labels: [LABEL],
-      });
-      // An issue without the label is one the next run cannot find.
-      if (!issue.labels.some(label => (label.name ?? label) === LABEL))
-        throw new Error(`#${issue.number} was opened without ${LABEL}`);
-      return issue.number;
+  const failures = [];
+  for (const [at, jobs] of attempts.entries())
+    for (const job of jobs) {
+      if (job.name === GATE || job.name === ADVISORY) continue;
+      const passed = attempts
+        .slice(at + 1)
+        .flat()
+        .some(
+          ({ name, conclusion }) =>
+            name === job.name && conclusion === 'success',
+        );
+      // What a pull request breaks and mends itself is its own business.
+      if (pull && !passed) continue;
+      const stopped = !(job.completed_at >= next) && (await hung(job, github));
+      if (!FAILED.has(job.conclusion) && !stopped) continue;
+      const what = `${stopped ? ', stopped at its time limit' : ''}${passed ? ', passed on a re-run' : ''}`;
+      const line = `[${plain(job.name)}](${job.html_url}), attempt ${at + 1} of ${key}${what}`;
+      failures.push(failure(line, job, at + 1));
     }
-    case 'comment':
-      await client.comment(step.number, step.body);
-      return step.number;
-    case 'close':
-      await client.comment(step.number, step.body);
-      await client.close(step.number);
-      return step.number;
-    default:
-      return null;
+  const blamed = attempts
+    .flat()
+    .some(({ name, conclusion }) => name !== GATE && FAILED.has(conclusion));
+  if (FAILED.has(run.conclusion) && !blamed)
+    failures.push(failure(`${key}, without a job that failed`));
+  return failures;
+}
+
+/** Brings the issue of `title` up to date with `failures`; `passed` says that what it is about is green now. */
+async function settle(title, failures, passed, { issues, all, write }) {
+  const named = issues.filter(issue => issue.title === title);
+  const issue = named.find(({ state }) => state === 'open') ?? named[0];
+  const said = found =>
+    `${found.map(({ line }) => line).join('\n')}\n\n${NEXT}`;
+  if (!issue) {
+    if (failures.length === 0) return;
+    const about = ['--title', title, '--body', said(failures)];
+    write('issue', 'create', '--label', LABEL, ...about);
+    return;
+  }
+  const open = issue.state === 'open';
+  // A run that began before the issue was closed lacks what closed it.
+  const later = failures.filter(
+    ({ began }) => open || began > Date.parse(issue.closed_at),
+  );
+  const closable = open && passed && issue.comments > 0;
+  if (later.length === 0 && !closable) return;
+  const comments = await all(`issues/${issue.number}/comments?per_page=100`);
+  // Anyone may write what looks like a report.
+  const isReport = ({ user }) => user?.login === 'github-actions[bot]';
+  const reports = [issue, ...comments.filter(isReport)]
+    .map(({ body }) => body)
+    .join('\n');
+  const fresh = later.filter(({ key }) => !reports.includes(key));
+  const number = String(issue.number);
+  if (fresh.length > 0) {
+    // Opened first: a run that a comment names is not reported again.
+    if (!open) write('issue', 'reopen', number);
+    const body = `Failed again.\n\n${said(fresh)}`;
+    write('issue', 'comment', number, '--body', body);
+    return;
+  }
+  const cause = comments
+    .slice(comments.findLastIndex(isReport) + 1)
+    .find(
+      ({ author_association, body }) =>
+        WRITERS.has(author_association) && CAUSE.test(body),
+    );
+  if (closable && cause) {
+    const body = `Passed again, and ${cause.html_url} names the cause.`;
+    write('issue', 'close', number, '--comment', body);
   }
 }
 
-/** Reads the run and the open issues, plans, and applies the plan unless `dryRun`. */
-export async function report({
-  client,
-  repository,
-  runId,
-  attempt,
-  dryRun = false,
-  log = () => {},
-}) {
-  const run = await client.run(runId, attempt);
-  return reportRun({ client, repository, run, dryRun, log });
+/** Reports the last runs of a workflow on main, and a night that has none. */
+async function sweepWorkflow(workflow, github) {
+  const { first, now } = github;
+  const { workflow_runs: runs } = await first(
+    `actions/workflows/${workflow}/runs?branch=main&event=workflow_dispatch&status=completed&per_page=30`,
+  );
+  const failures = [];
+  let latest;
+  let passed = false;
+  for (const run of runs) {
+    const old = latest && Date.parse(run.created_at) <= now - WINDOW;
+    if (old || !testedInFull(run)) continue;
+    const found = await failuresOf(run, github);
+    const finished = run.conclusion === 'success' || FAILED.has(run.conclusion);
+    // One that was stopped by hand says nothing, and leaves its night unfinished.
+    if (!finished && found.length === 0) continue;
+    if (!latest) [latest, passed] = [run, found.length === 0];
+    failures.push(...found);
+  }
+
+  const night = lastNight(now, workflow);
+  if (night >= FIRST_NIGHT && !(Date.parse(latest?.created_at) >= night)) {
+    const at = new Date(night).toISOString();
+    const [tip] = await first(`commits?sha=main&until=${at}&per_page=1`);
+    if (tip.sha !== latest?.head_sha) {
+      const key = `the night of ${at.slice(0, 10)}`;
+      const line =
+        `- No run finished in ${key}, though \`main\` had moved. See what nightly.yml did, ` +
+        `then start one: \`gh workflow run ${workflow} --ref main\``;
+      // Whoever closed the issue since then had not heard of it.
+      failures.push({ key, line, began: Infinity });
+      passed = false;
+    }
+  }
+  const title = `Nightly: ${latest?.name ?? workflow} failed`;
+  await settle(title, failures, passed, github);
 }
 
-/**
- * Reports each workflow's latest completed dispatch run on main (passing over
- * one that took new screenshot baselines) since
- * `since`, one after another; a workflow without one is logged and passed
- * over. The steps, by workflow.
- */
+/** Reports the tests that failed in ci.yml, on main or until a re-run. */
+async function sweepTests(github) {
+  const { all, issues, log, logOf, now } = github;
+  const failures = new Map();
+  for (const { state, title } of issues)
+    if (state === 'open' && title.startsWith(TEST)) failures.set(title, []);
+  const since = new Date(now - WINDOW).toISOString();
+  for (const event of [
+    'push&branch=main',
+    'workflow_dispatch&branch=main',
+    'pull_request',
+  ]) {
+    const runs = await all(
+      `actions/workflows/ci.yml/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}&per_page=100`,
+      'workflow_runs',
+    );
+    for (const [at, run] of runs.entries()) {
+      if (run.status !== 'completed') continue;
+      // The newest comes first, and a push to main cancels the one before it.
+      const next = run.event === 'push' ? runs[at - 1]?.created_at : undefined;
+      for (const failure of await failuresOf(run, github, next)) {
+        const { job } = failure;
+        if (!job) continue;
+        const stopped = job.conclusion === 'cancelled';
+        const names = stopped ? [] : failedTests(logOf(failure));
+        // A runner that was lost or a download that failed is no test's.
+        if (!stopped && names.length === 0)
+          log(`no test is named in ${job.html_url}`);
+        const whole = stopped || names.length > MANY;
+        for (const name of whole ? [`the job ${job.name}`] : names) {
+          const title = titleOf(name);
+          failures.set(title, [...(failures.get(title) ?? []), failure]);
+        }
+      }
+    }
+  }
+  for (const [title, found] of failures)
+    await settle(title, found, found.length === 0, github);
+}
+
+/** Runs `gh`; what it answers. */
+export const cli = (...args) =>
+  execFileSync('gh', args, {
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+/** Reports what failed, and closes what is green again and explained. */
 export async function sweep({
-  client,
-  repository,
-  workflows = WORKFLOWS,
-  since,
+  gh = cli,
+  now = Date.now(),
   dryRun = false,
-  log = () => {},
-}) {
-  const steps = {};
-  for (const workflow of workflows) {
-    const run = await client.latestDispatchRun(workflow, since);
-    if (!run) {
-      log(`${workflow}: no completed dispatch run on main since ${since}`);
-      steps[workflow] = null;
-      continue;
-    }
-    steps[workflow] = await reportRun({ client, repository, run, dryRun, log });
-  }
-  return steps;
-}
-
-/** Plans a completed run's report against the open issues, and applies it unless `dryRun`. */
-async function reportRun({ client, repository, run, dryRun, log }) {
-  const failed = FAILED.has(run.conclusion);
-  const jobs = failed ? await client.jobs(run.id, run.run_attempt) : [];
-  const issues = await client.issues();
-  const open = failed ? findIssue(issues, run.name) : null;
-  const reported = open
-    ? reportedRuns([
-        open.body,
-        ...(await client.comments(open.number)).map(comment => comment.body),
-      ])
-    : new Set();
-  const step = plan({ run, jobs, issues, repository, reported });
-  log(step.reason);
-  if (dryRun) {
-    if (step.action === 'open' && !(await client.labelExists()))
-      log(`would create the label ${LABEL}`);
-    if (step.title) log(`title: ${step.title}`);
-    if (step.body) log(`body:\n${step.body}`);
-    return step;
-  }
-  const number = await apply(step, client);
-  if (number !== null) log(`https://github.com/${repository}/issues/${number}`);
-  return step;
-}
-
-/**
- * Page size for `actions/runs/<id>/attempts/<n>/jobs`: `per_page=100` straddles
- * GitHub's ~10s API gateway timeout on 66-job CI runs and intermittently fails
- * with HTTP 502; `per_page=30` stays well within it (#8296).
- */
-export const JOBS_PER_PAGE = 30;
-
-/** The URL of the next page in a `Link` header, or null. */
-export function nextPage(link) {
-  return /<([^>]+)>;\s*rel="next"/.exec(link ?? '')?.[1] ?? null;
-}
-
-/** GitHub's REST API for one repository, through `fetch`. */
-export function githubClient({
-  repository,
-  token,
-  request = fetch,
-  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
-  maxAttempts = 4,
-  baseDelayMs = 1000,
-  log = message => console.warn(message),
-}) {
-  const base = `https://api.github.com/repos/${repository}`;
-  const send = (method, path, body) =>
-    request(path.startsWith('https://') ? path : `${base}${path}`, {
-      method,
-      headers: {
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(20_000),
+  log = console.log,
+} = {}) {
+  const first = path =>
+    fetchJson(`repos/{owner}/{repo}/${path}`, {
+      exec: asked => gh('api', asked),
+      log,
     });
-  const call = async (method, path, body) => {
-    for (let attempt = 1; ; attempt++) {
-      const response = await send(method, path, body);
-      if (
-        method !== 'GET' ||
-        response.status < 500 ||
-        response.status >= 600 ||
-        attempt >= maxAttempts
-      ) {
-        return response;
-      }
-      const delayMs = baseDelayMs * 2 ** (attempt - 1);
-      log(
-        `${method} ${path} failed with HTTP ${response.status} (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
-      );
-      await sleep(delayMs);
+  const all = async (path, key) =>
+    (
+      await fetchPages(`repos/{owner}/{repo}/${path}`, {
+        exec: asked => gh('api', '--paginate', '--slurp', asked),
+        log,
+      })
+    ).flatMap(page => (key ? page[key] : page));
+  const write = (...args) => {
+    // As JSON: a line that began with a test's name could be a command to the
+    // runner, and a pull request names its tests.
+    log(JSON.stringify(args));
+    if (!dryRun) gh(...args);
+  };
+  // Without the attempt, gh reads the log of the last one.
+  const logOf = ({ job, attempt }) => {
+    const which = ['--attempt', String(attempt), '--job', String(job.id)];
+    try {
+      return gh('run', 'view', '--log', ...which);
+    } catch (error) {
+      // Its runner was lost.
+      if (!/log not found/.test(error.message)) throw error;
+      return '';
     }
   };
-  const ok = async (response, method, path) => {
-    if (!response.ok)
-      throw new Error(
-        `${method} ${path}: ${response.status} ${await response.text()}`,
-      );
-    return response;
-  };
-  const json = async (method, path, body) =>
-    (await ok(await call(method, path, body), method, path)).json();
-  const pages = async (path, items = page => page) => {
-    const all = [];
-    for (let next = path; next;) {
-      const response = await ok(await call('GET', next), 'GET', next);
-      all.push(...items(await response.json()));
-      next = nextPage(response.headers.get('link'));
-    }
-    return all;
-  };
-  return {
-    run: (id, attempt) =>
-      json(
-        'GET',
-        attempt
-          ? `/actions/runs/${id}/attempts/${attempt}`
-          : `/actions/runs/${id}`,
-      ),
-    jobs: (id, attempt) =>
-      pages(
-        `/actions/runs/${id}/attempts/${attempt}/jobs?per_page=${JOBS_PER_PAGE}`,
-        page => page.jobs,
-      ),
-    issues: () => pages(`/issues?labels=${LABEL}&state=open&per_page=100`),
-    comments: number => pages(`/issues/${number}/comments?per_page=100`),
-    latestDispatchRun: async (workflow, since) =>
-      (
-        await json(
-          'GET',
-          `/actions/workflows/${workflow}/runs?branch=main&event=workflow_dispatch` +
-            `&status=completed&created=${encodeURIComponent(`>=${since}`)}&per_page=30`,
-        )
-      ).workflow_runs.find(testedInFull) ?? null,
-    labelExists: async () => {
-      const response = await call('GET', `/labels/${LABEL}`);
-      if (response.status === 404) return false;
-      await ok(response, 'GET', `/labels/${LABEL}`);
-      return true;
-    },
-    createLabel: async () => {
-      const response = await call('POST', '/labels', {
-        name: LABEL,
-        color: LABEL_COLOR,
-        description: LABEL_DESCRIPTION,
-      });
-      // 422: another workflow's report created it a moment ago.
-      if (response.status !== 422) await ok(response, 'POST', '/labels');
-    },
-    createIssue: issue => json('POST', '/issues', issue),
-    comment: (number, body) =>
-      json('POST', `/issues/${number}/comments`, { body }),
-    close: number =>
-      json('PATCH', `/issues/${number}`, {
-        state: 'closed',
-        state_reason: 'completed',
-      }),
-  };
+  const issues = await all(`issues?labels=${LABEL}&state=all&per_page=100`);
+  const github = { first, all, write, logOf, issues, log, now };
+  for (const workflow of WORKFLOWS) await sweepWorkflow(workflow, github);
+  await sweepTests(github);
 }
 
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const {
-    GITHUB_REPOSITORY,
-    GH_TOKEN,
-    GITHUB_TOKEN,
-    RUN_ID,
-    RUN_ATTEMPT,
-    SWEEP,
-    SWEEP_HOURS: HOURS,
-  } = process.env;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(GITHUB_REPOSITORY ?? ''))
-    throw new Error('GITHUB_REPOSITORY is required');
-  const client = githubClient({
-    repository: GITHUB_REPOSITORY,
-    token: GH_TOKEN ?? GITHUB_TOKEN,
-  });
-  const dryRun = process.argv.includes('--dry-run');
-  const log = message => console.log(message);
-  if (process.argv.includes('--sweep') || SWEEP === 'true') {
-    if (HOURS && !/^\d+$/.test(HOURS))
-      throw new Error(`SWEEP_HOURS is not a number: ${HOURS}`);
-    const hours = HOURS ? Number(HOURS) : SWEEP_HOURS;
-    const since = new Date(Date.now() - hours * 3_600_000).toISOString();
-    await sweep({ client, repository: GITHUB_REPOSITORY, since, dryRun, log });
-  } else {
-    if (!/^\d+$/.test(RUN_ID ?? ''))
-      throw new Error('RUN_ID is required without --sweep');
-    if (RUN_ATTEMPT && !/^\d+$/.test(RUN_ATTEMPT))
-      throw new Error(`RUN_ATTEMPT is not a number: ${RUN_ATTEMPT}`);
-    await report({
-      client,
-      repository: GITHUB_REPOSITORY,
-      runId: RUN_ID,
-      attempt: RUN_ATTEMPT,
-      dryRun,
-      log,
-    });
-  }
+  await sweep({ dryRun: process.argv.includes('--dry-run') });
 }
