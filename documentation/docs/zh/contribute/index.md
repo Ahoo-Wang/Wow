@@ -18,15 +18,15 @@ Wow 仓库包含框架的 JVM 模块、TypeScript 包、平台服务、eShop 示
 | `backends/` | 每种技术一个模块：`:postgres`、`:mongo`、`:elasticsearch`、`:clickhouse`、`:kafka` |
 | `edge/` | `:http`，来自 Manifest 的路由；`:openapi`；`:client`，类型化的 HTTP 客户端；`:cosec`；`:observability` |
 | `host/` | `:spring-boot`，组合节点的自动配置 |
-| `extensions/` | `:cosid`、`:cocache-api`、`:cocache`、`:spring-cloud`、`:models` |
+| `extensions/` | `:cosid`、`:cocache-api`、`:cocache`、`:spring-cloud`、`:models`；`:gateway-affinity`，孵化中、不发布 |
 | `migration/` | `:migrate-data`，导入 9.x 事件流 |
-| `test/` | `:test-dsl`（制品 `wow-test`）、`:test-query`、`:test-spring-boot`、`:tck` 和 `:tck-containers`、`:test-matrix`（每个矩阵套件共用的框架）、`:architecture`、基准测试、覆盖率报告 |
+| `test/` | `:test-dsl`（制品 `wow-test`）、`:test-query`、`:test-spring-boot`、`:tck` 和 `:tck-containers`、`:test-matrix`（每个矩阵套件共用的框架）、`:simulation`（多个写者共用一份日志）、`:architecture`、基准测试、覆盖率报告 |
 | `bom/` | `:bom`（`wow-bom`）和 `:wow-dependencies` |
-| `platform/` | ops 服务与控制台、视图存储、分析目录 |
+| `platform/` | ops 服务与控制台、视图存储、分析目录、Wow Insights |
 | `examples/` | eShop 的五个上下文及其 e2e 测试、快速开始、Java 冒烟测试 |
 | `typescript/` | npm 包及其 Storybook，有自己的规则，见 `typescript/AGENTS.md` |
 | `documentation/` | 站点（`docs/`）和设计记录（`designs/`） |
-| `skills/` | 六个 Agent Skills |
+| `skills/` | 七个 Agent Skills |
 
 Gradle 项目名不带 `wow-` 前缀（`core/kernel` 中的 `:kernel`）；构建把每个项目发布为 `wow-<name>`。
 

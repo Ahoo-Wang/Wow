@@ -50,16 +50,19 @@
 | 集成 | `wow-cosec` | CoSec 身份映射（`CallerResolver`）与命令授权（实验性，D374） | wow-cosec |
 | 集成 | `wow-observability` | 观测接缝的追踪与指标（D289、D326 由 `:opentelemetry` 改名） | wow-opentelemetry |
 | 扩展 | `wow-models`、`wow-cosid`、`wow-cocache`（含 `wow-cocache-api`）、`wow-spring-cloud` | 通用领域模型（D187）、CosId 聚合 ID 生成、CoCache 状态视图缓存适配（D364、D401）、Spring Cloud 对端发现（实验性） | wow-models、wow-cocache |
+| 扩展 | `wow-gateway-affinity`（孵化中，不发布） | Spring Cloud Gateway 的分区亲和插件：从转发慢路径回传的 `Wow-Route-Hint` 学到分区属主，之后直发（D654）；Wow 模块里只依赖 `wow-spi`，Spring Cloud Gateway 与 CoSec 由网关宿主提供 | — |
 | 宿主 | `wow-spring-boot` | 自动配置：按类路径装配，只做装配（D44） | wow-spring、wow-spring-boot-starter |
 | 测试 | `wow-test` | 函数式测试 DSL（聚合、订阅）；只依赖 `wow-kernel` | wow-test、wow-mock |
 | 测试 | `wow-test-query` | 处理器规格的真实内存查询（`memoryQueries`、`givenSnapshots`，D342）；依赖 `wow-test` 与 `wow-query`，`wow-test` 仍只依赖 `wow-kernel` | — |
 | 测试 | `wow-test-spring-boot` | 为测试启动的 Wow 应用（`wowServer<App>(profiles…)`）：公开与内部端口绑定回环地址、由系统选端口，排空、停止、等待超时缩短；JDK HttpClient 的 JSON 客户端（`Answer` 带 Jackson `JsonNode`）；只依赖 `wow-spring-boot`，`wow-test` 仍只依赖 `wow-kernel`（D200）；只有 `wow-spring-boot` 与它引入 Spring Boot | — |
 | 测试 | `wow-tck`、`wow-tck-containers` | SPI 端口合同测试（只依赖 `wow-spi`）与共享 Testcontainers 夹具（D196） | wow-tck |
+| 测试 | `wow-test-matrix` | 矩阵套件共用的框架（行乘列、一条规则、一张已知差异表，#7629）；不依赖任何模块 | — |
+| 测试 | `test/simulation`（不发布） | 多写者模拟：多个节点的内核共用一份日志，跑在带种子的虚拟时间调度器上，按历史检查结果（#8447） | — |
 | 测试 | `test/spi-consumer`（不发布） | 第三方后端的证明：只凭公开的存储 SPI 与查询 facet、不做任何 opt-in 写一个只存快照的存储，用 `wow-tck` 的 StoreTck 运行（日志用例按设计跳过，日志 SPI 的公开闭包由 ABI 闭包规则检查，D350 ①）；依赖 `wow-spi`、`wow-query`，测试依赖 `wow-tck` | — |
 | 迁移 | `wow-migrate-data` | 数据迁移工具（[07](07-migration.md)） | （新增） |
 | 发布 | `wow-bom`、`wow-dependencies` | BOM 与依赖版本 | 同名 |
 
-平台模块（ops、view-store、analytics 的 catalog；dataset-registry 已并入 analytics catalog，D251）保持 9.x 的 `api / domain / starter / server` 形态（各上下文提供 `api / domain / server`，并由内部共享模块 `platform/console-relay`（`:console-relay`，不发布）统一承载两个控制台服务的 `/console-config.json` 与 `/view-store/**` 中继）；它们是 Wow 应用，只依赖公开模块，用来证明框架。M7 把它们作为新的 V10 项目建在 `platform/<名字>/`（D146）。
+平台模块（ops、view-store、analytics 的 catalog 与 insights；dataset-registry 已并入 analytics catalog，D251；insights 即数据洞察 `Wow Insights`，没有自己的聚合，只有 `:analytics-insights-server` 与控制台，D623）保持 9.x 的 `api / domain / starter / server` 形态（各上下文提供 `api / domain / server`，并由内部共享模块 `platform/console-relay`（`:console-relay`，不发布）统一承载两个控制台服务的 `/console-config.json` 与 `/view-store/**` 中继）；它们是 Wow 应用，只依赖公开模块，用来证明框架。M7 把它们作为新的 V10 项目建在 `platform/<名字>/`（D146）。
 
 示例：eShop（`examples/eshop/`，D158、D159）：五个上下文各有 `api`、`domain`、`server` 三个项目（`:eshop-<上下文>-*`）与只用于测试、不发布的 `:eshop-e2e`，都只能依赖 V10 模块（D118）；原 `:shop-*`、`:inventory-*` 与 `:example-e2e` 已由 D204 收拢进 eShop 并删除（#4432）。
 
@@ -131,7 +134,7 @@ flowchart BT
     MIG[wow-migrate-data] --> KER
 ```
 
-图是概略。权威的依赖清单是架构测试的 `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES`，此外还有：`wow-http → wow-openapi`、`wow-cosec → wow-http`、`wow-observability → wow-runtime, wow-query`、`wow-client → wow-api, wow-manifest, wow-query-api, wow-spi`、`wow-migrate-data → wow-postgres, wow-mongo`，以及 `extensions/` 下的 `wow-models`、`wow-cosid`、`wow-cocache`、`wow-cocache-api`、`wow-spring-cloud`。
+图是概略。权威的依赖清单是架构测试的 `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES`，此外还有：`wow-http → wow-openapi`、`wow-cosec → wow-http`、`wow-observability → wow-runtime, wow-query`、`wow-client → wow-api, wow-manifest, wow-query-api, wow-spi`、`wow-migrate-data → wow-postgres, wow-mongo`，以及 `extensions/` 下的 `wow-models`、`wow-cosid`、`wow-cocache`、`wow-cocache-api`、`wow-spring-cloud`、`wow-gateway-affinity`（只依赖 `wow-spi`）。
 
 由架构测试强制：
 
@@ -154,14 +157,14 @@ query/          wow-query  query-tck
 backends/       wow-postgres  wow-mongo  wow-elasticsearch  wow-clickhouse  wow-kafka
 edge/           wow-http  wow-client  wow-openapi  wow-cosec  wow-observability
 host/           wow-spring-boot
-test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  matrix  spi-consumer  architecture  code-coverage-report  benchmarks/  migration-rehearsal  mongo-cluster  publication-consumer  rc-drill  routing-spike  lease-spike（后八项不发布）
-extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-cloud
+test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  matrix  spi-consumer  architecture  code-coverage-report  simulation  benchmarks/  migration-rehearsal  mongo-cluster  publication-consumer  rc-drill  routing-spike  lease-spike（自 spi-consumer 起不发布）
+extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-cloud  wow-gateway-affinity（不发布）
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）
-platform/       console-relay/  ops/  view-store/  analytics/（平台服务与内部共享中继，不发布）
+platform/       console-relay/  console-kit/  ops/  view-store/  analytics/catalog/  analytics/insights/（平台服务、共享中继与控制台组件；只发布 `:ops-api` 与 `:view-store-api`）
 examples/       eshop/（D204）  quickstart/（D217）  java-smoke/
 deploy/         各服务的 Kubernetes 清单与 Helm chart（helm/wow-service 等）
-typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-store  storybook  integration-test
+typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-store  wow-ai-tools（D644）  storybook  integration-test
 documentation/  docs/（文档站）  designs/（本目录）；skills/  build-logic/  config/ 在根目录
 ```
 

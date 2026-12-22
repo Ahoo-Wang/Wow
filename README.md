@@ -134,7 +134,7 @@ A service runs as one or more nodes over PostgreSQL or MongoDB; they split the l
 | Java | 21 |
 | Kotlin | 2.4.21 |
 | KSP | 2.3.14 |
-| Spring Boot | 4.2.0 |
+| Spring Boot | 4.2.1 |
 
 ## From 9.x
 
@@ -142,7 +142,7 @@ A service runs as one or more nodes over PostgreSQL or MongoDB; they split the l
 
 ## Agent Skills
 
-Six Skills help an agent write, migrate and query Wow applications: install the plugin `ahoo-wow-skills` from the Ahoo Skills Hub, or copy the [skills](skills) of an exact Wow tag into the agent's Skills directory.
+Seven Skills help an agent write, operate, migrate and query Wow applications: install the plugin `ahoo-wow-skills` from the Ahoo Skills Hub, or copy the [skills](skills) of an exact Wow tag into the agent's Skills directory.
 
 ## Community
 
