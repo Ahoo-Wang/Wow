@@ -163,7 +163,7 @@ The longest path that matches wins, and covers what is under it. Where a source 
 | `typescript`, `pnpm-workspace.yaml`, root `package.json` | 05, `typescript/AGENTS.md` |
 | `typescript/wow-client`, `typescript/wow-react`, `typescript/wow-generator` | the row above, then the package's own `AGENTS.md` |
 | `typescript/wow-view-store` | `typescript/wow-view-engine/docs/design/view-store-backend.md`, then the same |
-| `typescript/wow-view-engine` | the same; its `AGENTS.md` without Project Structure, then the page `docs/design/README.md` names |
+| `typescript/wow-view-engine` | the same, then the page its `docs/design/README.md` names |
 | `typescript/wow-ai-tools` | the same, 10, `2026-12-15-view-engine-ai-tools-design.md` |
 | `typescript/storybook`, `typescript/integration-test` | `typescript/AGENTS.md`, its README |
 | `examples/eshop`, `examples/quickstart` | 01, `examples/eshop/README.md` |

@@ -4,7 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -418,7 +418,12 @@ export function inconsistentActionPins(files, read) {
 
 export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
   const files = trackedFiles(cwd);
-  const read = file => readFileSync(join(cwd, file), 'utf8');
+  // A tracked link (`.claude/skills/*`) has no text of its own, and one to a
+  // directory cannot be read: what it points to is tracked, and read, itself.
+  const read = file =>
+    lstatSync(join(cwd, file)).isSymbolicLink()
+      ? ''
+      : readFileSync(join(cwd, file), 'utf8');
   const problems = [];
   const found = new Set();
   const report = (file, entry, why) => {

@@ -31,7 +31,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 | 待办与评审发现 | 维护者 | GitHub 的 issue 与里程碑。`typescript/TODO.md`、`typescript/wow-view-engine/docs/design/todo.md` 与 `examples/eshop/DX-GAPS.md` 是旧清单，不再加新条目，条目都转成 issue 后删除 |
 | 发布手册 | 发布维护者 | `RELEASING.md`（版本与发布）、`typescript/RELEASING.md`（npm）、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
 | 可复现性能证据 | 维护者 | `test/benchmarks/results/` |
-| Agent 能力 | 编码 Agent | `skills/`，给 Wow 的用户；`.agents/skills/`，给在本仓库干活的会话，由 `.claude/skills/` 链接过去（随第一个 Skill 创建）；第三方 Skill 副本放在 `.claude/skills/` |
+| Agent 能力 | 编码 Agent | `skills/`，给 Wow 的用户；`.agents/skills/`，给在本仓库干活的会话，第三方 Skill 的副本也在这里。每个 Skill 在 `.claude/skills/` 里有一个相对链接，各种 Agent 读的都是同一份 |
 | 已发布模块用法 | 模块使用者 | `<module>/README.md` 与 `README.zh-CN.md` |
 | Storybook 的场景目录 | Storybook 维护者 | `typescript/storybook/docs/scenarios.md` |
 | 第三方声明 | 包的使用者 | `typescript/<package>/THIRD_PARTY_NOTICES.md` |

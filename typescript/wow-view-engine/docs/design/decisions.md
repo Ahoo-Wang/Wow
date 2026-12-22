@@ -111,7 +111,7 @@
 ## D16 站在 shadcn／Base UI 肩膀上：审计后的八条裁定
 
 - **日期**：2026-09-21
-- **决定**：本包 UI 一律先找 shadcn 组件与 Base UI 原语再动手（原则见 [AGENTS.md](../../AGENTS.md) Code Style），**但复用是尽量不是必须**——每一次复用都要回答「换了解决什么」，组件不符合场景就不用，不为复用而复用。两路审计（按规则 42 条、逐文件 73 条）合并后由用户逐条裁定：
+- **决定**：本包 UI 一律先找 shadcn 组件与 Base UI 原语再动手（原则见 [AGENTS.md](../../AGENTS.md)「User interface」），**但复用是尽量不是必须**——每一次复用都要回答「换了解决什么」，组件不符合场景就不用，不为复用而复用。两路审计（按规则 42 条、逐文件 73 条）合并后由用户逐条裁定：
   1. **记录表不接 `@tanstack/react-table`**（[ui/record.md](ui/record.md) 有完整理由）：只换来一份与视图配置重复的列状态，行模型一样都用不上。
   2. **侧栏不接 `@shadcn/sidebar`**：能顶替手写当前项／悬停色的 `SidebarMenuButton` 依赖 `SidebarProvider`，而 provider 写 cookie、注册全局 ⌘B、fixed 定位，是整页假设，对嵌入式表面是错的；只修两处真实缺陷（视图项图标 tooltip 触发器在 `pointer-events-none` 的 svg 上；当前项色用 className 覆盖 Button）。
   3. **引入 `@shadcn/item`，五处「行」一次统一**：视图管理行、列设置行、排序条目、卡片正文、链接面板；`w-21` 对齐槽随之删除。
@@ -884,7 +884,7 @@
 ## D78 视图存储随 9.2.0 一起发布：npm 的 wow-view-store 与 Maven 的 api、domain、starter（2026-10-01）
 
 - **来由**：第二轮审查 R2-43（FUNC-2、API-5）。按当时的配置，9.2.0 会发出引擎、`wow-view-store-server` 镜像（`view-store-deploy.yml` 随 `v*` tag 推送）和内嵌 starter 的补偿服务端，却不发 `@ahoo-wang/wow-view-store`（`HELD_BACK`）和三个 Maven 模块（`incubatingProjects`）：照 `wow-view-host` skill 写 `import { WowViewStore }` 得到 `E404`，业务服务也引入不了 starter，而镜像的路由与聚合已经是公开的线上合同。
-- **裁定**（用户 2026-10-01，选项 a）：视图存储随 9.2.0 发布。`@ahoo-wang/wow-view-engine` 与 `@ahoo-wang/wow-view-store` 都进 `publish-npm.mjs` 的 `PUBLISHED`，`HELD_BACK` 清空；`wow-view-store-api`、`-domain`、`-starter` 移出 `incubatingProjects`，发到 Maven Central；`wow-bom` 只约束发布的模块（R2-47）；镜像照旧随 `v*` tag 发布。从 9.2.0 起这五个 npm 包与三个模块按项目的兼容规则走：补丁版本不破坏，次版本的破坏逐条写进发布说明，不加兼容层（README、AGENTS.md「Status」）。
+- **裁定**（用户 2026-10-01，选项 a）：视图存储随 9.2.0 发布。`@ahoo-wang/wow-view-engine` 与 `@ahoo-wang/wow-view-store` 都进 `publish-npm.mjs` 的 `PUBLISHED`，`HELD_BACK` 清空；`wow-view-store-api`、`-domain`、`-starter` 移出 `incubatingProjects`，发到 Maven Central；`wow-bom` 只约束发布的模块（R2-47）；镜像照旧随 `v*` tag 发布。从 9.2.0 起这五个 npm 包与三个模块按项目的兼容规则走：补丁版本不破坏，次版本的破坏逐条写进发布说明，不加兼容层（README、`typescript/AGENTS.md`「What users build on」）。
 - **没选**：都留到首发之后（选项 b：镜像只在分支与每日构建发布，文档写「Wow 后端以后再说」）。
 - **落点**：`.github/scripts/publish-npm.mjs`、`build.gradle.kts`、`wow-bom`、[RELEASING.md](../../../RELEASING.md)「首发清单」（A 对五个包逐项、C′ 试用加视图存储、D 五个包各配 Trusted Publisher）、`package-check.mjs` 的引擎与存储冒烟。
 

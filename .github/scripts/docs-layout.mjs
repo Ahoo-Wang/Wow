@@ -42,11 +42,11 @@ export const MARKDOWN_LOCATIONS = [
   /^typescript\/release-notes\/v[^/]+\.md$/,
   // Reproducible performance evidence.
   /^test\/benchmarks\//,
-  // Agent capabilities: for users of Wow, for work in this repository, and
-  // vendored ones.
+  // Agent capabilities: for users of Wow, and for work in this repository,
+  // vendored ones included. `.claude/skills/` holds only links to the latter: a
+  // Skill kept there would be read by one tool alone.
   /^skills\//,
   /^\.agents\/skills\//,
-  /^\.claude\/skills\//,
   // Generated API reports and third-party notices beside a package.
   /^typescript\/[^/]+\/test\/api\/[^/]+\.api\.md$/,
   /^typescript\/[^/]+\/THIRD_PARTY_NOTICES\.md$/,

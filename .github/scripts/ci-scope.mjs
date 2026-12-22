@@ -201,7 +201,7 @@ const RULES = [
     [PACKAGE_DOCS, DOCS],
   ],
   // Prose inside a package. No build, story or site reads it; view-engine
-  // tests its own (docs references, AGENTS.md structure, the quickstart).
+  // tests its own (docs references, the quickstart).
   [/^typescript\/wow-view-engine\/.+\.md$/, [PACKAGE_DOCS, VIEW_ENGINE_DOCS]],
   // The migration plan, AGENTS.md and the other packages' READMEs and plans.
   [/^typescript\/.+\.md$/, [PACKAGE_DOCS]],
@@ -418,7 +418,10 @@ const RULES = [
   // the CI scripts' on every pull request, whatever its scope (ci-scripts).
   [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
-  [/^(?:test|config|deploy|docs|skills|scripts|\.claude\/skills)\//, []],
+  [
+    /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,
+    [],
+  ],
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
