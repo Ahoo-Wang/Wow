@@ -402,8 +402,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             if (id.tenantId.isEmpty()) Filters.`in`(TENANT_ID, "", null) else Filters.eq(TENANT_ID, id.tenantId),
             Filters.eq(CONTEXT_NAME, aggregate.context),
             // Not `$gte`, which matches numbers alone: a version that is none, or a fraction the walk stopped at, would
-            // be left out without a word. The parse refuses it by name.
-            Filters.not(Filters.lte(VERSION, fromVersion - 1)),
+            // be left out without a word. The parse refuses it by name, and from the first one every stream is read.
+            if (fromVersion > 1) Filters.not(Filters.lte(VERSION, fromVersion - 1)) else Filters.empty(),
         ),
         Sorts.ascending(VERSION),
         limit,

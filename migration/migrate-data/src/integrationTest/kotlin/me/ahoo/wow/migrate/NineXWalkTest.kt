@@ -175,9 +175,10 @@ class NineXWalkTest {
     @Test
     fun `a stream whose version is no whole number stops the import by its name, wherever it sorts`() {
         mapOf(
-            "\"3\"" to "has version \"3\", not a whole number.",
-            "2.5" to "has version 2.5, not a whole number.",
+            "\"3\"" to "has version \"3\", not a whole number an Int holds.",
+            "2.5" to "has version 2.5, not a whole number an Int holds.",
             "null" to "has no version.",
+            "-0.5" to "has version -0.5, not a whole number an Int holds.",
         ).forEach { (version, why) ->
             val nineX = NineXMongoStore.example()
             NineXExample.ORDER_STREAMS.take(3).forEachIndexed { index, name ->

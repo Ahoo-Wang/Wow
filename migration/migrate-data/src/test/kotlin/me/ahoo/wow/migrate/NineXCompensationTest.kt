@@ -81,7 +81,7 @@ class NineXCompensationTest {
         NineXExecutionFailed.parse(node).recoverable.assert().isEqualTo("UNKNOWN")
         (state.get("retryState") as ObjectNode).put("retries", "one")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
-            .isEqualTo("9.x execution 0VYC0mp1nA0001 has retryState.retries \"one\", not a whole number.")
+            .isEqualTo("9.x execution 0VYC0mp1nA0001 has retryState.retries \"one\", not a whole number an Int holds.")
         state.remove("function")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("9.x execution 0VYC0mp1nA0001 has no function.contextName.")
@@ -111,7 +111,9 @@ class NineXCompensationTest {
         mapOf(4294967297L.toBigDecimal() to "4294967297", BigDecimal("1.5") to "1.5").forEach { (value, printed) ->
             spec.put("maxRetries", value)
             assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
-                .isEqualTo("9.x execution 0VYC0mp1nA0001 has retrySpec.maxRetries $printed, not a whole number.")
+                .isEqualTo(
+                    "9.x execution 0VYC0mp1nA0001 has retrySpec.maxRetries $printed, not a whole number an Int holds."
+                )
         }
     }
 

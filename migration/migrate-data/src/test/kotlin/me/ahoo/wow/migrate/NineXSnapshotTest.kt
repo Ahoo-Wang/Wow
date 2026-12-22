@@ -81,7 +81,7 @@ class NineXSnapshotTest {
         mapOf<Any, String>(4.5 to "4.5", 3_000_000_000L to "3000000000", "4" to "\"4\"", Double.NaN to "\"NaN\"")
             .forEach { (version, printed) ->
                 assertThrows<MigrationException> { read(version, 1L) }.message.assert()
-                    .isEqualTo("9.x snapshot o-1 has version $printed, not a whole number.")
+                    .isEqualTo("9.x snapshot o-1 has version $printed, not a whole number an Int holds.")
             }
     }
 

@@ -28,7 +28,7 @@ import java.math.BigDecimal
 /** The whole number at [field], a dotted path, in this document, which [subject] names in a failure. */
 internal fun JsonNode.requiredInt(field: String, subject: String): Int {
     val value = requiredField(field, subject)
-    return if (value.isInt) value.intValue() else value.required(field, subject, BigDecimal::intValueExact)
+    return if (value.isInt) value.intValue() else value.required(field, subject, "an Int", BigDecimal::intValueExact)
 }
 
 /** As [requiredInt], a `Long`. */
@@ -36,7 +36,7 @@ internal fun JsonNode.requiredLong(field: String, subject: String): Long {
     val value = requiredField(field, subject)
     return when {
         value.isInt || value.isLong -> value.longValue()
-        else -> value.required(field, subject, BigDecimal::longValueExact)
+        else -> value.required(field, subject, "a Long", BigDecimal::longValueExact)
     }
 }
 
@@ -48,8 +48,8 @@ internal fun JsonNode.requiredField(field: String, subject: String): JsonNode =
     field.split('.').fold<String, JsonNode?>(this) { node, name -> node?.get(name) }?.takeUnless { it.isNull }
         ?: throw MigrationException("$subject has no $field.")
 
-private fun <T : Any> JsonNode.required(field: String, subject: String, exact: (BigDecimal) -> T): T =
-    exactly(exact) ?: throw MigrationException("$subject has $field $this, not a whole number.")
+private fun <T : Any> JsonNode.required(field: String, subject: String, type: String, exact: (BigDecimal) -> T): T =
+    exactly(exact) ?: throw MigrationException("$subject has $field $this, not a whole number $type holds.")
 
 private fun <T : Any> JsonNode.exactly(exact: (BigDecimal) -> T): T? = if (!isNumber || (this as NumericNode).isNaN()) {
     null

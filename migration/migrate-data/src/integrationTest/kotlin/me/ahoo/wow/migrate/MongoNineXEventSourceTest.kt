@@ -248,7 +248,9 @@ class MongoNineXEventSourceTest {
             .forEach { (createTime, printed) ->
                 stored(createTime)
                 assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
-                    .isEqualTo("9.x stream ${latest.streamId} has createTime $printed, not a whole number.")
+                    .isEqualTo(
+                        "9.x stream ${latest.streamId} has createTime $printed, not a whole number a Long holds."
+                    )
             }
     }
 
