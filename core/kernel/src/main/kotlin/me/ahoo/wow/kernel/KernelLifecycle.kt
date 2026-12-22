@@ -263,13 +263,16 @@ internal object KernelLifecycle {
         val deletes = events.lastOrNull { it is AggregateDeleted || it is AggregateRestored } is AggregateDeleted
         if (!deletes) return
         val command = body.javaClass
-        val keys = released.joinToString { "${it.namespace}/${it.key}" + if (it.system) " (across tenants)" else "" }
+        // The namespaces alone: the kernel knows a key by its digest, which tells the model's author nothing.
+        val namespaces = released.distinctBy { it.namespace to it.system }
+            .joinToString { it.namespace + if (it.system) " (across tenants)" else "" }
         throw UndeclaredEventException(
             decided.type,
             command,
             AggregateDeleted::class.java,
             "${decided.type} handles the built-in RestoreAggregate, which restores it without running its code, so " +
-                "its decision of ${command.simpleName} may not produce AggregateDeleted while it releases $keys: " +
+                "its decision of ${command.simpleName} may not produce AggregateDeleted while it releases keys of " +
+                "$namespaces: " +
                 "restored, the aggregate would not hold them. Leave RestoreAggregate out of " +
                 "@AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), " +
                 "that reserves them again; it committed nothing.",

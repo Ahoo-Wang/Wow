@@ -114,12 +114,12 @@ class ReservationsWithoutTransportTest {
     private class CrashAfterAppend(private val delegate: ReservationStore) : ReservationStore by delegate {
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
         ): ConfirmOutcome = throw IOException("crashed")
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
             throw IOException("crashed")
     }
 
@@ -151,7 +151,7 @@ class ReservationsWithoutTransportTest {
         (outcome as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("shop.user.taken")
     }
 
-    private suspend fun find(name: String) = reservations.find(SCOPE, name)
+    private suspend fun find(name: String) = reservations.find(SCOPE, SCOPE.digestOf(name))
 
     @AfterEach
     fun stop(): Unit = runBlocking {

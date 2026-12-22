@@ -71,28 +71,37 @@ class ForkableStoresTest {
         val h1 = ReservationAttempt.of("h1", "r-1", 1)
         val h2 = ReservationAttempt.of("h2", "r-2", 1)
         val scope = ReservationScope.of(owner.type, "tenant", "handle")
-        reservations.reserve(scope, "held", owner, h1, 1.hours).assert().isNotNull()
-        val brief = (reservations.reserve(scope, "brief", owner, h1, 1.milliseconds) as ReserveOutcome.Reserved)
-        reservations.reserve(scope, "abandoned", owner, h1, 1.hours).assert().isNotNull()
-        reservations.abandon(scope, "abandoned", owner, h1).assert().isTrue()
-        reservations.confirm(scope, "confirmed", owner, 1)
-        reservations.confirm(scope, "released", owner, 1)
-        reservations.release(scope, "released", owner, 2).assert().isTrue()
-        val held = reservations.find(scope, "held")!!
-        reservations.lookup(scope, "held").assert().isEqualTo(ReservationLookup.Live.of(held))
-        reservations.lookup(scope, "abandoned").assert().isEqualTo(ReservationLookup.Absent)
+
+        fun key(name: String) = scope.digestOf(name)
+        reservations.reserve(scope, key("held"), owner, h1, 1.hours).assert().isNotNull()
+        val brief = (reservations.reserve(scope, key("brief"), owner, h1, 1.milliseconds) as ReserveOutcome.Reserved)
+        reservations.reserve(scope, key("abandoned"), owner, h1, 1.hours).assert().isNotNull()
+        reservations.abandon(scope, key("abandoned"), owner, h1).assert().isTrue()
+        reservations.confirm(scope, key("confirmed"), owner, 1)
+        reservations.confirm(scope, key("released"), owner, 1)
+        reservations.release(scope, key("released"), owner, 2).assert().isTrue()
+        val held = reservations.find(scope, key("held"))!!
+        reservations.lookup(scope, key("held")).assert().isEqualTo(ReservationLookup.Live.of(held))
+        reservations.lookup(scope, key("abandoned")).assert().isEqualTo(ReservationLookup.Absent)
         Thread.sleep(2)
-        reservations.lookup(scope, "brief").assert().isEqualTo(ReservationLookup.Expired.of(brief.reservation))
-        reservations.takeOver(scope, "brief", other, h2, 1.hours, brief.reservation)!!.owner.assert().isEqualTo(other)
+        reservations.lookup(scope, key("brief")).assert().isEqualTo(ReservationLookup.Expired.of(brief.reservation))
+        reservations.takeOver(
+            scope,
+            key("brief"),
+            other,
+            h2,
+            1.hours,
+            brief.reservation
+        )!!.owner.assert().isEqualTo(other)
         val copy = ForkableReservationStore(reservations.writes)
-        copy.find(scope, "held").assert().isEqualTo(held)
-        copy.find(scope, "brief")!!.owner.assert().isEqualTo(other)
-        copy.find(scope, "abandoned").assert().isNull()
-        copy.find(scope, "confirmed")!!.owner.assert().isEqualTo(owner)
-        copy.find(scope, "released").assert().isNull()
+        copy.find(scope, key("held")).assert().isEqualTo(held)
+        copy.find(scope, key("brief"))!!.owner.assert().isEqualTo(other)
+        copy.find(scope, key("abandoned")).assert().isNull()
+        copy.find(scope, key("confirmed"))!!.owner.assert().isEqualTo(owner)
+        copy.find(scope, key("released")).assert().isNull()
         // The copy goes on alone.
-        copy.release(scope, "confirmed", owner, 2).assert().isTrue()
-        copy.reserve(scope, "confirmed", other, h2, 1.hours).assert().isNotNull()
-        reservations.find(scope, "confirmed")!!.owner.assert().isEqualTo(owner)
+        copy.release(scope, key("confirmed"), owner, 2).assert().isTrue()
+        copy.reserve(scope, key("confirmed"), other, h2, 1.hours).assert().isNotNull()
+        reservations.find(scope, key("confirmed"))!!.owner.assert().isEqualTo(owner)
     }
 }

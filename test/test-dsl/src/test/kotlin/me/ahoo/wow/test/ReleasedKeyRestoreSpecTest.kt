@@ -155,8 +155,8 @@ class ReleasedKeyRestoreSpecTest {
                     message.assert().contains(
                         "docs.article handles the built-in RestoreAggregate",
                         "RemoveArticle",
-                        "article-slugs/hello-wow",
-                    )
+                        "releases keys of article-slugs",
+                    ).doesNotContain("hello-wow")
                 }
             }
             // Nothing was committed: the article still holds its slug.

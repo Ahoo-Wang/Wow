@@ -120,41 +120,42 @@ internal class ForkableReservationStore(writes: List<ReservationWrite> = emptyLi
 
     override suspend fun reserve(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
-    ): ReserveOutcome = write { it.reserve(scope, key, owner, attempt, ttl) }
+    ): ReserveOutcome = write { it.reserve(scope, digest, owner, attempt, ttl) }
 
     override suspend fun takeOver(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
-    ): Reservation? = write { it.takeOver(scope, key, owner, attempt, ttl, expired) }
+    ): Reservation? = write { it.takeOver(scope, digest, owner, attempt, ttl, expired) }
 
     override suspend fun abandon(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
-    ): Boolean = write { it.abandon(scope, key, owner, attempt) }
+    ): Boolean = write { it.abandon(scope, digest, owner, attempt) }
 
     override suspend fun confirm(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
-    ): ConfirmOutcome = write { it.confirm(scope, key, owner, version) }
+    ): ConfirmOutcome = write { it.confirm(scope, digest, owner, version) }
 
-    override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
-        write { it.release(scope, key, owner, version) }
+    override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
+        write { it.release(scope, digest, owner, version) }
 
-    override suspend fun find(scope: ReservationScope, key: String): Reservation? = store.find(scope, key)
+    override suspend fun find(scope: ReservationScope, digest: String): Reservation? = store.find(scope, digest)
 
-    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = store.lookup(scope, key)
+    override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
+        store.lookup(scope, digest)
 
     /** The store's clock: the time a write is replayed at, the system's otherwise. */
     private inner class ReplayClock : Clock() {

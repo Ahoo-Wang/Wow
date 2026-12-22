@@ -69,13 +69,11 @@ class EventStreamRecordTest {
     }
 
     @Test
-    fun `reserved key values and the transport's content do not appear in text representations (#8125)`() {
-        val secretEmail = "alice.secret@example.com"
-        val secretOld = "old.secret@example.com"
-        val reserved = ReservationKey.of("email", secretEmail)
-        val released = ReservationKey.of("email", secretOld, system = true)
-        val scope = ReservationScope.of(ref, reserved)
-        val reservation = Reservation.of(scope, secretEmail, ref, expiresAt = null, version = 1)
+    fun `a reserved key's digest and the transport's content do not appear in text representations (#8125)`() {
+        val scope = ReservationScope.of(ref.type, ref.tenantId, "email")
+        val reserved = ReservationKey.of("email", scope.digestOf("alice.secret@example.com"))
+        val released = ReservationKey.of("email", scope.digestOf("old.secret@example.com"), system = true)
+        val reservation = Reservation.of(scope, reserved.digest, ref, expiresAt = null, version = 1)
         val taken = ConfirmOutcome.Taken.of(reservation)
         val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released))
         val changing = stream(null).copyWith(keyChanges = changes)
@@ -93,13 +91,13 @@ class EventStreamRecordTest {
             changes.toString(),
             changing.toString(),
         ).forEach { text ->
-            text.assert().contains("email").doesNotContain(secretEmail).doesNotContain(secretOld)
+            text.assert().contains("email").doesNotContain(reserved.digest).doesNotContain(released.digest)
         }
         listOf(entry.toString(), append.toString()).forEach { text ->
             text.assert()
                 .contains("${encoded.size} bytes")
-                .doesNotContain(secretEmail)
-                .doesNotContain(secretOld)
+                .doesNotContain(reserved.digest)
+                .doesNotContain(released.digest)
                 .doesNotContain("00-secret-01")
         }
         entryNoTransport.toString().assert().contains("transport=null")

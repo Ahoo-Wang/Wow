@@ -55,8 +55,9 @@ class KeyChanges @InternalWowApi constructor(
 
 /**
  * The one text of a commit's [KeyChanges], which every log stores beside the stream's other facts:
- * `{"reserved":[{"namespace","key","system"}],"released":[…]}`, a list without keys and a key's `system` when false
- * left out. A reader ignores the members it does not know, so a later minor version may add one.
+ * `{"reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys and a key's `system` when false
+ * left out. A key is in it by its digest alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the log is
+ * never erased. A reader ignores the members it does not know, so a later minor version may add one.
  */
 @WowSpi
 object KeyChangesCodec {
@@ -71,9 +72,9 @@ object KeyChangesCodec {
         return KeyChanges(wire.reserved.map(::keyOf), wire.released.map(::keyOf))
     }
 
-    private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.key, key.system)
+    private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)
 
-    private fun keyOf(wire: KeyWire) = ReservationKey(wire.namespace, wire.key, wire.system)
+    private fun keyOf(wire: KeyWire) = ReservationKey(wire.namespace, wire.digest, wire.system)
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private class ChangesWire(
@@ -83,7 +84,7 @@ object KeyChangesCodec {
 
     private class KeyWire(
         val namespace: String,
-        val key: String,
+        val digest: String,
         @field:JsonInclude(JsonInclude.Include.NON_DEFAULT) val system: Boolean = false,
     )
 }

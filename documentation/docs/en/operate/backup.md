@@ -14,7 +14,7 @@ One consistent backup of each service's database, on PostgreSQL or MongoDB, take
 | Data | Why it cannot be rebuilt |
 | --- | --- |
 | The log: every aggregate's committed streams, and the partitions' counters | It is the history itself |
-| The reservations | Which aggregate holds each unique key |
+| The reservations | Which aggregate holds each unique key. The log names the keys each commit took and gave up, but it cannot rebuild them: a key imported from 9.x is in no commit, and two holders of one key may be in two partitions, whose order is not kept |
 | The creation claims (MongoDB) | Which aggregate each request that created one without naming it targets, when the type's generator cannot aim at a partition, so a retry of it commits nothing more |
 | The timers | The commands scheduled for later |
 | The failure ledger | The aggregates a subscription has parked, waiting for an operator |

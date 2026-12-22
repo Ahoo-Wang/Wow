@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -81,6 +82,7 @@ class KernelWaitTest {
         register("unique-ahoo", beyond)
         val entry = log.tail(0).take(1).toList().single()
         entry.decodedTransport.assert().isEqualTo(Transport(beyond))
-        entry.stream.keyChanges.assert().isEqualTo(KeyChanges(listOf(ReservationKey("names", "unique-ahoo"))))
+        val digest = ReservationScope(model.type, "t", "names").digestOf("unique-ahoo")
+        entry.stream.keyChanges.assert().isEqualTo(KeyChanges(listOf(ReservationKey("names", digest))))
     }
 }

@@ -472,7 +472,11 @@ class PartitionAppendQueueDeadlineTest {
             log.calls.assert().containsExactly(listOf(blocker))
             inner.read(userRef).toList().assert().isEmpty()
             // The kernel compensated the pending reservation because the queue answered Unwritable.
-            reservations.find(ReservationScope(userModel.type, "t", NAMES), "alice").assert().isNull()
+            ReservationScope(
+                userModel.type,
+                "t",
+                NAMES
+            ).let { reservations.find(it, it.digestOf("alice")) }.assert().isNull()
             queue.close()
         }
 

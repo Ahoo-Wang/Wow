@@ -370,8 +370,11 @@ abstract class EventQueryFixtures internal constructor() {
 
         /** The keys a commit reserved and released, as the kernel records them on its stream. */
         internal val KEY_CHANGES: KeyChanges = KeyChanges.of(
-            reserved = listOf(ReservationKey.of("email", "a@b.c"), ReservationKey.of("login", "x", true)),
-            released = listOf(ReservationKey.of("email", "old@b.c")),
+            reserved = listOf(
+                ReservationKey.of("email", "a1".repeat(32)),
+                ReservationKey.of("login", "b2".repeat(32), true),
+            ),
+            released = listOf(ReservationKey.of("email", "c3".repeat(32))),
         )
 
         /** A transport as the runtime appends it: a wait past COMMITTED and a trace. */

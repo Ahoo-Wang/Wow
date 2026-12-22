@@ -275,6 +275,14 @@ A 9.x service that consumes no other service's events, sends no other service co
 8. **Switch traffic to V10**, the external command producers with it ([below](#move-the-external-command-producers)), then scale it out. Keep 9.x stopped, not deleted.
 9. **Observe** the agreed signals: errors and problem codes, latency, waits, subscription lag, parked aggregates and the consumers. The rollback decision is taken on them.
 
+## Delete the 9.x keys {#delete-the-9-x-keys}
+
+V10 stores a reserved key as its digest alone, but `migrate-data` needs the 9.x keys, email addresses or user names among them, to converge with a 9.x that still runs, and records them as their text. Once the cut-over is final and no `import` will run again, delete what holds them:
+
+- a file checkpoint: the checkpoint file and `<checkpoint>.reservations.jsonl` beside it;
+- a checkpoint in the target: the tables or collections `wow_migrate_checkpoint` and `wow_migrate_imported_key`;
+- the tool's saved output, which names the keys it could not place, released or found different.
+
 ## Report
 
 Record offline or online and why; the estate, its graph with its cycles, the links that tie its services and its stop instant; the order its modules were prepared in; the inventory; the rehearsal's evidence, each command with its exit code and counts; the signed-off kinds of difference; the types with no way back and the decision taken on them; the window's timings; and the switch's steps as done. Data imported, V10 serving, consumers moved and rollback rehearsed are four separate facts: none implies the next.

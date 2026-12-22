@@ -24,7 +24,7 @@ private suspend fun take(name: String, scope: DecideScope) {
 ```
 
 - **命名空间**指明在聚合的类型内什么是唯一的：`brand-name`。它前面不需要上下文或聚合的名字，因为下面的范围已经含有它们。它是一个存储下来的名字，与在其中预留的每个键一起保存：在旧名字下预留的键仍以旧名字持有，对新名字下的预留不可见，所以要一次选定，并保存在一个常量中。
-- **键**就是这个值，按唯一性的含义规范化：catalog 会去掉名字两端的空白并转成小写，所以 "Contoso" 和 " contoso " 是同一个名字。
+- **键**就是这个值，按唯一性的含义规范化：catalog 会去掉名字两端的空白并转成小写，所以 "Contoso" 和 " contoso " 是同一个名字。空的键会被拒绝，不是合法文本的键（代理对只有一半）也是：命令会失败。
 - 唯一性的**范围**是聚合的类型和租户：另一个租户可以持有同一个键，另一种类型的聚合也可以，所以品牌和分类可以同名。`reserve(namespace, key, ReservationTenancy.SYSTEM)` 让一个键在该类型的所有租户之间唯一。
 - `reserve` 是一个 `suspend` 函数，所以预留键的决定函数要用 Kotlin 写。
 
@@ -128,7 +128,7 @@ class Article(private val state: ArticleState) {
 - **恢复**再次预留 slug。slug 空闲时，它连同预留一起提交 `AggregateRestored`。如果期间别的文章拿走了 slug，`reserve` 返回 false，恢复被拒绝：那篇文章保留 slug，这一篇仍是已删除的。
 - **恢复一篇没有被删除的文章**不改变任何东西：内核会去掉没有被删除的聚合上的 `AggregateRestored`，没有留下任何事件的决策就是未改变（[聚合](./aggregates)）。
 - **不要内置的 `RestoreAggregate`。**内置的恢复不经过聚合的任何代码，它会在不预留 slug 的情况下把文章恢复回来，而 slug 此时可能被别的文章持有，于是两篇存活的文章会显示同一个 slug。`@AggregateRoot(lifecycle = [...])` 列出聚合受理的内置生命周期命令；这篇文章既不列 `RestoreAggregate` 也不列 `DeleteAggregate`，所以删除和恢复它的只有它自己的命令。
-- **内核会坚持这一点。**一个仍受理内置 `RestoreAggregate` 的聚合，若它的某个决定删除了它并释放了一个键，该决定以 `wow.command.undeclared-event` 失败，什么都不提交："docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases article-slugs/hello-wow: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." 聚合自己对其删除命令的规格测试就会发现它。
+- **内核会坚持这一点。**一个仍受理内置 `RestoreAggregate` 的聚合，若它的某个决定删除了它并释放了一个键，该决定以 `wow.command.undeclared-event` 失败，什么都不提交："docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases keys of article-slugs: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." 聚合自己对其删除命令的规格测试就会发现它。
 
 规格：slug 空闲时与 slug 被拿走时：
 
@@ -301,6 +301,29 @@ sagaSpec(sagaBindings) {
 ## 预留保存在哪里 {#where-reservations-are-kept}
 
 一个聚合类型的预留与它的日志保存在一起，位于 `wow.aggregates.[<context>.<aggregate>].log.store` 指定的存储（或默认的日志存储）中，每个类型有自己的表或集合：`wow_reservation__<context>__<aggregate>`。因此确认与它所属的提交一样持久。它们取代了 9.x 的 `PrepareKey`；migrate-data 会导入 9.x 已确认的键（[迁移数据](../migrate/data)）。
+
+### 键保存成什么 {#what-is-stored-of-a-key}
+
+键常常是邮箱地址或用户名，而日志永不删除。所以 Wow 从不保存键的原文。日志的条目与预留里都只有它的**摘要**：下面这段 UTF-8 文本的 SHA-256，写成 64 位小写十六进制
+
+```text
+<上下文>.<聚合>
+<租户，跨租户唯一的键为空>
+<命名空间>
+<键>
+```
+
+四行之间各一个换行，末尾没有。摘要在决定给出键的地方就算好，所以存储、日志行和框架的回答里都看不出键的原文。你自己的事件、拒绝和日志怎样提到它，由你决定（[事件中的个人数据](../operate/security#personal-data-in-events)）。
+
+要查谁持有某个键，先算出它的摘要，再到该类型的表或集合里查，两种数据库里都叫 `key_digest`。以决定给出的键为准，即规范化之后的键。例如租户 `(0)` 中的用户 `alice@example.com`：
+
+```bash
+printf '%s\n%s\n%s\n%s' 'shop.user' '(0)' 'user.email' 'alice@example.com' | shasum -a 256
+```
+
+- **摘要是假名化，不是匿名化。** 没有人能再从表里读出键，但能读到存储的人猜一个值，就能验证它对不对。在法律上它仍是个人数据：存储要像以前一样保护。
+- **同一个值的摘要各不相同**：不同的租户、命名空间、聚合类型或服务里，摘要都不同，所以不能凭摘要把一个人的键跨这些范围对应起来。
+- **其中没有秘密。** 加一个秘密的盐，一旦丢失，所有键的唯一性就都丢了，而且它永远不能更换。
 
 ## 测试 {#test-it}
 

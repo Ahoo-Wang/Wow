@@ -132,7 +132,8 @@ internal class AttemptScope(
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
-        val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
+        val scope = scopeOf(namespace, tenancy)
+        val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
         if (reserved?.contains(reservation) == true) {
             return true
         }
@@ -142,7 +143,6 @@ internal class AttemptScope(
         // request, so that a taker of the expired reservation can look its commit up, and the version the attempt
         // commits at, so that a confirm or release by an earlier fact of the owner leaves the key to it (#8497).
         val owner = command.ref
-        val scope = ReservationScope.of(owner, reservation)
         val attempt = attempt ?: Holds.of(command.requestId, loaded.version + 1).also { attempt = it }
         // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
         guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, attempt) } ?: return false
@@ -151,22 +151,25 @@ internal class AttemptScope(
         // replays, then never frees the key this fact holds.
         (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
         // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended.
-        onAppendFailure { keys.abandon(scope, key, owner, attempt) }
-        onCommitted { keys.confirm(scope, key, owner, committed) }
+        onAppendFailure { keys.abandon(scope, reservation.digest, owner, attempt) }
+        onCommitted { keys.confirm(scope, reservation.digest, owner, committed) }
         return true
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
-        val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
+        val scope = scopeOf(namespace, tenancy)
+        val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
         if (released?.contains(reservation) == true) {
             return
         }
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
-        val owner = command.ref
-        val scope = ReservationScope.of(owner, reservation)
-        onCommitted { keys.release(scope, key, owner, committed) }
+        onCommitted { keys.release(scope, reservation.digest, command.ref, committed) }
     }
+
+    /** Where a key this attempt names is unique, in which its text is digested: it goes no further than this attempt. */
+    private fun scopeOf(namespace: String, tenancy: ReservationTenancy): ReservationScope =
+        ReservationScope.of(command.ref.type, command.ref.tenantId, namespace, tenancy)
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
         (compensations ?: ArrayList<suspend () -> Unit>().also { compensations = it }) += compensation

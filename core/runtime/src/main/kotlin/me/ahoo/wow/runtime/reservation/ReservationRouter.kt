@@ -40,38 +40,39 @@ internal class ReservationRouter(
 
     override suspend fun reserve(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
-    ): ReserveOutcome = storeOf(scope.type).reserve(scope, key, owner, attempt, ttl)
+    ): ReserveOutcome = storeOf(scope.type).reserve(scope, digest, owner, attempt, ttl)
 
     override suspend fun takeOver(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
-    ): Reservation? = storeOf(scope.type).takeOver(scope, key, owner, attempt, ttl, expired)
+    ): Reservation? = storeOf(scope.type).takeOver(scope, digest, owner, attempt, ttl, expired)
 
     override suspend fun abandon(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
-    ): Boolean = storeOf(scope.type).abandon(scope, key, owner, attempt)
+    ): Boolean = storeOf(scope.type).abandon(scope, digest, owner, attempt)
 
-    override suspend fun confirm(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): ConfirmOutcome =
-        storeOf(scope.type).confirm(scope, key, owner, version)
+    override suspend fun confirm(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): ConfirmOutcome =
+        storeOf(scope.type).confirm(scope, digest, owner, version)
 
-    override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
-        storeOf(scope.type).release(scope, key, owner, version)
+    override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
+        storeOf(scope.type).release(scope, digest, owner, version)
 
-    override suspend fun find(scope: ReservationScope, key: String): Reservation? = storeOf(scope.type).find(scope, key)
+    override suspend fun find(scope: ReservationScope, digest: String): Reservation? =
+        storeOf(scope.type).find(scope, digest)
 
-    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup =
-        storeOf(scope.type).lookup(scope, key)
+    override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
+        storeOf(scope.type).lookup(scope, digest)
 
     override fun toString(): String = "ReservationRouter(default=$default, groups=$groups)"
 

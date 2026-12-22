@@ -94,10 +94,11 @@ class MongoReservationExpiryTest {
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
-        ): ConfirmOutcome = if (crashing) throw IOException("crashed") else delegate.confirm(scope, key, owner, version)
+        ): ConfirmOutcome =
+            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
     }
 
     private val clock = MutableClock()
@@ -128,12 +129,15 @@ class MongoReservationExpiryTest {
         (register(id, name) as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("$context.user.taken")
 
     private suspend fun confirmedBy(id: String, name: String) =
-        reservations.find(scope, name).assert().isEqualTo(Reservation.of(scope, name, user(id), null, version = 1))
+        reservations.find(
+            scope,
+            scope.digestOf(name)
+        ).assert().isEqualTo(Reservation.of(scope, scope.digestOf(name), user(id), null, version = 1))
 
     /** The key is still [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
     private suspend fun keptBy(id: String, name: String) {
-        reservations.find(scope, name)?.owner.assert().isEqualTo(user(id))
-        reservations.confirm(scope, name, user(id), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        reservations.find(scope, scope.digestOf(name))?.owner.assert().isEqualTo(user(id))
+        reservations.confirm(scope, scope.digestOf(name), user(id), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         confirmedBy(id, name)
     }
 
@@ -143,7 +147,7 @@ class MongoReservationExpiryTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         log.readEntries(user("u-1")).toList().single().transport.assert().isNull()
         clock.advance(TTL)
-        reservations.find(scope, "ahoo").assert().isNull()
+        reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
         crashing.crashing = false
 
         refused("u-2", "ahoo")
@@ -200,21 +204,21 @@ class MongoReservationExpiryTest {
             val keys = KeyReservations(reservations, log, TTL)
             register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
             clock.advance(TTL)
-            reservations.find(scope, "ahoo").assert().isNull()
+            reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
 
-            keys.find(scope, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+            keys.find(scope, scope.digestOf("ahoo"))?.owner.assert().isEqualTo(user("u-1"))
             keptBy("u-1", "ahoo")
 
             log.next = true
             register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
             clock.advance(TTL)
-            reservations.find(scope, "bob").assert().isNull()
-            keys.find(scope, "bob")?.owner.assert().isEqualTo(user("u-2"))
+            reservations.find(scope, scope.digestOf("bob")).assert().isNull()
+            keys.find(scope, scope.digestOf("bob"))?.owner.assert().isEqualTo(user("u-2"))
 
             log.next = false
             register("u-3", "ghost", request = "r-ghost").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
             clock.advance(TTL)
-            keys.find(scope, "ghost").assert().isNull()
+            keys.find(scope, scope.digestOf("ghost")).assert().isNull()
             log.findByRequestId(user("u-3"), "r-ghost").assert().isNull()
         }
 

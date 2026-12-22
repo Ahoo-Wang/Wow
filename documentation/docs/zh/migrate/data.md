@@ -159,7 +159,7 @@ Job 以工具的退出码结束。检查失败、用法错误和发现差异会�
 
 **映射改动需要全新的目标。** `import`（包括 `--restart`）会跳过日志里已有的流，保持它当时的转换结果：映射的改动，比如加上生命周期或者不再退役某个事件，到不了改动之前导入的流。把改动涉及的聚合导入一个全新的目标，或者先把它们从目标里删掉，然后重新比对。
 
-- **预留键。** 9.x 永久持有的键，变成已确认的预留：属于其值里所含 ID 对应的那个聚合，在那个聚合的 9.x 流所记录的租户里，使用映射文件给出的命名空间和租户范围。有存活时间的键和已过期的键被跳过。找不到所有者、或出现在多个租户里的键，打印为 `UNRESOLVED`，不导入。
+- **预留键。** 9.x 永久持有的键，变成已确认的预留：属于其值里所含 ID 对应的那个聚合，在那个聚合的 9.x 流所记录的租户里，使用映射文件给出的命名空间和租户范围。V10 保存的是它的[摘要](../guide/unique-keys#what-is-stored-of-a-key)，不是原文。有存活时间的键和已过期的键被跳过。找不到所有者、或出现在多个租户里的键，以及空的键，打印为 `UNRESOLVED`，不导入。
 - **未解决的执行。** 9.x 补偿服务中每个 `FAILED` 或 `PREPARED` 的执行，变成所映射的 V10 订阅里的一个停放的聚合，从失败的版本开始，带着它的重试状态和可恢复标记。切换之后，V10 服务会重试它，ops 控制台会列出它。无法安置的执行打印为 `UNRESOLVED`。一旦 V10 已经启用，或者操作员已经在 V10 失败台账中修改过条目（可恢复标记、重试策略、重试/跳过请求，或 V10 已调度、重试、停放过条目），`import` 默认拒绝覆盖这些标记：请在启用 V10 之前运行 `import --final`，或者显式传入 `--overwrite-compensation` 覆写已导入的补偿条目。
 - **非有限的数字。** 9.x 的 `Decimal128` NaN 或无穷大，按同值的 BSON double 读取。导入时写成 Wow 的 JSON 对它的写法，即字符串 `"NaN"`、`"Infinity"` 或 `"-Infinity"`。V10 事件中 `Double` 或 `Float` 类型的字段能读它，`BigDecimal`、整数或 `Number` 类型的字段拒绝它。`String` 类型的字段，或者没有类型的字段（`Any`、map），把这段文本原样读入，`compare` 会把它报告为与 9.x 数字的差异。`import` 不用 V10 模型读取事件，所以会原样复制这种事件。它所在的实例只在 V10 重建状态时失败：在 `snapshot`、`compare` 中，以及在服务中，之后服务对该聚合的每条命令都会失败。在 `import` 之前运行 `check --decode`（[2. 检查映射文件](#_2-check-the-map)），它会列出每一条这样的事件。负零（`-0`、`-0.00`）导入为带原有小数位的零（`0.00`）。
 
@@ -336,7 +336,7 @@ V10 停放的是聚合，不是事件：停放的聚合后续的事件在停放�
 - **目标。** 让 `target.uri` 指向路由。工具在第一次用到每个 V10 集合时创建它，并像节点那样按[分片集群](../operate/mongodb#sharded-clusters)中的键给它分片：
   - 日志按 `{partition: 1}`，在集合为空时按每个分区拆分，并分散到各个分片；
   - 快照按 `{tenant_id: 1, aggregate_id: "hashed"}`；
-  - 预留键按 `{tenant_id: 1, key: "hashed"}`。
+  - 预留键按 `{tenant_id: 1, key_digest: "hashed"}`。
 
   检查点、租约和失败台账不分片。连接所用的用户需要分片的权限（除目标数据库上的 `readWrite` 之外）：`clusterManager`，或者该数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - **与节点相同的选择。** 把节点的 `wow.mongo.sharding` 作为 `sharding`、把节点的 `wow.ddl` 作为 `ddl` 交给 `target`（[配置文件](../reference/migrate-data#configuration-file)）。`sharding: none` 时，工具不给它创建的集合分片。`ddl: validate` 时，它什么都不创建，目标缺少集合时拒绝运行。`ddl: none` 时，它启动时什么都不创建、不检查，对缺失或缺少 Wow 唯一键的集合的第一次写入会被拒绝，并写明它（[MongoDB](../operate/mongodb#the-collections)）。已经按其他键分片的集合会让导入停止，报错中会写出它的名字。

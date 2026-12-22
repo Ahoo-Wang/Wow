@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -31,7 +32,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -240,10 +240,10 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
             val log = createLog(partitions = 1)
             val both = KeyChanges(
                 reserved = listOf(
-                    ReservationKey("user-name", "ahoo"),
-                    ReservationKey("email", "a@b.c ü", system = true)
+                    reservedKey("user-name", "ahoo"),
+                    reservedKey("email", "a@b.c ü", ReservationTenancy.SYSTEM),
                 ),
-                released = listOf(ReservationKey("user-name", "old")),
+                released = listOf(reservedKey("user-name", "old")),
             )
             val appended = listOf(
                 stream("a", 1).copyWith(keyChanges = both),

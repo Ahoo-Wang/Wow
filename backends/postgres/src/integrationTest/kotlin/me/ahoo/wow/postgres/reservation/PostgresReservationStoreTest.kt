@@ -32,7 +32,7 @@ class PostgresReservationStoreTest : ReservationStoreSpec() {
     private suspend fun touch(store: ReservationStore, type: AggregateType) =
         store.reserve(
             ReservationScope.of(type, "t", "ns"),
-            "k",
+            ReservationScope.of(type, "t", "ns").digestOf("k"),
             type.ref("t", "o"),
             ReservationAttempt.of("h", "r-h", 1),
             10.seconds

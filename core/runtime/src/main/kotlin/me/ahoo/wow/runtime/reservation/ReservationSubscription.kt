@@ -79,7 +79,7 @@ class ReservationSubscription(
         val owner = entry.ref
         for (key in changes.reserved) {
             val scope = ReservationScope.of(owner, key)
-            val outcome = store.confirm(scope, key.key, owner, entry.version)
+            val outcome = store.confirm(scope, key.digest, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
                 logger.error {
                     "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} holds: the " +
@@ -89,7 +89,7 @@ class ReservationSubscription(
             }
         }
         for (key in changes.released) {
-            store.release(ReservationScope.of(owner, key), key.key, owner, entry.version)
+            store.release(ReservationScope.of(owner, key), key.digest, owner, entry.version)
         }
     }
 }

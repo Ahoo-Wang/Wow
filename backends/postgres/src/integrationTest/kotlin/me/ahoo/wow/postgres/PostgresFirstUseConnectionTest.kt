@@ -84,7 +84,7 @@ class PostgresFirstUseConnectionTest {
             val reserveType = scope("reserve")
             store.reserve(
                 reserveType,
-                "k1",
+                reserveType.digestOf("k1"),
                 reserveType.type.ref("tenant", "a1"),
                 ReservationAttempt.of("h1", "r-h1", 1),
                 5.minutes
@@ -96,7 +96,7 @@ class PostgresFirstUseConnectionTest {
             val abandonType = scope("abandon")
             store.abandon(
                 abandonType,
-                "k1",
+                abandonType.digestOf("k1"),
                 abandonType.type.ref("tenant", "a1"),
                 ReservationAttempt.of("h1", "r-h1", 1)
             ).assert().isFalse()
@@ -104,18 +104,23 @@ class PostgresFirstUseConnectionTest {
 
             borrows.set(0)
             val confirmType = scope("confirm")
-            store.confirm(confirmType, "k1", confirmType.type.ref("tenant", "a1"), 1)
+            store.confirm(confirmType, confirmType.digestOf("k1"), confirmType.type.ref("tenant", "a1"), 1)
                 .assert().isEqualTo(ConfirmOutcome.Confirmed)
             borrows.get().assert().isEqualTo(1)
 
             borrows.set(0)
             val releaseType = scope("release")
-            store.release(releaseType, "k1", releaseType.type.ref("tenant", "a1"), 1).assert().isFalse()
+            store.release(
+                releaseType,
+                releaseType.digestOf("k1"),
+                releaseType.type.ref("tenant", "a1"),
+                1
+            ).assert().isFalse()
             borrows.get().assert().isEqualTo(1)
 
             borrows.set(0)
             val findType = scope("find")
-            store.find(findType, "k1").assert().isNull()
+            store.find(findType, findType.digestOf("k1")).assert().isNull()
             borrows.get().assert().isEqualTo(1)
         }
     }
@@ -133,7 +138,7 @@ class PostgresFirstUseConnectionTest {
                 async(Dispatchers.IO) {
                     store.reserve(
                         order,
-                        "o@x",
+                        order.digestOf("o@x"),
                         order.type.ref("tenant", "o1"),
                         ReservationAttempt.of("h1", "r-h1", 1),
                         5.minutes
@@ -142,7 +147,7 @@ class PostgresFirstUseConnectionTest {
                 async(Dispatchers.IO) {
                     store.reserve(
                         cart,
-                        "c@x",
+                        cart.digestOf("c@x"),
                         cart.type.ref("tenant", "c1"),
                         ReservationAttempt.of("h1", "r-h1", 1),
                         5.minutes
@@ -155,7 +160,7 @@ class PostgresFirstUseConnectionTest {
                 async(Dispatchers.IO) {
                     store.reserve(
                         payment,
-                        "p1@x",
+                        payment.digestOf("p1@x"),
                         payment.type.ref("tenant", "p1"),
                         ReservationAttempt.of("h1", "r-h1", 1),
                         5.minutes
@@ -164,7 +169,7 @@ class PostgresFirstUseConnectionTest {
                 async(Dispatchers.IO) {
                     store.reserve(
                         payment,
-                        "p2@x",
+                        payment.digestOf("p2@x"),
                         payment.type.ref("tenant", "p2"),
                         ReservationAttempt.of("h2", "r-h2", 1),
                         5.minutes

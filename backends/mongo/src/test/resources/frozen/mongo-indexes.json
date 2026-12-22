@@ -119,7 +119,7 @@
     "reservations" : [ {
       "key" : {
         "tenant_id" : 1,
-        "key" : "hashed"
+        "key_digest" : "hashed"
       },
       "name" : "shard_key"
     } ],

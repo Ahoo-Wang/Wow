@@ -34,7 +34,6 @@ import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.ExactJson
@@ -177,7 +176,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         ).let {
             it.copyWith(
                 events = listOf(EventRecord("$context.aggregate.Priced", 1, ExactJson.NUMBERS)) + it.events,
-                keyChanges = KeyChanges(reserved = listOf(ReservationKey("user-name", "ahoo ü"))),
+                keyChanges = KeyChanges(reserved = listOf(reservedKey("user-name", "ahoo ü"))),
             )
         }
         val encoded = TransportCodec.encode(transport)

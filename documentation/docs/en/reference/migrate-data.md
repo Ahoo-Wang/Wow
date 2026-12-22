@@ -387,7 +387,7 @@ The checkpoints, format 1, keep where each pass stands:
 - the compensation import;
 - per V10 context and partition: the export.
 
-The import also records each key it reserves, before reserving it, so a later import can release a key 9.x gave up. A stopped run repeats at most the pages it had in flight: two being appended, and the one read ahead.
+The import also records each key it reserves, before reserving it, so a later import can release a key 9.x gave up. It records the 9.x key as its text, since 9.x is asked for it again, while V10 stores its digest alone. These records, the checkpoint, which holds the last key walked, and the tool's output, which names keys, are the only places where the text remains: [delete them once the cut-over is final](../migrate/cutover#delete-the-9-x-keys). A stopped run repeats at most the pages it had in flight: two being appended, and the one read ahead.
 
 **In a file**, the default. The checkpoint file sits beside `<checkpoint>.reservations.jsonl`, the reserved keys. Keep the two files together. Each change holds a lock on `<checkpoint>.lock` and replaces the file atomically. Both files reach the disk, their names in their directory included, before a run relies on what they record: a key is recorded before it is reserved even across a power loss. A force to the disk that fails fails the run.
 

@@ -106,7 +106,7 @@ class MongoWriteConcernTest {
             MongoReservationStore(client, database)
                 .reserve(
                     ReservationScope.of(type, "tenant", "name"),
-                    "ahoo",
+                    ReservationScope.of(type, "tenant", "name").digestOf("ahoo"),
                     ref,
                     ReservationAttempt.of("h", "r-h", 1),
                     1.minutes

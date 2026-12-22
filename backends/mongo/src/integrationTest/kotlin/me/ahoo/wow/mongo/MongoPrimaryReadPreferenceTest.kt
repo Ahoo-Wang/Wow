@@ -174,14 +174,14 @@ class MongoPrimaryReadPreferenceTest {
         checkpoints.save(group, "sub", 0, 1L)
         leases.heartbeat("svc", "node-1", "http://127.0.0.1:8080", 30.seconds)
         val scope = ReservationScope(type, "t1", "code")
-        reservations.reserve(scope, "SKU-1", ref, ReservationAttempt.of("a-1", "r-1", 1), 30.seconds)
+        reservations.reserve(scope, scope.digestOf("SKU-1"), ref, ReservationAttempt.of("a-1", "r-1", 1), 30.seconds)
 
         sent.clear()
         log.read(ref).toList().size.assert().isEqualTo(1)
         snapshots.load(ref).assert().isNotNull()
         checkpoints.load(group, "sub", 0).assert().isEqualTo(1L)
         leases.members("svc").size.assert().isGreaterThanOrEqualTo(1)
-        reservations.find(scope, "SKU-1").assert().isNotNull()
+        reservations.find(scope, scope.digestOf("SKU-1")).assert().isNotNull()
         timers.due(setOf(0), 100L, 10).assert().isEmpty()
         ledger.count(SubscriptionId.of(context, "sub"), max = 10).assert().isZero()
 
@@ -256,8 +256,14 @@ class MongoPrimaryReadPreferenceTest {
             checkpoints.save(group, "sub", 0, 1L)
             checkpoints.load(group, "sub", 0).assert().isEqualTo(1L)
             val scope = ReservationScope(type, "t1", "code")
-            reservations.reserve(scope, "SKU-2", ref, ReservationAttempt.of("a-2", "r-1", 1), 30.seconds)
-            reservations.find(scope, "SKU-2").assert().isNotNull()
+            reservations.reserve(
+                scope,
+                scope.digestOf("SKU-2"),
+                ref,
+                ReservationAttempt.of("a-2", "r-1", 1),
+                30.seconds
+            )
+            reservations.find(scope, scope.digestOf("SKU-2")).assert().isNotNull()
         }
     }
 }

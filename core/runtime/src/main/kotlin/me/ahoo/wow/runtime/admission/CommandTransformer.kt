@@ -186,8 +186,9 @@ internal class ReservationTargetResolver(
 
     override suspend fun transform(input: CommandInput): CommandTarget {
         val id = input.aggregateId ?: key(input)?.let { key ->
-            val tenantId = if (tenancy == ReservationTenancy.SYSTEM) ReservationScope.SYSTEM_TENANT else input.tenantId
-            keys.find(ReservationScope(aggregate, tenantId, namespace), key)?.owner
+            val scope = ReservationScope.of(aggregate, input.tenantId, namespace, tenancy)
+            // A key none can hold, empty or no well-formed text, finds no aggregate: the caller's to correct.
+            scope.digestOrNull(key)?.let { digest -> keys.find(scope, digest) }?.owner
                 ?.takeIf { it.type == aggregate && it.tenantId == input.tenantId }?.id
         }
         return CommandTarget(input.type, input.body, id, input.headers)

@@ -50,6 +50,7 @@ import java.sql.Array as SqlArray
  * [PostgresEventLogTables], [PostgresLogRows], [PostgresTypeRefusals], [PostgresSnapshotStore], and [PostgresOperators].
  */
 class PostgresHotPathAllocationsTest {
+    private val digest = "a1".repeat(32)
     private val context = "shop"
     private val orderType = AggregateType(context, "order")
     private val cartType = AggregateType(context, "cart")
@@ -74,7 +75,7 @@ class PostgresHotPathAllocationsTest {
         operator = if (withMetadata) Operator("op-1", "op-t", actedElsewhere = true) else null,
         access = if (withMetadata) mapOf("owner" to "owner-1", "space" to "space-1", "role" to "admin") else null,
         accessVersion = if (withMetadata) version else null,
-        keyChanges = if (withMetadata) KeyChanges(released = listOf(ReservationKey("order-no", "ORD-0"))) else null,
+        keyChanges = if (withMetadata) KeyChanges(released = listOf(ReservationKey("order-no", digest))) else null,
     )
 
     private fun snapshot(
@@ -147,7 +148,7 @@ class PostgresHotPathAllocationsTest {
         captured[10].second.toList().assert().containsExactly("corr-1", null)
         captured[11].second.toList().assert().containsExactly("cause-1", null)
         captured[13].second.toList().assert()
-            .containsExactly("""{"released":[{"namespace":"order-no","key":"ORD-0"}]}""", null)
+            .containsExactly("""{"released":[{"namespace":"order-no","digest":"$digest"}]}""", null)
         captured[14].second.toList().assert().containsExactly("0a1b", null)
         captured[15].second.toList().assert().containsExactly("op-1", null)
         captured[16].second.toList().assert().containsExactly("op-t", null)

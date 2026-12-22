@@ -62,7 +62,7 @@ class PostgresKeysTest {
         columnsOf(PostgresTimerTables("shop").aggregate("order").ddl()).assert()
             .containsExactly(setOf("aggregate_tenant_id", "aggregate_id", "key"))
         columnsOf(PostgresReservationTables("shop", "order").ddl).assert()
-            .containsExactly(setOf("tenant_id", "namespace", "key"))
+            .containsExactly(setOf("tenant_id", "namespace", "key_digest"))
         columnsOf(PostgresFailureLedgerTables("wow_failure_ledger").ddls).assert().hasSize(1)
         columnsOf(PostgresCheckpointStore.DDL).assert().containsExactly(
             setOf("service", "lease_group", "incarnation", "subscription", "partition"),
@@ -104,7 +104,7 @@ class PostgresKeysTest {
                 "snapshots" to listOf(setOf("tenant_id", "aggregate_id"), setOf("structure")),
                 "timer registry" to listOf(setOf("timer_table"), setOf("context", "aggregate")),
                 "timers" to listOf(setOf("aggregate_tenant_id", "aggregate_id", "key")),
-                "reservations" to listOf(setOf("tenant_id", "namespace", "key")),
+                "reservations" to listOf(setOf("tenant_id", "namespace", "key_digest")),
                 "failure ledger" to listOf(
                     setOf(
                         "service",

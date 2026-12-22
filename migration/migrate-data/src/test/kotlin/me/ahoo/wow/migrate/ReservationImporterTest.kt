@@ -82,6 +82,9 @@ class ReservationImporterTest {
     private fun scope(tenantId: String, namespace: String = "order.no") =
         ReservationScope.of(NineXExample.orderModel.type, tenantId, namespace)
 
+    /** What this store holds of the 9.x key [key] in [scope]: by its digest, as V10 stores it. */
+    private suspend fun ReservationStore.held(scope: ReservationScope, key: String) = find(scope, scope.digestOf(key))
+
     private val imported = InMemoryImportedKeys()
 
     private fun importer(options: ImportOptions = ImportOptions(pageSize = 2)) = ReservationImporter(
@@ -112,13 +115,13 @@ class ReservationImporterTest {
             progress.withoutTimings().assert().isEqualTo(
                 ReservationProgress("order_no", 2, 0, 1, 1, 2, true, total = 6, handledInRun = 6),
             )
-            store.find(scope("(0)"), "NO-1")!!.also {
+            store.held(scope("(0)"), "NO-1")!!.also {
                 it.owner.assert().isEqualTo(owner)
                 it.confirmed.assert().isTrue()
             }
-            store.find(scope("tenant-b"), "NO-2")!!.owner.assert().isEqualTo(ownerB)
-            store.find(scope("(0)"), "NO-4").assert().isNull()
-            store.find(scope("(0)"), "NO-5").assert().isNull()
+            store.held(scope("tenant-b"), "NO-2")!!.owner.assert().isEqualTo(ownerB)
+            store.held(scope("(0)"), "NO-4").assert().isNull()
+            store.held(scope("(0)"), "NO-5").assert().isNull()
             reports.assert()
                 .contains(
                     "UNRESOLVED PrepareKey order_no/NO-3: no 9.x stream of example-service.order has the id " +
@@ -140,6 +143,18 @@ class ReservationImporterTest {
                     ReservationProgress("order_no", 0, 2, 1, 1, 2, true, total = 6, handledInRun = 6),
                 )
         }
+
+    @Test
+    fun `an empty key, or half a character, which no aggregate can reserve, is unresolved and stops nothing`() {
+        val reservationPlan = plan.reservations.getValue("order_no")
+        val owners = reservationPlan.ownersOf(
+            listOf("", "NO\uD83D", "NO-1").map { key("order_no", it, """{"orderId":"${owner.id}"}""") },
+            events,
+        )
+        val refused = KeyOwner.Unresolved("it is empty or no well-formed text, which no aggregate can reserve")
+        val found = scope("(0)").let { KeyOwner.Found(owner, it, it.digestOf("NO-1")) }
+        owners.assert().containsExactly(refused, refused, found)
+    }
 
     @Test
     fun `a key whose owner the map excludes, or records no tenant, should have no owner`() {
@@ -164,7 +179,7 @@ class ReservationImporterTest {
     @Test
     fun `a system mapping reserves across tenants, its owner still in its tenant`(): Unit = runTest {
         importer().importAll("order_code").imported.assert().isEqualTo(1)
-        store.find(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")!!.owner.assert().isEqualTo(owner)
+        store.held(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")!!.owner.assert().isEqualTo(owner)
         keys.add(key("order_code", "C-2", "{}"))
         importer(ImportOptions(restart = true)).importAll("order_code").already.assert().isEqualTo(1)
         reports.assert().contains("UNRESOLVED PrepareKey order_code/C-2: its value is not an id; $NOT_IMPORTED")
@@ -178,7 +193,7 @@ class ReservationImporterTest {
     fun `a key another owner holds in V10 stops the import`(): Unit = runTest {
         store.confirm(
             scope("(0)"),
-            "NO-1",
+            scope("(0)").digestOf("NO-1"),
             ownerB,
             ReservationStore.UNVERSIONED
         ).assert().isEqualTo(ConfirmOutcome.Confirmed)
@@ -189,7 +204,7 @@ class ReservationImporterTest {
     @Test
     fun `a dry run resolves every key and reserves none`(): Unit = runTest {
         importer(ImportOptions(dryRun = true)).importAll("order_no").imported.assert().isEqualTo(2)
-        store.find(scope("(0)"), "NO-1").assert().isNull()
+        store.held(scope("(0)"), "NO-1").assert().isNull()
         // The dry run of the streams before it recorded no checkpoint.
         ReservationImporter(events, keys, plan, { store }, InMemoryCheckpointRepository(), ImportOptions(dryRun = true))
             .importAll("order_no").imported.assert().isEqualTo(2)
@@ -218,16 +233,22 @@ class ReservationImporterTest {
             ) && it.contains("keys/s in ")
         }
 
-        store.release(scope("(0)"), "NO-1", owner, ReservationStore.ANY_VERSION)
-        store.reserve(scope("(0)"), "NO-1", owner, ReservationAttempt.of("hold", "r-hold", 1), 1.hours)
-        store.release(scope("tenant-b"), "NO-2", ownerB, ReservationStore.ANY_VERSION)
+        store.release(scope("(0)"), scope("(0)").digestOf("NO-1"), owner, ReservationStore.ANY_VERSION)
+        store.reserve(
+            scope("(0)"),
+            scope("(0)").digestOf("NO-1"),
+            owner,
+            ReservationAttempt.of("hold", "r-hold", 1),
+            1.hours
+        )
+        store.release(scope("tenant-b"), scope("tenant-b").digestOf("NO-2"), ownerB, ReservationStore.ANY_VERSION)
         val result = comparison().compare("order_no")
         result.differ.assert().isEqualTo(2)
         result.passed.assert().isFalse()
         reports.assert()
             .contains("DIFFERS PrepareKey order_no/NO-1: 9.x $owner, V10 $owner pending")
             .contains("DIFFERS PrepareKey order_no/NO-2: 9.x $ownerB, V10 (none)")
-        store.confirm(scope("tenant-b"), "NO-2", owner, ReservationStore.UNVERSIONED)
+        store.confirm(scope("tenant-b"), scope("tenant-b").digestOf("NO-2"), owner, ReservationStore.UNVERSIONED)
         comparison().compare("order_no")
         reports.assert().contains("DIFFERS PrepareKey order_no/NO-2: 9.x $ownerB, V10 $owner")
     }
@@ -257,7 +278,7 @@ class ReservationImporterTest {
                 importer().importAll("order_no").done.assert().isTrue()
                 importer(restart = true).importAll("order_no").done.assert().isTrue()
                 listOf(scope("(0)") to "NO-1", scope("tenant-b") to "NO-2").forEach { (scope, key) ->
-                    store.find(scope, key).assert().isNotNull()
+                    store.find(scope, scope.digestOf(key)).assert().isNotNull()
                 }
                 return mutableListOf<ImportedKey>().also { all -> keys.forEach("order_no") { all += it } }
             }
@@ -283,8 +304,8 @@ class ReservationImporterTest {
             .assert().isEqualTo(
                 ReservationProgress("order_no", 0, 1, 1, 1, 2, true, released = 1, total = 5, handledInRun = 5),
             )
-        store.find(scope("(0)"), "NO-1").assert().isNull()
-        store.find(scope("tenant-b"), "NO-2")!!.owner.assert().isEqualTo(ownerB)
+        store.held(scope("(0)"), "NO-1").assert().isNull()
+        store.held(scope("tenant-b"), "NO-2")!!.owner.assert().isEqualTo(ownerB)
         imported.all.map { it.key }.assert().containsExactly("NO-2")
         reports.assert().contains("RELEASED PrepareKey order_no/NO-1 of $owner: 9.x no longer confirms it to them")
         comparison().compare("order_no").passed.assert().isTrue()
@@ -295,7 +316,7 @@ class ReservationImporterTest {
         runTest {
             importer().importAll("order_code").imported.assert().isEqualTo(1)
             val system = scope(ReservationScope.SYSTEM_TENANT, "order.code")
-            store.find(system, "C-1")!!.owner.assert().isEqualTo(owner)
+            store.find(system, system.digestOf("C-1"))!!.owner.assert().isEqualTo(owner)
 
             // 9.x reprepares C-1 for order-b.
             keys.update(key("order_code", "C-1", "\"order-b\""))
@@ -307,7 +328,7 @@ class ReservationImporterTest {
                 .assert().isEqualTo(
                     ReservationProgress("order_code", 1, 0, 0, 0, 0, true, released = 1, total = 1, handledInRun = 1),
                 )
-            store.find(system, "C-1")!!.also {
+            store.find(system, system.digestOf("C-1"))!!.also {
                 it.owner.assert().isEqualTo(ownerB)
                 it.confirmed.assert().isTrue()
             }
@@ -318,8 +339,8 @@ class ReservationImporterTest {
     @Test
     fun `keys V10 holds that the import did not confirm are never released`(): Unit = runTest {
         // V10 already holds NO-1 for its owner, and holds NO-9 of its own, which 9.x never had.
-        store.confirm(scope("(0)"), "NO-1", owner, ReservationStore.UNVERSIONED)
-        store.confirm(scope("(0)"), "NO-9", owner, ReservationStore.UNVERSIONED)
+        store.confirm(scope("(0)"), scope("(0)").digestOf("NO-1"), owner, ReservationStore.UNVERSIONED)
+        store.confirm(scope("(0)"), scope("(0)").digestOf("NO-9"), owner, ReservationStore.UNVERSIONED)
         importer().importAll("order_no").withoutTimings().assert().isEqualTo(
             ReservationProgress("order_no", 1, 1, 1, 1, 2, true, total = 6, handledInRun = 6),
         )
@@ -327,8 +348,8 @@ class ReservationImporterTest {
 
         keys.remove("order_no", "NO-1")
         importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no").released.assert().isEqualTo(0)
-        store.find(scope("(0)"), "NO-1")!!.owner.assert().isEqualTo(owner)
-        store.find(scope("(0)"), "NO-9")!!.owner.assert().isEqualTo(owner)
+        store.held(scope("(0)"), "NO-1")!!.owner.assert().isEqualTo(owner)
+        store.held(scope("(0)"), "NO-9")!!.owner.assert().isEqualTo(owner)
         comparison().compare("order_no").stale.assert().isEqualTo(0)
     }
 
@@ -336,11 +357,11 @@ class ReservationImporterTest {
     fun `a recorded key V10 no longer holds for its owner is forgotten, not released`(): Unit = runTest {
         importer().importAll("order_no")
         // Released in V10 (an operator), then taken by another owner.
-        store.release(scope("(0)"), "NO-1", owner, ReservationStore.ANY_VERSION)
-        store.confirm(scope("(0)"), "NO-1", ownerB, ReservationStore.UNVERSIONED)
+        store.release(scope("(0)"), scope("(0)").digestOf("NO-1"), owner, ReservationStore.ANY_VERSION)
+        store.confirm(scope("(0)"), scope("(0)").digestOf("NO-1"), ownerB, ReservationStore.UNVERSIONED)
         keys.remove("order_no", "NO-1")
         importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no").released.assert().isEqualTo(0)
-        store.find(scope("(0)"), "NO-1")!!.owner.assert().isEqualTo(ownerB)
+        store.held(scope("(0)"), "NO-1")!!.owner.assert().isEqualTo(ownerB)
         imported.all.map { it.key }.assert().containsExactly("NO-2")
     }
 
@@ -393,15 +414,15 @@ class ReservationImporterTest {
             var failNext = failNo3Once
             override suspend fun confirm(
                 scope: ReservationScope,
-                key: String,
+                digest: String,
                 owner: me.ahoo.wow.api.aggregate.AggregateRef,
                 version: Int,
             ): ConfirmOutcome {
-                if (failNext && key == "NO-3") {
+                if (failNext && digest == scope.digestOf("NO-3")) {
                     failNext = false
                     throw StorageUnavailableException("The reservation store is unavailable; retry later.")
                 }
-                return pagedStore.confirm(scope, key, owner, version)
+                return pagedStore.confirm(scope, digest, owner, version)
             }
         }
         fun runImporter(failNo3Once: Boolean) = ReservationImporter(
@@ -426,7 +447,7 @@ class ReservationImporterTest {
         progress.imported.assert().isEqualTo(8L)
         progress.already.assert().isEqualTo(0L)
         (1..8).forEach { number ->
-            pagedStore.find(scope("tenant-$number"), "NO-$number")!!.also {
+            pagedStore.held(scope("tenant-$number"), "NO-$number")!!.also {
                 it.confirmed.assert().isTrue()
                 it.owner.assert().isEqualTo(NineXExample.orderModel.type.ref("tenant-$number", "order-$number"))
             }
@@ -485,15 +506,15 @@ class ReservationImporterTest {
                 var failNext = failAt != null
                 override suspend fun confirm(
                     scope: ReservationScope,
-                    key: String,
+                    digest: String,
                     owner: me.ahoo.wow.api.aggregate.AggregateRef,
                     version: Int,
                 ): ConfirmOutcome {
-                    if (failNext && key == failAt) {
+                    if (failNext && digest == failAt?.let(scope::digestOf)) {
                         failNext = false
                         throw StorageUnavailableException("The reservation store is unavailable; retry later.")
                     }
-                    return pagedStore.confirm(scope, key, owner, version)
+                    return pagedStore.confirm(scope, digest, owner, version)
                 }
             }
             fun runImporter(failAt: String?, pageSize: Int) = ReservationImporter(
@@ -596,7 +617,11 @@ class ReservationImporterTest {
         fixture.source.queriedIds.single().assert().containsExactly("order-1", "order-2", "order-3", "order-4")
         fixture.batch.findBatches.assert().isEqualTo(1)
         fixture.batch.confirmBatches.assert().isEqualTo(1)
-        fixture.batch.confirmedKeys.assert().containsExactly("K-1", "K-3", "K-5")
+        fixture.batch.confirmedKeys.assert().containsExactly(
+            scope("tenant-1").digestOf("K-1"),
+            scope("tenant-3").digestOf("K-3"),
+            scope("tenant-4").digestOf("K-5"),
+        )
         done.imported.assert().isEqualTo(3)
         done.already.assert().isEqualTo(1)
         done.pending.assert().isEqualTo(1)
@@ -613,7 +638,7 @@ class ReservationImporterTest {
         listOf("1" to "K-1", "3" to "K-3", "4" to "K-5").forEach { (n, k) ->
             fixture.store.confirm(
                 scope("tenant-$n"),
-                k,
+                scope("tenant-$n").digestOf(k),
                 NineXExample.orderModel.type.ref("tenant-$n", "order-$n"),
                 ReservationStore.UNVERSIONED,
             )
@@ -664,7 +689,7 @@ class ReservationImporterTest {
             entries: List<ReservationConfirm>,
         ) = delegate.confirmAll(type, entries).also {
             confirmBatches++
-            confirmedKeys += entries.map { it.key }
+            confirmedKeys += entries.map { it.digest }
         }
     }
 
@@ -693,7 +718,7 @@ class ReservationImporterTest {
         val batchStore = InMemoryReservationStore()
         batchStore.confirm(
             scope("tenant-2"),
-            "K-2",
+            scope("tenant-2").digestOf("K-2"),
             NineXExample.orderModel.type.ref("tenant-2", "order-2"),
             ReservationStore.UNVERSIONED,
         )

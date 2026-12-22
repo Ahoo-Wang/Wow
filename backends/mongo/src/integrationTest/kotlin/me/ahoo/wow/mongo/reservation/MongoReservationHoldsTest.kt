@@ -44,14 +44,14 @@ class MongoReservationHoldsTest : ReservationHoldsSpec() {
         val h2 = ReservationAttempt.of("h-2", "r-2", 2)
         val h3 = ReservationAttempt.of("h-3", "r-3", 3)
 
-        store.reserve(scope, "alice", user1, h1, TTL)
-        store.reserve(scope, "alice", user1, h2, TTL)
+        store.reserve(scope, scope.digestOf("alice"), user1, h1, TTL)
+        store.reserve(scope, scope.digestOf("alice"), user1, h2, TTL)
 
         val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoNames.of("wow_reservation", USER.context, USER.name))
         val idFilter = Filters.eq(
             "_id",
-            Document("t", scope.tenantId).append("n", scope.namespace).append("k", "alice")
+            Document("t", scope.tenantId).append("n", scope.namespace).append("k", scope.digestOf("alice"))
         )
         // Simulate a 10.1 node writing extra fields into holds[*] (and aggregate), with non-default field order.
         val original = collection.find(idFilter).first()!!
@@ -72,10 +72,10 @@ class MongoReservationHoldsTest : ReservationHoldsSpec() {
         ).modifiedCount.assert().isEqualTo(1L)
 
         clock.advance(TTL)
-        val expired = (store.reserve(scope, "alice", user2, h3, TTL) as ReserveOutcome.Expired).by
+        val expired = (store.reserve(scope, scope.digestOf("alice"), user2, h3, TTL) as ReserveOutcome.Expired).by
 
         // Same-owner renewal of an existing hold succeeds and preserves unknown fields on aggregate and every hold.
-        val renewed = store.takeOver(scope, "alice", user1, h1, TTL, expired)
+        val renewed = store.takeOver(scope, scope.digestOf("alice"), user1, h1, TTL, expired)
         renewed.assert().isNotNull()
         checkNotNull(renewed).holds.map { it.attempt }.assert().containsExactly(h1, h2)
         val afterRenew = collection.find(idFilter).first()!!
@@ -85,8 +85,8 @@ class MongoReservationHoldsTest : ReservationHoldsSpec() {
 
         // Same-owner renewal adding a new hold also preserves existing holds' unknown fields.
         clock.advance(TTL)
-        val expiredAgain = (store.reserve(scope, "alice", user2, h3, TTL) as ReserveOutcome.Expired).by
-        store.takeOver(scope, "alice", user1, h3, TTL, expiredAgain).assert().isNotNull()
+        val expiredAgain = (store.reserve(scope, scope.digestOf("alice"), user2, h3, TTL) as ReserveOutcome.Expired).by
+        store.takeOver(scope, scope.digestOf("alice"), user1, h3, TTL, expiredAgain).assert().isNotNull()
         val afterAppend = collection.find(idFilter).first()!!
         afterAppend.get("aggregate", Document::class.java).getString("extra").assert().isEqualTo("v10.1")
         afterAppend.getList("holds", Document::class.java).map { it.getString("attempt") to it.getString("node") }
@@ -94,8 +94,8 @@ class MongoReservationHoldsTest : ReservationHoldsSpec() {
 
         // Cross-owner takeover succeeds even when stored holds carry unknown fields.
         clock.advance(TTL)
-        val expiredThird = (store.reserve(scope, "alice", user2, h3, TTL) as ReserveOutcome.Expired).by
-        val taken = store.takeOver(scope, "alice", user2, h3, TTL, expiredThird)
+        val expiredThird = (store.reserve(scope, scope.digestOf("alice"), user2, h3, TTL) as ReserveOutcome.Expired).by
+        val taken = store.takeOver(scope, scope.digestOf("alice"), user2, h3, TTL, expiredThird)
         taken.assert().isNotNull()
         checkNotNull(taken).owner.assert().isEqualTo(user2)
         taken.holds.map { it.attempt }.assert().containsExactly(h3)

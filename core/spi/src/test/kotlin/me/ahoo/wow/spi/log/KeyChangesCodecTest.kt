@@ -21,8 +21,10 @@ import tools.jackson.core.JacksonException
 
 /** The one text a log stores a commit's reserved and released keys as. */
 class KeyChangesCodecTest {
-    private val email = ReservationKey("user.email", "a@b ü")
-    private val login = ReservationKey("login", "x", system = true)
+    private val emailDigest = "4a6d21c8da48ebc04cdab1347cc0fd443f35b588c3ab501d8ace9336600a87de"
+    private val loginDigest = "15c0a66a4a2f5e7c8021c36f4657d7615ed55c06dbb556dc6355bae0eebcc926"
+    private val email = ReservationKey("user.email", emailDigest)
+    private val login = ReservationKey("login", loginDigest, system = true)
 
     @Test
     fun `the changes of a commit round-trip through their text`() {
@@ -36,16 +38,17 @@ class KeyChangesCodecTest {
     @Test
     fun `a list without keys and a key's system flag when false are left out`() {
         KeyChangesCodec.encode(KeyChanges(reserved = listOf(login), released = listOf(email))).assert().isEqualTo(
-            """{"reserved":[{"namespace":"login","key":"x","system":true}],""" +
-                """"released":[{"namespace":"user.email","key":"a@b ü"}]}""",
+            """{"reserved":[{"namespace":"login","digest":"$loginDigest","system":true}],""" +
+                """"released":[{"namespace":"user.email","digest":"$emailDigest"}]}""",
         )
         KeyChangesCodec.encode(KeyChanges(released = listOf(email))).assert()
-            .isEqualTo("""{"released":[{"namespace":"user.email","key":"a@b ü"}]}""")
+            .isEqualTo("""{"released":[{"namespace":"user.email","digest":"$emailDigest"}]}""")
     }
 
     @Test
     fun `a member a later version adds is passed over, and changes of no key this version knows are none`() {
-        KeyChangesCodec.decode("""{"reserved":[{"namespace":"login","key":"x","system":true,"ttl":5}],"moved":[1]}""")
+        val newer = """{"namespace":"login","digest":"$loginDigest","system":true,"ttl":5}"""
+        KeyChangesCodec.decode("""{"reserved":[$newer],"moved":[1]}""")
             .assert().isEqualTo(KeyChanges(reserved = listOf(login)))
         KeyChangesCodec.decode("""{"moved":[1]}""").assert().isNull()
     }
@@ -63,12 +66,15 @@ class KeyChangesCodecTest {
             """{"reserved":"bad"}""",
             """{"reserved":["bad"]}""",
             """{"reserved":null}""",
-            """{"reserved":[{"key":"k"}]}""",
+            """{"reserved":[{"digest":"$loginDigest"}]}""",
             """{"reserved":[{"namespace":"ns"}]}""",
-            """{"released":[{"namespace":"ns","key":"k","system":"yes"}]}""",
+            """{"released":[{"namespace":"ns","digest":"$loginDigest","system":"yes"}]}""",
         ).forEach { text -> assertThrows<JacksonException>(text) { KeyChangesCodec.decode(text) } }
         assertThrows<IllegalArgumentException> {
-            KeyChangesCodec.decode("""{"reserved":[{"namespace":" ","key":"k"}]}""")
+            KeyChangesCodec.decode("""{"reserved":[{"namespace":" ","digest":"$loginDigest"}]}""")
+        }
+        assertThrows<IllegalArgumentException> {
+            KeyChangesCodec.decode("""{"reserved":[{"namespace":"ns","digest":"alice@example.com"}]}""")
         }
     }
 }

@@ -41,12 +41,12 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val scope = ReservationScope(type, "t", "names")
         store().reserve(
             scope,
-            "k",
+            scope.digestOf("k"),
             type.ref("t", "u-1"),
             ReservationAttempt.of("h", "r-h", 1),
             TTL
         ).assert().isNotNull()
-        store().find(scope, "k")?.owner.assert().isEqualTo(type.ref("t", "u-1"))
+        store().find(scope, scope.digestOf("k"))?.owner.assert().isEqualTo(type.ref("t", "u-1"))
         // Every operation finds a reservation by its key: no index but the _id's (and the shard key's when sharded).
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoNames.of("wow_reservation", type.context, type.name))
@@ -59,13 +59,13 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val unrecorded = AggregateType("reservation_unrecorded", "user")
         MongoLogFixture.createUnrecorded(MongoNames.of("wow_reservation", unrecorded.context, unrecorded.name))
         assertThrownBy<IllegalStateException> {
-            runBlocking { store().find(ReservationScope(unrecorded, "t", "names"), "k") }
+            runBlocking { store().find(names(unrecorded), names(unrecorded).digestOf("k")) }
         }
         val newer = AggregateType("reservation_newer", "user")
-        runBlocking { store().find(ReservationScope(newer, "t", "names"), "k") }
+        runBlocking { store().find(names(newer), names(newer).digestOf("k")) }
         MongoLogFixture.bumpFormat(MongoNames.of("wow_reservation", newer.context, newer.name))
         assertThrownBy<IllegalStateException> {
-            runBlocking { store().find(ReservationScope(newer, "t", "names"), "k") }
+            runBlocking { store().find(names(newer), names(newer).digestOf("k")) }
         }
     }
 
@@ -76,15 +76,28 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val scope = ReservationScope(type, "\$tenant", "field-path-" + System.nanoTime())
         val owner = type.ref("\$tenant.x", "\$id")
         suspend fun reserved(hold: String): Reservation {
-            val outcome = store.reserve(scope, "\$key", owner, ReservationAttempt.of(hold, "\$request.$hold", 1), TTL)
+            val outcome = store.reserve(
+                scope,
+                scope.digestOf("\$key"),
+                owner,
+                ReservationAttempt.of(hold, "\$request.$hold", 1),
+                TTL
+            )
             return (outcome as ReserveOutcome.Reserved).reservation
         }
         reserved("\$hold").owner.assert().isEqualTo(owner)
         reserved("\$hold.2").holds.map { it.attempt.id to it.attempt.requestId }
             .assert().containsExactly("\$hold" to "\$request.\$hold", "\$hold.2" to "\$request.\$hold.2")
-        store.abandon(scope, "\$key", owner, ReservationAttempt.of("\$hold", "\$request.\$hold", 1)).assert().isTrue()
-        store.confirm(scope, "\$key", owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        store.abandon(
+            scope,
+            scope.digestOf("\$key"),
+            owner,
+            ReservationAttempt.of("\$hold", "\$request.\$hold", 1)
+        ).assert().isTrue()
+        store.confirm(scope, scope.digestOf("\$key"), owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         reserved("\$hold").confirmed.assert().isEqualTo(true)
-        store.find(scope, "\$key")?.owner.assert().isEqualTo(owner)
+        store.find(scope, scope.digestOf("\$key"))?.owner.assert().isEqualTo(owner)
     }
+
+    private fun names(type: AggregateType) = ReservationScope(type, "t", "names")
 }

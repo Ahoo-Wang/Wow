@@ -556,24 +556,36 @@ class CommandTransformerTest {
         val scope = ReservationScope(TYPE, TENANT, USERNAMES)
         // Another aggregate type's key of the same namespace is its own (decision D307): not found.
         val other = AggregateType(CONTEXT, "other")
-        reservations.reserve(scope.copyWith(type = other), "frank", other.ref(TENANT, "x"), HOLD, 10.seconds)
+        val ofOther = scope.copyWith(type = other)
+        reservations.reserve(ofOther, ofOther.digestOf("frank"), other.ref(TENANT, "x"), HOLD, 10.seconds)
         val input = CommandInput(changePassword, ChangePassword("frank", "x"), null, emptyMap(), "r", alice)
         input.tenantId.assert().isEqualTo(TENANT)
         byUsername.transform(input).aggregateId.assert().isNull()
         // Another tenant's key is not found (finding A1-3); an id with a slash is read as it is (finding A1-10).
+        val elsewhere = scope.copyWith(tenantId = "elsewhere")
         reservations.reserve(
-            scope.copyWith(tenantId = "elsewhere"),
-            "grace",
+            elsewhere,
+            elsewhere.digestOf("grace"),
             TYPE.ref("elsewhere", "acc-9"),
             HOLD,
             10.seconds
         )
         byUsername.transform(input.copyWith(body = ChangePassword("grace", "x"))).aggregateId.assert().isNull()
-        reservations.reserve(scope, "heidi", TYPE.ref(TENANT, "acc/1"), HOLD, 10.seconds).assert().isNotNull()
+        reservations.reserve(
+            scope,
+            scope.digestOf("heidi"),
+            TYPE.ref(TENANT, "acc/1"),
+            HOLD,
+            10.seconds
+        ).assert().isNotNull()
         byUsername.transform(
             input.copyWith(body = ChangePassword("heidi", "x"))
         ).aggregateId.assert().isEqualTo("acc/1")
         // The tenant the command runs in, not the caller's.
+        // A name no user can hold, empty or half a character long, finds nobody, as an unknown one does.
+        listOf("", "erin\uD83D").forEach { name ->
+            byUsername.transform(input.copyWith(body = ChangePassword(name, "x"))).aggregateId.assert().isNull()
+        }
         byUsername.transform(input.copyWith(body = ChangePassword("grace", "x"), tenantId = "elsewhere"))
             .aggregateId.assert().isEqualTo("acc-9")
     }
@@ -591,8 +603,8 @@ class CommandTransformerTest {
         ) {
             (it.body as ChangePassword).username
         }
-        reservations.reserve(system, "ivan", TYPE.ref(TENANT, "acc-2"), HOLD, 10.seconds)
-        reservations.reserve(system, "judy", TYPE.ref("elsewhere", "acc-3"), HOLD, 10.seconds)
+        reservations.reserve(system, system.digestOf("ivan"), TYPE.ref(TENANT, "acc-2"), HOLD, 10.seconds)
+        reservations.reserve(system, system.digestOf("judy"), TYPE.ref("elsewhere", "acc-3"), HOLD, 10.seconds)
         val input = CommandInput(changePassword, ChangePassword("ivan", "x"), null, emptyMap(), "r", alice)
         bySystemName.transform(input).aggregateId.assert().isEqualTo("acc-2")
         bySystemName.transform(input.copyWith(body = ChangePassword("judy", "x"))).aggregateId.assert().isNull()

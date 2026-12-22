@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -67,7 +68,8 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
     /** [stream], every other one with a key its commit reserved: a column of the arrays some of whose rows are null. */
     private fun changing(stream: EventStreamRecord): EventStreamRecord =
         if (stream.ref.id.last().digitToInt() % 2 == 0) {
-            stream.copyWith(keyChanges = KeyChanges(listOf(ReservationKey("order-no", stream.ref.id))))
+            val scope = ReservationScope(stream.ref.type, stream.ref.tenantId, "order-no")
+            stream.copyWith(keyChanges = KeyChanges(listOf(ReservationKey("order-no", scope.digestOf(stream.ref.id)))))
         } else {
             stream
         }

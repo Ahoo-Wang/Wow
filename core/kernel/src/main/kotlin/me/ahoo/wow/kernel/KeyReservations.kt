@@ -34,7 +34,8 @@ import java.util.UUID
 import kotlin.time.Duration
 
 /**
- * How an attempt takes, finds, gives up, confirms and releases keys of [store]: pending for [ttl] by a hold of its own
+ * How an attempt takes, finds, gives up, confirms and releases keys of [store], each named by its digest
+ * ([ReservationScope.digestOf]), which a caller takes where the key enters: pending for [ttl] by a hold of its own
  * ([Holds]), and never from another owner's expired pending reservation whose attempts may have committed. The store
  * reports such a reservation ([ReserveOutcome.Expired], [ReservationLookup.Expired]); its holds name their requests,
  * and [log] says whether one of them committed a stream that reserved the key. One did: the key is that fact's,
@@ -75,7 +76,7 @@ class KeyReservations(
         attempt: ReservationAttempt,
     ): Reservation? {
         repeat(TAKEOVER_ATTEMPTS) {
-            when (val outcome = store.reserve(scope, key.key, owner, attempt, ttl)) {
+            when (val outcome = store.reserve(scope, key.digest, owner, attempt, ttl)) {
                 is ReserveOutcome.Reserved -> return outcome.reservation
                 is ReserveOutcome.Expired -> {
                     val expired = outcome.by
@@ -89,8 +90,8 @@ class KeyReservations(
                             }
                         }
                     if (committed == null) {
-                        store.takeOver(scope, key.key, owner, attempt, ttl, expired)?.let { return it }
-                    } else if (store.takeOver(scope, key.key, expired.owner, committed, ttl, expired) != null) {
+                        store.takeOver(scope, key.digest, owner, attempt, ttl, expired)?.let { return it }
+                    } else if (store.takeOver(scope, key.digest, expired.owner, committed, ttl, expired) != null) {
                         return null
                     }
                 }
@@ -102,23 +103,23 @@ class KeyReservations(
     }
 
     /**
-     * Finds who holds [key] in [scope]: a live reservation directly from [store], or an expired pending one whose
-     * hold's request committed a stream with [key] in [log], renewed for its owner from exactly that reservation
+     * Finds who holds the key of [digest] in [scope]: a live reservation directly from [store], or an expired pending
+     * one whose hold's request committed a stream with the key in [log], renewed for its owner from exactly that reservation
      * ([ReservationStore.takeOver]) until the `reservation` subscription confirms it (#8490). An expired pending
      * reservation none of whose holds committed answers null without changing [store] or voiding any request.
      *
      * Live and absent keys pay the one lookup in [store] alone. A renewal whose reservation changed in between looks
      * up again, [TAKEOVER_ATTEMPTS] times at most before it fails as a busy store.
      */
-    suspend fun find(scope: ReservationScope, key: String): Reservation? {
+    suspend fun find(scope: ReservationScope, digest: String): Reservation? {
         repeat(TAKEOVER_ATTEMPTS) {
-            when (val found = store.lookup(scope, key)) {
+            when (val found = store.lookup(scope, digest)) {
                 is ReservationLookup.Live -> return found.reservation
                 is ReservationLookup.Expired -> {
                     val expired = found.by
-                    val reservationKey = ReservationKey(scope.namespace, key, scope.isSystem)
-                    val committed = committedWith(expired, reservationKey, log::findByRequestId) ?: return null
-                    store.takeOver(scope, key, expired.owner, committed, ttl, expired)?.let { return it }
+                    val key = ReservationKey(scope.namespace, digest, scope.isSystem)
+                    val committed = committedWith(expired, key, log::findByRequestId) ?: return null
+                    store.takeOver(scope, digest, expired.owner, committed, ttl, expired)?.let { return it }
                 }
                 // Absent, or a case added later: no reservation holds the key.
                 else -> return null
@@ -146,26 +147,26 @@ class KeyReservations(
         return null
     }
 
-    /** Gives up [owner]'s [attempt] on [key]: its events are surely not appended. */
-    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, attempt: ReservationAttempt) {
-        store.abandon(scope, key, owner, attempt)
+    /** Gives up [owner]'s [attempt] on the key of [digest]: its events are surely not appended. */
+    suspend fun abandon(scope: ReservationScope, digest: String, owner: AggregateRef, attempt: ReservationAttempt) {
+        store.abandon(scope, digest, owner, attempt)
     }
 
     /**
-     * Confirms [key] for [owner]'s fact committed at [version], logging and reporting a key another owner holds by
-     * then: confirming cannot get it back.
+     * Confirms the key of [digest] for [owner]'s fact committed at [version], logging and reporting a key another
+     * owner holds by then: confirming cannot get it back.
      */
-    suspend fun confirm(scope: ReservationScope, key: String, owner: AggregateRef, version: Int) {
-        val outcome = store.confirm(scope, key, owner, version)
+    suspend fun confirm(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int) {
+        val outcome = store.confirm(scope, digest, owner, version)
         if (outcome is ConfirmOutcome.Taken) {
             logger.error { "$owner committed with a key in $scope, which ${outcome.by.owner} holds: the key is lost." }
             observer.observed(ObservedEvent.ReservationLost(owner.type.context))
         }
     }
 
-    /** Releases [key] for [owner]'s fact committed at [version], which gave it up. */
-    suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int) {
-        store.release(scope, key, owner, version)
+    /** Releases the key of [digest] for [owner]'s fact committed at [version], which gave it up. */
+    suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int) {
+        store.release(scope, digest, owner, version)
     }
 
     private companion object {

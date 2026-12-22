@@ -145,7 +145,7 @@ class PostgresLogRowsJsonTest {
             every { getString("correlation_id") } returns "corr-1"
             every { getString("causation_id") } returns "cause-1"
             every { getString("headers") } returns """{"app":"web"}"""
-            every { getString("key_changes") } returns """{"reserved":[{"namespace":"order-no","key":"ORD-1"}]}"""
+            every { getString("key_changes") } returns """{"reserved":[{"namespace":"order-no","digest":"$DIGEST"}]}"""
             every { getString("operator_id") } returns "op-1"
             every { getString("operator_tenant_id") } returns "t1"
             every { getBoolean("operator_acted_elsewhere") } returns false
@@ -170,7 +170,7 @@ class PostgresLogRowsJsonTest {
                 operator = Operator("op-1", "t1", actedElsewhere = false),
                 access = null,
                 accessVersion = null,
-                keyChanges = KeyChanges(reserved = listOf(ReservationKey("order-no", "ORD-1"))),
+                keyChanges = KeyChanges(reserved = listOf(ReservationKey("order-no", DIGEST))),
             ),
         )
     }
@@ -218,5 +218,9 @@ class PostgresLogRowsJsonTest {
                 PostgresLogRows.decodeStrings(bad)
             }
         }
+    }
+
+    private companion object {
+        val DIGEST = "a1".repeat(32)
     }
 }
