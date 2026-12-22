@@ -45,7 +45,14 @@ import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { legendAt } from './legend.js';
 import { DERIVED_STROKE } from './cartesianMarks.js';
-import { gapNotes, markWords } from './markWords.js';
+import { estimateNotes } from '../kit/estimated.js';
+import {
+  basisNotes,
+  cutPeriodNotes,
+  gapNotes,
+  markWords,
+  untitled,
+} from './markWords.js';
 import { measureText } from './measure.js';
 import { useChartMotion } from './motion.js';
 import type { ChartTheme } from './theme.js';
@@ -72,6 +79,7 @@ export function Cartesian({
   onToggleSeries,
   zoomGestures,
   zoomFor,
+  cutShort,
 }: FamilyProps<CartesianData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -176,6 +184,9 @@ export function Cartesian({
       ...(hasMixedChartCurrencies(drawn)
         ? [messages.label('label.chart.mixed-currencies')]
         : []),
+      ...estimateNotes(messages, untitled(plan, spec).map(column)),
+      ...basisNotes(messages, plan, cutShort),
+      ...cutPeriodNotes(messages, data, x => label(spec?.cartesian?.x, x)),
       ...gapNotes(messages, data, column),
       ...(missingParts(plan.stacks, data.points).some(parts => parts.size > 0)
         ? [messages.label('label.chart.stack.missing-part')]
@@ -198,7 +209,7 @@ export function Cartesian({
         referenceOutsideNote(messages, plan, line, locale),
       ),
     ],
-    [messages, drawn, data, column, plan, locale, spec],
+    [messages, drawn, data, column, plan, locale, spec, label, cutShort],
   );
   const option = useCallback(
     (theme: ChartTheme) => faded(optionOf(plan, theme), lit),

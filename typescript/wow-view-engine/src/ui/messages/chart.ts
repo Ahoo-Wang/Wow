@@ -236,6 +236,10 @@ export const chartMessages = {
   'label.chart.statistic.average': 'Average',
   'label.chart.statistic.median': 'Median',
   'label.chart.statistic.caption': '{statistic} {value}',
+  // Over rows cut short, an average line or a highest point is of the groups
+  // shown.
+  'label.chart.statistic.basis':
+    'Averages, medians, highs and lows are of the groups shown',
   'label.chart.extreme.high': 'High',
   'label.chart.extreme.low': 'Low',
   'label.chart.donut': 'Donut',
@@ -296,8 +300,9 @@ export const chartMessages = {
   'label.chart.type.calendar': 'calendar',
   'label.chart.type.themeRiver': 'theme river',
   'label.chart.type.map': 'map',
-  // A waterfall's closing bar adds up the steps drawn: over rows cut short,
-  // those are the groups shown and not every group.
+  // A waterfall's closing bar adds up the steps drawn, as a stack, a sankey's
+  // node and a river's height do their parts: over rows cut short, those are
+  // the groups shown and not every group.
   'label.chart.waterfall.total-basis': 'The total is of the groups shown',
   // Past a step nothing measured, a running total and the total add up the
   // steps that have a number (#7900); the step's group is still on the

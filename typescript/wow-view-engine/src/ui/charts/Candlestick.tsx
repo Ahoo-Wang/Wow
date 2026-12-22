@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from 'react';
 import type { CandlestickData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { candlestickOption, drawnCandles } from './candlestickOption.js';
 import { chartNotes } from './ChartNotes.js';
@@ -71,14 +72,22 @@ export function Candlestick({
       }),
     [onPick, data, spec, label],
   );
-  const notes =
-    data.omitted > 0
+  const notes = [
+    // The axis is titled by the close alone.
+    ...estimateNotes(
+      messages,
+      (['open', 'high', 'low'] as const).map(slot =>
+        column(spec?.candlestick?.[slot]),
+      ),
+    ),
+    ...(data.omitted > 0
       ? [
           messages.label('label.chart.candlestick.omitted', {
             count: data.omitted,
           }),
         ]
-      : [];
+      : []),
+  ];
   return (
     <EChart
       name={name}

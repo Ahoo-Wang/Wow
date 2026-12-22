@@ -14,7 +14,13 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { CartesianData } from '../../analysis/index.js';
 import type { AxisSpec } from '../../model/index.js';
-import { logBounds, measuredTitle, sideTitle, specTick } from './axis.js';
+import {
+  logBounds,
+  measuredTitle,
+  sideTitle,
+  specTick,
+  typedTitle,
+} from './axis.js';
 import {
   cartesianPlan,
   type CartesianContext,
@@ -100,7 +106,7 @@ export function optionOf(
 
   /** What an axis is titled: what the analyst typed, else what it measures. */
   const titleOf = (side: 'left' | 'right') =>
-    cartesian?.yAxis?.[side]?.label ??
+    typedTitle(plan, side) ??
     // An axis only a running total stands on is titled by it.
     (series.some(entry => entry.side === side)
       ? undefined

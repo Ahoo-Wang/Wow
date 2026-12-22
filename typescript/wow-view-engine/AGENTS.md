@@ -661,6 +661,7 @@ src/
       Heatmap.tsx             — A heatmap through `heatmapOption`; a pressed cell handed back as its row's and column's group
       heatmapOption.ts        — `heatmapOption`: cells filling the plot, a `visualMap` colour scale, a log scale shading by the log, values on the cells in the ink that stands off each; `heatmapLabelsFit`, every cell's number or none
       MetricCard.tsx          — The value under the span it covers (a period, 「范围内全部」), the change from the period before as a toned badge, the comparison signed, the target, and the trend through `sparklineOption`
+      partialPeriods.ts       — `partialPeriods`: a time axis's periods that are not whole, cut short by the question's dates apart from not over yet (#10247); `measuredInPart`, whether a metric was measured in such periods alone
       periodSpan.ts           — `spanName`: the part of a period a card's dates hold, named as days (「2026年9月15日–21日」) or moments
       sparklineOption.ts      — `sparklineOption`: a metric card's trend as a line and a faint fill, no axes
       PieSlices.tsx           — A pie or a donut through `pieOption`: the legend beside it and the two centred together (`PIE_HUG`), led by the measured column (and, cut short, the share basis), each slice with its share
@@ -822,8 +823,10 @@ src/
       calendarClock.ts        — Reactive calendar boundaries (`useReadingDay`, `useCalendarYear`) over `useSyncExternalStore`, so the React Compiler tracks day and year rollovers without render-time `clock.now()` reads (#8206)
       datePart.ts             — `datePartValue`: a calendar part's key named in the reader's language — 「周一」/Mon, 「20时」/20:00, 「9月」, 「3日」
       currency.ts             — Money in each record's own currency as the screen and a file read it: a field in the currency its row holds (`inRowCurrency`), an aggregate in its one currency or 「多种货币」 (`currencyText`), and the file's currency column (`currencyCsvText`)
+      conditionedTitle.ts     — `conditionedTitle`: a metric's title and, after a 「·」, the condition it counts under
       display.ts              — A value as its field shows it: enum labels, dates, bucket keys, calendar parts, an array of objects by its elements' title or its count (`heldReading`), never JSON; `summaryFunctionKey` names a summary in its column's vocabulary, `columnTitle` composes an analysis header from its two parts, and a time dimension's with its granularity or its cycle
       displayTime.ts          — A time as the surface reads it, through one cache of formatters: an instant, a wall-clock day or a bucket key in the surface's language and zone; `tableTime`, a time as a table cell writes it — to the minute, the year only outside the current one (R2-23); `isoDay` and `readingTime`, a file name's day and a 「更新于」 line
+      estimated.ts            — 「≈」 on what the source estimates: `estimatedTitle` marks words once, `wordsFor` the analyst's own in a title's place, `estimateNotes` what a chart says over itself of a metric whose title is not on the plot
       numbers.ts              — `formatNumber`, the one way the UI writes a number: the surface's language, a share or unit never rounded to nothing or the whole (`<0.1%`, `>99.9%`), no `-0`, `—` for NaN; `formatPoints`, `compactFormat`, `numberFormatter`
       download.ts             — Hands a file to the browser; the whole of the DOM the export needs, and the name it is handed under
       cspNonce.ts             — The page's CSP nonce (`cspNonce`, the `<meta property="csp-nonce">` Vite writes) and every `<style>` a bundled library adds carrying it (D61, D74): the drag-and-drop library's through `sortableList`, Base UI's select through `SelectContent`, and `draggableStyle`, the grid drag library's style added first under the nonce

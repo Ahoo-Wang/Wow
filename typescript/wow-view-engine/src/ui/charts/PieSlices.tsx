@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from 'react';
 import { valueLabelsOn, type PieData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { formatShare } from './axis.js';
@@ -194,7 +195,11 @@ export function PieSlices({
   const partBasis = cutShort === true || leftOut.length > 0;
   const leadSays = listed !== undefined && measure !== undefined;
   const basis = messages.label('label.chart.share-basis');
-  const notes = [...(partBasis && !leadSays ? [basis] : []), ...leftOut];
+  const lead = [
+    ...estimateNotes(messages, [measure]),
+    ...(partBasis ? [basis] : []),
+  ];
+  const notes = [...(leadSays ? [] : lead), ...leftOut];
   const at = listed ?? (notes.length > 0 ? 'top' : undefined);
   const entries = slices.map(slice => ({
     key: slice.key,
@@ -213,8 +218,8 @@ export function PieSlices({
       onClick={onClick}
       hug={hug}
       legendEntries={listed ? entries : undefined}
-      // The picture has no lead: the basis is one of its notes.
-      notes={partBasis && leadSays ? [basis, ...notes] : notes}
+      // The picture has no lead: what it says is among its notes.
+      notes={[...lead, ...leftOut]}
       legend={
         at && {
           at,

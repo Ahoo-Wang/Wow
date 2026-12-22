@@ -1,0 +1,851 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * What a chart knows of its answer is on the screen (constitution, article
+ * eight): an estimated number, a total or a share of the first N groups
+ * alone, and a period the question's dates cut short. Each is one table
+ * with a row per chart type, read off what is drawn — the plot's text and
+ * the words over it, never the hidden reading table or the accessible name
+ * — so a type added without its row does not compile, and one added with a
+ * row but without the words fails. Beside each stands its opposite: the
+ * exact, whole answer says none of it.
+ */
+
+import {
+  AggregationDateUnit,
+  AggregationExpressionOperator,
+  AggregationExpressionType,
+  AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+  DerivedExpressionType,
+  FilterOperator,
+} from '@ahoo-wang/wow-client/dsl';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  projectAnalysis,
+  type AnalysisGroup,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type ChartSpec,
+  type ChartType,
+  type DataViewDefinition,
+  type RecordData,
+} from '../src/index.js';
+import { CHART_TYPES, isApproximate } from '../src/model/index.js';
+import { readChart } from '../src/ui/charts/reading.js';
+import { columnTitle } from '../src/ui/kit/display.js';
+import { defaultMessages, formatMessage } from '../src/ui/kit/messages.js';
+import { registerChartMap } from '../src/ui/charts/maps.js';
+import { AnalysisChart, ViewSurface } from '../src/ui/index.js';
+import { analysisConfig, ordersDefinition } from './fixtures.js';
+
+afterEach(cleanup);
+
+const EN = {
+  label: (key: string, params?: Record<string, string | number>) =>
+    formatMessage(defaultMessages, key as never, params),
+  say: (value: string) => value,
+  issue: () => '',
+  issues: () => '',
+};
+
+const NOW = new Date('2026-11-10T10:00:00Z');
+const month = (n: number) => Date.UTC(2026, n - 1, 1);
+
+const REGION: AnalysisGroup = {
+  type: AggregationGroupType.TERMS,
+  field: 'region',
+  alias: 'region',
+};
+const STATUS: AnalysisGroup = {
+  type: AggregationGroupType.TERMS,
+  field: 'status',
+  alias: 'status',
+};
+const MONTH: AnalysisGroup = {
+  type: AggregationGroupType.DATE_HISTOGRAM,
+  field: 'paidAt',
+  alias: 'month',
+  unit: AggregationDateUnit.MONTH,
+  timeZone: 'UTC',
+};
+const DAY: AnalysisGroup = {
+  type: AggregationGroupType.DATE_HISTOGRAM,
+  field: 'paidAt',
+  alias: 'day',
+  unit: AggregationDateUnit.DAY,
+  timeZone: 'UTC',
+};
+
+/** The name the analyst gave the metric: it alone titles its column. */
+const NAMED = 'Slow orders';
+
+const sum = (alias: string, label?: string): AnalysisMetric => ({
+  type: AggregationMetricType.NUMERIC,
+  alias,
+  function: AggregationFunction.SUM,
+  expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+  ...(label === undefined ? {} : { label }),
+});
+
+/** Orders by region, status and time; `estimates` as the source says. */
+function definition(estimates: boolean): DataViewDefinition {
+  return ordersDefinition({
+    fields: [
+      { name: 'id', label: 'Order', kind: 'string' },
+      { name: 'region', label: 'Region', kind: 'string' },
+      { name: 'status', label: 'Status', kind: 'string' },
+      { name: 'amount', label: 'Amount', kind: 'number' },
+      { name: 'paidAt', label: 'Paid', kind: 'datetime' },
+    ],
+    analysis: {
+      count: true,
+      approximate: estimates
+        ? [
+            AggregationMetricType.NUMERIC,
+            AggregationMetricType.PERCENTILE,
+            AggregationMetricType.FIRST,
+            AggregationMetricType.LAST,
+          ]
+        : [],
+      fields: [
+        {
+          field: 'region',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+        },
+        { field: 'amount', groups: [], functions: [AggregationFunction.SUM] },
+      ],
+    },
+  });
+}
+
+interface Scene {
+  groups: AnalysisGroup[];
+  metrics?: Metrics;
+  chart: Omit<ChartSpec, 'type'>;
+  rows: RecordData[];
+}
+
+type Metrics = AnalysisViewConfig['metrics'];
+
+const ONE: Metrics = [sum('a', NAMED)];
+const MANY: Metrics = [sum('a', NAMED), sum('b', NAMED), sum('c', NAMED)];
+const AMOUNT = {
+  type: AggregationExpressionType.FIELD,
+  field: 'amount',
+} as const;
+const extreme = (
+  alias: string,
+  fn: typeof AggregationFunction.MIN | typeof AggregationFunction.MAX,
+): AnalysisMetric => ({
+  type: AggregationMetricType.NUMERIC,
+  alias,
+  function: fn,
+  expression: AMOUNT,
+  label: NAMED,
+});
+/** The five numbers of a box, lowest first: `b` to `e`, then `a`. */
+const FIVE: Metrics = [
+  extreme('b', AggregationFunction.MIN),
+  ...([25, 50, 75] as const).map((percentile, at): AnalysisMetric => ({
+    type: AggregationMetricType.PERCENTILE,
+    alias: ['c', 'd', 'e'][at]!,
+    percentile,
+    expression: AMOUNT,
+    label: NAMED,
+  })),
+  extreme('a', AggregationFunction.MAX),
+];
+const OHLC: Metrics = [
+  {
+    type: AggregationMetricType.FIRST,
+    alias: 'c',
+    field: 'amount',
+    label: NAMED,
+  },
+  extreme('a', AggregationFunction.MAX),
+  extreme('b', AggregationFunction.MIN),
+  {
+    type: AggregationMetricType.LAST,
+    alias: 'd',
+    field: 'amount',
+    label: NAMED,
+  },
+];
+const byRegion: RecordData[] = ['East', 'West', 'North'].map((region, at) => ({
+  region,
+  a: 50 - at * 10,
+  b: 10 + at,
+  c: 20 + at,
+  d: 30 + at,
+  e: 40 + at,
+}));
+const crossed: RecordData[] = ['East', 'West'].flatMap(region =>
+  ['paid', 'shipped'].map((status, at) => ({ region, status, a: 30 + at })),
+);
+const levels = ['region', 'status'];
+
+const split = (percentStack = false): Omit<ChartSpec, 'type'> => ({
+  cartesian: {
+    x: 'region',
+    splitBy: 'status',
+    series: [{ metric: 'a', stack: 'all' }],
+    ...(percentStack ? { percentStack } : {}),
+  },
+});
+
+/** One chart of every type, over the same orders. */
+const SCENES: Record<ChartType, Scene> = {
+  bar: { groups: [REGION, STATUS], chart: split(), rows: crossed },
+  area: { groups: [REGION, STATUS], chart: split(true), rows: crossed },
+  combo: { groups: [REGION, STATUS], chart: split(), rows: crossed },
+  line: {
+    groups: [REGION],
+    chart: { cartesian: { x: 'region', series: [{ metric: 'a' }] } },
+    rows: byRegion,
+  },
+  pie: {
+    groups: [REGION],
+    chart: { pie: { category: 'region', value: 'a' } },
+    rows: byRegion,
+  },
+  heatmap: {
+    groups: [REGION, STATUS],
+    chart: { heatmap: { x: 'region', y: 'status', value: 'a' } },
+    rows: crossed,
+  },
+  scatter: {
+    groups: [REGION],
+    metrics: MANY,
+    chart: { scatter: { category: 'region', x: 'a', y: 'b' } },
+    rows: byRegion,
+  },
+  funnel: {
+    groups: [REGION],
+    chart: {
+      funnel: {
+        stages: {
+          from: 'group',
+          category: 'region',
+          value: 'a',
+          order: ['East', 'West'],
+          cumulative: true,
+        },
+      },
+    },
+    rows: byRegion,
+  },
+  metric: {
+    groups: [],
+    chart: { metric: { metric: 'a' } },
+    rows: [{ a: 50 }],
+  },
+  waterfall: {
+    groups: [REGION],
+    chart: { waterfall: { x: 'region', value: 'a' } },
+    rows: byRegion,
+  },
+  treemap: {
+    groups: [REGION],
+    chart: { treemap: { category: 'region', value: 'a' } },
+    rows: byRegion,
+  },
+  boxplot: {
+    groups: [REGION],
+    metrics: FIVE,
+    chart: {
+      boxplot: {
+        category: 'region',
+        low: 'b',
+        q1: 'c',
+        median: 'd',
+        q3: 'e',
+        high: 'a',
+      },
+    },
+    rows: byRegion.map(row => ({ ...row, a: 60 })),
+  },
+  candlestick: {
+    groups: [DAY],
+    metrics: OHLC,
+    chart: {
+      candlestick: { x: 'day', open: 'c', high: 'a', low: 'b', close: 'd' },
+    },
+    rows: byRegion.map((row, at) => ({
+      ...row,
+      a: 60,
+      day: Date.UTC(2026, 9, at + 1),
+    })),
+  },
+  gauge: {
+    groups: [],
+    chart: { gauge: { metric: 'a', max: 100 } },
+    rows: [{ a: 50 }],
+  },
+  radar: {
+    groups: [REGION],
+    metrics: MANY,
+    chart: { radar: { category: 'region', metrics: ['a', 'b', 'c'] } },
+    rows: byRegion,
+  },
+  parallel: {
+    groups: [REGION],
+    metrics: MANY,
+    chart: { parallel: { category: 'region', metrics: ['a', 'b', 'c'] } },
+    rows: byRegion,
+  },
+  sunburst: {
+    groups: [REGION, STATUS],
+    chart: { sunburst: { levels, value: 'a' } },
+    rows: crossed,
+  },
+  tree: {
+    groups: [REGION, STATUS],
+    chart: { tree: { levels, value: 'a' } },
+    rows: crossed,
+  },
+  sankey: {
+    groups: [REGION, STATUS],
+    chart: { sankey: { levels, value: 'a' } },
+    rows: crossed,
+  },
+  calendar: {
+    groups: [DAY],
+    chart: { calendar: { date: 'day', value: 'a' } },
+    rows: byRegion.map((row, at) => ({
+      ...row,
+      day: Date.UTC(2026, 9, at + 1),
+    })),
+  },
+  themeRiver: {
+    groups: [MONTH, STATUS],
+    chart: { themeRiver: { x: 'month', splitBy: 'status', value: 'a' } },
+    rows: [8, 9].flatMap(n =>
+      ['paid', 'shipped'].map((status, at) => ({
+        month: month(n),
+        status,
+        a: 30 + at,
+      })),
+    ),
+  },
+  map: {
+    groups: [REGION],
+    chart: { map: { region: 'region', value: 'a', map: 'honest' } },
+    rows: byRegion,
+  },
+};
+
+beforeAll(() => {
+  const square = (name: string, x: number) => ({
+    type: 'Feature' as const,
+    properties: { name },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [x, 0],
+          [x + 1, 0],
+          [x + 1, 1],
+          [x, 1],
+          [x, 0],
+        ],
+      ],
+    },
+  });
+  registerChartMap({
+    name: 'honest',
+    label: 'Honest',
+    load: () =>
+      Promise.resolve({
+        type: 'FeatureCollection',
+        features: [square('East', 0), square('West', 2), square('North', 4)],
+      }),
+  });
+});
+
+interface Answer {
+  estimated?: boolean;
+  /** The rows are the first groups of more. */
+  cut?: boolean;
+  config?: Partial<AnalysisViewConfig>;
+  spec?: Partial<ChartSpec>;
+  chart?: Omit<ChartSpec, 'type'>;
+  rows?: RecordData[];
+}
+
+/** What a reader sees of `type` drawn over its scene's rows. */
+async function screenOf(type: ChartType, answer: Answer = {}): Promise<string> {
+  const scene = SCENES[type];
+  const rows = answer.rows ?? scene.rows;
+  const chart: ChartSpec = {
+    type,
+    ...(answer.chart ?? scene.chart),
+    ...answer.spec,
+  };
+  const config = analysisConfig({
+    groups: scene.groups,
+    metrics: scene.metrics ?? ONE,
+    sort: [],
+    layout: 'chart',
+    limit: answer.cut ? rows.length : 100,
+    chart,
+    ...answer.config,
+  });
+  // One row past the limit is the probe coming back: there are more groups.
+  const view = projectAnalysis(
+    definition(answer.estimated === true),
+    config,
+    answer.cut ? [...rows, { ...rows[0], region: 'South' }] : rows,
+    { context: { timeZone: 'UTC', now: NOW } },
+  );
+  expect(view.truncated).toBe(answer.cut === true && scene.groups.length > 0);
+  const { container } = render(
+    <ViewSurface locale="en">
+      <AnalysisChart
+        data={view.chart!}
+        spec={chart}
+        columns={view.schema ?? view.columns}
+        cutShort={view.truncated || view.atLimit !== undefined}
+      />
+    </ViewSurface>,
+  );
+  await waitFor(() =>
+    expect(
+      container.querySelector(
+        type === 'metric'
+          ? '[data-slot="metric-value"]'
+          : '[data-slot="chart-plot"] svg path',
+      ),
+    ).toBeTruthy(),
+  );
+  const seen = container.cloneNode(true) as HTMLElement;
+  seen
+    .querySelectorAll('[data-slot="chart-reading"], [class*="sr-only"], style')
+    .forEach(hidden => hidden.remove());
+  return seen.textContent ?? '';
+}
+
+describe('an estimated number says so on the chart, by whatever name', () => {
+  it.each(CHART_TYPES)('%s', async type => {
+    expect(await screenOf(type, { estimated: true })).toContain('≈');
+  });
+
+  it.each(CHART_TYPES)('%s: an exact one never does', async type => {
+    const screen = await screenOf(type);
+    expect(screen).not.toContain('≈');
+    expect(screen).not.toMatch(/approximate/i);
+  });
+});
+
+/** Where the analyst's own words, or none, stand for a metric's title. */
+const ELSEWHERE: [string, ChartType, Answer][] = [
+  [
+    'an axis title typed by hand',
+    'line',
+    {
+      chart: {
+        cartesian: {
+          x: 'region',
+          series: [{ metric: 'a' }],
+          yAxis: { left: { label: 'Typed' } },
+        },
+      },
+    },
+  ],
+  [
+    'a scatter axis typed by hand, both',
+    'scatter',
+    {
+      chart: {
+        scatter: {
+          category: 'region',
+          x: 'a',
+          y: 'b',
+          xAxis: { label: 'Typed' },
+          yAxis: { label: 'Typed' },
+        },
+      },
+    },
+  ],
+  [
+    'a funnel stage named by hand',
+    'funnel',
+    {
+      config: { groups: [], metrics: MANY },
+      rows: [{ a: 50, b: 20, c: 10 }],
+      chart: {
+        funnel: {
+          stages: {
+            from: 'metrics',
+            items: [
+              { metric: 'a', label: 'Came' },
+              { metric: 'b', label: 'Paid' },
+            ],
+          },
+        },
+      },
+    },
+  ],
+  ['a pie without its legend', 'pie', { spec: { legend: 'none' } }],
+  [
+    'two metrics on one axis without the legend',
+    'line',
+    {
+      config: { metrics: MANY },
+      spec: { legend: 'none' },
+      chart: {
+        cartesian: {
+          x: 'region',
+          series: [{ metric: 'a' }, { metric: 'b' }],
+        },
+      },
+    },
+  ],
+];
+
+describe('an estimate stays marked where no title of its own stands', () => {
+  it.each(ELSEWHERE)('%s', async (_where, type, answer) => {
+    expect(await screenOf(type, { ...answer, estimated: true })).toContain('≈');
+  });
+
+  it.each(ELSEWHERE)(
+    '%s: an exact one is not',
+    async (_where, type, answer) => {
+      expect(await screenOf(type, answer)).not.toContain('≈');
+    },
+  );
+});
+
+describe('a metric computed from an estimate is one', () => {
+  const p90: AnalysisMetric = {
+    type: AggregationMetricType.PERCENTILE,
+    alias: 'p90',
+    percentile: 90,
+    expression: AMOUNT,
+    label: 'Slowest',
+  };
+  const over = (metric: string, label?: string): AnalysisMetric => ({
+    type: AggregationMetricType.DERIVED,
+    alias: 'ratio',
+    expression: {
+      type: DerivedExpressionType.BINARY,
+      operator: AggregationExpressionOperator.DIVIDE,
+      left: { type: DerivedExpressionType.METRIC_REF, metric },
+      right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+    },
+    ...(label === undefined ? {} : { label }),
+  });
+  const titleOf = (metric: AnalysisMetric) => {
+    // Nothing said of what the source estimates: percentiles, by default.
+    const declared = definition(false);
+    delete declared.analysis!.approximate;
+    const view = projectAnalysis(
+      declared,
+      analysisConfig({ metrics: [p90, sum('a', 'Amount'), metric] }),
+      [],
+    );
+    const column = view.columns.find(one => one.alias === 'ratio')!;
+    return [columnTitle(column, EN), isApproximate(column)];
+  };
+
+  it.each([
+    ['named', over('p90', 'Half'), ['≈ Half', true]],
+    ['by its own text', over('p90'), ['≈ Slowest ÷ 2', true]],
+    ['named, over an exact one', over('a', 'Half'), ['Half', false]],
+    ['by its own text, over an exact one', over('a'), ['Amount ÷ 2', false]],
+  ])('%s', (_how, metric, said) => {
+    expect(titleOf(metric)).toEqual(said);
+  });
+
+  it('is exact over a percentile the source does not estimate', () => {
+    const unnamed: AnalysisMetric = { ...p90 };
+    delete unnamed.label;
+    const view = projectAnalysis(
+      definition(false),
+      analysisConfig({ metrics: [unnamed, over('p90')] }),
+      [],
+    );
+    const column = view.columns.find(one => one.alias === 'ratio')!;
+    expect(columnTitle(column, EN)).toBe('Percentile of Amount ÷ 2');
+  });
+});
+
+const SHARES = 'Shares of the groups shown';
+const TOTAL = 'The total is of the groups shown';
+
+/**
+ * What a chart says of the whole it draws when its rows are the first
+ * groups of more: that its shares, or its totals, are of those. `null` is a
+ * type that draws every group as its own number and adds none of them up —
+ * the card and the gauge ask for no groups at all.
+ */
+const WHOLE: Record<ChartType, typeof SHARES | typeof TOTAL | null> = {
+  bar: TOTAL,
+  combo: TOTAL,
+  area: SHARES,
+  pie: SHARES,
+  treemap: SHARES,
+  sunburst: SHARES,
+  tree: SHARES,
+  sankey: TOTAL,
+  waterfall: TOTAL,
+  themeRiver: TOTAL,
+  line: null,
+  heatmap: null,
+  scatter: null,
+  metric: null,
+  // It names its stages: one the rows lack has no number, nor has a total
+  // that would add it (`FunnelStage.unmeasured`).
+  funnel: null,
+  boxplot: null,
+  candlestick: null,
+  gauge: null,
+  radar: null,
+  parallel: null,
+  calendar: null,
+  map: null,
+};
+
+describe('a whole of the first groups says it is of those', () => {
+  it.each(CHART_TYPES)('%s', async type => {
+    const screen = await screenOf(type, { cut: true });
+    const said = [SHARES, TOTAL].filter(words => screen.includes(words));
+    expect(said).toEqual(WHOLE[type] === null ? [] : [WHOLE[type]]);
+  });
+
+  it.each(CHART_TYPES)(
+    '%s: a whole of every group says nothing',
+    async type => {
+      const screen = await screenOf(type);
+      expect(screen).not.toContain(SHARES);
+      expect(screen).not.toContain(TOTAL);
+    },
+  );
+});
+
+const AVERAGE: Omit<ChartSpec, 'type'> = {
+  cartesian: {
+    x: 'region',
+    series: [{ metric: 'a' }],
+    referenceLines: [{ axis: 'left', statistic: 'average', metric: 'a' }],
+  },
+};
+
+describe('an average line over the first groups says it is of those', () => {
+  const BASIS = 'Averages, medians, highs and lows are of the groups shown';
+
+  it('over rows cut short', async () => {
+    expect(await screenOf('line', { chart: AVERAGE, cut: true })).toContain(
+      BASIS,
+    );
+  });
+
+  it('and not over every group', async () => {
+    expect(await screenOf('line', { chart: AVERAGE })).not.toContain(BASIS);
+  });
+
+  const EXTREMES: Omit<ChartSpec, 'type'> = {
+    cartesian: { x: 'region', series: [{ metric: 'a' }], extremes: true },
+  };
+
+  it('as the points marked highest and lowest do', async () => {
+    expect(await screenOf('line', { chart: EXTREMES, cut: true })).toContain(
+      BASIS,
+    );
+    cleanup();
+    expect(await screenOf('line', { chart: EXTREMES })).not.toContain(BASIS);
+  });
+});
+
+/** Records from `from` on, by month. */
+const since = (from: string): AnalysisViewConfig['filter'] => ({
+  op: 'and',
+  children: [
+    {
+      field: 'paidAt',
+      operator: FilterOperator.GTE,
+      value: { type: 'absolute', from },
+    },
+  ],
+});
+const MONTHLY: Omit<ChartSpec, 'type'> = {
+  cartesian: {
+    x: 'month',
+    series: [{ metric: 'a' }],
+    referenceLines: [{ axis: 'left', statistic: 'average', metric: 'a' }],
+    derived: [{ kind: 'trend', metric: 'a' }],
+  },
+};
+const months = (...at: number[]): RecordData[] =>
+  at.map(n => ({ month: month(n), a: n * 10 }));
+
+/**
+ * Whether a chart of each type says that the question's dates cut its first
+ * period short. `false` is a type whose data do not carry it yet: naming it
+ * takes a new member on them (#10310).
+ */
+const CUT_PERIOD: Record<ChartType, boolean> = {
+  bar: true,
+  line: true,
+  area: true,
+  combo: true,
+  pie: false,
+  heatmap: false,
+  scatter: false,
+  funnel: false,
+  metric: false,
+  waterfall: false,
+  treemap: false,
+  boxplot: false,
+  candlestick: false,
+  gauge: false,
+  radar: false,
+  parallel: false,
+  sunburst: false,
+  tree: false,
+  sankey: false,
+  calendar: false,
+  themeRiver: false,
+  map: false,
+};
+const NAMING = CHART_TYPES.filter(type => CUT_PERIOD[type]);
+
+describe('a period the question’s dates cut short is named (#10247)', () => {
+  const drawn = (from: string, rows: RecordData[]): Answer => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: MONTHLY,
+    rows,
+  });
+  const NOTE = 'Only part of July 2026 is in the question’s dates';
+
+  it.each(NAMING)('%s', async type => {
+    const screen = await screenOf(
+      type,
+      drawn('2026-07-19', months(7, 8, 9, 10, 11)),
+    );
+    expect(screen).toContain(NOTE);
+    // The one under way is named as that, not as cut short.
+    expect(screen).not.toMatch(/November 2026.*question’s dates/);
+  });
+
+  it.each(NAMING)('%s: whole periods are not', async type => {
+    const screen = await screenOf(
+      type,
+      drawn('2026-07-01', months(7, 8, 9, 10, 11)),
+    );
+    expect(screen).not.toContain('question’s dates');
+  });
+
+  it('is why a line over nothing else is not drawn', async () => {
+    const screen = await screenOf('line', drawn('2026-10-19', months(10, 11)));
+    expect(screen).toContain('no period with a value is a whole one.');
+    expect(screen).toContain('fewer than two periods are whole.');
+    expect(screen).not.toContain('no measured value');
+    expect(screen).not.toContain('too few points');
+  });
+
+  it('is not why, where nothing was measured or the points are few', async () => {
+    const screen = await screenOf(
+      'line',
+      drawn('2026-10-01', [{ month: month(10), a: null }]),
+    );
+    expect(screen).toContain('there is no measured value to take it of.');
+    expect(screen).not.toContain('whole');
+  });
+});
+
+describe('the sentence counts whole periods alone (#10247)', () => {
+  const sentenceOf = (
+    from: string,
+    rows: RecordData[],
+    chart: ChartSpec = { type: 'line', ...MONTHLY },
+  ) => {
+    const view = projectAnalysis(
+      definition(false),
+      analysisConfig({
+        groups: [MONTH],
+        metrics: MANY,
+        layout: 'chart',
+        filter: since(from),
+        chart,
+      }),
+      rows,
+      { context: { timeZone: 'UTC', now: NOW } },
+    );
+    return readChart(view.chart!, chart, {
+      messages: EN,
+      label: (alias, value) =>
+        alias === 'month'
+          ? new Date(value as number).toISOString().slice(0, 7)
+          : String(value),
+      column: alias => alias,
+      locale: 'en',
+    }).sentence;
+  };
+
+  it('names the one whole period once', () => {
+    expect(sentenceOf('2026-09-19', months(9, 10, 11))).toBe(
+      'The one whole period, 2026-10: 100. Only part of 2026-09 is in the question’s dates, and it is not counted. 2026-11 is not over yet and is not counted.',
+    );
+  });
+
+  it('gives each axis its number, neither as its own highest', () => {
+    expect(
+      sentenceOf(
+        '2026-09-19',
+        months(9, 10).map(row => ({ ...row, b: 5 })),
+        {
+          type: 'combo',
+          cartesian: {
+            x: 'month',
+            series: [{ metric: 'a' }, { metric: 'b', axis: 'right' }],
+          },
+        },
+      ),
+    ).toContain('The one whole period, 2026-10: a 100, b 5.');
+  });
+
+  it('names no period by the records with no date', () => {
+    expect(
+      sentenceOf('2026-09-19', [
+        { month: month(9), a: 90 },
+        { month: month(10), a: null },
+        { month: null, a: 5 },
+      ]),
+    ).toBe(
+      'Only part of 2026-09 is in the question’s dates, and it is not counted. 2026-11 is not over yet and is not counted.',
+    );
+  });
+
+  it('gives a span, not a list, of many periods ahead', () => {
+    expect(
+      sentenceOf('2026-08-01', months(8, 9, 10, 11, 12, 13, 14)),
+    ).toContain('2026-11 – 2027-02 are not over yet and are not counted.');
+  });
+
+  it('says what it left out where no period is whole', () => {
+    expect(sentenceOf('2026-10-19', months(10, 11))).toBe(
+      'Only part of 2026-10 is in the question’s dates, and it is not counted. 2026-11 is not over yet and is not counted.',
+    );
+  });
+
+  it('calls no period ahead of now cut short', () => {
+    expect(sentenceOf('2026-08-01', months(8, 9, 10, 11, 12))).toBe(
+      '3 periods from 2026-08 to 2026-10, rising overall; highest 2026-10, 100; lowest 2026-08, 80. 2026-11, 2026-12 are not over yet and are not counted.',
+    );
+  });
+});

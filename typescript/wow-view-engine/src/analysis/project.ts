@@ -12,6 +12,7 @@
  */
 
 import {
+  AggregationMetricTypes,
   approximateMetrics,
   numberFormatOf,
   type AnalysisGroup,
@@ -57,6 +58,7 @@ import { narrowsGroups } from './top.js';
 import {
   bucketOf,
   formulaLabel,
+  isEstimatedMetric,
   metricCurrencies,
   numericOf,
   valueOf,
@@ -374,9 +376,14 @@ export function projectAnalysis(
         ...(named === undefined ? {} : { named: true }),
         ...(metric ? { function: metricFunctionOf(metric) } : {}),
         // Said only where the source said what it estimates; otherwise a
-        // reader falls back to `DEFAULT_APPROXIMATE_METRICS` by function.
-        ...(metric && definition.analysis?.approximate
-          ? { approximate: approximate.includes(metric.type) }
+        // reader falls back to `DEFAULT_APPROXIMATE_METRICS` by function —
+        // which a derived metric's says nothing of, so an estimated one is
+        // always said.
+        ...(metric &&
+        (definition.analysis?.approximate ||
+          (metric.type === AggregationMetricTypes.DERIVED &&
+            isEstimatedMetric(metric, byAlias, approximate)))
+          ? { approximate: isEstimatedMetric(metric, byAlias, approximate) }
           : {}),
         ...(metric && definition.analysis?.metricSort === false
           ? { sortable: false as const }

@@ -130,6 +130,7 @@ const WORDS: NonNullable<CartesianContext['words']> = {
   other: '其他',
   ongoing: '进行中',
   ongoingPeriod: period => period,
+  cutPeriod: (period: string) => `${period} (part)`,
 };
 
 function optionOver(cfg: AnalysisViewConfig, cutShort = false): Loose {

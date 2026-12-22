@@ -12,6 +12,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
   ToolJsonObject,
@@ -466,5 +467,81 @@ describe('view_inspect, inspectRecord, and inspectAnalysis structured warnings',
         expect.stringContaining('status: "loading"'),
       ]),
     );
+  });
+
+  it.each([
+    [
+      'a percentile the source says nothing of',
+      [AggregationMetricType.PERCENTILE],
+      true,
+    ],
+    ['one the source computes exactly', [], false],
+  ])('says whether a number is estimated: %s', async (_of, estimated, said) => {
+    const base = ordersDefinition();
+    const def = ordersDefinition({
+      views: [{ id: 'slow', title: 'Slow', config: analysisConfig() }],
+      analysis: base.analysis,
+    });
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:slow',
+    )) as AnalysisViewRuntime;
+    const snapshot = runtime.getSnapshot();
+    vi.spyOn(runtime, 'getSnapshot').mockReturnValue({
+      ...snapshot,
+      query: { status: 'success' as const, requestId: 'p-1' },
+      result: {
+        own: snapshot.draft,
+        receivedAt: 1000,
+        elapsedMs: 1,
+        config: snapshot.draft,
+        data: {
+          kind: 'analysis' as const,
+          view: {
+            columns: [
+              { alias: 'warehouse', label: 'Warehouse', role: 'group' },
+              {
+                alias: 'p90',
+                label: 'Amount',
+                role: 'metric',
+                function: AggregationMetricType.PERCENTILE,
+              },
+            ],
+            rows: [{ warehouse: 'CN', p90: 3 }],
+            truncated: false,
+            approximate: estimated,
+          },
+          issues: [],
+        },
+      },
+    } as unknown as ReturnType<AnalysisViewRuntime['getSnapshot']>);
+    const inspected = buildAnalysisInspect({
+      base: {
+        ok: true as const,
+        targets: [],
+        target: {
+          targetId: 'an-1',
+          kind: 'analysis' as const,
+          runtimeId: runtime.id,
+          definitionId: def.id,
+          title: 'Slow',
+          surfaceRole: 'workbench' as const,
+          instanceId: null,
+          dirty: false,
+        },
+        outputTruncated: false,
+      },
+      runtime,
+      include: new Set(['data']),
+      rowLimit: 5,
+      resolver: () => undefined,
+    }) as unknown as ToolJsonObject;
+    expect(JSON.stringify(inspected).includes('"approximate":true')).toBe(said);
+    expect(
+      JSON.stringify(inspected.warnings ?? []).includes('are approximate'),
+    ).toBe(said);
   });
 });

@@ -68,6 +68,22 @@ function buildAnalysisCapability(
   });
 }
 
+/**
+ * Whether the source estimates a column: what the projection says of it,
+ * else whether its function is one of those the projection names. A source
+ * that declares nothing leaves its percentiles to the second.
+ */
+function isEstimated(
+  column: { readonly approximate?: boolean; readonly function?: string },
+  estimated: readonly string[] | undefined,
+): boolean {
+  return (
+    column.approximate ??
+    (column.function !== undefined &&
+      estimated?.includes(column.function) === true)
+  );
+}
+
 function collectAnalysisWarnings(params: {
   readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
   readonly queryErrorCode?: string;
@@ -78,7 +94,11 @@ function collectAnalysisWarnings(params: {
     readonly rows: readonly unknown[];
     readonly truncated: boolean;
     readonly atLimit?: number;
-    readonly columns: readonly { readonly approximate?: boolean }[];
+    readonly columns: readonly {
+      readonly approximate?: boolean;
+      readonly function?: string;
+    }[];
+    readonly approximate?: readonly string[];
   } | null;
   readonly redactedResult?: {
     readonly rows: readonly ToolJsonObject[];
@@ -110,7 +130,8 @@ function collectAnalysisWarnings(params: {
         `Returned analysis rows were capped at rowLimit (${params.rowLimit} of ${params.resultView.rows.length}). Pass a higher rowLimit (up to 50) to inspect more buckets.`,
       );
     }
-    if (params.resultView.columns.some(col => col.approximate === true)) {
+    const { approximate } = params.resultView;
+    if (params.resultView.columns.some(col => isEstimated(col, approximate))) {
       warnings.push('One or more analysis metric columns are approximate.');
     }
   }
@@ -273,7 +294,10 @@ export function buildAnalysisInspect({
               alias: col.alias,
               label: projected.maskLabel(col.label),
               role: col.role,
-              approximate: col.approximate,
+              approximate:
+                col.role === 'metric'
+                  ? isEstimated(col, resultView.approximate)
+                  : undefined,
             }),
           ),
           rowCount: resultView.rows.length,

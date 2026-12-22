@@ -13,7 +13,12 @@
 
 import type { EChartsCoreOption } from 'echarts/core';
 import { PEAKS_ONLY_FROM } from '../../analysis/index.js';
-import { categoryTick, measuredTitle, titleAtHead } from './axis.js';
+import {
+  categoryTick,
+  measuredTitle,
+  titleAtHead,
+  typedTitle,
+} from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
 import {
   EXTREME_DOT,
@@ -500,7 +505,7 @@ function ongoingFit(input: {
 /** The title an axis carries (`measuredTitle`, unless one was typed). */
 function nameOf(plan: CartesianPlan, side: 'left' | 'right') {
   return (
-    plan.context.spec?.cartesian?.yAxis?.[side]?.label ??
+    typedTitle(plan, side) ??
     measuredTitle(
       plan.series
         .filter(entry => entry.side === side)

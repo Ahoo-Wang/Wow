@@ -244,15 +244,13 @@ export const FAMILY_RULES = Object.freeze({
           context.numericMetrics,
         ),
         data =>
-          data.timeline === true
-            ? unfinishedBucket(
-                config,
-                chart.cartesian?.x,
-                data.points.map(point => point.x),
-                timeZone,
-                context.now,
-              )
-            : undefined,
+          unfinishedBucket(
+            config,
+            chart.cartesian?.x,
+            data.points.map(point => point.x),
+            timeZone,
+            context.now,
+          ),
       ),
     validate: cartesianIssues,
     boundTo: UNBOUND,

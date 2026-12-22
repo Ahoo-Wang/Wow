@@ -13,6 +13,7 @@
 
 import { useCallback } from 'react';
 import type { GaugeData } from '../../analysis/index.js';
+import { isEstimatedTitle } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { chartNotes } from './ChartNotes.js';
@@ -32,11 +33,13 @@ export function Gauge({
   spec,
   className,
   label,
+  column,
   name,
 }: FamilyProps<GaugeData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
+  const estimated = isEstimatedTitle(column(spec?.gauge?.metric));
   const share = reachedShare(data, locale);
   const reached =
     share === undefined
@@ -44,8 +47,12 @@ export function Gauge({
       : messages.label('label.chart.gauge.reached', { share });
   const option = useCallback(
     (theme: ChartTheme) =>
-      gaugeOption(data, { spec, label, locale, animate, reached }, theme),
-    [data, spec, label, locale, animate, reached],
+      gaugeOption(
+        data,
+        { spec, label, locale, animate, reached, estimated },
+        theme,
+      ),
+    [data, spec, label, locale, animate, reached, estimated],
   );
   const notes = data.beyond
     ? [messages.label(`label.chart.gauge.${data.beyond}`)]

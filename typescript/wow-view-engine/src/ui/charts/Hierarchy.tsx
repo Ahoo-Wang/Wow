@@ -18,6 +18,7 @@ import type {
   SankeyData,
 } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { chartNotes } from './ChartNotes.js';
@@ -110,8 +111,13 @@ export function Hierarchy({
   // shares of the parts drawn, as a cut does; each cause is said apart.
   const unmeasured = data.unmeasured ?? 0;
   const notes = [
+    ...estimateNotes(messages, [column(spec?.[data.type]?.value)]),
     ...((cutShort || data.omitted > 0) && data.type !== 'sankey'
       ? [messages.label('label.chart.share-basis')]
+      : []),
+    // A sankey's node is the bands through it added up.
+    ...(cutShort && data.type === 'sankey'
+      ? [messages.label('label.chart.waterfall.total-basis')]
       : []),
     ...(unmeasured > 0
       ? [

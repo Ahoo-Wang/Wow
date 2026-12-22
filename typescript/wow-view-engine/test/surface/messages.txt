@@ -1,4 +1,4 @@
-# Message keys — 2333.
+# Message keys — 2342.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -738,6 +738,9 @@ label.chart.compare.percent
 label.chart.compare.unmatched
 label.chart.crowded
 label.chart.cumulative
+label.chart.cut-period
+label.chart.cut-period.note
+label.chart.cut-period.note-one
 label.chart.derived
 label.chart.derived.add.cumulative
 label.chart.derived.add.cumulative-share
@@ -786,6 +789,7 @@ label.chart.gap.holes
 label.chart.gap.narrowed
 label.chart.gap.negative
 label.chart.gap.none-measured
+label.chart.gap.none-whole
 label.chart.gap.not-additive
 label.chart.gap.not-sorted
 label.chart.gap.not-time
@@ -795,6 +799,7 @@ label.chart.gap.split
 label.chart.gap.statistic-not-additive
 label.chart.gap.statistic-split
 label.chart.gap.too-few
+label.chart.gap.too-few-whole
 label.chart.gap.unsupported
 label.chart.gauge.above
 label.chart.gauge.auto
@@ -930,6 +935,7 @@ label.chart.sentence.gauge
 label.chart.sentence.gauge-target
 label.chart.sentence.other-axis
 label.chart.sentence.partial
+label.chart.sentence.partial.several
 label.chart.sentence.profile-join
 label.chart.sentence.profile-metric
 label.chart.sentence.profile-readings
@@ -943,7 +949,9 @@ label.chart.sentence.time
 label.chart.sentence.trend-of
 label.chart.sentence.uncertain
 label.chart.sentence.unfinished
+label.chart.sentence.unfinished.several
 label.chart.sentence.up
+label.chart.sentence.whole-one
 label.chart.series.of-field
 label.chart.share-basis
 label.chart.slot.axes
@@ -984,6 +992,7 @@ label.chart.stacked-alone
 label.chart.stage-name
 label.chart.stages-unplaced
 label.chart.statistic.average
+label.chart.statistic.basis
 label.chart.statistic.caption
 label.chart.statistic.median
 label.chart.tab.axes

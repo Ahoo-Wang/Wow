@@ -15,6 +15,7 @@ import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { ScatterData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -83,6 +84,8 @@ export function ScatterPoints({
   // plot, as a cartesian chart's does (D33 batch E); so do the groups left
   // out for want of a number, as a map's are.
   const notes = [
+    // The axes name theirs; a point's size has no title on the plot.
+    ...estimateNotes(messages, [column(spec?.scatter?.size)]),
     ...(hasMixedChartCurrencies(data)
       ? [messages.label('label.chart.mixed-currencies')]
       : []),
