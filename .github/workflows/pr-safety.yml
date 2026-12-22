@@ -11,9 +11,16 @@
 # limitations under the License.
 #
 
+# A required check on every pull request (.github/scripts/pr-safety.sh): no mass deletion, a review line that says what
+# CONTRIBUTING.md, "Who reviews", asks for, and no rule file or design page that grows over its limit.
+#
+# pull_request_target runs this file and the script as they are on the base, with a token that only reads. Nothing here
+# checks out or runs the pull request's code, or puts its title, body or paths into a command: the script asks GitHub's
+# API for them.
 name: PR Safety
 on:
   pull_request_target:
+    # `edited`: the review line is in the body. `labeled`: allow-large-removal lifts a rule.
     types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 # No concurrency group: every event's run finishes. With one group a pull request and cancel-in-progress, two label
@@ -37,7 +44,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
-      - name: Reject destructive pull requests
+      - name: Judge the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
