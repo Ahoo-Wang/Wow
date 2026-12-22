@@ -14,7 +14,8 @@ Wow 10 是整体重新设计的，它的记录集中在 [`documentation/designs/
 | 记录 | 包含 |
 | --- | --- |
 | `README.md` | 索引和约定 |
-| `00-architecture.md` | 立场、价值、原则和整体架构：先读它 |
+| `constitution.md` | 目标、价值与条文，高于其他一切文档与代码：先读它 |
+| `00-architecture.md` | 立场、原则和整体架构 |
 | `01`–`08` | 每篇一个主题：编程模型、写入路径、日志与快照、订阅与等待、读取侧与契约、模块、迁移、线上格式 |
 | `09-capability-parity.md` | 每项 9.x 能力的去向 |
 | `decisions.md` | 决策台账 |

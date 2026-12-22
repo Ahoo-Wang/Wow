@@ -11,8 +11,8 @@ Wow lets you write only the domain model and get a system you can run in product
 
 Everything Wow does serves one of three jobs:
 
-1. **Write.** Turn an intent into exactly one change of state. A command is decided against the latest committed state, and its events are committed in one atomic append. When two writers race, the version of the aggregate decides which one wins.
-2. **Deliver.** Hand every committed fact to every observer at least once. An observer can start again from the beginning at any time.
+1. **Write.** Turn a request into a change of state; however often it is retried with the same request id, the state changes at most once. A command is decided against the latest committed state, and its events are committed in one atomic append. When two writers race, the version of the aggregate decides which one wins.
+2. **Deliver.** Hand each subscription, from its start position on, every committed fact it subscribes to at least once, the facts of one aggregate in order. Under a new name, a handler can read again from the beginning.
 3. **Use.** Derive the HTTP routes, the clients, the queries, the views and the dashboards from the same model, without more code and without a separate BI system.
 
 The yardstick is simple: every line you write outside the domain model is a line Wow owes you, and every mechanism in Wow must follow from one of the three jobs.

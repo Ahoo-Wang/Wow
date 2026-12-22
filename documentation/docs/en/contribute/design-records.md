@@ -14,7 +14,8 @@ Wow 10 was redesigned as a whole, and its records live together in [`documentati
 | Record | Holds |
 | --- | --- |
 | `README.md` | The index and the conventions |
-| `00-architecture.md` | The stance, the value, the principles and the overall architecture: read it first |
+| `constitution.md` | The goal, the values and the articles, above every other document and the code: read it first |
+| `00-architecture.md` | The stance, the principles and the overall architecture |
 | `01`–`08` | One topic each: the programming model, the write path, the log and snapshots, subscriptions and waits, the read side and the contract, modules, migration, the wire formats |
 | `09-capability-parity.md` | Where every 9.x capability went |
 | `decisions.md` | The decision ledger |
