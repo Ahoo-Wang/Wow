@@ -109,11 +109,11 @@ A mistake made once must not come back because nobody remembered it, and a rule 
 | Loop | Starts | Finds | Corrects | How its own stop is seen |
 |---|---|---|---|---|
 | Every pull request | opened, pushed or its body edited | CI and the two checks below | the session that wrote it | without a result of the required checks nothing merges |
-| Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed †; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test † | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again † | `main` moved and no nightly finished for two days: no `x.Y.0` † |
+| Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed †; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test † | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again † | `main` moved and no nightly finished for two days: no `x.Y.0` |
 | Patrol † | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
-| Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` † |
+| Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
-The other conditions bind only an `x.Y.0`. For an `x.Y.0`, admission also checks † that the principles name a test for every article of the constitution, that no violation is open and no exception has expired, and that the four workflows the principles name passed on the released commit, starting those that have not run.
+The other conditions bind only an `x.Y.0`. For it, admission also checks that no violation is open but one an exception names by its issue, that no exception has expired, and that the four workflows the principles name passed on the released commit, starting those that have not run. That the principles name a test for every article of the constitution, CI holds on every commit.
 
 **Two checks on every pull request**, both in PR Safety †: the review line, and that no rule file or design page over its limit grows.
 

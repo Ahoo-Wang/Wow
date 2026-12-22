@@ -71,7 +71,8 @@ jobs:
       # start workflows with).
       actions: write
       # The breaking-change labels of the pull requests since the previous
-      # release (read through the REST issues endpoint).
+      # release (read through the REST issues endpoint), and the issues that
+      # record the known violations, the patrols and the read-throughs.
       issues: read
       pull-requests: read
     steps:
@@ -115,12 +116,9 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node .github/scripts/project-version.mjs check
 
-      # The commit is on main or release-x.y; a full (dispatch) run of ci.yml
-      # passed on it (dispatched if missing), its ci-gate and every JVM check
-      # and integration shard on JDK 25 and 21 included: the release's tests;
-      # breaking changes since the previous v* tag (a `!` title, a BREAKING
-      # CHANGE footer, or a pull request labelled breaking-change) ship only
-      # in x.Y.0, and the release notes of an x.Y.0 name each of them.
+      # What a version must have passed (RELEASING.md): the rules are at the
+      # head of the script. It starts the full runs this commit lacks, the
+      # release's tests, and waits up to 90 minutes for them.
       - name: Admit release
         env:
           GH_TOKEN: ${{ github.token }}

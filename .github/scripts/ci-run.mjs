@@ -12,5 +12,13 @@
  */
 export const NEW_BASELINES_RUN = 'CI with new screenshot baselines';
 
-/** Whether `run` took new screenshot baselines, so that it tested less than a full run. */
-export const tookNewBaselines = run => run.display_title === NEW_BASELINES_RUN;
+/**
+ * The name soak.yml, ga-e2e.yml and migration-rehearsal.yml give a dispatch
+ * whose inputs are not their defaults, for the same reason: a shorter soak, or
+ * one backend of two, leaves a case out.
+ */
+export const OWN_INPUTS_RUN = 'Run with inputs of its own';
+
+/** Whether `run` tested all of what its workflow tests: only such a run counts for a release or as a nightly. */
+export const testedInFull = run =>
+  ![NEW_BASELINES_RUN, OWN_INPUTS_RUN].includes(run.display_title);

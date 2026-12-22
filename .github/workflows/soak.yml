@@ -18,6 +18,9 @@
 # retries), which fails the job; the report, the request log, every node's
 # output and the thread dumps are uploaded either way.
 name: Soak
+# Other inputs than the defaults give a run this name, by which release admission
+# and nightly-issues.yml leave it out (.github/scripts/ci-run.mjs).
+run-name: ${{ ((inputs.duration || 'PT1H') != 'PT1H' || (inputs.mode || 'full') != 'full') && 'Run with inputs of its own' || '' }}
 on:
   workflow_dispatch:
     inputs:

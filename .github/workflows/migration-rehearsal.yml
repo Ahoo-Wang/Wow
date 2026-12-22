@@ -37,6 +37,9 @@
 # `migrate_in`. Delete the branch afterwards. It can also be dispatched by hand once the file is on the default branch.
 # Never on a pull request or a schedule: the heavy run belongs here, not on a pull request's checks.
 name: Migration rehearsal
+# Other inputs than the defaults give a run this name, by which release admission
+# and nightly-issues.yml leave it out (.github/scripts/ci-run.mjs).
+run-name: ${{ ((inputs.orders || '50000') != '50000' || (inputs.dual_run_seconds || '120') != '120' || (inputs.v10_seconds || '60') != '60' || (inputs.concurrency || '64') != '64' || (inputs.sample || '10') != '10' || (inputs.final_pass || 'final') != 'final' || (inputs.offline_store || 'mongo') != 'mongo' || (inputs.nine_x_ref || 'v10-9x-baseline') != 'v10-9x-baseline' || (inputs.migrate_in || 'runner') != 'runner' || (inputs.mode || 'rehearsal') != 'rehearsal' || inputs.baseline_ref || inputs.views) && 'Run with inputs of its own' || '' }}
 on:
   workflow_dispatch:
     inputs:
