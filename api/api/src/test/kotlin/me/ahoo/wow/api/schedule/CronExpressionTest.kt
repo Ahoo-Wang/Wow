@@ -265,6 +265,20 @@ class CronExpressionTest {
     }
 
     @Test
+    fun `a rule that repeats within the day pauses for the hour an overlap repeats, but not in UTC`() {
+        val newYork = ZoneId.of("America/New_York")
+        // The hour from 05:00Z is 01:00 to 02:00 EDT, and the hour from 06:00Z the same local hour again, in EST.
+        listOf(
+            "0 */5 * * * *" to "2026-11-01T05:55:00Z",
+            "0 0 * * * *" to "2026-11-01T05:00:00Z",
+        ).forEach { (rule, last) ->
+            val cron = CronExpression.parse(rule)
+            cron.next(Instant.parse(last), newYork).assert().isEqualTo(Instant.parse("2026-11-01T07:00:00Z"))
+            cron.next(Instant.parse(last), ZoneOffset.UTC).assert().isEqualTo(Instant.parse("2026-11-01T06:00:00Z"))
+        }
+    }
+
+    @Test
     fun `an expression that names no time has no next`() {
         CronExpression.parse("0 0 0 30 2 *").next(Instant.parse("2026-01-01T00:00:00Z"), utc).assert().isNull()
     }

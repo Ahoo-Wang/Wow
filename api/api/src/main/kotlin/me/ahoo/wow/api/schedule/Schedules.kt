@@ -99,6 +99,10 @@ sealed interface ScheduleRule {
      * The runtime evaluates it: the first slot is the first time after the commit that sets it, and each next one the
      * first time after the slot before it.
      *
+     * A local time that comes twice, in the hour the end of daylight saving repeats, is one time, its first: a rule at
+     * 01:30 runs once that day, and one that repeats within the day, such as every five minutes, pauses for the
+     * repeated hour, which no count of skipped slots shows. Read such a rule in UTC, which repeats no hour.
+     *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
     @Poko
