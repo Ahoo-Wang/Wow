@@ -1,7 +1,7 @@
-# The ABI lines a service's contract jar links to (AGENTS.md, "Binary Compatibility"): services on adjacent minors
-# use each other's contract jars, so none of these changes in a minor. A class line alone holds the class; the lines
-# under it hold its members. :architecture fails when one is missing from its dump; a new entry point is added here
-# with its line, one minor before the contract generator uses it.
+# The ABI lines a service's contract jar links to: services on adjacent minors use each other's contract jars, so none
+# of these changes in a minor; a function that needs one more parameter gains an overload instead. A class line alone
+# holds the class; the lines under it hold its members. :architecture fails when one is missing from its dump; a new
+# entry point is added here with its line, one minor before the contract generator uses it.
 
 == api/api/api/api.api
 public final class me/ahoo/wow/api/aggregate/AggregateType {

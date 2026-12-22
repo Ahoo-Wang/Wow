@@ -28,7 +28,7 @@ Wow 的每个改动都附带测试，放在能覆盖改动内容的最窄层次�
 
 ## 领域测试 {#domain-tests}
 
-领域用测试 DSL `:test-dsl`（制品 `wow-test`）测试：`aggregateSpec`、`sagaSpec` 以及投影和反应器的 spec，在内存存储上运行生成的模型：给定事件、一条命令，然后是期望的事件、拒绝或状态（[测试领域代码](../guide/testing)）。eShop 的 domain 模块是参照，domain 模块用 Jacoco 强制最低覆盖率。
+领域用测试 DSL `:test-dsl`（制品 `wow-test`）测试：`aggregateSpec`、`sagaSpec` 以及投影和反应器的 spec，在内存存储上运行生成的模型：给定事件、一条命令，然后是期望的事件、拒绝或状态（[测试领域代码](../guide/testing)）。eShop 的 domain 模块是参照。没有模块设覆盖率下限：合并只看改动行的覆盖率。
 
 ## 契约测试套件 {#the-contract-suites}
 

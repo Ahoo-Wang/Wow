@@ -80,6 +80,13 @@
 - **兼容性门禁**（D76）：CI 比较本次构建与上一个已发布版本的 Manifest，把差异分为加法（新增可选字段、新增命令）与破坏（删除命令或事件、新增必填字段、事件 schema 变化却没有升 revision 或没有升级函数）。主版本内出现破坏即失败（D48、D59、R5-1）；线上契约的兼容性由它守，不靠 ABI 转储。
 
 
+### Manifest 只有一份格式
+
+某一种语言的生成选项不进 Manifest：TypeScript 类型、OpenAPI 与对方服务的契约都从它来，加进一种语言的选项，别的读者就得认识它，而格式从 10.0.0 起冻结。
+
+- 没取：给 Manifest 加各语言的扩展栏，让生成器各取所需
+- 来历：#6550
+
 ## 3. REST（D16）
 
 M5 的定稿（D92～D118）：准入顺序与扩展点（D92）、`Caller` 与 CoSec（D93、D95～D97）、`Wow-Wait` 语法与 `accepted`（D98～D100）、problem+json 与状态表（D101～D103）、路由（D104、D112、D113）。状态表：`wow.auth.unauthenticated` 401；`wow.auth.forbidden`、`wow.aggregate.forbidden` 403；`wow.command.malformed`、`wow.command.invalid`、`wow.wait.invalid`、`wow.command.unhandled` 400；`wow.aggregate.not-found` 404；`wow.aggregate.exists`、`wow.aggregate.version-mismatch`（带 `If-Match` 时 412）、`wow.command.request-id-reused`、`wow.command.contended` 409；`wow.aggregate.deleted` 410；`wow.command.busy` 429；`wow.command.unknown`、`wow.node.closing` 503；`wow.subscription.parked` 500；`wow.wait.timeout` 504；领域拒绝默认 422。M6 的查询（D130）：`wow.query.malformed`、`wow.query.invalid` 400（每条 violation 带 9.x 的码，如 `UNKNOWN_FIELD`），`wow.query.failed` 500。 此后新增的框架错误码（`wow.command.failed`、`wow.command.busy`、`wow.storage.unavailable`、`wow.schedule.not-due`、`wow.schedule.job-invalid`、`wow.query.timeout`、`wow.call.command-forbidden` 等）以 `FrameworkErrors.ALL` 与 Manifest 的框架错误为准：每个码在目录里声明状态、`retry`（`none` \| `same-request` \| `new-request`）与 `retryAfter`，每个 problem 带 `retry` 成员，可重试时带 `Retry-After`（D366 ②）；传输层自己的失败也映射为目录里的码，如节点不可达为 `wow.peer.unavailable`（503，`new-request`）。本表不再手工维护。

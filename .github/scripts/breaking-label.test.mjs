@@ -242,6 +242,18 @@ test('the pull request template asks about breaking changes the way the labeler 
   assert.ok(box, 'the template has a breaking box');
   assert.equal(isBreakingBody(box), false, 'unticked, it does not label');
   assert.equal(isBreakingBody(box.replace('[ ]', '[x]')), true);
+
+  // Left as it is, the template's own `## Breaking` section says there is
+  // none; anything written in its place labels, the box ticked or not.
+  assert.equal(isBreakingBody(template), false, 'unfilled, it does not label');
+  const section = template.split('## Breaking\n')[1];
+  assert.ok(section?.trimStart().startsWith('None.'));
+  assert.equal(
+    isBreakingBody(
+      template.replace(section, section.replace('None.', 'Drops `oldApi`.')),
+    ),
+    true,
+  );
 });
 
 const KOTLIN = 'compensation/wow-compensation-api/api/wow-compensation-api.api';

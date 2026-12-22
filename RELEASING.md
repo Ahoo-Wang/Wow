@@ -1,0 +1,157 @@
+# Releasing Wow
+
+How a version is chosen, prepared, checked, published and repaired. Maven, npm, the server images and the Helm chart go out together, under one version and one tag, `v<version>`. What concerns npm alone (the dependency audit, dist-tags, a failed `npm-smoke`, taking a package back, peer ranges) is in [typescript/RELEASING.md](typescript/RELEASING.md); what to know before you change a release workflow is in [.github/AGENTS.md](.github/AGENTS.md).
+
+**The owner says yes to every release candidate and every stable release before its tag is pushed**: what Maven Central and npm have taken cannot be taken back. An alpha or a beta needs no answer: release it, then report it. Everything up to the tag needs none either.
+
+**†** marks a check that is not built yet: do by hand what it would do.
+
+## Choosing the version
+
+| Version | When | What it may hold |
+| --- | --- | --- |
+| `x.y.Z`, a patch | Users need a fix, and nothing merged since the last stable version breaks | Fixes and additions. No break of any kind |
+| `x.Y.0`, a minor | Something merged since then breaks, or new work is ready | Also breaks of what was marked as going to change (`@WowSpi`, `@ExperimentalWowApi`, the npm entries marked experimental), and of compiled callers whose sources still compile |
+| `X.0.0`, a major | Something people build on has to go or change its meaning | Any break; what is stored stays readable or can be carried over whole |
+| `x.Y.0-rc.n`, before it `-beta.n` and `-alpha.n` | To try an `x.Y.0` out | Anything. It promises no compatibility and is not for production |
+
+What people build on, and what each level promises, is in the [principles](documentation/designs/principles.md), article ten, and on the page [API Levels](documentation/docs/en/reference/api-levels.md). How to read an ABI dump is in [06](documentation/designs/06-modules.md).
+
+- **What merged decides, not what was planned.** `release-admission.mjs` refuses a patch that holds a break since the last stable version: a title with `!`, a `BREAKING CHANGE:` footer, or the label `breaking-change`. It cannot tell a break a minor may hold from one that must wait for a major: whoever reviews the pull request can, and you look once more here.
+- A label that is wrong comes off, with the reason in its pull request; the version is not bent around it.
+- An `x.Y.0` raises the oldest supported database, JDK, Kotlin or Spring Boot only when its makers no longer fix security problems there, and only when the notes of the minor before said so.
+
+**Which branch.** `main` releases the latest line. When it already holds a break, or when an older line needs a patch, the patch comes from `release-x.y`, cut from the last tag of that line; fixes reach it by pull request, and `ci.yml` tests it as it tests `main`. The branch needs the protection `main` has, which is a repository setting (#8453); without it, whoever merges reads `ci-gate` first.
+
+9.x releases from `v9`, with its own workflows; `release-plan.mjs` refuses its tags here. It takes defect fixes only and no dependency updates, and from 10.0.0 on security fixes alone, for 12 months.
+
+## What a version must have passed
+
+On the very commit that is released:
+
+| | Pre-release | Patch | `x.Y.0` |
+| --- | --- | --- | --- |
+| A full `ci.yml` run | yes | yes | yes |
+| `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `migration-rehearsal.yml` | no | those that cover what changed † | all four † |
+| Known violations of the principles | allowed | none that the version it repairs did not have | none but the [exceptions](documentation/designs/exceptions.md), and none of those expired † |
+| Checks the principles want by this version | no | no | all built |
+| Breaking changes | allowed | none | each named in the notes |
+| Release notes | from a template, completed afterwards | written before | written before |
+| Up and back between it and the previous minor | no | no | from 10.1.0 on † |
+| The patrol is not overdue ([CONTRIBUTING.md](CONTRIBUTING.md#how-the-rules-correct-themselves)) | for a candidate † | no | yes †, with the nightly and the read-through |
+
+- **A full run** is one that was dispatched. A run after a push tests only what that push changed. The nightly's counts when it ran on this commit; if there is none, admission starts one on the tag and waits up to 90 minutes. It wants `ci-gate` and every JVM shard on both JDKs, by name.
+- **The four** cover: faults and hand-over under load; MongoDB sharded and failing over; the chart behind the gateway; the import from 9.x. They count with their default inputs only. A run that leaves a case out or writes new baselines has not passed.
+- **Known violations** are the open issues labelled `violates-principles`; #9899 stands for the security ones, with their number and severity only. What a patch leaves unfixed is named in its notes; a security problem goes to the owner alone.
+- **Before a candidate**, build temporary copies of the real services with this commit, if you can reach them; otherwise write "not measured" in the pull request.
+- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. `main` also has no older stable tag in its history, so admission skips its check that the notes name every break: make it by hand.
+
+## Steps
+
+1. **Prepare**, in one pull request, `chore(release): prepare <version>`:
+
+   ```bash
+   pnpm set-version <version>   # gradle.properties, every versioned package.json and the chart
+   pnpm check:versions
+   ```
+
+   `set-version` then lists the files that still name the old version. Update those that follow the release: the pages of `documentation/docs/{en,zh}` and the package READMEs that pin a version. They move with every release of the latest line, pre-releases included. Design pages and tests keep the version they speak of.
+
+   Audit the npm dependencies ([how](typescript/RELEASING.md)). For a stable version, write the notes from [the template](typescript/RELEASE_NOTES_TEMPLATE.md) into `typescript/release-notes/v<version>.md`, to be read with this pull request; delete the file after the release.
+
+   This pull request is the rehearsal: its CI builds, signs with a throwaway key and checks every Maven publication, builds a user's project against them, and installs the npm packages as a user does. To find out why it is red:
+
+   ```bash
+   ./gradlew publicationCheck publicationConsumerCheck   # needs gpg
+   pnpm build:typescript && node .github/scripts/package-check.mjs
+   ```
+
+2. **Run the checks on the merged commit before there is a tag**, so that a red run costs no version number:
+
+   ```bash
+   gh workflow run ci.yml --ref main   # for an x.Y.0, the four above as well
+   gh run list --commit <sha> --event workflow_dispatch
+   ```
+
+   `--ref main` runs the head of `main`. If that has moved on, push a branch at the release commit and name it instead.
+
+3. **Ask the owner**, with the runs and the notes. Then push the tag:
+
+   ```bash
+   git tag -a v<version> <sha> -m "Release <version>" && git push origin v<version>
+   ```
+
+4. **Publish.** A stable version first gets its GitHub release as a draft; admission refuses one without notes. A draft starts nothing and nobody sees it; a release that is not a draft starts the workflow and shows the version before its parts exist.
+
+   ```bash
+   gh release create v<version> --draft --verify-tag --title "Wow <version>" --notes-file <file>   # stable only
+   gh workflow run package-deploy.yml --ref v<version>
+   ```
+
+5. **Read the end.** The version is out when `release-notes` is green, not before. It publishes the draft, or creates the page of a pre-release from `.github/release-notes/prerelease.md`; there, fill in "What is in it" and keep the warnings.
+
+**The notes** say what changed for a user, not which pull requests merged. `## Breaking` and `## Behaviour changes` are always there. Each break says who is affected and what to do. Admission lists the pull requests an `x.Y.0` forgot to name.
+
+## What the workflow does
+
+`package-deploy.yml` starts nothing before the step in front of it is green:
+
+1. `admission`: the tag, the versions, the full run, the notes.
+2. `npm-pack`, `npm-check` and `preflight` build, sign and check everything. Until all three are green, nothing has left.
+3. `github-deploy` and `central-deploy` upload to GitHub Packages and Maven Central what `preflight` signed, byte for byte.
+4. `npm-deploy`, then `images` and `chart`. The images go to GHCR, Docker Hub and Aliyun, the chart to GHCR and Docker Hub; both are signed on GHCR and Docker Hub.
+5. `maven-check`, `npm-smoke`, `image-check` and `chart-check` read everything back as a user would. Then `release-notes`.
+
+`release-plan.mjs` decides from all `v*` tags where the version goes:
+
+| | npm dist-tag | Image tags | GitHub release |
+| --- | --- | --- | --- |
+| Pre-release | `alpha`, `beta`, or `next` for a candidate | the version | pre-release |
+| Highest stable version | `latest` | the version, `x.y`, `latest` | latest |
+| Highest patch of an older line | `release-x.y` | the version, `x.y` | not latest |
+| An older patch, run again | `release-x.y.z` | the version | not latest |
+
+The chart only ever has the version. A new Maven module is published once it is in `publishedLibraries` (`build.gradle.kts`), with its first ABI dump in the same pull request; a new npm package once it is in `PUBLISHED` (`publish-npm.mjs`).
+
+**What is out never changes.** The images and the chart are not built again once GHCR has the version. No release tag is moved or deleted: signatures and artifacts name it.
+
+## When a step fails
+
+On the same run, choose "Re-run failed jobs". Never start the whole run again after `central-deploy` has begun: its release step does not bear repeating. A check changes nothing that is published, so it can be run again alone at any time.
+
+A re-run uses the code and the workflows of the tag. When those are at fault, or it fails again in the same place, or the run is older than 30 days, repair `main` and release the next version.
+
+| What failed | What to do |
+| --- | --- |
+| `admission`: the full run | Re-run that run's failed jobs, then `admission`. A test that failed once is a defect: see [CONTRIBUTING.md](CONTRIBUTING.md#when-ci-fails) |
+| `admission`: "breaking changes … ship only in x.Y.0" | Take a wrong label off, or release the `x.Y.0` |
+| `admission`: the notes are missing, empty or do not name a pull request | Create or edit the draft, then re-run |
+| `npm-pack`, `npm-check`, `preflight` | Nothing is out yet. Re-run if the network failed |
+| `central-deploy` | Look at the staging repository on Sonatype first. If it was released, do not publish again. If not, close and release it by hand, or drop it and re-run |
+| `maven-check` | It waits an hour for Maven Central. Once `curl -sI` on the address it names answers 200, re-run it. If the upload was green and nothing ever appears, find out why before anything else |
+| `npm-deploy`, `npm-smoke` | `npm-deploy` skips what npm already has, so re-run it. For the rest see [typescript/RELEASING.md](typescript/RELEASING.md) |
+| Pushing an image or the chart | Re-run: it copies what is missing from GHCR |
+| The push: "could not be read", 401 or 403 | The repository does not exist or is private: see below |
+| Signing | Re-run: it signs only what does not verify yet |
+| `image-check`, `chart-check`: "is missing" | Re-run the push. If that was green, find out why first |
+| "differs between the registries" | A re-run cannot mend it. Find out who moved the tag, copy GHCR's digest over it (below), re-run the check |
+| "should point at", "was moved to" | Point the floating tag at the version it names, re-run the check |
+| "is a single-platform", "has no linux/arm64" | The image itself is wrong. Leave it and release the next version |
+| `release-notes`: "gave no digest", "is not signed" | If the pushes are green, re-run this job alone |
+
+```bash
+# What anyone reads from the registries and Maven Central; changes nothing
+node .github/scripts/release-published.mjs --version <version>
+# An image, then the chart: never `helm push` it again, that gives another digest
+docker buildx imagetools create -t <registry>/<image>:<tag> ghcr.io/ahoo-wang/<image>@<digest>
+docker buildx imagetools create --prefer-index=false -t docker.io/ahoowang/wow-service:<version> ghcr.io/ahoo-wang/wow-service@<digest>
+```
+
+**A new image or chart name** needs its repositories before its first release: a registry answers 401 or 403 for one it does not know, and the push then refuses. Create them public and without a release version: on GHCR by pushing some other tag and linking the package to this repository, elsewhere in the registry's console (Aliyun makes them private). Never push a release version by hand.
+
+## When a version that is out is bad
+
+- **Release the next patch.** It takes the floating tags by itself.
+- **Take it back first, then patch**, when it cannot be installed, hits everyone, writes wrong data or is a security problem, and the fix takes more than a few hours; also when the fix itself breaks something and has to wait for an `x.Y.0`. For npm see [typescript/RELEASING.md](typescript/RELEASING.md). For the images, point `x.y` and `latest` back at the last good version on all three registries. Maven Central takes nothing back.
+- Either way, put a warning at the top of its release page that names the version to use. Whoever has locked the bad version gets nothing from a tag that moved.
+- Never delete the release, its tag or a version's image. A security problem follows [SECURITY.md](SECURITY.md).

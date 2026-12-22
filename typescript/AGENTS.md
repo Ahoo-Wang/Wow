@@ -56,7 +56,7 @@ pnpm --filter <package> exec vitest run --maxWorkers=3 <file>
 ## Versions And Releases
 
 - The single version source is `version` in the root `gradle.properties`. Maven and npm release together under the same tag.
-- Breaking changes ship only in an `x.Y.0` release, for Kotlin and TypeScript alike. Mark them with `!` in the conventional commit. Release admission (`.github/scripts/release-admission.mjs`) enforces this.
+- From 10.0.0 on, a declaration that is not marked `@experimental` breaks only in the next major; a marked one may break in an `x.Y.0`, never in a patch. Mark every break with `!` in the conventional commit. Release admission (`.github/scripts/release-admission.mjs`) enforces this.
 - `pnpm set-version <version>` rewrites `gradle.properties` and every workspace `package.json`; `pnpm check:versions` (run by `quality`) fails when they disagree.
 - V10 keeps no compatibility code (decision D1): no `@deprecated` alias kept for old callers and no `// compat(...)` marker; `ArchitectureRules` in `:architecture` checks the Kotlin sources for both.
 - A new public package must be added to `PUBLISHED` or `HELD_BACK` in `.github/scripts/publish-npm.mjs`. All six public packages are `PUBLISHED`, five of them from 9.2.0 and `wow-ai-tools` from 10.0; every list of "the published packages" (package check, rollback, audit, Trusted Publisher) is that one.

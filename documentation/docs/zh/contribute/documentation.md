@@ -12,7 +12,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 1. **一份文档只有一类读者、一项职责。** 位置由读者决定：用户读文档站，模块维护者读模块旁边的文档，Agent 读 `AGENTS.md`。
 2. **一个事实只有一个归属。** 每个当前事实只有一个权威页面；其他文档用一句话概括并链接过去。
-3. **现状原地维护，历史交给 Git。** 直接更新归属页面，不新增带日期的后继文件。计划、评审记录和被取代的草稿不保留：Pull Request 与 Git 历史就是归档。
+3. **现状原地维护，历史交给 Git。** 直接更新归属页面，不新增带日期的后继文件。计划、评审记录和被取代的草稿不保留：issue、Pull Request 与 Git 历史就是归档。
 4. **结论要有别人能重跑的证据。** 测量结果只有附带 commit、命令、环境与原始结果时才保留。
 5. **生成的合同不是文档正文。** ABI 转储、API 报告、公开面清单和生成的客户端是受检查的产物，只能重新生成，不能手改。
 
@@ -22,16 +22,16 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 | --- | --- | --- |
 | 项目入口 | 评估者 | `README.md`、`README.zh-CN.md` |
 | 仓库政策 | 贡献者 | `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` |
-| Agent 指令 | 编码 Agent | 根目录 `AGENTS.md`，以及需要独立规则的子树中的 `AGENTS.md`（`typescript/` 与各 TypeScript 包）；`CLAUDE.md` 只指向 `AGENTS.md` |
+| 工作规则 | 贡献者与编码 Agent | 根目录 `AGENTS.md`（谁来定、构建与测试、先读哪一页），以及需要独立规则的子树中的 `AGENTS.md`（`.github/`、`typescript/` 与各 TypeScript 包）；`CLAUDE.md` 只指向 `AGENTS.md` |
 | 产品、架构、迁移、运维与参考文档 | 用户 | `documentation/docs/{en,zh}/`，唯一长期文档站；公开页面保持双语结构对称 |
 | 文档静态资产 | 用户 | `documentation/docs/public/` |
 | Mermaid 无法表达的图源 | 维护者 | `documentation/diagrams/`（随第一个文件创建） |
-| 跨 JVM 模块或全仓的设计记录 | 维护者 | `documentation/designs/` |
+| 跨 JVM 模块或全仓的设计 | 维护者 | `documentation/designs/`；一页怎么写、一条决定怎么写，见其中的 `README.md` |
 | 单个 TypeScript 包或应用的设计 | 该包的维护者 | `<package>/docs/design/` |
-| 已决定待完成事项的台账 | 维护者 | GitHub 的 issue 与里程碑（JVM）、`typescript/TODO.md`（wow-client、wow-react、wow-generator）、`typescript/wow-view-engine/docs/design/todo.md`（视图引擎与视图存储）、`examples/eshop/DX-GAPS.md`（eShop 发现的 V10 开发体验缺口，M7 前补齐） |
-| 发布手册 | 发布维护者 | `AGENTS.md`（版本、兼容性、CI）、`typescript/RELEASING.md`、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
+| 待办与评审发现 | 维护者 | GitHub 的 issue 与里程碑。`typescript/TODO.md`、`typescript/wow-view-engine/docs/design/todo.md` 与 `examples/eshop/DX-GAPS.md` 是旧清单，不再加新条目，条目都转成 issue 后删除 |
+| 发布手册 | 发布维护者 | `RELEASING.md`（版本与发布）、`typescript/RELEASING.md`（npm）、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
 | 可复现性能证据 | 维护者 | `test/benchmarks/results/` |
-| Agent 能力 | 编码 Agent | `skills/`；第三方 Skill 副本放在 `.claude/skills/` |
+| Agent 能力 | 编码 Agent | `skills/`，给 Wow 的用户；`.agents/skills/`，给在本仓库干活的会话，由 `.claude/skills/` 链接过去（随第一个 Skill 创建）；第三方 Skill 副本放在 `.claude/skills/` |
 | 已发布模块用法 | 模块使用者 | `<module>/README.md` 与 `README.zh-CN.md` |
 | Storybook 的场景目录 | Storybook 维护者 | `typescript/storybook/docs/scenarios.md` |
 | 第三方声明 | 包的使用者 | `typescript/<package>/THIRD_PARTY_NOTICES.md` |
@@ -44,7 +44,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 长期文档
 
-长期文档定义当前合同、架构边界、受支持迁移、运维过程或精确参考。在改变行为的同一个 Pull Request 中直接更新它的规范页面。公开文档变更必须保持中英文结构和技术语义对齐。
+长期文档定义当前合同、架构边界、受支持迁移、运维过程或精确参考。在改变行为的同一个 Pull Request 中直接更新它的规范页面；修复只改因此变假的那一句。公开文档变更必须保持中英文结构和技术语义对齐。
 
 ### 就近文档
 
@@ -52,16 +52,11 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 设计记录
 
-设计记录解释代码为什么是现在的形状：问题、约束、兼容边界、决定以及被否决的方案。跨 JVM 模块的记录放在 `documentation/designs/`，命名为 `YYYY-MM-DD-<topic>-design.md`；单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。整体重新设计的主版本把它的记录集中在 `documentation/designs/`：索引 `README.md`、架构总览与各专题记录，以及记录待决与已决事项的台账 `decisions.md`。该目录不再分子目录。
+`documentation/designs/` 的一页怎么写、一条决定怎么写，只写在它的 [README](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/README.md) 里。单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。每个用户可见的合同都在对应的文档站页面上：文档站可以链接设计页说明缘由，但合同本身不依赖设计页。
 
-- 开头写明日期、源码基线和状态：提议、已确认、实施中、已实施或已取代。
-- 实现合并时更新状态，并把每个用户可见的合同移到对应的文档站页面。文档站可以链接设计记录说明缘由，但合同本身不依赖设计记录。
-- 新记录取代旧记录时，在旧记录开头标明已取代并链接后继；没有入站链接、且后继已涵盖其缘由时删除旧记录。
-- 分步实施计划与评审记录属于工作材料（见下文）。只有当测试或源码注释把某份计划当作它所编码的规格引用时，计划才暂时保留。
+### 待办
 
-### 台账
-
-台账列出已决定但未完成的事项，每条写明原因、完成判据和落点。做完就删除该条，不打勾、不归档。评审中尚未处理的发现应写进对应台账，而不是留在评审记录里。JVM 模块的台账就是 GitHub：一事一 issue，每次发布的范围是一个里程碑，做完即关闭 issue。
+已决定但未完成的事项与尚未处理的评审发现都是 GitHub 的 issue，一事一条，做完即关闭。不要提交记录进度、路线图或评审发现的页面。issue 怎么写见 [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md)。
 
 ### 可复现实验证据
 
@@ -77,7 +72,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 临时工作材料
 
-确认前的 Spec、实施计划、评审记录、临时 QA 对比和已完成的 rewrite plan 都是工作材料。工作期间放在 ignored 的本地工作区或 Pull Request 中；长期结论合并进规范页面或设计记录后删除这些材料。
+实施计划、评审记录、临时 QA 对比和已完成的 rewrite plan 都是工作材料。工作期间放在 ignored 的本地工作区或 Pull Request 中。还没有代码的设计写在它的 issue 里，细节随第一个用到它的代码写进设计页。长期结论合并进它的页面后，删除这些材料。
 
 ## 何时判定为过期
 
@@ -139,7 +134,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - 当前主题是否只有一个权威页面，并且与行为变更在同一个 Pull Request 中更新？
 - 中英文公开页面是否结构对齐？
 - 模块 README、包内设计与 Skill 是否通过链接复用，而不是复制广泛指南？
-- 新增或修改的设计记录是否写明状态，用户可见的合同是否都已进入文档站？
+- 设计变了的，是否在同一个 Pull Request 里改了它的页面，用户可见的合同是否都已进入文档站？
 - 每个保留实验是否可复现并归属 `test/benchmarks`？
 - 被删除路径是否已无入站链接？
 - Pull Request 是否避免提交 Plan、评审记录、生成构建输出和本地 Agent 状态？

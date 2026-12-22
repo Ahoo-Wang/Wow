@@ -15,10 +15,10 @@
 # GitHub release, or by hand on a v* tag ("Use workflow from" → Tags); any
 # other ref is refused. Every action is pinned to a commit SHA: these jobs hold
 # the signing key, the Sonatype credentials and npm's OIDC identity.
-# typescript/RELEASING.md is the maintainer's checklist.
+# RELEASING.md is the maintainer's checklist.
 #
-# release-plan.mjs decides what a tag publishes (AGENTS.md "Releasing"): the
-# gates and the Maven publications cover the modules, the BOM and
+# release-plan.mjs decides what a tag publishes (RELEASING.md): the gates
+# and the Maven publications cover the modules, the BOM and
 # wow-dependencies, the only projects the build has (D262). A pre-release
 # (`-alpha.n`, `-beta.n`, `-rc.n`) goes to npm under `alpha`/`beta`/`next`,
 # never `latest` (publish-npm.mjs); image-deploy.yml pushes its server images

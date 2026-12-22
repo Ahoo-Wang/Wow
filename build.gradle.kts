@@ -1392,9 +1392,9 @@ tasks.register("publicationConsumerCheck") {
 
 // The JVM ABI of every published library but :migrate-data and :manifest-tools (`abiProjects`) is kept in its
 // `api/<module>.api`; `check` and `:check` run `checkKotlinAbi` against it, so a public signature cannot change
-// unnoticed. AGENTS.md ("Binary Compatibility") says when a dump may change. The dumps date from the
-// API freeze (D216); `./gradlew updateKotlinAbi` rewrites their dumps, and between the M7 exit and
-// 10.0.0 GA a removed or changed line there takes the `breaking-change` label.
+// unnoticed (D216). `./gradlew updateKotlinAbi` rewrites the dumps; read what it changed before committing it. A
+// removed or changed line takes the `breaking-change` label (`.github/scripts/breaking-label.mjs`), and what each API
+// level promises from 10.0.0 on is in `documentation/docs/en/reference/api-levels.md`.
 configure(abiProjects) {
     configure<KotlinJvmProjectExtension> {
         @OptIn(ExperimentalAbiValidation::class)

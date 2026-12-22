@@ -1,8 +1,6 @@
 # V10 数据协议
 
-日期：2026-10-12（2026-12-06 对齐 `main`）。基线：PR #4224 之后。状态：已实现（D55～D60 已定，实现以代码为准）。上位文档：[00 目标架构](00-architecture.md)（A1、A6、A11）。相关决定：D15、D17、D22、D25、D46、D48、D49、D50、D51、D132、D135、D136、D142、D163、D164、D272、D291、D372、D390。
-
-本文定义 V10 中跨越进程、存储或版本边界的数据结构：命令、事件流、`StateEventRecord`、快照、命令结果、等待信号、Kafka 信封。这些结构一旦落盘或上线，就只能按 §9 的规则演进，所以在 M4（运行时）与 M6（Kafka）之前定下。
+本文定义 V10 中跨越进程、存储或版本边界的数据结构：命令、事件流、`StateEventRecord`、快照、命令结果、等待信号、Kafka 信封。这些结构一旦落盘或上线，就只能按 §9 的规则演进。
 
 ## 1. 原则
 
@@ -12,7 +10,7 @@
    - **传输元数据**：等待上下文、追踪、预留确认等，只为投递服务，不属于事实。领域代码与查询看不到，迁移与重放会丢弃（D25）。
 2. **用名字，不用类名。** 命令、事件、错误码都用模型给的稳定名字（`上下文.聚合.名字`），类可以改名、换包，历史不受影响。
 3. **线上一律 JSON。** 载荷是 JSON 文本，结构的 schema 在 Manifest 里（D17）；有基准证据再换二进制（同 D26）。
-4. **每个结构带格式版本**（§9），加字段不升版本（R5-1），不兼容的变化只在主版本的迁移层处理（D22）。
+4. **每个结构带格式版本**，怎么变见 §9。
 
 ## 2. 名字
 
@@ -75,7 +73,7 @@ data class Operator(val id: String, val tenantId: String, val crossScope: Boolea
 
 （代码块为示意；这些类型在代码里是普通类，构造函数为 `@InternalWowApi`，经 `of(...)` 创建，D216 ⑤、D227 ②、D228 ①；`Scope`、`Causation`、`AggregateRef`、`AggregateType`、`LogPosition` 等封闭的身份值保留为 data class）
 
-- **`Scope` 是一个值类型**（所有者与空间的组合），命令、事件流、快照、查询授权都用它，不再散放两个字段（D56）。位置决定语义：命令上的是准入得到的调用方作用域，事件流与快照上的是聚合的归属。
+- **`Scope` 是一个值类型**（所有者与空间的组合），命令、事件流、快照、查询授权都用它（D56）。位置决定语义：命令上的是准入得到的调用方作用域，事件流与快照上的是聚合的归属。
 - **事件流的 `scope` 是这次提交之后聚合的作用域**，不是发命令的人：
   - 创建时取自命令的 `scope`。
   - 之后只由「转移所有者、转移空间」这两个生命周期命令改变（[01](01-programming-model.md) §6）。
@@ -85,7 +83,7 @@ data class Operator(val id: String, val tenantId: String, val crossScope: Boolea
   - 存储（#4381）：PostgreSQL 日志用三个平铺列，快照与定时器用 `jsonb`；MongoDB 用子文档；ClickHouse 的 `_state` 不存 `first_operator`（取 `version = 1` 的操作人）。ClickHouse 的事件列为 `Array(Tuple(name, revision, payload))`，数字另存 `state_numbers`（D164）。
   - 命令转换（D182）在事件流 headers 留下 `wow.transformed-from` 与 `wow.transformed-from-id`。
 - **定时意图**（D166，D198 修订）：不再是事实上的字段，而是内置系统事件 `wow.ScheduleSet(key, rule, target, command)` 与 `wow.ScheduleCancelled(key)`，与领域事件同一次提交；定时器存储由内置订阅 `timers` 从它们派生，可重建；快照系统字段 `schedules` 记键与规则。
-- **删除**不放进每条事实，它是生命周期事件本身，快照订阅按事件演化元数据（`deleted`）；原 `tags` 已由 D390 删除，访问属性由 `@Access` 派生并随 `access` 字段盖章到事件流（[数据权限](2026-11-02-data-permission-design.md) §3.5）。
+- **删除**不放进每条事实，它是生命周期事件本身，快照订阅按事件演化元数据（`deleted`）；访问属性由 `@Access` 派生并随 `access` 字段盖章到事件流（D390，[数据权限](2026-11-02-data-permission-design.md) §3.5）。
 - **因果链**：
   - `correlationId` 是根命令 ID。用户直接发的命令不带 `causation`，它自己就是根，相当于 `correlationId = commandId`。
   - `causationId` 是直接上游：Saga 派生的命令填它所处理的事件流的标识（`ref@version`），跨上下文命令同理。
@@ -126,13 +124,13 @@ class StateEventRecord(              // 同一次提交的事实字段加提交�
   - **默认总是附带状态。** 超大状态的聚合可在编译期用 `@AggregateRoot(publishState = false)` 关闭（写进 Manifest，没有运行时配置，D156），关闭后 `state` 为 null。
   - **载荷是嵌入的 JSON 对象，不是转义后的字符串**：事件的 `payload`、状态都原样嵌入，人可以直接读，下游可以直接按路径取值。
   - 事件先升级到当前 revision 再发布（F10）。schema 是上下文的公开语言，登记在 Manifest 里。
-- **快照**就是最后一个 `StateEventRecord` 折叠成的视图加元数据（§6），两者字段同源：`state` 对应 `SnapshotRecord.state`，`stream.scope` 对应快照的作用域。
+- **快照**就是最后一个 `StateEventRecord` 折叠成的视图加元数据（§6）。
 
 ## 6. 快照
 
-`SnapshotRecord` 保持现状（[03](03-log-and-snapshot.md) §3）。有两点对齐：
+`SnapshotRecord` 见 [03](03-log-and-snapshot.md) §3；与上面对齐的有：
 
-- `ownerId`、`spaceId` 合并为 `scope: Scope`，取自最后一条事件流的 `scope`（D56），不再需要另外的来源。
+- `ownerId`、`spaceId` 合并为 `scope: Scope`，取自最后一条事件流的 `scope`（D56）。
 - 带 `operator`（最后一条事件流的操作人）与 `firstOperator`（创建时的操作人），都是可查询的系统字段（D163）。
 - `schemaFingerprint` 与 `StateView.schemaFingerprint` 用同一种算法（由内核的 `EventCodec` 计算）。
 
@@ -229,10 +227,11 @@ value    = { "format": 1, "kind": "state-event" | "command" | "command-receipt",
   - **枚举与格式容错**：节点与客户端对不认识的 `CommandResult.Status`、`Stage`、`FunctionKind` 读作 `UNKNOWN`；对节点侧各源（Saga 派生、命令入口、定时器、调度作业），未知 `Status` 绝不当作成功或终态拒绝，一律走 `wow.command.unknown`（同请求 ID 重试）；HTTP 与进程内客户端对未知 `Status` 答 502 不可重试；读者（含 Kotlin/TypeScript 客户端）一律校验 `format`，不认识的格式当作无法读取（转发答 `unknown-format`、客户端答 `wow.command.unknown`、问题内嵌的未知格式 `result` 丢弃）。
   - **等待跳与对端读**：节点不认识的等待阶段读作 `Stage.UNKNOWN` 并被丢弃，等待安全超时，绝不给错答案；对端读按闭失败（fail closed）：不认识的查询成员、参数或 `Wow-Reveal` 值一律 400 拒绝，绝不忽略，新查询特性需两端升级。
 - **不兼容的变化**只在下一个主版本由迁移工具转换（D22）。
+- **10.0.0 之前，格式号一直是 1**（D414）：要改就就地改，不升号，不转换，不为旧形状留代码。候选版写的库记的也是 1，格式检查认不出来，所以它存的数据不延续，升级时从空库开始。改了形状，同一个 PR 里重写冻结样本（各后端的 `*FrozenShapeGuardTest` 与 `ProtocolSamplesTest`），样本的差异就是改了什么。10.0.0 发布时删去这一条，改按[准则](principles.md)第十条。
 
 ## 10. 集群通道的命令转发（D78，格式 1）
 
 - 请求：`{format, command: {type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned}, transport: {wait, trace}, deadline}`，请求头声明发送方的服务名（`Wow-Service`，D300，不带令牌）；`wait` 只在有等待时出现，`origin` 只写 `{node, service}`（#7856）。
 - 响应：`{format, result, reached, refused}`。`reached` 是属主当场就能定下的后续跳（命令无变化时空转的 `HANDLED`、重复请求按检查点补查到的结果，D63），否则发起方分不清无变化与已提交；`refused` 始终表示**未执行**（`not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`、`malformed` 以及未来次版本新增的拒绝码），发起方在期限前据此在本地执行；对端返回 401/403/404 同样视为未执行；请求已发出后超时、非 200（401/403/404 除外）或收到未知格式回复，发起方返回结果不确定（`wow.command.unknown`），不在本地执行（D223）。
 - 成员列表（`GET /wow/internal/members`）：`{format, service, members: [{node, address}]}`；备机状态与激活（`GET /wow/node/standby`、`POST /wow/node/activate`）：`{node, standby, activatedAt, activatedBy, reason}`。
-- 编解码器的 Jackson 模块集合固定，不从类路径自动发现，保证不同宿主的线上形式一致（D48）。
+- 编解码器的 Jackson 模块集合固定，不从类路径自动发现，保证不同宿主的线上形式一致（D48）；映射器只经 `WowJson` 建，守 `ArchitectureTest`。框架的类型靠其中的 Kotlin 模块读回默认值，不为此写 `@JsonCreator`；线上不是对象的形状才写，并配合同测试。

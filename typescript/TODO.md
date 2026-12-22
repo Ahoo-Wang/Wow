@@ -1,8 +1,7 @@
 # TODO (wow-client, wow-react, wow-generator)
 
-规则，先读再加：
+**不再加新条目**：待办写成 GitHub issue，这里剩下的做完或转成 issue 就删。
 
-- 只记**已经决定、但还没做**的事；每条写清 **为什么** / **做完的判据** / **落点**。
 - 做完就**删掉**这一条，不打勾、不留归档。历史在 git 里。
 - 视图引擎与视图存储的 TODO 在 [wow-view-engine/docs/design/todo.md](wow-view-engine/docs/design/todo.md)；服务端（Kotlin）的是 GitHub 上的 issue（里程碑 `10.1`，或没有里程碑的 backlog）。
 

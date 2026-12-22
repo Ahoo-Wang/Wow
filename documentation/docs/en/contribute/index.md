@@ -5,7 +5,7 @@ description: How the Wow repository is laid out, which module may depend on whic
 
 # Codebase Tour
 
-The Wow repository holds the framework's JVM modules, its TypeScript packages, the platform services, the eShop example, the documentation site and the agent Skills. `main` holds Wow 10 only: the 9.x line lives on the `v9` branch. This page is the map; [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) says how to build and propose a change.
+The Wow repository holds the framework's JVM modules, its TypeScript packages, the platform services, the eShop example, the documentation site and the agent Skills. `main` holds Wow 10 only: the 9.x line lives on the `v9` branch. This page is the map; [AGENTS.md](https://github.com/Ahoo-Wang/Wow/blob/main/AGENTS.md) says how to build and test and which design page to read before a change, and [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) how a change gets in.
 
 ## Layout
 

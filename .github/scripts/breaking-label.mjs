@@ -28,11 +28,11 @@ import { isBreaking } from './release-admission.mjs';
 // signature is a `-`/`+` pair; a pure addition is `+` lines only. See
 // `removedSurfaceLines` for the lines that do not count.
 //
-// The ABI dumps (decision D216) get the same label: between the M7 exit and
-// 10.0.0 GA a removed line is allowed, so the label is how such a pull
-// request is marked, and its description says what went and why; Wow adds no
-// `@Deprecated(HIDDEN)` compatibility signatures. From GA the 9.x
-// rules apply to them (AGENTS.md, "Binary Compatibility").
+// The ABI dumps (decision D216) get the same label. Until 10.0.0 a removed
+// line is allowed, so the label is how such a pull request is marked, and its
+// description says what went and why; Wow adds no `@Deprecated(HIDDEN)`
+// compatibility signatures. What each API level promises from 10.0.0 on is in
+// documentation/docs/en/reference/api-levels.md.
 // Run by pr-labeler.yml:
 //
 //   PR_TITLE=… PR_BODY=… PR_NUMBER=… GITHUB_REPOSITORY=… GH_TOKEN=… node .github/scripts/breaking-label.mjs

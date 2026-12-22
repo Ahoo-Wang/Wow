@@ -1,4 +1,6 @@
-# 发布手册
+# 发布手册（npm）
+
+> 怎么定版本、准入、准备、发布与回退，以根目录的 [RELEASING.md](../RELEASING.md) 为准；本文只管 npm 独有的事。两边不一致时照根目录那份，并改正本文。
 
 Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本号只在 `gradle.properties` 定义，破坏性改动只进 `x.Y.0`（见下文「发版准入」）。本文是维护者照做的手册：发布流水线怎么把关、日常发版和出错时怎么处理。
 
@@ -80,8 +82,8 @@ Maven 和 npm 用同一个版本号、同一个 `v*` tag 一起发布：版本�
 
    第一条查整个工作区的运行时依赖；第二条把每条发现归到发布包（`PUBLISHED`）上，只看它们装进用户项目的依赖（`dependencies` 及其传递依赖；视图引擎的 echarts、Base UI、dnd-kit 等也在内）。`pnpm audit --json` 每条发现只给一条示例路径，按路径前缀过滤会漏（9.2.0 之前的写法就漏了 wow-generator 的一条），所以按包名与版本问 `pnpm why`。peer（fetcher、React 等）由用户自己安装、版本由用户锁定，不在这里查。有发现就先在发版 PR 里写明影响与处置（升级、说明走不到、或者接受），评估之前不要直接升级。2026-09-24（9.2.0 首发前）：`pnpm audit --prod` 为 0（219 个运行时依赖）；全量审计的 14 条（6 high、8 moderate）都在开发依赖上——`documentation` 经 vitepress 的 vite／esbuild，9.x 补偿控制台经 shadcn CLI 的 hono、qs、fast-uri、js-yaml——三个发布包的路径上没有。2026-10-01（五个发布包）：`pnpm audit --prod` 有 3 条，都是 `brace-expansion` 5.0.9（GHSA-qhr7-859c-m2p7、GHSA-6j4f-fj2g-mc7p 两条 high，GHSA-q2hr-2g5m-vwhr 一条 moderate，修复于 5.0.12），路径 wow-generator → ts-morph → @ts-morph/common → minimatch → brace-expansion；其余四个发布包没有。处置（用户批准）：`pnpm update -r brace-expansion` 把锁文件里的 brace-expansion 更新到 5.0.12——minimatch 10.2.6 依赖 `^5.0.8`，不用 override，也不动 ts-morph；之后 `pnpm install --frozen-lockfile` 通过，`pnpm audit --prod` 为 0。用户装 wow-generator 时按同一个范围解析，新装就拿到 5.0.12。2026-10-03（9.2.0 发版 PR）：`pnpm audit --prod` 为 0；全量审计 32 条（10 high、19 moderate、3 low）都在开发依赖上，五个发布包上没有（上面第二条命令输出 `published packages: no advisories`）。
 
-2. 发版 PR：`pnpm set-version <version>`，更新版本表、文档和快照，合并。预发布版（`-rc.n`）只更新快照，版本表与文档留在上一个正式版。
-3. 创建 GitHub release（tag `v<version>`，指向 main 或 `release-x.y` 上的提交），release notes 按[「发布说明」](#发布说明)用模板写。
+2. 发版 PR：`pnpm set-version <version>`，更新版本表、文档和快照，合并。预发布版也跟着改文档与版本表。
+3. 照根目录 [RELEASING.md](../RELEASING.md) 的步骤打 tag；正式版先建**草稿**发布页，再派发工作流（公开的发布页一建好就会启动发布），release notes 按[「发布说明」](#发布说明)用模板写。
 4. 等 `admission`、`npm-pack`、`npm-check`、`preflight`；Maven 两路成功以后 `npm-deploy` 自动发布；等 `npm-smoke`、`maven-check`、`images`（含 `image-check`）、`chart`（含 `chart-check`）都变绿、`release-notes` 建出发布页，这次发布才算完成。
 
 维护线 `release-x.y` 和 `main` 一样：进它的 PR 和推到它上面的提交都跑 `ci.yml`（PR 在合并前就测过，`ci-gate` 照常给出结果），发版时准入仍在 tag 上触发完整运行。`ci-gate` 要挡住合并，这条线得有和 `main` 一样的分支保护（见 #8453）；没有之前，合并的人自己看 `ci-gate`。从早于这项改动（#9987）的提交切出的线，要先把它 cherry-pick 过去才会跑 CI；建线时的第一次 push 会跑一次完整运行。给老版本线发补丁时，dist-tag 自动是 `release-x.y`，不会动 `latest`。
@@ -160,7 +162,7 @@ GitHub release 的正文就是变更记录，不另外维护 `CHANGELOG.md`。�
 - **发补丁（默认）**：问题只影响部分用法或者有绕过办法，或者修复能在几个小时内合并并通过准入。按「日常发版」发 `x.y.(z+1)`，它会自动拿到原来的 dist-tag（`latest` 或 `release-x.y`），同时对坏版本执行下面的 `npm deprecate`。补丁里不能带破坏性改动（准入拒绝），修复本身需要破坏性改动时，先回退，再在下一个 `x.Y.0` 里修。
 - **先回退、再发补丁**：`npm-smoke` 失败（装不上、导入不了、bin 不能运行），或者问题影响所有用户、会写坏数据、是安全问题，而修复不能很快发出。回退只改变**以后**的默认安装；锁文件里已经是坏版本的用户不受影响，`npm deprecate` 的警告是提醒他们的办法，所以两步都要做。
 - Maven 这一路不能撤回，也不随 npm 回退。问题在服务端 Kotlin 代码时，按 Maven 的方式发补丁，npm 包是否跟着 deprecate 看它是否受影响。
-- Docker 镜像的 `X.Y.Z` 不删、不覆盖；10.x 的镜像没有浮动 tag，回退不动镜像。
+- Docker 镜像的 `X.Y.Z` 不删、不覆盖；稳定版的浮动 tag（`x.y`、`latest`）要指回好版本，做法见根目录 [RELEASING.md](../RELEASING.md)。
 
 ### 回退步骤
 
@@ -193,7 +195,7 @@ for pkg in $PACKAGES; do npm dist-tag ls "$pkg"; done                           
 
 - **`latest`**：如上。**首发 9.2.0 没有上一个稳定版**：npm 不允许删除 `latest`，也不要把 `latest` 指向 rc，只能 deprecate 9.2.0 并尽快发 9.2.1。
 - **`next`**（预发布版本，例如坏的 `9.2.0-rc.1`）：优先发下一个 rc（`rc.2`），对坏 rc 执行 `npm deprecate`；要立刻挡住，就 `TAG=next PREV=9.2.0-rc.0` 走上面的步骤。稳定版发布以后 `next` 停在最后一个 rc 上，不用管它。
-- **Docker 镜像**：10.x 的镜像只有确切的版本号，没有要指回的浮动 tag；9.x 镜像的 `X.Y` 与 `latest` 由 `main` 上的镜像工作流打，回退也按 `main` 的 `typescript/RELEASING.md` 做。
+- **Docker 镜像**：10.x 稳定版的 `x.y` 与 `latest` 要指回好版本，见根目录 [RELEASING.md](../RELEASING.md)；9.x 镜像的 `X.Y` 与 `latest` 由 `main` 上的镜像工作流打，回退也按 `main` 的 `typescript/RELEASING.md` 做。
 
 - **`release-x.y`**（老版本线的补丁，不会动 `latest`）：`TAG=release-x.y`，`PREV` 是这条线上一个补丁。坏版本是这条线第一个打了 `release-x.y` 的补丁时，没有可以指回的版本：对每个发布包执行 `npm dist-tag rm "$pkg" "release-x.y"` 并 deprecate，修好后的补丁会重新建这个 tag。无论哪种情况都不要碰 `latest`。
 
