@@ -138,7 +138,9 @@ describe('a period that is not whole (#9905)', () => {
       tooltip: { formatter(at: { dataIndex: number }[]): string };
     };
     const titled = (dataIndex: number) =>
-      /\d+月(?:（[^）]*）)?/.exec(option.tooltip.formatter([{ dataIndex }]))?.[0];
+      /\d+月(?:（[^）]*）)?/.exec(
+        option.tooltip.formatter([{ dataIndex }]),
+      )?.[0];
     expect([0, 1, 2, 3, 4].map(titled)).toEqual([
       '7月（只含一段）',
       '8月',
