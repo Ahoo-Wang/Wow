@@ -262,7 +262,7 @@ class DefaultTemplateSaga {
 
 - **The truth is the slot's state.** A query reads a kind's default from the slot, by the kind as its id ([Reading State](./reading-state)), not from the templates' marks, which follow a little later. A command meant for "the default template" reads the slot first.
 - **The slot does not see the templates**, as no aggregate sees another: check that the template exists before choosing it, and let the template's own rejection of `MarkDefault` say when it no longer does.
-- **The key is an aggregate id**, so it follows the [rules of an aggregate id](../reference/http#aggregate-ids): a key that may hold `/`, `;` or `\`, or run past 256 characters or 512 bytes in UTF-8 (170 characters of Chinese), is encoded or hashed into the id.
+- **The key is an aggregate id**, so it follows the [rules of an aggregate id](../reference/http#aggregate-ids): a key that may hold `/`, `;` or `\`, or run past 256 characters or 512 bytes in UTF-8 (170 characters of Chinese), is encoded or hashed into the id. An id is stored and logged as its text, unlike a reserved key, so a personal value is always hashed into it.
 
 Both are tested as any aggregate and saga are ([Test Domain Code](./testing)):
 
@@ -298,13 +298,15 @@ sagaSpec(sagaBindings) {
 
 A key is unique among the aggregates of one type. When a value must be unique across types, such as an email address that users and organizations share, model the uniqueness as an aggregate of its own, as [the slot above](#key-held-as-an-aggregate) is: an aggregate whose id is the key (or one that holds the keys) is claimed by the others through its commands, and its own decisions say who holds each key.
 
+Never make a personal value, such as that email address, the id itself: hash it, and use the hash as the id. Unlike a [reserved key](#what-is-stored-of-a-key), an aggregate id is written as its text in every entry of the log, which is never erased, and in snapshots, URLs and log lines. The same goes for an aggregate that holds the keys: whatever its events say of a key stays in the log.
+
 ## Where reservations are kept
 
 An aggregate type's reservations are kept with its log, in the store `wow.aggregates.[<context>.<aggregate>].log.store` names (or the default log store), in a table or collection of their own per type: `wow_reservation__<context>__<aggregate>`. A confirmation is so as durable as the commit it belongs to. They replace 9.x's `PrepareKey`; migrate-data imports what 9.x confirmed ([Migrate the Data](../migrate/data)).
 
 ### What is stored of a key {#what-is-stored-of-a-key}
 
-A key is often an email address or a user name, and the log is never erased. So Wow stores no key as its text. The log's entries and the reservations hold its **digest**: the SHA-256, as 64 lower-case hex digits, of the UTF-8 text
+A key is often an email address or a user name, and the log is never erased. So Wow never stores the text of a key you give `reserve` or `release`. The log's entries and the reservations hold its **digest**: the SHA-256, as 64 lower-case hex digits, of the UTF-8 text
 
 ```text
 <context>.<aggregate>

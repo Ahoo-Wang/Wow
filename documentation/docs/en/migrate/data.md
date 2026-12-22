@@ -322,7 +322,7 @@ Until V10 writes anything, rolling back is switching traffic back to 9.x. Once V
 3. Run `export`. It scans again, writes the streams 9.x lacks, resuming from its checkpoint, and skips any stream 9.x already holds. It then compares, per aggregate, how many streams 9.x and V10 hold, and exits with `4` when they differ.
 4. Start 9.x. Its snapshots still show the state before the exported streams until 9.x writes those aggregates again or regenerates its snapshots.
 
-Only event streams go back. Reserved keys V10 made, aggregates it parked and its projections' views do not, and 9.x does not publish the exported streams on its event bus.
+Only event streams go back. Reserved keys V10 made, aggregates it parked and its projections' views do not, and 9.x does not publish the exported streams on its event bus. V10 holds a reserved key as a digest alone, so its text must come from the events or the state: check before the cut-over that it can ([Cut Over](./cutover#roll-back)).
 
 A number that is not finite goes back as the string V10 holds (`"NaN"`, `"Infinity"`, `"-Infinity"`), not as the `Decimal128` or the double 9.x held, and a 9.x class that reads that field as a number refuses it. A negative zero goes back as zero.
 
