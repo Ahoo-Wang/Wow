@@ -40,7 +40,7 @@ It runs as user 10001. Its heap is 75% of the container's memory limit, and an `
 | Command | Options | What it does |
 | --- | --- | --- |
 | `draft-map` | `--out <file>`, `--force`, `--dry-run` | Drafts the map from the names the 9.x store holds and the V10 Manifests, and lists what it cannot match as exceptions: see [Draft the map](#draft-the-map). |
-| `check` | `--decode` | Checks the map against the 9.x store and the V10 Manifests. Writes nothing. |
+| `check` | `--decode` | Checks the map against the 9.x store and the V10 Manifests. Into PostgreSQL, it then reads every stream of the mapped aggregates and names each that holds `\u0000` in a text, which PostgreSQL does not take ([Check the map](../migrate/data#_2-check-the-map)). Writes nothing. |
 | `import` | `--dry-run`, `--restart` or `--final`, `--snapshots` | Checks, then imports every mapped 9.x aggregate, then the reserved keys and the unresolved compensation executions, resuming from the checkpoint. |
 | `tail` | `--once` | Follows what 9.x commits after the import, until stopped. It first checks the map's targets against the Manifests and refuses to start on a problem, writing nothing. |
 | `compare` | `--sample <percent>`, `--restart` | Compares each 9.x snapshot with the state V10 rebuilds from the log at the snapshot's version, checks that the log holds every stream 9.x committed since the import up to where the tail has read, then compares the reservations and the parked entries. An instance that does not compare (its 9.x snapshot does not read, its V10 state does not rebuild, or the state does not compare) is printed `FAILED` and not compared; the comparison goes on, and the command fails once every aggregate is compared. Once a full comparison has completed, compares again only the instances changed on either side since and those that differed or failed, or compares in full and says why ([Compare](../migrate/data#_5-compare)). |
@@ -315,7 +315,7 @@ DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v6: $access.region: 9.x "west"
 | `tenancy` | `TENANT` (the default: unique within the owner's tenant) or `SYSTEM` (unique across tenants, as every 9.x key was). It must be the tenancy the V10 code reserves with. |
 | `ownerId` | The dotted path of the owner's id in the 9.x value; without it, the value itself is the id. The owner's tenant is the one its 9.x streams record. |
 
-A key whose owner has no 9.x stream, or whose id appears in streams of several tenants, is `UNRESOLVED`. A key another owner already holds in V10, which this tool did not reserve, stops the import.
+A key whose owner has no 9.x stream, or whose id appears in streams of several tenants, is `UNRESOLVED`, and so is one holding `\u0000` when the target is PostgreSQL, which does not take it. A key another owner already holds in V10, which this tool did not reserve, stops the import.
 
 ### Subscriptions
 

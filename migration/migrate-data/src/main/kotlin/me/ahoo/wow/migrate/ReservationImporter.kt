@@ -25,12 +25,14 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 /**
- * The 9.x `PrepareKey` [mapping] whose keys instances of [aggregate] own; [exclusionOf] gives the entry excluding an
- * instance of the 9.x aggregate by its id ([MigrationPlan.exclusionOf]).
+ * The 9.x `PrepareKey` [mapping] whose keys instances of [aggregate] own; [keepsNul] says whether the target keeps a key
+ * holding U+0000 ([MigrationPlan.keepsNul]), and [exclusionOf] gives the entry excluding an instance of the 9.x
+ * aggregate by its id ([MigrationPlan.exclusionOf]).
  */
 internal class ReservationPlan(
     val aggregate: AggregatePlan,
     val mapping: ReservationMapping,
+    private val keepsNul: Boolean,
     private val exclusionOf: (NineXAggregate, String) -> Exclusion?,
 ) {
     /**
@@ -55,30 +57,25 @@ internal class ReservationPlan(
         val toLookup = ArrayList<String>(keys.size)
         keys.forEachIndexed { index, key ->
             val id = key.ownerId(mapping.ownerId)
-            if (id == null) {
-                unresolved[index] = KeyOwner.Unresolved(
-                    if (mapping.ownerId == null) {
-                        "its value is not an id"
-                    } else {
-                        "its value has no id at ${mapping.ownerId}"
-                    },
-                )
-            } else {
-                val exclusion = exclusionOf(aggregate.source, id)
-                if (exclusion != null) {
-                    unresolved[index] = KeyOwner.Unresolved(
-                        "its owner, the ${exclusion.subject()}, is excluded: ${exclusion.reason}",
-                    )
-                } else {
-                    candidateIds[index] = id
-                    toLookup += id
-                }
+            unresolved[index] = refusalOf(key, id)?.let(KeyOwner::Unresolved) ?: run {
+                candidateIds[index] = id
+                toLookup += id!!
+                null
             }
         }
         val tenantsById = if (toLookup.isEmpty()) emptyMap() else source.tenantsOf(aggregate.source, toLookup)
         return keys.indices.map { index ->
             unresolved[index] ?: ownerForTenant(candidateIds[index]!!, tenantsById[candidateIds[index]!!].orEmpty())
         }
+    }
+
+    /** Why [key], whose value names the owner [id], is not imported, whatever 9.x holds of that owner; null when it may be. */
+    private fun refusalOf(key: NineXPreparedKey, id: String?): String? = when {
+        !keepsNul && NineXBson.NUL in key.key -> "it holds \\u0000, which PostgreSQL keeps in no text"
+        id != null -> exclusionOf(aggregate.source, id)
+            ?.let { "its owner, the ${it.subject()}, is excluded: ${it.reason}" }
+        mapping.ownerId == null -> "its value is not an id"
+        else -> "its value has no id at ${mapping.ownerId}"
     }
 
     private fun ownerForTenant(id: String, tenants: List<String>): KeyOwner {

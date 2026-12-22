@@ -36,6 +36,8 @@ internal class MigrationPlan(
     val manifest: Manifest,
     /** The fixed tenants of `migrate-data.json`'s `tenants`, by the name of their type ([MigrationConfig.tenants]). */
     tenants: Map<String, String> = emptyMap(),
+    /** Whether the target keeps a text holding U+0000 ([keepsNul]). */
+    val keepsNul: Boolean = true,
 ) {
     /**
      * The tenant each V10 type of [tenants] is fixed to, read and checked as the host reads its
@@ -64,11 +66,12 @@ internal class MigrationPlan(
 
     /** The plans of the mapped 9.x `PrepareKey`s, by name: each with the aggregate whose instances own its keys. */
     val reservations: Map<String, ReservationPlan> = aggregates.values.flatMap { aggregate ->
-        aggregate.mapping.reservations.map { it.from to ReservationPlan(aggregate, it, ::exclusionOf) }
+        aggregate.mapping.reservations.map { it.from to ReservationPlan(aggregate, it, keepsNul, ::exclusionOf) }
     }.toMap()
 
     /** The 9.x compensation executions the map imports as V10 parked entries (.4). */
-    val compensation: CompensationPlan = CompensationPlan(map.subscriptions, manifest, aggregates, ::exclusionOf)
+    val compensation: CompensationPlan =
+        CompensationPlan(map.subscriptions, manifest, aggregates, keepsNul, ::exclusionOf)
 
     /** The plan of [aggregate]; a [MigrationException] when the map does not name it. */
     fun of(aggregate: NineXAggregate): AggregatePlan =
@@ -107,6 +110,9 @@ internal class MigrationPlan(
         const val TENANTS = "tenants"
     }
 }
+
+/** Whether this target keeps a text holding U+0000: MongoDB does, PostgreSQL's `text` and `jsonb` refuse it. */
+internal val TargetConfig.keepsNul: Boolean get() = type != TargetConfig.POSTGRES
 
 /**
  * How the streams of one 9.x aggregate are imported as the V10 aggregate type [target]; [manifest] is its Manifest

@@ -41,10 +41,12 @@ import kotlin.system.exitProcess
  *   ([MapDrafter]): every name it matches mapped, every other listed in the draft's `exceptions` and printed, for a
  *   person to resolve. It writes the map the configuration names, or `--out`, and never over an existing file
  *   without `--force`; `--dry-run` prints the draft and writes nothing. `check` then reads the draft as any map.
- * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest; `--decode` then, once
- *   that passed, reads every 9.x event of the mapped aggregates with the V10 models ([DecodeCheck]), printing each that
- *   does not read, and fails when one does not.
- * - `import` checks first and does not start on a failed check; then imports every mapped 9.x aggregate, resuming from
+ * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]). Once
+ *   that passed, it converts every 9.x stream of the mapped aggregates when the target does not keep every text 9.x's
+ *   store holds ([ConversionCheck]), and with `--decode` reads every 9.x event of theirs with the V10 models
+ *   ([DecodeCheck]), printing each that does not convert or read, and fails when one does not.
+ * - `import` checks first, the streams of an aggregate before its first one is imported, and does not start on a failed
+ *   check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
  *   final complete pass once 9.x has stopped writing; `--final` is the shorter final pass when the tail followed 9.x
  *   until it stopped: one tail pass from its checkpoint with the final look-back window
@@ -136,7 +138,7 @@ internal class MigrateData(
                 connect(config, emptyList()).use { draftMap(config, manifest, it, options) }
             } else {
                 val map = MigrationMap.read(Path.of(config.map))
-                val plan = MigrationPlan(map, manifestOf(config, map), config.tenants)
+                val plan = MigrationPlan(map, manifestOf(config, map), config.tenants, config.target.keepsNul)
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->
                     runBlocking {
@@ -242,7 +244,8 @@ internal class MigrateData(
         val restart = RESTART in options
         if (checksModelsEagerly(command, options, config)) blocking { alignedModels(plan, config) }
         return when (command) {
-            CHECK -> if (DECODE in options) decodeCheck(plan, config, connections) else check(plan, connections)
+            CHECK -> CheckCommand(out, plan, config, connections)
+                .check(if (DECODE in options) ({ alignedModels(plan, config) }) else null)
             IMPORT -> import(plan, checkpoints, options)
             TAIL -> if (!mapMatchesManifests(plan)) {
                 FAILED
@@ -310,7 +313,7 @@ internal class MigrateData(
             return FAILED
         }
         val draft = MapDrafter(manifest).draft(
-            inventoryOf(connections.source),
+            connections.source.inventoryOrFail(),
             connections.reservations.prepareKeys(),
             TagReader.of(connections.source, connections.snapshots)::tags,
         )
@@ -347,16 +350,6 @@ internal class MigrateData(
         options.zipWithNext().firstOrNull { it.first == name }?.second
 
     /**
-     * What [source] holds, for `draft-map` and `check`; a store without a single event stream fails, naming the database
-     * it reads: one whose name is wrong reads as an empty store.
-     */
-    private fun inventoryOf(source: NineXEventSource): List<NineXInventory> = source.inventory().ifEmpty {
-        throw MigrationException(
-            "${source.store} holds no 9.x event stream: check source.database, and the variable an env: value names.",
-        )
-    }
-
-    /**
      * Whether the map matches the Manifests ([MappingCheck.mapProblems]), which the tail asks before it writes: the
      * log is append-only, so an event mapped to a V10 event the model does not read would stay in it (#9852). The
      * store's part of the check is `import`'s: what 9.x holds changes while the tail follows it.
@@ -370,63 +363,6 @@ internal class MigrateData(
         return problems.isEmpty()
     }
 
-    /** The mapping check ([MappingCheck]): its reads of the 9.x store block, inside [blocking]. */
-    private suspend fun check(plan: MigrationPlan, connections: MigrationConnections): Int {
-        val report = blocking { mappingCheck(plan, connections) }
-        out.println(report.render())
-        return if (report.passed) OK else FAILED
-    }
-
-    private fun mappingCheck(plan: MigrationPlan, connections: MigrationConnections): MappingReport =
-        MappingCheck(plan).check(
-            inventoryOf(connections.source),
-            connections.reservations.prepareKeys(),
-            connections.compensation?.inventory(),
-            connections.source::tenantsOf,
-            (connections.source as? CommitTimeIndexed)?.missingCommitTimeIndexes(plan.aggregates.keys).orEmpty(),
-            connections.snapshots::deleted,
-            connections.source.missingWalkIndexes(plan.aggregates.keys),
-            TagReader.of(connections.source, connections.snapshots),
-            connections.source::ownersOtherThanIds,
-            connections.source::instancesOwnedById,
-            connections.source::instancesOutsideTenant,
-        )
-
-    /**
-     * The mapping check, then, once it passed, every 9.x event of the mapped aggregates decoded by the V10 models
-     * ([DecodeCheck]): each that does not read is printed, and the check fails.
-     */
-    private suspend fun decodeCheck(
-        plan: MigrationPlan,
-        config: MigrationConfig,
-        connections: MigrationConnections
-    ): Int {
-        if (check(plan, connections) != OK) {
-            out.println("Decode check not run: the mapping check failed.")
-            return FAILED
-        }
-        val decoding = DecodeCheck(
-            source = connections.source,
-            plan = plan,
-            models = blocking { alignedModels(plan, config) },
-            options = config.options(),
-            report = { out.println(it.render()) },
-        )
-        val reports = plan.aggregates.keys.map { decoding.check(it).also { report -> out.println(report.render()) } }
-        val failed = reports.filterNot { it.passed }
-        if (failed.isEmpty()) {
-            out.println("Decode check passed: the V10 models read every 9.x event.")
-            return OK
-        }
-        out.println(
-            "Decode check failed: ${failed.sumOf { it.failed.values.sum() }} 9.x events of " +
-                "${failed.flatMap { it.failed.keys }.distinct().size} types do not read, and " +
-                "${failed.sumOf { it.unconverted }} streams do not convert. Give each type an @Upgrade that cleans " +
-                "its old shape.",
-        )
-        return FAILED
-    }
-
     /**
      * The import ([importAll]) or its final pass ([finalPass]), once the check passed, holding the import's role, and
      * the snapshot writing's too with `--snapshots`; a dry run holds none and keeps its checkpoints in memory.
@@ -435,11 +371,13 @@ internal class MigrateData(
         val connections = checkpoints.connections
         val config = checkpoints.config
         val loaded = if (SNAPSHOTS in options) blocking { alignedModels(plan, config) } else null
-        if (check(plan, connections) != OK) {
+        val checks = CheckCommand(out, plan, config, connections)
+        if (!checks.mapping()) {
             return FAILED
         }
         val passes = ImportPasses(out, running)
         if (DRY_RUN in options) {
+            if (!checks.conversion(plan.aggregates.keys)) return FAILED
             return passes.importAll(
                 plan,
                 config,
@@ -451,8 +389,8 @@ internal class MigrateData(
         }
         val roles = setOfNotNull(CheckpointRole.IMPORT, CheckpointRole.SNAPSHOT.takeIf { SNAPSHOTS in options })
         return checkpoints.holding(roles) { repository, keys ->
-            val done = if (FINAL in options) {
-                passes.finalPass(
+            val done = when {
+                FINAL in options -> passes.finalPass(
                     plan,
                     config,
                     connections,
@@ -460,8 +398,10 @@ internal class MigrateData(
                     keys,
                     overwriteCompensation = OVERWRITE_COMPENSATION in options,
                 )
-            } else {
-                passes.importAll(plan, config, connections, options, repository, keys)
+                // Before an aggregate's first stream is imported, not in a run again, which would read them all twice.
+                !checks.conversion(repository.load().let { at -> plan.aggregates.keys.filter { at.of(it) == null } }) ->
+                    FAILED
+                else -> passes.importAll(plan, config, connections, options, repository, keys)
             }
             if (done != OK || loaded == null) {
                 done

@@ -43,7 +43,7 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
         return node?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
     }
 
-    override fun toString(): String = "$name/$key"
+    override fun toString(): String = "$name/${RefusedIds.shown(key)}"
 
     companion object {
         /** 9.x's `PreparedValue.TTL_FOREVER`: 6666-06-06, the expiry of a key prepared forever. */

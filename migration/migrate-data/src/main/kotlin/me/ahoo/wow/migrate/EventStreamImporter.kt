@@ -53,7 +53,8 @@ internal class EventStreamImporter(
     private val cutover: CutoverRecorder? = null,
     private val running: () -> Boolean = { true },
 ) {
-    private val appends = InstanceAppends(source, logOf, StreamConverter(plan, clock), options, cutover)
+    private val converter = StreamConverter(plan, clock)
+    private val appends = InstanceAppends(source, logOf, converter, options, cutover)
 
     /** Imports every instance of [aggregate] not yet imported, and marks its full import complete. */
     suspend fun importAll(aggregate: NineXAggregate): ImportProgress {
@@ -289,7 +290,7 @@ internal class EventStreamImporter(
     ): Int {
         val last = streams.maxBy { it.version }
         val held = logOf(plan.target.context)
-            .readEntries(plan.target.ref(id.tenantId, id.id), last.version, last.version)
+            .readEntries(converter.refOf(last), last.version, last.version)
             .firstOrNull()
         if (held?.stream?.commandId == last.commandId) {
             stats.skipped.addAndGet(streams.size.toLong())

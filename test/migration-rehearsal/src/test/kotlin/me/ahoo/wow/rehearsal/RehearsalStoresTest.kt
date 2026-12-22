@@ -132,12 +132,12 @@ class RehearsalStoresTest {
      * prints [printed] and exits with [code]. The `check` runs on the map its configuration names, and one that leaves
      * a row out is not the check the step is for: it says so and exits with 99.
      */
-    private fun refusedByName(store: String, unnamed: String, code: Int, printed: String): Pair<Int, String> = run(
+    private fun refusedByName(store: String, code: Int, printed: String): Pair<Int, String> = run(
         if (store == "postgres") "mongo" else "postgres",
         listOf("store_of", "write_map", "target_json", "write_config", "refused_by_name"),
         """
             write_config example
-            TARGET_DB=example UNNAMED='$unnamed'
+            TARGET_DB=example
             now_ms() { echo 0; }
             log() { echo "${'$'}*"; }
             record() { echo "${'$'}1 ${'$'}3 ${'$'}4"; }
@@ -153,45 +153,38 @@ class RehearsalStoresTest {
     @ParameterizedTest
     @CsvSource(
         // PostgreSQL cannot hold hostile-nul: check fails and names it.
-        "postgres, '', 1, PROBLEM the stream hostile-nul holds a NUL, 1, 1",
-        "postgres, hostile-other, 1, PROBLEM the stream hostile-nul holds a NUL, 1, 1",
-        // A known defect: check passes over it.
-        "postgres, hostile-nul, 0, Mapping check passed., 1, 0",
+        "postgres, 1, PROBLEM the stream hostile-nul holds a NUL, 1, 1",
         // MongoDB holds every row: there is nothing to name.
-        "mongo, hostile-nul, 0, Mapping check passed., 0, 0",
+        "mongo, 0, Mapping check passed., 0, 0",
     )
     fun `check says what it must of the rows a store cannot hold`(
         store: String,
-        unnamed: String,
         code: Int,
         printed: String,
         refused: Int,
         named: Int,
     ) {
-        refusedByName(store, unnamed, code, printed)
+        refusedByName(store, code, printed)
             .assert().isEqualTo(0 to """refused 0 {"refused": $refused, "named": $named}""")
     }
 
     @ParameterizedTest
     @CsvSource(
-        "postgres, '', 0, WARNING the stream hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
-        "postgres, '', 1, no connection to hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
-        "postgres, '', 5, PROBLEM the stream hostile-nul holds a NUL, 'check exited with 5, not 1'",
-        // The defect is fixed.
-        "postgres, hostile-nul, 1, PROBLEM the stream hostile-nul holds a NUL, check names hostile-nul now: take it out of UNNAMED",
+        "postgres, 0, WARNING the stream hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
+        "postgres, 1, no connection to hostile-nul, 'P1 hostile-nul: postgres cannot hold it, and check does not name it'",
+        "postgres, 5, PROBLEM the stream hostile-nul holds a NUL, 'check exited with 5, not 1'",
         // A check that never ran, or failed for another reason, has shown nothing.
-        "postgres, hostile-nul, 127, No such file or directory, 'check exited with 127, not 0'",
-        "postgres, hostile-nul, 1, connection refused, 'check exited with 1, not 0'",
-        "mongo, hostile-nul, 1, PROBLEM the stream hostile-dbref is refused, 'check exited with 1, not 0'",
+        "postgres, 127, No such file or directory, 'check exited with 127, not 1'",
+        "mongo, 1, connection refused, 'check exited with 1, not 0'",
+        "mongo, 1, PROBLEM the stream hostile-dbref is refused, 'check exited with 1, not 0'",
     )
     fun `any other outcome of check ends the rehearsal, with its log`(
         store: String,
-        unnamed: String,
         code: Int,
         printed: String,
         why: String,
     ) {
-        val (exit, output) = refusedByName(store, unnamed, code, printed)
+        val (exit, output) = refusedByName(store, code, printed)
         exit.assert().describedAs(output).isEqualTo(1)
         output.lines().assert().contains(why, printed)
         output.assert().contains("refused 1 ")

@@ -89,29 +89,42 @@ internal object NineXBson {
      * exactly (more than 34 significant digits, or an exponent outside Decimal128's range), paired with the reason
      * (#8160).
      */
-    fun unrepresentableDecimals(node: JsonNode, path: String = ""): List<Pair<String, String>> = buildList {
-        collectUnrepresentableDecimals(node, path, this)
+    fun unrepresentableDecimals(node: JsonNode): List<Pair<String, String>> = buildList {
+        values(node, "") { path, value ->
+            if (value.isNumber && !value.isInt && !value.isLong) {
+                try {
+                    Decimal128(value.decimalValue())
+                } catch (invalid: NumberFormatException) {
+                    add(path to (invalid.message ?: "not representable as Decimal128"))
+                }
+            }
+        }
     }
 
-    private fun collectUnrepresentableDecimals(
-        node: JsonNode,
-        path: String,
-        found: MutableList<Pair<String, String>>,
-    ) {
+    /**
+     * Field paths in [json], a JSON text, holding a string with U+0000 in it, which PostgreSQL refuses
+     * ([MigrationPlan.keepsNul]). No field's name holds one: BSON ends a name with it. JSON text writes the character
+     * as its escape alone, so one without the escape is not read.
+     */
+    fun textsHoldingNul(json: String): List<String> = if (NUL_ESCAPE !in json) {
+        emptyList()
+    } else {
+        buildList {
+            values(WowJson.mapper.readTree(json), "") { path, value ->
+                if (value.isString && NUL in value.stringValue()) add(path)
+            }
+        }
+    }
+
+    /** Hands [each] value in [node], at [path], that is neither an object nor an array, with its own path. */
+    private fun values(node: JsonNode, path: String, each: (String, JsonNode) -> Unit) {
         when {
-            node.isObject -> node.properties().forEach { (name, value) ->
-                collectUnrepresentableDecimals(value, childPath(path, name), found)
-            }
-
+            node.isObject -> node.properties().forEach { (name, value) -> values(value, childPath(path, name), each) }
             node.isArray -> for (index in 0 until node.size()) {
-                collectUnrepresentableDecimals(node.get(index), "$path[$index]", found)
+                values(node.get(index), "$path[$index]", each)
             }
 
-            node.isNumber && !node.isInt && !node.isLong -> try {
-                Decimal128(node.decimalValue())
-            } catch (invalid: NumberFormatException) {
-                found += path to (invalid.message ?: "not representable as Decimal128")
-            }
+            else -> each(path, node)
         }
     }
 
@@ -149,4 +162,8 @@ internal object NineXBson {
     }
 
     private fun childPath(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
+
+    /** U+0000, which PostgreSQL's `text` and `jsonb` refuse and MongoDB keeps. */
+    const val NUL: Char = '\u0000'
+    private const val NUL_ESCAPE = "\\u0000"
 }

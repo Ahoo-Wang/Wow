@@ -40,7 +40,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | 命令 | 选项 | 做什么 |
 | --- | --- | --- |
 | `draft-map` | `--out <file>`、`--force`、`--dry-run` | 根据 9.x 存储里的名字和 V10 的 Manifest 起草映射文件，并把它匹配不上的列为例外：见[起草映射文件](#draft-the-map)。 |
-| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。不写任何东西。 |
+| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。目标是 PostgreSQL 时，随后读取已映射聚合的每条流，指出每条文本里含 `\u0000` 的流，PostgreSQL 不接受它（[检查映射文件](../migrate/data#_2-check-the-map)）。不写任何东西。 |
 | `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。 |
 | `tail` | `--once` | 追踪 9.x 在导入之后提交的内容，直到被停止。它先对照 Manifest 检查映射的目标，有问题时拒绝启动，什么也不写。 |
 | `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来、到追尾读到的位置为止 9.x 提交的每一条流，然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
@@ -315,7 +315,7 @@ DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v6: $access.region: 9.x "west"
 | `tenancy` | `TENANT`（默认：在所有者的租户内唯一）或 `SYSTEM`（跨租户唯一，9.x 的每个键都是这样）。必须与 V10 代码预留时用的租户范围一致。 |
 | `ownerId` | 所有者 ID 在 9.x 值中的点分路径；不写时，值本身就是 ID。所有者的租户是它的 9.x 流所记录的租户。 |
 
-所有者没有 9.x 流、或者其 ID 出现在多个租户的流里的键，标为 `UNRESOLVED`。在 V10 中已被另一个所有者持有、且不是这个工具预留的键，会让导入停下。
+所有者没有 9.x 流、或者其 ID 出现在多个租户的流里的键，标为 `UNRESOLVED`；目标是 PostgreSQL 时，含 `\u0000` 的键也是，因为 PostgreSQL 不接受它。在 V10 中已被另一个所有者持有、且不是这个工具预留的键，会让导入停下。
 
 ### 订阅 {#subscriptions}
 

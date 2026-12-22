@@ -13,11 +13,6 @@
 
 package me.ahoo.wow.migrate
 
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
@@ -84,39 +79,30 @@ internal data class DecodeReport(
  * and the walk goes on, so one pass lists all of them: the models' Kotlin module refuses some shapes 9.x events
  * stored, such as a null element of a list of non-null strings, and each type that fails needs an `@Upgrade` that
  * cleans its old shape.
- * Instances are walked as the import walks them, [ImportOptions.concurrency] at a time; an instance the map excludes
- * ([MigrationPlan.excludes]) is passed over.
+ * It reads them all ([StreamWalk]), passing over an instance the map excludes.
  */
 internal class DecodeCheck(
-    private val source: NineXEventSource,
+    source: NineXEventSource,
     private val plan: MigrationPlan,
     private val models: MigrationModels,
-    private val options: ImportOptions = ImportOptions(),
+    options: ImportOptions = ImportOptions(),
     private val report: (DecodeFailure) -> Unit = {},
     private val codec: EventCodec = EventCodec(),
 ) {
+    private val walk = StreamWalk(source, plan, options)
     private val converter = StreamConverter(plan)
 
     /** Decodes every event of [aggregate]'s instances, reporting each that does not read. */
     suspend fun check(aggregate: NineXAggregate): DecodeReport {
         val model = models.of(plan.of(aggregate))
         val stats = Stats()
-        val permits = Semaphore(options.concurrency)
-        var after: NineXAggregateId? = null
-        while (true) {
-            val page = blocking {
-                source.instances(aggregate, after, options.pageSize, options.pageStreams)
-            }
-            if (page.isEmpty()) {
-                break
-            }
-            coroutineScope {
-                page.filterNot { plan.excludes(aggregate, it.id.id) }
-                    .map { async { permits.withPermit { decodeInstance(aggregate, model, it, stats) } } }
-                    .awaitAll()
-            }
-            after = page.last().id
-        }
+        walk.walk(
+            aggregate,
+            { streams, unreadable ->
+                stats.unconverted.incrementAndGet()
+                report(DecodeFailure(null, streams, null, reasonOf(unreadable)))
+            },
+        ) { decodeStream(model, it, stats) }
         return DecodeReport(
             aggregate,
             stats.streams.get(),
@@ -124,44 +110,6 @@ internal class DecodeCheck(
             stats.failed.toMap(),
             stats.unconverted.get()
         )
-    }
-
-    /** Decodes [instance] as its page read it, then the rest of its streams when the page read it in part. */
-    private suspend fun decodeInstance(
-        aggregate: NineXAggregate,
-        model: AggregateModel<Any>,
-        instance: NineXInstance,
-        stats: Stats,
-    ) {
-        instance.streams.forEach { decodeStream(model, it, stats) }
-        if (!instance.complete) {
-            decodeInstance(aggregate, model, instance.id, (instance.streams.lastOrNull()?.version ?: 0) + 1, stats)
-        }
-    }
-
-    private suspend fun decodeInstance(
-        aggregate: NineXAggregate,
-        model: AggregateModel<Any>,
-        id: NineXAggregateId,
-        fromVersion: Int,
-        stats: Stats,
-    ) {
-        var next = fromVersion
-        while (true) {
-            val batch = try {
-                blocking { source.streams(aggregate, id, next, options.streamBatch) }
-            } catch (unreadable: MigrationException) {
-                // A stream the store holds without a field the import needs: the instance's later ones are not read.
-                stats.unconverted.incrementAndGet()
-                report(DecodeFailure(null, "the 9.x streams of $aggregate/$id from v$next", null, reasonOf(unreadable)))
-                return
-            }
-            if (batch.isEmpty()) {
-                return
-            }
-            batch.forEach { decodeStream(model, it, stats) }
-            next = batch.last().version + 1
-        }
     }
 
     private fun decodeStream(model: AggregateModel<Any>, stream: NineXStream, stats: Stats) {
