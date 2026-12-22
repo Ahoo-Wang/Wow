@@ -12,7 +12,7 @@ Wow lets a team write only the domain model and get a system it can run: its rou
 Every Wow system does three things, and every mechanism in it follows from one of them:
 
 1. **Write.** A command is decided against the latest committed state and turned into events, appended in one atomic commit. Two writers to the same aggregate never both win: the version decides, and the loser is decided again.
-2. **Deliver.** Every committed event reaches every observer at least once: sagas, projections, reactors, other contexts, the warehouse. Any observer can start again from the beginning.
+2. **Deliver.** From its start position on, every subscription receives each committed event it subscribes to at least once: sagas, projections, reactors, other contexts, the warehouse. Under a new name, a handler can read again from the beginning.
 3. **Use.** From the same domain model come the HTTP routes, the OpenAPI document, typed TypeScript clients, queries over every aggregate's state and history, data views and dashboards, without more code.
 
 ## The principles
