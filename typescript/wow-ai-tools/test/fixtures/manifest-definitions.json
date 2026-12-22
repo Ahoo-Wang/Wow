@@ -48,6 +48,105 @@
     "x-wow-index": "value"
   },
   "$defs": {
+    "tools.ShapeTree": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.ShapeTree.Leaf"
+        },
+        {
+          "$ref": "#/$defs/tools.ShapeTree.Node-2"
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree"
+    },
+    "tools.ShapeTree.Leaf": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": ["size"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "leaf"
+            }
+          },
+          "required": ["type"]
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+    },
+    "tools.ShapeTree.Node-1": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.ShapeTree"
+          }
+        },
+        "size": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": ["children", "size"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
+    },
+    "tools.ShapeTree.Node-2": {
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node",
+      "$ref": "#/$defs/tools.ShapeTree.Node-1",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "node"
+        }
+      },
+      "required": ["type"]
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Product": {
+      "type": "object",
+      "properties": {
+        "brandName": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "searchCode": {
+          "type": "string",
+          "readOnly": true
+        }
+      },
+      "required": ["brandName", "code", "id", "searchCode"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Product"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Rule": {
+      "type": "object",
+      "properties": {
+        "cron": {
+          "type": "string"
+        },
+        "misfire": {
+          "type": "string",
+          "enum": ["coalesce", "catch-up"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Misfire"
+        }
+      },
+      "required": ["cron", "misfire"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Rule"
+    },
     "tools.order": {
       "type": "object",
       "properties": {
@@ -88,7 +187,7 @@
         "byCode": {
           "type": "object",
           "additionalProperties": {
-            "$ref": "#/$defs/tools.order.Product"
+            "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Product"
           }
         },
         "discount": {
@@ -161,7 +260,7 @@
         "lines": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/tools.order.Product"
+            "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Product"
           }
         },
         "payment": {
@@ -225,7 +324,7 @@
           "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment"
         },
         "product": {
-          "$ref": "#/$defs/tools.order.Product"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Product"
         },
         "shipping": {
           "anyOf": [
@@ -312,38 +411,13 @@
               "type": "null"
             },
             {
-              "$ref": "#/$defs/tools.order.Rule"
+              "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Rule"
             }
           ]
         }
       },
       "required": ["job"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$EnableJob"
-    },
-    "tools.order.Leaf": {
-      "allOf": [
-        {
-          "type": "object",
-          "properties": {
-            "size": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "required": ["size"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "leaf"
-            }
-          },
-          "required": ["type"]
-        }
-      ],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
     },
     "tools.order.MoveHome": {
       "type": "object",
@@ -370,89 +444,15 @@
         }
       ]
     },
-    "tools.order.Node-1": {
-      "type": "object",
-      "properties": {
-        "children": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/tools.order.ShapeTree"
-          }
-        },
-        "size": {
-          "type": "integer",
-          "format": "int32"
-        }
-      },
-      "required": ["children", "size"],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
-    },
-    "tools.order.Node-2": {
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node",
-      "$ref": "#/$defs/tools.order.Node-1",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "node"
-        }
-      },
-      "required": ["type"]
-    },
-    "tools.order.Product": {
-      "type": "object",
-      "properties": {
-        "brandName": {
-          "type": "string"
-        },
-        "code": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "searchCode": {
-          "type": "string",
-          "readOnly": true
-        }
-      },
-      "required": ["brandName", "code", "id", "searchCode"],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Product"
-    },
     "tools.order.ReplaceRule": {
       "type": "object",
       "properties": {
         "rule": {
-          "$ref": "#/$defs/tools.order.Rule"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Rule"
         }
       },
       "required": ["rule"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$ReplaceRule"
-    },
-    "tools.order.Rule": {
-      "type": "object",
-      "properties": {
-        "cron": {
-          "type": "string"
-        },
-        "misfire": {
-          "type": "string",
-          "enum": ["coalesce", "catch-up"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Misfire"
-        }
-      },
-      "required": ["cron", "misfire"],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Rule"
-    },
-    "tools.order.ShapeTree": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/tools.order.Leaf"
-        },
-        {
-          "$ref": "#/$defs/tools.order.Node-2"
-        }
-      ],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree"
     },
     "tools.order.SyncTopology": {
       "type": "object",
@@ -569,7 +569,7 @@
           "type": "string"
         },
         "tree": {
-          "$ref": "#/$defs/tools.order.ShapeTree"
+          "$ref": "#/$defs/tools.ShapeTree"
         }
       },
       "required": ["payment", "sku", "tree"],

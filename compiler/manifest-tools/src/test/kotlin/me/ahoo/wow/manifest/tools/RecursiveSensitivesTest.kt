@@ -114,7 +114,7 @@ class RecursiveSensitivesTest {
     fun `types that refer to each other fail the generation, the cycle named`() {
         refusal(MutualHolder::class.java).assert()
             .contains(
-                "shop.plan.MutualA -> shop.plan.MutualB -> shop.plan.MutualA, closed at state.a.b.a, holding the @Sensitive value shop.plan.MutualB.pin"
+                "shop.MutualA -> shop.MutualB -> shop.MutualA, closed at state.a.b.a, holding the @Sensitive value shop.MutualB.pin"
             )
     }
 
@@ -132,7 +132,7 @@ class RecursiveSensitivesTest {
     @Test
     fun `a sensitive value outside the cycle, which its values hold, fails the generation`() {
         refusal(OwnedTree::class.java).assert()
-            .contains("closed at state.children", "holding the @Sensitive value shop.plan.TreeOwner.phone")
+            .contains("closed at state.children", "holding the @Sensitive value shop.TreeOwner.phone")
     }
 
     @Test
@@ -170,7 +170,7 @@ class RecursiveSensitivesTest {
     @Test
     fun `a recursive type of nothing sensitive, beside a sensitive value, is the query module's snapshot`() {
         val completed = complete(stateFragment(SecretBesideTree::class.java))
-        completed.defs.keys.assert().contains("shop.plan", "shop.plan.PlainBranch")
+        completed.defs.keys.assert().contains("shop.plan", "shop.PlainBranch")
         val tree = complete(stateFragment(PlainBranch::class.java)).defs
         val mapper = jacksonObjectMapper()
         val snapshot = Path.of("src", "test", "resources", "query-keywords", "recursive-tree.defs.json")

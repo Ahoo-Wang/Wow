@@ -109,7 +109,7 @@ The annotations of the programming model, in `me.ahoo.wow.api.annotation` (artif
 
 ## `@Name`
 
-[Name](https://github.com/Ahoo-Wang/Wow/blob/main/api/api/src/main/kotlin/me/ahoo/wow/api/annotation/Name.kt): The name of an aggregate, a processor, a command or an event, in place of the one derived from the class's simple name: a letter followed by letters, digits, `_` and `-` (`[A-Za-z][A-Za-z0-9_-]*`).
+[Name](https://github.com/Ahoo-Wang/Wow/blob/main/api/api/src/main/kotlin/me/ahoo/wow/api/annotation/Name.kt): The name of an aggregate, a processor, a command, an event or a class they hold, in place of the one derived from the class's simple name: a letter followed by letters, digits, `_` and `-` (`[A-Za-z][A-Za-z0-9_-]*`).
 
 - Targets: `CLASS`, `FUNCTION`
 - Parameters: `value: String`

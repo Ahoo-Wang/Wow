@@ -568,6 +568,26 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
+    "eshop-ordering.OrderItem" : {
+      "type" : "object",
+      "properties" : {
+        "productId" : {
+          "type" : "string"
+        },
+        "quantity" : {
+          "type" : "integer",
+          "format" : "int32",
+          "exclusiveMinimum" : 0
+        },
+        "unitPrice" : {
+          "type" : "number",
+          "format" : "decimal",
+          "exclusiveMinimum" : 0
+        }
+      },
+      "required" : [ "productId", "quantity", "unitPrice" ],
+      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
+    },
     "eshop-ordering.order" : {
       "type" : "object",
       "properties" : {
@@ -584,7 +604,7 @@
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
+            "$ref" : "#/$defs/eshop-ordering.OrderItem"
           }
         },
         "paymentId" : {
@@ -646,26 +666,6 @@
       "title" : "The order was cancelled",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled"
     },
-    "eshop-ordering.order.OrderItem" : {
-      "type" : "object",
-      "properties" : {
-        "productId" : {
-          "type" : "string"
-        },
-        "quantity" : {
-          "type" : "integer",
-          "format" : "int32",
-          "exclusiveMinimum" : 0
-        },
-        "unitPrice" : {
-          "type" : "number",
-          "format" : "decimal",
-          "exclusiveMinimum" : 0
-        }
-      },
-      "required" : [ "productId", "quantity", "unitPrice" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
-    },
     "eshop-ordering.order.OrderPaid" : {
       "type" : "object",
       "properties" : {
@@ -708,7 +708,7 @@
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
+            "$ref" : "#/$defs/eshop-ordering.OrderItem"
           }
         }
       },
@@ -742,7 +742,7 @@
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
+            "$ref" : "#/$defs/eshop-ordering.OrderItem"
           },
           "minItems" : 1
         }

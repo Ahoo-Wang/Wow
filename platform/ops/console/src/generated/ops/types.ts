@@ -36,7 +36,7 @@ export interface ApplyRetrySpecRequested {
 }
 
 
-/** - key: `ops.parked.EntryAggregate` */
+/** - key: `ops.EntryAggregate` */
 export interface EntryAggregate {
   context: string;
   id: string;
@@ -45,7 +45,7 @@ export interface EntryAggregate {
 }
 
 
-/** - key: `ops.parked.EntryRetrySpec` */
+/** - key: `ops.EntryRetrySpec` */
 export interface EntryRetrySpec {
   applied?: boolean;
   claimTtl: string;
@@ -74,7 +74,7 @@ export interface MarkRecoverableRequested {
 }
 
 
-/** - key: `ops.parked.ParkedEntry` */
+/** - key: `ops.ParkedEntry` */
 export interface ParkedEntry {
   aggregate: EntryAggregate;
   context: string;
@@ -195,7 +195,7 @@ export interface SkipRequested {
 }
 
 
-/** - key: `ops.topology.TopologyContext` */
+/** - key: `ops.TopologyContext` */
 export interface TopologyContext {
   aggregates?: { commands?: { creation?: string; description?: string | null; internal?: boolean; mounted?: boolean; name: string; produces?: string[] | null; routes?: { method: string; path: string; }[]; system?: boolean; transformsTo?: string[] | null; }[]; description?: string | null; events?: { description?: string | null; name: string; revision?: number; }[]; name: string; ownership?: string; queries?: string[]; schedules?: string[] | null; }[];
   description?: string | null;

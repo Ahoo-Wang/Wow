@@ -23,7 +23,9 @@ package me.ahoo.wow.manifest
  *
  * [equivalent] compares two schemas by expanding `#/$defs/<key>` references against each side's own `$defs` (merging
  * sibling keywords the way inlining does and normalizing nullable object wrappers), respecting [SensitiveSchemas]
- * value-holding and named-map keywords and handling recursive `$ref` cycles coinductively. [mergeDefs] merges every
+ * value-holding and named-map keywords and handling recursive `$ref` cycles coinductively. A `description` only one of
+ * them has is no difference: a command's and an event's definition carries what its aggregate's entry says of it, which
+ * another module that describes the class does not see; two that differ are. [mergeDefs] merges every
  * fragment's `$defs`, refusing semantically different definitions and deterministically choosing the most factored
  * (most defined `$ref`s, then lexicographically smallest source) representation so the merged Manifest is
  * order-independent and introduces no dangling `$ref`.
@@ -63,9 +65,8 @@ internal object SchemaEquivalence {
     )
 
     private class DefEntry(
-        val source: String,
+        val fragment: ManifestFragment,
         val schema: Any?,
-        val defs: Map<String, Any?>,
         val refCount: Int,
     )
 
@@ -76,13 +77,14 @@ internal object SchemaEquivalence {
 
     /**
      * Merges the `$defs` of [fragments] sorted by key, reporting each semantic conflict to [onConflict] with the key,
-     * the previous source and the conflicting fragment's source. When two fragments declare semantically equivalent
-     * definitions for one key, keeps the one with more defined `$ref`s (breaking ties by source name), so the result
-     * is independent of fragment order and preserves every referenced definition.
+     * the fragment that defined it first and the one that conflicts. When two fragments declare semantically equivalent
+     * definitions for one key, keeps the one with more defined `$ref`s (breaking ties by source name), with the
+     * description of the other when it has none, so the result is independent of fragment order and preserves every
+     * referenced definition.
      */
     fun mergeDefs(
         fragments: List<ManifestFragment>,
-        onConflict: (key: String, previousSource: String, currentSource: String) -> Unit,
+        onConflict: (key: String, previous: ManifestFragment, current: ManifestFragment) -> Unit,
     ): Map<String, Any?> {
         val entries = LinkedHashMap<String, DefEntry>()
         fragments.forEach { fragment ->
@@ -90,18 +92,47 @@ internal object SchemaEquivalence {
             fragmentDefs.forEach { (key, schema) ->
                 val existing = entries[key]
                 if (existing == null) {
-                    entries[key] = DefEntry(fragment.source, schema, fragmentDefs, definedRefCount(schema, fragmentDefs))
-                } else if (!equivalent(existing.schema, existing.defs, schema, fragmentDefs)) {
-                    onConflict(key, existing.source, fragment.source)
+                    entries[key] = DefEntry(fragment, schema, definedRefCount(schema, fragmentDefs))
+                } else if (!equivalent(existing.schema, existing.fragment.manifest.defs, schema, fragmentDefs)) {
+                    onConflict(key, existing.fragment, fragment)
                 } else {
                     val refs = definedRefCount(schema, fragmentDefs)
-                    if (refs > existing.refCount || (refs == existing.refCount && fragment.source < existing.source)) {
-                        entries[key] = DefEntry(fragment.source, schema, fragmentDefs, refs)
-                    }
+                    val first = existing.fragment.source
+                    entries[key] =
+                        if (refs > existing.refCount || (refs == existing.refCount && fragment.source < first)) {
+                            DefEntry(fragment, described(schema, existing.schema), refs)
+                        } else {
+                            DefEntry(existing.fragment, described(existing.schema, schema), existing.refCount)
+                        }
                 }
             }
         }
         return entries.mapValuesTo(sortedMapOf()) { it.value.schema }
+    }
+
+    /** [schema] with the description of [other], which describes the same, when it has none of its own. */
+    private fun described(schema: Any?, other: Any?): Any? {
+        val description = (other as? Map<*, *>)?.get(DESCRIPTION)
+        return if (schema !is Map<*, *> || description == null || DESCRIPTION in schema) {
+            schema
+        } else {
+            schema + (DESCRIPTION to description)
+        }
+    }
+
+    /**
+     * What two modules' fragments [previous] and [current] do not agree on under one [key]: which class it is, when they
+     * name two, which neither module's build sees alone; else how the one class is described.
+     */
+    fun conflictOf(key: String, previous: ManifestFragment, current: ManifestFragment): String {
+        val classes = listOf(previous, current).mapNotNull { fragment ->
+            classNameOf(key, fragment.manifest.defs)?.let { it to fragment.source }
+        }
+        if (classes.distinctBy { it.first }.size < 2) {
+            return "schema $key differs between ${previous.source} and ${current.source}"
+        }
+        return "schema $key is ${classes.joinToString(" and ") { (type, source) -> "$type in $source" }}, two classes " +
+            "of one name in a context: $SAME_NAME_ADVICE"
     }
 
     /** Whether [left] (in [leftDefs]) and [right] (in [rightDefs]) describe the same schema after resolving `$ref`s. */
@@ -130,9 +161,12 @@ internal object SchemaEquivalence {
             if ((leftExpanded.dereferenced || rightExpanded.dereferenced) && !visited.add(leftSchema to rightSchema)) {
                 return true
             }
-            if (leftSchema.size != rightSchema.size) return false
-            return leftSchema.entries.all { (rawKey, leftValue) ->
-                rawKey in rightSchema && equalKeyword(rawKey.toString(), leftValue, rightSchema[rawKey])
+            return (leftSchema.keys + rightSchema.keys).all { rawKey ->
+                if (rawKey in leftSchema && rawKey in rightSchema) {
+                    equalKeyword(rawKey.toString(), leftSchema[rawKey], rightSchema[rawKey])
+                } else {
+                    rawKey == DESCRIPTION
+                }
             }
         }
 

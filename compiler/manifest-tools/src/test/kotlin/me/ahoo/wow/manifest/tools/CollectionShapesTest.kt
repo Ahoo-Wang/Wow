@@ -65,7 +65,7 @@ class CollectionShapesTest {
     fun `each collection shape should be an array of its elements, a set's unique`() {
         val completed = introspector.complete(stateFragment(BadgesState::class.java))
         val properties = defOf(completed, BadgesState::class.java)["properties"] as Map<*, *>
-        val badges = mapOf("type" to "array", "items" to mapOf("\$ref" to schemaRef("shop.plan.Badge")))
+        val badges = mapOf("type" to "array", "items" to mapOf("\$ref" to schemaRef("shop.CollectionShapesTest.Badge")))
         listOf(
             "list", "collection", "arrayList", "queue", "deque", "kotlinDeque", "array", "extended", "iterable",
             "mutableIterable",
@@ -75,7 +75,7 @@ class CollectionShapesTest {
         }
         properties["iterableOrNull"].assert().isEqualTo(badges + ("type" to listOf("array", "null")))
         properties["sequence"].assert().isEqualTo(mapOf("type" to "array", "items" to mapOf("type" to "string")))
-        completed.defs.keys.assert().containsExactlyInAnyOrder("shop.plan", "shop.plan.Badge")
+        completed.defs.keys.assert().containsExactlyInAnyOrder("shop.plan", "shop.CollectionShapesTest.Badge")
     }
 
     @Test

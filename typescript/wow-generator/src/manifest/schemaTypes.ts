@@ -11,15 +11,12 @@
  * limitations under the License.
  */
 
-import {
-  pascalCase,
-  resolvePropertyName,
-  toTypeIdentifier,
-} from '../naming/naming';
+import { resolvePropertyName } from '../naming/naming';
 import { type JsonSchema, isObject, schemaKey, typesOf } from './document';
 import type { PropertyModel } from './model';
 import { errorConstantName } from './names';
 import { TEXT_NUMBER_FORMATS } from './textNumbers';
+import { packagesOf, qualifiedName } from './typeNames';
 import { compound, doc, join, literal } from './typeText';
 import { declaredNames, isWriteOnly, writeOnlyNames } from './writeOnly';
 
@@ -41,7 +38,7 @@ const SCHEMA_VALUE_KEYS: ReadonlySet<string> = new Set([
  * spelled like `const`, `enum`, `default` or `$ref` — to subschemas
  * (`src/openapi/references.ts`, `SchemaWalk.kt`, #8727).
  */
-const SCHEMA_NAMED_MAP_KEYS: ReadonlySet<string> = new Set([
+export const SCHEMA_NAMED_MAP_KEYS: ReadonlySet<string> = new Set([
   'properties',
   'patternProperties',
   'dependentSchemas',
@@ -50,7 +47,7 @@ const SCHEMA_NAMED_MAP_KEYS: ReadonlySet<string> = new Set([
   'definitions',
 ]);
 
-function holdsSchemaValues(keyword: string): boolean {
+export function holdsSchemaValues(keyword: string): boolean {
   return SCHEMA_VALUE_KEYS.has(keyword) || keyword.startsWith('x-wow-');
 }
 
@@ -137,23 +134,7 @@ export class SchemaTypes {
     for (let depth = 0; pending.size > 0; depth++) {
       const byName = new Map<string, string[]>();
       for (const key of pending.keys()) {
-        // A parameterized key is named by its class, then `Of` and its arguments' names.
-        const open = key.indexOf('(');
-        const segments = (open < 0 ? key : key.slice(0, open)).split('.');
-        const preferred = preferredNames?.get(key);
-        const simple =
-          preferred !== undefined
-            ? [preferred]
-            : segments[segments.length - 1].split('$');
-        const qualifier = segments.slice(
-          Math.max(0, segments.length - 1 - depth),
-          segments.length - 1,
-        );
-        const name = toTypeIdentifier(
-          [...qualifier, ...simple, ...argumentParts(key)].map(part =>
-            /^[a-z]/.test(part) ? pascalCase(part) : part,
-          ),
-        );
+        const name = qualifiedName(key, depth, preferredNames);
         byName.set(name, [...(byName.get(name) ?? []), key]);
       }
       const taken = new Set([...reserved, ...this.names.values()]);
@@ -794,52 +775,6 @@ export class SchemaTypes {
     }
     return into;
   }
-}
-
-/** How many packages qualify `key`'s class: those of a parameterized key's class, not of its arguments. */
-function packagesOf(key: string): number {
-  const open = key.indexOf('(');
-  return (open < 0 ? key : key.slice(0, open)).split('.').length - 1;
-}
-
-/**
- * The parts of a parameterized key's name that follow its class's: `Of`, then
- * each argument's simple name, nested arguments in their place, several
- * joined by `And`, nullability (`?`) left out. `a.Node(java.lang.String)`
- * gives `Of String` (`NodeOfString`), `a.b.Page(a.b.Item)` `Of Item`, and
- * `java.util.Map(java.lang.String,java.util.List(a.Item?))`
- * `Of String And List Of Item` (`MapOfStringAndListOfItem`), so two
- * arguments never read as one nested name; a plain key gives none.
- */
-function argumentParts(key: string): string[] {
-  const parts: string[] = [];
-  let at = key.indexOf('(');
-  if (at < 0) return parts;
-  /** The arguments in parentheses at `at`, `at` left after the closing one. */
-  const typeArguments = (): void => {
-    at += 1;
-    parts.push('Of');
-    for (let first = true; at < key.length && key[at] !== ')';) {
-      if (key[at] === ',') {
-        at += 1;
-        continue;
-      }
-      if (!first) parts.push('And');
-      first = false;
-      typeArgument();
-    }
-    at += 1;
-  };
-  /** One argument at `at`: its simple name, then its own arguments. */
-  const typeArgument = (): void => {
-    const start = at;
-    while (at < key.length && !'(),?'.includes(key[at])) at += 1;
-    parts.push(...key.slice(start, at).trim().split('.').pop()!.split('$'));
-    if (key[at] === '(') typeArguments();
-    if (key[at] === '?') at += 1;
-  };
-  typeArguments();
-  return parts;
 }
 
 /**

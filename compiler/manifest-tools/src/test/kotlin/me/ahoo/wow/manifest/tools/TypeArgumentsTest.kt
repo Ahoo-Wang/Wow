@@ -122,8 +122,8 @@ class TypeArgumentsTest {
             Submit::class.java
         ).assert().isEqualTo(command)
 
-        val nullableBox = "audit.item.Box(String?)"
-        val strictBox = "audit.item.Box(String)"
+        val nullableBox = "audit.TypeArgumentsTest.Box(String?)"
+        val strictBox = "audit.TypeArgumentsTest.Box(String)"
         property("audit.item.Submit", "nullable").assert().isEqualTo(ref(nullableBox))
         property("audit.item.Submit", "strict").assert().isEqualTo(ref(strictBox))
         property(nullableBox, "value").assert().isEqualTo(mapOf("type" to listOf("string", "null")))
@@ -249,7 +249,7 @@ class TypeArgumentsTest {
                 "items" to mapOf(
                     "type" to "object",
                     "additionalProperties" to mapOf(
-                        "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef("shop.box.Reading"))),
+                        "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef("shop.TypeArgumentsTest.Reading"))),
                     ),
                 ),
             ),
@@ -267,7 +267,7 @@ class TypeArgumentsTest {
         completed.defs.keys.assert().containsExactlyInAnyOrder(
             "shop.shelf",
             "shop.box",
-            "shop.box.Reading",
+            "shop.TypeArgumentsTest.Reading",
         )
     }
 }

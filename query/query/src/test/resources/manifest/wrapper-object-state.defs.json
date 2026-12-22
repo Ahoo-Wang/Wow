@@ -1,21 +1,5 @@
 {
-  "shop.plan" : {
-    "type" : "object",
-    "properties" : {
-      "main" : {
-        "$ref" : "#/$defs/shop.plan.NamedObjectShape"
-      },
-      "shapes" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/shop.plan.NamedObjectShape"
-        }
-      }
-    },
-    "required" : [ "main", "shapes" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShapes"
-  },
-  "shop.plan.NamedObjectShape" : {
+  "shop.NamedObjectShape" : {
     "anyOf" : [ {
       "type" : "object",
       "properties" : {
@@ -57,5 +41,21 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
     } ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape"
+  },
+  "shop.plan" : {
+    "type" : "object",
+    "properties" : {
+      "main" : {
+        "$ref" : "#/$defs/shop.NamedObjectShape"
+      },
+      "shapes" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/shop.NamedObjectShape"
+        }
+      }
+    },
+    "required" : [ "main", "shapes" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShapes"
   }
 }

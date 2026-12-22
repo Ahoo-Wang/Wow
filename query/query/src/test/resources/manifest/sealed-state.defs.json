@@ -1,21 +1,5 @@
 {
-  "shop.plan" : {
-    "type" : "object",
-    "properties" : {
-      "figures" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/shop.plan.Figure"
-        }
-      },
-      "main" : {
-        "$ref" : "#/$defs/shop.plan.Figure"
-      }
-    },
-    "required" : [ "figures", "main" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas"
-  },
-  "shop.plan.Figure" : {
+  "shop.SealedTypeSchemasTest.Figure" : {
     "anyOf" : [ {
       "allOf" : [ {
         "type" : "object",
@@ -70,5 +54,21 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
     } ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+  },
+  "shop.plan" : {
+    "type" : "object",
+    "properties" : {
+      "figures" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/shop.SealedTypeSchemasTest.Figure"
+        }
+      },
+      "main" : {
+        "$ref" : "#/$defs/shop.SealedTypeSchemasTest.Figure"
+      }
+    },
+    "required" : [ "figures", "main" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas"
   }
 }

@@ -206,7 +206,7 @@ class NeutralSchemaKeysPeerCollisionTest {
 
     @Test
     fun `peer subscription, schedule and transformsTo references never displace own-context keys`() {
-        val rewritten = NeutralSchemaKeys.rewrite(peerCollisionFragment(), ownDefs() + peerDefs()) { null }.manifest
+        val rewritten = NeutralSchemaKeys.rewrite(peerCollisionFragment(), ownDefs() + peerDefs()) { null }
         rewritten.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
 
         // Own-context types keep their clean unsuffixed keys in the fragment even when peer packages sort earlier.
@@ -216,12 +216,12 @@ class NeutralSchemaKeysPeerCollisionTest {
             .assert().isEqualTo("com.example.workorder.api.Page")
         (rewritten.defs.getValue("work-order.FilterKind") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.workorder.api.FilterKind")
-        (rewritten.defs.getValue("work-order.work_order.OrderLine") as Map<*, *>)[CLASS_KEYWORD]
+        (rewritten.defs.getValue("work-order.OrderLine") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.workorder.api.OrderLine")
-        (rewritten.defs.getValue("work-order.work_order.AdjustReason") as Map<*, *>)[CLASS_KEYWORD]
+        (rewritten.defs.getValue("work-order.AdjustReason") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.workorder.api.AdjustReason")
-        // A shared class used by one own aggregate and a peer event stays owned by that aggregate.
-        (rewritten.defs.getValue("work-order.work_order.Money") as Map<*, *>)[CLASS_KEYWORD]
+        // A class an own aggregate and a peer event both hold is the context's.
+        (rewritten.defs.getValue("work-order.Money") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.common.Money")
 
         // Colliding peer-only types take the displaced keys in the fragment.
@@ -231,9 +231,9 @@ class NeutralSchemaKeysPeerCollisionTest {
             .assert().isEqualTo("com.example.wms.api.Page")
         (rewritten.defs.getValue("work-order.FilterKind_2") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.wms.api.FilterKind")
-        (rewritten.defs.getValue("work-order.work_order.OrderLine_2") as Map<*, *>)[CLASS_KEYWORD]
+        (rewritten.defs.getValue("work-order.OrderLine_2") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.wms.api.OrderLine")
-        (rewritten.defs.getValue("work-order.work_order.MountAdjust.AdjustReason") as Map<*, *>)[CLASS_KEYWORD]
+        (rewritten.defs.getValue("work-order.AdjustReason_2") as Map<*, *>)[CLASS_KEYWORD]
             .assert().isEqualTo("com.example.wms.api.AdjustReason")
 
         // After manifest assembly resolves peer references, peer copies are pruned with zero orphaned _2 keys.
@@ -253,9 +253,9 @@ class NeutralSchemaKeysPeerCollisionTest {
             "work-order.InventoryType",
             "work-order.Page(String)",
             "work-order.FilterKind",
-            "work-order.work_order.OrderLine",
-            "work-order.work_order.AdjustReason",
-            "work-order.work_order.Money",
+            "work-order.OrderLine",
+            "work-order.AdjustReason",
+            "work-order.Money",
         )
         val context = assembled.contexts.single()
         val saga = context.subscriptions.single()

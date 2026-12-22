@@ -29,6 +29,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 object SchemaWalk {
+    private const val REF = "\$ref"
+
     /**
      * Subschema children directly below keyword [key] of a schema object: empty for value-holding keywords, the map's
      * values for named schema maps, and [value] itself otherwise.
@@ -59,6 +61,29 @@ object SchemaWalk {
         }
         visit(node)
     }
+
+    /**
+     * The schema [node] with every `$ref` to a definition [keys] renames naming the key it gives; a value the schema
+     * holds, and a reference to any other definition, are left as they are.
+     */
+    fun renamed(node: Any?, keys: Map<String, String>): Any? = when (node) {
+        is Map<*, *> -> node.entries.associate { (rawKey, value) ->
+            val keyword = rawKey.toString()
+            keyword to when {
+                keyword == REF && value is String -> renamedRef(value, keys)
+                SensitiveSchemas.holdsValues(keyword) -> value
+                keyword in SensitiveSchemas.NAMED && value is Map<*, *> ->
+                    value.entries.associate { (member, schema) -> member.toString() to renamed(schema, keys) }
+                else -> renamed(value, keys)
+            }
+        }
+        is List<*> -> node.map { renamed(it, keys) }
+        else -> node
+    }
+
+    /** The schema reference [ref] naming the key [keys] gives its definition; itself when it gives none. */
+    fun renamedRef(ref: String, keys: Map<String, String>): String =
+        if (Manifest.isSchemaRef(ref)) keys[Manifest.schemaKey(ref)]?.let(Manifest::schemaRef) ?: ref else ref
 
     /** The keys of `$defs` referenced directly by [node]'s subschemas ([schemaRefs]). */
     fun refKeys(node: Any?): Set<String> = schemaRefs(node).mapTo(LinkedHashSet(), Manifest::schemaKey)
@@ -123,4 +148,16 @@ object SchemaWalk {
         }
         return visit(node)
     }
+}
+
+/** This service route with every reference of its parameters, its request and its response [SchemaWalk.renamed]. */
+@InternalWowApi
+fun ServiceRouteManifest.renamed(keys: Map<String, String>): ServiceRouteManifest {
+    @Suppress("UNCHECKED_CAST")
+    fun renamed(schema: Map<String, Any?>) = SchemaWalk.renamed(schema, keys) as Map<String, Any?>
+    return copyWith(
+        parameters = parameters.map { it.copyWith(schema = renamed(it.schema)) },
+        request = request?.let(::renamed),
+        response = response?.let(::renamed),
+    )
 }

@@ -3,12 +3,6 @@
 
 /** Typed wording lookup keys for the string enumerations of `analytics-catalog`: named enum types (`<TypeName>`) and inline enum properties (`<TypeName>.<property>`, nested through inline objects and arrays). Reference these constants or {@link AnalyticsCatalogEnumWordingKey} so schema renames or nested-object extractions fail at TypeScript compile time. */
 export const AnalyticsCatalogEnumWordingKeys = {
-  /** Values: `'command' | 'project' | 'react' | 'saga' | 'system'` */
-  ANALYTICS_CATALOG_COMMAND_RESULT__FUNCTION__KIND: 'AnalyticsCatalogCommandResult.function.kind',
-  /** Values: `'succeeded' | 'rejected' | 'failed'` */
-  ANALYTICS_CATALOG_COMMAND_RESULT__STATUS: 'AnalyticsCatalogCommandResult.status',
-  /** Values: `'accepted' | 'committed' | 'handled'` */
-  ANALYTICS_CATALOG_HOP__STAGE: 'AnalyticsCatalogHop.stage',
   /** Values: `'PRIMARY' | 'INNER' | 'LEFT'` */
   DATASET_ARTIFACT__ACCESS_SOURCES__ROLE: 'DatasetArtifact.accessSources.role',
   /** Values: `'SUM' | 'COUNT' | 'MIN' | 'MAX'` */
@@ -29,6 +23,12 @@ export const AnalyticsCatalogEnumWordingKeys = {
   SOURCE_STATE__KIND: 'SourceState.kind',
   /** Values: `'DRAFT' | 'REVIEWED' | 'ADOPTED'` */
   SOURCE_STATE__STATUS: 'SourceState.status',
+  /** Values: `'command' | 'project' | 'react' | 'saga' | 'system'` */
+  WOW_COMMAND_RESULT__FUNCTION__KIND: 'WowCommandResult.function.kind',
+  /** Values: `'succeeded' | 'rejected' | 'failed'` */
+  WOW_COMMAND_RESULT__STATUS: 'WowCommandResult.status',
+  /** Values: `'accepted' | 'committed' | 'handled'` */
+  WOW_HOP__STAGE: 'WowHop.stage',
 } as const;
 
 /** A string-enumeration wording lookup key of `analytics-catalog`. */

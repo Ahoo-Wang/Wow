@@ -66,7 +66,7 @@ object ManifestOpenApi {
      * neutral model names.
      */
     fun write(served: Manifest, options: OpenApiOptions = OpenApiOptions.of()): Map<String, Any?> {
-        val manifest = PublicCommands.of(served.withoutClassNames())
+        val manifest = PublicCommands.of(served).withoutClassNames()
         // A lifecycle command's body the Manifest holds (keyed by its name) is the Manifest's, in place of the
         // framework's; the framework's describes the other system commands' bodies, with their bounds.
         val framework = WowSchemas.all().filterKeys { it !in WowSchemas.LIFECYCLE || it !in manifest.defs }

@@ -161,17 +161,17 @@ class ReferencePointersTest {
     fun `a completed fragment and the context's contract should keep the schema of every class they refer to`() {
         dangling(completed).assert().isEmpty()
         completed.defs.keys.assert().contains(
-            "ordering.StockReserved",
-            "ordering.ReserveStock",
-            "ordering.ExpireReservation",
-            "ordering.order.RecountStock",
+            "$KEY.StockReserved",
+            "$KEY.ReserveStock",
+            "$KEY.ExpireReservation",
+            "$KEY.RecountStock",
         )
         // Without peer contracts at hand, undecided peer references stay by class with their schemas so none dangle.
         val contractWithoutPeers = PeerContracts.contractOf(listOf(completed))
         dangling(contractWithoutPeers).assert().isEmpty()
         val sagaWithoutPeers = contractWithoutPeers.contexts.single().subscriptions.single()
-        sagaWithoutPeers.derives.assert().containsExactly(Manifest.schemaRef("ordering.ReserveStock"))
-        sagaWithoutPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
+        sagaWithoutPeers.derives.assert().containsExactly(Manifest.schemaRef("$KEY.ReserveStock"))
+        sagaWithoutPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("$KEY.StockReserved"))
 
         // With peer contracts available, peer command references resolve to wire names and drop their redundant schemas (#9260).
         val contractWithPeers = PeerContracts.contractOf(listOf(completed), peers = listOf(inventory()))
@@ -180,10 +180,10 @@ class ReferencePointersTest {
         sagaWithPeers.derives.assert().containsExactly("inventory.stock.ReserveStock")
         sagaWithPeers.calls.assert().containsExactly("inventory.stock.ReserveStock")
         sagaWithPeers.committed.assert().containsExactly("inventory.stock.ReserveStock")
-        sagaWithPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
+        sagaWithPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("$KEY.StockReserved"))
         contractWithPeers.defs.keys.assert()
-            .contains("ordering.StockReserved")
-            .doesNotContain("ordering.ReserveStock")
+            .contains("$KEY.StockReserved")
+            .doesNotContain("$KEY.ReserveStock")
     }
 
     @Test
@@ -195,13 +195,13 @@ class ReferencePointersTest {
         saga.source.context.assert().isEqualTo("inventory")
         saga.source.eventSchemas.assert().isEmpty()
         // No contract decides them: they stay the references of their classes, with their schemas.
-        saga.schedules.assert().containsExactly(Manifest.schemaRef("ordering.ExpireReservation"))
+        saga.schedules.assert().containsExactly(Manifest.schemaRef("$KEY.ExpireReservation"))
         service.contexts.single().aggregates.single().schedules.assert()
-            .containsExactly(Manifest.schemaRef("ordering.order.RecountStock"))
+            .containsExactly(Manifest.schemaRef("$KEY.RecountStock"))
         service.defs.keys.assert()
-            .contains("ordering.ExpireReservation", "ordering.order.RecountStock")
+            .contains("$KEY.ExpireReservation", "$KEY.RecountStock")
             // The peer's own schemas are its contract's to publish.
-            .doesNotContain("ordering.ReserveStock", "ordering.StockReserved")
+            .doesNotContain("$KEY.ReserveStock", "$KEY.StockReserved")
     }
 
     @Test
@@ -211,6 +211,11 @@ class ReferencePointersTest {
         service.contexts.single().subscriptions.single().schedules.assert()
             .containsExactly("inventory.stock.ExpireReservation")
         service.contexts.single().aggregates.single().schedules.assert().containsExactly("inventory.stock.RecountStock")
-        service.defs.keys.assert().doesNotContain("ordering.ExpireReservation", "ordering.order.RecountStock")
+        service.defs.keys.assert().doesNotContain("$KEY.ExpireReservation", "$KEY.RecountStock")
+    }
+
+    private companion object {
+        /** What precedes a class of this file in its key. */
+        const val KEY = "ordering.ReferencePointersTest"
     }
 }

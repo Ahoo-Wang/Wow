@@ -118,9 +118,9 @@ class JacksonTreeSchemasTest {
         val completed = SchemaIntrospector(javaClass.classLoader, mapOf(ObjectNode::class.java.name to declared))
             .complete(fragment(TreeState::class.java))
         val state = properties(completed, TreeState::class.java)
-        val reference = mapOf("\$ref" to schemaRef("shop.plan.ObjectNode"))
+        val reference = mapOf("\$ref" to schemaRef("shop.ObjectNode"))
         state["payload"].assert().isEqualTo(reference)
-        (completed.defs.getValue("shop.plan.ObjectNode") as Map<*, *>)["properties"].assert()
+        (completed.defs.getValue("shop.ObjectNode") as Map<*, *>)["properties"].assert()
             .isEqualTo(mapOf("kind" to mapOf("type" to "string")))
         state["rows"].assert().isEqualTo(array)
     }

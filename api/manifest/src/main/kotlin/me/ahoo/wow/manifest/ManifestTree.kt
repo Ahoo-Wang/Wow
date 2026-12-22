@@ -35,10 +35,10 @@ import java.math.BigDecimal
  * when it is `OWNER`, the default, its `idSource` when it is `ASSIGNED`, the default, its `retired` events and its
  * `access` attributes when it has none, an access attribute's `multiple` when false, and the `requires` of the
  * Manifest, a context or an aggregate when it has none (written sorted and distinct, so the Manifest is byte-stable).
- * Names and error codes follow one grammar each (the schema's `pattern`s), a `$defs` key is a neutral model name
- * (`shop.cart`, `shop.cart.AddItem`, `shop.cart.Page(shop.cart.Item?)`) with the JVM binary class name in
- * `x-wow-class` alone, and a nullable reference is `anyOf` of `{"type": "null"}` and its `$ref`: Guide › The
- * Manifest and Compatibility gives each.
+ * Names and error codes follow one grammar each (the schema's `pattern`s), a `$defs` key is a neutral model name that
+ * says what the definition is and never who uses it (`shop.cart`, `shop.cart.AddItem`, `shop.Page(shop.Item?)`,
+ * `wow.result.CommandResult`), with the JVM binary class name in `x-wow-class` alone, and a nullable reference is
+ * `anyOf` of `{"type": "null"}` and its `$ref`: Guide › The Manifest and Compatibility gives each.
  */
 object ManifestTree {
     private const val DEFS = "\$defs"

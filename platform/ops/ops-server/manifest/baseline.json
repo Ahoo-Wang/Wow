@@ -555,174 +555,7 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "ops.parked" : {
-      "type" : "object",
-      "properties" : {
-        "aggregate" : {
-          "$ref" : "#/$defs/ops.parked.EntryAggregate"
-        },
-        "context" : {
-          "type" : "string"
-        },
-        "errorType" : {
-          "type" : "string"
-        },
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "fromPosition" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
-        "fromVersion" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "lastRetryAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "nextRetryAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "outcome" : {
-          "type" : [ "string", "null" ]
-        },
-        "reason" : {
-          "type" : "string"
-        },
-        "recordedAt" : {
-          "type" : "integer",
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "recoverable" : {
-          "type" : "string"
-        },
-        "refusalCode" : {
-          "type" : [ "string", "null" ]
-        },
-        "refusalReason" : {
-          "type" : [ "string", "null" ]
-        },
-        "refusedAction" : {
-          "type" : [ "string", "null" ]
-        },
-        "request" : {
-          "type" : [ "string", "null" ]
-        },
-        "requested" : {
-          "type" : [ "string", "null" ]
-        },
-        "resolved" : {
-          "type" : "boolean",
-          "readOnly" : true
-        },
-        "resolvedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "retries" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "retrySpec" : {
-          "$ref" : "#/$defs/ops.parked.EntryRetrySpec"
-        },
-        "service" : {
-          "type" : "string"
-        },
-        "skipOnly" : {
-          "type" : "boolean"
-        },
-        "status" : {
-          "type" : "string"
-        },
-        "subscription" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "reason", "recordedAt", "recoverable", "resolved", "retries", "retrySpec", "service", "skipOnly", "status", "subscription" ],
-      "x-wow-class" : "me.ahoo.wow.ops.domain.parked.ParkedState"
-    },
-    "ops.parked.ActionRefused" : {
-      "type" : "object",
-      "properties" : {
-        "action" : {
-          "type" : "string"
-        },
-        "code" : {
-          "type" : "string"
-        },
-        "reason" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "action", "code", "reason" ],
-      "title" : "An action was refused",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ActionRefused"
-    },
-    "ops.parked.ApplyRetrySpec" : {
-      "type" : "object",
-      "properties" : {
-        "claimTtl" : {
-          "type" : [ "string", "null" ]
-        },
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
-        "initialBackoff" : {
-          "type" : [ "string", "null" ]
-        },
-        "maxRetries" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int32",
-          "minimum" : 0
-        }
-      },
-      "title" : "Apply a retry spec to a parked entry",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpec"
-    },
-    "ops.parked.ApplyRetrySpecRequested" : {
-      "type" : "object",
-      "properties" : {
-        "claimTtl" : {
-          "type" : [ "string", "null" ]
-        },
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "initialBackoff" : {
-          "type" : [ "string", "null" ]
-        },
-        "maxRetries" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int32"
-        }
-      },
-      "required" : [ "failedAt" ],
-      "title" : "A retry spec was requested",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested"
-    },
-    "ops.parked.EntryAggregate" : {
+    "ops.EntryAggregate" : {
       "type" : "object",
       "properties" : {
         "context" : {
@@ -741,7 +574,7 @@
       "required" : [ "context", "id", "name", "tenantId" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.EntryAggregate"
     },
-    "ops.parked.EntryRetrySpec" : {
+    "ops.EntryRetrySpec" : {
       "type" : "object",
       "properties" : {
         "applied" : {
@@ -761,41 +594,11 @@
       "required" : [ "claimTtl", "initialBackoff", "maxRetries" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.EntryRetrySpec"
     },
-    "ops.parked.MarkRecoverable" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
-        "recoverable" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "recoverable" ],
-      "title" : "Mark a parked entry recoverable or not",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverable"
-    },
-    "ops.parked.MarkRecoverableRequested" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "recoverable" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "failedAt", "recoverable" ],
-      "title" : "A recoverable mark was requested",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverableRequested"
-    },
-    "ops.parked.ParkedEntry" : {
+    "ops.ParkedEntry" : {
       "type" : "object",
       "properties" : {
         "aggregate" : {
-          "$ref" : "#/$defs/ops.parked.EntryAggregate"
+          "$ref" : "#/$defs/ops.EntryAggregate"
         },
         "context" : {
           "type" : "string"
@@ -838,7 +641,7 @@
           "format" : "int32"
         },
         "retrySpec" : {
-          "$ref" : "#/$defs/ops.parked.EntryRetrySpec"
+          "$ref" : "#/$defs/ops.EntryRetrySpec"
         },
         "service" : {
           "type" : "string"
@@ -856,234 +659,7 @@
       "required" : [ "aggregate", "context", "failedAt", "fromVersion", "reason", "recordedAt", "retrySpec", "service", "status", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedEntry"
     },
-    "ops.parked.ParkedRecorded" : {
-      "type" : "object",
-      "properties" : {
-        "entry" : {
-          "$ref" : "#/$defs/ops.parked.ParkedEntry"
-        }
-      },
-      "required" : [ "entry" ],
-      "title" : "A parked entry was recorded",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedRecorded"
-    },
-    "ops.parked.ParkedResolved" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
-        "outcome" : {
-          "type" : "string"
-        },
-        "resolvedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        }
-      },
-      "required" : [ "outcome", "resolvedAt" ],
-      "title" : "A parked entry was resolved",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolved"
-    },
-    "ops.parked.RecordActionRefused" : {
-      "type" : "object",
-      "properties" : {
-        "action" : {
-          "type" : "string"
-        },
-        "code" : {
-          "type" : "string"
-        },
-        "reason" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "action", "code", "reason" ],
-      "title" : "Record an action the owning service refused",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordActionRefused"
-    },
-    "ops.parked.RecordParked" : {
-      "type" : "object",
-      "properties" : {
-        "entry" : {
-          "$ref" : "#/$defs/ops.parked.ParkedEntry"
-        }
-      },
-      "required" : [ "entry" ],
-      "title" : "Record a parked entry",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordParked"
-    },
-    "ops.parked.RecordResolved" : {
-      "type" : "object",
-      "properties" : {
-        "resolution" : {
-          "type" : "object",
-          "properties" : {
-            "aggregate" : {
-              "$ref" : "#/$defs/ops.parked.EntryAggregate"
-            },
-            "context" : {
-              "type" : "string"
-            },
-            "failedAt" : {
-              "type" : [ "integer", "null" ],
-              "format" : "int64"
-            },
-            "outcome" : {
-              "type" : "string"
-            },
-            "resolvedAt" : {
-              "type" : "integer",
-              "format" : "int64"
-            },
-            "service" : {
-              "type" : "string"
-            },
-            "subscription" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "aggregate", "context", "outcome", "resolvedAt", "service", "subscription" ],
-          "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolution"
-        }
-      },
-      "required" : [ "resolution" ],
-      "title" : "Record a resolved entry",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordResolved"
-    },
-    "ops.parked.Retry" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
-        "reason" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "title" : "Retry a parked entry",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.Retry"
-    },
-    "ops.parked.RetryRequested" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "reason" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "failedAt" ],
-      "title" : "A retry was requested",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RetryRequested"
-    },
-    "ops.parked.Skip" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "reason" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "failedAt" ],
-      "title" : "Skip a parked entry",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.Skip"
-    },
-    "ops.parked.SkipRequested" : {
-      "type" : "object",
-      "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "reason" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "failedAt" ],
-      "title" : "A skip was requested",
-      "x-wow-class" : "me.ahoo.wow.ops.api.parked.SkipRequested"
-    },
-    "ops.topology" : {
-      "type" : "object",
-      "properties" : {
-        "context" : {
-          "$ref" : "#/$defs/ops.topology.TopologyContext"
-        },
-        "digest" : {
-          "type" : "string"
-        },
-        "removed" : {
-          "type" : "boolean",
-          "readOnly" : true
-        },
-        "removedReason" : {
-          "type" : [ "string", "null" ]
-        },
-        "service" : {
-          "type" : "string"
-        },
-        "status" : {
-          "type" : "string"
-        },
-        "syncedAt" : {
-          "type" : "integer",
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "version" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "context", "digest", "removed", "service", "status", "syncedAt" ],
-      "x-wow-class" : "me.ahoo.wow.ops.domain.topology.TopologyState"
-    },
-    "ops.topology.RemoveTopology" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "title" : "Remove a bounded context from the topology",
-      "x-wow-class" : "me.ahoo.wow.ops.api.topology.RemoveTopology"
-    },
-    "ops.topology.SyncTopology" : {
-      "type" : "object",
-      "properties" : {
-        "context" : {
-          "$ref" : "#/$defs/ops.topology.TopologyContext"
-        },
-        "digest" : {
-          "type" : "string",
-          "minLength" : 1
-        },
-        "service" : {
-          "type" : "string",
-          "minLength" : 1
-        },
-        "syncedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
-        "version" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "context", "digest", "service", "syncedAt" ],
-      "title" : "Sync a bounded context's static topology",
-      "x-wow-class" : "me.ahoo.wow.ops.api.topology.SyncTopology"
-    },
-    "ops.topology.TopologyContext" : {
+    "ops.TopologyContext" : {
       "type" : "object",
       "properties" : {
         "aggregates" : {
@@ -1314,6 +890,430 @@
       "required" : [ "name" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyContext"
     },
+    "ops.parked" : {
+      "type" : "object",
+      "properties" : {
+        "aggregate" : {
+          "$ref" : "#/$defs/ops.EntryAggregate"
+        },
+        "context" : {
+          "type" : "string"
+        },
+        "errorType" : {
+          "type" : "string"
+        },
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "fromPosition" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "fromVersion" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "lastRetryAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "nextRetryAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "outcome" : {
+          "type" : [ "string", "null" ]
+        },
+        "reason" : {
+          "type" : "string"
+        },
+        "recordedAt" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "recoverable" : {
+          "type" : "string"
+        },
+        "refusalCode" : {
+          "type" : [ "string", "null" ]
+        },
+        "refusalReason" : {
+          "type" : [ "string", "null" ]
+        },
+        "refusedAction" : {
+          "type" : [ "string", "null" ]
+        },
+        "request" : {
+          "type" : [ "string", "null" ]
+        },
+        "requested" : {
+          "type" : [ "string", "null" ]
+        },
+        "resolved" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "resolvedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "retries" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "retrySpec" : {
+          "$ref" : "#/$defs/ops.EntryRetrySpec"
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "skipOnly" : {
+          "type" : "boolean"
+        },
+        "status" : {
+          "type" : "string"
+        },
+        "subscription" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "reason", "recordedAt", "recoverable", "resolved", "retries", "retrySpec", "service", "skipOnly", "status", "subscription" ],
+      "x-wow-class" : "me.ahoo.wow.ops.domain.parked.ParkedState"
+    },
+    "ops.parked.ActionRefused" : {
+      "type" : "object",
+      "properties" : {
+        "action" : {
+          "type" : "string"
+        },
+        "code" : {
+          "type" : "string"
+        },
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "action", "code", "reason" ],
+      "title" : "An action was refused",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ActionRefused"
+    },
+    "ops.parked.ApplyRetrySpec" : {
+      "type" : "object",
+      "properties" : {
+        "claimTtl" : {
+          "type" : [ "string", "null" ]
+        },
+        "failedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "initialBackoff" : {
+          "type" : [ "string", "null" ]
+        },
+        "maxRetries" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32",
+          "minimum" : 0
+        }
+      },
+      "title" : "Apply a retry spec to a parked entry",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpec"
+    },
+    "ops.parked.ApplyRetrySpecRequested" : {
+      "type" : "object",
+      "properties" : {
+        "claimTtl" : {
+          "type" : [ "string", "null" ]
+        },
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "initialBackoff" : {
+          "type" : [ "string", "null" ]
+        },
+        "maxRetries" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        }
+      },
+      "required" : [ "failedAt" ],
+      "title" : "A retry spec was requested",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested"
+    },
+    "ops.parked.MarkRecoverable" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "recoverable" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "recoverable" ],
+      "title" : "Mark a parked entry recoverable or not",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverable"
+    },
+    "ops.parked.MarkRecoverableRequested" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "recoverable" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "failedAt", "recoverable" ],
+      "title" : "A recoverable mark was requested",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverableRequested"
+    },
+    "ops.parked.ParkedRecorded" : {
+      "type" : "object",
+      "properties" : {
+        "entry" : {
+          "$ref" : "#/$defs/ops.ParkedEntry"
+        }
+      },
+      "required" : [ "entry" ],
+      "title" : "A parked entry was recorded",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedRecorded"
+    },
+    "ops.parked.ParkedResolved" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "outcome" : {
+          "type" : "string"
+        },
+        "resolvedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "required" : [ "outcome", "resolvedAt" ],
+      "title" : "A parked entry was resolved",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolved"
+    },
+    "ops.parked.RecordActionRefused" : {
+      "type" : "object",
+      "properties" : {
+        "action" : {
+          "type" : "string"
+        },
+        "code" : {
+          "type" : "string"
+        },
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "action", "code", "reason" ],
+      "title" : "Record an action the owning service refused",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordActionRefused"
+    },
+    "ops.parked.RecordParked" : {
+      "type" : "object",
+      "properties" : {
+        "entry" : {
+          "$ref" : "#/$defs/ops.ParkedEntry"
+        }
+      },
+      "required" : [ "entry" ],
+      "title" : "Record a parked entry",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordParked"
+    },
+    "ops.parked.RecordResolved" : {
+      "type" : "object",
+      "properties" : {
+        "resolution" : {
+          "type" : "object",
+          "properties" : {
+            "aggregate" : {
+              "$ref" : "#/$defs/ops.EntryAggregate"
+            },
+            "context" : {
+              "type" : "string"
+            },
+            "failedAt" : {
+              "type" : [ "integer", "null" ],
+              "format" : "int64"
+            },
+            "outcome" : {
+              "type" : "string"
+            },
+            "resolvedAt" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "service" : {
+              "type" : "string"
+            },
+            "subscription" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "aggregate", "context", "outcome", "resolvedAt", "service", "subscription" ],
+          "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolution"
+        }
+      },
+      "required" : [ "resolution" ],
+      "title" : "Record a resolved entry",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordResolved"
+    },
+    "ops.parked.Retry" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "title" : "Retry a parked entry",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.Retry"
+    },
+    "ops.parked.RetryRequested" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "failedAt" ],
+      "title" : "A retry was requested",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.RetryRequested"
+    },
+    "ops.parked.Skip" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "failedAt" ],
+      "title" : "Skip a parked entry",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.Skip"
+    },
+    "ops.parked.SkipRequested" : {
+      "type" : "object",
+      "properties" : {
+        "failedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "failedAt" ],
+      "title" : "A skip was requested",
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.SkipRequested"
+    },
+    "ops.topology" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "$ref" : "#/$defs/ops.TopologyContext"
+        },
+        "digest" : {
+          "type" : "string"
+        },
+        "removed" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "removedReason" : {
+          "type" : [ "string", "null" ]
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "status" : {
+          "type" : "string"
+        },
+        "syncedAt" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "version" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "digest", "removed", "service", "status", "syncedAt" ],
+      "x-wow-class" : "me.ahoo.wow.ops.domain.topology.TopologyState"
+    },
+    "ops.topology.RemoveTopology" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "title" : "Remove a bounded context from the topology",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.RemoveTopology"
+    },
+    "ops.topology.SyncTopology" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "$ref" : "#/$defs/ops.TopologyContext"
+        },
+        "digest" : {
+          "type" : "string",
+          "minLength" : 1
+        },
+        "service" : {
+          "type" : "string",
+          "minLength" : 1
+        },
+        "syncedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "version" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "digest", "service", "syncedAt" ],
+      "title" : "Sync a bounded context's static topology",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.SyncTopology"
+    },
     "ops.topology.TopologyRemoved" : {
       "type" : "object",
       "properties" : {
@@ -1328,7 +1328,7 @@
       "type" : "object",
       "properties" : {
         "context" : {
-          "$ref" : "#/$defs/ops.topology.TopologyContext"
+          "$ref" : "#/$defs/ops.TopologyContext"
         },
         "digest" : {
           "type" : "string"

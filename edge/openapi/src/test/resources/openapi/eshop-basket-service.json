@@ -6796,6 +6796,23 @@
         },
         "required" : [ "ids" ]
       },
+      "eshop-basket.BasketItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ]
+      },
       "eshop-basket.SubmitOrder" : {
         "type" : "object",
         "properties" : {
@@ -6836,7 +6853,7 @@
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/eshop-basket.basket.BasketItem"
+              "$ref" : "#/components/schemas/eshop-basket.BasketItem"
             }
           }
         },
@@ -6868,7 +6885,7 @@
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/eshop-basket.basket.BasketItem"
+              "$ref" : "#/components/schemas/eshop-basket.BasketItem"
             }
           }
         },
@@ -6878,23 +6895,6 @@
       "eshop-basket.basket.BasketCleared" : {
         "type" : "object",
         "title" : "The basket was cleared"
-      },
-      "eshop-basket.basket.BasketItem" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "unitPrice" : {
-            "type" : "number",
-            "format" : "decimal"
-          }
-        },
-        "required" : [ "productId", "quantity", "unitPrice" ]
       },
       "eshop-basket.basket.BasketItemAdded" : {
         "type" : "object",
