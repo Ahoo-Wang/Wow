@@ -31,7 +31,8 @@ import org.springframework.context.annotation.Configuration
  * which only an employee (a tenant-level caller: in development, a `Wow-User` without a `Wow-Owner`; behind the CoSec
  * gateway, a principal of the role `employee`), a service, or, in development alone, the anonymous caller of a service
  * tried out does. The order process's and the payment's commands reach the order on the context's command topic,
- * outside admission, and a service's call on the internal port is a service identity's: the authorizer refuses neither.
+ * where the authorizer is not asked about them, and a service's call on the internal port is a service identity's,
+ * which it does not refuse.
  */
 @Configuration(proxyBeanMethods = false)
 class OrderingAuthorization {

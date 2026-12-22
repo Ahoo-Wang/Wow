@@ -31,7 +31,7 @@ import org.springframework.context.annotation.Configuration
  * an employee (a tenant-level caller) or a service does. The callback is the payment gateway's: it signs in as a
  * principal of its own, with the role [PAYMENT_GATEWAY], which lets it send nothing else. In development alone, the
  * anonymous caller of a service tried out does all of it. The payment sagas' own commands reach the payment on its
- * command topic, outside admission.
+ * command topic, where the authorizer is not asked about them.
  */
 @Configuration(proxyBeanMethods = false)
 class PaymentAuthorization {

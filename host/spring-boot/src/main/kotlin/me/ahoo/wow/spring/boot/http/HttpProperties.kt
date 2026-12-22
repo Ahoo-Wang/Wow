@@ -135,7 +135,10 @@ class HttpProperties {
     /** The operator's routes of the node: its parked entries and its subscriptions. */
     var ops: HttpOps = HttpOps()
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     var routeHint: RouteHint = RouteHint()
 
     @InternalWowApi
@@ -148,7 +151,10 @@ class HttpProperties {
         var enabled: Boolean = false
     }
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     @InternalWowApi
     class RouteHint {
         /**

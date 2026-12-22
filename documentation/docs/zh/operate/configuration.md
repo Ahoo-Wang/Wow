@@ -108,4 +108,4 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 
 ## 查看节点采用了什么 {#see-what-the-node-took}
 
-应用暴露了 Spring Boot Actuator 的 `configprops` 和 `env` 端点时，它们会显示每个键绑定的值。只在管理端口上暴露它们：它们展示的是节点的配置。
+应用暴露了 Spring Boot Actuator 的 `configprops` 和 `env` 端点时，它们会显示每个键绑定的值。只在管理端口上暴露它们：它们展示的是节点的配置。没有设置的键，[Wow 推导](#what-wow-derives)出的值大多不在其中。

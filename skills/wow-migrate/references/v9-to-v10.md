@@ -521,7 +521,7 @@ class CartSaga {
 
 A 9.x saga or `onStateEvent` handler that only logs has no V10 counterpart worth keeping; delete it and say so.
 
-A 9.x backfill that re-dispatched stored events to one handler (`DomainEventCompensator.compensate(stream, CompensationTarget(function = …))`, run once to initialize what a saga maintains) is a new subscription in V10: a handler of a new name with `@OnEvent(start = OnEvent.Start.BEGINNING)` reads its stream once from the first entry, then follows it, where a saga of its own context starts at the end by default (the docs page Operate › Rebuild and Replay). The commands it derives from the history must be safe to apply: each is deduplicated by its deterministic id, not by its business meaning. Re-dispatching a version range to an existing subscription has no form until 10.x (G-9).
+A 9.x backfill that re-dispatched stored events to one handler (`DomainEventCompensator.compensate(stream, CompensationTarget(function = …))`, run once to initialize what a saga maintains) is a new subscription in V10: a handler of a new name with `@OnEvent(start = OnEvent.Start.BEGINNING)` reads its stream once from the first entry, then follows it, where a saga of its own context starts at the end by default (the docs page Operate › Rebuild and Replay). The commands it derives from the history must be safe to apply: each is deduplicated by its deterministic id, not by its business meaning. Re-dispatching a version range to an existing subscription has no form until 10.x (#8879).
 
 ## Scheduled jobs (Simba, `@Scheduled`)
 
@@ -613,7 +613,7 @@ Routes of the 9.x example, from its generated OpenAPI, next to its V10 port's (c
 | `POST {aggregate}/event/list`, `paged`, `cursor`, `count`, `aggregation`; `GET …/{id}/event/{headVersion}/{tailVersion}` | `POST /{context}/{aggregate}/events/query` (decision D235): one record per committed event stream (`aggregateId`, `version`, `commitTime`, `commandType`, `requestId`, `operator`, `events: [{name, revision, body}]`), so `count` counts commits; filter `aggregateId` and a `version` range for one aggregate's streams; an event condition is an element match on `events`, and per-event analytics expand it in an `aggregate` query (`expand("events")`) |
 | `GET …/{id}/state/tracing` | `GET /{context}/{aggregate}/{id}/state/trace`; a past state is `GET …/{id}/state?version=` or `?at=` |
 | `PUT …/{id}/snapshot` (regenerate), `PUT …/snapshot/{afterId}/{limit}` (batch regenerate) | `POST /{context}/{aggregate}/wow.snapshot.rebuild-snapshot` (decision D172) with `{"ids": [...]}`, refused with 403 on the public port without a command authorizer: rebuilds those aggregates' snapshots from the log in the background (a bounded list of ids per request, `SnapshotRebuilds.MAX_IDS`; no "after id" sweep) |
-| `POST …/state/{afterId}/{limit}` (state-event resend), `PUT …/{id}/{version}/compensate` (re-dispatch one version) | No targeted resend or replay: deferred to 10.x (09 §17 G-9); report it. A version whose handling failed is a parked entry, retried under `/wow/ops/parked` |
+| `POST …/state/{afterId}/{limit}` (state-event resend), `PUT …/{id}/{version}/compensate` (re-dispatch one version) | No targeted resend or replay: deferred to 10.x (#8879); report it. A version whose handling failed is a parked entry, retried under `/wow/ops/parked` |
 | The 9.x compensation service's routes and dashboard | The node's parked entries under `/wow/ops/parked` (`wow.http.ops.enabled: true`), see [Compensation and failed executions](#compensation-and-failed-executions) |
 | Datasets (`wow-query` dataset routes) | `POST /wow/dataset/{context}/{dataset}/query` and its `GET`; `GET /wow/dataset` lists those the caller sees |
 
@@ -934,7 +934,7 @@ A Kotlin domain may hold a library's Java type in its commands, events or state;
 | Request-header aliases (`CoSec-Request-Id`, `CoSec-Space-Id`) | Read only on a CoSec host, as CoSec's request id and space ([Request headers](#request-headers)). |
 | `wow-apiclient` | Replaced by `wow-client`: `CommandClient` and `QueryApi` over HTTP, configured by `wow.peers` ([Clients of other services](#clients-of-other-services)). |
 | Jackson modules discovered on the class path, any-visibility fields | Not applied by `WowJson` ([JSON](#json)). |
-| State-event resend and per-version re-dispatch | None until 10.x (G-9); parked entries are retried instead, and a backfill of one handler is a new subscription that starts at the beginning ([Sagas, projections, reactors](#sagas-projections-reactors)). |
+| State-event resend and per-version re-dispatch | None until 10.x (#8879); parked entries are retried instead, and a backfill of one handler is a new subscription that starts at the beginning ([Sagas, projections, reactors](#sagas-projections-reactors)). |
 | A `MessageFunction` registered at runtime | No counterpart; an annotated processor ([Custom message functions](#custom-message-functions)). |
 | An external scheduler's job that awaits each command it sends | Stays outside Wow with the `CommandClient` ([Scheduled jobs](#scheduled-jobs-simba-scheduled)). |
 
