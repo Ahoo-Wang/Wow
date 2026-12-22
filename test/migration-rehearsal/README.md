@@ -33,7 +33,7 @@ The comparisons above set one decoder's answer against another's: `migrate-data 
 - **[`rehearsal/hostile-expected.json`](rehearsal/hostile-expected.json)** holds the state each must have in V10, written by hand: write a new row's state from the rule, never from what a run prints. Each cut-over reads the rows from V10 once its hosts serve (`offline-hostile`, `hostile`) and compares them, numbers by their digits. A row a store cannot hold names that store and the reason under `refusedBy`: the map of an import into it leaves the row out, and V10 must not hold it.
 - **`refused_by_name`** in `rehearse.sh` runs `check` with a map that leaves none of them out: it must fail and name each row the store cannot hold, and pass where there is none. A `check` that fails for another reason, or does not run, ends the rehearsal.
 
-[`rehearsal/hostile.sh`](rehearsal/hostile.sh) runs them alone, on both stores, on this checkout's code: it needs neither 9.x nor a runner. [`test/mutations/check.sh`](../mutations/check.sh) runs it over patches that put a fixed defect back, and requires that it fails on each: #9297, #7983 and #9004.
+[`rehearsal/hostile.sh`](rehearsal/hostile.sh) runs them alone, on both stores, on this checkout's code: it needs neither 9.x nor a runner. [`test/mutations/check.sh`](../mutations/check.sh) runs it over patches that put a fixed defect back, and requires that it fails on each: #9297, #7983, #9004 and #10300.
 
 ### What the hostile rows do not show
 

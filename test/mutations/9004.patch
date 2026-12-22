@@ -5,15 +5,15 @@ Output: 9.x stream hostile-double-version-1 has no version.
 #9004: a stream's version stored as a double (the old mongo shell writes every number so) was read as missing, and the
 import stopped at it.
 
-diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
-index eeb33eb88b..be79f38230 100644
---- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
-+++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXStream.kt
-@@ -188,6 +188,7 @@ internal data class NineXStream(
+diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXNumbers.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXNumbers.kt
+index 3d38ee6baa..4c1c5b4211 100644
+--- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXNumbers.kt
++++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXNumbers.kt
+@@ -27,6 +27,7 @@ import java.math.BigDecimal
+ /** The whole number at [field], a dotted path, in this document, which [subject] names in a failure. */
+ internal fun JsonNode.requiredInt(field: String, subject: String): Int {
+     val value = requiredField(field, subject)
++    if (!value.isIntegralNumber) throw MigrationException("$subject has no $field.")
+     return if (value.isInt) value.intValue() else value.required(field, subject, BigDecimal::intValueExact)
+ }
  
-         private fun JsonNode.requiredInt(field: String, id: String): Int {
-             val value = requiredField(field, id)
-+            if (!value.isIntegralNumber) throw MigrationException("9.x stream $id has no $field.")
-             if (value.isInt) return value.intValue()
-             return exactWholeNumber(value, field, id, BigDecimal::intValueExact)
-         }
