@@ -128,7 +128,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
 
     /**
      * Where the store sorts by [key], a field of the model's unique key; `null` when it cannot (no SORT binding): the
-     * rest of the key then orders the tie.
+     * rest of the key then orders the tie. A protected field, a dataset's tenant column, is one like any other: no
+     * caller may sort by it, but without it the order is not total.
      */
     private fun sortedAt(key: QueryField<*>): QueryField<*>? =
         schema.field(key)?.binding(QueryCapability.SORT)?.physicalField
