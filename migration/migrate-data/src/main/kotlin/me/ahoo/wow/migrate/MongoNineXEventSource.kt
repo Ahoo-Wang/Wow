@@ -568,7 +568,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
 
     /** Adds the `(createTime, _id)` index the tail reads [aggregate]'s collection by, when it is missing. */
     override fun ensureCommitTimeIndex(aggregate: NineXAggregate) {
-        collectionOf(aggregate).createIndex(Indexes.ascending(CREATE_TIME, ID))
+        MongoNineXIndexes.create(database, collectionOf(aggregate), CREATE_TIME, ID)
     }
 
     private fun read(aggregate: NineXAggregate, filter: Bson, sort: Bson, limit: Int): List<NineXStream> =

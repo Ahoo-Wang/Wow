@@ -14,6 +14,9 @@
 package me.ahoo.wow.migrate
 
 import com.mongodb.client.MongoCollection
+import com.mongodb.client.model.Collation
+import com.mongodb.client.model.CollationStrength
+import com.mongodb.client.model.CreateCollectionOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
@@ -22,6 +25,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -100,13 +105,14 @@ class UnseenStreamsTest {
     @Test
     fun `streams of an aggregate id that is no text are named`() {
         orders.updateMany(Filters.eq("aggregateName", "order"), Updates.set("aggregateId", 7))
+        orders.updateOne(Filters.eq("version", 2), Updates.set("aggregateId", ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")))
         NineXMongoStore.insert(database, NineXExample.resource("order-stream-v1.json")) {
-            it.append("_id", "tenantless").append("aggregateId", listOf("a")).append("tenantId", null)
+            it.append("_id", "tenantless").append("aggregateId", listOf("a/b")).append("tenantId", null)
         }
         problems().assert().containsExactly(
             "PROBLEM example-service.order: these 9.x aggregate ids are no text, as 9.x writes every id, so the import " +
-                "would not see their streams; correct them in the 9.x store: 7 (Integer): 4 streams, [a] (ArrayList): " +
-                "1 streams",
+                "would pass over their streams or stop at them; correct them in the 9.x store: " +
+                "65f0c0c0c0c0c0c0c0c0c0c0 (ObjectId): 1 streams, 7 (Integer): 3 streams, [a/b] (ArrayList): 1 streams",
         )
     }
 
@@ -122,8 +128,20 @@ class UnseenStreamsTest {
                     ".createIndex({ createTime: 1, _id: 1 }, { name: \"createTime__id_every\" })",
             ),
         )
-        orders.createIndex(key, IndexOptions().name("createTime__id_every"))
+        source.ensureCommitTimeIndex(order.single())
         source.missingCommitTimeIndexes(order).assert().isEmpty()
+    }
+
+    @Test
+    fun `the tail shows a hidden index by commit time again, when it may write to the store`() {
+        val source = MongoNineXEventSource(database)
+        val order = NineXAggregate("example-service", "order")
+        orders.createIndex(Indexes.ascending("createTime", "_id"), IndexOptions().hidden(true))
+        source.missingCommitTimeIndexes(listOf(order)).values.single().assert().endsWith(
+            ".unhideIndex(\"createTime_1__id_1\")",
+        )
+        source.ensureCommitTimeIndex(order)
+        source.missingCommitTimeIndexes(listOf(order)).assert().isEmpty()
     }
 
     /** A copy a person kept: 9.x reads an aggregate from its own collection alone, as the import does. */
@@ -138,12 +156,59 @@ class UnseenStreamsTest {
         imports()
         listOf("a_order", "z_order").forEach {
             output.toString().assert().contains(
-                "WARNING the 9.x collection ${it}_event_stream holds 1 streams of example-service.order, which the " +
-                    "import reads from order_event_stream alone: they are not imported",
+                "WARNING the 9.x collection ${it}_event_stream holds 1 streams of example-service.order, which 9.x and " +
+                    "the import read from order_event_stream alone: they are not imported",
             )
         }
         output.toString().assert().contains("  example-service.order: 4 streams, 4 events of 4 types")
             .doesNotContain("no stream holds the 9.x event order_shipped")
+        run("draft-map", "--config", config(), "--dry-run").assert().describedAs(output.toString())
+            .isEqualTo(MigrateData.OK)
+        output.toString().assert().contains("2 aggregates")
+    }
+
+    /** The import walks that collection, and reads the streams of its context whatever aggregate they name. */
+    @Test
+    fun `streams of another aggregate in a collection the import walks are a problem`() {
+        NineXMongoStore.insert(
+            database,
+            NineXExample.resource("cart-stream-v1.json").replace("\"cart\"", "\"order\"")
+        ) {
+            it.append("_id", "stray").append("aggregateName", "cart").append("aggregateId", "c-9")
+        }
+        problems().assert().containsExactly(
+            "PROBLEM the 9.x collection order_event_stream holds 1 streams of example-service.cart, which 9.x reads " +
+                "from cart_event_stream alone and the import would read with the collection's own: move them there, " +
+                "or remove them",
+        )
+    }
+
+    /** Its order is not the one the walk asks for: MongoDB would sort the whole collection for each page. */
+    @Test
+    fun `an index with a collation of its own is not the walk's, wherever it is listed`() {
+        val folded = Collation.builder().locale("en").collationStrength(CollationStrength.SECONDARY).build()
+        orders.dropIndex(walked)
+        orders.createIndex(walked, IndexOptions().collation(folded))
+        problems().single().assert().endsWith("{ name: \"aggregateId_version_every\" })")
+        orders.createIndex(walked, IndexOptions().name("aggregateId_version_every"))
+        MongoNineXIndexes.nameOf(orders, "aggregateId", "version").assert().isEqualTo("aggregateId_version_every")
+        imports()
+        // One of a collection whose own collation it is.
+        database.createCollection("folded_event_stream", CreateCollectionOptions().collation(folded))
+        val own = database.getCollection("folded_event_stream").apply { createIndex(walked) }
+        MongoNineXIndexes.nameOf(own, "aggregateId", "version").assert().isEqualTo("aggregateId_1_version_1")
+    }
+
+    /** A document read through an index is read out of the store's order: a scan of all of them costs far less. */
+    @Test
+    fun `the inventory of a sound store reads no document through an index`() {
+        assumeFalse(NineXMongoStore.sharded, "a mongos keeps no profile")
+        database.runCommand(Document("profile", 2))
+        MongoNineXEventSource(database).inventory().assert().hasSize(2)
+        database.runCommand(Document("profile", 0))
+        val read = database.getCollection("system.profile").find(Filters.eq("command.aggregate", "order_event_stream"))
+        read.toList().map { it.getString("planSummary") to it.getInteger("docsExamined") }.assert().isNotEmpty()
+            .noneMatch { (plan, documents) -> plan.startsWith("IXSCAN") && documents > 0 }
     }
 
     private fun config(): String {

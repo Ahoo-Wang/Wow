@@ -93,4 +93,31 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
                 "db.getCollection(\"cart_event_stream\").createIndex(…)",
         )
     }
+
+    @Test
+    fun `an aggregate with an id that is no text is read no further by its instances`() {
+        val (orders, others) = example.partition { it.aggregate == order }
+        val inventories = others + orders.map { it.copy(unseenIds = mapOf("7 (Integer)" to 3L)) }
+        val read = mutableListOf<NineXAggregate>()
+        val deleted = { aggregate: NineXAggregate ->
+            read += aggregate
+            0L
+        }
+        val report = MappingCheck(NineXExample.plan).check(inventories, deleted = deleted)
+        report.problems.single().assert().startsWith("example-service.order: these 9.x aggregate ids are no text")
+        read.assert().containsExactly(NineXAggregate("example-service", "cart"))
+    }
+
+    @Test
+    fun `an excluded aggregate in another's collection is held, and a problem where the import walks it`() {
+        val gone = NineXAggregate("example-service", "gone")
+        val map = NineXExample.map.copy(excluded = listOf(Exclusion(aggregate = "$gone", reason = "Left")))
+        fun reportOf(collection: String) = MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(
+            example + example.first().copy(aggregate = gone, strayIn = collection),
+        )
+        val apart = reportOf("other_event_stream")
+        apart.passed.assert().describedAs(apart.render()).isTrue()
+        apart.warnings.filter { "$gone" in it }.assert().singleElement().asString().contains("is excluded: Left")
+        reportOf("order_event_stream").problems.single().assert().contains("order_event_stream holds")
+    }
 }

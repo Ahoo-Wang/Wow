@@ -26,8 +26,8 @@ internal data class NineXEventType(val name: String, val revision: String) {
  * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too,
  * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams, [broken]: each
  * instance whose streams are not every version from 1 to their last, as a V10 log holds them, [unseenIds]: the number of
- * streams of each aggregate id that is no text, shown with its type, which the import's walk does not see, and [strayIn]:
- * the collection that holds these streams when it is not the aggregate's own, which alone the import reads.
+ * streams of each aggregate id that is no text, shown with its type, which the import's walk is not made for, and [strayIn]:
+ * the collection that holds these streams when it is not the aggregate's own.
  */
 internal data class NineXInventory(
     val aggregate: NineXAggregate,
@@ -91,6 +91,23 @@ internal class StoreCheck(private val plan: MigrationPlan) {
     }
 
     /**
+     * What [stray], streams in another aggregate's collection, comes to: a problem where the import walks that
+     * collection, whose streams of a context it reads whatever aggregate they name; else, for an aggregate it imports, a
+     * warning, since nothing reads them there, neither 9.x nor the import.
+     */
+    fun strayFindings(stray: NineXInventory, problems: MutableList<String>, warnings: MutableList<String>) {
+        val suffix = MongoNineXEventSource.SUFFIX
+        val held = "the 9.x collection ${stray.strayIn} holds ${stray.streams} streams of ${stray.aggregate}"
+        val own = stray.aggregate.name + suffix
+        if (plan.aggregates.keys.any { it.context == stray.aggregate.context && it.name + suffix == stray.strayIn }) {
+            problems += "$held, which 9.x reads from $own alone and the import would read with the collection's own: " +
+                "move them there, or remove them"
+        } else if (stray.aggregate in plan.aggregates) {
+            warnings += "$held, which 9.x and the import read from $own alone: they are not imported"
+        }
+    }
+
+    /**
      * The problems of [aggregate]'s instances V10 cannot take, which the map does not exclude: those whose id it
      * refuses, those whose streams record no tenant, and those that lack a version.
      */
@@ -138,8 +155,8 @@ internal class StoreCheck(private val plan: MigrationPlan) {
     /** The problem of the streams of [aggregate] whose aggregate id is no text: no entry of the map can name one. */
     private fun unseenProblem(aggregate: NineXAggregate, unseen: Map<String, Long>): String {
         val listed = unseen.toSortedMap().map { (id, streams) -> "${RefusedIds.shown(id)}: $streams streams" }
-        return "$aggregate: these 9.x aggregate ids are no text, as 9.x writes every id, so the import would not see " +
-            "their streams; correct them in the 9.x store: ${listed.joinToString(", ")}"
+        return "$aggregate: these 9.x aggregate ids are no text, as 9.x writes every id, so the import would pass over " +
+            "their streams or stop at them; correct them in the 9.x store: ${listed.joinToString(", ")}"
     }
 
     /**

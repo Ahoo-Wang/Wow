@@ -94,11 +94,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 warnings += "the $subject (${it.streams} streams) is excluded: ${exclusion.reason}"
             } ?: run { problems += "the $subject (${it.streams} streams) is not mapped" }
         }
-        strays.filter { it.aggregate in plan.aggregates }.forEach {
-            warnings += "the 9.x collection ${it.strayIn} holds ${it.streams} streams of ${it.aggregate}, which the " +
-                "import reads from ${it.aggregate.name}${MongoNineXEventSource.SUFFIX} alone: they are not imported"
-        }
-        exclusionWarnings(held, prepareKeys.keys, tenantsOf, warnings)
+        strays.forEach { store.strayFindings(it, problems, warnings) }
+        exclusionWarnings(held, strays.map { it.aggregate }, prepareKeys.keys, tenantsOf, warnings)
         plan.aggregates.values.forEach { aggregate ->
             val inventory = held[aggregate.source]
             if (inventory == null) {
@@ -356,6 +353,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
      */
     private fun exclusionWarnings(
         held: Map<NineXAggregate, NineXInventory>,
+        strays: List<NineXAggregate>,
         prepareKeys: Set<String>,
         tenantsOf: (NineXAggregate, String) -> List<String>,
         warnings: MutableList<String>,
@@ -367,7 +365,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 return@forEach
             }
             val aggregate = exclusion.source()
-            val holds = if (aggregate != null) aggregate in held.keys else exclusion.prepareKey in prepareKeys
+            val holds = if (aggregate != null) aggregate in held.keys + strays else exclusion.prepareKey in prepareKeys
             if (!holds) {
                 warnings += "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
             }
