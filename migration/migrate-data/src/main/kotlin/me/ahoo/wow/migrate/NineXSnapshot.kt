@@ -47,7 +47,8 @@ internal data class NineXSnapshot(
 
         /**
          * Reads a snapshot from its JSON [node]; its aggregate id is `aggregateId`, or `_id` in a MongoDB document. A
-         * field it needs and lacks fails with a [MigrationException] naming it.
+         * field it needs and lacks fails with a [MigrationException] naming it, and so does a version that is no whole
+         * number ([requiredInt]).
          */
         fun parse(node: JsonNode): NineXSnapshot {
             require(node is ObjectNode) { "A 9.x snapshot is a JSON object." }
@@ -59,13 +60,13 @@ internal data class NineXSnapshot(
             return NineXSnapshot(
                 aggregate = NineXAggregate(text("contextName"), text("aggregateName")),
                 aggregateId = NineXAggregateId(required("aggregateId", id), node.text("tenantId").orEmpty()),
-                version = required("version", node.get("version")?.takeIf { it.isIntegralNumber }?.asInt()),
+                version = node.requiredInt("version", subject),
                 ownerId = node.text("ownerId").orEmpty(),
                 spaceId = node.text("spaceId").orEmpty(),
                 deleted = node.get("deleted")?.asBoolean() ?: false,
                 tags = NineXTags.of(node.get("tags")).orEmpty(),
                 state = required("state", node.get("state")?.takeIf { !it.isNull }),
-                snapshotTime = node.get("snapshotTime")?.takeIf { it.isIntegralNumber }?.asLong(),
+                snapshotTime = node.get("snapshotTime")?.wholeOrNull(),
             )
         }
 

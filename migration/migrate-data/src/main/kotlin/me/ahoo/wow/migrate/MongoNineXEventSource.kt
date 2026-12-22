@@ -378,14 +378,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             return null
         }
         val collection = database.getCollection(name)
-        if (collection.listIndexes().any {
-                isAscendingKey(
-                    it.get("key", Document::class.java),
-                    AGGREGATE_ID,
-                    VERSION
-                )
-            }
-        ) {
+        val keys = collection.listIndexes().map { it.get("key", Document::class.java) }.toList()
+        if (keys.any { isAscendingKey(it, AGGREGATE_ID, VERSION) }) {
             walkable += name
             return null
         }
@@ -407,7 +401,9 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             // A stream that records no tenant is the empty tenant's, as the walk reads it.
             if (id.tenantId.isEmpty()) Filters.`in`(TENANT_ID, "", null) else Filters.eq(TENANT_ID, id.tenantId),
             Filters.eq(CONTEXT_NAME, aggregate.context),
-            Filters.gte(VERSION, fromVersion),
+            // Not `$gte`, which matches numbers alone: a version that is none, or a fraction the walk stopped at, would
+            // be left out without a word. The parse refuses it by name, and from the first one every stream is read.
+            if (fromVersion > 1) Filters.not(Filters.lte(VERSION, fromVersion - 1)) else Filters.empty(),
         ),
         Sorts.ascending(VERSION),
         limit,
@@ -448,7 +444,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         .projection(Projections.include(CREATE_TIME))
         .limit(1)
         .firstOrNull()
-        ?.let { NineXPosition((it.get(CREATE_TIME) as Number).toLong(), it.get(ID).toString()) }
+        ?.let { NineXPosition(toNode(it).requiredLong(CREATE_TIME, "9.x stream ${it.get(ID)}"), it.get(ID).toString()) }
 
     override fun tenantsOf(aggregate: NineXAggregate, id: String): List<String> = collectionOf(aggregate)
         .find(

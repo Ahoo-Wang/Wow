@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.node.ObjectNode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -168,6 +169,39 @@ class NineXWalkTest {
         }
         assertThrows<MigrationException> { source.streams(order, NineXAggregateId("p-3", "(0)"), 2, 10) }
         source.instances(order, NineXAggregateId("p-3", "(0)"), 10, 100).assert().isEmpty()
+    }
+
+    /** MongoDB compares a number with numbers alone, and sorts null before them, a text after. */
+    @Test
+    fun `a stream whose version is no whole number stops the import by its name, wherever it sorts`() {
+        mapOf(
+            "\"3\"" to "has version \"3\", not a whole number an Int holds.",
+            "2.5" to "has version 2.5, not a whole number an Int holds.",
+            "null" to "has no version.",
+            "-0.5" to "has version -0.5, not a whole number an Int holds.",
+        ).forEach { (version, why) ->
+            val nineX = NineXMongoStore.example()
+            NineXExample.ORDER_STREAMS.take(3).forEachIndexed { index, name ->
+                val stream = WowJson.mapper.readTree(NineXExample.resource(name)) as ObjectNode
+                stream.put(
+                    "id",
+                    "s-$index"
+                ).put("aggregateId", "a-1").put("commandId", "c-$index").put("requestId", "r-$index")
+                val text = WowJson.mapper.writeValueAsString(stream)
+                NineXMongoStore.insert(
+                    nineX,
+                    if (index == 2) text.replace("\"version\":3", "\"version\":$version") else text
+                )
+            }
+            val importer = EventStreamImporter(
+                MongoNineXEventSource(nineX),
+                NineXExample.plan,
+                { InMemoryEventLog(4) },
+                InMemoryCheckpointRepository(),
+            )
+            assertThrows<MigrationException> { runBlocking { importer.importAll(order) } }.message.assert()
+                .describedAs(version).isEqualTo("9.x stream s-2 $why")
+        }
     }
 
     @Test

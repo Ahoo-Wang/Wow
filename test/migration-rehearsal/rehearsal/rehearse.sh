@@ -196,7 +196,8 @@ compared() {
   code="$(tail -1 "$STEPS" | python3 -c 'import json, sys; print(json.load(sys.stdin)["exit"])')"
   [ "$code" = 0 ] && return 0
   if [ "$code" != 4 ]; then
-    log "$name exited with $code"
+    log "$name exited with $code; its log:"
+    tail -40 "$WORK/$name.log" >&2
     exit 1
   fi
   if ! python3 - "$WORK/$name.log" "$EXPLAINED_KINDS" <<'PY'

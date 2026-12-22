@@ -216,6 +216,23 @@ class RehearsalStoresTest {
         if (found.isNotEmpty()) output.lines().assert().contains(found)
     }
 
+    @Test
+    fun `a comparison that fails ends the rehearsal, with its log`() {
+        val failed = "FAILED the 9.x snapshot v-1 of view-store.view: 9.x snapshot v-1 has no state."
+        val (exit, output) = run(
+            "mongo",
+            listOf("compared"),
+            """
+                STEPS="${'$'}WORK/steps.jsonl"
+                log() { echo "${'$'}*"; }
+                step() { echo '$failed' >"${'$'}WORK/${'$'}1.log"; echo '{"exit": 1}' >"${'$'}STEPS"; }
+                compared compare migrate compare
+            """.trimIndent(),
+        )
+        exit.assert().isEqualTo(1)
+        output.lines().assert().contains("compare exited with 1; its log:", failed)
+    }
+
     private companion object {
         val MAPPER: JsonMapper = JsonMapper.builder().build()
         val HERE_DOCUMENT = Regex("<<'?(\\w+)'?")

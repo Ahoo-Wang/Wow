@@ -141,6 +141,18 @@ class DecodeCheckTest {
     }
 
     @Test
+    fun `an integer a payload stores as a double should be reported, its stream's version read all the same`() = runTest {
+        // As the old mongo shell leaves a stream it saved: every number of it a double.
+        val saved = NineXExample.resource("cart-stream-v1.json").replace("\"version\":1", "\"version\":1.0")
+            .replace(Regex("\"quantity\":(\\d+)"), "\"quantity\":$1.0")
+        saved.assert().contains("\"quantity\":")
+        val report = decoding(InMemoryNineXEventSource(listOf(NineXStream.parse(saved)))).check(cart)
+        report.streams.assert().isEqualTo(1)
+        report.failed.values.assert().containsExactly(1L)
+        reported.single().reason.assert().contains("quantity")
+    }
+
+    @Test
     fun `a stream that does not convert should be reported, and the walk go on`() = runTest {
         val unmapped = NineXExample.cartRemoving("cart-unmapped", "[]").map { stream ->
             if (stream.version == 4) {

@@ -16,8 +16,11 @@ package me.ahoo.wow.migrate
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
+import org.bson.Document
+import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.math.BigDecimal
 
 class NineXSnapshotTest {
     @Test
@@ -51,6 +54,35 @@ class NineXSnapshotTest {
         NineXSnapshot.parse(
             """{"_id":"o-1","contextName":"c","aggregateName":"a","version":2,"state":{},"snapshotTime":"now"}""",
         ).snapshotTime.assert().isNull()
+    }
+
+    /** The numbers of a 9.x snapshot as the old mongo shell writes each: a double, or a `Decimal128`. */
+    @Test
+    fun `a version and a snapshotTime stored as whole doubles or decimals read as those numbers (#10300)`() {
+        fun read(version: Any, snapshotTime: Any) = NineXSnapshot.parse(
+            NineXBson.toNode(
+                Document(
+                    "_id",
+                    "o-1"
+                ).append("contextName", "c").append("aggregateName", "a").append("state", Document())
+                    .append("version", version).append("snapshotTime", snapshotTime),
+            ),
+        )
+        listOf(
+            read(4, 1_792_004_186_981L),
+            read(4L, 1_792_004_186_981L),
+            read(4.0, 1.792004186981E12),
+            read(Decimal128(BigDecimal("4.0")), Decimal128(BigDecimal("1792004186981"))),
+        ).forEach {
+            it.version.assert().isEqualTo(4)
+            it.snapshotTime.assert().isEqualTo(1_792_004_186_981L)
+        }
+        // Never rounded, nor taken for missing.
+        mapOf<Any, String>(4.5 to "4.5", 3_000_000_000L to "3000000000", "4" to "\"4\"", Double.NaN to "\"NaN\"")
+            .forEach { (version, printed) ->
+                assertThrows<MigrationException> { read(version, 1L) }.message.assert()
+                    .isEqualTo("9.x snapshot o-1 has version $printed, not a whole number an Int holds.")
+            }
     }
 
     @Test
