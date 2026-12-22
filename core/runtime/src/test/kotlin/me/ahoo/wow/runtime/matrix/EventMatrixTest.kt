@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.matrix
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.manifest.tools.ManifestCompatibility
+import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.test.matrix.Cell
 import me.ahoo.wow.test.matrix.KnownDifference
 import me.ahoo.wow.test.matrix.Matrix
@@ -56,7 +57,7 @@ class EventMatrixTest {
 
     @TestFactory
     fun `every committed event reaches the typed handler once, or fails visibly`(): List<DynamicTest> =
-        matrix.cells().map { DynamicTest.dynamicTest(it.name) { it.run() } }
+        matrix.cells().map { boundedTest(it.name) { it.run() } }
 
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()

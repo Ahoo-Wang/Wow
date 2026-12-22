@@ -40,6 +40,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -639,7 +640,7 @@ class WaitHandedResultsTest {
 
     @TestFactory
     fun `a wait answers from everything it was handed, whatever order it arrives in`(): List<DynamicTest> =
-        rows.map { DynamicTest.dynamicTest(it.name, it.run) }
+        rows.map { boundedTest(it.name, run = it.run) }
 
     /** Deadlines that never pass: neither a grace nor the deadline ends the wait, whatever the machine's pace. */
     private val held = WaitDeadlines { _, task -> FutureTask(task, Unit) }
