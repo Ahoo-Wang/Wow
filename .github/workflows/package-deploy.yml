@@ -603,9 +603,9 @@ jobs:
   # imports every entry point (and requires those CommonJS users get),
   # resolves the view engine's style sheets, runs the bins (the generator's
   # --version, the view engine's theme-check --help) and type-checks
-  # consumers. It needs no build and no secrets. A
-  # failure here means the release is live and broken: follow "出错时" in
-  # typescript/RELEASING.md.
+  # consumers. It needs no build and no secrets. By
+  # now the version is out: what a failure means, and what to do, is in
+  # typescript/RELEASING.md, "When npm-deploy or npm-smoke fails".
   npm-smoke:
     needs: npm-deploy
     name: npm smoke / Node ${{ matrix.node-version }}

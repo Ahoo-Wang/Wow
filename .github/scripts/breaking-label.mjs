@@ -13,7 +13,7 @@ import { isBreaking } from './release-admission.mjs';
 // ticked, or a `## Breaking` / `## Breaking changes` section that does not
 // open by saying there is none (.github/PULL_REQUEST_TEMPLATE). A "Behaviour changes" section
 // does not label: in the release notes it holds the user-visible changes that
-// are not breaking (typescript/RELEASING.md「发布说明」). The squash commit
+// are not breaking (typescript/RELEASE_NOTES_TEMPLATE.md). The squash commit
 // takes the title, so the title rule is the one release admission applies to
 // the commit; admission also reads this label (release-admission.mjs), which
 // is how a break the title does not mark still keeps a patch release out and

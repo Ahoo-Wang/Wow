@@ -43,7 +43,7 @@ import {
 
 /** Why a refused anonymous read may be a repository never pushed. */
 export const NEW_REPOSITORY =
-  'An anonymous read cannot tell a repository not yet created, or private, from one it may not read: before a release first carries a new image or chart, create its repository on every registry without any release version and make it public (typescript/RELEASING.md), so the release reads 404 and builds the version itself';
+  'An anonymous read cannot tell a repository not yet created, or private, from one it may not read: before a release first carries a new image or chart, create its repository on every registry without any release version and make it public (RELEASING.md), so the release reads 404 and builds the version itself';
 
 /** The registries' output keys, by name. */
 export const KEYS = {

@@ -241,7 +241,7 @@ export interface ViewSource {
 | C6  | 补偿控制台采用：`describe` 接入 `engine.ts`；删掉 `executionFailed.ts` 里手写的 `maxWindow`、`maxLimit` 和只给 `IS_NULL`／`IS_NOT_NULL` 的算子表；G15 关闭                                                                    | C2（C4 之后更完整）；与控制台批 2 协调 | MongoDB 上检索框不出现，ES 上按短语检索可用；控制台不再有替服务端声明的上限                                                                   |
 | C7  | 首发之后：`validateDefinition` 的 `options.descriptor`、对照已提交的描述文件校验、`wow-view-definition` Skill                                                                                                                 | C2                                     | 按目标架构 §8.2、§8.3                                                                                                                         |
 
-C2～C6 是首发前的门，都已完成（[RELEASING.md](../../../RELEASING.md)「首发清单」的「N5 能力描述符已接上」）。C2 分两次合并，每次都能单独发布：第一部分见第 12 节，余项（要给定义加成员的那几行）排在它之后。
+C2～C6 是首发前的门，都已完成。C2 分两次合并，每次都能单独发布：第一部分见第 12 节，余项（要给定义加成员的那几行）排在它之后。
 
 ## 11. 服务端的缺口（已报协调会话）
 
