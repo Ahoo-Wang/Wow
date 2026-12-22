@@ -376,6 +376,5 @@ It checks that the target's log and snapshot collections are sharded by the keys
 - Only the 9.x MongoDB event store is read. Move a Redis or Elasticsearch event store, or a compensation service on Elasticsearch, to MongoDB in 9.x first.
 - A command a saga sent records only the chain's root as its cause, because 9.x keeps only the root.
 - An aggregate without a 9.x snapshot cannot be compared; the report gives the share that can.
-- Aggregate ids that collide across tenants are not reported yet.
 - Each V10 log store is migrated by its own run, with a map of the aggregates that store holds.
 - The import's speed is bound per stream more than per event: an aggregate whose instances hold one stream each imports at the store's round trip. Plan the window from the rehearsal's measurement per aggregate, not from the event count.

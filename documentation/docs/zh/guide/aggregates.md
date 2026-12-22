@@ -156,7 +156,7 @@ data class ConfirmPayment(
 )
 ```
 
-内部命令只由平台发送：本服务的 Saga 与定时器、进程内的 `CommandClient`，以及别的服务经内部端口的调用；后者与任何命令一样，受 [`wow.callers.<service>.commands`](../reference/configuration#wow-callers-service) 的许可约束（[调用其他服务](./calling-services)）。这份列表只收窄有条目的服务：没有条目的服务可以发送每一条领域命令，内部命令也不例外，所以挡住其他调用方的是内部端口外面的网络（[关闭内部端口](../operate/security#close-the-internal-port)）。Manifest 把它记为 `"internal": true`，路由与同类命令一样照写，内部端口按相同路径受理。公开端口不挂这些路由：在公开端口请求 `POST /eshop-payment/payment/{id}/confirm-payment` 答 `404`，与任何未知路径的 problem 相同，不透露这条命令存在。公开端口的 OpenAPI 文档与 `wow-generator` 生成的客户端都不含这条命令，也不含只有它用到的类型。内部端口受理的每次调用仍由命令授权器裁决。
+内部命令只由平台发送：本服务的 Saga 与定时器、进程内的 `CommandClient`，以及别的服务经内部端口的调用；后者与任何命令一样，受 [`wow.callers.<service>.commands`](../reference/configuration#wow-callers-service) 的许可约束（[调用其他服务](./calling-services)）。这份列表只收窄它点名了领域命令的服务：其他服务，包括只点名了系统命令（`wow.*`）的，可以发送每一条领域命令，内部命令也不例外，所以挡住其他调用方的是内部端口外面的网络（[关闭内部端口](../operate/security#close-the-internal-port)）。Manifest 把它记为 `"internal": true`，路由与同类命令一样照写，内部端口按相同路径受理。公开端口不挂这些路由：在公开端口请求 `POST /eshop-payment/payment/{id}/confirm-payment` 答 `404`，与任何未知路径的 problem 相同，不透露这条命令存在。公开端口的 OpenAPI 文档与 `wow-generator` 生成的客户端都不含这条命令，也不含只有它用到的类型。内部端口受理的每次调用仍由命令授权器裁决。
 
 404 让探测分不清内部命令与未知路径。Manifest 与列出其他命令一样列出它，并标注 `"internal": true`：内部端口把 Manifest 提供给集群中的服务，Saga 的 `derives` 与等待链也指向这条命令；公开端口只为公开其契约的部署在 `GET /wow/manifest` 上提供它，即设置 [`wow.http.manifest.enabled: true`](../reference/configuration#wow-http-manifest)（默认关闭）。
 

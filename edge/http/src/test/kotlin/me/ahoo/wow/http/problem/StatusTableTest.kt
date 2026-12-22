@@ -44,7 +44,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.springframework.test.web.reactive.server.WebTestClient
 
-/** Every row of the status table (design 05 §3, decisions D102, D103, D121), through a route and in [ErrorStatuses]. */
+/** Every row of the status table ([FrameworkErrors], decisions D102, D103, D121), through a route and in [ErrorStatuses]. */
 class StatusTableTest {
     private fun result(code: String, status: CommandResult.Status, hop: Hop = Hop.committed(CONTEXT)) = CommandResult(
         commandId = "cmd-1",

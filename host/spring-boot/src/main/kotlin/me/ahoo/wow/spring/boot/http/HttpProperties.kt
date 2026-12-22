@@ -286,7 +286,10 @@ private fun editDistance(a: String, b: String): Int {
  */
 @InternalWowApi
 class CallerPermitsProperties {
-    /** The commands the service may call, names or patterns; the domain commands alone when empty. */
+    /**
+     * The commands the service may call, names or patterns: every domain command until one is named, a system command
+     * (`wow.*`) only when named.
+     */
     var commands: MutableList<String> = ArrayList()
 
     /** The models the service may read on the internal port's read routes, patterns too; every one when empty. */
