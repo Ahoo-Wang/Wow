@@ -90,13 +90,13 @@ Checks already hold module boundaries, compatibility code and internal types on 
 ## When CI fails
 
 - Your change broke it: fix that before anything else.
-- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day, unless the nightly run already has †, and find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not pass over it as unrelated, and do not raise a timeout: behind one timeout was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
+- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day as `Failing test: <class or file> > <test>`, in the log's words and labelled `nightly-failure`, unless the nightly run already has, and find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not pass over it as unrelated, and do not raise a timeout: behind one timeout was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
 - The regression test holds the interleaving with a gate, not a sleep, and is red on `main`.
 - The runner or the network failed: re-run the failed job of the *current* head and push nothing. Re-running an older head's run cancels the current one.
 
 ## Records and issues
 
-- Issues and milestones on GitHub are the only tracker. Each finding or postponed item is one issue, with its type, `area:` and `severity:` labels from the start. A milestone is a release's scope; an open issue without one is backlog.
+- Issues and milestones on GitHub are the only tracker. Each finding or postponed item is one issue, with its type, `area:` and `severity:` labels from the start (a script's, when it is taken up). A milestone is a release's scope; an open issue without one is backlog.
 - A change that takes several pull requests starts as an issue of about a screen: the goal, the invariants with the test that holds each, the order, what will be measured. Detail that needs a line-by-line review goes into its design page with the first code that uses it; before there is code, into a comment there. Issues are public: no security holes, no real businesses.
 - A defect in a first-party dependency (CoSec, CoSky and the like) is filed in its own repository, and the two issues name each other.
 - Report what you saw: a pushed commit from `git ls-remote`, a pull request number or a test count from the output. When a figure you reported proves wrong, correct it where you reported it and look again at what was decided on it.
@@ -108,8 +108,8 @@ A mistake made once must not come back because nobody remembered it, and a rule 
 | Loop | Starts | Finds | Corrects | How its own stop is seen |
 |---|---|---|---|---|
 | Every pull request | opened, pushed or its body edited | CI and the two checks below | the session that wrote it | without a result of the required checks nothing merges |
-| Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed †; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test † | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again † | `main` moved and no nightly finished for two days: no `x.Y.0` |
-| Patrol † | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
+| Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again | `main` moved and no nightly finished for two days: no `x.Y.0` |
+| Patrol | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
 | Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
 The other conditions bind only an `x.Y.0`; all that admission asks of one is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).

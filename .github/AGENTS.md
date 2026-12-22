@@ -20,12 +20,12 @@ Codecov, the coverage trend, the dependency graph and the stories in Firefox and
 | A pull request into `main` or `release-x.y`, or a push to one | `ci.yml`: the jobs the changed paths need, on JDK 25 and Node 24. The next push cancels it |
 | `ci.yml` dispatched, by the nightly, a release or by hand | Every job, and also JDK 21 and Node 22, the lowest versions Wow supports, which would cost every pull request too many runners. Nothing cancels it |
 | A night after `main` moved | `nightly.yml` dispatches `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `typescript-storybook-browsers.yml` and a full `ci.yml` |
-| Once a week † | `migration-rehearsal.yml`; by hand until then |
+| Every Saturday night | `nightly.yml` dispatches `migration-rehearsal.yml` |
 | By hand | `bench.yml`, and any of the above: `gh workflow run <file> --ref <branch>`, once the file is on `main` |
 | A release | `package-deploy.yml`. It alone calls `image-deploy.yml` and `chart-deploy.yml`, so that a release is admitted once |
 
 - `gh workflow run ci.yml --ref <branch> -f update-screenshots=true` takes new Storybook baselines. It compares none, so neither a release nor the nightly counts it; nor one of `soak.yml`, `ga-e2e.yml` or `migration-rehearsal.yml` with other inputs than the defaults, which its `run-name` tells (`ci-run.mjs`).
-- `nightly-issues.yml` keeps one issue a workflow: it opens on a red run on `main`, collects the next ones, and closes on green, later only when it names a cause or a pull request †. A run that is missing will count as red †. It sweeps on a schedule, because GitHub sends no event for a run that a workflow dispatched. A new nightly workflow has no schedule of its own and goes into `nightly.yml`, `nightly-issues.yml` and `nightly-issues.mjs` (`nightly-issues.test.mjs`).
+- `nightly-issues.yml` keeps one issue a workflow and one a failing test: it opens on red, collects what follows, and closes on green only when a comment names a cause or a pull request (`Cause: …`). A run that is missing counts as red. It sweeps on a schedule, because GitHub sends no event for a run that a workflow dispatched. A new nightly workflow has no schedule of its own and goes into `nightly.yml` and `nightly-issues.mjs` (`nightly-issues.test.mjs`).
 
 ## Which jobs a change runs
 
