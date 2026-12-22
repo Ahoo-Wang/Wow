@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isFix, patrol } from './patrol.mjs';
+import { isCode, isFix, patrol, results, RESULTS } from './patrol.mjs';
 
 const NOW = Date.parse('2027-01-20T06:30:00Z');
 
@@ -30,13 +30,20 @@ const FIXES = Array.from({ length: 100 }, (_, n) =>
 const file = (path, additions = 1) => ({ path, additions, deletions: 0 });
 
 /** The issue that a patrol opens, or undefined; `asked` collects the questions. */
-function opened({ patrols = [], pulls = FIXES, files = [], asked = [] }) {
+function opened({
+  patrols = [],
+  pulls = FIXES,
+  files = [],
+  runs = '',
+  asked = [],
+}) {
   let issue;
   const gh = (command, verb, ...args) => {
     const question = [command, verb, ...args].join(' ');
     asked.push(question);
     if (question.startsWith('issue list')) return JSON.stringify(patrols);
     if (question.startsWith('pr list')) return JSON.stringify(pulls);
+    if (question.includes('/runs?')) return runs;
     if (command === 'api') return JSON.stringify([files.slice(0, 1), files]);
     if (command === 'issue') issue = { title: args[3], body: args[5], args };
     return '';
@@ -122,7 +129,7 @@ test('the issue lists what the patrol reads, by number', () => {
   });
   const lists = body
     .split('\n## ')
-    .slice(1)
+    .slice(2)
     .map(text => text.match(/#\d+/g) ?? []);
   assert.deepEqual(lists, [['#1'], ['#3'], ['#4'], ['#5'], ['#7', '#8']]);
   assert.match(body, /^109 pull requests merged .* 100 of them are fixes/);
@@ -130,6 +137,77 @@ test('the issue lists what the patrol reads, by number', () => {
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
   );
+});
+
+const RUNS = [
+  ['a', '1', 'failure'],
+  ['a', '1', 'success'],
+  ['a', '2', 'success'],
+  ['b', '3', 'cancelled'],
+  ['c', '4', 'success'],
+  ['not-merged', '5', 'failure'],
+];
+
+test('the results are counted over the changes of code alone', () => {
+  const code = (headRefName, body = '', title = 'fix(kernel): x') =>
+    pull(1, { headRefName, body, title });
+  assert.equal(
+    results(
+      '2027-01-01T00:00:00Z',
+      [
+        code('a', 'Review: deep abcdef1 3'),
+        code('b', 'x\nReview: quick abcdef1 0\ny', 'refactor!: x'),
+        code('c', 'Review: none only a move', 'feat(api): x'),
+        code('d'),
+        code('renovate/x', 'Review: deep abcdef1 9', 'fix(deps): x'),
+        code('docs', 'Review: deep abcdef1 97', 'docs: x'),
+      ],
+      RUNS,
+    ),
+    // a was red once although its re-run passed, and has two commits; d has no run.
+    '| 2027-01-01 | 4 | 50% | 1.50 | 33% | 33% |',
+  );
+  assert.equal(
+    results('2027-01-01T00:00:00Z', [], RUNS),
+    '| 2027-01-01 | 0 | - | - | - | - |',
+  );
+  for (const title of ['feat: x', 'perf(http)!: x', 'refactor(a, b): x'])
+    assert.ok(isCode(title), title);
+  for (const title of ['docs: x', 'fix(deps): x', 'ci: x', 'feature: x'])
+    assert.ok(!isCode(title), title);
+});
+
+test('each patrol puts its row under those of the patrols before', () => {
+  const rows = ({ body }) => body.match(/^\| \d{4}-.*$/gm);
+  const asked = [];
+  const first = opened({ asked, runs: 'x\tabc\tfailure\n' });
+  assert.deepEqual(rows(first), [
+    RESULTS.first,
+    '| 2026-12-22 | 100 | 0% | - | 0% | 100% |',
+  ]);
+  const days = asked.filter(question => question.includes('/runs?'));
+  assert.equal(
+    days.length,
+    30,
+    'GitHub answers 1,000 runs at most: one day each',
+  );
+  assert.match(days.at(-1), /created=2027-01-20 /);
+
+  const second = opened({
+    patrols: [
+      {
+        number: 1,
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        closedAt: '2027-01-05T00:00:00Z',
+        body: first.body,
+      },
+    ],
+  });
+  assert.deepEqual(rows(second), [
+    ...rows(first),
+    '| 2027-01-05 | 100 | 0% | - | - | - |',
+  ]);
 });
 
 test('a fix is told by its title', () => {
@@ -189,5 +267,5 @@ test('the script prints the issue in a dry run, due or not', () => {
   const { output, asked } = script({}, '--dry-run');
   assert.match(output, /^Patrol since 2026-12-22$/m);
   assert.match(output, /^0 pull requests merged/m);
-  assert.doesNotMatch(asked, /create/);
+  assert.doesNotMatch(asked, /issue create/);
 });

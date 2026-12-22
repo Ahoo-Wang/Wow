@@ -4,8 +4,6 @@ How a change gets in, and how these rules correct themselves. Who decides what, 
 
 New here? Search the [issues](https://github.com/Ahoo-Wang/Wow/issues) and open one from its template; what AGENTS.md leaves to the owner is agreed there before the pull request. A 9.x fix goes to the `v9` branch. A vulnerability is never a public issue: see [SECURITY.md](SECURITY.md). The [Code of Conduct](CODE_OF_CONDUCT.md) applies.
 
-**†** marks a check that is not built yet: do by hand what it would do. Building it deletes the mark.
-
 ## Before a push
 
 The commands are in AGENTS.md. CI runs all of them again, with the modules that depend on yours, so run here only what answers sooner:
@@ -15,7 +13,7 @@ The commands are in AGENTS.md. CI runs all of them again, with the modules that 
 - `pnpm docs:reference` and the documentation checks, when you touched a page, a doc comment or an API-level mark;
 - last, `scripts/patch-coverage-local.mjs` with every module whose tests take the changed lines.
 
-The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the formatting and the documentation checks; its head says how to install it. It may be skipped, since CI holds the same.
+The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the formatting and the documentation checks; its head says how to install it.
 
 - See each new test fail without the fix, on `main` or with the behaviour broken by hand. A test that was never red proves nothing.
 - A changed line that can be reached gets a test of its behaviour. One that cannot is named in the description, with why. Code is never reshaped for the number.
@@ -25,7 +23,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 **Scope: one concern.**
 - Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed.
-- A place found once the review has begun goes into a follow-up issue. A pull request merges when what it changes is right and nothing is worse than on `main`.
+- A place found after the review began goes into an issue. A pull request merges when what it changes is right and nothing is worse than on `main`.
 - `severity: low` defects, and medium ones of wording or display only, may share a pull request per module: a commit each, at most about ten fixes or 300 lines outside tests.
 - A defect found while moving code gets a pull request of its own: inside a move nobody would see it.
 
@@ -103,18 +101,16 @@ Checks already hold module boundaries, compatibility code and internal types on 
 
 ## How the rules correct themselves
 
-A mistake made once must not come back because nobody remembered it, and a rule that is itself wrong gets changed or deleted. New kinds of mistakes are found only by reading the code through and by simulation, so silence here does not mean that all is well.
+A mistake made once must not come back because nobody remembered it, and a rule that is wrong, or does nothing, is changed or deleted. New kinds of mistakes are found only by reading the code through and by simulation, so silence proves nothing.
 
 | Loop | Starts | Finds | Corrects | How its own stop is seen |
 |---|---|---|---|---|
-| Every pull request | opened, pushed or its body edited | CI and the two checks below | the session that wrote it | without a result of the required checks nothing merges |
+| Every pull request | opened, pushed or its body edited | CI and PR Safety | the session that wrote it | without a result of the required checks nothing merges |
 | Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again | `main` moved and no nightly finished for two days: no `x.Y.0` |
 | Patrol | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
 | Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
-The other conditions bind only an `x.Y.0`; all that admission asks of one is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).
-
-**Two checks on every pull request**, both in PR Safety: the review line, and that no rule file or design page over its limit grows.
+What admission asks of an `x.Y.0` is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).
 
 **Where a check goes**, so that people and all three tools (Claude Code, Codex, Antigravity) meet it:
 - what must hold: CI;
@@ -122,7 +118,9 @@ The other conditions bind only an `x.Y.0`; all that admission asks of one is in 
 - what git cannot see: each tool's own hook, all calling one script. A hook may be untrusted or not run, so it only reminds;
 - a long, rare procedure: a Skill in `.agents/skills/`, linked from `.claude/skills/`. What must be done every time is not a Skill, because a Skill may go unread.
 
-**The patrol** first builds the temporary copies of the real services with `main`, where it can reach them. Then it answers four questions. Did the two kinds corrected last time come back? Which two weigh most now? Which rule should change or go? Are we nearer the goal: what do users report, and, where real services can be seen, how much of their code is not business (otherwise "not measured")? It also reads every lowered level and opens the largest `quick` and the largest `none`, to see whether the level was right, and lists the pull requests labelled `breaking-change` that touched no design page: is a decision missing?
+**The patrol** first builds the temporary copies of the real services with `main`, where it can reach them. Its issue has a table of what came of the changes, one row a patrol. Then it answers four questions. Did the two kinds corrected last time come back? Which two weigh most now? Which rule should change or go? Are we nearer the goal: what do users report, and, where real services can be seen, how much of their code is not business (otherwise "not measured")? It also reads every lowered level and opens the largest `quick` and the largest `none`, to see whether the level was right, and lists the pull requests labelled `breaking-change` that touched no design page: is a decision missing?
+
+**A rule or a Skill stays for what it does.** Its pull request says how that will show: which column of the table should move, or how the same tasks came out with it and without it, judged by one who does not know which is which. When nothing shows after two patrols, it is changed once, then deleted. A number says where to look, not why, since the work changes too. A guard against what cannot be undone is judged by putting the defect back.
 
 **What counts as corrected.** A type, a default, a scan of the whole repository or a table run against every backend holds it. A sentence does not, nor a test of only the place that failed. A rule that is written down and still broken becomes a check, not a louder sentence, or is deleted with the evidence. Stored formats, isolation and permissions, contracts several backends share, and whatever a text scan can hold get their check the first time; of the rest, the patrol picks the two heaviest kinds.
 
@@ -130,4 +128,4 @@ The other conditions bind only an `x.Y.0`; all that admission asks of one is in 
 
 **Keeping the ruler honest.** Tighten freely. Loosening says why in the same pull request, and the patrol reads each one; what the owner alone may loosen is in the list in AGENTS.md.
 
-**For the owner.** The patrol puts what it needs decided at the top of its issue, at most three items, each with a recommendation. With none, it stays silent.
+**For the owner.** The patrol puts what it needs decided at the top of its issue, at most three, each with a recommendation.

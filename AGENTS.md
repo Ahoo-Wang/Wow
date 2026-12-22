@@ -54,7 +54,7 @@ One defect may be guarded where that is cheap and declared where it is not.
 
 **When you are questioned**, give your original grounds, then check. Change the answer only for a new fact, and name it. Before you recommend overturning an old decision, find it and read it.
 
-**When a rule is wrong, change the rule**, with a measurement, a real use or simpler code as proof. Private memory holds only how to work with the owner; project rules live in the repository.
+**When a rule is wrong, change the rule**, with a measurement, a real use or simpler code as proof. **A new rule or Skill says how it will show that it works**, and goes when it does not ([how](CONTRIBUTING.md#how-the-rules-correct-themselves)). Private memory holds only how to work with the owner; project rules live in the repository.
 
 **Language**: talk to the owner in Chinese. Code, commits and pull requests are in English, with no tool or AI attribution; the design pages are in Chinese.
 
