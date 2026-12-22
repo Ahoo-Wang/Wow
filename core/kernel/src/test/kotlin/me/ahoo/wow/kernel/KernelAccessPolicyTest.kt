@@ -35,6 +35,7 @@ import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
@@ -268,7 +269,7 @@ class KernelAccessPolicyTest {
         }
 
     @Test
-    fun `a retried stream that moved the document further back than a replay reaches is checked on the stream`():
+    fun `a retried stream that moved the document further back than a replay reaches is unknown, not answered`():
         Unit = runTest {
         val both = caller("alice", "sales", "hr")
         send(Write("sales"), both).committed()
@@ -281,7 +282,10 @@ class KernelAccessPolicyTest {
             options = KernelOptions(maxReplay = 1),
             policies = { if (it == model.type) policy else null },
         )
-        short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).assert()
+        (short.execute(model, command(Relocate("b", "hr"), both, requestId = "move")) as CommandOutcome.Unknown)
+            .cause.assert().isInstanceOf(ReplayLimitExceededException::class.java)
+        // A kernel that replays as far as it answers the retry.
+        send(Relocate("b", "hr"), both, requestId = "move").assert()
             .isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
         // A caller the stream's own check refuses is told nothing, not that the request is unknown.
         short.execute(model, command(Relocate("b", "hr"), caller("dave", "legal"), requestId = "move")).rejected()
@@ -325,26 +329,59 @@ class KernelAccessPolicyTest {
     }
 
     @Test
-    fun `a replay that cannot run leaves the stream's check to decide, and a fatal error or a cancellation is thrown`():
+    fun `a replay that cannot run decides nothing, and a store's outage, a fatal error or a cancellation is thrown`():
         Unit = runTest {
         val replays = ReplayLog(InMemoryEventLog())
         val kernel = Kernel(replays, EventCodec(), policies = { if (it == model.type) policy else null })
         val both = caller("alice", "sales", "hr")
         kernel.execute(model, command(Write("sales"), both)).committed()
-        kernel.execute(model, command(Retitle("plan"), both)).committed()
+        kernel.execute(model, command(Retitle("plan"), both, requestId = "title")).committed()
         val moved = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move")).committed()
         suspend fun retry() = kernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move"))
-        // A history the log does not hold whole, or an event that cannot be read: answered as before.
+        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        // A history the log does not hold whole, or an event that cannot be read: not answered, nor told to be missing.
         replays.missing = true
-        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        retry().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
         replays.missing = false
-        replays.failure = IllegalStateException("unreadable")
-        retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+        val unreadable = IllegalStateException("unreadable")
+        replays.failure = unreadable
+        (retry() as CommandOutcome.Unknown).cause.assert().isSameAs(unreadable)
+        replays.failure = StorageUnavailableException("The log is unavailable.")
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
+        // What needs no replay is answered meanwhile: a retry of a stream that moved nothing.
+        kernel.execute(model, command(Retitle("plan"), both, requestId = "title")).assert()
+            .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
         replays.failure = OutOfMemoryError("fatal")
         runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
         replays.failure = CancellationException("stopped")
         runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
     }
+
+    @Test
+    fun `a retried stream that moved the document is unknown when the state before it derives no attributes`(): Unit =
+        runTest {
+            var broken = false
+            val fragile = aggregate<Doc>("docs", "doc") {
+                initial { Doc(it.id) }
+                decide<Write>(Creation.ALLOWED) { _, body -> Decision.events(Written(body.department, body.level)) }
+                decide<Relocate> { _, body -> Decision.events(SpaceTransferred.of(body.space), Moved(body.department)) }
+                evolve<Written> { department = it.department }
+                evolve<Moved> { department = it.department }
+                access(department) { state ->
+                    check(!broken || state.department != "sales") { "no answer" }
+                    state.department
+                }
+            }
+            val policy = accessPolicy(Doc::class.java) { readWrite { department isIn it.claims("departments") } }
+            val kernel = Kernel(InMemoryEventLog(), EventCodec(), policies = { policy })
+            val both = caller("alice", "sales", "hr")
+            kernel.execute(fragile, command(Write("sales"), both)).committed()
+            val moved = kernel.execute(fragile, command(Relocate("b", "hr"), both, requestId = "move")).committed()
+            suspend fun retry() = kernel.execute(fragile, command(Relocate("b", "hr"), both, requestId = "move"))
+            retry().assert().isEqualTo(CommandOutcome.AlreadyCommitted(moved.stream))
+            broken = true
+            (retry() as CommandOutcome.Unknown).cause.message.assert().isEqualTo("no answer")
+        }
 
     @Test
     fun `a comparison of an attribute the aggregate does not have denies, isNull included, as its queries read it`():

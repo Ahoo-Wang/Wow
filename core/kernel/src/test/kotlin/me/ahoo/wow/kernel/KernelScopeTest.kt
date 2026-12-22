@@ -270,10 +270,10 @@ class KernelScopeTest {
             .isInstanceOf(CommandOutcome.Unknown::class.java)
         val down = Kernel(servingBefore { flow { throw StorageUnavailableException("down") } }, codec)
         assertThrows<StorageUnavailableException> { send(TransferOwner("bob"), owned, "to-bob", kernel = down) }
-        // A stream the log no longer holds leaves nothing to check the retry on.
+        // A stream the log no longer holds leaves nothing to check the retry on: not answered, nor told to be missing.
         val missing = Kernel(servingBefore { emptyFlow() }, codec)
-        send(TransferOwner("bob"), owned, "to-bob", kernel = missing).rejection().assert()
-            .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        send(TransferOwner("bob"), owned, "to-bob", kernel = missing).assert()
+            .isInstanceOf(CommandOutcome.Unknown::class.java)
     }
 
     /** A creation may hand its aggregate over only within its creator's reach, which is then what its retry is checked on. */

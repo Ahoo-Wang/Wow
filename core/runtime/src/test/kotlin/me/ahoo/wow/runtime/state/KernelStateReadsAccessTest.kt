@@ -197,17 +197,23 @@ class KernelStateReadsAccessTest {
     }
 
     @Test
-    fun `a snapshot whose state the derivation throws on keeps the attributes it stored, and the read answers`(): Unit =
+    fun `a snapshot whose state the derivation throws on is not read on the attributes it stored`(): Unit =
         runBlocking {
-            latest(stored("d-8", textOf("d-8", department = "boom"), committed = false))
-                .assert().isEqualTo(mapOf("department" to "legal"))
-            // Another of the type, its failure logged already: answered alike.
-            latest(stored("d-9", textOf("d-9", department = "boom"), committed = false))
-                .assert().isEqualTo(mapOf("department" to "legal"))
+            listOf("d-8", "d-9").forEach { id ->
+                val stored = stored(id, textOf(id, department = "boom"))
+                val committed = kernel.streamAt(stored.ref, 1)!!.commitTime
+                val snapshot = stored.copyWith(firstEventTime = committed, lastEventTime = committed)
+                snapshots.save(snapshot)
+                assertThrows<IllegalStateException> { reads.latest(snapshot.ref) }
+                // A snapshot at the version, which its stream proves: read as the latest is.
+                assertThrows<IllegalStateException> { reads.latest(snapshot.ref, minVersion = 1) }
+            }
+            // Another aggregate of the type is read as before.
+            latest(stored("d-11")).assert().isEqualTo(mapOf("department" to "LEGAL"))
         }
 
     @Test
-    fun `a replayed state has no stored attributes to fall back on, so a derivation that throws on it fails the read`():
+    fun `a derivation that throws on the state at the head fails its reads, not those of an earlier version`():
         Unit = runBlocking {
         // Committed by a release whose derivation took the department, the snapshot at its head with what that
         // release stored: this release's derivation throws on the state.
@@ -235,10 +241,10 @@ class KernelStateReadsAccessTest {
             2L,
             access = mapOf("department" to "legal"),
         )
-        // The latest state, the snapshot, is read on what it stored (#7471).
-        latest(snapshot).assert().isEqualTo(mapOf("department" to "legal"))
-        // The same state caught up with the log (the head a read of the history is checked on, #7645), and the
-        // version itself replayed, derive their attributes now, as every replayed state does: the read fails.
+        // The latest state, the snapshot, the same state caught up with the log (the head a read of the history is
+        // checked on, #7645), and the version itself replayed derive their attributes now: each read fails.
+        snapshots.save(snapshot)
+        assertThrows<IllegalStateException> { reads.latest(ref) }
         assertThrows<IllegalStateException> { reads.caughtUp(ref) }
         assertThrows<IllegalStateException> { reads.at(ref, 2) }
         // A version the derivation does not throw on is read as before.

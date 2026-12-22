@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.state
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -32,7 +31,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import tools.jackson.databind.JsonNode
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -220,8 +218,8 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  * [StateReplayLimitException].
  *
  * A snapshot's declared access attributes, which a read is admitted on, are what its state derives now under the
- * model, as a replayed state's are, when the kernel reads it back as it would to source a command; any other keeps
- * those it stored.
+ * model, as a replayed state's are, when the kernel reads it back as it would to source a command, and a derivation
+ * that throws on it fails the read; any other snapshot keeps those it stored.
  *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. A read that asks for a minimum version
@@ -428,31 +426,12 @@ class KernelStateReads(
 
         /**
          * The declared access attributes the state of this snapshot, a snapshot of [model], derives now, in their stored
-         * form; null when the kernel does not read it back ([Kernel.snapshotState]), or when the derivation throws on
-         * it, which a read then answers on the stored ones, as before: logged once per type, by the failure's class.
+         * form; null when the kernel does not read it back ([Kernel.snapshotState]). A derivation that throws on the
+         * state fails the read, as it fails one of a replayed state and a command: what decides who may read the state
+         * is not known, so the read is not admitted on what an earlier release derived.
          */
-        // An access derivation is the model's code, which may throw whatever it does on the state it is given.
-        @Suppress("TooGenericExceptionCaught")
-        private fun SnapshotRecord.derivedAccess(kernel: Kernel, model: AggregateModel<Any>): Map<String, Any?>? {
-            val restored = kernel.snapshotState(model, this) ?: return null
-            return try {
-                kernel.accessOf(model, restored.state)
-            } catch (failure: RuntimeException) {
-                if (failedDerivations.add(model.type)) {
-                    logger.warn {
-                        "The access attributes of ${model.type} could not be derived from a snapshot's state " +
-                            "(${failure.javaClass.name}): its state reads are admitted on the attributes the snapshot " +
-                            "stored."
-                    }
-                }
-                null
-            }
-        }
-
-        /** The types whose derivation threw on a snapshot's state, each logged once. */
-        private val failedDerivations: MutableSet<AggregateType> = ConcurrentHashMap.newKeySet()
-
-        private val logger = KotlinLogging.logger {}
+        private fun SnapshotRecord.derivedAccess(kernel: Kernel, model: AggregateModel<Any>): Map<String, Any?>? =
+            kernel.snapshotState(model, this)?.let { kernel.accessOf(model, it.state) }
 
         /**
          * This replayed state of [ref] as a snapshot of it: the time and operator of its last commit are its stream's,
