@@ -1,6 +1,6 @@
 # 网关分区亲和性设计：Passive Mismatch Hint 与三系统边界（CoSec / Wow 10 / Urda）
 
-日期：2026-12-21。基线：`main` `0689c41575`。状态：已采纳（Phase 1 实施中，[D654](decisions.md)）。上位文档：[00 目标架构](00-architecture.md)、[02 写平面](02-write-path.md)、[05 读平面与契约](05-read-and-contract.md)、[06 模块与目录](06-modules.md)、[安全性统一讨论](2026-10-26-security-review-design.md)、[决策台账](decisions.md)。相关决定：D6、D69、D70～D72、D78、D223、D295～D300、D418。
+日期：2026-12-21。基线：`main` `0689c41575`。状态：已采纳，实施中（[D654](decisions.md)）：§8 的 Phase 1 已落地（#10274），Phase 2 的 ①（服务端的 `Wow-Route-Hint`）与 ②（孵化模块 `:gateway-affinity`，不发布）已落地（#10281）；③ 属 CoSec 仓库，④ 的联合压测尚无报告。上位文档：[00 目标架构](00-architecture.md)、[02 写平面](02-write-path.md)、[05 读平面与契约](05-read-and-contract.md)、[06 模块与目录](06-modules.md)、[安全性统一讨论](2026-10-26-security-review-design.md)、[决策台账](decisions.md)。相关决定：D6、D69、D70～D72、D78、D223、D295～D300、D418。
 
 > **核心范式**：**Passive Mismatch Hint（被动错配自学习，与 Urda `NotLeader` / Redis `MOVED` 同构）+ Spring Cloud Gateway 5.1.0 原生 `ReactorServiceInstanceLoadBalancer`**。  
 > **设计底线**：CoSec 业务源码零改动、零新增公网拓扑端点、99.99% 稳态命中路径 0 字节额外响应头 / 0 ns 本地分支 / 0 后台轮询、绝不跨仓冻结控制面调度算法（`Hrw.kt` 永久留 `@InternalWowApi`）、K8s 网关零 `pods` RBAC。
