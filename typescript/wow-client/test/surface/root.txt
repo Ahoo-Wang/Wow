@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 180 names, from src/index.ts.
+# @ahoo-wang/wow-client — 170 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -17,7 +17,6 @@ type  AllPagesQuery
 value CommandClient
 type  CommandClientOptions
 value CommandFailedError
-type  CommandInput
 type  CommandManifest
 type  CommandOptions
 type  CommandRef
@@ -32,11 +31,6 @@ type  CommittedEvent
 type  ContextManifest
 type  CreateCommandOptions
 type  Creation
-type  DatasetActionRequest
-type  DatasetActionSendOptions
-type  DatasetActionTarget
-value DatasetActionsClient
-type  DatasetActionsSource
 value DatasetClient
 type  DatasetEntry
 type  DatasetList
@@ -83,10 +77,6 @@ value QUERYABLE_SUBSCRIPTION
 type  QueryManifest
 value QueryModelClient
 type  ReadAllPagesOptions
-type  ReferenceActions
-type  ReferenceActionsResult
-type  ReferenceCommand
-type  ReferenceField
 type  RefusedResult
 type  RequestOptions
 type  RetryAdvice

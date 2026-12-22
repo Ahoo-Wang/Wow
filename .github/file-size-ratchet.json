@@ -37,7 +37,6 @@
     "core/spi/src/main/kotlin/me/ahoo/wow/spi/observation/ObservedEvent.kt": 627,
     "edge/client/src/main/kotlin/me/ahoo/wow/client/HttpQueryApi.kt": 691,
     "edge/client/src/main/kotlin/me/ahoo/wow/client/HttpTransport.kt": 663,
-    "edge/http/src/main/kotlin/me/ahoo/wow/http/WowRoutes.kt": 615,
     "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt": 679,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/http/PeerDiscoveries.kt": 602,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/query/QueryAutoConfiguration.kt": 699,

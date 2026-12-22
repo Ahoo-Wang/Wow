@@ -27,16 +27,13 @@ import {
 import type { RecordAction, RecordActions } from './actions.js';
 
 /** Why an action is refused a record that does not say whose it is. */
-export const WITHHELD_TARGET = text('label.action.target-withheld');
+const WITHHELD_TARGET = text('label.action.target-withheld');
 
 /**
  * Whether `definition` says of the field `name` that a row does not hold its
  * value: it comes masked, or it is never handed out.
  */
-export function isFieldUnsaid(
-  name: string,
-  definition: DataViewDefinition,
-): boolean {
+function isFieldUnsaid(name: string, definition: DataViewDefinition): boolean {
   // A column the dataset masks counts whether or not the view declares it,
   // and a path inside a masked field or column counts as it does. Inside a
   // field never handed out, only a child the view declares as handed out

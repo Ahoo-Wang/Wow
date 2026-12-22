@@ -1160,7 +1160,6 @@ interface WowCatalogProviderOptions {
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
     readonly commandPolicy?: WowCommandPolicy;
     readonly defaultService?: string;
-    readonly includeDatasetActions?: boolean;
     readonly maxOutputBytes?: number;
     readonly routePolicy?: WowRoutePolicy;
     readonly services: Readonly<Record<string, WowServiceEndpoint>>;

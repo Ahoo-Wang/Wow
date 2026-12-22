@@ -235,7 +235,6 @@ internal object WowSchemas {
                 "path" to STRING,
                 "version" to STRING,
                 "tags" to array(STRING),
-                "actionsPath" to STRING,
             ),
             listOf("name", "context", "dataset", "path"),
         ),

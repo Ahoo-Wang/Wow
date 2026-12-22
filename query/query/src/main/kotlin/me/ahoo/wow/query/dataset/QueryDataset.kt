@@ -29,7 +29,6 @@ import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaDeclarationBuilder
-import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.valueOr
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
@@ -322,22 +321,6 @@ class QueryDataset @InternalWowApi constructor(
     /** This dataset's [DatasetName] (`context.dataset`). */
     val datasetName: DatasetName get() = DatasetName.of(name.context, name.name)
 
-    /** The dataset's declared `Reference` fields in stable path order. */
-    @InternalWowApi
-    fun referenceFields(): List<DatasetReferenceDeclaration> =
-        declaration.fields.entries.sortedBy { it.key.path }.mapNotNull { (field, value) ->
-            val reference = value.semanticType.valueOr(null) as? Reference ?: return@mapNotNull null
-            val context = reference.contextName ?: return@mapNotNull null
-            val aggregate = reference.aggregateName ?: return@mapNotNull null
-            DatasetReferenceDeclaration(
-                field = field.path,
-                label = value.title.valueOr(null),
-                context = context,
-                aggregate = aggregate,
-                tenantField = reference.tenantField,
-            )
-        }
-
     companion object {
         /** Optional reserved key in [storage] selecting a [QueryDatasetProvider] by its `type`. */
         const val STORAGE_BACKEND: String = "backend"
@@ -567,18 +550,6 @@ class QueryDatasetBuilder(private val name: AggregateType) {
             exactNumbers = exactNumbers,
         )
     }
-}
-
-/** One declared `Reference` field on a [QueryDataset], used by the HTTP row-actions discovery layer. */
-@InternalWowApi
-data class DatasetReferenceDeclaration(
-    val field: String,
-    val label: String?,
-    val context: String,
-    val aggregate: String,
-    val tenantField: String?,
-) {
-    val type: AggregateType get() = AggregateType(context, aggregate)
 }
 
 /** Whether this field is [other], above it or inside it: one protects the other. */

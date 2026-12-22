@@ -31,23 +31,21 @@ export interface EntityChipContext {
 }
 
 /**
- * Host-declared entity interaction options for one aggregate
- * (`context.aggregate`), automatically applied across every dataset and
- * dashboard referencing that entity.
+ * What a host says once of one aggregate (`context.aggregate`). The engine
+ * draws `renderChip` alone, and only in the record views of a `DataWorkbench`
+ * (or `DatasetWorkbench`): a board's panels, `EmbeddedView` and `QuickTable`
+ * show the value itself. It draws nothing of `route`, `detail` and `actions`,
+ * which are the host's to read back: a definition shows a detail or an action
+ * once the host gives it to that definition's own binding (`bind`).
  */
 export interface EntityBindingOptions {
-  /** Builds a host route path for an instance of this entity. */
+  /** Builds a host route path for an instance of this entity; not drawn. */
   route?(id: string, context?: EntityRouteContext): string;
-  /**
-   * How clicking or inspecting this entity opens its detail:
-   * - `'auto-state'`: automatically reads live aggregate state via
-   *   `DatasetActionsClient.readState` (`GET {actionsPath}/{field}/state`).
-   * - `RecordDetailOptions`: custom detail reading/sections.
-   */
-  detail?: 'auto-state' | RecordDetailOptions;
-  /** Typed `CommandClient`-backed or custom row actions merged by command name. */
+  /** The detail of this entity: how it is read and its sections; not drawn. */
+  detail?: RecordDetailOptions;
+  /** The commands of this entity, as `bind` takes them; not drawn. */
   actions?: RecordActions;
-  /** Custom chip renderer for cells referencing this entity. */
+  /** Draws a record cell that refers to this entity, in a `DataWorkbench`. */
   renderChip?(id: string, context: EntityChipContext): ReactNode;
 }
 
@@ -59,9 +57,10 @@ export interface EntityBinding extends EntityBindingOptions {
 }
 
 /**
- * Declares entity-level navigation, live state detail (`'auto-state'`), typed
- * row action overrides, and chip rendering for a `{context}.{aggregate}` once,
- * shared across all wide tables and dashboards referencing that aggregate.
+ * Says once what a host has for one aggregate (`{context}.{aggregate}`): the
+ * chip a `DataWorkbench` draws in every record cell that refers to it, and a
+ * route, a detail and row actions, which the engine keeps for the host to
+ * read and does not draw. {@link EntityBindingOptions} names where they go.
  */
 export function bindEntity(
   entityKey: string,

@@ -81,7 +81,6 @@ class HttpQueries(
      * shares what the operator turned off by leaving it out.
      */
     val displayShared: Boolean,
-    val datasetActions: DatasetActionsProvider? = null,
 ) {
     val datasetVisibility: DatasetVisibility = datasetVisibility ?: DatasetVisibility.of(access)
     private val snapshots: Map<AggregateType, QueryGateway> = snapshots.associateBy { it.aggregateType }
@@ -139,7 +138,6 @@ class HttpQueries(
             snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,
             streams: QueryStreams = QueryStreams(),
             displayShared: Boolean,
-            datasetActions: DatasetActionsProvider? = null,
         ): HttpQueries = HttpQueries(
             engine.snapshots,
             engine.events,
@@ -153,7 +151,6 @@ class HttpQueries(
             engine.crossTenant,
             engine.access,
             displayShared,
-            datasetActions,
         )
     }
 }

@@ -198,8 +198,7 @@ export interface WowCatalogDegradedItem {
   /** Logical service key where degradation occurred. */
   readonly service: string;
   /** Discovery source that degraded. */
-  readonly source:
-    'manifest' | 'datasets' | 'dataset_actions' | 'model_descriptor' | 'routes';
+  readonly source: 'manifest' | 'datasets' | 'model_descriptor' | 'routes';
   /** Machine-readable degradation reason. */
   readonly reason:
     'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
@@ -234,8 +233,6 @@ export interface WowCatalogProviderOptions {
   readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
   /** Soft UTF-8 byte budget for catalog tool outputs; defaults to `24_576`. */
   readonly maxOutputBytes?: number;
-  /** Whether to fetch dataset reference actions metadata when `actionsPath` is present; defaults to `false`. */
-  readonly includeDatasetActions?: boolean;
 }
 
 /**

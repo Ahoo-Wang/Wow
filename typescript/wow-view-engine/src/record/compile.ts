@@ -185,7 +185,7 @@ export function recordProjection(
   // the definition's, never the stored config's, so it is asked for as
   // written (`currencyPathOf`).
   // So does the tenant a reference names its target in: an action on the
-  // target, or its live state, is another tenant's without it.
+  // target is another tenant's without it.
   const beside = new Set<string>();
   const byName = new Map(valued.map(field => [field.name, field]));
   for (const name of asked) {

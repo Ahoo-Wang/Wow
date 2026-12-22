@@ -12,21 +12,18 @@
  */
 
 /**
- * A masked tenant, or a masked id, is none: no action is sent to it and no
- * state is asked of it, and the record says why (#10154).
+ * A masked tenant, or a masked id, is none: no action is sent to it, and the
+ * record says why (#10154).
  */
 
-import { cleanup, render, renderHook, screen } from '@testing-library/react';
-import type { DatasetActionsClient } from '@ahoo-wang/wow-client';
+import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DataViewDefinition } from '../src/index.js';
+import type { DataViewDefinition, RecordAction } from '../src/index.js';
 import { useRecordActions } from '../src/react/useRecordActions.js';
 import { recordProjection } from '../src/record/compile.js';
 import { actionsOver } from '../src/runtime/actionNeeds.js';
 import { actionState, splitFor } from '../src/runtime/actions.js';
-import { datasetReferenceActions } from '../src/runtime/datasetActions.js';
 import { actionHarness } from '../src/testing/actions.js';
-import { buildAutoStateDetail } from '../src/ui/workbench/AutoStateDetail.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
 
 afterEach(cleanup);
@@ -60,24 +57,13 @@ const row = { key: 'o-1', data: { customer: 'c-1', tenant: 't-1' } };
 const now = { now: new Date('2026-12-20T00:00:00Z') };
 const WITHHELD = { hidden: false, available: false };
 
-function blockAction(send = vi.fn(() => Promise.resolve('sent'))) {
-  const { actions } = datasetReferenceActions({
-    client: { send },
-    entryOrPath: '/wow/dataset/shop/orders/actions',
-    referenceActions: {
-      fields: [
-        {
-          field: 'customer',
-          context: 'crm',
-          aggregate: 'customer',
-          tenantField: 'tenant',
-          commands: [{ name: 'block', inputs: [] }],
-        },
-      ],
-    },
-  });
-  return { actions, send };
-}
+/** An action of the host sent to the customer an order names, in its tenant. */
+const block: RecordAction = {
+  id: 'block',
+  label: 'Block',
+  needs: ['customer', 'tenant'],
+  run: () => Promise.resolve(),
+};
 
 describe('an action on the entity a record names', () => {
   it.each([
@@ -91,8 +77,7 @@ describe('an action on the entity a record names', () => {
     ],
     ['its tenant is never handed out', definition({}, { projectable: false })],
   ])('is refused with why where %s', (_what, masked) => {
-    const { actions } = blockAction();
-    const over = actionsOver(actions, { definition: masked })!;
+    const over = actionsOver([block], { definition: masked })!;
     const state = actionState(over[0]!, row, now);
     expect(state).toMatchObject(WITHHELD);
     expect(state.reason).toContain('label.action.target-withheld');
@@ -103,27 +88,10 @@ describe('an action on the entity a record names', () => {
 
   it('is judged by the masks the source has now', () => {
     const runtime = { definition: definition() };
-    const { actions } = blockAction();
-    const [block] = actionsOver(actions, runtime)!;
-    expect(actionState(block!, row, now).available).toBe(true);
+    const [over] = actionsOver([block], runtime)!;
+    expect(actionState(over!, row, now).available).toBe(true);
     runtime.definition = definition({ maskedColumns: ['tenant'] });
-    expect(actionState(block!, row, now)).toMatchObject(WITHHELD);
-  });
-
-  it('is sent to the tenant the record names, and to none where it says none', async () => {
-    const { actions, send } = blockAction();
-    const [block] = actionsOver(actions, { definition: definition() })!;
-    const { signal } = new AbortController();
-    await block!.run(row, {}, { signal });
-    await block!.run(
-      { key: 'o-2', data: { customer: 'c-1', tenant: null } },
-      {},
-      { signal },
-    );
-    expect(send.mock.calls.map(call => (call as unknown[])[3])).toEqual([
-      { target: { id: 'c-1', tenantId: 't-1' }, body: {} },
-      { target: { id: 'c-1' }, body: {} },
-    ]);
+    expect(actionState(over!, row, now)).toMatchObject(WITHHELD);
   });
 
   it('leaves an action that needs nothing as the host declared it', () => {
@@ -149,23 +117,23 @@ describe("a host's own surface and its tests", () => {
   };
 
   it('refuse the action where they are given the view', () => {
-    const { actions } = blockAction();
     const { result } = renderHook(() =>
-      useRecordActions({ actions, table, runtime: masked }),
+      useRecordActions({ actions: [block], table, runtime: masked }),
     );
     const [view] = result.current.forRow(row, 'row');
     expect(view).toMatchObject({ available: false });
     expect(view!.reason).toContain('label.action.target-withheld');
-    const harness = actionHarness(actions, [row], {
+    const harness = actionHarness([block], [row], {
       now: () => now.now,
       runtime: masked,
     });
-    expect(harness.state(actions[0]!.id, 'o-1')).toMatchObject(WITHHELD);
+    expect(harness.state(block.id, 'o-1')).toMatchObject(WITHHELD);
   });
 
   it('take the actions as declared without it', () => {
-    const { actions } = blockAction();
-    const { result } = renderHook(() => useRecordActions({ actions, table }));
+    const { result } = renderHook(() =>
+      useRecordActions({ actions: [block], table }),
+    );
     expect(result.current.forRow(row, 'row')[0]).toMatchObject({
       available: true,
     });
@@ -226,41 +194,6 @@ describe('what an action needs', () => {
     });
     const [over] = actionsOver([frozen], { definition: definition() })!;
     expect(actionState(over!, row, now).available).toBe(true);
-  });
-});
-
-describe('the state of the entity a record names', () => {
-  const drawn = (asked: DataViewDefinition) => {
-    const readState = vi.fn(() => Promise.resolve({ state: { name: 'Ada' } }));
-    const detail = buildAutoStateDetail(
-      { readState } as unknown as DatasetActionsClient,
-      [
-        {
-          entryOrPath: '/wow/dataset/shop/orders/actions',
-          field: 'customer',
-          tenantField: 'tenant',
-        },
-      ],
-    );
-    const [section] = detail.sections!({
-      row,
-      complete: true,
-      runtime: { definition: asked } as never,
-      refresh: () => {},
-    });
-    render(<>{section!.render()}</>);
-    return readState;
-  };
-
-  it('is not asked for in a masked tenant, and says why', () => {
-    const readState = drawn(definition({ maskedColumns: ['tenant'] }));
-    expect(readState).not.toHaveBeenCalled();
-    expect(screen.getByText(/withholds whose record this is/)).toBeTruthy();
-  });
-
-  it('is asked for in the tenant the record names', () => {
-    const [call] = drawn(definition()).mock.calls as unknown as unknown[][];
-    expect(call![2]).toEqual({ id: 'c-1', tenantId: 't-1' });
   });
 });
 

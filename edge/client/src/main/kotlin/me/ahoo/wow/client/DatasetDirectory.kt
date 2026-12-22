@@ -31,7 +31,7 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * One dataset entry returned by `GET /wow/dataset`: its `{context}.{dataset}` [name], human [title], authoritative
- * query route [path], and optional metadata ([description], [version], [tags], and row-actions route [actionsPath]).
+ * query route [path], and optional metadata ([description], [version], [tags]).
  */
 class DatasetEntry @InternalWowApi constructor(
     val name: String,
@@ -42,7 +42,6 @@ class DatasetEntry @InternalWowApi constructor(
     val description: String? = null,
     val version: String? = null,
     tags: List<String> = emptyList(),
-    val actionsPath: String? = null,
 ) {
     /** Labels classifying this dataset for discovery (`?tag=`). */
     val tags: List<String> = tags.toList()
@@ -66,10 +65,10 @@ class DatasetEntry @InternalWowApi constructor(
 
     override fun toString(): String =
         "DatasetEntry(name=$name, context=$context, dataset=$dataset, title=$title, path=$path, " +
-            "description=$description, version=$version, tags=$tags, actionsPath=$actionsPath)"
+            "description=$description, version=$version, tags=$tags)"
 
     private fun valueFields(): List<Any?> =
-        listOf(name, context, dataset, title, path, description, version, tags, actionsPath)
+        listOf(name, context, dataset, title, path, description, version, tags)
 
     companion object {
         /** Builds a [DatasetEntry] from the given values. */
@@ -84,8 +83,7 @@ class DatasetEntry @InternalWowApi constructor(
             description: String? = null,
             version: String? = null,
             tags: List<String> = emptyList(),
-            actionsPath: String? = null,
-        ): DatasetEntry = DatasetEntry(name, context, dataset, title, path, description, version, tags, actionsPath)
+        ): DatasetEntry = DatasetEntry(name, context, dataset, title, path, description, version, tags)
     }
 }
 
@@ -210,7 +208,6 @@ internal class HttpDatasetDirectory(
             description = optionalString(obj, "description"),
             version = optionalString(obj, "version"),
             tags = parseTags(obj, name),
-            actionsPath = optionalString(obj, "actionsPath"),
         )
     }
 

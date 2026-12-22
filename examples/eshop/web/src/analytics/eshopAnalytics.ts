@@ -29,8 +29,9 @@ export function analyticsRolePreset(user: User): ViewRolePreset {
 /**
  * Wires the eShop's dataset analytics app on the shared authenticated fetcher:
  * automatic dataset discovery, tiered view storage probing `/view-store/capabilities`
- * with browser-local fallback, and aggregate entity navigation, state preview,
- * and typed commands.
+ * with browser-local fallback, and the shop's orders and products as entities:
+ * their pages and the "Ship order" command. The workbench draws neither: of an
+ * entity, the engine draws `renderChip` alone.
  */
 export function createEshopAnalyticsApp(
   user: User,
@@ -55,7 +56,6 @@ export function createEshopAnalyticsApp(
     entities: [
       bindEntity("eshop-ordering.order", {
         route: (id) => `/orders/${encodeURIComponent(id)}`,
-        detail: "auto-state",
         actions: actions([
           {
             id: "shipOrder",
@@ -72,7 +72,6 @@ export function createEshopAnalyticsApp(
       }),
       bindEntity("eshop-catalog.product", {
         route: (id) => `/admin?product=${encodeURIComponent(id)}`,
-        detail: "auto-state",
       }),
     ],
   });

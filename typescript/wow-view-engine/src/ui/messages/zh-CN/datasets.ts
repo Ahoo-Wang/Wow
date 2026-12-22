@@ -63,8 +63,5 @@ export const datasetsZhCN = {
   'label.dataset.access.masked-column': '已脱敏字段：{column}',
   'label.dataset.access.join-mask':
     '关联的 {source} 字段在越权时自动脱敏：{columns}',
-  'label.dataset.state-preview': '实时状态',
-  'label.dataset.state-loading': '正在加载实时状态…',
-  'label.dataset.state-unavailable': '未能加载实时状态：{reason}',
   'dataset.read.failed': '读不到可用的数据集：{reason}',
 } satisfies Record<keyof typeof datasetMessages, string>;

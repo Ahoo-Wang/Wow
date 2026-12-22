@@ -25,7 +25,6 @@ export interface CachedDatasetEntry {
   readonly version?: string | null;
   readonly tags?: readonly string[];
   readonly path: string;
-  readonly actionsPath?: string | null;
 }
 
 /**
@@ -99,8 +98,8 @@ export function listDatasetsCached(
 /**
  * Resolves a dataset identifier (`'context.dataset'` or `{ context, dataset }`
  * or an explicit `DatasetEntry`) through the fetcher-scoped directory cache,
- * returning the authoritative `DatasetEntry` (preserving federated BFF `path`
- * and `actionsPath`) or `null` when absent from the directory.
+ * returning the authoritative `DatasetEntry` (preserving a federated BFF's
+ * `path`) or `null` when absent from the directory.
  */
 export async function resolveDatasetEntry(
   fetcher: HttpFetcherLike,
@@ -108,7 +107,7 @@ export async function resolveDatasetEntry(
     | string
     | Pick<
         CachedDatasetEntry,
-        'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'
+        'context' | 'dataset' | 'path' | 'title' | 'version'
       >,
   options: { basePath?: string; signal?: AbortSignal; force?: boolean } = {},
 ): Promise<CachedDatasetEntry | null> {
@@ -124,9 +123,6 @@ export async function resolveDatasetEntry(
       path: dataset.path,
       ...(dataset.title === undefined ? {} : { title: dataset.title }),
       ...(dataset.version === undefined ? {} : { version: dataset.version }),
-      ...(dataset.actionsPath === undefined
-        ? {}
-        : { actionsPath: dataset.actionsPath }),
     };
   }
   const targetName =

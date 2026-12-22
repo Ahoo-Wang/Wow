@@ -49,9 +49,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Tests [federatedDatasetBffRoutes]: concurrent multi-upstream `GET /wow/dataset` aggregation, first-win
- * deduplication, `path`/`actionsPath` prefix rewriting, `ETag`/304, graceful single-upstream failure degradation,
- * unknown upstream 404, and transparent relay for query, descriptor, SSE, row actions, and relative `{field}/state`
- * live preview with zero response-body rewriting.
+ * deduplication, `path` prefix rewriting, `ETag`/304, graceful single-upstream failure degradation, unknown upstream
+ * 404, and transparent relay of query, descriptor, SSE and any other request below an upstream's `/wow/dataset`, with
+ * zero response-body rewriting.
  */
 class FederatedDatasetBffTest {
     private fun directoryRoutes(
@@ -82,7 +82,6 @@ class FederatedDatasetBffTest {
             "version" to "ord-v1",
             "tags" to listOf("retail", "orders"),
             "path" to "/wow/dataset/shop/orders/query",
-            "actionsPath" to "/wow/dataset/shop/orders/actions",
         ),
     )
 
@@ -146,11 +145,8 @@ class FederatedDatasetBffTest {
         datasets.map { it["name"].asString() }.assert().containsExactly("shop.orders", "analytics.gmv")
         datasets[0]["title"].asString().assert().isEqualTo("Local Governed Orders")
         datasets[0]["path"].asString().assert().isEqualTo("/api/datasets/ordering/wow/dataset/shop/orders/query")
-        datasets[0]["actionsPath"].asString().assert()
-            .isEqualTo("/api/datasets/ordering/wow/dataset/shop/orders/actions")
         datasets[0]["version"].asString().assert().isEqualTo("ord-v1")
         datasets[1]["path"].asString().assert().isEqualTo("/api/datasets/catalog/wow/dataset/analytics/gmv/query")
-        datasets[1].has("actionsPath").assert().isFalse()
         seenHeaders.assert().contains("ordering:Bearer user-jwt:::", "catalog:Bearer user-jwt:::")
 
         bff.get().uri("/wow/dataset")
@@ -194,7 +190,7 @@ class FederatedDatasetBffTest {
         }
     }
 
-    private fun proxyUpstreamRoutes(exactRawState: String) = coRouter {
+    private fun proxyUpstreamRoutes(exactRaw: String) = coRouter {
         POST("/wow/dataset/shop/orders/query") { request ->
             val accept = request.headers().firstHeader(HttpHeaders.ACCEPT).orEmpty()
             if (accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE)) {
@@ -227,7 +223,7 @@ class FederatedDatasetBffTest {
                     .bodyValueAndAwait("""{"model":"dataset","version":"desc-v7"}""")
             }
         }
-        POST("/wow/dataset/shop/orders/actions/orderId/Cancel") { request ->
+        POST("/wow/dataset/shop/orders/other") { request ->
             val payload = mapOf(
                 "relayedReqId" to request.headers().firstHeader("Wow-Request-Id"),
                 "ifMatch" to request.headers().firstHeader(HttpHeaders.IF_MATCH),
@@ -236,7 +232,7 @@ class FederatedDatasetBffTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValueAndAwait(WowJson.mapper.writeValueAsString(payload))
         }
-        GET("/wow/dataset/shop/orders/actions/orderId/state") { request ->
+        GET("/wow/dataset/shop/orders/other") { request ->
             val id = request.queryParam("id").orElse("")
             val tenantId = request.queryParam("tenantId").orElse("")
             if (id == "o-1" && tenantId == "acme") {
@@ -244,7 +240,7 @@ class FederatedDatasetBffTest {
                     .eTag("\"3-deadbeef\"")
                     .header(HttpHeaders.CACHE_CONTROL, "private, no-cache")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValueAndAwait(exactRawState)
+                    .bodyValueAndAwait(exactRaw)
             } else {
                 ServerResponse.status(HttpStatus.NOT_FOUND).buildAndAwait()
             }
@@ -252,17 +248,17 @@ class FederatedDatasetBffTest {
     }
 
     @Test
-    fun `BFF proxy should transparently relay query, descriptor 304, SSE, row actions, and relative state preview verbatim`() {
-        val exactRawState =
+    fun `BFF proxy should transparently relay query, descriptor 304, SSE, and a route it does not know verbatim`() {
+        val exactRaw =
             """{"ref":{"id":"o-1","tenantId":"acme"},"state":{"total":"9007199254740993","note":"verbatim-bytes"}}"""
-        InternalServer(proxyUpstreamRoutes(exactRawState)).use { upstream ->
+        InternalServer(proxyUpstreamRoutes(exactRaw)).use { upstream ->
             val options = FederatedDatasetBffOptions(
                 upstreams = mapOf("ordering" to URI.create("http://${upstream.address}")),
                 prefix = "/api/datasets",
             )
             val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
             verifyProxyQueryAndStream(bff)
-            verifyProxyActionsAndPreview(bff, exactRawState)
+            verifyProxyOfAnyRoute(bff, exactRaw)
         }
     }
 
@@ -310,24 +306,24 @@ class FederatedDatasetBffTest {
         sseBody.assert().contains("event:row").contains("id:pos-1").contains("""{"id":"o-1"}""")
     }
 
-    private fun verifyProxyActionsAndPreview(bff: WebTestClient, exactRawState: String) {
-        bff.post().uri("/api/datasets/ordering/wow/dataset/shop/orders/actions/orderId/Cancel")
+    private fun verifyProxyOfAnyRoute(bff: WebTestClient, exactRaw: String) {
+        bff.post().uri("/api/datasets/ordering/wow/dataset/shop/orders/other")
             .header("Wow-Request-Id", "req-99")
             .header(HttpHeaders.IF_MATCH, "\"3\"")
             .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("""{"target":{"id":"o-1"},"body":{}}""")
+            .bodyValue("{}")
             .exchange()
             .expectStatus().isOk
             .expectBody(String::class.java)
             .isEqualTo("""{"relayedReqId":"req-99","ifMatch":"\"3\""}""")
 
-        bff.get().uri("/api/datasets/ordering/wow/dataset/shop/orders/actions/orderId/state?id=o-1&tenantId=acme")
+        bff.get().uri("/api/datasets/ordering/wow/dataset/shop/orders/other?id=o-1&tenantId=acme")
             .exchange()
             .expectStatus().isOk
             .expectHeader().valueEquals(HttpHeaders.ETAG, "\"3-deadbeef\"")
             .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "private, no-cache")
             .expectBody(String::class.java)
-            .isEqualTo(exactRawState)
+            .isEqualTo(exactRaw)
 
         listOf(
             "/api/datasets/ordering/wow/dataset/shop/%2e%2e/secret",
@@ -428,7 +424,6 @@ class FederatedDatasetBffTest {
                 "title" to 123,
                 "description" to 456,
                 "version" to 789,
-                "actionsPath" to 101,
                 "tags" to listOf("good", 99),
                 "path" to "wow/dataset/shop/ok/query",
             ),

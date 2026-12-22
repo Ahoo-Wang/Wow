@@ -12,9 +12,9 @@
  */
 
 import type { StoryObj } from '@storybook/react-vite';
-import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import displayMeta, {
-  CrossDatasetActions as DisplayCrossDatasetActions,
+  CrossDatasetExploration as DisplayCrossDatasetExploration,
   CustomerProfileEmbed as DisplayCustomerProfileEmbed,
   DataPlaza as DisplayDataPlaza,
   GovernanceBoundaries as DisplayGovernanceBoundaries,
@@ -23,7 +23,7 @@ import displayMeta, {
 } from './RetailInsights.stories.js';
 import { chartsDrawn } from './chartDom.js';
 import { findDataTable, readColumn } from './readTable.js';
-import { findDeveloperJargon } from './insights/fakeInsightsServer.js';
+import { findDeveloperJargon } from './insights/developerJargon.js';
 
 const meta = {
   ...displayMeta,
@@ -104,11 +104,11 @@ export const DataPlazaJourney: Story = {
 };
 
 /**
- * Scenario 2: Cross-dataset exploration, live entity state drawer, entity-grouped
- * row actions, and cross-dataset drill into refund attribution.
+ * Scenario 2: Cross-dataset exploration and the drill from a product into its
+ * refund attribution.
  */
-export const CrossDatasetActionsJourney: Story = {
-  ...DisplayCrossDatasetActions,
+export const CrossDatasetExplorationJourney: Story = {
+  ...DisplayCrossDatasetExploration,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
@@ -118,67 +118,44 @@ export const CrossDatasetActionsJourney: Story = {
     );
     assertZeroDeveloperJargon(canvasElement);
 
-    // Open live state drawer for order ORD-20260925-01
-    await userEvent.click(
-      canvas.getByRole('button', { name: '订单 ORD-20260925-01' }),
-    );
-    const drawer = await waitFor(() => {
-      const el = canvasElement.querySelector(
-        '[data-slot="live-entity-drawer"]',
+    // Drill into 「售后退款归因」 on 竹纤维浴巾, from its chip in a row
+    const chips = within(salesTable).getAllByRole('button', {
+      name: 'SKU-BT-70140',
+    });
+    await userEvent.click(chips[0]);
+    const drilled = async () => {
+      await waitFor(() =>
+        expect(
+          canvasElement.querySelector('[data-slot="cross-drill-banner"]'),
+        ).toHaveTextContent(
+          '已按商品 SKU-BT-70140 跨表定位至售后退款归因（已带入 1 项联动条件）',
+        ),
       );
-      expect(el).not.toBeNull();
-      return el as HTMLElement;
-    });
-    await expect(drawer).toHaveTextContent('待发货');
-    await expect(drawer).toHaveTextContent('苏州中心仓');
+      // The refunds of that product and of no other
+      await waitFor(async () => {
+        const refundTable = await findDataTable(canvasElement);
+        expect(readColumn(refundTable, '退款单号').sort()).toEqual([
+          'RF-20260830-05',
+          'RF-20260923-02',
+          'RF-20260926-01',
+        ]);
+      });
+    };
+    await drilled();
 
-    // Open entity-grouped row action menu on first row and run 「发货」
-    const actionButtons = within(salesTable).getAllByRole('button', {
-      name: '业务操作',
-    });
-    await userEvent.click(actionButtons[0]);
-    await waitFor(() => {
-      expect(
-        screen.getByRole('group', { name: '订单操作' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('group', { name: '客户操作' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('group', { name: '商品操作' }),
-      ).toBeInTheDocument();
-    });
-    await userEvent.click(screen.getByRole('menuitem', { name: '发货' }));
-
-    await waitFor(() =>
-      expect(
-        canvasElement.querySelector('[data-slot="action-outcome-banner"]'),
-      ).toHaveTextContent('已为订单 ORD-20260925-01 安排出库发货'),
-    );
-
-    // Re-read live order state to confirm mutation reflected immediately
+    // Back to the sales, and the same drill from the bar
     await userEvent.click(
-      canvas.getByRole('button', { name: '订单 ORD-20260925-01' }),
+      canvas.getByRole('button', { name: '销售与商品全景' }),
     );
-    await waitFor(() =>
+    await waitFor(async () =>
       expect(
-        canvasElement.querySelector('[data-slot="live-entity-drawer"]'),
-      ).toHaveTextContent('已发货'),
+        readColumn(await findDataTable(canvasElement), '订单号'),
+      ).toContain('ORD-20260925-01'),
     );
-
-    // Cross-dataset drill into 「售后退款归因」 on 竹纤维浴巾
     await userEvent.click(
       canvas.getByRole('button', { name: '跨表排查「竹纤维浴巾」售后' }),
     );
-    await waitFor(() =>
-      expect(
-        canvasElement.querySelector('[data-slot="cross-drill-banner"]'),
-      ).toHaveTextContent('售后退款归因'),
-    );
-    await waitFor(async () => {
-      const refundTable = await findDataTable(canvasElement);
-      expect(readColumn(refundTable, '退款单号')).toContain('RF-20260926-01');
-    });
+    await drilled();
     assertZeroDeveloperJargon(canvasElement);
   },
 };

@@ -53,8 +53,8 @@ import tools.jackson.databind.node.ObjectNode
  * Caller-scoped projection of a governed [QueryDataset] under one Layer 3 [DatasetPolicyDecision].
  *
  * Precomputes the caller's canonical aliases, [denied] columns, non-comparable columns, unique-key [protectsPosition]
- * guard, and compiled [rowFilter] once per operation so query validation, row masking, `DESCRIBE`, and row-action
- * routes enforce one consistent caller view.
+ * guard, and compiled [rowFilter] once per operation so query validation, row masking and `DESCRIBE` enforce one
+ * consistent caller view.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)

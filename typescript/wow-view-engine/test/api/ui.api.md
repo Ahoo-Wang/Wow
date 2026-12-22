@@ -17,7 +17,6 @@ import { Context } from 'react';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
 import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
-import { DatasetActionsClient } from '@ahoo-wang/wow-client';
 import { DatasetClient } from '@ahoo-wang/wow-client';
 import { DateDiffUnit } from '@ahoo-wang/wow-client/dsl';
 import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
@@ -638,8 +637,6 @@ interface BulkSelection {
 
 // @public
 interface CachedDatasetEntry {
-    // (undocumented)
-    readonly actionsPath?: string | null;
     // (undocumented)
     readonly context: string;
     // (undocumented)
@@ -2184,9 +2181,6 @@ const enCatalogue: {
     'label.dataset.access.scoped-and-masked': string;
     'label.dataset.access.masked-column': string;
     'label.dataset.access.join-mask': string;
-    'label.dataset.state-preview': string;
-    'label.dataset.state-loading': string;
-    'label.dataset.state-unavailable': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;
@@ -4299,7 +4293,7 @@ export interface EntityBinding extends EntityBindingOptions {
 // @public
 export interface EntityBindingOptions {
     actions?: RecordActions;
-    detail?: 'auto-state' | RecordDetailOptions;
+    detail?: RecordDetailOptions;
     renderChip?(id: string, context: EntityChipContext): ReactNode;
     route?(id: string, context?: EntityRouteContext): string;
 }
@@ -5752,7 +5746,7 @@ export interface QuickDatasetProps extends Omit<EmbeddedViewProps, 'engine' | 'i
 }
 
 // @public
-export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>;
+export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'title' | 'version'>;
 
 // @public
 export type QuickScopeFilter = FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
@@ -9129,8 +9123,6 @@ export type WorkbenchLandmark = 'main' | 'region';
 
 // @public
 export interface WowViewApp {
-    // (undocumented)
-    readonly actionsClient: DatasetActionsClient;
     // (undocumented)
     readonly bindings: readonly ViewBinding[];
     // (undocumented)

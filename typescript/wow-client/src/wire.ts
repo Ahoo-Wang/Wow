@@ -504,9 +504,8 @@ export type EventStreamField =
 /**
  * One dataset of `GET /wow/dataset`.
  *
- * `path` and `actionsPath` are authoritative routes (supporting federated BFF
- * rewritten prefixes); clients must not probe actions when `actionsPath` is
- * absent.
+ * `path` is the authoritative route to query it by, a federated BFF's
+ * rewritten prefix included.
  */
 export interface DatasetEntry {
   /** `{context}.{dataset}`. */
@@ -522,11 +521,6 @@ export interface DatasetEntry {
   readonly version?: string;
   /** Discovery tags for grouping and filtering datasets. */
   readonly tags?: readonly string[];
-  /**
-   * Authoritative path of its reference row-actions route; absent when the
-   * dataset exposes no reference actions.
-   */
-  readonly actionsPath?: string;
 }
 
 /**

@@ -515,8 +515,6 @@ export const builtinFieldKindRegistry: FieldKindRegistry;
 // @public
 export interface CachedDatasetEntry {
     // (undocumented)
-    readonly actionsPath?: string | null;
-    // (undocumented)
     readonly context: string;
     // (undocumented)
     readonly dataset: string;
@@ -1158,45 +1156,11 @@ export interface DashboardViewPanelBase extends DashboardPanelBase {
 export type DashboardWidth = 'fixed' | 'full';
 
 // @public
-export interface DatasetActionsSender {
-    // (undocumented)
-    send(entryOrPath: DatasetActionsSourceLike, field: string, command: string, request: {
-        readonly target: {
-            readonly id: string;
-            readonly tenantId?: string;
-        };
-        readonly body?: unknown;
-    }, options?: {
-        readonly signal?: AbortSignal;
-        readonly wait?: unknown;
-    }): Promise<unknown>;
-}
-
-// @public
-export type DatasetActionsSourceLike = string | {
-    readonly actionsPath?: string | null;
-};
-
-// @public
 export interface DatasetCatalog {
     list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
-}
-
-// @public
-export interface DatasetCommandInput {
-    // (undocumented)
-    readonly description?: string | null;
-    // (undocumented)
-    readonly name: string;
-    // (undocumented)
-    readonly options?: readonly string[] | null;
-    // (undocumented)
-    readonly required: boolean;
-    // (undocumented)
-    readonly type: string;
 }
 
 // @public
@@ -1225,70 +1189,7 @@ export interface DatasetDuplicate {
 }
 
 // @public
-export interface DatasetEntityActionGroup {
-    readonly actions: RecordActions;
-    readonly entityKey: string;
-    readonly field: string;
-    readonly label: string;
-}
-
-// @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
-
-// @public
-export interface DatasetReferenceActions {
-    // (undocumented)
-    readonly fields: readonly DatasetReferenceField[];
-}
-
-// @public
-export function datasetReferenceActions(options: DatasetReferenceActionsOptions): DatasetReferenceActionsResult;
-
-// @public
-export interface DatasetReferenceActionsOptions {
-    readonly client: DatasetActionsSender;
-    readonly entities?: readonly EntityActionsOverride[];
-    readonly entryOrPath: DatasetActionsSourceLike;
-    readonly overrides?: RecordActions;
-    readonly referenceActions: DatasetReferenceActions;
-    readonly wait?: unknown;
-}
-
-// @public
-export interface DatasetReferenceActionsResult {
-    // (undocumented)
-    readonly actions: RecordActions;
-    // (undocumented)
-    readonly groups: readonly DatasetEntityActionGroup[];
-}
-
-// @public
-export interface DatasetReferenceCommand {
-    // (undocumented)
-    readonly description?: string | null;
-    // (undocumented)
-    readonly inputs: readonly DatasetCommandInput[];
-    // (undocumented)
-    readonly name: string;
-}
-
-// @public
-export interface DatasetReferenceField {
-    // (undocumented)
-    readonly aggregate: string;
-    // (undocumented)
-    readonly commands: readonly DatasetReferenceCommand[];
-    // (undocumented)
-    readonly context: string;
-    // (undocumented)
-    readonly field: string;
-    // (undocumented)
-    readonly label?: string | null;
-    // (undocumented)
-    readonly statePreview?: boolean;
-    // (undocumented)
-    readonly tenantField?: string | null;
-}
 
 // @public
 export interface DatasetRefresh {
@@ -1597,12 +1498,6 @@ export function emptyDashboardConfig(): DashboardViewConfig;
 
 // @public
 export function emptyPreferences(): ViewPreferences;
-
-// @public
-export interface EntityActionsOverride {
-    readonly actions?: RecordActions;
-    readonly entityKey: string;
-}
 
 // @public
 export type EnumLabelExtractor = (entry: EnumValueDescriptor, fieldDescription?: string) => string;
@@ -3297,7 +3192,7 @@ export type RelativeDateDirection = 'past' | 'future';
 export type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 // @public
-export function resolveDatasetEntry(fetcher: HttpFetcherLike, dataset: string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>, options?: {
+export function resolveDatasetEntry(fetcher: HttpFetcherLike, dataset: string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'title' | 'version'>, options?: {
     basePath?: string;
     signal?: AbortSignal;
     force?: boolean;

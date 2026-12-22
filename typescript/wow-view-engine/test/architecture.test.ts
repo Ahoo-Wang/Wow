@@ -1034,17 +1034,14 @@ describe('architecture', () => {
       // The engine speaks the query language alone except for the explicitly
       // named integration modules below (D623/D624 §6.3–§6.4):
       // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
-      // - Dataset directory cache, dataset actions bridge, view-store
-      //   capabilities probe, auto-state detail, `createWowViewApp`, and
-      //   `QuickAnalysis` / `useQuickDataset`: use the L0 `DatasetClient` /
-      //   `DatasetActionsClient` contracts from `@ahoo-wang/wow-client`.
+      // - Dataset directory cache, view-store capabilities probe,
+      //   `createWowViewApp`, and `QuickAnalysis` / `useQuickDataset`: use the
+      //   L0 `DatasetClient` contract from `@ahoo-wang/wow-client`.
       const allowedRootFiles = new Set([
-        join('runtime', 'datasetActions.ts'),
         join('runtime', 'datasetCatalogCache.ts'),
         join('runtime', 'viewStoreCapabilities.ts'),
         join('ui', 'QuickAnalysis.tsx'),
         join('ui', 'embed', 'useQuickDataset.ts'),
-        join('ui', 'workbench', 'AutoStateDetail.tsx'),
         join('ui', 'workbench', 'viewApp.ts'),
       ]);
       const requestIds = (file: SourceFile, entry: Import) =>

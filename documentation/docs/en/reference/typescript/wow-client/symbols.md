@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -31,7 +31,6 @@ Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the fir
 | `CommandClient` | class | Sends commands to the command routes of a Wow service as its Manifest lists them (`POST /{context}/{aggregate}/{id}/{command}`, the route without `{id}` for a request that names none, `DELETE /{context}/{aggregate}/{id}` for `DeleteAggregate`): the Manifest the client is given, else the service's, fetched once (`GET /wow/manifest`). | — |
 | `CommandClientOptions` | interface | How a `CommandClient` sends, beside how it reaches the service. | — |
 | `CommandFailedError` | class | The command failed technically (`CommandResultStatus.FAILED`), thrown when `CommandRequest.throwOnFailed` is `true`. | — |
-| `CommandInput` | interface | One input property of a dataset reference command's flat body. | — |
 | `CommandManifest` | interface | A command of an aggregate or a context, and the routes that send it. | — |
 | `CommandOptions` | type | The options of a generated client's command method: a `CommandRequest` without what the method fixes, its command, body and type. | — |
 | `CommandRef` | interface | The aggregate a command names: an `AggregateRef` whose `id` is null while admission has not chosen it, as for a creation that leaves its id to the server and was refused before one was chosen. | — |
@@ -46,11 +45,6 @@ Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the fir
 | `ContextManifest` | interface | A bounded context: its aggregates, subscriptions, published streams, error codes and job commands. | — |
 | `CreateCommandOptions` | interface | The options of a command that may create its aggregate, with its id or not. | — |
 | `Creation` | type | Whether a command creates its aggregate. | — |
-| `DatasetActionRequest` | interface | Request body sent to `POST {actionsPath}/{field}/{command}`. | — |
-| `DatasetActionSendOptions` | interface | Options for `DatasetActionsClient.send`: forwards `Wow-Request-Id`, `Wow-Wait` / `Wow-Wait-Timeout`, `If-Match`, exact-number marks for the command payload, and standard request options. | — |
-| `DatasetActionTarget` | interface | Identifies the target aggregate instance for a dataset row action or live state preview. | — |
-| `DatasetActionsClient` | class | Client for dataset reference row actions and live state preview (`GET {actionsPath}`, `POST {actionsPath}/{field}/{command}`, and `GET {actionsPath}/{field}/state?id={id}&tenantId={tenantId?}`). | — |
-| `DatasetActionsSource` | type | Identifies a dataset's actions route: either a `DatasetEntry` (using its authoritative `actionsPath`) or an `actionsPath` string directly. | — |
 | `DatasetClient` | class | The datasets of a Wow service: registered at run time, so not in the Manifest. | — |
 | `DatasetEntry` | interface | One dataset of `GET /wow/dataset`. | — |
 | `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees. | — |
@@ -97,10 +91,6 @@ Every name `@ahoo-wang/wow-client` exports — 180 — with its kind and the fir
 | `QueryManifest` | interface | A query model of an aggregate (snapshot, events) and its routes. | — |
 | `QueryModelClient` | class | Queries one query model of a Wow service: `POST {path}` with a body whose `kind` names the operation, `GET {path}` for the capability descriptor. | — |
 | `ReadAllPagesOptions` | interface | Options for `iterateAll` and `readAllPages`. | — |
-| `ReferenceActions` | interface | What `GET {actionsPath}` answers: the reference fields of a dataset and their available row commands. | — |
-| `ReferenceActionsResult` | type | Conditional read result of `GET {actionsPath}` (`ETag` / `304`): the discovered actions and current entity tag, or `notModified` when the caller's version is still current. | — |
-| `ReferenceCommand` | interface | One command offered on the aggregate a dataset reference field points to. | — |
-| `ReferenceField` | interface | One reference field of a dataset, the target aggregate it points to, whether live state preview is available, and the commands offered on it. | — |
 | `RefusedResult` | interface | A result that may not have succeeded, as a rejection or a problem carries it (`CommandRejectedError.result`, `WowProblemError.result`): a command refused before an aggregate id was decided names none (`CommandRef`). | — |
 | `RequestOptions` | interface | What every request may carry beside its own parameters. | — |
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |

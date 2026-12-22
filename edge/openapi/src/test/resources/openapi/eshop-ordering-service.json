@@ -3461,9 +3461,6 @@
             "items" : {
               "type" : "string"
             }
-          },
-          "actionsPath" : {
-            "type" : "string"
           }
         },
         "required" : [ "name", "context", "dataset", "path" ]

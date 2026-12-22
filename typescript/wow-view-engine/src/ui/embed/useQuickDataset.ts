@@ -41,7 +41,7 @@ export type QuickDatasetTarget =
   | string
   | Pick<
       CachedDatasetEntry,
-      'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'
+      'context' | 'dataset' | 'path' | 'title' | 'version'
     >;
 
 /** State returned by `useQuickDataset`. */
