@@ -42,6 +42,10 @@ None.
 Review: deep <commit> <findings of medium or above>
 Review: quick <commit> <findings of medium or above>
 Review: none <why>
+Only a pure move, a rename or comments may go below the table, in these words:
+Review: none only a move
+Review: none only a rename
+Review: none only comments
 -->
 
 Review:

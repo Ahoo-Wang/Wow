@@ -9,7 +9,7 @@ For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What
 Two required checks on `main`, and nothing else:
 
 - **`ci-gate`**, the last job of `ci.yml`: every job passed or was left out by the scope, and the patch coverage holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs`).
-- **PR Safety** (`pr-safety.sh`): no mass deletion, and no dependency update that deletes files. The review line and the size of the rule files will be checked here too †. It has no concurrency group, because a cancelled run of a required check blocks the pull request.
+- **PR Safety** (`pr-safety.sh`): no mass deletion, and no dependency update that deletes files; in `pr-rules.mjs`, the review line and the size of the rule files and design pages. It has no concurrency group, because a cancelled run of a required check blocks the pull request.
 
 Codecov, the coverage trend, the dependency graph and the stories in Firefox and WebKit only inform.
 
@@ -34,7 +34,7 @@ Codecov, the coverage trend, the dependency graph and the stories in Firefox and
 - A path it does not know runs everything. A rule that is too narrow shows only at night, on `main`.
 - A test that reads a file outside its module needs that path in the scope, or the file can change without the test. `ci-scope.test.mjs` finds the TypeScript tests that do this; for a Kotlin test, add the path yourself.
 - A pull request is scoped by its base commit's rules and its own together, so that it cannot turn its own checks off; a rule it narrows takes effect after the merge. The base's copy also reads the pull request's `settings.gradle.kts`, `build.gradle.kts` and `ci.yml`. To write these in another form, or to remove a package the script names, merge a script that reads both first.
-- `pr-safety.sh` and the labeler's scripts run from the base commit as well: a change to them works only once it is on `main`.
+- The scripts of PR Safety and of the labeler run from the base commit as well: a change to them works only once it is on `main`.
 - Each module is in one check shard and each container suite in one integration shard, balanced by measured time (`integration-shards.mjs`).
 
 ## Secrets, caches and pinned inputs
