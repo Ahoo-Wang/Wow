@@ -176,10 +176,27 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 
 ## 5. 从输入到部署 {#formulas}
 
-- **节点数** = ⌈Σ 速率 ÷（它在[第 3 节](#sustainable)中的可持续速率 × 0.6）⌉，使每个节点运行在其可持续速率的 60% 左右，再加一个，使失去的节点的分区能容纳在其余节点上。
+- **节点数** = ⌈Σ 速率 ÷（它在单节点上的可持续速率 × 0.6）⌉，使每个节点运行在其可持续速率的 60% 左右，再加一个，使失去的节点的分区能容纳在其余节点上。速率取自[开环表](#sustainable-open-loop)：它的负载按固定速率到达，与服务面对的负载一样。不要取它上方的闭环表：同一场景的单节点数字在那里约高三倍，那是在较新的构建上、由等到应答才发下一条的客户端测得的。公式没有节点间转发这一项；[下一节](#round-robin-yield)说明它漏掉了多少。
 - **日志存储** = 每天的事件数 × 每个事件的字节数 × 保留天数；**快照** = 聚合数 × 每个快照的字节数（[第 2 节](#storage)的每个聚合数字）。按事件计，而不是按命令或提交计：一条命令写一个或多个事件，一次提交可以包含多条命令。在基准测试的领域里，一次存款（E1）写一个事件；一笔转账（E3）写四个，发起时两个，入账时一个，确认时一个；大写入写五个约 2 KB 的事件，上面按小事件测得的每个事件字节数不适用于它。
 - **堆** = 热集 × 一个缓存状态占用的堆 × 10（状态缓存为堆的十分之一时，见[Wow 推导的设置](./configuration#what-wow-derives)），再加飞行中的命令。
 - **分区：** 规则见[节点与分区](./scaling#nodes-and-partitions)。
+
+### 每加一个节点能多得多少 {#round-robin-yield}
+
+节点数公式把 N 个节点算作单节点的 N 倍，而负载均衡器之后的集群承载不到这么多：(N − 1) / N 的命令要多走一跳才到分区属主（[命令发往属主](./scaling#commands-go-to-the-owner)），所有节点又共用一个数据库。下表是[第 3 节](#sustainable)与[第 6 节](#where-it-stops)中的集群在请求按轮询发送时的可持续速率，除以同一组闭环扫描中单节点的可持续速率：
+
+| 存储 | 场景 | 2 节点对单节点 | 每节点 | 3 节点对单节点 | 每节点 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E1 | – | – | 2.01× | 67% |
+| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E3 | – | – | 1.91× | 64% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E1 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:speedup -->1.23×<!-- /perf --> | 61% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.61×<!-- /perf --> | 54% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E3 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:speedup -->1.01×<!-- /perf --> | 51% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:speedup -->1.23×<!-- /perf --> | 41% |
+| MongoDB，8 vCPU 存储 VM | E1 | – | – | 1.18× | 39% |
+| MongoDB，8 vCPU 存储 VM | E3 | – | – | 1.05× | 35% |
+
+- **每节点产出低于 60% 时，** 公式规划的负载高于实测集群的承载：以 MongoDB E1 为例，公式把三个节点算作单节点的 1.8 倍，而三个节点实测持续 1.18 倍。请把公式得出的节点数（不含多加的那一个）除以与你的存储、场景和节点数最接近的一行的产出。
+- **产出里也包含数据库的份额。** 数据库是瓶颈时（[第 6 节](#where-it-stops)），无论怎样相除，再加节点也没有用。
+- **敲定节点数之前先实测你自己的集群：** 三个节点以上没有做过轮询测试，而且节点越多，每节点产出越低。
 
 ## 6. 在哪里不再扩展 {#where-it-stops}
 
@@ -325,6 +342,6 @@ test/benchmarks/harness/bench.sh run --reuse --backend=postgres --accounts=10000
 test/benchmarks/harness/bench.sh down
 ```
 
-扫描给出你的机器上第 3 节的数字；按你自己的速率运行一次给出每条命令的 CPU。在 GitHub 的 runner 上：`gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`。[基准测试指南](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md)说明了测试工具及每个套件；[`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) 保存这些数字所出自的报告，每份都带有其结构化结果。
+扫描给出你的机器上第 3 节的闭环数字。按固定速率运行（`run --rate`）并逐次加大，直到 p99 越过 200 ms，得到节点数公式所取的开环速率，每次运行还给出每条命令的 CPU。在 GitHub 的 runner 上：`gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`。[基准测试指南](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md)说明了测试工具及每个套件；[`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) 保存这些数字所出自的报告，每份都带有其结构化结果。
 
 **比较两个构建。** Track A CI 比较在同一台 runner 上轮流运行两个构建，只有当延迟比值的整个 95% 区间越过该套件的 A/A 阈值（`test/benchmarks/noise.json`）时，才判为超出噪声；各指标的具体大小见[报告说明](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/README.md#reading-a-comparison)。在 GCP C3 独立虚拟机上，A/A p50 噪声降至 1.67–5.00%，节点 CPU/op 噪声降至 1.19–3.30%。

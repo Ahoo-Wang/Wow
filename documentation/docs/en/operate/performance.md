@@ -176,10 +176,27 @@ Limits that more nodes do not raise.
 
 ## 5. From inputs to a deployment {#formulas}
 
-- **Nodes** = ⌈Σ rate ÷ (its sustainable rate in [section 3](#sustainable) × 0.6)⌉, so each node runs at about 60% of its sustainable rate, plus one, so a lost node's partitions fit on the others.
+- **Nodes** = ⌈Σ rate ÷ (its sustainable rate on one node × 0.6)⌉, so each node runs at about 60% of its sustainable rate, plus one, so a lost node's partitions fit on the others. Take the rate from the [open-loop table](#sustainable-open-loop), whose load arrives at a fixed rate, as a service's does. Not from the closed-loop table above it: for the same scenario on one node that one reads about three times higher, on a later build and with clients that wait for each answer. The formula has no term for forwarding between nodes; [the next section](#round-robin-yield) has what that leaves out.
 - **Log storage** = events a day × bytes per event × days kept; **snapshots** = aggregates × bytes per snapshot ([section 2](#storage)'s per-aggregate figures). Count events, not commands or commits: a command writes one event or more, and one commit can hold several commands. In the benchmark's domain a deposit (E1) writes one event; a transfer (E3) writes four, two when prepared, one when entered and one when confirmed; and the Large write five of about 2 KB each, which the bytes per event above, measured on small events, do not cover.
 - **Heap** = the hot set × the heap a cached state takes, × 10 while the state cache is a tenth of the heap ([What Wow derives](./configuration#what-wow-derives)), plus the commands in flight.
 - **Partitions:** [Nodes and partitions](./scaling#nodes-and-partitions) has the rule.
+
+### What each added node yields {#round-robin-yield}
+
+The node formula counts N nodes as N times one node, and a cluster behind a load balancer carries less. (N − 1) / N of its commands take one more hop to their partition's owner ([Commands go to the owner](./scaling#commands-go-to-the-owner)), and all the nodes share one database. This is what the clusters of [section 3](#sustainable) and [section 6](#where-it-stops) sustained with requests sent round-robin, divided by what one node sustained in the same closed-loop sweeps:
+
+| Store | Scenario | 2 nodes against one | Per node | 3 nodes against one | Per node |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PostgreSQL, `pool=10`, 8-vCPU store VM | E1 | – | – | 2.01× | 67% |
+| PostgreSQL, `pool=10`, 8-vCPU store VM | E3 | – | – | 1.91× | 64% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E1 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:speedup -->1.23×<!-- /perf --> | 61% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.61×<!-- /perf --> | 54% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E3 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:speedup -->1.01×<!-- /perf --> | 51% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:speedup -->1.23×<!-- /perf --> | 41% |
+| MongoDB, 8-vCPU store VM | E1 | – | – | 1.18× | 39% |
+| MongoDB, 8-vCPU store VM | E3 | – | – | 1.05× | 35% |
+
+- **Where the yield per node is below 60%,** the formula plans more load than the measured cluster carried: for MongoDB E1 it counts three nodes as 1.8 times one node, and three nodes sustained 1.18 times. Divide its node count, before the spare one, by the yield of the row nearest your store, scenario and node count.
+- **The yield holds the database's share too.** Where the database is the limit ([section 6](#where-it-stops)), more nodes add nothing, whatever the division says.
+- **Measure your own cluster before you settle on a count:** no round-robin run was made beyond three nodes, and the yield falls as nodes are added.
 
 ## 6. Where it stops scaling {#where-it-stops}
 
@@ -325,6 +342,6 @@ test/benchmarks/harness/bench.sh run --reuse --backend=postgres --accounts=10000
 test/benchmarks/harness/bench.sh down
 ```
 
-The sweep gives section 3's figure for your machine; a run at your own rate gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its structured results.
+The sweep gives section 3's closed-loop figure for your machine. Runs at a fixed rate (`run --rate`), raised until p99 passes 200 ms, give the open-loop rate the node formula takes, and each gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its structured results.
 
 **Comparing two builds.** A Track A CI comparison runs both builds in turn on one runner, and calls a latency ratio beyond noise only when its whole 95% interval clears the suite's A/A threshold (`test/benchmarks/noise.json`); the [reports README](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/README.md#reading-a-comparison) gives the sizes per metric. On dedicated GCP C3 VMs, A/A p50 noise drops to 1.67–5.00% and node CPU/op noise to 1.19–3.30%.

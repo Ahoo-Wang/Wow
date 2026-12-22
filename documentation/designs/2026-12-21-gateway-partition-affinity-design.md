@@ -11,9 +11,9 @@
 
 ### 1.1 实测性能账本（GCP `gcp-snapshot.md` 同提交 `826f205a09` & Urda Gate #5）
 
-Wow 10 默认启用集群内 `PartitionedRouter`（D6、H2），单写者汇聚保证了稳态下写侧 `LruStateCache` 与热点微批（D273）命中率接近 100%，但入口盲轮询（Round-Robin）会使 $(N-1)/N$ 的写命令先在接收节点完成准入、等待登记与 `ForwardCommand` 序列化，再转发给分区属主二次解码执行，并在默认 `WaitPlan.SNAPSHOT`（D69）下多出一次属主回传发起节点的跨节点 `WaitSignal`。
+Wow 10 默认启用集群内 `PartitionedRouter`（D6、H2），单写者汇聚保证了稳态下写侧 `LruStateCache` 与热点微批（D273）命中率接近 100%，但入口盲轮询（Round-Robin）会使 $(N-1)/N$ 的写命令先在接收节点完成准入、等待登记与 `ForwardCommand` 序列化，再转发给分区属主二次解码执行，并在默认 `WaitPlan.SNAPSHOT`（D69）下多出一次属主回传发起节点的跨节点 `WaitSignal`（下面的 E1、E3 数据不含这一次：它们不等快照）。
 
-GCP 实测数据（`c3-standard-8` 8-vCPU Wow 节点 × 1/2/3 对 `c3-standard-22-lssd` PG 17 + Kafka，单 AZ VPC RTT ~0.22 ms，默认 `SNAPSHOT` 等待）：
+GCP 实测数据（`c3-standard-8` 8-vCPU Wow 节点 × 1/2/3 对 `c3-standard-22-lssd` PG 17 + Kafka，单 AZ VPC RTT ~0.22 ms；E1 等待 `committed`，E3 等待 `committed > handled(TransferSaga.onPrepared) > committed`，都不是默认的 `SNAPSHOT`；`Partition-Aware` 由压测端自己计算属主并直发，是上界）：
 
 | 规模与场景 | Blind Round-Robin（0-err 峰值） | Partition-Aware（0-err 峰值） | 亲和收益 / 盲轮询损失 |
 | :--- | ---: | ---: | :--- |
@@ -22,11 +22,15 @@ GCP 实测数据（`c3-standard-8` 8-vCPU Wow 节点 × 1/2/3 对 `c3-standard-2
 | **`3N E1`** | 81,136/s（1.61×） | **132,089/s（2.63×）** | **+62.8%**（盲轮询损失 38.6%） |
 | **`2N E3`**（2 聚合 Saga） | 17,694/s（1.01×） | **21,447/s（1.23×）** | **+21.2%** |
 | **`3N E3`** | 21,444/s（1.23×） | **31,585/s（1.81×）** | **+47.3%** |
-| **开放环 App 资源消耗** | 3N RR 10k/s（`#9635`）：`0.908 ms/op`、`79.7 KiB/op` | 1N 0-hop：`0.508 ms/op`、`41.8 KiB/op`；3N PA 25k/s（`#9644`）：`0.358 ms/op`、`41.0 KiB/op` | 盲轮询多耗 **~79% App CPU**、**~91% 堆分配** |
+| **开放环 App 资源消耗** | 3N RR 10k/s，Kafka 开（`#9635`）：`0.908 ms/op`、`79.7 KiB/op` | 1N 0-hop 6,650/s，Kafka **关**（`#9635`）：`0.508 ms/op`、`41.8 KiB/op`；3N PA 25k/s，Kafka 开（`#9644`）：`0.358 ms/op`、`41.0 KiB/op` | **不可直接相比**：三次运行的速率、节点数、Kafka 开关或构建不同，得不出转发一跳的 CPU 与分配 |
 
-按 Amdahl 模型，设单次本地执行 App CPU 为 $C_{\text{exec}}$，一次跨节点转发在发送方与接收方产生的总 CPU 税为 $C_{\text{fwd}} = \alpha C_{\text{exec}}$，由 2N/3N 实测反演得 **$\alpha_{\text{CPU}} \approx 0.94\text{–}1.05$**、**$\alpha_{\text{alloc}} \approx 1.36$**：
+最后一行不能用来算转发的代价：3N RR 开着 Kafka、集群合计 10,000/s，1N 那次（`s1-1n-none-e1-6650`）是一个节点、关着 Kafka、6,650/s；每次操作的 CPU 还随速率变化（3N PA 在 25k、50k、70k/s 下依次为 `0.358`、`0.230`、`0.190 ms/op`）。同一构建、只差路由方式的开环对照还没有测过，能同条件比较的只有上面各行的峰值（均为 `826f205a09`，3N E1 为 +62.8%；两侧都用 `--http-clients=24` 时为 +61.7%）。
+
+按 Amdahl 模型，设单次本地执行 App CPU 为 $C_{\text{exec}}$，一次跨节点转发在发送方与接收方产生的总 CPU 税为 $C_{\text{fwd}} = \alpha C_{\text{exec}}$：
 
 $$C_{\text{RR}}(N) = C_{\text{exec}} \left(1 + \frac{N-1}{N}\alpha\right)$$
+
+若峰值处两种路由都以 App CPU 为瓶颈，由 E1 的 2N/3N 峰值比反演得 **$\alpha_{\text{CPU}} \approx 0.94\text{–}1.05$**。这是由峰值推出的估计，不是实测的每次操作 CPU；堆分配没有同条件的数据，不给出 $\alpha_{\text{alloc}}$。
 
 在 `Wow + Urda`（Local NVMe，3 节点 RF=3 写可达 113k–200k ops/s，`p50 ≈ 1.0–1.5 ms`）联合架构下，**Wow JVM CPU 是首要瓶颈（占单命令预算 ~66%，单 22c 节点 66k/s 封顶）**。多节点 Wow 横向扩容喂饱高速存储时，消除 $(N-1)/N$ 的内部代理税与 `maxInFlightPerNode = 1024`（`ClusterOptions.kt:89`）拥塞墙，是将 App 算力转化为线性吞吐的关键抓手。
 
