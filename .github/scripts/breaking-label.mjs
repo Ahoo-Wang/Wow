@@ -68,7 +68,7 @@ const NOTHING =
  * characters), including blocks indented under list items and longer fences
  * wrapping shorter inner fences.
  */
-function stripCodeFences(text) {
+export function stripCodeFences(text) {
   const kept = [];
   let fenceChar = null;
   let fenceLen = 0;

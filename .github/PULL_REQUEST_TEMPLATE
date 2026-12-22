@@ -10,11 +10,11 @@ Fixes #ISSUE_ID
 
 ## Changes
 
-<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. -->
+<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`. -->
 
 ## Verification
 
-<!-- What was run and what it answered, with a link to each run CI does not make by itself. A changed line no test can reach, and why. -->
+<!-- What was run and what it answered, with a link to each run CI does not make by itself. A changed line no test can reach, and why. For a new, changed or deleted rule or Skill: how it will show that this was right. -->
 
 ## REST and stored structures
 
@@ -39,7 +39,7 @@ None.
 ## Review
 
 <!-- One line, by the table in CONTRIBUTING.md, "Who reviews":
-Review: deep <commit> <findings of medium or above>
+Review: deep <commit> <findings of medium or above> <link to the report when there are any, or "below" when it stands in this body>
 Review: quick <commit> <findings of medium or above>
 Review: none <why>
 Only a pure move, a rename or comments may go below the table, in these words:

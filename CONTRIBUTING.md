@@ -4,8 +4,6 @@ How a change gets in, and how these rules correct themselves. Who decides what, 
 
 New here? Search the [issues](https://github.com/Ahoo-Wang/Wow/issues) and open one from its template; what AGENTS.md leaves to the owner is agreed there before the pull request. A 9.x fix goes to the `v9` branch. A vulnerability is never a public issue: see [SECURITY.md](SECURITY.md). The [Code of Conduct](CODE_OF_CONDUCT.md) applies.
 
-**†** marks a check that is not built yet: do by hand what it would do. Building it deletes the mark.
-
 ## Before a push
 
 The commands are in AGENTS.md. CI runs all of them again, with the modules that depend on yours, so run here only what answers sooner:
@@ -15,7 +13,7 @@ The commands are in AGENTS.md. CI runs all of them again, with the modules that 
 - `pnpm docs:reference` and the documentation checks, when you touched a page, a doc comment or an API-level mark;
 - last, `scripts/patch-coverage-local.mjs` with every module whose tests take the changed lines.
 
-The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the formatting and the documentation checks; its head says how to install it. It may be skipped, since CI holds the same.
+The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the formatting and the documentation checks; its head says how to install it.
 
 - See each new test fail without the fix, on `main` or with the behaviour broken by hand. A test that was never red proves nothing.
 - A changed line that can be reached gets a test of its behaviour. One that cannot is named in the description, with why. Code is never reshaped for the number.
@@ -25,7 +23,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 **Scope: one concern.**
 - Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed.
-- A place found once the review has begun goes into a follow-up issue. A pull request merges when what it changes is right and nothing is worse than on `main`.
+- A place found after the review began goes into an issue. A pull request merges when what it changes is right and nothing is worse than on `main`.
 - `severity: low` defects, and medium ones of wording or display only, may share a pull request per module: a commit each, at most about ten fixes or 300 lines outside tests.
 - A defect found while moving code gets a pull request of its own: inside a move nobody would see it.
 
@@ -51,17 +49,17 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 | Level | Change | Review |
 |---|---|---|
-| deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exception lists, check scripts | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
+| deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
 - *Goes wrong unseen*: access and masking; queries, statistics and the analytics catalog; concurrency, retries, leases and cancellation.
 
-The body carries `Review: deep <commit> <findings of medium or above>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
+The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
-- Post the report on the pull request with a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue.
+- Post the report on the pull request or in its body, with a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. When one is of medium or above, the review line ends with the link to it, or "below".
 - `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 
@@ -76,7 +74,7 @@ Checks already hold module boundaries, compatibility code and internal types on 
 - **Failure paths.** Cancellation, timeout, retry and a crash between any two steps each have a defined, tested answer. Once part of a call may have been written, it answers for every part and does not throw. State is settled before the caller is answered. What a bounded wait stopped waiting for is refused or finished, never reported as done. A limit that cannot be met fails visibly: falling back to a second mechanism could commit one request twice (#6535).
 - **Cost.** No extra round trip, allocation or lock in deciding, appending or handling an entry, and no blocked thread. A lock is per partition, never global.
 - **Tests.** They assert behaviour, not implementation, and wait for an event, not for time. A test that something does *not* happen is shown to fail with the guard taken out.
-- **Words.** An error says what to do. Comments and KDoc are in English, say why, state contracts, limits and failures, and are still true after the change; no code is commented out. A feature or a changed design updates its page in the same pull request; a fix corrects only the sentence it makes false. Always in English and in Chinese.
+- **Words.** An error says what to do. Comments and KDoc are in English, say why, state contracts, limits and failures, and are still true after the change; no code is commented out. What a change takes along is in AGENTS.md; a page changes in English and in Chinese.
 - **Size.** Small enough to read whole, or split.
 
 ## Moving code
@@ -103,18 +101,17 @@ Checks already hold module boundaries, compatibility code and internal types on 
 
 ## How the rules correct themselves
 
-A mistake made once must not come back because nobody remembered it, and a rule that is itself wrong gets changed or deleted. New kinds of mistakes are found only by reading the code through and by simulation, so silence here does not mean that all is well.
+A mistake made once must not come back because nobody remembered it, and a rule that is wrong, or does nothing, is changed or deleted. New kinds of mistakes are found only by reading the code through and by simulation, so silence proves nothing.
 
 | Loop | Starts | Finds | Corrects | How its own stop is seen |
 |---|---|---|---|---|
-| Every pull request | opened, pushed or its body edited | CI and the two checks below | the session that wrote it | without a result of the required checks nothing merges |
+| Every pull request | opened, pushed or its body edited | CI and PR Safety | the session that wrote it | without a result of the required checks nothing merges |
 | Nightly | a schedule | the nightly workflows; one that should have run and did not counts as failed; so does a test that passed only on a re-run of the same commit, or was red on `main`: one issue a test | an issue opens by itself; green closes it only when it names a cause or a pull request, and red opens it again | `main` moved and no nightly finished for two days: no `x.Y.0` |
-| Patrol | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
+| Patrol | 7 days and 100 merged fixes, or 28 days, after the last; a script opens its issue | the script lists; a session sorts by kind, with numbers | at most two `Rule:` issues to correct first, each closed when its check is merged or, if the rule was wrong, its change | overdue by 7 days: no `x.Y.0` and no candidate |
+| A rule met at work | somebody finds one, or a Skill, wrong, missing or useless, or a kind of mistake no check holds | whoever meets it | that session, with proof; else a `Rule:` issue for the patrol; what only the owner settles, an "Ask the owner" issue, open until the answer is carried out | the patrol, when it finds none, asks the owner what had to be said twice |
 | Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
-The other conditions bind only an `x.Y.0`; all that admission asks of one is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).
-
-**Two checks on every pull request**, both in PR Safety: the review line, and that no rule file or design page over its limit grows.
+What an `x.Y.0` needs is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).
 
 **Where a check goes**, so that people and all three tools (Claude Code, Codex, Antigravity) meet it:
 - what must hold: CI;
@@ -122,12 +119,12 @@ The other conditions bind only an `x.Y.0`; all that admission asks of one is in 
 - what git cannot see: each tool's own hook, all calling one script. A hook may be untrusted or not run, so it only reminds;
 - a long, rare procedure: a Skill in `.agents/skills/`, linked from `.claude/skills/`. What must be done every time is not a Skill, because a Skill may go unread.
 
-**The patrol** first builds the temporary copies of the real services with `main`, where it can reach them. Then it answers four questions. Did the two kinds corrected last time come back? Which two weigh most now? Which rule should change or go? Are we nearer the goal: what do users report, and, where real services can be seen, how much of their code is not business (otherwise "not measured")? It also reads every lowered level and opens the largest `quick` and the largest `none`, to see whether the level was right, and lists the pull requests labelled `breaking-change` that touched no design page: is a decision missing?
+**The patrol** builds the temporary copies of the real services with `main`, where it can reach them, and answers the questions in its issue. The script writes them, with lists and a table of what came of the changes. An issue closed with a question unanswered does not count.
 
-**What counts as corrected.** A type, a default, a scan of the whole repository or a table run against every backend holds it. A sentence does not, nor a test of only the place that failed. A rule that is written down and still broken becomes a check, not a louder sentence, or is deleted with the evidence. Stored formats, isolation and permissions, contracts several backends share, and whatever a text scan can hold get their check the first time; of the rest, the patrol picks the two heaviest kinds.
+**A rule or a Skill stays for what it does.** One that guards against a defect is judged by putting the defect back, however rare that is. One meant to make work better says in its pull request how that will show: which column of the table moves, which way and how far, or how the same tasks came out with it and without it, judged by one who does not know which is which. When nothing shows after two patrols, it is changed once, then deleted. A number says where to look, not why.
+
+**What counts as corrected.** A type, a default, a scan of the whole repository or a table run against every backend holds it. A sentence does not, nor a test of only the place that failed. A rule that is written down and still broken becomes a check, not a louder sentence, or is deleted with the evidence. Stored formats, isolation, permissions, contracts of several backends and whatever a text scan can hold get theirs the first time; of the rest, the patrol picks two.
 
 **Deleting.** That a check never fired is no reason to delete it: put back the defect it guards against. If it turns red, keep it; if not, repair it. A false alarm is a defect, so a new check brings cases it must let through, taken from an existing list. Once a check holds a rule, the text goes and the check's name stays.
 
-**Keeping the ruler honest.** Tighten freely. Loosening says why in the same pull request, and the patrol reads each one; what the owner alone may loosen is in the list in AGENTS.md.
-
-**For the owner.** The patrol puts what it needs decided at the top of its issue, at most three items, each with a recommendation. With none, it stays silent.
+**Keeping the ruler honest.** Tighten freely. Loosening says why in its pull request, and the patrol reads each; what the owner alone may loosen is in AGENTS.md.

@@ -2,8 +2,6 @@
 
 For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What only one workflow or script does is in the comment at its head: read it before you change the file, and keep it true. Releasing is in [RELEASING.md](../RELEASING.md); reviews, and what to do when CI is red, in [CONTRIBUTING.md](../CONTRIBUTING.md). A new action, secret, manually dispatched workflow or repository setting needs the [owner](../AGENTS.md#ask-the-owner-first) first.
 
-**†** marks a check that is not built yet: do by hand what it would do.
-
 ## What decides a merge
 
 Two required checks on `main`, and nothing else:

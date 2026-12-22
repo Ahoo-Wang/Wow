@@ -63,7 +63,7 @@ import {
 //    BREAKING CHANGE footer.
 // 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
 //    themselves"). Its record is the issue labelled `patrol`, closed as
-//    completed.
+//    completed with every question answered.
 // 6. The nightly has finished on main within two days of a commit that merged,
 //    and the read-through is on record: an issue titled `Read-through:
 //    <version>` and labelled `read-through`, closed as completed.
@@ -462,37 +462,58 @@ export const PATROL = {
   label: 'patrol',
   days: 7,
   fixes: 100,
+  // Then it is due however few fixes there were.
+  atMost: 28,
   since: '2026-12-22T00:00:00Z',
+  title: 'Patrol since ',
+  // What stands under a question of its issue until somebody answers it.
+  unanswered: '_unanswered_',
+  questions: [
+    'What becomes of each issue listed below?',
+    'Did the two kinds corrected last time come back?',
+    'Which two kinds of mistakes weigh most now?',
+    'Did the rules and Skills changed before do what was promised?',
+    'Are we nearer the goal?',
+    'Did the rulers hold?',
+  ],
 };
 
+/** Whether an issue with the patrol's label is the patrol's own, and answers every question. */
+export const isAnswered = ({ title, body }) =>
+  title.startsWith(PATROL.title) &&
+  PATROL.questions.every(question => body?.includes(`## ${question}`)) &&
+  !body.split(/\r?\n/).some(line => line.trim() === PATROL.unanswered);
+
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
-const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
+export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
 
 /** Whether an issue is the record of something done: closed, and not as "not planned". GitHub gives a pull request no reason. */
 const isRecord = issue => issue.state_reason === 'completed';
 
 /**
- * The patrol is less than 7 days overdue: `patrols` are the issues with its
- * label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
+ * The patrol is less than 7 days overdue, and one that left a question open is
+ * none: `patrols` are the issues with its label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
  */
 export function requirePatrol(patrols, commits, now) {
-  const last =
-    patrols
-      .filter(isRecord)
-      .map(issue => issue.closed_at)
-      .sort()
-      .at(-1) ?? PATROL.since;
+  const done = patrols
+    .filter(issue => isRecord(issue) && isAnswered(issue))
+    .sort((a, b) => a.closed_at.localeCompare(b.closed_at))
+    .at(-1);
+  const last = done?.closed_at ?? PATROL.since;
+  // As the patrol counts: what merged while the last one was done is the next one's.
+  const from = done?.created_at ?? last;
   const aWeekAgo = now - 7 * DAY;
   const fixes = commits.filter(
     ({ date, subject }) =>
       isFix(subject) &&
-      Date.parse(date) > Date.parse(last) &&
+      Date.parse(date) > Date.parse(from) &&
       Date.parse(date) <= aWeekAgo,
   );
   assert.ok(
     Date.parse(last) + PATROL.days * DAY > aWeekAgo ||
-      fixes.length < PATROL.fixes,
-    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)}. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
+      (fixes.length < PATROL.fixes &&
+        Date.parse(last) + PATROL.atMost * DAY > aWeekAgo),
+    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)} with every question answered. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
   );
 }
 

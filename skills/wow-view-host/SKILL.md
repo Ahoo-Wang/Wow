@@ -60,3 +60,7 @@ The references hold names, shapes, rules and gotchas; each links the page of htt
 - $wow-view-definition: what each definition declares, its words, system views and boards.
 - $wow-client: the command and query clients themselves, errors and wait stages, and generating the typed clients the sources and actions use.
 - $wow-migrate: a host still on 9.x clients (`@ahoo-wang/fetcher-wow`, the 9.x wow-client) or the 9.x view store moves to V10 first.
+
+## When this Skill is wrong
+
+Where it disagrees with the source of the version in use, follow the source and say so. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-view-host: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.

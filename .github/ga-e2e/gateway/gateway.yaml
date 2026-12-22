@@ -167,6 +167,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: cosec-gateway
+          # No pull request runs this: start ga-e2e.yml on the branch that moves it.
           image: ghcr.io/ahoo-wang/cosec-gateway:8.1.0@sha256:8c99a2ccf502696068bd5349bb4b8e58a7f3aec4c291af0702518f176774e5c8
           imagePullPolicy: IfNotPresent
           envFrom:
