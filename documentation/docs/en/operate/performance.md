@@ -6,7 +6,7 @@ outline: deep
 
 # Capacity Planning
 
-This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Every table and inline headline figure on it is generated from committed benchmark reports when the documentation is built (with auxiliary metrics cited directly from those same committed reports), and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
+This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Its result tables and inline headline figures are generated from committed benchmark reports, and other metrics are cited from those same reports; the ratios of [What each added node yields](#round-robin-yield) are worked out from them, and a test of the documentation checks each one. Every result names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
 
 - **Four inputs, storage per aggregate and unit costs, sustainable rates, storage and ecosystem calibration, ceilings, then the formulas.**
 - **Every figure comes from dedicated GCP C3 VMs** (`Intel(R) Xeon(R) Platinum 8481C`), with each Wow node, the database, Kafka, optional sinks, and the load generator on separate VMs over a single-zone VPC (~0.22 ms RTT). [When the numbers transfer](#transfer) says when they hold for yours, and how to measure your own.
@@ -183,18 +183,23 @@ Limits that more nodes do not raise.
 
 ### What each added node yields {#round-robin-yield}
 
-The node formula counts N nodes as N times one node, and a cluster behind a load balancer carries less. (N − 1) / N of its commands take one more hop to their partition's owner ([Commands go to the owner](./scaling#commands-go-to-the-owner)), and all the nodes share one database. This is what the clusters of [section 3](#sustainable) and [section 6](#where-it-stops) sustained with requests sent round-robin, divided by what one node sustained in the same closed-loop sweeps:
+The node formula counts N nodes as N times one node, and a cluster behind a load balancer carries less. (N − 1) / N of its commands take one more hop to their partition's owner ([Commands go to the owner](./scaling#commands-go-to-the-owner)), and all the nodes share one database. The table has what each measured cluster sustained when its requests were sent round-robin ([gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:commit -->`826f205a09`<!-- /perf -->, <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:cpu -->Xeon 8481C<!-- /perf -->, JDK <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:jdk -->25.0.5.1+2<!-- /perf -->), against one node on the same store, connection pool and build, both in closed-loop sweeps:
 
-| Store | Scenario | 2 nodes against one | Per node | 3 nodes against one | Per node |
-| --- | --- | ---: | ---: | ---: | ---: |
-| PostgreSQL, `pool=10`, 8-vCPU store VM | E1 | – | – | 2.01× | 67% |
-| PostgreSQL, `pool=10`, 8-vCPU store VM | E3 | – | – | 1.91× | 64% |
-| PostgreSQL, `pool=32`, 22-vCPU store VM | E1 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:speedup -->1.23×<!-- /perf --> | 61% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.61×<!-- /perf --> | 54% |
-| PostgreSQL, `pool=32`, 22-vCPU store VM | E3 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:speedup -->1.01×<!-- /perf --> | 51% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:speedup -->1.23×<!-- /perf --> | 41% |
-| MongoDB, 8-vCPU store VM | E1 | – | – | 1.18× | 39% |
-| MongoDB, 8-vCPU store VM | E3 | – | – | 1.05× | 35% |
+| Store | Scenario | Nodes | One node | The cluster | Against one node | Per node |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL, `pool=10`, 8-vCPU store VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->28,784.5/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf --> | 2.01× | 67% |
+| PostgreSQL, `pool=10`, 8-vCPU store VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e3-sweep:sustainable.value -->8,685.9/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e3-sweep:sustainable.value -->16,567.8/s<!-- /perf --> | 1.91× | 64% |
+| PostgreSQL, `pool=32`, 8-vCPU store VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:sustainable.value -->47,871/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e1-pool32:sustainable.value -->57,766.9/s<!-- /perf --> | 1.21× | 40% |
+| PostgreSQL, `pool=32`, 8-vCPU store VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e3-pool32:sustainable.value -->15,773.7/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e3-pool32:sustainable.value -->17,018.5/s<!-- /perf --> | 1.08× | 36% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E1 | 2 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:sustainable.value -->50,259.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:sustainable.value -->61,658.3/s<!-- /perf --> | 1.23× | 61% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E1 | 3 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:sustainable.value -->50,259.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:sustainable.value -->81,136.2/s<!-- /perf --> | 1.61× | 54% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E3 | 2 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->17,484.6/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:sustainable.value -->17,693.5/s<!-- /perf --> | 1.01× | 51% |
+| PostgreSQL, `pool=32`, 22-vCPU store VM | E3 | 3 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->17,484.6/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:sustainable.value -->21,443.7/s<!-- /perf --> | 1.23× | 41% |
+| MongoDB, 8-vCPU store VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.mongo.1.e1-sweep:sustainable.value -->25,997.3/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> | 1.18× | 39% |
+| MongoDB, 8-vCPU store VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.mongo.1.e3-sweep:sustainable.value -->7,924.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.mongo.3.e3-sweep:sustainable.value -->8,291.7/s<!-- /perf --> | 1.05× | 35% |
 
-- **Where the yield per node is below 60%,** the formula plans more load than the measured cluster carried: for MongoDB E1 it counts three nodes as 1.8 times one node, and three nodes sustained 1.18 times. Divide its node count, before the spare one, by the yield of the row nearest your store, scenario and node count.
+- **To keep each node at 60%, divide the formula's node count, before the spare one, by the yield per node** of the row nearest your store, pool, scenario and node count. Where that yield is below 60% and you do not, the formula plans more load than the measured cluster carried.
+- **Take the yield and the one-node rate from the same pool.** The `pool=10` rows read high because ten connections hold the one node back, not because three nodes do more: on the 8-vCPU PostgreSQL store, three nodes sustain about the same rate with either pool, that store's ceiling. The [open-loop table](#sustainable-open-loop) was measured with `pool=10`. If you run 32, the starting point for production ([Size the pools](./postgresql#size-the-pools)), measure one node at 32 and use a `pool=32` row.
 - **The yield holds the database's share too.** Where the database is the limit ([section 6](#where-it-stops)), more nodes add nothing, whatever the division says.
 - **Measure your own cluster before you settle on a count:** no round-robin run was made beyond three nodes, and the yield falls as nodes are added.
 

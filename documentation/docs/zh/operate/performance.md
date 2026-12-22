@@ -6,7 +6,7 @@ outline: deep
 
 # 容量规划
 
-本页把你的负载换算成部署：需要多少节点、多少数据库能力、存储与生态 Sink 的开销，以及加节点从哪里开始不再有用。页中每张表格与行内核心数字都在构建文档时由已提交的基准报告自动生成（辅助指标同样直接引自这些已提交的报告），并注明测量所用的构建、CPU 与 JDK。Wow 怎样处理一条命令、与别的框架相比如何，见[性能](../guide/performance)；节点在负载下做什么，见[伸缩与容量](./scaling)。
+本页把你的负载换算成部署：需要多少节点、多少数据库能力、存储与生态 Sink 的开销，以及加节点从哪里开始不再有用。页中的结果表格与行内核心数字由已提交的基准报告生成，其他指标引自同一批报告；[每加一个节点能多得多少](#round-robin-yield)里的比值由它们算出，文档的测试会逐一核对。每个结果都注明测量所用的构建、CPU 与 JDK。Wow 怎样处理一条命令、与别的框架相比如何，见[性能](../guide/performance)；节点在负载下做什么，见[伸缩与容量](./scaling)。
 
 - **四项输入、每个聚合的存储与单位成本、可持续速率、磁盘与生态校准、上限，然后是公式。**
 - **所有数字均来自 GCP C3 独立虚拟机**（`Intel(R) Xeon(R) Platinum 8481C`），每个 Wow 节点、数据库、Kafka、可选 Sink 与压测客户端各占独立 VM，通过单可用区 VPC 通信（约 0.22 ms RTT）。[数字何时适用](#transfer)说明它们何时对你的环境成立，以及怎样测出你自己的数字。
@@ -183,18 +183,23 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 
 ### 每加一个节点能多得多少 {#round-robin-yield}
 
-节点数公式把 N 个节点算作单节点的 N 倍，而负载均衡器之后的集群承载不到这么多：(N − 1) / N 的命令要多走一跳才到分区属主（[命令发往属主](./scaling#commands-go-to-the-owner)），所有节点又共用一个数据库。下表是[第 3 节](#sustainable)与[第 6 节](#where-it-stops)中的集群在请求按轮询发送时的可持续速率，除以同一组闭环扫描中单节点的可持续速率：
+节点数公式把 N 个节点算作单节点的 N 倍，而负载均衡器之后的集群承载不到这么多：(N − 1) / N 的命令要多走一跳才到分区属主（[命令发往属主](./scaling#commands-go-to-the-owner)），所有节点又共用一个数据库。下表列出请求按轮询发送时测过的每个集群的可持续速率（[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:commit -->`826f205a09`<!-- /perf -->，<!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:cpu -->Xeon 8481C<!-- /perf -->，JDK <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:jdk -->25.0.5.1+2<!-- /perf -->），对比相同存储、连接池与构建下的单节点，两者都来自闭环扫描：
 
-| 存储 | 场景 | 2 节点对单节点 | 每节点 | 3 节点对单节点 | 每节点 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E1 | – | – | 2.01× | 67% |
-| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E3 | – | – | 1.91× | 64% |
-| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E1 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:speedup -->1.23×<!-- /perf --> | 61% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:speedup -->1.61×<!-- /perf --> | 54% |
-| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E3 | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:speedup -->1.01×<!-- /perf --> | 51% | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:speedup -->1.23×<!-- /perf --> | 41% |
-| MongoDB，8 vCPU 存储 VM | E1 | – | – | 1.18× | 39% |
-| MongoDB，8 vCPU 存储 VM | E3 | – | – | 1.05× | 35% |
+| 存储 | 场景 | 节点数 | 单节点 | 集群 | 集群对单节点 | 每节点 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->28,784.5/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf --> | 2.01× | 67% |
+| PostgreSQL，`pool=10`，8 vCPU 存储 VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e3-sweep:sustainable.value -->8,685.9/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e3-sweep:sustainable.value -->16,567.8/s<!-- /perf --> | 1.91× | 64% |
+| PostgreSQL，`pool=32`，8 vCPU 存储 VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e1-pool32:sustainable.value -->47,871/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e1-pool32:sustainable.value -->57,766.9/s<!-- /perf --> | 1.21× | 40% |
+| PostgreSQL，`pool=32`，8 vCPU 存储 VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.postgres.1.e3-pool32:sustainable.value -->15,773.7/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.postgres.3.e3-pool32:sustainable.value -->17,018.5/s<!-- /perf --> | 1.08× | 36% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E1 | 2 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:sustainable.value -->50,259.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e1-rr:sustainable.value -->61,658.3/s<!-- /perf --> | 1.23× | 61% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E1 | 3 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e1:sustainable.value -->50,259.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e1-rr:sustainable.value -->81,136.2/s<!-- /perf --> | 1.61× | 54% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E3 | 2 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->17,484.6/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.2.2-node-e3-rr:sustainable.value -->17,693.5/s<!-- /perf --> | 1.01× | 51% |
+| PostgreSQL，`pool=32`，22 vCPU 存储 VM | E3 | 3 | <!-- perf:gcp-snapshot/scaling.postgres.1.1-node-e3:sustainable.value -->17,484.6/s<!-- /perf --> | <!-- perf:gcp-snapshot/scaling.postgres.3.3-node-e3-rr:sustainable.value -->21,443.7/s<!-- /perf --> | 1.23× | 41% |
+| MongoDB，8 vCPU 存储 VM | E1 | 3 | <!-- perf:gcp-snapshot/sweep.mongo.1.e1-sweep:sustainable.value -->25,997.3/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> | 1.18× | 39% |
+| MongoDB，8 vCPU 存储 VM | E3 | 3 | <!-- perf:gcp-snapshot/sweep.mongo.1.e3-sweep:sustainable.value -->7,924.2/s<!-- /perf --> | <!-- perf:gcp-snapshot/sweep.mongo.3.e3-sweep:sustainable.value -->8,291.7/s<!-- /perf --> | 1.05× | 35% |
 
-- **每节点产出低于 60% 时，** 公式规划的负载高于实测集群的承载：以 MongoDB E1 为例，公式把三个节点算作单节点的 1.8 倍，而三个节点实测持续 1.18 倍。请把公式得出的节点数（不含多加的那一个）除以与你的存储、场景和节点数最接近的一行的产出。
+- **要让每个节点保持在 60%，把公式得出的节点数（不含多加的那一个）除以每节点产出，** 取与你的存储、连接池、场景和节点数最接近的一行。该产出低于 60% 而又不做这一步时，公式规划的负载高于实测集群的承载。
+- **产出与单节点速率要取自同一连接池大小。** `pool=10` 的两行偏高，是因为十个连接限制了单节点，不是因为三个节点做得更多：在 8 vCPU 的 PostgreSQL 存储上，三个节点用哪种连接池都持续在大致相同的速率，那是该存储的上限。[开环表](#sustainable-open-loop)是在 `pool=10` 下测的；如果你用 32，即生产的起点（[确定连接池大小](./postgresql#size-the-pools)），请在 32 下实测一个节点，再用 `pool=32` 的行。
 - **产出里也包含数据库的份额。** 数据库是瓶颈时（[第 6 节](#where-it-stops)），无论怎样相除，再加节点也没有用。
 - **敲定节点数之前先实测你自己的集群：** 三个节点以上没有做过轮询测试，而且节点越多，每节点产出越低。
 
