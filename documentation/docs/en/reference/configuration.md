@@ -74,7 +74,7 @@ What each service that calls this one may call and read on the internal port, by
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns; the domain commands alone when empty. |
+| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns: every domain command until one is named, a system command (`wow.*`) only when named. |
 | `wow.callers.<service>.reads` | `List<String>` |  | The models the service may read on the internal port's read routes, patterns too; every one when empty. |
 
 ## `wow.clickhouse`

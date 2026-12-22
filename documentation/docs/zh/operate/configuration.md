@@ -46,7 +46,7 @@ Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地�
 
 - 未知的键会阻止启动，并指明它；它所属的模块不在类路径上时给出那个模块；消息还指向迁移指南的配置页，那里列出更早版本的键对应的现在的键。
 - 一个按单值读取的键之下的键是未知的。`wow.kafka.bootstrap-servers` 是一个逗号分隔的字符串，所以 `wow.kafka.bootstrap-servers[0]` 会被拒绝，而不是让 Kafka 处于未配置状态。
-- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条命令。store 的设置只在有 `type` 的 store 之下才会被读取。
+- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条领域命令。store 的设置只在有 `type` 的 store 之下才会被读取。
 - 留空的键（文件里的 `wow.cluster.forward-timeout:`、`WOW_WAIT_MAXTIMEOUT=`、`wow.ddl: ${DDL:}`）算作已读取，使用它的默认值。
 - 设置映射中被写成空值的一项（`wow.callers` 之下的 `basket: {}`，或冒号后什么也没写的 `basket:`）会按默认设置绑定，Spring 随后不再从任何来源读取这一项之下的键：与它并存的 `WOW_CALLERS_BASKET_COMMANDS_0` 会被丢掉。这样的键会在 `Wow configuration keys under an entry given an empty value` 下阻止启动，指明这一项以及给它空值的属性源；这一项读取它之后，才会检查它的拼写。键能写出这一项的名字时，删除这个空值：其他来源在这一项之下给出的键随后会设置它。变量写不出含连字符、点或大写字母的名字（`ordering-service`）：删除空值后，`WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` 会生成另一项 `orderingservice`，而 `ordering-service` 没有它的列表。这样的项要保留，在应用的文件里给它一个自己的键来代替空值（`commands: []`），变量再以旧形式（`WOW_CALLERS_ORDERING_SERVICE_COMMANDS_0`）覆盖它。
 - 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`）会在 `Wow configuration groups given an empty value` 下阻止启动，并指明属性源。没有任何东西读取这样的值，而它可能让所有来源中这个分组的键都不被读取：Spring 把被写成空值的设置绑定为默认设置，与它并存的 `WOW_CLUSTER_FORWARDTIMEOUT` 因此被丢掉。删除它。
