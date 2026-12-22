@@ -283,7 +283,6 @@ class QueryDatasetsUpgradeTest {
                 "channel": "canary",
                 "etag": "3-xyz",
                 "status": "PUBLISHED",
-                "servingMode": "CATALOG_HOSTED",
                 "unavailable": "rebuilding",
                 "tags": ["finance"],
                 "updatedAt": 12345

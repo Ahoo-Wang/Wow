@@ -17,7 +17,6 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
@@ -87,7 +86,6 @@ internal object PublishedDatasetDescriptors {
             artifact = version.artifact,
             channel = channel,
             status = state.status,
-            servingMode = state.distribution.servingMode,
             unavailable = unavailable,
             tags = state.distribution.targets.tags,
             updatedAt = updatedAt,
@@ -102,7 +100,6 @@ internal object PublishedDatasetDescriptors {
         artifact: DatasetArtifact,
         channel: String = DatasetDistribution.STABLE_CHANNEL,
         status: DatasetStatus = DatasetStatus.PUBLISHED,
-        servingMode: DatasetServingMode = DatasetServingMode.CATALOG_HOSTED,
         unavailable: String? = null,
         tags: Set<String> = emptySet(),
         updatedAt: Long = 0L,
@@ -148,7 +145,6 @@ internal object PublishedDatasetDescriptors {
             channel = channel,
             etag = "",
             status = status,
-            servingMode = servingMode,
             unavailable = unavailable,
             tags = tags.toSortedSet(),
             updatedAt = updatedAt,

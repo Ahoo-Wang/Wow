@@ -94,7 +94,6 @@ object CatalogDatasetPublications {
         val channel: String = DEFAULT_CHANNEL,
         val etag: String = "",
         val status: String = STATUS_PUBLISHED,
-        val servingMode: String = "CATALOG_HOSTED",
         val unavailable: String? = null,
         val tags: Set<String> = emptySet(),
         val updatedAt: Long = 0L,

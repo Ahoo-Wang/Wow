@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "d13a3df597e8f802"
+        "fingerprint" : "cd50984596bb495d"
       },
       "snapshot" : {
         "enabled" : true
@@ -1441,11 +1441,6 @@
             "format" : "int32"
           }
         },
-        "servingMode" : {
-          "type" : "string",
-          "enum" : [ "CATALOG_HOSTED", "APP_EMBEDDED" ],
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode"
-        },
         "targets" : {
           "type" : "object",
           "properties" : {
@@ -2827,6 +2822,18 @@
       },
       "required" : [ "ids" ],
       "x-wow-class" : "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
+    }
+  },
+  "eventTombstones" : {
+    "analytics-catalog.dataset.DatasetDistributionConfigured" : {
+      "revision" : 1,
+      "fields" : {
+        "distribution.servingMode" : {
+          "type" : "string",
+          "enum" : [ "CATALOG_HOSTED", "APP_EMBEDDED" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode"
+        }
+      }
     }
   }
 }

@@ -132,7 +132,7 @@ class DatasetPublicationsFeedIntegrationTest {
                 node.datasetCommand(
                     datasetId,
                     "configure-dataset-distribution",
-                    """{"distribution":{"targets":{"apps":["retail-app","pilot-app"],"contexts":["ordering"],"tags":["crm","insights"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2},"servingMode":"APP_EMBEDDED"}}""",
+                    """{"distribution":{"targets":{"apps":["retail-app","pilot-app"],"contexts":["ordering"],"tags":["crm","insights"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2}}}""",
                     Who.EDITOR,
                 ).assertOk()
             }
@@ -288,7 +288,6 @@ class DatasetPublicationsFeedIntegrationTest {
     ) {
         desc["name"].asString().assert().isEqualTo(datasetId)
         desc["catalogVersion"].asInt().assert().isEqualTo(1)
-        desc["servingMode"].asString().assert().isEqualTo("APP_EMBEDDED")
         val fields = desc["schema"]["fields"]
         fields["qty"]["types"][0].asString().assert().isEqualTo("integer")
         fields["seq"]["types"][0].asString().assert().isEqualTo("integer")

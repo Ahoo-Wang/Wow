@@ -22,7 +22,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
@@ -69,7 +68,6 @@ class DatasetDistributionSpec {
                 tags = setOf("retail"),
                 catalogHosted = true,
             ),
-            servingMode = DatasetServingMode.APP_EMBEDDED,
         )
         warehouse.failing = "distribution must never call warehouse DDL"
         whenCommand(ConfigureDatasetDistribution(draftDist)) {
@@ -100,7 +98,6 @@ class DatasetDistributionSpec {
             ),
             channels = mapOf("stable" to 1, "canary" to 2),
             appOverrides = mapOf("pilot-app" to 2),
-            servingMode = DatasetServingMode.APP_EMBEDDED,
         )
         whenCommand(ConfigureDatasetDistribution(configured)) {
             expectEvents(DatasetDistributionConfigured(configured))
