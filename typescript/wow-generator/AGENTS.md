@@ -6,7 +6,7 @@ The CLI and API that write typed clients from a Wow Manifest, and models and API
 
 Users commit it, and a new version of the generator rewrites it in their repository. The CLI's options and exit codes, the configuration file and `.wow-generator.json` are public as well.
 
-- **A change that is not about the output keeps every byte of it.** The goldens in `expected/` hold that. When you mean a change, accept it and list the changed files in the pull request, since a user meets each of them in a diff:
+- **A change that is not about the output keeps every byte of it.** The goldens in `expected/` hold that. When you mean a change, accept it and list the changed files in the pull request, since a user meets each of them in a diff. Build first (`pnpm --filter @ahoo-wang/wow-generator build`): the determinism test and everything that generates a committed client run `dist/cli.js`, and a stale one keeps the old output without a word.
 
   | Golden                      | Accept with                                                                                     |
   | --------------------------- | ----------------------------------------------------------------------------------------------- |

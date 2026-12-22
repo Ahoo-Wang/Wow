@@ -5,14 +5,14 @@ For whoever changes `typescript/`, the pnpm workspace or one of the web apps (th
 ## Workspace
 
 - **Packages read each other's `dist/`, not their sources.** Build what a package stands on before you test, type-check or lint it: `pnpm --filter <package>... build`, with the three dots. A missing `dist` fails; a stale one passes against yesterday's code, so build again after each change underneath.
-- A version is written once, in the catalog of `pnpm-workspace.yaml`, and used as `catalog:`. A package of the workspace is `workspace:*`, but `workspace:~` as a peer: npm then gets `~x.y.z`, where `*` would pin users to one patch. A package declares what it imports. Never set `shamefully-hoist` to reach what it does not declare: it would be missing where a user installs it.
+- A version is written once, in the catalog of `pnpm-workspace.yaml`, and used as `catalog:`. The range of an outside peer is a promise to users: it comes from `catalog:peers` and is only ever widened. A package of the workspace is `workspace:*`, but `workspace:~` as a peer: npm then gets `~x.y.z`, where `*` would pin users to one patch. A package declares what it imports. Never set `shamefully-hoist` to reach what it does not declare: it would be missing where a user installs it.
 - **A peer is only what the built code loads or a public declaration names.** What is imported for its types alone and leaves no trace in the build is a dev dependency, and a dependency's own peer is not repeated. `wow-generator`'s optional peer on `wow-client` is the one exception: it holds the client of the generated code to the generator's version.
-- No CI job installs the oldest React or React Router we accept. When you use something newer than that, or upgrade a dependency with a React range of its own, run the [smoke test](RELEASING.md#peer-范围) by hand. If it fails, the lower bound goes up, which only an `x.Y.0` may do.
+- No CI job installs the oldest React or React Router we accept. When you use something newer than that, or upgrade a dependency with a React range of its own, run the [smoke test](RELEASING.md#peer-ranges) by hand. If it fails, the lower bound goes up, which only an `x.Y.0` may do.
 - After a change to a `package.json`, an entry point or the build, run `node .github/scripts/package-check.mjs` on the built packages: it installs and compiles them as a user does, which no unit test sees.
 
 ## What users build on
 
-- `test/surface/*.txt` lists every public name and `test/api/*.api.md` every signature. An export written for a neighbouring file does not belong there. When you mean a change, accept it, so that the review sees it as lines:
+- `test/surface/*.txt` lists every public name and `test/api/*.api.md` every signature; `wow-generator` has the names alone, so name a changed signature of its API in the pull request yourself. An export written for a neighbouring file does not belong there. When you mean a change, accept it, so that the review sees it as lines:
 
   ```bash
   pnpm --filter <package> exec vitest run test/publicSurface.test.ts -u
