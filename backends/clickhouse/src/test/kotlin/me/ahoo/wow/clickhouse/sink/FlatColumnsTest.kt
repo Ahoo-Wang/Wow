@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 class FlatColumnsTest {
     @Test
     fun `top-level scalars should become typed columns, decimals read exactly`() {
-        FlatColumns.of(SinkFixtures.ORDER_STATE_SCHEMA, setOf("version")).assert().containsExactly(
+        FlatColumns.of(SinkFixtures.ORDER_STATE_SCHEMA, emptyMap()).assert().containsExactly(
             FlatColumn("status", "String", "JSONExtractString(state, 'status')"),
             FlatColumn("note", "Nullable(String)", "JSONExtract(state, 'note', 'Nullable(String)')"),
             FlatColumn("quantity", "Int64", "JSONExtract(state, 'quantity', 'Int64')"),
@@ -49,14 +49,14 @@ class FlatColumnsTest {
                 "it's" to mapOf("type" to "string"),
             ),
         )
-        FlatColumns.of(schema, emptySet()).map { it.name to it.type }.assert().containsExactly(
+        FlatColumns.of(schema, DEFS).map { it.name to it.type }.assert().containsExactly(
             "a" to "Decimal(38, 4)",
             "b" to "Decimal(38, 18)",
             "c" to "Nullable(Int64)",
             "d" to "Nullable(Bool)",
             "it's" to "String",
         )
-        FlatColumns.of(schema, emptySet()).last().expression.assert().isEqualTo("JSONExtractString(state, 'it\\'s')")
+        FlatColumns.of(schema, DEFS).last().expression.assert().isEqualTo("JSONExtractString(state, 'it\\'s')")
     }
 
     @Test
@@ -66,43 +66,36 @@ class FlatColumnsTest {
                 "object" to mapOf("type" to "object"),
                 "union" to mapOf("type" to listOf("string", "integer")),
                 "unknown" to mapOf("type" to 1),
-                "reference" to mapOf("\$ref" to "#/\$defs/X"),
+                "array" to mapOf("type" to "array", "items" to STRING),
+                "missing" to mapOf("\$ref" to "#/\$defs/X"),
+                "address" to mapOf("\$ref" to "#/\$defs/Address"),
+                "payment" to mapOf("anyOf" to listOf(mapOf("type" to "null"), STRING, mapOf("type" to "integer"))),
+                "onlyNull" to mapOf("type" to "null"),
                 "notASchema" to "string",
             ),
         )
-        FlatColumns.of(schema, emptySet()).assert().isEmpty()
-        FlatColumns.of(null, emptySet()).assert().isEmpty()
-        FlatColumns.of(mapOf("type" to "object"), emptySet()).assert().isEmpty()
+        FlatColumns.of(schema, DEFS).assert().isEmpty()
+        FlatColumns.of(null, DEFS).assert().isEmpty()
+        FlatColumns.of(mapOf("type" to "object"), DEFS).assert().isEmpty()
     }
 
     @Test
-    fun `a property named as a column the table has should take the prefix while the name is taken`() {
-        val schema = mapOf(
-            "properties" to linkedMapOf(
-                "request_id" to mapOf("type" to "string"),
-                "version" to mapOf("type" to "integer"),
-                "access_region" to mapOf("type" to "string"),
-            ),
+    fun `the name of each column _state has should be Wow's, and one added later should start with wow_`() {
+        // A name added here renames the flat column of every property that has it: name the column `wow_…` instead.
+        val known = setOf(
+            "id", "tenant_id", "aggregate_id", "version", "command_id", "request_id", "command_type", "commit_time",
+            "owner_id", "space_id", "deleted", "access", "correlation_id", "causation_id", "operator_id",
+            "operator_tenant_id", "operator_acted_elsewhere", "state", "schema_fingerprint", "state_numbers",
+            "access_as_of", "access_is_stamp", "replacing_order",
         )
-        FlatColumns.of(schema, setOf("request_id", "version", "state_version", "access_region")).map { it.name }
-            .assert().containsExactly("state_request_id", "state_state_version", "state_access_region")
-    }
-
-    @Test
-    fun `a prefixed name should not be another property's own, in either order`() {
-        val reserved = setOf("id")
-        val first = mapOf("properties" to linkedMapOf("id" to STRING, "state_id" to STRING))
-        val second = mapOf("properties" to linkedMapOf("state_id" to STRING, "id" to STRING))
-        FlatColumns.of(first, reserved).associate { it.property to it.name }.assert()
-            .isEqualTo(mapOf("id" to "state_state_id", "state_id" to "state_id"))
-        FlatColumns.of(second, reserved).associate { it.property to it.name }.assert()
-            .isEqualTo(mapOf("id" to "state_state_id", "state_id" to "state_id"))
-        // A property that is no column takes no name.
-        val nested = mapOf("properties" to linkedMapOf("id" to STRING, "state_id" to mapOf("type" to "object")))
-        FlatColumns.of(nested, reserved).single().name.assert().isEqualTo("state_id")
+        val names = ClickHouseSinkSchema.STATE_COLUMNS.map { it.name } + ReplacingOrder.NAME
+        names.filterNot { it.startsWith("wow_") }.assert().containsExactlyInAnyOrderElementsOf(known)
+        val properties = mapOf("type" to "object", "properties" to names.associateWith { STRING })
+        FlatColumns.of(properties, DEFS).map { it.name }.assert().isEqualTo(names.map { "state_$it" })
     }
 
     private companion object {
         val STRING = mapOf("type" to "string")
+        val DEFS = mapOf("Address" to mapOf("type" to "object", "properties" to mapOf("city" to STRING)))
     }
 }

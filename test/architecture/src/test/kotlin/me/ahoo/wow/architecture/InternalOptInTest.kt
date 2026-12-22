@@ -148,6 +148,18 @@ class InternalOptInTest {
                 "audits wow_catalog INSERT grants through wow-clickhouse's ClickHouseCatalogProtocol",
         )
 
-        val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS
+        private const val CATALOG_ACTIONS =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "DatasetReferenceActions.kt"
+
+        /**
+         * The analytics catalog server's reading of a command body's schema goes through `wow-manifest`'s one reader of
+         * an object's properties, so a spelling that reader takes is not refused by a copy of it.
+         */
+        val CATALOG_SCHEMA_READERS: Map<String, String> = mapOf(
+            "$CATALOG_ACTIONS#inputsOf" to "lists a command body's properties through wow-manifest's SchemaProperties",
+        )
+
+        val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS + CATALOG_SCHEMA_READERS
     }
 }

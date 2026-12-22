@@ -40,11 +40,8 @@ internal object DatasetLineage {
      * the aggregate the table is of.
      */
     fun referenceOf(source: SourceState, ref: DatasetExpression.Ref): DatasetReference? {
-        val refSegments = listOf(ref.column) + ref.path
-        source.references.firstOrNull { reference ->
-            val markSegments = reference.path.split('.')
-            markSegments.size == refSegments.size && matches(markSegments, refSegments)
-        }?.let { return DatasetReference(it.context, it.aggregate) }
+        source.references.firstOrNull { names(it.path, ref) }
+            ?.let { return DatasetReference(it.context, it.aggregate) }
         val enrichment = source.enrichment.takeIf { source.kind == SourceKind.WOW } ?: return null
         return DatasetReference(enrichment.context, enrichment.aggregate)
             .takeIf { ref.path.isEmpty() && ref.column == AGGREGATE_ID }
@@ -69,13 +66,8 @@ internal object DatasetLineage {
     }
 
     /** Whether [source]'s schema declares the sub-path [ref] reads, with `{key}` matching any single segment. */
-    private fun isDeclared(source: SourceState, ref: DatasetExpression.Ref): Boolean {
-        val refSegments = listOf(ref.column) + ref.path
-        return source.declaredPaths.any { declared ->
-            val declaredSegments = declared.split('.')
-            declaredSegments.size == refSegments.size && matches(declaredSegments, refSegments)
-        }
-    }
+    private fun isDeclared(source: SourceState, ref: DatasetExpression.Ref): Boolean =
+        source.declaredPaths.any { names(it, ref) }
 
     /**
      * The protection of [expression]'s value, or null when none of what it reads is sensitive: the highest level of
@@ -129,12 +121,13 @@ internal object DatasetLineage {
      * of the number.
      */
     fun arrayLevel(source: SourceState, ref: DatasetExpression.Ref): SensitivityLevel? {
-        val array = listOf(ref.column) + ref.path
-        val inside = source.declaredPaths.map { it.split('.') }.filter { it.size > array.size && matches(it, array) }
+        val array = ref.path
+        val inside = source.declaredPaths.mapNotNull { below(ref.column, it) }
+            .filter { it.size > array.size && matches(it, array) }
         val values = inside.filter { path -> inside.none { it.size > path.size && it.subList(0, path.size) == path } }
         val folded = values.isNotEmpty() && values.all { path ->
             // Below the array as the definition names it: a mark may name a map's key too.
-            val value = ref.copy(path = ref.path + path.drop(array.size))
+            val value = ref.copy(path = array + path.drop(array.size))
             levelOf(source, value) == SensitivityLevel.CONFIDENTIAL
         }
         return if (folded) SensitivityLevel.CONFIDENTIAL else levelOf(source, ref)
@@ -154,21 +147,27 @@ internal object DatasetLineage {
      * read, never to unrelated sub-paths; an explicit whole-column review ([SourceState.reviewedColumns]) applies to
      * every sub-path even when a sub-path carries the same sensitivity level.
      */
-    private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> {
-        val refSegments = listOf(ref.column) + ref.path
-        return source.sensitivity.filter { it.level != null }.mapNotNull { mark ->
+    private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> =
+        source.sensitivity.filter { it.level != null }.mapNotNull { mark ->
             if (ref.path.isNotEmpty() && mark.path == ref.column && source.isSyntheticRollup(mark)) {
                 return@mapNotNull null
             }
-            val markSegments = mark.path.split('.')
-            if (!matches(markSegments, refSegments)) {
-                null
-            } else if (markSegments.size <= refSegments.size) {
-                true to mark
-            } else {
-                false to mark
-            }
+            below(ref.column, mark.path)?.takeIf { matches(it, ref.path) }?.let { (it.size <= ref.path.size) to mark }
         }
+
+    /** Whether [path] is the one [ref] reads, a `{key}` in it matching any segment. */
+    private fun names(path: String, ref: DatasetExpression.Ref): Boolean =
+        below(ref.column, path)?.let { it.size == ref.path.size && matches(it, ref.path) } == true
+
+    /**
+     * The segments of [path] below [column], none for the column itself; null when it is below another. A path starts
+     * with its column's whole name, which may hold a dot: a flat column's is its property's, and that of a `Nested`
+     * column's field holds one. Only what follows is split.
+     */
+    private fun below(column: String, path: String): List<String>? = when {
+        path == column -> emptyList()
+        path.startsWith("$column.") -> path.substring(column.length + 1).split('.')
+        else -> null
     }
 
     /** Whether [mark] and [ref] agree across their common prefix, with `{key}` in [mark] matching any segment. */

@@ -261,8 +261,8 @@ class ClickHouseSinkSchemaTest {
                 ),
             )
         }
-        val before = FlatColumns.of(state(nullable = false), emptySet())
-        val since = FlatColumns.of(state(nullable = true), emptySet())
+        val before = FlatColumns.of(state(nullable = false), emptyMap())
+        val since = FlatColumns.of(state(nullable = true), emptyMap())
         before.assert().containsExactly(
             FlatColumn("owner", "String", "JSONExtractString(state, 'owner')"),
             FlatColumn("limit", "Int64", "JSONExtract(state, 'limit', 'Int64')"),

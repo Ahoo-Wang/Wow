@@ -230,6 +230,76 @@ class DatasetProtectionTest {
         eventsDataset.columns.single().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
     }
 
+    /** A source of the member whose columns' names hold a dot, as a flat column's does whose property's name does. */
+    private fun dottedColumnsSource(): SourceState = wowSource(
+        table = "crm__member__state_flat",
+        role = "state_flat",
+        columns = listOf("tenant_id", "card.cvv", "card.holder", "card.extra").map { SourceColumn(it, "String") },
+        sensitive = listOf(
+            FieldSensitivity("card.cvv", SensitivityLevel.CONFIDENTIAL),
+            FieldSensitivity("card.extra.phone", SensitivityLevel.DISPLAY, keepSuffix = 4),
+        ),
+        references = listOf(SourceReference("card.holder", "crm", "member")),
+        declaredPaths = listOf("card.extra.phone", "card.extra.zip"),
+    )
+
+    private fun ofDottedColumns(vararg columns: DatasetColumn, filters: List<String> = emptyList()): BoundDataset {
+        val id = DatasetFixtures.id("crm__member__state_flat")
+        val sources = listOf(DatasetSource("m", id))
+        return bound(
+            DatasetDefinition(sources, "m", columns.asList(), filters = filters),
+            mapOf(id to dottedColumnsSource())
+        )
+    }
+
+    @Test
+    fun `a column whose name holds a dot should keep its mark and its reference`() {
+        val dataset = ofDottedColumns(
+            DatasetColumn("cvv", from = "m.`card.cvv`"),
+            DatasetColumn("cvv_length", expression = "length(m.`card.cvv`)"),
+            DatasetColumn("holder", from = "m.`card.holder`"),
+            filters = listOf("startsWith(m.`card.cvv`, '1')"),
+        )
+        val confidential = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL)
+        dataset.columns.associate { it.name to it.sensitivity }.assert()
+            .isEqualTo(mapOf("cvv" to confidential, "cvv_length" to confidential, "holder" to null))
+        dataset.columns.last().reference.assert().isEqualTo(DatasetReference("crm", "member"))
+        dataset.approvals.assert().hasSize(2)
+        dataset.approvals.first().assert().contains("computes from the sensitive values", "(CONFIDENTIAL)")
+        dataset.approvals.last().assert().contains("The filter 1 reads the sensitive values", "(CONFIDENTIAL)")
+    }
+
+    @Test
+    fun `a value inside a column whose name holds a dot should keep its mark`() {
+        val dataset = ofDottedColumns(
+            DatasetColumn("extra", from = "m.`card.extra`"),
+            DatasetColumn("phone", from = "m.`card.extra`.phone"),
+            DatasetColumn("zip", from = "m.`card.extra`.zip"),
+        )
+        dataset.columns.associate { it.name to it.sensitivity }.assert().isEqualTo(
+            mapOf(
+                "extra" to DatasetSensitivity(SensitivityLevel.DISPLAY),
+                "phone" to DatasetSensitivity(SensitivityLevel.DISPLAY, keepSuffix = 4),
+                "zip" to null,
+            ),
+        )
+    }
+
+    @Test
+    fun `an analyst's review of a column whose name holds a dot should protect it`() {
+        // A field of a `Nested` column is a column of its own, named by both.
+        val id = DatasetFixtures.id("parcels")
+        val source = DatasetFixtures.analyst(
+            "parcels",
+            listOf(SourceColumn("tenant", "String"), SourceColumn("items.phone", "Array(String)")),
+            sensitivity = listOf(FieldSensitivity("items.phone", SensitivityLevel.CONFIDENTIAL)),
+        )
+        val phones = DatasetColumn("phones", from = "p.`items.phone`")
+        val definition = DatasetDefinition(listOf(DatasetSource("p", id)), "p", listOf(phones))
+        bound(definition, mapOf(id to source)).columns.single().sensitivity.assert()
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
+    }
+
     @Test
     fun `filters and join keys reading sensitive values should require an approver`() {
         val stateId = DatasetFixtures.id("crm__member__state")
