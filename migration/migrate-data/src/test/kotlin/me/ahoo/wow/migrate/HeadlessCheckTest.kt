@@ -50,10 +50,10 @@ class HeadlessCheckTest {
         report.problems.assert().containsExactly(
             "example-service.order: the streams of these 2 9.x instances are not every version from 1 to their last, " +
                 "each a whole number and held once, as a V10 log holds them, so the import would stop at them; mend " +
-                "the 9.x store, a missing stream restored or a wrong version corrected, or exclude each with " +
-                "{\"aggregate\": \"example-service.order\", \"stream\": <the id as listed>, \"reason\": \"…\"}: " +
-                "\"headless\" (3 streams of the tenant [t1], \"$second-t1\" at version 2 where 1 was expected; " +
-                "3 streams of the tenant [t2], \"$second-t2\" at version 2 where 1 was expected)",
+                "the 9.x store (restore a missing stream, correct a wrong version, remove a stream that is there " +
+                "twice), or exclude each with {\"aggregate\": \"example-service.order\", \"stream\": <the id as " +
+                "listed>, \"reason\": \"…\"}: \"headless\" (3 streams of the tenant [t1]: \"$second-t1\" is at " +
+                "version 2, and none at 1; 3 streams of the tenant [t2]: \"$second-t2\" is at version 2, and none at 1)",
         )
     }
 

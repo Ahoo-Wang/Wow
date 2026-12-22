@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -21,6 +25,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.BsonTimestamp
 import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -70,7 +75,7 @@ class HeadlessInstancesTest {
         run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
         output.toString().lines().single { it.startsWith("PROBLEM example-service.order: the streams of these 1 9.x") }
             .assert().endsWith(
-                ": \"headless\" (3 streams of the tenant [(0)], \"headless-v2\" at version 2 where 1 was expected)",
+                ": \"headless\" (3 streams of the tenant [(0)]: \"headless-v2\" is at version 2, and none at 1)",
             )
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         output.toString().assert().doesNotContain("streams imported")
@@ -111,14 +116,18 @@ class HeadlessInstancesTest {
             "gap" to listOf(1, 2, 4),
             "zero" to listOf(0, 2, 3),
             "text" to listOf(1, 2, "3"),
+            "text-first" to listOf("1", 2, 3),
+            "text-within" to listOf(1, "2", 3),
             "text-hides-gap" to listOf(1, 5, "x"),
             "null" to listOf(1, 2, null),
             "null-hides-gap" to listOf(1, 5, null),
             "absent" to listOf(1, 2, ABSENT),
             "nan" to listOf(1, 2, Double.NaN),
-            "infinite" to listOf(1, 2, Double.POSITIVE_INFINITY),
+            "infinite" to listOf(1, Double.POSITIVE_INFINITY, 3),
+            "timestamp" to listOf(1, 2, BsonTimestamp(3, 1)),
             "fraction-last" to listOf(1, 2, 2.5),
             "fraction-within" to listOf(1, Decimal128.parse("2.5"), 3),
+            "fraction-extra" to listOf(1, 1.5, 2),
             "fractions-balanced" to listOf(1, 1.5, 3.5, 4),
             "fractions-and-null" to listOf(1, 4.2, 4.8, 5, null),
         )
@@ -132,17 +141,20 @@ class HeadlessInstancesTest {
         (broken + whole).forEach { (id, versions) -> insertVersions(id, versions) }
         val problem = problemOfOrders()
         mapOf(
-            "gap-2" to "4 where 3",
-            "text-2" to "\"3\" where 3",
-            "absent-2" to "null where 1",
-            "fraction-within-1" to "2.5 where 2",
-            "null-hides-gap-2" to "null where 1",
+            "gap-2" to "4, and none at 3",
+            "text-2" to "\"3\", and none at 3",
+            "text-first-0" to "\"1\", and none at 1",
+            "text-within-1" to "\"2\", and none at 2",
+            "null-hides-gap-2" to "null, and none at 2",
+            "absent-2" to "null, and none at 3",
+            "timestamp-2" to "BsonTimestamp, and none at 3",
+            "fraction-within-1" to "2.5, and none at 2",
+            "fraction-extra-1" to "1.5, and none at 3",
         ).forEach { (stream, at) ->
             val id = stream.substringBeforeLast('-')
-            problem.assert().contains(
-                "\"$id\" (3 streams of the tenant [(0)], \"$stream\" at version $at was expected)",
-            )
+            problem.assert().contains("\"$id\" (3 streams of the tenant [(0)]: \"$stream\" is at version $at)")
         }
+        problem.assert().contains("\"infinite-1\" is at version ").contains("\"nan-2\" is at version ")
         namedIn(problem, (broken + whole).keys).assert().isEqualTo(broken.keys)
     }
 
@@ -158,16 +170,54 @@ class HeadlessInstancesTest {
         broken.forEach { (id, versions) -> insertVersions(id, versions) }
         listOf("t1", "t2").forEach { insertVersions("shared", listOf(1, 2), it) }
         val problem = problemOfOrders()
-        problem.assert().contains("\"twice-1\" at version 1 where 2 was expected")
+        problem.assert().contains("(3 streams of the tenant [(0)]: \"twice-1\" is at version 1, as another is)")
         namedIn(problem, broken.keys + "shared").assert().isEqualTo(broken.keys)
     }
 
+    /** An index that is unique for some documents alone keeps no version of the others apart. */
     @Test
-    fun `excluded, the instance warns, and the rest imports`() {
+    fun `check trusts no unique index that covers a part of the store`() {
+        NineXMongoStore.collidable(database, order.name)
+        database.getCollection(order.name + MongoNineXEventSource.SUFFIX).createIndex(
+            Indexes.compoundIndex(Indexes.ascending("aggregateId"), Indexes.descending("version")),
+            IndexOptions().unique(true).partialFilterExpression(Filters.gt("createTime", Long.MAX_VALUE)),
+        )
+        insertVersions("twice", listOf(1, 1, 3))
+        problemOfOrders().assert().contains("\"twice\" (")
+    }
+
+    @Test
+    fun `the broken histories are found however many ids one read names, and none without a tenant`() {
+        val ids = (1..5).map { "gap$it" }
+        ids.forEach { insertVersions(it, listOf(1, 3)) }
+        insertVersions("tenantless", listOf(1, 3), tenant = "")
+        val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
+        listOf(1, 2, 100).forEach { idsPerRead ->
+            MongoNineXHistories(collection, idsPerRead).broken().getValue(order).assert()
+                .isEqualTo(ids.associate { NineXAggregateId(it, "(0)") to NineXBreak(2, "$it-1", "3", 2) })
+        }
+    }
+
+    @Test
+    fun `a broken history of an aggregate id that is no text is refused by that id`() {
+        insertVersions("number", listOf(1, 3))
+        val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
+        collection.updateMany(Filters.eq("aggregateId", "number"), Updates.set("aggregateId", 7))
+        assertThrows<MigrationException> { MongoNineXHistories(collection).broken() }.message.assert().isEqualTo(
+            "The 9.x collection order_event_stream holds streams of the aggregate id 7 (Integer), not a text.",
+        )
+    }
+
+    @Test
+    fun `excluded, the instances warn, and the rest imports`() {
         insertHeadless()
+        insertVersions("gap", listOf(1, 2, 4))
+        insertVersions("text", listOf(1, 2, "3"))
         val map = NineXExample.MAP_TEXT.replaceFirst(
             "{",
-            """{ "excluded": [{ "aggregate": "example-service.order", "stream": "headless", "reason": "Lost" }],""",
+            """{ "excluded": [${listOf("headless", "gap", "text").joinToString { id ->
+                """{ "aggregate": "example-service.order", "stream": "$id", "reason": "Lost" }"""
+            }}],""",
         )
         val config = config(map).toString()
         run("import", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
@@ -177,7 +227,7 @@ class HeadlessInstancesTest {
             )
             .contains("example-service.order done: 1 instances, 4 streams imported")
         versionsOf(NineXExample.stream("order-stream-v1.json").aggregateId.id).assert().containsExactly(1, 2, 3, 4)
-        versionsOf("headless").assert().isEmpty()
+        listOf("headless", "gap", "text").forEach { versionsOf(it).assert().isEmpty() }
     }
 
     @Test

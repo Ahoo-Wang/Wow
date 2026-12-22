@@ -41,12 +41,6 @@ internal data class NineXInventory(
 )
 
 /**
- * Where the history of a 9.x instance of [streams] streams breaks: in the order of their versions, the first out of its
- * place is [stream], of the version [found], as JSON writes it (null for none), where [expected] was expected.
- */
-internal data class NineXBreak(val streams: Long, val stream: String, val found: String, val expected: Long)
-
-/**
  * The problems and warnings of one mapped aggregate against what the 9.x store holds of it ([MappingCheck]): its
  * events, commands and streams, its instances V10 refuses, and those that lack a version.
  */
@@ -139,20 +133,21 @@ internal class StoreCheck(private val plan: MigrationPlan) {
     /**
      * The problem of the instances of [aggregate] whose streams are not every version from 1 to their last, which the
      * map does not exclude: the import appends them in order, so it would stop at the first out of its place. Each id by
-     * the name the map excludes it by, with its streams, its tenant and that stream.
+     * the name the map excludes it by, with its streams, its tenant and where its history breaks ([NineXBreak]).
      */
     private fun brokenProblem(aggregate: NineXAggregate, broken: Map<NineXAggregateId, NineXBreak>): String {
         val listed = broken.entries.groupBy { it.key.id }.toSortedMap().map { (id, instances) ->
             val histories = instances.sortedBy { it.key.tenantId }.joinToString("; ") { (instance, at) ->
-                "${at.streams} streams of the tenant ${RefusedIds.tenantsText(listOf(instance.tenantId))}, " +
-                    "${RefusedIds.quoted(at.stream)} at version ${RefusedIds.shown(at.found)} where ${at.expected} was expected"
+                "${at.streams} streams of the tenant ${RefusedIds.tenantsText(listOf(instance.tenantId))}: " +
+                    "${RefusedIds.quoted(at.stream)} is at version ${RefusedIds.shown(at.found)}, " +
+                    if (at.missing == null) "as another is" else "and none at ${at.missing}"
             }
             "${RefusedIds.quoted(RefusedIds.nameOf(id))} ($histories)"
         }
         return "$aggregate: the streams of these ${broken.size} 9.x instances are not every version from 1 to their " +
             "last, each a whole number and held once, as a V10 log holds them, so the import would stop at them; mend " +
-            "the 9.x store, a missing stream restored or a wrong version corrected, or exclude each with " +
-            "{\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, \"reason\": \"…\"}: " +
-            listed.joinToString(", ")
+            "the 9.x store (restore a missing stream, correct a wrong version, remove a stream that is there twice), " +
+            "or exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
+            "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
     }
 }

@@ -59,9 +59,9 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         )
     }
 
-    private fun breakOf(streams: List<NineXStream>): NineXBreak? =
-        streams.sortedBy { it.version }.withIndex().firstOrNull { (index, stream) -> stream.version != index + 1 }
-            ?.let { (index, at) -> NineXBreak(streams.size.toLong(), at.id, "${at.version}", index + 1L) }
+    private fun breakOf(streams: List<NineXStream>): NineXBreak? = NineXHistory().apply {
+        streams.sortedBy { it.version }.forEach { add(it.id, it.version.toLong(), "${it.version}") }
+    }.breakOf(streams.size.toLong())
 
     private fun NineXStream.eventTypes(): Set<NineXEventType> =
         events.map { NineXEventType(it.name, it.revision) }.toSet()
