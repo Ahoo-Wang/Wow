@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class MongoNineXEventSourceTest {
     private val order = NineXAggregate("example-service", "order")
@@ -230,6 +231,25 @@ class MongoNineXEventSourceTest {
         source.committedSince(order, first.createTime, null, 10, until = third).map { it.version }.assert()
             .containsExactly(1, 1, 2, 3)
         source.lastCommitted(NineXAggregate("example-service", "nothing")).assert().isNull()
+    }
+
+    @Test
+    fun `the latest commit time is read as a stream's, and one that is no whole number is named, not cut`() {
+        val latest = checkNotNull(source.lastCommitted(order))
+        val streams = database.getCollection("order_event_stream")
+        fun stored(createTime: Any) = streams.updateOne(
+            Document("_id", latest.streamId),
+            Document("\$set", Document("createTime", createTime)),
+        )
+        stored(latest.createTime.toDouble())
+        source.lastCommitted(order).assert().isEqualTo(latest)
+        // Cut to a whole one, it would bound a tail's pass before the very stream it came from.
+        mapOf<Any, String>(latest.createTime + 0.5 to "${latest.createTime + 0.5}", "now" to "\"now\"")
+            .forEach { (createTime, printed) ->
+                stored(createTime)
+                assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
+                    .isEqualTo("9.x stream ${latest.streamId} has createTime $printed, not a whole number.")
+            }
     }
 
     @Test

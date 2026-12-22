@@ -20,8 +20,9 @@ import java.math.BigDecimal
 /*
  * The whole numbers of 9.x's documents (its streams, snapshots and executions), read by one rule: a store may hold any
  * of them as an integer, a double, as the old mongo shell writes every number, or a `Decimal128`, and it is the number
- * it is when that is whole and in range (#9004, #10300). Any other value fails, by its name: none is rounded, wrapped
- * or taken for missing.
+ * it is when that is whole and in range (#9004, #10300). A number the tool needs that is none of these fails, by its
+ * name: it is never rounded, wrapped or taken for missing. Only [wholeOrNull] answers null for one, of a field nothing
+ * depends on.
  */
 
 /** The whole number at [field], a dotted path, in this document, which [subject] names in a failure. */
