@@ -29,8 +29,9 @@ import {
   defaultRuntimeEnvironment,
   emptyDashboardConfig,
   type AnalysisViewConfig,
+  type AnalysisViewRuntime,
   type DataViewDefinition,
-  type DataViewRuntime,
+  type RecordViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
@@ -136,6 +137,10 @@ interface Outcome {
   readonly changed: boolean;
 }
 
+function lastOf<T>(list: readonly T[]): T | undefined {
+  return list[list.length - 1];
+}
+
 async function setup() {
   const memory = memorySource([], { now: () => NOW });
   const queries: Asked[] = [];
@@ -187,9 +192,8 @@ async function viewQuery(
   args: unknown,
 ): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
-  const runtime = (await engine.open(
-    `system:orders:${view}`,
-  )) as DataViewRuntime;
+  const runtime = (await engine.open(`system:orders:${view}`)) as
+    RecordViewRuntime | AnalysisViewRuntime;
   registry.registerSurface({
     kind: view === 'all' ? 'record' : 'analysis',
     targetId: 'view',
@@ -207,7 +211,7 @@ async function viewQuery(
   });
   return {
     out,
-    asked: queries.at(-1),
+    asked: lastOf(queries),
     changed: runtime.getSnapshot().draft !== before,
   };
 }
@@ -223,7 +227,7 @@ async function openAdHoc(place: Place, filter: unknown): Promise<Outcome> {
       showInWorkbench: false,
     },
   });
-  return { out, asked: queries.at(-1), changed: false };
+  return { out, asked: lastOf(queries), changed: false };
 }
 
 async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
@@ -249,7 +253,7 @@ async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
       },
     },
   });
-  const added = runtime.getSnapshot().draft.panels.at(-1) as
+  const added = lastOf(runtime.getSnapshot().draft.panels) as
     { owned?: { config: AnalysisViewConfig } } | undefined;
   if (added?.owned) {
     const view = engine.create('orders', {
@@ -260,7 +264,7 @@ async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
     view.apply();
     await vi.waitFor(() => expect(queries.length).toBeGreaterThan(0));
   }
-  return { out, asked: queries.at(-1), changed: added !== undefined };
+  return { out, asked: lastOf(queries), changed: added !== undefined };
 }
 
 /** The tools that take a filter the model writes. */
