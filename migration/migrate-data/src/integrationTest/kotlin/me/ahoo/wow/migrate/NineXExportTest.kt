@@ -14,6 +14,8 @@
 package me.ahoo.wow.migrate
 
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -137,8 +139,16 @@ class NineXExportTest {
             it.getCollection("order_event_stream").dropIndex(Indexes.ascending("aggregateId", "version"))
         }
         val stream = NineXExample.stream("order-stream-v2.json")
+        val refusal = "createIndex({ aggregateId: 1, version: 1 }, { unique: true })"
         assertThrows<MigrationException> { MongoNineXEventTarget(bare).insert(stream.aggregate, listOf(stream)) }
-            .message.assert().contains("createIndex({ aggregateId: 1, version: 1 }, { unique: true })")
+            .message.assert().contains(refusal)
+        // One that is unique for some documents alone does not keep the others' versions apart.
+        bare.getCollection("order_event_stream").createIndex(
+            Indexes.ascending("aggregateId", "version"),
+            IndexOptions().unique(true).partialFilterExpression(Filters.eq("tenantId", "another")),
+        )
+        assertThrows<MigrationException> { MongoNineXEventTarget(bare).insert(stream.aggregate, listOf(stream)) }
+            .message.assert().contains(refusal)
         val target = MongoNineXEventTarget(nineX)
         val order = NineXExample.stream("order-stream-v2.json")
         val key = NineXStreamKey(order.aggregateId.id, order.version)

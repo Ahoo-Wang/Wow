@@ -83,7 +83,7 @@ class HeadlessInstancesTest {
     }
 
     /** The order [id] of [tenant], one stream `<id>-<n>` for each of [versions], as the document holds it. */
-    private fun insertVersions(id: String, versions: List<Any?>, tenant: String = "(0)") {
+    private fun insertVersions(id: String, versions: List<Any?>, tenant: String? = "(0)") {
         versions.forEachIndexed { index, version ->
             NineXMongoStore.insert(database, NineXExample.resource("order-stream-v4.json")) { document ->
                 document["_id"] = if (tenant == "(0)") "$id-$index" else "$id-$tenant-$index"
@@ -190,12 +190,26 @@ class HeadlessInstancesTest {
     fun `the broken histories are found however many ids one read names, and none without a tenant`() {
         val ids = (1..5).map { "gap$it" }
         ids.forEach { insertVersions(it, listOf(1, 3)) }
-        insertVersions("tenantless", listOf(1, 3), tenant = "")
+        insertVersions("tenantless", listOf(1, 3), tenant = null)
+        insertVersions("blank-tenant", listOf(1, 3), tenant = " ")
         val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
         listOf(1, 2, 100).forEach { idsPerRead ->
             MongoNineXHistories(collection, idsPerRead).broken().getValue(order).assert()
                 .isEqualTo(ids.associate { NineXAggregateId(it, "(0)") to NineXBreak(2, "$it-1", "3", 2) })
         }
+    }
+
+    /** One id in three histories: broken in one tenant, whole in another, and a stream that records no tenant. */
+    @Test
+    fun `a history is its tenant's, whatever other tenants hold under the id`() {
+        NineXMongoStore.collidable(database, order.name)
+        insertVersions("shared", listOf(1, 3), "t1")
+        insertVersions("shared", listOf(1, 2), "t2")
+        insertVersions("shared", listOf(1), null)
+        val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
+        MongoNineXHistories(collection).broken().assert().isEqualTo(
+            mapOf(order to mapOf(NineXAggregateId("shared", "t1") to NineXBreak(2, "shared-t1-1", "3", 2))),
+        )
     }
 
     @Test
@@ -204,7 +218,8 @@ class HeadlessInstancesTest {
         val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
         collection.updateMany(Filters.eq("aggregateId", "number"), Updates.set("aggregateId", 7))
         assertThrows<MigrationException> { MongoNineXHistories(collection).broken() }.message.assert().isEqualTo(
-            "The 9.x collection order_event_stream holds streams of the aggregate id 7 (Integer), not a text.",
+            "The 9.x collection order_event_stream holds streams of the aggregate id 7 (Integer), not a text, " +
+                "as 9.x writes it: correct it in the 9.x store.",
         )
     }
 

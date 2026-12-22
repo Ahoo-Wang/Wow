@@ -108,7 +108,7 @@ internal class MongoNineXHistories(
 
     private fun idOf(id: Any?): String = id as? String ?: throw MigrationException(
         "The 9.x collection ${collection.namespace.collectionName} holds streams of the aggregate id $id " +
-            "(${id?.javaClass?.simpleName}), not a text.",
+            "(${id?.javaClass?.simpleName}), not a text, as 9.x writes it: correct it in the 9.x store.",
     )
 
     companion object {
