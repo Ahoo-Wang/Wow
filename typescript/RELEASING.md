@@ -6,9 +6,9 @@ What only npm needs. How a version is chosen, what it must have passed (admissio
 
 ## Who may publish
 
-**Only `npm-deploy` publishes a release version, never a person.** One published by hand has no provenance, is out before its checks have passed, and stays unchecked: `npm-deploy` skips what npm already has and does not compare it with the tarball that was tested.
+**`npm-deploy` publishes every release version.** One published by hand has no provenance, is out before its checks have passed, and stays unchecked: `npm-deploy` skips what npm already has and does not compare it with the tarball that was tested.
 
-- There is no npm token, and none is to be added. npm trusts three names together: this repository, the workflow file `package-deploy.yml` and the environment `npm-publish`, which admits `v*` tags only. They are written down at npm as well, once for each package. Before you rename one, or publish from another workflow, add the new trust to every package: no pull request shows the mistake, and the release that does already has its version on Maven Central.
+- There is no npm token, and none is to be added. npm trusts three names together: this repository, the workflow file `package-deploy.yml` and the environment `npm-publish`, which admits `v*` tags only. They are written down at npm as well, once for each package. Before you rename one, or publish from another workflow, every package needs the new trust: no pull request shows the mistake, and the release that does already has its version on Maven Central. Add it at most two days before that release, because npm drops a trust that has published nothing by then.
 - Everything else at npm (a dist-tag, a deprecation, a package's settings) takes a one-time code from the owner's account. A session prepares the commands; the owner runs them.
 
 ## The first version of a new package
@@ -59,16 +59,16 @@ Ask `why` about every module the audit names: the audit shows a sample path for 
 
 The root page says [when to take a version back and when only to patch](../RELEASING.md#when-a-version-that-is-out-is-bad). A fault on the JVM side alone leaves the packages where they are. Where you only patch, deprecate the bad version too, once the patch is out.
 
-At npm it takes both of these. Moving the dist-tag changes only what is installed from now on; the deprecation is what someone who has locked the bad version gets to see. The owner runs, on a checkout of the bad version's tag:
+At npm it takes both of these. Moving the dist-tag changes only what is installed from now on; the deprecation is what someone who has locked the bad version gets to see. The owner runs, on a checkout of the bad version's tag, what follows. `TAG` is the dist-tag the bad version got; go on past the first loop only if every package has `PREV`; an empty reason undoes a deprecation.
 
 ```bash
-BAD=10.1.1 PREV=10.1.0 TAG=latest   # TAG: the dist-tag the bad version got
+BAD=10.1.1 PREV=10.1.0 TAG=latest
 REASON="Broken: <one line>. Use $PREV or a later patch."
 list() { node .github/scripts/publish-npm.mjs --list; }
 npm login
-for p in $(list); do npm view "$p@$PREV" version; npm dist-tag ls "$p"; done   # does every package have PREV?
+for p in $(list); do npm view "$p@$PREV" version; npm dist-tag ls "$p"; done
 for p in $(list); do npm dist-tag add "$p@$PREV" "$TAG"; done
-for p in $(list); do npm deprecate "$p@$BAD" "$REASON"; done                   # an empty reason undoes it
+for p in $(list); do npm deprecate "$p@$BAD" "$REASON"; done
 for p in $(list); do npm dist-tag ls "$p"; done
 ```
 
@@ -79,6 +79,6 @@ for p in $(list); do npm dist-tag ls "$p"; done
 
 ## Peer ranges
 
-A published range is a promise. What may be a peer, and when a bound may move, is in [AGENTS.md](AGENTS.md); the ranges, with the reasons for their lower bounds, are under `peers` in `pnpm-workspace.yaml`. Widening one breaks nobody, so a patch may do it.
+A published range is a promise. What may be a peer, and when a bound may move, is in [AGENTS.md](AGENTS.md); the ranges, with the reasons for their lower bounds, are under `peers` in `pnpm-workspace.yaml`. Widening one breaks nobody, so a patch may do it, once our tests have run on what it takes in.
 
 **CI tests the lower bound of the fetcher peers alone** (the `fetcher-floor` job). Every other peer (React, React Router, Base UI, lucide-react, react-error-boundary, mingo) is only tested at a recent version. So a change that uses something newer than its lower bound has, or updates a dependency that has React as a peer itself (dnd-kit, react-markdown, react-grid-layout), tries the lower bounds in the same pull request: in a project outside this repository, install the packed packages with every peer at exactly its lower bound, render a view and a hook on the server and in a browser DOM, and compile without `skipLibCheck`. What fails there is either not used, or raises the bound, which only an `x.Y.0` may do.

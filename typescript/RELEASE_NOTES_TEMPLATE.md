@@ -4,7 +4,8 @@ written and where they go. Copy everything below this comment, then:
 
 - Replace every <placeholder>. Delete these HTML comments before you publish.
 - Take the raw material from GitHub's "Generate release notes" (categories come
-  from .github/release.yml), from `git log --first-parent --format='- %s'
+  from .github/release.yml; choose the last stable tag as "Previous tag"
+  yourself, or the list may start at the last candidate), from `git log --first-parent --format='- %s'
   v<previous>..<commit> -- typescript/<package>` for each package, and from the
   "Breaking" and "Behaviour changes" sections of the merged pull requests'
   descriptions. Don't paste it as it is: it names PRs, not what changed for a
