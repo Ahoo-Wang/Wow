@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.test.matrix.Cell
 import me.ahoo.wow.test.matrix.KnownDifference
 import me.ahoo.wow.test.matrix.Matrix
@@ -56,7 +57,7 @@ class SelfLogMatrixTest {
 
     @TestFactory
     fun `every self-log command, subscription and snapshot preserves commits or fails visibly`(): List<DynamicTest> =
-        matrix.cells().map { DynamicTest.dynamicTest(it.name) { it.run() } }
+        matrix.cells().map { boundedTest(it.name) { it.run() } }
 
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
