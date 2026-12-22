@@ -30,7 +30,8 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  *   its subscription's `retry` and `parked` retries.
  * @param cron six fields, as Spring's `CronExpression` reads them (`0 0 3 * * *`: at 03:00 every day).
  * @param timeZone the time zone [cron] is read in, an IANA region such as `Asia/Shanghai` or an offset such as
- *   `+08:00`; UTC by default, never the server's own zone.
+ *   `+08:00`; UTC by default, never the server's own zone. Where the end of daylight saving repeats an hour, a rule that
+ *   repeats within the day pauses for the second one ([ScheduleRule.Cron]): give such a rule UTC.
  * @param scope who the job runs for ([JobScope]): one instance for the service, one per tenant, or one per log
  *   partition.
  * @param misfire what a slot missed while no node ran the job does: by default only the latest runs, and the tick
