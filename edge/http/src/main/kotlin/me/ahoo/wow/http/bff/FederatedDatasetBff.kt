@@ -41,9 +41,11 @@ import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.handingOver
+import me.ahoo.wow.http.inRequestContext
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.query.PeerDatasetListing
+import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import org.reactivestreams.Subscription
@@ -294,7 +296,7 @@ private class FederatedDatasetBffHandler(
             capacity = STREAM_BUFFER_CHUNKS,
             onUndeliveredElement = DataBufferUtils::release
         )
-        val job = scope.launch {
+        val job = scope.launch(requestContext()) {
             try {
                 spec.exchangeToFlux { response ->
                     head.complete(ProxyHead(response.statusCode(), response.headers().asHttpHeaders()))
@@ -339,8 +341,8 @@ private class FederatedDatasetBffHandler(
 
     /**
      * Sends each buffer this publishes into [chunks], one requested at a time, so the read holds no more than the buffer
-     * it hands over: however the read ends, a buffer it holds or that arrives after it is released (#9801). kotlinx's
-     * `asFlow` prefetches into a channel of its own, whose buffers a cancel drops unreleased.
+     * it hands over: however the read ends, a buffer it holds or that arrives after it is released (#9801). It keeps
+     * the request's Reactor context, as kotlinx's `asFlow` does, whose own channel's buffers a cancel drops unreleased.
      */
     private suspend fun Flux<DataBuffer>.sendEachTo(chunks: SendChannel<DataBuffer>) {
         val next = Channel<DataBuffer>(capacity = 1, onUndeliveredElement = DataBufferUtils::release)
@@ -360,7 +362,7 @@ private class FederatedDatasetBffHandler(
                 next.close(throwable)
             }
         }
-        subscribe(subscriber)
+        inRequestContext().subscribe(subscriber)
         try {
             for (buffer in next) {
                 chunks.send(buffer)
