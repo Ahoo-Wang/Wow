@@ -155,7 +155,7 @@ A wrong choice shows in `compare` (step 5), as `$deleted` or as fields 9.x chang
 
 ## 3. Stop 9.x writing
 
-Stop every 9.x node that writes, and the 9.x compensation service. 9.x may keep serving reads from its own store, but nothing may commit until V10 takes over: a stream 9.x commits after the import is not in V10.
+Stop the ingress, wait until no 9.x consumer group lags, then stop every 9.x node that writes, and the 9.x compensation service. V10 does not take up what a 9.x consumer had not handled ([Cut Over](./cutover#the-offline-switch), step 1). 9.x may keep serving reads from its own store, but nothing may commit until V10 takes over: a stream 9.x commits after the import is not in V10.
 
 ## 4. Import
 
@@ -312,7 +312,7 @@ Once the import is done and the tail follows 9.x, run `compare` and `snapshot`. 
 
 ### The cut-over
 
-1. Stop 9.x writing, and stop the 9.x compensation service.
+1. Stop 9.x writing and the 9.x compensation service, once no 9.x consumer group lags (step 3).
 2. Run the final pass. If `tail` followed 9.x until it stopped, run `import --final`: one tail pass from the tail's checkpoint, then the reserved keys and the compensation executions walked again, since the tail follows neither. It refuses, writing nothing, when an aggregate's tail did not run continuously. Otherwise, or after it refuses, run `import --restart`: a complete pass from the first instance, which takes as long as the whole history.
 3. Run `compare` and review the result (step 5). After a full comparison during the dual run, it compares only what changed since, unless it says why it compares in full.
 4. Run `snapshot` (step 6). After a walk during the dual run, it writes only the instances the log changed since.
