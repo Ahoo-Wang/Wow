@@ -15,7 +15,7 @@
 | `wow.cluster.max-in-flight-per-node` | `1024` | `429 wow.command.busy` on forwards to that owner (`wow.command.forward.failures`, `wow.outcome=busy`) |
 | Store concurrent queries (`wow.query.max-concurrent`) | Adaptive: 25%–50% of shared append pool (min 2), 100% of dedicated query pool, or 16 | `429 wow.query.busy`; adaptive bound halves automatically under write pressure |
 | `wow.query.dataset.max-concurrent` | `8` (fixed) | Short queue, then `429 wow.query.busy` |
-| `wow.subscription.max-in-flight` | `1024` | Partition pauses reading ahead until checkpoint advances |
+| `wow.subscription.max-in-flight` | `1024` | That subscription takes no more entries of the partition until its oldest unfinished one is done |
 | `wow.subscription.max-catch-ups` | `2` | Partitions >512 entries behind wait their turn so live commands keep DB connections (set higher only if DB has spare connections) |
 
 `429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle on backpressure and park an aggregate only after `wow.subscription.backpressure.max-attempts` (20) refusals on one entry.

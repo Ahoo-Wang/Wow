@@ -115,9 +115,7 @@ class AppendQueueOptions @InternalWowApi constructor(
 /**
  * The partition owner's append queue: the [EventLog] the kernel
  * appends through on a node. Appends to one partition from any number of aggregates queue on the partition's lane,
- * and one coroutine per lane commits what is queued with one [EventLog.appendAll] (group commit). On MongoDB, whose
- * transactions abort each other when two writers bump one partition's counter, this turns contention into batching
- * (about 100 appends a second with 32 concurrent writers on one partition, about 5.6 thousand queued).
+ * and one coroutine per lane commits what is queued with one [EventLog.appendAll] (group commit).
  *
  * Each caller gets its own stream's outcome, as [EventLog.appendAll] returns it: a conflict or a duplicate of one
  * stream does not fail the others. The streams of one aggregate that one call hands over (a kernel's batch)
@@ -149,8 +147,8 @@ class AppendQueueOptions @InternalWowApi constructor(
  * batches for the next free committer.
  *
  * The queue only serializes the appends
- * of this node: a partition appended to from two nodes (Local fallback during a hand-off) still
- * contends in the database, and the backend's own retry keeps it correct. The kernel stays unaware of it. The log
+ * of this node: another node may append to the partition at the same time (Local fallback during a hand-off), and the
+ * log's unique keys keep that correct. The kernel stays unaware of it. The log
  * reads whether an append's command holds the partition's lease from the call's coroutine
  * ([ExecutionLease]): the appends of a batch whose commands run without it go in a call of their own, under
  * [ExecutionLease.NOT_HELD].

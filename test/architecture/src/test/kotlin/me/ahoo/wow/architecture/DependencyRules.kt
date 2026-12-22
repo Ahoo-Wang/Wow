@@ -267,7 +267,7 @@ object DependencyRules {
     )
 
     /**
-     * The 9.x parts of 9.x wow-api that the Wow 10 wow-api leaves out (06 §2.1; `query` moves to wow-query-api in M9).
+     * The 9.x parts of 9.x wow-api that the Wow 10 wow-api leaves out (06 §2.1; `query` is in wow-query-api).
      * Wow 10 reuses `api.naming` for its naming of model types, so of that package the 9.x types are listed
      * ([PositiveRules.NINE_X_TYPES]).
      */

@@ -39,7 +39,7 @@ curl localhost:8083/eshop-ordering/order/order-1/state "${BUYER[@]}"
 
 有 `wow-cosec` 时，CoSec 的解析器从已认证的主体及其角色完成这件事（[保护部署](../operate/security#authenticate-callers)）。eShop 的服务在 CoSec 网关之后就是这样运行的：它们的 `cosec` profile 读取网关转发的身份（`wow.cosec.mode: gateway`），上面的开发请求头让开，员工是带 `employee` 角色的主体（`wow.cosec.tenant-level.roles`）。租户、所有者和空间来自调用方，从不来自路径或请求体（在 CoSec 宿主上，空间是 CoSec 从 `CoSec-Space-Id` 接受的那个），但 ID 就是所有者的聚合例外：没有所有者的调用方，由路径里的 ID 指明它的所有者（[谁指明 ID](./ownership#who-names-the-id)）；被允许跨作用域行事的调用方，在 `Wow-Scope` 中指明另一个作用域。
 
-自定义的 Spring WebFlux `@RestController` 方法可以直接声明 `Caller` 参数（`caller: Caller`、`caller: Caller?` 或 `Optional<Caller>`）：宿主会通过同一个 `CallerResolver` Bean 解析调用方，并执行与公开端口一致的身份守卫规则；必需的 `Caller` 缺失时返回 `401 wow.auth.unauthenticated`，可选参数则传入 `null`（或 `Optional.empty()`）。自定义 `WebFilter` 与 WebFlux 集成也可以直接调用 `callerResolver.resolve(exchange)`，无需手动将 `ServerWebExchange` 包装成 `ServerRequest`。
+自定义的 Spring WebFlux `@RestController` 方法可以直接声明 `Caller` 参数（`caller: Caller`、`caller: Caller?` 或 `Optional<Caller>`）：宿主会通过同一个 `CallerResolver` Bean 解析调用方，并执行与公开端口一致的身份守卫规则；必需的 `Caller` 缺失时返回 `401 wow.auth.unauthenticated`，可选参数则传入 `null`（或 `Optional.empty()`）。公开端口的其他检查不作用于控制器：它的 `POST` 不带 JSON 类型也会被接受，内部端口的请求头也不会被拒绝（[跨站请求](../operate/security#cross-site-requests)）。自定义 `WebFilter` 与 WebFlux 集成也可以直接调用 `callerResolver.resolve(exchange)`，无需手动将 `ServerWebExchange` 包装成 `ServerRequest`。
 
 ## 发送命令 {#send-a-command}
 
