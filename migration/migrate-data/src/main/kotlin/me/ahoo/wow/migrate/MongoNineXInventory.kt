@@ -68,7 +68,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         val refused = refusedIdsOf(collection)
         val tenantless = tenantlessOf(collection)
         val tenants = instancesByTenantOf(collection)
-        val broken = brokenOf(collection)
+        val broken = MongoNineXHistories(collection).broken()
         return (events.map { it.first.aggregate() } + commands.map { it.first.aggregate() }).distinct().map { aggregate ->
             val ofAggregate = commands.filter { it.first.aggregate() == aggregate }
             NineXInventory(
@@ -204,68 +204,11 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .groupBy({ it.first.aggregate() }) { (id, count) -> id.getString("tenant") to count }
             .mapValues { (_, tenants) -> tenants.toMap() }
 
-    /**
-     * The versions of each instance whose streams are not every version from 1 to their last, per aggregate, those that
-     * record no tenant or a blank one left out ([tenantlessOf] counts them): every stream, grouped by its instance, as no
-     * index of 9.x tells them apart. The versions of an instance are distinct (9.x's unique index), so n of them are 1 to
-     * n when they start at 1, end at n and add up to what 1 to n do: a version missing between, a fraction, and one that
-     * is no number, which adds nothing, each break one of the three. The groups may outgrow the memory a stage has, so
-     * they may spill to the disk.
-     */
-    private fun brokenOf(
-        collection: MongoCollection<Document>
-    ): Map<NineXAggregate, Map<NineXAggregateId, NineXVersions>> =
-        collection.aggregate(
-            listOf(
-                Aggregates.match(Filters.regex(TENANT_ID, "\\S")),
-                Document(
-                    "\$group",
-                    Document(
-                        "_id",
-                        Document("context", "\$$CONTEXT_NAME").append("aggregate", "\$$AGGREGATE_NAME")
-                            .append("id", Document("\$ifNull", listOf("\$$AGGREGATE_ID", "")))
-                            .append("tenant", "\$$TENANT_ID"),
-                    ).append(FIRST, Document("\$min", "\$$VERSION")).append(LAST, Document("\$max", "\$$VERSION"))
-                        .append(SUM, Document("\$sum", "\$$VERSION")).append("count", Document("\$sum", 1)),
-                ),
-                Aggregates.match(Filters.expr(BROKEN)),
-            ),
-        ).allowDiskUse(true).toList()
-            .groupBy({ it.get("_id", Document::class.java).aggregate() }) { group ->
-                val id = group.get("_id", Document::class.java)
-                NineXAggregateId(id.getString("id"), id.getString("tenant")) to
-                    NineXVersions(group.count(), jsonOf(group[FIRST]), jsonOf(group[LAST]))
-            }
-            .mapValues { (_, instances) -> instances.toMap() }
-
-    private fun jsonOf(version: Any?): String = NineXBson.toNode(version).toString()
-
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 
     private fun Document.count(): Long = (get("count") as Number).toLong()
 
     internal companion object {
-        /** The lowest and the highest version of an instance's streams, and what they add up to ([brokenOf]). */
-        private const val FIRST = "first"
-        private const val LAST = "last"
-        private const val SUM = "sum"
-
-        /** Whether `count` streams from [FIRST] to [LAST], adding up to [SUM], are not the versions 1 to `count`. */
-        private val BROKEN: Document = Document(
-            "\$or",
-            listOf(
-                Document("\$ne", listOf("\$$FIRST", 1)),
-                Document("\$ne", listOf("\$$LAST", "\$count")),
-                Document(
-                    "\$ne",
-                    listOf(
-                        Document("\$multiply", listOf("\$$SUM", 2)),
-                        Document("\$multiply", listOf("\$count", Document("\$add", listOf("\$count", 1)))),
-                    ),
-                ),
-            ),
-        )
-
         /**
          * The characters an id V10 refuses may begin or end with, more than it refuses: every control character and
          * every Unicode white space (`Zs`, `Zl`, `Zp`, and their neighbours), and the `.` of `.` and `..`.

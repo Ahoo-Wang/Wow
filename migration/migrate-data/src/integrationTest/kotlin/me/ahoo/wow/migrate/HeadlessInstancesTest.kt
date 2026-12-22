@@ -21,6 +21,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -68,44 +69,97 @@ class HeadlessInstancesTest {
         val config = config(NineXExample.MAP_TEXT).toString()
         run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
         output.toString().lines().single { it.startsWith("PROBLEM example-service.order: the streams of these 1 9.x") }
-            .assert().endsWith(": \"headless\" (3 streams, versions 2 to 4, of the tenant [(0)])")
+            .assert().endsWith(
+                ": \"headless\" (3 streams of the tenant [(0)], \"headless-v2\" at version 2 where 1 was expected)",
+            )
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         output.toString().assert().doesNotContain("streams imported")
         versionsOf(NineXExample.stream("order-stream-v1.json").aggregateId.id).assert().isEmpty()
     }
 
-    /**
-     * #10378: a history that lacks a version in the middle, or holds one that is no whole number, by the versions of its
-     * streams, JSON each: `check` names the instance before anything is imported, as one with no version-1 stream.
-     */
-    @Test
-    fun `check fails on a history with a gap, or a version that is no whole number, and on no whole one`() {
-        val broken = mapOf(
-            "gap" to listOf("1", "2", "4"),
-            "text" to listOf("1", "2", "\"3\""),
-            "null" to listOf("1", "2", "null"),
-            "fraction-last" to listOf("1", "2", "2.5"),
-            "fraction-within" to listOf("1", "2.5", "3"),
-        )
-        val whole = mapOf("doubles" to listOf("1.0", "2.0", "3.0"), "one" to listOf("1"))
-        (broken + whole).forEach { (id, versions) ->
-            versions.forEachIndexed { index, version ->
-                val stream = WowJson.mapper.readTree(NineXExample.resource("order-stream-v4.json")) as ObjectNode
-                stream.put("id", "$id-$index").put("aggregateId", id).put("commandId", "c-$id-$index")
-                    .put("requestId", "r-$id-$index")
-                NineXMongoStore.insert(
-                    database,
-                    WowJson.mapper.writeValueAsString(stream).replace("\"version\":4", "\"version\":$version"),
-                )
+    /** The order [id] of [tenant], one stream `<id>-<n>` for each of [versions], as the document holds it. */
+    private fun insertVersions(id: String, versions: List<Any?>, tenant: String = "(0)") {
+        versions.forEachIndexed { index, version ->
+            NineXMongoStore.insert(database, NineXExample.resource("order-stream-v4.json")) { document ->
+                document["_id"] = if (tenant == "(0)") "$id-$index" else "$id-$tenant-$index"
+                document.append("aggregateId", id).append("tenantId", tenant)
+                    .append("commandId", "c-$id-$tenant-$index").append("requestId", "r-$id-$tenant-$index")
+                if (version === ABSENT) document.remove("version") else document["version"] = version
             }
         }
+    }
+
+    private fun namedIn(problem: String, ids: Set<String>): Set<String> = ids.filter { "\"$it\" (" in problem }.toSet()
+
+    /** The one problem `check` finds, which is of the orders, and that an import begins none. */
+    private fun problemOfOrders(): String {
         val config = config(NineXExample.MAP_TEXT).toString()
         run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
         val problem = output.toString().lines().single { it.startsWith("PROBLEM") }
-        broken.keys.forEach { problem.assert().contains("\"$it\" (") }
-        whole.keys.forEach { problem.assert().doesNotContain("\"$it\" (") }
         run("import", "--config", config).assert().isEqualTo(MigrateData.FAILED)
         output.toString().assert().doesNotContain("streams imported")
+        return problem
+    }
+
+    /**
+     * #10378: a history that lacks a version anywhere, or holds one that is no whole number, by the versions of its
+     * streams: `check` names the instance before anything is imported, as one with no version-1 stream.
+     */
+    @Test
+    fun `check names every history that is not each version from 1 to its last, and no whole one`() {
+        val broken = mapOf(
+            "gap" to listOf(1, 2, 4),
+            "zero" to listOf(0, 2, 3),
+            "text" to listOf(1, 2, "3"),
+            "text-hides-gap" to listOf(1, 5, "x"),
+            "null" to listOf(1, 2, null),
+            "null-hides-gap" to listOf(1, 5, null),
+            "absent" to listOf(1, 2, ABSENT),
+            "nan" to listOf(1, 2, Double.NaN),
+            "infinite" to listOf(1, 2, Double.POSITIVE_INFINITY),
+            "fraction-last" to listOf(1, 2, 2.5),
+            "fraction-within" to listOf(1, Decimal128.parse("2.5"), 3),
+            "fractions-balanced" to listOf(1, 1.5, 3.5, 4),
+            "fractions-and-null" to listOf(1, 4.2, 4.8, 5, null),
+        )
+        val whole = mapOf(
+            "one" to listOf(1),
+            "longs" to listOf(1L, 2L, 3L),
+            "doubles" to listOf(1.0, 2.0, 3.0),
+            "decimals" to listOf("1", "2.0", "3").map(Decimal128::parse),
+            "mixed" to listOf(1, 2L, 3.0, Decimal128.parse("4")),
+        )
+        (broken + whole).forEach { (id, versions) -> insertVersions(id, versions) }
+        val problem = problemOfOrders()
+        mapOf(
+            "gap-2" to "4 where 3",
+            "text-2" to "\"3\" where 3",
+            "absent-2" to "null where 1",
+            "fraction-within-1" to "2.5 where 2",
+            "null-hides-gap-2" to "null where 1",
+        ).forEach { (stream, at) ->
+            val id = stream.substringBeforeLast('-')
+            problem.assert().contains(
+                "\"$id\" (3 streams of the tenant [(0)], \"$stream\" at version $at was expected)",
+            )
+        }
+        namedIn(problem, (broken + whole).keys).assert().isEqualTo(broken.keys)
+    }
+
+    /** A store without 9.x's unique index may hold a version twice, and an id in two tenants, each history its own. */
+    @Test
+    fun `check names a history that holds a version twice, whatever else it lacks`() {
+        NineXMongoStore.collidable(database, order.name)
+        val broken = mapOf(
+            "twice" to listOf(1, 1, 2),
+            "twice-hides-gap" to listOf(1, 1, 4, 4),
+            "twice-as-double" to listOf(1, 2, 2.0, 5, 5),
+        )
+        broken.forEach { (id, versions) -> insertVersions(id, versions) }
+        listOf("t1", "t2").forEach { insertVersions("shared", listOf(1, 2), it) }
+        val problem = problemOfOrders()
+        problem.assert().contains("\"twice-1\" at version 1 where 2 was expected")
+        namedIn(problem, broken.keys + "shared").assert().isEqualTo(broken.keys)
     }
 
     @Test
@@ -167,6 +221,9 @@ class HeadlessInstancesTest {
 
     private companion object {
         const val PARTITIONS = 4
+
+        /** The version of a stream whose document has none. */
+        val ABSENT = Any()
         val databases = AtomicInteger()
     }
 }

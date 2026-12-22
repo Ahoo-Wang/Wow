@@ -24,6 +24,9 @@ import org.junit.jupiter.api.Test
 class HeadlessCheckTest {
     private val order = NineXAggregate("example-service", "order")
 
+    /** The id of the example's version-2 stream of the order. */
+    private val second = NineXExample.stream(NineXExample.ORDER_STREAMS[1]).id
+
     /** The example's streams, and those of the order `headless` of [tenants] from version 2 on. */
     private fun inventories(vararg tenants: String): List<NineXInventory> {
         val source = InMemoryNineXEventSource(NineXExample.streams())
@@ -40,16 +43,17 @@ class HeadlessCheckTest {
     @Test
     fun `an instance with no version-1 stream should fail the check, by name, with its streams and tenants`() {
         inventories("t1", "t2").single { it.aggregate == order }.broken.assert().isEqualTo(
-            listOf("t1", "t2").associate { NineXAggregateId("headless", it) to NineXVersions(3, "2", "4") },
+            listOf("t1", "t2").associate { NineXAggregateId("headless", it) to NineXBreak(3, "$second-$it", "2", 1) },
         )
         val report = MappingCheck(NineXExample.plan).check(inventories("t1", "t2"))
         report.passed.assert().isFalse()
         report.problems.assert().containsExactly(
             "example-service.order: the streams of these 2 9.x instances are not every version from 1 to their last, " +
-                "each a whole number, as a V10 log holds them, so the import would stop at them; restore the missing " +
-                "streams in the 9.x store, or exclude each with {\"aggregate\": \"example-service.order\", \"stream\": " +
-                "<the id as listed>, \"reason\": \"…\"}: \"headless\" (3 streams, versions 2 to 4, of the tenant " +
-                "[t1]; 3 streams, versions 2 to 4, of the tenant [t2])",
+                "each a whole number and held once, as a V10 log holds them, so the import would stop at them; mend " +
+                "the 9.x store, a missing stream restored or a wrong version corrected, or exclude each with " +
+                "{\"aggregate\": \"example-service.order\", \"stream\": <the id as listed>, \"reason\": \"…\"}: " +
+                "\"headless\" (3 streams of the tenant [t1], \"$second-t1\" at version 2 where 1 was expected; " +
+                "3 streams of the tenant [t2], \"$second-t2\" at version 2 where 1 was expected)",
         )
     }
 

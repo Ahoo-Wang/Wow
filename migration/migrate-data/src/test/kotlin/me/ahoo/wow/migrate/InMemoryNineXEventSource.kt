@@ -54,11 +54,14 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
                 .mapValues { it.value.toLong() },
             instancesByTenant = held.filter { it.version == 1 && it.aggregateId.tenantId.isNotBlank() }
                 .groupingBy { it.aggregateId.tenantId }.eachCount().mapValues { it.value.toLong() },
-            broken = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy({ it.aggregateId }) { it.version }
-                .mapValues { it.value.sorted() }.filterValues { it != (1..it.size).toList() }
-                .mapValues { (_, at) -> NineXVersions(at.size.toLong(), "${at.first()}", "${at.last()}") },
+            broken = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy { it.aggregateId }
+                .mapNotNull { (id, streams) -> breakOf(streams)?.let { id to it } }.toMap(),
         )
     }
+
+    private fun breakOf(streams: List<NineXStream>): NineXBreak? =
+        streams.sortedBy { it.version }.withIndex().firstOrNull { (index, stream) -> stream.version != index + 1 }
+            ?.let { (index, at) -> NineXBreak(streams.size.toLong(), at.id, "${at.version}", index + 1L) }
 
     private fun NineXStream.eventTypes(): Set<NineXEventType> =
         events.map { NineXEventType(it.name, it.revision) }.toSet()
