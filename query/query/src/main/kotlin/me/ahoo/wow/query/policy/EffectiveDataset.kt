@@ -39,7 +39,9 @@ import me.ahoo.wow.query.descriptor.SearchDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.versionOf
 import tools.jackson.databind.JsonNode
@@ -157,6 +159,15 @@ class EffectiveDataset private constructor(
             }
         }
         return record
+    }
+
+    /**
+     * The masked fields of a response to this caller, as its audit names them: [schema]'s own, and each column whose
+     * value [applyRecord] keeps back, masked, redacted or denied. A column [schema] does not have is in no response.
+     */
+    internal fun maskedPaths(schema: QueryModelSchema): MaskedPaths {
+        val kept = nonComparable.filter { QueryField.isPath(it) && schema.field(QueryField(it)) != null }
+        return MaskedPaths.of(schema) + MaskedPaths(kept, emptyList())
     }
 
     /** Applies [decision]'s `columnActions` to every response row in [records]. */

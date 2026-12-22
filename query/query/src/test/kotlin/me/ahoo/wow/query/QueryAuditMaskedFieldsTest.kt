@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.schema.MaskRule
@@ -55,7 +56,7 @@ class QueryAuditMaskedFieldsTest {
         val query = ListQuery(MatchAllFilter, projection, limit = 10)
         val trail = QueryAuditTrail(AggregateType("audit", "order"), queryType, query, QueryCaller.IN_PROCESS)
         trail.schema(schema)
-        trail.admitted(query)
+        trail.admitted(query, MaskedPaths.of(schema))
         return trail.audit(QueryAudit.Outcome.COMPLETE).maskedFields
     }
 

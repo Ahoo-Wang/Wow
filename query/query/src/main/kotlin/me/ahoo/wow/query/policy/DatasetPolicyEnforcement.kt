@@ -27,7 +27,9 @@ import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.spi.auth.Authorization
 import tools.jackson.databind.node.ObjectNode
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -129,6 +131,10 @@ internal object DatasetPolicyEnforcement {
         override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression =
             coroutineContext[Operation]?.rowFilter ?: MatchAllFilter
     }
+
+    /** The masked fields of a response of the [Operation] under way, for its audit ([EffectiveDataset.maskedPaths]). */
+    internal suspend fun maskedPaths(schema: QueryModelSchema): MaskedPaths =
+        coroutineContext[Operation]?.effective?.maskedPaths(schema) ?: MaskedPaths.of(schema)
 
     /** Evaluates [resolver] for [caller] on [dataset], enforces the static confidential floor, and fails on denial. */
     suspend fun evaluate(
