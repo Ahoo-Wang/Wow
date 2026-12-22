@@ -5,7 +5,7 @@ description: Wow 仓库怎样组织，哪个模块可以依赖哪个模块，架
 
 # 代码库导览
 
-Wow 仓库包含框架的 JVM 模块、TypeScript 包、平台服务、eShop 示例、文档站点和 Agent Skills。`main` 只包含 Wow 10：9.x 线位于 `v9` 分支。本页是地图；[CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) 说明怎样构建以及怎样提出改动。
+Wow 仓库包含框架的 JVM 模块、TypeScript 包、平台服务、eShop 示例、文档站点和 Agent Skills。`main` 只包含 Wow 10：9.x 线位于 `v9` 分支。本页是地图；[AGENTS.md](https://github.com/Ahoo-Wang/Wow/blob/main/AGENTS.md) 说明怎样构建和测试、改动之前先读哪一页设计，[CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) 说明一个改动怎样合入。
 
 ## 布局 {#layout}
 

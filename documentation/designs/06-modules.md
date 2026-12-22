@@ -1,7 +1,5 @@
 # V10 模块与目录
 
-日期：2026-10-11（2026-12-06 对齐 `main`）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A4、A5、A10）。相关决定：D9、D10、D27、D29、D30、D31、D41～D44、D125、D126、D132、D144、D146、D147、D282、D289、D364。
-
 ## 1. 划分原则
 
 一个边界值得成为模块，只有四个理由；都不满足的，用包划分：
@@ -36,7 +34,7 @@
 | 内核 | `wow-spi` | 全部端口（日志、快照、检查点、租约、失败台账、预留键、`Sink`、`TopicProducer`、`PartitionedSource`）与值类型（含 `StateEventRecord`、`StateView`、Kafka 信封与其编解码，D132），`@WowSpi` | wow-core 的 SPI |
 | 内核 | `wow-kernel` | `AggregateModel`、decide → evolve → append 循环、结局查明、事件编解码与 revision 升级、状态版本视图、内存日志 | wow-core 的内核 |
 | 内核 | `wow-runtime` | Gateway 与准入、Router、集群通道、Executor 与状态缓存、订阅运行时、等待、观测接缝、生命周期；状态点读（最新、按版本、按时间、轨迹，D231） | wow-core 的其余部分 |
-| 内核 | `wow-reactor` | 领域处理函数的 Reactor 适配：返回 `Mono`/`Flux` 的处理函数（`awaitResult`，D9）；只依赖 `wow-spi`（测试中再依赖 `wow-kernel`，#8414），领域模块用它既不会带上运行时也不会带上内核（D149，#4328）。调用方用的 `ReactiveCommandGateway`、`ReactiveQueryGateway` 需要运行时，不放这里：有需求时另设 `wow-runtime-reactor`（依赖 `wow-runtime` 与 `wow-reactor`） | wow-core 的 Reactor 形态 |
+| 内核 | `wow-reactor` | 领域处理函数的 Reactor 适配：返回 `Mono`/`Flux` 的处理函数（`awaitResult`，D9）；只依赖 `wow-spi`（测试中再依赖 `wow-kernel`，#8414），领域模块用它既不会带上运行时也不会带上内核（D149，#4328）。调用方用的 `ReactiveCommandGateway`、`ReactiveQueryGateway` 需要运行时，不放这里 | wow-core 的 Reactor 形态 |
 | 查询 | `wow-query` | 查询引擎：准入、能力表、编译到后端；快照、数据集与 `events` 三个查询模型的网关；读的可见性（状态、数据集）；数据集；`QueryJson`。9.x 的协程移植（D126、D231） | wow-query |
 | 查询 | `wow-query-tck` | 查询后端合同测试 `QueryBackendSpec` 与过滤语义矩阵（D196） | — |
 | 后端 | `wow-postgres` | 日志、快照、查询、检查点、租约、台账、预留键（D10、D27） | （新增） |
@@ -62,11 +60,9 @@
 | 迁移 | `wow-migrate-data` | 数据迁移工具（[07](07-migration.md)） | （新增） |
 | 发布 | `wow-bom`、`wow-dependencies` | BOM 与依赖版本 | 同名 |
 
-平台模块（ops、view-store、analytics 的 catalog 与 insights；dataset-registry 已并入 analytics catalog，D251；insights 即数据洞察 `Wow Insights`，没有自己的聚合，只有 `:analytics-insights-server` 与控制台，D623）保持 9.x 的 `api / domain / starter / server` 形态（各上下文提供 `api / domain / server`，并由内部共享模块 `platform/console-relay`（`:console-relay`，不发布）统一承载三个控制台服务（ops、analytics 的 catalog 与 insights）的 `/console-config.json` 与 `/view-store/**` 中继）；它们是 Wow 应用，只依赖公开模块，用来证明框架。M7 把它们作为新的 V10 项目建在 `platform/<名字>/`（D146）。
+平台模块（ops、view-store、analytics 的 catalog 与 insights；dataset-registry 已并入 analytics catalog，D251；insights 即数据洞察 `Wow Insights`，没有自己的聚合，只有 `:analytics-insights-server` 与控制台，D623）按上下文分 `api / domain / server`，三个控制台服务（ops、analytics 的 catalog 与 insights）的 `/console-config.json` 与 `/view-store/**` 中继由不发布的 `platform/console-relay` 统一承载；它们是 Wow 应用，只依赖公开模块，用来证明框架（D146）。
 
-示例：eShop（`examples/eshop/`，D158、D159）：五个上下文各有 `api`、`domain`、`server` 三个项目（`:eshop-<上下文>-*`）与只用于测试、不发布的 `:eshop-e2e`，都只能依赖 V10 模块（D118）；原 `:shop-*`、`:inventory-*` 与 `:example-e2e` 已由 D204 收拢进 eShop 并删除（#4432）。
-
-9.x 中删除或并入上表的：wow-redis（D12）、wow-bi（D18）、wow-spring、wow-mock、wow-schema、wow-rest-contract、wow-metadata、wow-apiclient（由 Manifest 驱动的 `wow-client` 与 TS 生成器替代，D187、D257）。`wow-models` 迁到 `extensions/models`（D187）；`wow-cocache` 经 D364 修订后迁到 `extensions/cocache` 与 `extensions/cocache-api`。
+示例：eShop（`examples/eshop/`，D158、D159）：五个上下文各有 `api`、`domain`、`server` 三个项目（`:eshop-<上下文>-*`）与只用于测试、不发布的 `:eshop-e2e`，都只能依赖 V10 模块（D118）。
 
 ### 2.1 `wow-api` 的内容（D66）
 
@@ -103,8 +99,6 @@ me.ahoo.wow.api
 | `modeling`（`*Capable` 混入接口）、`naming`、`messaging`（`Header`、`Message`、`FunctionInfo*`） | 约 1,900 行 | 删除；`FunctionInfo` 的语义进 `CommandResult`（D60） |
 | `command`（`CommandMessage`、`CommandResultAccessor`…）、`event`（`DomainEvent`、`EventMessage`） | 约 850 行 | 删除，由 `Command`、`StateEvent` 取代 |
 | 生命周期事件、`exception/ErrorInfo`、`abac` | 约 1,100 行 | 按 V10 语义重做（`lifecycle`、`result`；标签进生命周期命令） |
-
-**现状**：Wow 10 的 `wow-api` 在 `api/api`（Gradle 项目 `:api`，artifactId `wow-api`，D85、D87），只放上表的包；查询协议在 `api/query-api`。9.x 的 `wow-api` 与它的查询代码已随 9.3c 删除（D262），只在 `v9` 分支。
 
 ## 3. 依赖方向
 
@@ -147,7 +141,7 @@ flowchart BT
 
 ## 4. 目录结构（D41）
 
-9.x（现在在 `v9` 分支）有 20 多个 `wow-*` 平铺在根目录，测试、补偿、示例又各自成组，结构不一致。V10 按 §2 的层分目录；V10 模块的 Gradle 项目名与目录不带 `wow-` 前缀，artifactId 与 jar 名由根构建统一设为 `wow-<名字>`（D87）；下表列的是 artifactId，目录名去掉前缀即是（如 `wow-kernel` 在 `core/kernel`）：
+按 §2 的层分目录。Gradle 项目名与目录不带 `wow-` 前缀，artifactId 与 jar 名由根构建统一设为 `wow-<名字>`（D87）；下表列的是 artifactId，目录名去掉前缀即是（如 `wow-kernel` 在 `core/kernel`）：
 
 ```text
 api/            wow-annotations  wow-api  wow-query-api  wow-manifest
@@ -168,18 +162,40 @@ typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-
 documentation/  docs/（文档站）  designs/（本目录）；skills/  build-logic/  config/ 在根目录
 ```
 
-**现状**：9.x 的 `wow-*` 平铺模块已随 9.3c 全部删除（D262），9.x 只在 `v9` 分支；`v10` 已改名为 `main`（D265 ④）。名称中的版本特例已去掉（N-1）：`wow-dependencies` 移到 `bom/dependencies/`、`deploy/v10/` 移到 `deploy/`、基准测试在 `test/benchmarks/`（BM-1）。已发布模块的清单与 ABI 规则见 `AGENTS.md` 的「Releasing」与「Binary Compatibility」。
-
-演进的历史（D85 新旧并存、D87 项目名、D90 ABI 校验、D146 平台新建于 `platform/`、前向合并）见决策台账；它们在 9.x 删除后不再约束目录。
-
 ## 5. 平台基线
 
-- JVM：最低 21，CI 同时在 25 上测试（D29）；换取虚拟线程（`@Blocking` 派发，D36）。
-- 异步：协程（D9）；Reactor 写法由 `wow-reactor` 适配，WebFlux 宿主也经它接入。
-- PostgreSQL 驱动：D27。
-- Maven 坐标：`groupId` 仍是 `me.ahoo.wow`，`artifactId` 与 §2 的模块名相同；不使用 Gradle 特性变体（D44）。
+- JVM：编译按 21，它也是最低版本（D29），换取虚拟线程（`@Blocking` 派发，D36）；CI 的测试、Wow 的镜像与测量跑在 25 上，生产也推荐 25（D368）。
+- 第三方版本集中在 `gradle/libs.versions.toml`、仓库构建自己的平台 `wowBuildPlatform` 与随模块发布的 `wow-dependencies`。
+- 坐标：`groupId` 是 `me.ahoo.wow`，包名也都在它下面，示例用 `me.ahoo.wow.example`；`artifactId` 与 §2 的模块名相同。
 
-## 6. 发布模块清单
+## 6. 发布与构建
 
-- 发布模块即根构建 `build.gradle.kts` 中的 `publishProjects`（`abiProjects` 加 `:migrate-data`、`:manifest-tools` 与两个 BOM `:bom`、`:wow-dependencies`；R.1、D216）。
-- 不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`：每次演练对 PostgreSQL 与 MongoDB 各作一次切换，直接写入 9.x 库的刁钻数据以手写的预期状态判定。`test/mutations` 用小补丁把已修复的缺陷放回当前代码，证明守它的套件会报出来；只手动运行，不进 CI。
+- 发布模块即根构建 `build.gradle.kts` 中的 `publishProjects`（`abiProjects` 加 `:migrate-data`、`:manifest-tools` 与两个 BOM `:bom`、`:wow-dependencies`；D216）。
+- 示例、平台服务与测试应用像用户那样用 Gradle 插件、按坐标声明 Wow，由根构建换成项目；同一服务自己的模块仍写 `project(...)`（D363）。守 `IncludedGradlePluginTest` `publicationConsumerCheck`。
+- 不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`。`test/mutations` 把已修复的缺陷放回当前代码，看守它的套件会不会红，手动运行。
+
+### 发布的模块只带精简的平台
+
+它们只引入 `wow-dependencies`，里面只有 Wow 运行时用到的库；契约模块连它也不引入，只引协程的 BOM，也不带 SLF4J；Spring Boot 的 BOM 只由 `wow-spring-boot` 带入。其余库的版本由用户自己定。
+
+- 没取：每个模块都带上整个构建的平台（`wowBuildPlatform`），用户没用到的库也被定了版本
+- 守住：`publicationCheck`
+- 来历：D287
+
+## 7. 接口清单
+
+哪一级接口承诺什么、哪些记进清单，见[准则](principles.md)第十条与 [API Levels](../docs/en/reference/api-levels.md)。这里写怎么读 `<目录>/api/<项目名>.api` 的改动，和它看不出的事。
+
+- **只多出行**，随时可以。**少了行或改了行**（删、改名、改返回类型、加参数，哪怕带默认值），旧的二进制就跑不了：10.0.0 前可以，PR 写明去了哪些签名、为什么；10.0.0 起，没有标记的只随 x.Y.0，连调用方的 Kotlin 源码也编不过的，等下个主版本。清单分不出后两种，由审查的人判。工厂函数加带默认值的参数，一并加 `@JvmOverloads`。
+- 接口的成员标了 `@InternalWowApi`，别的模块里实现它的类也会跟着少一行。
+- 不为旧二进制留隐藏的重载或 `compat(...)`，守 `ArchitectureTest`。它也拦 `@Deprecated`：10.0.0 起第一个弃用正式接口的 PR 要一并改它。
+- 公开的枚举与密封类型在 KDoc 里写明会不会加值，照抄 `CaseSetRules` 的两句之一：集合天生是全的，写不会加，要加就等下个主版本；其余都写会加，使用者的 `when` 留 `else`。Wow 自己的 `when` 不留，加值时编译器逐处点名。守 `CaseSetRulesTest`。
+- 清单只在一台机器上变的，用 `--rerun-tasks --no-build-cache` 重跑再提交。主构造函数标了 `@InternalWowApi`、参数都有默认值的类，别的文件只经它的成员（`copyWith`）复制，不直接调用：否则两种编译的字节码不同（#6551）。
+
+### 契约 jar 链接到的签名，次版本里不变
+
+一个服务的契约 jar 给别的服务用，双方的 Wow 可以差一个次版本，jar 却不重编。它链接到的类、函数、常量与注解元素因此不删不改；要多一个参数，就加一个重载。生成器要用新的入口，先让它随一个次版本发布，下个次版本才用：这一半没有测试，由审查的人看。领域 jar 里生成的代码随服务重编，由 `ModelProvider.BINDING` 对号。
+
+- 没取：和别的签名一样只保源码兼容，靠重编：对方手里的 jar 没有人重编
+- 守住：`ContractEntryPointsTest`，名单是它的 `contract-entry-points.txt`
+- 来历：D48、D483 ⑯

@@ -21,12 +21,12 @@ export const RETIRED = ['document/', 'docs/superpowers/'];
 
 /** Where Markdown may live, one entry per row of the governance page. */
 export const MARKDOWN_LOCATIONS = [
-  // Project introduction, repository policy and agent instructions.
+  // Project introduction, repository policy and working rules.
   /^(?:CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$/,
   /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/,
   // Project introduction and module or package usage.
   /(?:^|\/)README(?:\.zh-CN)?\.md$/,
-  // The documentation site and design records spanning JVM modules.
+  // The documentation site and the design spanning JVM modules.
   /^documentation\/docs\//,
   /^documentation\/designs\/[^/]+\.md$/,
   // The design of one TypeScript package or application.
@@ -35,14 +35,17 @@ export const MARKDOWN_LOCATIONS = [
   /^typescript\/storybook\/docs\/scenarios\.md$/,
   // The eShop's developer-experience gaps, to close before M7.
   /^examples\/eshop\/DX-GAPS\.md$/,
-  // The TypeScript ledger and release runbooks.
-  /^typescript\/(?:TODO|RELEASING|RELEASE_NOTES_TEMPLATE)\.md$/,
+  // The release runbooks and the older TypeScript list of open work.
+  /^(?:typescript\/)?RELEASING\.md$/,
+  /^typescript\/(?:TODO|RELEASE_NOTES_TEMPLATE)\.md$/,
   // A minor release's notes draft, deleted once the release is published.
   /^typescript\/release-notes\/v[^/]+\.md$/,
   // Reproducible performance evidence.
   /^test\/benchmarks\//,
-  // Agent capabilities, the project's own and vendored ones.
+  // Agent capabilities: for users of Wow, for work in this repository, and
+  // vendored ones.
   /^skills\//,
+  /^\.agents\/skills\//,
   /^\.claude\/skills\//,
   // Generated API reports and third-party notices beside a package.
   /^typescript\/[^/]+\/test\/api\/[^/]+\.api\.md$/,

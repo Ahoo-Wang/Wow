@@ -16,8 +16,8 @@ package me.ahoo.wow.architecture
 import java.io.File
 
 /**
- * The entry points a service's contract jar links to (AGENTS.md, Binary Compatibility; D48, D483 ⑯): services on
- * adjacent minors use each other's contract jars, so the ABI lines of these entry points never change in a minor.
+ * The entry points a service's contract jar links to (D48, D483 ⑯): services on adjacent minors use each other's
+ * contract jars, so the ABI lines of these entry points never change in a minor.
  * [LIST] holds them by dump: a class line, then the lines of its members. A line its dump no longer holds is a changed,
  * removed or renamed entry point.
  */

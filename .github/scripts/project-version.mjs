@@ -205,7 +205,7 @@ if (
     }
     if (rest.trim())
       console.log(
-        `Still mentioning ${previous}; update the ones that track the release (see "Version Management" in AGENTS.md):\n${rest.trim()}`,
+        `Still mentioning ${previous}; update the ones that track the release (see RELEASING.md):\n${rest.trim()}`,
       );
   } else if (command === 'check') {
     const mismatches = versionMismatches(
