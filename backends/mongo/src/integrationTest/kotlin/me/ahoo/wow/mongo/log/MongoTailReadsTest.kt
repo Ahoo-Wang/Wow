@@ -14,7 +14,6 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -27,7 +26,6 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -35,7 +33,7 @@ import org.junit.jupiter.api.Test
 /** The reads of a partition: its head, against the partition's counter. */
 class MongoTailReadsTest : MongoLogFixtures() {
     @Test
-    fun `head refuses a partition without its counter, as lineage does`(): Unit = runBlocking {
+    fun `head refuses a partition without its counter`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val log = MongoLogFixture.log(2, context)
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
@@ -45,7 +43,6 @@ class MongoTailReadsTest : MongoLogFixtures() {
         val missing = "The log of $context has no counter of partition 1."
         assertThrownBy<IllegalStateException> { runBlocking { log.head(1) } }.hasMessage(missing)
         assertThrownBy<IllegalStateException> { runBlocking { log.heads(listOf(0, 1)) } }.hasMessage(missing)
-        assertThrownBy<IllegalStateException> { runBlocking { log.lineage(1) } }.hasMessage(missing)
         assertThrownBy<IllegalStateException> { runBlocking { log.tail(1).first() } }.hasMessage(missing)
     }
 
@@ -69,26 +66,6 @@ class MongoTailReadsTest : MongoLogFixtures() {
                 assertThrownBy<IllegalStateException> { runBlocking { log.tail(0).take(5).toList() } }
             }
             failure.hasMessage(missing)
-        }
-
-    @Test
-    fun `a partition's stored lineage reads back`(): Unit =
-        runBlocking {
-            val context = MongoLogFixture.newContext()
-            val log = MongoLogFixture.log(2, context)
-            val counters = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-                .getCollection(countersCollection(context))
-            counters.find(Filters.eq("_id", 0)).first()!!.let { counter ->
-                counter.containsKey("parent").assert().isTrue()
-                counter["parent"].assert().isNull()
-                counter.getInteger("epoch").assert().isZero()
-            }
-            // What an online split of 10.x writes: partition 1 split from partition 0 (decision D240).
-            counters.updateOne(Filters.eq("_id", 1), Updates.combine(Updates.set("parent", 0), Updates.set("epoch", 1)))
-            log.lineage(0).assert().isEqualTo(PartitionLineage.ROOT)
-            log.lineage(1).assert().isEqualTo(PartitionLineage.of(0, 1))
-            counters.deleteOne(Filters.eq("_id", 1))
-            runCatching { log.lineage(1) }.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
         }
 
     @Test

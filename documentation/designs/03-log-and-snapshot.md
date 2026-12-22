@@ -18,7 +18,6 @@ interface EventLog {
     suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord?
     suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail      // 冷加载：尾部加最近请求键（D261）
     suspend fun claimCreation(...): ...                                                         // 不带 ID 创建的并发去重占位
-    suspend fun lineage(partition: Int): PartitionLineage                                       // 分区谱系，D240 预留，有默认实现
     fun tail(partition: Int, after: Long? = null): Flow<LogEntry>                               // 有序、可续读、不跳过
     suspend fun head(partition: Int): Long?
     suspend fun heads(partitions: Collection<Int>): Map<Int, Long?>                             // 批量读各分区水位
@@ -43,7 +42,9 @@ sealed interface AppendOutcome {
 
 - **身份与唯一键**：`(aggregateRef, version)`、`(tenant, requestId)`，`aggregateRef` 含租户（9.x 不含，B27）。
 - **版本**：从 1 开始，严格加 1。
-- **分区**：每个限界上下文一份日志，分区数 P 在上下文内固定（D28）；`slot = floorMod(fmix64(hash(aggregateRef)), 4096)`，`partition = slot mod P`，同一聚合永远在同一分区。槽位数 4096 是格式契约，永不变；P 必须是 2 的幂且整除 4096（默认 64，D240、D246），以便以后按倍数在线分裂。哈希算法本身也是格式契约（FNV-1a 64 经 MurmurHash3 `fmix64` 混合，哈希键 `context.aggregate/tenant/id`；不得用 `String.hashCode`），换算法等于重分区。
+- **分区**：每个限界上下文一份日志，分区数 P 在上下文内固定（D28）；`slot = floorMod(fmix64(hash(aggregateRef)), 4096)`，`partition = slot mod P`，P 不变，同一聚合就总在同一分区。槽位数 4096 是格式契约，永不变；P 必须是 2 的幂且整除 4096（默认 64，D240、D246），以便以后按倍数在线分裂。哈希算法本身也是格式契约（FNV-1a 64 经 MurmurHash3 `fmix64` 混合，哈希键 `context.aggregate/tenant/id`；不得用 `String.hashCode`），换算法等于重分区。
+- **计数行只有分区与序号**（MongoDB 的计数文档另有未封口的段，见 §2）：不为以后的分裂预留字段，需要时再加可空的列或字段。
+- **在线分裂（10.x）尚未设计完**：分区数翻倍后，原分区 p 仍带着一半槽位继续写，只有迁出的槽位在 p 中的历史是终局。MongoDB 的版本键与请求键以分区开头，不覆盖同一聚合在两个分区中的历史，PostgreSQL 的键不受影响。已知条件与未决问题记在 [#8888](https://github.com/Ahoo-Wang/Wow/issues/8888)。
 - **位置**：分区内单调的序号，**序号顺序等于提交可见的顺序**。提交时间与自增 ID 都不满足这一条，因为先分配的事务可能后提交。KaeX mvp 用 CosId 事件流 ID 做扫描游标，在自己的 `EventStore.scanForRecovery` 里记下了这个缺口：分布式 ID 只是趋势递增，晚提交的低 ID 会被分页续扫永久跳过，于是每个持久后端都得另写「回看窗口重扫」。V10 把位置定义成提交可见的序号，从合同上消除这类问题。`tail` 不跳过任何已提交条目，同一位置续读得到相同序列。
 - **条目** = 事件流（事实：事件、版本、`commandId`/`requestId`、提交时间）+ 传输元数据（只在等待超出 `COMMITTED` 时写：`WaitContext`；不属于事实，领域代码与查询看不到，Kafka Sink 只把它放进信封的传输段，迁移与重放会丢弃，D25）。
 

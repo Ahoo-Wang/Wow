@@ -32,7 +32,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.PartitionLineage
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.hours
@@ -61,7 +60,7 @@ class PostgresTailReadsTest : PostgresLogFixtures() {
     }
 
     @Test
-    fun `head refuses a partition the log does not have, and one without its counter row, as lineage does`(): Unit =
+    fun `head refuses a partition the log does not have, and one without its counter row`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext()
             val log = PostgresFixture.log(2, context)
@@ -79,21 +78,6 @@ class PostgresTailReadsTest : PostgresLogFixtures() {
             val missing = "The log of $context has no counter of partition 1."
             assertThrownBy<IllegalStateException> { runBlocking { log.head(1) } }.hasMessage(missing)
             assertThrownBy<IllegalStateException> { runBlocking { log.heads(listOf(0, 1)) } }.hasMessage(missing)
-            assertThrownBy<IllegalStateException> { runBlocking { log.lineage(1) } }.hasMessage(missing)
-        }
-
-    @Test
-    fun `a partition's stored lineage reads back`(): Unit =
-        runBlocking {
-            val context = PostgresFixture.newContext()
-            val log = PostgresFixture.log(2, context)
-            val counters = PostgresEventLogTables(context).partitions
-            // What an online split of 10.x writes: partition 1 split from partition 0 (decision D240).
-            execute("UPDATE $counters SET parent = 0, epoch = 1 WHERE partition = 1")
-            log.lineage(0).assert().isEqualTo(PartitionLineage.ROOT)
-            log.lineage(1).assert().isEqualTo(PartitionLineage.of(0, 1))
-            execute("DELETE FROM $counters WHERE partition = 1")
-            runCatching { log.lineage(1) }.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
         }
 
     @Test

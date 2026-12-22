@@ -15,7 +15,6 @@ package me.ahoo.wow.postgres
 
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.spi.log.LogEntry
-import me.ahoo.wow.spi.log.PartitionLineage
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import javax.sql.DataSource
@@ -24,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-/** The reads of a partition of a [PostgresEventLog]: its entries in sequence order, its head and its lineage. */
+/** The reads of a partition of a [PostgresEventLog]: its entries in sequence order, and its head. */
 internal class PostgresTailReads(
     private val dataSource: DataSource,
     private val dispatcher: CoroutineDispatcher,
@@ -81,26 +80,9 @@ internal class PostgresTailReads(
      */
     class TailBatch(val entries: List<LogEntry>, val again: Boolean, val behind: Boolean, val head: Long)
 
-    /** The lineage of [partition] from its counter row: its `parent`, null for one the log began with, and `epoch`. */
-    suspend fun lineage(partition: Int): PartitionLineage {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-        return dispatcher.jdbc {
-            dataSource.autoCommitted { connection ->
-                connection.prepareStatement(tables.partitionRow).use { query ->
-                    query.setInt(1, partition)
-                    query.executeQuery().use { rows ->
-                        check(rows.next()) { "The log of $context has no counter of partition $partition." }
-                        val parent = rows.getInt(PARENT).takeUnless { rows.wasNull() }
-                        PartitionLineage.of(parent, rows.getInt(EPOCH))
-                    }
-                }
-            }
-        }
-    }
-
     /**
      * The last sequence the counter of [partition] gave, null for a partition with none yet; a partition without its
-     * counter row is refused, as [lineage] refuses it: the store is damaged, and an empty head would be a wrong answer.
+     * counter row is refused: the store is damaged, and an empty head would be a wrong answer.
      */
     suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
@@ -143,10 +125,6 @@ internal class PostgresTailReads(
     }
 
     private companion object {
-        /** The lineage columns of a partition's counter row. */
-        const val PARENT = "parent"
-        const val EPOCH = "epoch"
-
         /** The entries of [entries], in sequence order, that continue `last` without a gap. */
         fun contiguousRun(entries: List<LogEntry>, last: Long): List<LogEntry> {
             var next = last + 1

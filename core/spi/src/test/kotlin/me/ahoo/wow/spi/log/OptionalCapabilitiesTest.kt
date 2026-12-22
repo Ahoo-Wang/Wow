@@ -50,8 +50,6 @@ class OptionalCapabilitiesTest {
 
         override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = emptySet()
 
-        override suspend fun lineage(partition: Int): PartitionLineage = PartitionLineage.ROOT
-
         override suspend fun handedOff(partition: Int) = Unit
 
         override suspend fun save(snapshot: SnapshotRecord): Boolean = false

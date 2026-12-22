@@ -35,7 +35,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.subscription.Lease
@@ -369,9 +368,6 @@ private open class TrackedEventLog(
 
     override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
         activity.call(::unavailable) { log.appendedElsewhere(cursors) }
-
-    override suspend fun lineage(partition: Int): PartitionLineage =
-        activity.call(::unavailable) { log.lineage(partition) }
 
     override suspend fun handedOff(partition: Int) = activity.call(::unavailable) { log.handedOff(partition) }
 

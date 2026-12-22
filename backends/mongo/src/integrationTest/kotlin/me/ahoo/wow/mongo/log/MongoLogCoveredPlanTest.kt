@@ -53,7 +53,7 @@ class MongoLogCoveredPlanTest {
 
                 assertConflictVersionCovered(database, dbName, collectionName, log, hotRef, payload)
                 assertAccessWalkCovered(database, dbName, collectionName, log, type, ids)
-                assertAuxiliaryProjections(database, dbName, context, collectionName, log, type, hotRef)
+                assertAuxiliaryProjections(database, dbName, collectionName, log, type, hotRef)
             } finally {
                 database.runCommand(Document("profile", 0))
                 database.drop()
@@ -135,7 +135,6 @@ class MongoLogCoveredPlanTest {
     private suspend fun assertAuxiliaryProjections(
         database: MongoDatabase,
         dbName: String,
-        context: String,
         collectionName: String,
         log: MongoEventLog,
         type: AggregateType,
@@ -160,18 +159,6 @@ class MongoLogCoveredPlanTest {
         registryFinds.single().get("command", Document::class.java)
             .get("projection", Document::class.java)
             .assert().isEqualTo(Document(MongoEventLog.ACCESS_WALK, 1).append(MongoEventLog.ID, 0))
-
-        val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
-        val lineageFinds = profiled(database, dbName, countersName) {
-            runBlocking { log.lineage(0).epoch.assert().isEqualTo(0) }
-        }
-        lineageFinds.single().get("command", Document::class.java)
-            .get("projection", Document::class.java)
-            .assert().isEqualTo(
-                Document(MongoEventLog.PARENT, 1)
-                    .append(MongoEventLog.EPOCH, 1)
-                    .append(MongoEventLog.ID, 0),
-            )
     }
 
     private fun stream(ref: AggregateRef, version: Int, requestId: String, payload: String) = EventStreamRecord(
