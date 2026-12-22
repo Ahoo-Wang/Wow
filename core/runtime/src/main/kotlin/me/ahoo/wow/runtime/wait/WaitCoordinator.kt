@@ -73,8 +73,9 @@ import kotlin.coroutines.CoroutineContext
  * - A rejection or failure ends the wait at once. A command that changed nothing reaches its later hops at once:
  *   there is no entry for a subscription to handle.
  * - A duplicate request cannot be signalled again: its later hops happened, or will, under the first
- *   request's wait. A HANDLED hop of this context that ends the chain is checked from the subscription's checkpoint
- *   and the failure ledger ([SubscriptionDirectory.hasHandled]); otherwise the wait stops at COMMITTED, `duplicate`.
+ *   request's wait. A HANDLED hop of this context, the only hop past COMMITTED, is checked from the subscription's
+ *   checkpoint and the failure ledger ([SubscriptionDirectory.hasHandled]); otherwise the wait stops at COMMITTED,
+ *   `duplicate`.
  * - On timeout the answer is FAILED with [ResultCodes.WAIT_TIMEOUT] at the last hop reached. The deadline covers the
  *   whole wait, the command's execution included: the command is routed and executed in a supervised
  *   scope this coordinator owns, so a wait that times out before the command's outcome is known answers at ACCEPTED

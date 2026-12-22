@@ -27,7 +27,7 @@ import me.ahoo.wow.api.annotation.WowSpi
  * 4096, [isValidPartitions]): a log, a command topic or a host configured with another count fails at start. Since P
  * divides 4096, `floorMod(mix(hash), 4096) mod P = floorMod(mix(hash), P)`. Slots leave room for a later release to
  * double P: by the next bit of its slot, an aggregate of partition p then stays in p or moves to p + P, never to
- * another. That is all they settle. The count of a log that holds entries is fixed: an online split is not designed yet
+ * another. That is all they settle. The count of a log is fixed once it is created: an online split is not designed yet
  * (#8888). After one, p would go on taking the appends of the slots that stay, and an aggregate that moved would have
  * streams in both partitions, which a unique key that leads with the partition (MongoDB's) does not cover.
  *
@@ -125,7 +125,7 @@ object Partitioner {
         require(isValidPartitions(partitions)) {
             "A log has $partitions partitions, but a partition count must be a power of two that divides $SLOTS " +
                 "(1, 2, 4, …, $SLOTS): a partition is a hash slot modulo the count, so each holds as many slots. " +
-                "Choose one such as 64, the default: it is fixed once the log holds entries."
+                "Choose one such as 64, the default: it is fixed once the log is created."
         }
         return partitions
     }

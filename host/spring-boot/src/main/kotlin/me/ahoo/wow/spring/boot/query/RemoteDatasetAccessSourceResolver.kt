@@ -33,7 +33,7 @@ import java.util.Locale
  *
  * Strictly fail-closed: any transport, identity-forwarding, timeout, or upstream protocol error returns a denied
  * [SourceAccessDecision] carrying the refusal error code so `PRIMARY`/`INNER`/`RESTRICT` fail with `403` and
- * `LEFT + MASK_COLUMNS` masks the right-side columns to `NULL`.
+ * `LEFT + MASK_COLUMNS` masks the right-side columns to `NULL`, an array column to an empty array.
  */
 @InternalWowApi
 class RemoteDatasetAccessSourceResolver(

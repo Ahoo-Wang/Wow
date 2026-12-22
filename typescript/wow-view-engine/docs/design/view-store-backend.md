@@ -308,6 +308,7 @@ V10 的视图存储服务在 `platform/view-store`（7.2a，#4474；配置的系
 ### 10.3 与 9.x 客户端的差别
 
 - **受众就是所有者**，但路径不再带租户与所有者：个人视图以调用者自己读写；共享视图以 `Wow-Scope: owner="(shared)"`；存储的系统视图以 `Wow-Scope: tenant="(platform)", owner="(system)"`。写入仍要知道视图在哪儿（选 `Wow-Scope`）：列表、读取、写入记下 id → 受众；没见过的用 `GET /view-store/views/{id}` 读一次，按它答的 `scope` 定。
+- **按空间隔离**（推翻 4.4）：调用者带空间时，偏好与措辞的 id 由空间参与算出（#8976）；以 `(shared)` 行事时空间不变，所以共享视图与共享偏好也按空间分开（#9307）。
 - **读**：列表是个人、共享两次快照查询（投影 `state.kind`，不再是 `state.config.kind`）加 `systemViews` 路由；按 id 读是一次 `view` 路由（服务端定先后，限在调用者的应用里，`get` 只发一个请求）；写入后的回读是 `GET …/{id}/state?version=n`，正是这次写入留下的那一版。
 - **写**：`POST …/{id}/save-view`、`rename-view`、`share-view`、`claim-view`、`POST …/create-view`、`DELETE …/{id}`；请求 id 作 `Wow-Request-Id`，revision 作 `If-Match`。服务端按请求 id 去重（创建也是，D191），所以 9.x 的重放路由、偏好结果的本地记忆、「只在同一实例里幂等的创建」都不要了：重试直接再发，答成第一次的重复（`duplicate`）及其版本，再按版本回读。
 - **改受众**：`share-view` 总以所有者身份（不带 `Wow-Scope`）发，`claim-view` 总以 `(shared)` 发，视图是否已经挪过都一样——所以重试在挪动之后仍被认作重复。两者都等 `Wow-Wait: handled(view-store/ViewAudienceSaga.onAudienceChanged) > snapshot(view-store)`：受众是视图自己的一次提交，所有者由 saga 的 `TransferOwner` 晚一个版本改。重复答的是第一次提交的版本，挪动在下一版，store 读那一版并核对它的所有者；中间插进别的写入时以现状作答。已在目标受众的视图被服务端以「不在该所有者的范围」拒绝，store 读现状，revision 对得上就原样作答（端口的「没有变化就不写」），对不上是 `CONFLICT`。
@@ -327,7 +328,7 @@ V10 的视图存储服务在 `platform/view-store`（7.2a，#4474；配置的系
 - ~~**内存后端不提供快照查询**（eShop 的 DX 缺口 G14）~~：已解决（D209）。`wow.query.memory.enabled` 打开后内存存储的快照查询由内存参考后端提供；独立的视图存储服务默认打开，契约测试不再往类路径上放测试类与测试夹具。
 - ~~**`ClearDatasetWording` 的无 id 路由不在 Manifest 里**~~：已解决（D210，`@Unaddressed`）；生成的客户端有了它，store 不再按路径手发。
 - ~~**拒绝改成个人时看板只在 `detail` 的文字里**~~：已解决（D211）；看板在 problem 的扩展成员 `boards` 里。
-- **生命周期删除不核对应用**（#4474 已列）：别的应用的视图按 id 能删。
+- ~~**生命周期删除不核对应用**（#4474 已列）~~：已解决；`View.afterDelete` 把别的应用的删除拒绝为不存在。
 - **`EXACT` 总数经 HTTP 被拒**：对 V10 是有意的（D150），服务端不改；`paged` 已答 `exact`，超出预算时 `exact: false`，引擎要学会据此说「至少 N 条」。
 - ~~**生成器把 `Map<String, Any>` 命名为 `Object`**~~：已解决；带类型参数的类型就地写出（`Record<string, unknown>` 等），不再声明。
 

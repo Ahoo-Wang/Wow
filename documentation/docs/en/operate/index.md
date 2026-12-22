@@ -25,7 +25,7 @@ A Wow service is a Spring Boot application that runs as one or more nodes. Its n
 **Storage**
 
 - The service runs on a durable backend: the application gives a `DataSource` or a `MongoClient`, and no production node runs in a development profile.
-- `wow.log.partitions` is chosen before the first deployment; it cannot change once the log holds entries.
+- `wow.log.partitions` is chosen before the first deployment; it cannot change once the log is created.
 - The database account matches `wow.ddl`: one that may create tables with `auto`, or the schema applied beforehand and `validate`.
 - The log, checkpoints, leases, failure ledger, reservations and timers are backed up together.
 

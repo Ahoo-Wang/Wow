@@ -42,7 +42,7 @@ flowchart BT
     SPI[spi] --> API & QAPI
     KER[kernel] --> SPI
     RT[runtime] --> KER & MAN
-    RX[reactor] --> KER
+    RX[reactor] --> SPI
     Q[query] --> QAPI & SPI & MAN
     BE[backends] --> SPI
     BE -. a query backend .-> Q
@@ -58,8 +58,8 @@ The authoritative list is `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES` in `:
 - `:query-api` depends on `:annotations` alone, which depends on nothing, and imports no JSON library; `:manifest` builds on `:api` and imports no JSON library and no coroutines. `:api` adds two libraries, each for one reason: the coroutines' `Flow`, which its `QueryApi` streams rows with, and Jackson's tree types (`tools.jackson.databind.node`), the one shape of free-form content. A read that names no class, a state read by its aggregate type or an event no class of the model has, is an `ObjectNode`, in process and over HTTP alike. `:api` imports no other part of Jackson and no framework.
 - The kernel knows nothing of the cluster, subscriptions, waits or drivers; the runtime depends on coroutines and Jackson only, not on Spring, Reactor or a driver.
 - A backend depends on `:spi`, and on `:query` when it serves queries; backends never depend on each other.
-- Reactor appears only in `:reactor` and the WebFlux edge, and only `:spring-boot` depends on Spring Boot.
-- The eShop's domain and API modules never reach the runtime, and every application compiles against the public API: none opts into `@InternalWowApi`.
+- The contracts, the kernel, the runtime, the query engine and the client import no Reactor, and only `:spring-boot` and `:test-spring-boot` import Spring Boot.
+- The eShop's domain and API modules never reach the runtime, and every application compiles against the public API: only the declarations `InternalOptInTest` lists, each with its reason, opt into `@InternalWowApi`.
 - No production source carries compatibility code: no `@Deprecated` declaration, no `compat(...)` marker, no 9.x type or deleted 9.x project.
 - Wow's own routes hold no data in their paths but an aggregate's id: a path variable of `:http`'s routes, and one `:http` or `:spring-boot` reads, is the aggregate id or a name the Manifest declares (an aggregate, a command, a dataset), so a tenant, an owner or any other value of the data's length travels in the body (`RouteSegmentRules`). The path variables an application declares on its own service routes are the application's.
 

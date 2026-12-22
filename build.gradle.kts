@@ -104,9 +104,10 @@ val moduleProjects = listOf(
     "migration-rehearsal", "spi-consumer",
 ).plus(exampleNames).let { names -> includedProjects(*names.map { ":$it" }.toTypedArray()) }
 
-// The contract modules without a third-party runtime dependency of their own (R5.C-4, G8): they import no platform
-// but the coroutines BOM :api's coroutines dependency takes its version from, and leave out the SLF4J every other
-// module logs with, so an application's domain module that depends on them keeps its own versions of everything.
+// The contract modules, whose only third-party runtime dependencies are :api's coroutines and Jackson (R5.C-4, G8):
+// they import no platform but the coroutines BOM :api's coroutines dependency takes its version from, and leave out the
+// SLF4J every other module logs with, so an application's domain module that depends on them keeps its own versions of
+// everything.
 // wow-cocache-api, the cache of the state views a domain injects (D364), is one too.
 val coreContractProjects = includedProjects(":annotations", ":api", ":query-api", ":manifest", ":cocache-api")
 

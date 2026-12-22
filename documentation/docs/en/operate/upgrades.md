@@ -110,11 +110,11 @@ A type's fixed tenant (`wow.aggregates.[<context>.<aggregate>].tenant`) is its o
 
 ## Cross-context saga rejections {#cross-context-saga-rejections}
 
-A rejection receipt from another context that no `@OnRejected` handler takes, or whose code the handler does not accept (`rejected.accept(...)`), now parks the source aggregate under the deriving handler's subscription at that execution's version rather than under `wow.receipts.<context>`. Its automatic retry runs the deriving handler again (and any later commits of that aggregate, with the same ids), matching rejections within the saga's own context ([Order between handlers](../guide/sagas#order-between-handlers)). What still parks under `wow.receipts.<context>` — a compensation's rejection and a receipt whose deriving handler is gone — is now marked `UNRECOVERABLE`, so no automatic retries run on it: an operator's skip or a release ends it. Alerts, dashboards or runbooks watching `wow.receipts.<context>` for unhandled cross-context rejections should watch the deriving saga subscriptions instead.
+A rejection receipt from another context that no `@OnRejected` handler takes, or whose code the handler does not accept (`rejected.accept(...)`), now parks the source aggregate under the deriving handler's subscription at that execution's version rather than under `wow.receipts.<context>`. Its automatic retry runs the deriving handler again (and any later commits of that aggregate, with the same ids), matching rejections within the saga's own context ([Order between handlers](../guide/sagas#order-between-handlers)). The rejections that still park under `wow.receipts.<context>` — a compensation's, and one whose deriving handler is gone, no longer takes the source aggregate or reads a source that cannot be re-read by version — are now marked `UNRECOVERABLE`, so no automatic retries run on them: an operator's skip or a release ends them. Alerts, dashboards or runbooks watching `wow.receipts.<context>` for unhandled cross-context rejections should watch the deriving saga subscriptions instead.
 
 ## Settings that must not change
 
-`wow.log.partitions` is fixed once the log holds entries, and the nodes of one service share their store layout ([Configure a Service](./configuration#what-must-match-across-nodes)).
+`wow.log.partitions` is fixed once the log is created, and the nodes of one service share their store layout ([Configure a Service](./configuration#what-must-match-across-nodes)).
 
 ## Jackson {#jackson}
 

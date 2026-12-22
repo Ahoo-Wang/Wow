@@ -29,7 +29,7 @@ Offline, the whole estate in one window, is the recommended path ([Cut Over](./c
 | Custom projections and their views | Not migrated: their V10 subscriptions rebuild them from the log |
 | Tags, applied and derived | Access attributes of the V10 state: the applied ones written into the domain event the 9.x tags event maps to, the derived ones derived by V10 |
 
-Each imported stream keeps its version, command id, request id and commit time, so idempotency and history carry over. Its tenant and aggregate id become the V10 aggregate reference. The owner and space follow the V10 aggregate's ownership, the operator comes from the 9.x operator header, and the 9.x trace id becomes the chain's root. Headers the map does not list, framework headers and wait headers are dropped.
+Each imported stream keeps its version, command id, request id and commit time, so idempotency and history carry over. A stream without a request id takes its command id, and one whose request id another stream of the type and tenant already holds takes `<request id>#<9.x stream id>`. Its tenant and aggregate id become the V10 aggregate reference. The owner and space follow the V10 aggregate's ownership, the operator comes from the 9.x operator header, and the 9.x trace id becomes the chain's root. Headers the map does not list, framework headers and wait headers are dropped.
 
 ## Before you start
 
@@ -295,7 +295,7 @@ The tail reads each event stream collection by a `(createTime, _id)` index, whic
 
 ### V10 on standby
 
-Through this dual run, start the V10 service's nodes on standby, with [`wow.node.standby`](../reference/configuration) set to `true`. A node on standby serves state reads and queries of what the tail imports, and refuses every command with [`wow.node.standby`](../reference/error-codes) (503), so nothing writes to V10 before the cut-over. It joins no lease group: no subscription handles anything, no parked entry is retried, and no job or schedule runs. A saga or a reactor that starts at the end of its stream starts where the stream ends when the node is activated, so it never acts on the imported 9.x history.
+Through this dual run, start the V10 service's nodes on standby, with [`wow.node.standby`](../reference/configuration) set to `true`. A node on standby serves state reads and queries of what the tail imports, and refuses every command with [`wow.node.standby`](../reference/error-codes) (503), so V10 commits nothing of its own before the cut-over. It joins no lease group: no subscription handles anything, no parked entry is retried, and no job or schedule runs. A saga or a reactor that starts at the end of its stream starts where the stream ends when the node is activated, so it never acts on the imported 9.x history.
 
 Import only while the V10 nodes are on standby or stopped, so that nothing writes to V10 before the cut-over. A node can create its types' tables or collections as it starts, on standby too (its query indexes need them), and so record their access walks as completed for its schema. The import claims each type's walk in that one's place once its first streams of that type are in, by the full import or by the tail for a type 9.x had no streams of before, so the nodes walk them when they are activated. On a node that is already running, the built-in subscription `wow.access` stamps each imported stream when it reads it, within its lag; until then an events query under an access policy leaves the stream out ([The access attributes](#_7-the-access-attributes)).
 

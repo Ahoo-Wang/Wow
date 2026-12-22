@@ -26,7 +26,7 @@ config:
   # its password is in secret.yaml. The catalog writes no table of its own there.
   WOW_CLICKHOUSE_ENDPOINT: http://clickhouse:8123
   WOW_CLICKHOUSE_USERNAME: wow
-  # Fixed once the context's log holds entries.
+  # Fixed once the context's log is created.
   WOW_LOG_PARTITIONS: "64"
   # Traces and metrics: the node's spans and Micrometer meters go through the OpenTelemetry Java agent, which the
   # OpenTelemetry Operator injects (podAnnotations, with an Instrumentation resource in the namespace). Without the

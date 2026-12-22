@@ -33,11 +33,11 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  *   name, which a server module sees beside it. The view carries `@StateView` naming its aggregate,
  *   `context.aggregate`, so a typed read of it finds the aggregate's snapshots; a state two aggregates share fails the
  *   generation, since a view is of one aggregate.
- * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default (unless its
- *   schema declares a renderable `default`, #9049); non-null `List`, `Set`, and `Map` fields without an explicit schema
- *   `default` default to `emptyList()`, `emptySet()`, and `emptyMap()` (#9487) so additive collection fields stay
- *   source-compatible for downstream named-argument callers. Reading
- *   ignores a field the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
+ * - Fields only: a field is nullable when its type accepts `null`, and one the state schema does not require is
+ *   nullable and `null` by default too (unless its schema declares a renderable `default`, #9049); non-null `List`, `Set`, and
+ *   `Map` fields without an explicit schema `default` default to `emptyList()`, `emptySet()`, and `emptyMap()` (#9487)
+ *   so additive collection fields stay source-compatible for downstream named-argument callers. Reading ignores a field
+ *   the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
  *   A field whose JSON name holds a dash names its getter, `@get:JsonProperty("first-name")`: Jackson would
  *   name the getter of `` `first-name` `` by its name cut at the dash, `first`, which no state holds (#9077).
  * - A write-only property is no field of the view nor of a class it copies (#8858): no read answers it and no

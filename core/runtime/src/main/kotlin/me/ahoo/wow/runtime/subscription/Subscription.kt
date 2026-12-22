@@ -126,8 +126,8 @@ class Subscription private constructor(
     /**
      * Whether a [me.ahoo.wow.kernel.HandlingRejectedException] parked by this subscription is marked
      * [me.ahoo.wow.api.ledger.Recoverable.UNRECOVERABLE] so it is never retried automatically: true for a context's
-     * receipts subscription (`wow.receipts.<context>`), whose remaining parked rejections (a compensation's rejection,
-     * or a receipt whose deriving handler is gone) wait for an operator's skip or a release (#7456).
+     * receipts subscription (`wow.receipts.<context>`), whose remaining parked rejections (a compensation's, or one
+     * whose deriving handler cannot be parked) wait for an operator's skip or a release (#7456).
      */
     internal val rejectionsUnrecoverable: Boolean = false,
     /**

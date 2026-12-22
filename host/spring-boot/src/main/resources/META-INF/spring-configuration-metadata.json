@@ -901,7 +901,7 @@
   }, {
     "name" : "wow.log.partitions",
     "type" : "java.lang.Integer",
-    "description" : "The partitions of each context's log: fixed once the log holds entries, a power of two that divides 4096, refused at start otherwise.",
+    "description" : "The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties",
     "defaultValue" : 64
   }, {

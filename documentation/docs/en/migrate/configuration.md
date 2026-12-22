@@ -5,7 +5,7 @@ description: Where each group of 9.x `wow.*` configuration keys went in V10, whi
 
 # Configuration Keys
 
-V10's keys live under `wow.*` too, but most 9.x keys do not carry over: a 9.x key V10 does not name binds to nothing, and the service refuses to start, naming it and pointing to this page. A few keep their name and meaning: `wow.kafka.bootstrap-servers`, `wow.kafka.properties`, `wow.query.sensitivity.display-comparable`. Map every key the 9.x service sets to its V10 counterpart, or record it as removed with what it configured. The `wow-migrate` Skill does this with the source. [Configuration Keys](../reference/configuration) is the complete list of V10 keys, generated from the code; [Configure a Service](../operate/configuration) explains them by task.
+V10's keys live under `wow.*` too, but most 9.x keys do not carry over: a 9.x key V10 does not name binds to nothing, and the service refuses to start, naming it and pointing to this page. An environment variable is refused only when its first word after `WOW_` is the first of a V10 key: one of a group V10 does not have, such as `WOW_EVENTSOURCING_…`, is left alone, so look for those yourself. A few keep their name and meaning: `wow.kafka.bootstrap-servers`, `wow.kafka.properties`, `wow.query.sensitivity.display-comparable`. Map every key the 9.x service sets to its V10 counterpart, or record it as removed with what it configured. The `wow-migrate` Skill does this with the source. [Configuration Keys](../reference/configuration) is the complete list of V10 keys, generated from the code; [Configure a Service](../operate/configuration) explains them by task.
 
 ## The service and its node
 
@@ -64,4 +64,4 @@ V10's keys live under `wow.*` too, but most 9.x keys do not carry over: a 9.x ke
 | `wow.bi.script.*` | Removed with BI sync: the ClickHouse sink, `wow.clickhouse.sink.*` ([ClickHouse](../operate/clickhouse)) |
 | A fixed tenant per aggregate in code | `wow.aggregates.[<context>.<aggregate>].tenant` |
 
-New in V10, with no 9.x counterpart: `wow.log.partitions` (fixed once the log holds entries), `wow.internal.*` (the internal port, 9090 by default), `wow.node.*`, `wow.wait.*`, `wow.tenant.default`, `wow.health.*`, `wow.timers.*` and `wow.node.standby`.
+New in V10, with no 9.x counterpart: `wow.log.partitions` (fixed once the log is created), `wow.internal.*` (the internal port, 9090 by default), `wow.node.*`, `wow.wait.*`, `wow.tenant.default`, `wow.health.*`, `wow.timers.*` and `wow.node.standby`.
