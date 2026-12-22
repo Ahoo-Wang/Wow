@@ -10,11 +10,9 @@
 | [准则](principles.md) | 拿一份代码就能判对错的要求，各由哪个测试守；意思只有所有者能改，“守”与“缺”随代码改 | 26 KB |
 | [例外](exceptions.md) | 守不住哪句、为什么、何时结束；只有所有者能改 | 4 KB |
 | [00 架构](00-architecture.md) | 总图，和换掉它要动好几页的决定 | 20 KB |
-| [01 编程模型](01-programming-model.md)、[02 写平面](02-write-path.md)、[03 日志与快照](03-log-and-snapshot.md)、[04 订阅](04-subscriptions.md)、[05 读与契约](05-read-and-contract.md)、[06 模块](06-modules.md)、[07 迁移](07-migration.md)、[08 数据协议](08-data-protocols.md) | 各管一块；改哪个目录先读哪页，见 AGENTS.md 的“Read this first” | 各 20 KB，旧稿搬完时不超过 15 KB |
+| [01 编程模型](01-programming-model.md)、[01 事件的演进与定时](01-events-and-schedules.md)、[02 写平面](02-write-path.md)、[02 路由与租约](02-routing-and-leases.md)、[03 日志与快照](03-log-and-snapshot.md)、[03 日志的两种存储](03-stores.md)、[04 订阅](04-subscriptions.md)、[04 上下文之间与等待](04-contexts-and-waits.md)、[05 契约](05-read-and-contract.md)、[05 查询与客户端](05-queries.md)、[06 模块](06-modules.md)、[06 构建与配置](06-build-and-configuration.md)、[07 迁移](07-migration.md)、[08 数据协议](08-data-protocols.md)、[08 JSON 与数字](08-json.md)、[08 ClickHouse 的表](08-clickhouse-tables.md)、[10 安全](10-security.md)、[10 数据权限与敏感值](10-data-access.md)、[11 数据集与平台](11-datasets-and-platform.md)、[11 AI 助手的工具](11-ai-tools.md) | 各管一块；改哪个目录先读哪页，见 AGENTS.md 的“Read this first” | 各 15 KB |
 
-还没写的有两页：10 安全、11 数据集与平台；写好之前先读哪份旧稿，见 AGENTS.md 的“Read this first”。
-
-其余都是旧稿：09、带日期的设计稿、`decisions.md`。不再新增；还有效的内容搬进它该在的页，搬完就删。
+其余都是旧稿：09、带日期的设计稿、`decisions.md`，还有效的内容已经搬进上面各页，下一个 PR 删掉。
 
 ## 一页怎么写
 
@@ -22,7 +20,7 @@
 - 00 起的各页不写状态与日期；进度、待办与审查发现都在 GitHub 的 issue 里。还没有代码的设计也写在 issue 里，见 CONTRIBUTING.md 的“Records and issues”。
 - 一件事只写在一页，别的页用一句话加链接。用户要照着做的，写在文档站，这里只写为什么。机制的细节留在代码注释里。
 - 点名的类型、测试与配置键，在代码里要找得到；“没取”那一行除外。
-- 超过上限的页只许变小。先压正文，仍放不下就按主题拆出一页，不靠删决定来省地方。
+- 超过上限的页只许变小。先压正文，仍放不下就按主题拆出一页，用同一个编号，两页的开头各说管什么；不靠删决定来省地方。
 
 ## 一条决定怎么写
 

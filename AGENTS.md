@@ -118,10 +118,8 @@ pnpm test:ci-scripts                               # after a change under .githu
 
 ## Read this first
 
-A number is the page in `documentation/designs/` that starts with it:
-00 the whole picture · 01 programming model, event evolution, unique keys, schedules · 02 admission, routing, cluster channel, leases · 03 log, snapshots, stores · 04 subscriptions, parking, sinks, other contexts, waits · 05 queries, Manifest, REST · 06 modules and who may depend on whom · 07 import from 9.x · 08 stored and wire formats · 10† security · 11† datasets and platform.
-
-† Not written yet. Until then, 10 is `2026-10-26-security-review-design.md` and `2026-11-02-data-permission-design.md`; 11 is `2026-12-15-dataset-insights-design.md`. Other dated names below are notes in the same folder that no page has taken in yet.
+A number is every page in `documentation/designs/` that starts with it; where there are two, the first lines say which one is yours:
+00 the whole picture · 01 programming model, event evolution, unique keys, schedules · 02 admission, routing, cluster channel, leases · 03 log, snapshots, stores · 04 subscriptions, parking, sinks, other contexts, waits · 05 queries, Manifest, REST · 06 modules and who may depend on whom · 07 import from 9.x · 08 stored and wire formats, ClickHouse tables · 10 security, who sees which data · 11 datasets, platform, tools for AI assistants.
 
 The longest path that matches wins, and covers what is under it. Where a source comment names a page, follow the comment.
 
@@ -133,11 +131,11 @@ The longest path that matches wins, and covers what is under it. Where a source 
 | `api/annotations` | 06, `documentation/docs/en/reference/api-levels.md` |
 | `api/api` | 01; `result` `wire` `problem`: 08; `ledger`: 04; `read` `index`: 05; `access` `caller`: 10 |
 | `api/manifest`, `api/query-api` | 05 |
-| `compiler/compiler`, `compiler/manifest-tools` | `2026-12-04-contract-shapes-design.md` (which shapes are supported), 01, 05 |
+| `compiler/compiler`, `compiler/manifest-tools` | 05 (with the shapes the build supports), 01 |
 | `compiler/gradle-plugin`, `build-logic` | 05, 06 |
 | `core/spi` | `log` `state`: 03, 08; `snapshot` `store`: 03; `subscription`: 04, 02; `ledger` `sink` `wait` `call` `peer`: 04; `reservation` `timer`: 01; `transport` `wire` `json`: 08; `read`: 05; `access` `auth` `tenant`: 10; `id`: 02; the rest: 06 |
 | `core/kernel` | 01, 02, 03; processors, sagas and receipts: 04 |
-| `core/runtime` | The top package, `admission` `command` `client` `cluster`: 02; `log` `snapshot` `state` `store`: 03; `subscription` `binding` `ledger` `sink` `source` `wait` `call`: 04; `contract`: 04, `2026-12-20-published-event-upgrades-design.md`; `reservation` `schedule` `timer`: 01; `manifest`: 05; `access`: 10; `node` `health`: 02, 04 |
+| `core/runtime` | The top package, `admission` `command` `client` `cluster`: 02; `log` `snapshot` `state` `store`: 03; `subscription` `binding` `ledger` `sink` `source` `wait` `call`: 04; `contract`: 04, 01; `reservation` `schedule` `timer`: 01; `manifest`: 05; `access`: 10; `node` `health`: 02, 04 |
 | `core/reactor` | 01 |
 | `query/query`, `query/query-tck` | 05; `policy` `mask`: 10; `dataset`: 11 |
 | `backends/postgres`, `backends/mongo` | 03, 08; `subscription` `ledger`: 04; `reservation` `timer`: 01; `query`: 05, datasets 11 |
@@ -149,12 +147,12 @@ The longest path that matches wins, and covers what is under it. Where a source 
 | `edge/client` | 05, 08 |
 | `edge/cosec` | 10 |
 | `edge/observability` | 06, `documentation/docs/en/reference/observability.md` |
-| `host/spring-boot` | 06, `2026-10-26-config-surface-design.md`; `security`: 10; `query`: 05, 11 |
+| `host/spring-boot` | 06; `security`: 10; `query`: 05, 11 |
 | `extensions/models` | 06 |
 | `extensions/cosid` | 02 (a request id is never a CosId), 06 |
 | `extensions/cocache`, `extensions/cocache-api` | 06, `documentation/docs/en/guide/extensions/cocache.md` |
 | `extensions/spring-cloud` | 02, 06, its README |
-| `extensions/gateway-affinity` | 02, 10, `2026-12-21-gateway-partition-affinity-design.md` |
+| `extensions/gateway-affinity` | 02, 10 |
 | `migration/migrate-data` | 07, 08, its README |
 | `platform/analytics`, `platform/console-relay`, `platform/console-kit` | 11 |
 | `platform/ops` | 04, 11 |
@@ -164,7 +162,7 @@ The longest path that matches wins, and covers what is under it. Where a source 
 | `typescript/wow-client`, `typescript/wow-react`, `typescript/wow-generator` | the row above, then the package's own `AGENTS.md` |
 | `typescript/wow-view-store` | `typescript/wow-view-engine/docs/design/view-store-backend.md`, then the same |
 | `typescript/wow-view-engine` | the same, then the page its `docs/design/README.md` names |
-| `typescript/wow-ai-tools` | as `typescript/wow-client`, 10, `2026-12-15-view-engine-ai-tools-design.md` |
+| `typescript/wow-ai-tools` | as `typescript/wow-client`, 10, 11 |
 | `typescript/storybook`, `typescript/integration-test` | `typescript/AGENTS.md`, its README |
 | `examples/eshop`, `examples/quickstart` | 01, `examples/eshop/README.md` |
 | `test/test-dsl`, `test/test-query` | 01 |

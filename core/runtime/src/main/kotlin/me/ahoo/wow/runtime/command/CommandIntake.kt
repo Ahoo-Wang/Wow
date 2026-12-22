@@ -74,7 +74,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The command intake of one bounded [context]: the subscription [NAME] of its
  * command topic, run by the owners of the context's log partitions, each over the command partition of the same
- * number, so a command is executed where its aggregate's log partition is owned, with no forwarding.
+ * number, so a command is executed where its aggregate's log partition is owned, mostly with no forwarding: a creation
+ * sent without an id, and a command to a type of a fixed tenant, get their aggregate's partition only here and may be
+ * forwarded to its owner.
  *
  * Before a command runs, in this order, the first step that refuses answering it as 2 says below, before any aggregate
  * decides it and with nothing appended:
