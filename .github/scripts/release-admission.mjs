@@ -462,23 +462,28 @@ export const PATROL = {
   label: 'patrol',
   days: 7,
   fixes: 100,
+  // Then it is due however few fixes there were.
+  atMost: 28,
   since: '2026-12-22T00:00:00Z',
+  // What stands under a question of its issue until somebody answers it.
+  unanswered: '_unanswered_',
 };
 
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
-const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
+export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
 
 /** Whether an issue is the record of something done: closed, and not as "not planned". GitHub gives a pull request no reason. */
 const isRecord = issue => issue.state_reason === 'completed';
 
 /**
- * The patrol is less than 7 days overdue: `patrols` are the issues with its
- * label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
+ * The patrol is less than 7 days overdue, and one that left a question open is
+ * none: `patrols` are the issues with its label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
  */
 export function requirePatrol(patrols, commits, now) {
   const last =
     patrols
       .filter(isRecord)
+      .filter(({ body }) => !body?.includes(PATROL.unanswered))
       .map(issue => issue.closed_at)
       .sort()
       .at(-1) ?? PATROL.since;
@@ -491,8 +496,9 @@ export function requirePatrol(patrols, commits, now) {
   );
   assert.ok(
     Date.parse(last) + PATROL.days * DAY > aWeekAgo ||
-      fixes.length < PATROL.fixes,
-    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)}. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
+      (fixes.length < PATROL.fixes &&
+        Date.parse(last) + PATROL.atMost * DAY > aWeekAgo),
+    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)} with every question answered. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
   );
 }
 

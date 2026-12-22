@@ -89,6 +89,7 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       'core/runtime/build.gradle.kts',
       'deploy/ops/values.yaml',
       'documentation/designs/exceptions.md',
+      'documentation/designs/constitution.md',
       'platform/ops/ops-server/Dockerfile',
       'typescript/wow-client/vitest.config.ts',
     ],
@@ -224,14 +225,19 @@ test('the workflows that publish or hold a secret are the listed ones', () => {
 const SPI = { 'core/spi/src/main/kotlin/A.kt': 20 };
 const RELEASE = { '.github/workflows/package-deploy.yml': 2 };
 const judge = (changes, body) => review({ files: filesOf(changes), body }, RC);
+const REPORT = 'https://github.com/Ahoo-Wang/Wow/pull/1#issuecomment-2';
 
 test('what a body says of its review, against what the change asks for', () => {
   const template = read('.github/PULL_REQUEST_TEMPLATE');
   const filled = template.replace(/^Review:$/m, 'Review: quick eccdb011dc 0');
   for (const [changes, body, verdict] of [
     [SPI, 'Review: quick eccdb011dc 0', 'pass'],
-    [SPI, 'Review: deep eccdb011dc 2', 'pass'],
-    [RELEASE, 'Review: deep eccdb011dc 2, all fixed', 'pass'],
+    [SPI, 'Review: deep eccdb011dc 0', 'pass'],
+    [SPI, `Review: deep eccdb011dc 2 ${REPORT}`, 'pass'],
+    [RELEASE, `Review: deep eccdb011dc 2, all fixed: ${REPORT}`, 'pass'],
+    // What was found is kept, whatever the change asked for.
+    [SPI, 'Review: deep eccdb011dc 2', 'refused'],
+    [{ 'README.md': 9 }, 'Review: deep eccdb011dc 2, all fixed', 'refused'],
     [{ 'README.md': 9 }, null, 'pass'],
     // As people and tools write it.
     [SPI, filled, 'pass'],
@@ -273,6 +279,12 @@ test('a refusal names the files and the lines to write, as the template and CONT
   assert.match(judge(large, '').message, /\nReview: deep <commit> <findings/);
 
   // Copied as they stand, they work.
+  assert.match(
+    judge(SPI, 'Review: deep eccdb011dc 2').message,
+    /\nReview: deep <commit> 2 <link>$/,
+  );
+  assert.equal(judge(SPI, `Review: deep eccdb011dc 2 ${REPORT}`).findings, 2);
+  assert.equal(judge(SPI, 'Review: none only a move').findings, undefined);
   const { message } = judge(SPI, 'Review: quick eccdb011dc');
   assert.match(message, /Its body says "Review: quick eccdb011dc"\.\n/);
   const [quick, ...lowered] = message.match(/^Review: .*$/gm);

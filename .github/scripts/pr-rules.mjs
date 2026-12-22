@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { readProjectVersion } from './project-version.mjs';
 
-// The two checks CONTRIBUTING.md puts on every pull request: the review line of
-// its body, and that no rule file or design page over its limit grows.
+// PR Safety holds two things on every pull request (CONTRIBUTING.md): the review
+// line of its body, and that no rule file or design page over its limit grows.
 //
 // pr-safety.sh runs this from the base commit, with `{pr, files}` on stdin as
 // GitHub answered them. The pull request is never checked out or run: its body
@@ -53,18 +53,18 @@ export const PATHS = {
     // Limits, coverage exclusions, exception lists, check scripts.
     /^test\/(architecture|mutations)\//,
     /^typescript\/[^/]+\/scripts\//,
-    /^documentation\/designs\/exceptions\.md$/,
+    /^documentation\/designs\/(constitution|exceptions)\.md$/,
   ],
 };
 
 /**
  * What nobody has to read: tests and stories beside their source, generated
- * code, documents (an API report is none), and two files that hold little but
+ * code, documents (an API report is none, nor the constitution and its exceptions), and two files that hold little but
  * the number a release writes. It writes each nested package.json too: no list
  * has those, and what one takes in shows in pnpm-lock.yaml.
  */
 const SKIPPED =
-  /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api|\/exceptions)\.md$|^gradle\.properties$|\/Chart\.yaml$/;
+  /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api|\/constitution|\/exceptions)\.md$|^gradle\.properties$|\/Chart\.yaml$/;
 
 /** The reasons that lower a level, in the words a refusal prints. */
 export const LOWERED = ['only a move', 'only a rename', 'only comments'];
@@ -128,13 +128,17 @@ export function review({ files, body, bot }, version) {
       .matchAll(/^[ \t\d.>#-]*Review:(.*)$/gim),
   ].map(([, words]) => words.trim().toLowerCase());
   const line = said.at(-1);
-  const [, given] = /^(quick|deep) [0-9a-f]{7,40},? \d+\b/.exec(line) ?? [];
+  const [, given, findings] =
+    /^(quick|deep) [0-9a-f]{7,40},? (\d+)\b/.exec(line) ?? [];
   const needed = said.some(words => /^quick [0-9a-f]+,? 0*[1-9]/.test(words))
     ? 'deep'
     : level;
+  // The reader is gone by the time a patrol asks what was found.
+  const linked = !Number(findings) || /https:\/\/\S+/.test(line);
   const lowered = new RegExp(`^none,? (${LOWERED.join('|')})([.:]|$)`);
   const verdict =
-    level === 'none' || LEVELS.indexOf(given) >= LEVELS.indexOf(needed)
+    linked &&
+    (level === 'none' || LEVELS.indexOf(given) >= LEVELS.indexOf(needed))
       ? 'pass'
       : lowered.test(line)
         ? 'lowered'
@@ -153,21 +157,33 @@ export function review({ files, body, bot }, version) {
       `"Review: ${line}" takes the place of a ${level} review, and the patrol reads each. What asks for it:`,
       ...because,
     ],
-    refused: [
-      `This change asks for a ${level} review (CONTRIBUTING.md, "Who reviews"):`,
-      ...because,
-      line === undefined
-        ? 'Its body has no line that starts with "Review:", outside comments.'
-        : `Its body says "Review: ${line}".`,
-      needed === level
-        ? 'Once somebody who did not write it has read it, the body carries:'
-        : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
-      `Review: ${needed} <commit> <findings of medium or above>`,
-      'A change that is nothing but a move, a rename or comments carries one of these instead:',
-      ...LOWERED.map(reason => `Review: none ${reason}`),
-    ],
+    refused: linked
+      ? [
+          `This change asks for a ${level} review (CONTRIBUTING.md, "Who reviews"):`,
+          ...because,
+          line === undefined
+            ? 'Its body has no line that starts with "Review:", outside comments.'
+            : `Its body says "Review: ${line}".`,
+          needed === level
+            ? 'Once somebody who did not write it has read it, the body carries:'
+            : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
+          `Review: ${needed} <commit> <findings of medium or above> <link to the report, when there are any>`,
+          'A change that is nothing but a move, a rename or comments carries one of these instead:',
+          ...LOWERED.map(reason => `Review: none ${reason}`),
+        ]
+      : [
+          'Its review found something of medium or above. Post the report on the pull request and end the line with the link to it, since nobody can ask the reader later:',
+          `Review: ${given} <commit> ${findings} <link>`,
+        ],
   }[verdict].join('\n');
-  return { level, lines, verdict, message };
+  // How many findings the reader had, or undefined when nobody else read it.
+  return {
+    level,
+    lines,
+    verdict,
+    message,
+    findings: given && Number(findings),
+  };
 }
 
 /** KiB a rule file or a design page may have; the first that matches counts. */

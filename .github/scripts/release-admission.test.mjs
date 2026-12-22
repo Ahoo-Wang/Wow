@@ -864,27 +864,34 @@ const record = (days, extra) => ({
   ...extra,
 });
 
-test('the patrol refuses a week after 7 days and 100 merged fixes, whichever came last', () => {
+test('the patrol refuses a week after 7 days and 100 merged fixes, whichever came last, or after 28 days', () => {
   const merged = (count, days, subject = 'fix(runtime): x (#1)') =>
     Array.from({ length: count }, () => ({ date: daysAgo(days), subject }));
   for (const [name, patrols, commits, overdue] of [
     ['closed 13 days ago', [record(13)], merged(500, 12), false],
     ['closed 14 days ago', [record(14)], merged(500, 13), true],
     ['the newest counts', [record(3), record(40)], merged(500, 39), false],
-    ['99 fixes', [record(60)], merged(99, 59), false],
+    ['99 fixes', [record(34)], merged(99, 33), false],
+    ['no fix at all, for 35 days', [record(35)], [], true],
     [
       'the 100th merged 6 days ago',
-      [record(60)],
-      [...merged(1, 6), ...merged(99, 59)],
+      [record(34)],
+      [...merged(1, 6), ...merged(99, 33)],
       false,
     ],
     [
+      'one that left a question open is no patrol',
+      [record(2, { body: `x\n${PATROL.unanswered}` }), record(20)],
+      merged(500, 19),
+      true,
+    ],
+    [
       'only fixes count, and no update of a dependency',
-      [record(60)],
+      [record(34)],
       [
-        ...merged(300, 57, 'refactor(fix): x'),
-        ...merged(300, 58, 'fix(deps): update spring'),
-        ...merged(99, 59, 'fix(runtime)!: x'),
+        ...merged(300, 31, 'refactor(fix): x'),
+        ...merged(300, 32, 'fix(deps): update spring'),
+        ...merged(99, 33, 'fix(runtime)!: x'),
       ],
       false,
     ],

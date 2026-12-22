@@ -44,7 +44,7 @@ Do not track files under `document/` or `docs/superpowers/`. `docs/superpowers/`
 
 ### Durable documentation
 
-Durable documentation defines a current contract, architecture boundary, supported migration, operational procedure, or exact reference. Update its canonical page in place in the same pull request that changes the behavior; a fix corrects only the sentence it makes false. Public documentation changes keep the English and Chinese structure and technical meaning aligned.
+Durable documentation defines a current contract, architecture boundary, supported migration, operational procedure, or exact reference. Update its canonical page in place in the same pull request that changes the behavior; a fix corrects each sentence it makes false, and each it finds false on the way. Public documentation changes keep the English and Chinese structure and technical meaning aligned.
 
 ### Co-located documentation
 

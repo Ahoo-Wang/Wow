@@ -39,3 +39,7 @@ The decision this changes, with its page and heading, its issue or its number. I
 ## Recommendation
 
 What you would do, so that a "yes" is enough of an answer.
+
+## Answer
+
+<!-- Filled in by the session that hears it: what the owner decided and when, in English and not as a quotation. Then search the rule files, the design pages, the site, `typescript/` and `skills/` for the old words with `git grep`, and list each place here as a checkbox. The issue stays open until the last one is merged. -->
