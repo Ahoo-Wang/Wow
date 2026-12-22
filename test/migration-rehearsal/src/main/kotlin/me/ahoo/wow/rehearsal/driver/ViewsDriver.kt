@@ -510,7 +510,9 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         fun config(kind: String, seed: Int): String {
             val first = "c${seed % 7}"
             val second = "c${(seed + 3) % 7}"
-            val columns = """[{"field":"$first"},{"field":"$second"}]"""
+            // An analysis view's column names an alias, which V10 checks and 9.x did not.
+            val key = if (kind == "analysis") "alias" else "field"
+            val columns = """[{"$key":"$first"},{"$key":"$second"}]"""
             return when (kind) {
                 "analysis" ->
                     """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{}}"""

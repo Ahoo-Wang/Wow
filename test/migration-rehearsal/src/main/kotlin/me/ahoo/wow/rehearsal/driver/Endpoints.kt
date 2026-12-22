@@ -177,7 +177,7 @@ sealed class Endpoints(val base: URI) {
 
         /** The order's version and state, its access attributes included, read by a caller of the tenant. */
         fun accessState(order: OrderRef): Pair<Int, JsonNode>? {
-            val response = send(stateRequest(order, null), null, "GET")
+            val response = read(null, "GET") { stateRequest(order, null) }
             if (response.statusCode() != OK) {
                 return null
             }
@@ -187,13 +187,13 @@ sealed class Endpoints(val base: URI) {
 
         /** The status of a state read of [order] by a caller of [region]: 200 when the policy lets it read it, else 404. */
         fun stateStatus(order: OrderRef, region: String): Int =
-            send(stateRequest(order, region), null, "GET").statusCode()
+            read(null, "GET") { stateRequest(order, region) }.statusCode()
 
         /** How many of [order]'s streams an events query by a caller of [region] finds. */
         fun streams(order: OrderRef, region: String): Long {
             val filter = MAPPER.createObjectNode().put("op", "eq").put("field", "aggregateId").put("value", order.id)
             val body = MAPPER.createObjectNode().put("kind", "count").set("filter", filter)
-            val response = send(eventsRequest(order.tenant, region), MAPPER.writeValueAsString(body), "POST")
+            val response = read(MAPPER.writeValueAsString(body), "POST") { eventsRequest(order.tenant, region) }
             check(response.statusCode() == OK) {
                 "The events count of ${order.id}: http-${response.statusCode()} ${response.body()}"
             }
@@ -205,11 +205,26 @@ sealed class Endpoints(val base: URI) {
             val body = MAPPER.createObjectNode().put("kind", "list").put("limit", limit)
             body.putObject("filter").put("op", "match-all")
             body.putObject("projection").putArray("include").add("aggregateId")
-            val response = send(eventsRequest(tenant, region), MAPPER.writeValueAsString(body), "POST")
+            val response = read(MAPPER.writeValueAsString(body), "POST") { eventsRequest(tenant, region) }
             check(response.statusCode() == OK) {
                 "The events list of $tenant: http-${response.statusCode()} ${response.body()}"
             }
-            return buildList { MAPPER.readTree(response.body()).forEach { add(it.get("aggregateId").asString()) } }
+            val list = MAPPER.readTree(response.body()).get("list")
+            return buildList { list.forEach { add(it.get("aggregateId").asString()) } }
+        }
+
+        /**
+         * Sends a read, and again after the answer's `Retry-After` while it is a 429: the host's store already runs as
+         * many queries as it allows, and the driver asks more at once than a host's callers do.
+         */
+        private fun read(body: String?, method: String, request: () -> HttpRequest.Builder): HttpResponse<String> {
+            var response = send(request(), body, method)
+            repeat(BUSY_RETRIES) {
+                if (response.statusCode() != BUSY) return response
+                Thread.sleep(Duration.ofSeconds(response.headers().firstValueAsLong("Retry-After").orElse(1)))
+                response = send(request(), body, method)
+            }
+            return response
         }
 
         private fun stateRequest(order: OrderRef, region: String?): HttpRequest.Builder =
@@ -242,6 +257,8 @@ sealed class Endpoints(val base: URI) {
             const val TENANT = "X-Rehearsal-Tenant"
             const val OWNER = "X-Rehearsal-Owner"
             const val REGION = "X-Rehearsal-Region"
+            const val BUSY = 429
+            const val BUSY_RETRIES = 60
 
             /** The order's access attributes: fields of the V10 state, which 9.x kept as tags. */
             val ACCESS_FIELDS = listOf("region", "teams", "country", "province")

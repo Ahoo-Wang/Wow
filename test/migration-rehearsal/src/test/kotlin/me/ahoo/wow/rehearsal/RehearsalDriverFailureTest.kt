@@ -93,7 +93,7 @@ class RehearsalDriverFailureTest {
                 path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
                     exchange.reply(200, """{"count":2}""")
                 path == "/example/order/events/query" ->
-                    exchange.reply(200, """[{"aggregateId":"o-00000000"},{"aggregateId":"o-00000001"}]""")
+                    exchange.reply(200, LISTED)
                 path.endsWith("/state") -> exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
                 else -> exchange.reply(404, "{}")
             }
@@ -119,7 +119,7 @@ class RehearsalDriverFailureTest {
                 path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
                     exchange.reply(200, """{"count":2}""")
                 path == "/example/order/events/query" ->
-                    exchange.reply(200, """[{"aggregateId":"o-00000000"},{"aggregateId":"o-00000001"}]""")
+                    exchange.reply(200, LISTED)
                 path.endsWith("/state") -> exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
                 else -> exchange.reply(404, "{}")
             }
@@ -136,6 +136,31 @@ class RehearsalDriverFailureTest {
             val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
             exit.assert().describedAs("the step's log:\n$log").isEqualTo(1)
             log.assert().contains("\"tagged\":0").contains("\"failed\":0")
+        }
+    }
+
+    @Test
+    fun `access asks again when the host's store already runs as many queries as it allows`() {
+        val book = lines("access-busy-book.tsv", "o-00000000\tt0\tc-000000\tPAID\t2\t20")
+        val busy = AtomicInteger(2)
+        Stub { exchange ->
+            val path = exchange.requestURI.path
+            val body = exchange.requestBody.readBytes().decodeToString()
+            when {
+                path == "/example/order/events/query" && busy.getAndDecrement() > 0 -> {
+                    exchange.responseHeaders.add("Retry-After", "0")
+                    exchange.reply(429, """{"status":429,"code":"wow.query.busy"}""")
+                }
+                path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
+                    exchange.reply(200, """{"count":2}""")
+                path == "/example/order/events/query" ->
+                    exchange.reply(200, """{"list":[{"aggregateId":"o-00000000"}],"limited":false}""")
+                else -> exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
+            }
+        }.use { stub ->
+            val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
+            busy.get().assert().isLessThan(0)
         }
     }
 
@@ -433,5 +458,11 @@ class RehearsalDriverFailureTest {
             exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
             createBook.readLines().filter { it.isNotBlank() }.assert().hasSize(3)
         }
+    }
+
+    private companion object {
+        /** What a list query of the events answers. */
+        const val LISTED =
+            """{"list":[{"aggregateId":"o-00000000"},{"aggregateId":"o-00000001"}],"limited":false}"""
     }
 }
