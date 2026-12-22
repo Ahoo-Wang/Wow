@@ -46,7 +46,8 @@ import kotlin.time.Duration.Companion.seconds
  * - #8739: `tail(partition)` refuses a partition whose counter row is gone with the same message as `head`;
  * - #8760: a counter table dropped under a running node is refused cleanly as D529 specifies (thrown by an append
  *   alone, answered [AppendOutcome.Unwritable] for every stream in a group) instead of [AppendOutcome.Unknown];
- * - an append to a partition whose counter row alone is gone commits nothing (#8888): the row gives the sequence.
+ * - an append to a partition whose counter row alone is gone commits nothing (#8888): the row gives the sequence. It is
+ *   answered as a conflict, not refused by name as `head` and `tail` refuse the partition.
  */
 class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
     @Test
@@ -176,9 +177,11 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `an append to a partition without its counter row commits nothing, alone and in a group`(): Unit = runBlocking {
+    fun `an append to a partition without its counter row is a conflict that commits nothing`(): Unit = runBlocking {
         // The sequence comes from the counter's row, so without it no statement writes: neither the append alone nor a
-        // group's, bound as values or as arrays, of one partition or of several.
+        // group's, bound as values or as arrays, of one partition or of several. A statement that wrote nothing reads
+        // as a version refused, so the outcome is a conflict at the version the stream already follows: the caller is
+        // not told that the counter is gone, which MongoDB's append throws.
         listOf(PostgresBatches.ARRAYS_ABOVE, 0).forEach { arraysAbove ->
             val ctx = PostgresFixture.newContext("append-missing")
             val log = PostgresFixture.log(2, ctx, options = PostgresEventLogOptions(arraysAbove = arraysAbove))
@@ -188,11 +191,12 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
             val tables = PostgresEventLogTables(ctx)
             execute("DELETE FROM ${tables.partitions} WHERE partition = 0")
 
-            val outcomes = listOf(log.append(stream(held, 2)), log.append(stream(refIn(order, 0, "alone"), 1))) +
-                log.appendAll(listOf("a", "b").map { Append.of(stream(refIn(order, 0, it), 1)) })
-            outcomes.forEach { it.assert().isNotInstanceOf(AppendOutcome.Committed::class.java) }
+            log.append(stream(held, 2)).assert().isEqualTo(AppendOutcome.Conflict(1))
+            log.append(stream(refIn(order, 0, "alone"), 1)).assert().isEqualTo(AppendOutcome.Conflict(0))
+            log.appendAll(listOf("a", "b").map { Append.of(stream(refIn(order, 0, it), 1)) })
+                .assert().containsExactly(AppendOutcome.Conflict(0), AppendOutcome.Conflict(0))
             val across = log.appendAll(listOf(0, 1).map { Append.of(stream(refIn(order, it, "across"), 1)) })
-            across[0].assert().isNotInstanceOf(AppendOutcome.Committed::class.java)
+            across[0].assert().isEqualTo(AppendOutcome.Conflict(0))
             across[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
             count("SELECT count(*) FROM ${tables.aggregate(ORDER).log} WHERE partition = 0").assert().isOne()
