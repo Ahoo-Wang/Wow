@@ -41,6 +41,7 @@ import {
 } from './names';
 import { type Position, SchemaTypes, wordsOf } from './schemaTypes';
 import { collectEnumWordings } from './enums';
+import { mergeEqualTypes } from './equalTypes';
 import { knownValues } from './knownValues';
 import { serviceRouteModel } from './serviceRoutes';
 import { TextNumbers } from './textNumbers';
@@ -61,9 +62,11 @@ export function analyzeManifest(document: ManifestDocument): {
   warnings: string[];
 } {
   checkContexts(document);
-  const { manifest, warnings: unknown } = knownValues(document);
-  checkNames(manifest);
-  checkGeneratedNames(manifest);
+  const { manifest: known, warnings: unknown } = knownValues(document);
+  checkNames(known);
+  checkGeneratedNames(known);
+  const stateNames = stateTypeNames(known.contexts);
+  const manifest = mergeEqualTypes(known, stateNames);
   const types = new SchemaTypes(manifest.$defs ?? {});
   const contexts = manifest.contexts;
   const reach = new Map<string, string>();
@@ -89,16 +92,6 @@ export function analyzeManifest(document: ManifestDocument): {
     key => types.schemaOf(key) && !types.inlined(key),
   );
   const reserved = generatedNames(manifest);
-  // An aggregate's state keyed by its aggregate type (`<context>.<aggregate>`) is named `<Aggregate>State`.
-  const stateNames = new Map<string, string>();
-  for (const context of contexts) {
-    for (const aggregate of context.aggregates ?? []) {
-      const stateKey = schemaKey(aggregate.state.schema);
-      if (stateKey === `${context.name}.${aggregate.name}`) {
-        stateNames.set(stateKey, `${aggregateTypeName(aggregate)}State`);
-      }
-    }
-  }
   types.name([...keys].sort(compareNames), reserved, stateNames);
   // A type a caller sends that holds a read-only property, at any depth, is
   // declared again as its input, which leaves that property optional.
@@ -197,6 +190,25 @@ export function analyzeManifest(document: ManifestDocument): {
     },
     warnings: [...new Set([...unknown, ...types.warnings])],
   };
+}
+
+/**
+ * The names of the states of `contexts` by their keys: an aggregate's state,
+ * keyed by its aggregate type (`<context>.<aggregate>`), is `<Aggregate>State`.
+ */
+function stateTypeNames(
+  contexts: readonly ManifestContext[],
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const context of contexts) {
+    for (const aggregate of context.aggregates ?? []) {
+      const key = schemaKey(aggregate.state.schema);
+      if (key === `${context.name}.${aggregate.name}`) {
+        names.set(key, `${aggregateTypeName(aggregate)}State`);
+      }
+    }
+  }
+  return names;
 }
 
 /** The keys a caller of `context` sends: its commands' and lifecycle bodies, its routes' requests and parameters. */

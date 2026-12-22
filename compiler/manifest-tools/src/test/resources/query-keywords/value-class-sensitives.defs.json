@@ -1,4 +1,42 @@
 {
+  "shop.JavaIban" : {
+    "type" : "string",
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaIban"
+  },
+  "shop.ValueClassSensitivesTest.Box(shop.ValueClassSensitivesTest.Code)" : {
+    "type" : "object",
+    "properties" : {
+      "items" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
+        },
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      },
+      "one" : {
+        "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code",
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      }
+    },
+    "required" : [ "items", "one" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Box(me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code)"
+  },
+  "shop.ValueClassSensitivesTest.Code" : {
+    "type" : "string",
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
+  },
   "shop.plan" : {
     "type" : "object",
     "properties" : {
@@ -23,13 +61,13 @@
         "type" : "object",
         "properties" : {
           "box" : {
-            "$ref" : "#/$defs/shop.plan.Box(shop.plan.Code)"
+            "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Box(shop.ValueClassSensitivesTest.Code)"
           },
           "maybe" : {
             "anyOf" : [ {
               "type" : "null"
             }, {
-              "$ref" : "#/$defs/shop.plan.Code"
+              "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
             } ],
             "x-wow-sensitive" : {
               "level" : "confidential"
@@ -48,7 +86,7 @@
                   "anyOf" : [ {
                     "type" : "null"
                   }, {
-                    "$ref" : "#/$defs/shop.plan.Code"
+                    "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
                   } ]
                 },
                 "x-wow-sensitive" : {
@@ -63,7 +101,7 @@
                 "anyOf" : [ {
                   "type" : "null"
                 }, {
-                  "$ref" : "#/$defs/shop.plan.Code"
+                  "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
                 } ],
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -78,12 +116,12 @@
             "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Box(me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code?)"
           },
           "other" : {
-            "$ref" : "#/$defs/shop.plan.Box(shop.plan.Code)"
+            "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Box(shop.ValueClassSensitivesTest.Code)"
           },
           "sequence" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/shop.plan.Code"
+              "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
             },
             "x-wow-sensitive" : {
               "level" : "confidential"
@@ -154,7 +192,7 @@
               "entries" : {
                 "type" : "array",
                 "items" : {
-                  "$ref" : "#/$defs/shop.plan.Code"
+                  "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
                 },
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -171,7 +209,7 @@
           "byName" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/shop.plan.Code"
+              "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
             },
             "x-wow-sensitive" : {
               "level" : "confidential"
@@ -184,7 +222,7 @@
           "codes" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/shop.plan.Code"
+              "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
             },
             "x-wow-sensitive" : {
               "level" : "confidential"
@@ -217,7 +255,7 @@
               "array" : {
                 "type" : [ "array", "null" ],
                 "items" : {
-                  "$ref" : "#/$defs/shop.plan.JavaIban"
+                  "$ref" : "#/$defs/shop.JavaIban"
                 },
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -230,7 +268,7 @@
               "byName" : {
                 "type" : [ "object", "null" ],
                 "additionalProperties" : {
-                  "$ref" : "#/$defs/shop.plan.JavaIban"
+                  "$ref" : "#/$defs/shop.JavaIban"
                 },
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -243,7 +281,7 @@
               "list" : {
                 "type" : [ "array", "null" ],
                 "items" : {
-                  "$ref" : "#/$defs/shop.plan.JavaIban"
+                  "$ref" : "#/$defs/shop.JavaIban"
                 },
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -257,7 +295,7 @@
                 "anyOf" : [ {
                   "type" : "null"
                 }, {
-                  "$ref" : "#/$defs/shop.plan.JavaIban"
+                  "$ref" : "#/$defs/shop.JavaIban"
                 } ],
                 "x-wow-sensitive" : {
                   "level" : "confidential"
@@ -275,7 +313,7 @@
             "items" : {
               "type" : "array",
               "items" : {
-                "$ref" : "#/$defs/shop.plan.Code"
+                "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
               }
             },
             "x-wow-sensitive" : {
@@ -365,43 +403,5 @@
     },
     "required" : [ "base", "boxes", "cards", "containers", "getters", "model" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$ValueClassShapes"
-  },
-  "shop.plan.Box(shop.plan.Code)" : {
-    "type" : "object",
-    "properties" : {
-      "items" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/shop.plan.Code"
-        },
-        "x-wow-sensitive" : {
-          "level" : "confidential"
-        },
-        "x-wow-mask" : {
-          "keepPrefix" : 0,
-          "keepSuffix" : 0
-        }
-      },
-      "one" : {
-        "$ref" : "#/$defs/shop.plan.Code",
-        "x-wow-sensitive" : {
-          "level" : "confidential"
-        },
-        "x-wow-mask" : {
-          "keepPrefix" : 0,
-          "keepSuffix" : 0
-        }
-      }
-    },
-    "required" : [ "items", "one" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Box(me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code)"
-  },
-  "shop.plan.Code" : {
-    "type" : "string",
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
-  },
-  "shop.plan.JavaIban" : {
-    "type" : "string",
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaIban"
   }
 }

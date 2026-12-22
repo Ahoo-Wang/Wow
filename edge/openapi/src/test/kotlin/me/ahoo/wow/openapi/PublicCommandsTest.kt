@@ -16,8 +16,11 @@ package me.ahoo.wow.openapi
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
@@ -73,6 +76,51 @@ class PublicCommandsTest {
         schemas.keys.assert().doesNotContain("sample.Settle", "sample.Receipt").contains("sample.Item")
         // Without it, the document is the one of the Manifest without the command.
         written.assert().isEqualTo(document)
+    }
+
+    @Test
+    fun `an internal command two aggregates take should be left out under its class's key too, which a saga names`() {
+        val cart = MANIFEST.contexts.single().aggregates.first()
+        fun settle(owner: String) = command("Settle", Creation.NONE)
+            .copyWith(internal = true, schema = Manifest.schemaRef("$owner.Settle"))
+        val body = mapOf("type" to "object", CLASS_KEYWORD to "sample.api.Settle")
+        fun served(vararg routes: ServiceRouteManifest) = MANIFEST.copyWith(
+            contexts = MANIFEST.contexts.map { context ->
+                context.copyWith(
+                    aggregates = listOf(
+                        cart.copyWith(commands = cart.commands + settle("shop.cart")),
+                        cart.copyWith(name = "basket", commands = listOf(settle("shop.basket"))),
+                    ),
+                    subscriptions = listOf(
+                        SubscriptionManifest(
+                            name = "Settling.onCartCreated",
+                            kind = SubscriptionKind.SAGA,
+                            source = SubscriptionSource("shop", listOf("cart")),
+                            function = FunctionManifest(FunctionKind.SAGA, "shop", "Settling", "onCartCreated"),
+                            derives = listOf(Manifest.schemaRef("shop.Settle")),
+                        ),
+                    ),
+                    routes = routes.toList(),
+                )
+            },
+            defs = MANIFEST.defs + listOf("shop.cart.Settle", "shop.basket.Settle", "shop.Settle").associateWith { body },
+        )
+
+        fun schemas(manifest: Manifest): Set<String> {
+            val written = ManifestOpenApi.write(manifest)
+            OpenApiChecks.check(written)
+            @Suppress("UNCHECKED_CAST")
+            return ((written["components"] as Map<String, Any?>)["schemas"] as Map<String, Any?>).keys
+        }
+        schemas(served()).assert().doesNotContain("shop.cart.Settle", "shop.basket.Settle", "shop.Settle")
+
+        // A public route that answers the class refers to it, as any value does.
+        val route = ServiceRouteManifest(
+            name = "last-settled",
+            route = RouteManifest("GET", "/shop/last-settled"),
+            response = Manifest.refSchema("shop.Settle"),
+        )
+        schemas(served(route)).assert().doesNotContain("shop.cart.Settle", "shop.basket.Settle").contains("shop.Settle")
     }
 
     @Test

@@ -1,9 +1,29 @@
 {
+  "shop.QueryKeywordsTest.Address" : {
+    "type" : "object",
+    "properties" : {
+      "city" : {
+        "type" : "string"
+      },
+      "street" : {
+        "type" : "string",
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      }
+    },
+    "required" : [ "city", "street" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
       "address" : {
-        "$ref" : "#/$defs/shop.order.Address"
+        "$ref" : "#/$defs/shop.QueryKeywordsTest.Address"
       },
       "backupPhone" : {
         "type" : "string",
@@ -127,7 +147,7 @@
         "anyOf" : [ {
           "type" : "null"
         }, {
-          "$ref" : "#/$defs/shop.order.Address"
+          "$ref" : "#/$defs/shop.QueryKeywordsTest.Address"
         } ],
         "x-wow-alias" : [ "state.deliverTo" ]
       },
@@ -166,25 +186,5 @@
     },
     "required" : [ "address", "backupPhone", "buyer", "buyerId", "createdAt", "currency", "lines", "note", "paid", "password", "phone", "placedAt", "productIds", "rate", "timeout", "tip", "token", "total" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$OrderState"
-  },
-  "shop.order.Address" : {
-    "type" : "object",
-    "properties" : {
-      "city" : {
-        "type" : "string"
-      },
-      "street" : {
-        "type" : "string",
-        "x-wow-sensitive" : {
-          "level" : "confidential"
-        },
-        "x-wow-mask" : {
-          "keepPrefix" : 0,
-          "keepSuffix" : 0
-        }
-      }
-    },
-    "required" : [ "city", "street" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
   }
 }

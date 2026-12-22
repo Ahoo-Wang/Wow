@@ -37,7 +37,8 @@ import me.ahoo.wow.api.wire.WireNames
  *   command never takes a system name, nor a system command a domain one;
  * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules),
  *   compared after resolving `$ref`s into each fragment's own `$defs` so a nested type inlined in one fragment and
- *   referenced in another does not conflict (#8433);
+ *   referenced in another does not conflict (#8433); a key that is one class in one and another class in the other is
+ *   two classes of one name in a context, told so;
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
  *   names a service route once, and a service route lists a parameter once per name and location (a path variable
@@ -93,7 +94,7 @@ object ManifestMerger {
         conflicts += fragments.flatMap(::frameworkErrorConflicts)
 
         val defs = SchemaEquivalence.mergeDefs(fragments) { key, previous, current ->
-            conflicts += "schema $key differs between $previous and $current"
+            conflicts += SchemaEquivalence.conflictOf(key, previous, current)
         }
         if (conflicts.isNotEmpty()) {
             throw ManifestConflictException(conflicts)

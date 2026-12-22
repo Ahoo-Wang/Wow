@@ -152,6 +152,27 @@ class SchemaEquivalenceTest {
         }.conflicts.assert().containsExactly("schema sample.Address differs between :a and :b")
     }
 
+    @Test
+    fun `a key two modules give two classes should name both classes and what to do`() {
+        val route = ServiceRouteManifest(
+            name = "quote",
+            route = RouteManifest("GET", "/shop/quote"),
+            response = Manifest.refSchema("shop.Money"),
+        )
+        fun money(type: String) = mapOf("shop.Money" to mapOf("type" to "object", CLASS_KEYWORD to type))
+        val domain = ManifestFragment(":domain", Manifests.fragment("shop", defs = money("a.Money")))
+        val server = ManifestFragment(
+            ":server",
+            Manifest(contexts = listOf(ContextManifest("shop", routes = listOf(route))), defs = money("b.Money")),
+        )
+        assertThrows<ManifestConflictException> { ManifestMerger.merge(listOf(domain, server)) }
+            .conflicts.assert().containsExactly(
+                "schema shop.Money is a.Money in :domain and b.Money in :server, two classes of one name in a " +
+                    "context: $SAME_NAME_ADVICE",
+            )
+        SAME_NAME_ADVICE.assert().contains("@Name")
+    }
+
     private fun peerContract(
         context: String,
         aggregate: String,

@@ -26,6 +26,15 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @InternalWowApi
 const val CLASS_KEYWORD: String = "x-wow-class"
 
+/**
+ * What to do about two classes of a context whose schemas would have one key of `$defs`, which a module's build and the
+ * merge of two modules refuse alike: a key says what its definition is, so nothing numbers the second.
+ */
+@InternalWowApi
+const val SAME_NAME_ADVICE: String = "give one of the two another name with @Name, on the class or on one that encloses " +
+    "it (a state is keyed by its aggregate, so name the other one); when neither is yours to name, hold a type of your " +
+    "own in place of one of them."
+
 /** The JVM binary class name of the schema [key] in [defs] (`x-wow-class`), or null when absent. */
 @InternalWowApi
 fun classNameOf(key: String, defs: Map<String, Any?>): String? =

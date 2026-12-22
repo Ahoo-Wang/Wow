@@ -14,7 +14,7 @@
 package me.ahoo.wow.api.annotation
 
 /**
- * The name of an aggregate, a processor, a command or an event, in place of the one derived
+ * The name of an aggregate, a processor, a command, an event or a class they hold, in place of the one derived
  * from the class's simple name: a letter followed by letters, digits, `_` and `-` (`[A-Za-z][A-Za-z0-9_-]*`).
  * Commands and events are typed `context.aggregate.Name`.
  *
@@ -28,6 +28,12 @@ package me.ahoo.wow.api.annotation
  * On a subscription handler (an [OnEvent], [OnRejected], [OnCommitted] or [OnSchedule] function), it is the handler's
  * name in its subscription, `processor.name`, in place of the function's: the subscription, its checkpoint and its
  * executions keep that name, so renaming the function with `@Name("<its former name>")` keeps the subscription.
+ *
+ * On any other class a state, a command, an event or a service route holds (a value, an enumeration, a subtype), it is
+ * the class's name among the Manifest's schemas, `context.Name`, and so in the documents and the clients generated from
+ * them, in place of its simple name after the name of the class that encloses it (`context.Payment.Card`); a class it
+ * encloses is named after it. The build refuses two such classes of one name in a context: this names one apart. The
+ * JSON says nothing of it: a subtype's type id stays the one Jackson's annotations give.
  *
  * A parameter's dependency is named by [DependencyName], not by this.
  *

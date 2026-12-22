@@ -122,12 +122,12 @@ class SharedValueMergeTest {
     fun `completing two fragments with shared value types where one inlines nested types and the other refs them should merge`() {
         val domain = domainFragment()
         val server = serverFragment()
-        val nestedKeys = listOf("shop.Money", "shop.Insurance", "shop.Status", "shop.Tier")
+        val nestedKeys = listOf("$KEY.Money", "$KEY.Insurance", "$KEY.Status", "$KEY.Tier")
 
         // Confirm the #8433 trigger: both fragments define `shop.Address` with different raw shapes (inlined vs $ref).
-        domain.defs.keys.assert().contains("shop.Address").doesNotContain(*nestedKeys.toTypedArray())
-        server.defs.keys.assert().contains("shop.Address", *nestedKeys.toTypedArray())
-        domain.defs["shop.Address"].assert().isNotEqualTo(server.defs["shop.Address"])
+        domain.defs.keys.assert().contains("$KEY.Address").doesNotContain(*nestedKeys.toTypedArray())
+        server.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
+        domain.defs["$KEY.Address"].assert().isNotEqualTo(server.defs["$KEY.Address"])
 
         val mergedAB = ManifestMerger.merge(
             listOf(
@@ -143,8 +143,13 @@ class SharedValueMergeTest {
         )
 
         mergedAB.assert().isEqualTo(mergedBA)
-        mergedAB.defs["shop.Address"].assert().isEqualTo(server.defs["shop.Address"])
-        mergedAB.defs.keys.assert().contains("shop.Address", *nestedKeys.toTypedArray())
+        mergedAB.defs["$KEY.Address"].assert().isEqualTo(server.defs["$KEY.Address"])
+        mergedAB.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
         mergedAB.danglingSchemaRefs.assert().isEmpty()
+    }
+
+    private companion object {
+        /** What precedes a class of this file in its key. */
+        const val KEY = "shop.SharedValueMergeTest"
     }
 }

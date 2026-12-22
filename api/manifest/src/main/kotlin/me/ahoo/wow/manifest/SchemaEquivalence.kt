@@ -63,9 +63,8 @@ internal object SchemaEquivalence {
     )
 
     private class DefEntry(
-        val source: String,
+        val fragment: ManifestFragment,
         val schema: Any?,
-        val defs: Map<String, Any?>,
         val refCount: Int,
     )
 
@@ -76,13 +75,13 @@ internal object SchemaEquivalence {
 
     /**
      * Merges the `$defs` of [fragments] sorted by key, reporting each semantic conflict to [onConflict] with the key,
-     * the previous source and the conflicting fragment's source. When two fragments declare semantically equivalent
+     * the fragment that defined it first and the one that conflicts. When two fragments declare semantically equivalent
      * definitions for one key, keeps the one with more defined `$ref`s (breaking ties by source name), so the result
      * is independent of fragment order and preserves every referenced definition.
      */
     fun mergeDefs(
         fragments: List<ManifestFragment>,
-        onConflict: (key: String, previousSource: String, currentSource: String) -> Unit,
+        onConflict: (key: String, previous: ManifestFragment, current: ManifestFragment) -> Unit,
     ): Map<String, Any?> {
         val entries = LinkedHashMap<String, DefEntry>()
         fragments.forEach { fragment ->
@@ -90,18 +89,34 @@ internal object SchemaEquivalence {
             fragmentDefs.forEach { (key, schema) ->
                 val existing = entries[key]
                 if (existing == null) {
-                    entries[key] = DefEntry(fragment.source, schema, fragmentDefs, definedRefCount(schema, fragmentDefs))
-                } else if (!equivalent(existing.schema, existing.defs, schema, fragmentDefs)) {
-                    onConflict(key, existing.source, fragment.source)
+                    entries[key] = DefEntry(fragment, schema, definedRefCount(schema, fragmentDefs))
+                } else if (!equivalent(existing.schema, existing.fragment.manifest.defs, schema, fragmentDefs)) {
+                    onConflict(key, existing.fragment, fragment)
                 } else {
                     val refs = definedRefCount(schema, fragmentDefs)
-                    if (refs > existing.refCount || (refs == existing.refCount && fragment.source < existing.source)) {
-                        entries[key] = DefEntry(fragment.source, schema, fragmentDefs, refs)
+                    val first = existing.fragment.source
+                    if (refs > existing.refCount || (refs == existing.refCount && fragment.source < first)) {
+                        entries[key] = DefEntry(fragment, schema, refs)
                     }
                 }
             }
         }
         return entries.mapValuesTo(sortedMapOf()) { it.value.schema }
+    }
+
+    /**
+     * What two modules' fragments [previous] and [current] do not agree on under one [key]: which class it is, when they
+     * name two, which neither module's build sees alone; else how the one class is described.
+     */
+    fun conflictOf(key: String, previous: ManifestFragment, current: ManifestFragment): String {
+        val classes = listOf(previous, current).mapNotNull { fragment ->
+            classNameOf(key, fragment.manifest.defs)?.let { it to fragment.source }
+        }
+        if (classes.distinctBy { it.first }.size < 2) {
+            return "schema $key differs between ${previous.source} and ${current.source}"
+        }
+        return "schema $key is ${classes.joinToString(" and ") { (type, source) -> "$type in $source" }}, two classes " +
+            "of one name in a context: $SAME_NAME_ADVICE"
     }
 
     /** Whether [left] (in [leftDefs]) and [right] (in [rightDefs]) describe the same schema after resolving `$ref`s. */

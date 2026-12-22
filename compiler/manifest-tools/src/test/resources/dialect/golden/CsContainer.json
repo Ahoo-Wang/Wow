@@ -1,17 +1,31 @@
 {
+  "shop.CsBean" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : "string"
+      },
+      "b" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "a", "b" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
       "array" : {
         "type" : "array",
         "items" : {
-          "$ref" : "#/$defs/shop.order.CsBean"
+          "$ref" : "#/$defs/shop.CsBean"
         }
       },
       "beans" : {
         "type" : "array",
         "items" : {
-          "$ref" : "#/$defs/shop.order.CsBean"
+          "$ref" : "#/$defs/shop.CsBean"
         }
       },
       "counts" : {
@@ -50,19 +64,5 @@
     },
     "required" : [ "array", "beans", "counts", "indexed", "ints", "names", "tags" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.CsContainer"
-  },
-  "shop.order.CsBean" : {
-    "type" : "object",
-    "properties" : {
-      "a" : {
-        "type" : "string"
-      },
-      "b" : {
-        "type" : "integer",
-        "format" : "int32"
-      }
-    },
-    "required" : [ "a", "b" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
   }
 }

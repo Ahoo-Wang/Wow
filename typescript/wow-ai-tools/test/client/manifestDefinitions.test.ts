@@ -148,7 +148,7 @@ describe('a value spelled like a reference is that value (#7798)', () => {
 
 describe('a keyword beside a $ref holds together with the definition (#6286)', () => {
   // `{ $ref: Node-1, type, properties: { type }, required: ['type'] }`.
-  const NODE = 'tools.order.Node-2';
+  const NODE = 'tools.ShapeTree.Node-2';
 
   it('shows the fields of the definition and the ones beside it', async () => {
     const command = await shown(DEFS, NODE);
@@ -197,7 +197,7 @@ describe('a deep definition is read whole', () => {
 
   it('shows a recursive definition once, and refers to it below', async () => {
     const board = await shown(DEFS, 'tools.order.WriterShapes');
-    const tree = { $ref: '#/$defs/tools.order.ShapeTree' };
+    const tree = { $ref: '#/$defs/tools.ShapeTree' };
     const node = at(board, 'properties', 'tree', 'anyOf', 1);
     expect(at(node, 'allOf', 0, 'properties', 'children')).toEqual({
       type: 'array',
@@ -284,7 +284,9 @@ describe('a computed property is not asked of a caller (D460)', () => {
   // No definition of the writer's requires a name beside the reference that
   // computes it: these are the test's own, over one that does.
   it('is not required beside the definition that computes it', async () => {
-    const reference = { $ref: '#/$defs/tools.order.Product' };
+    const reference = {
+      $ref: '#/$defs/tools.TypeScriptManifestDefinitionsTest.Product',
+    };
     const required = ['searchCode', 'code'];
     for (const labelled of [
       { ...reference, required },

@@ -48,6 +48,7 @@ import me.ahoo.wow.manifest.withoutClassNames
 import me.ahoo.wow.openapi.ManifestOpenApi
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.net.URLClassLoader
 
 /**
@@ -117,7 +118,7 @@ class NeutralSchemaKeysTest {
             "bank.account",
             "bank.account.Deposit",
             "bank.account.Deposited",
-            "bank.account.Note"
+            "bank.Note"
         )
         beta.defs.keys.assert().isEqualTo(alpha.defs.keys)
         alpha.defs.keys.filter { "alpha" in it || "beta" in it }.assert().isEmpty()
@@ -184,7 +185,7 @@ class NeutralSchemaKeysTest {
     }
 
     @Test
-    fun `nested, shared, @Name, parameterized, colliding, route and system command schemas get neutral keys`() {
+    fun `nested, shared, @Name, parameterized, route and system command schemas get neutral keys`() {
         val fragment = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -226,19 +227,19 @@ class NeutralSchemaKeysTest {
         completed.defs.keys.assert().contains(
             "shop.cart",
             "shop.invoice",
-            "shop.SharedMoney",
-            "shop.cart.MoneyAmount",
-            "shop.cart.Page(String?)",
-            "shop.cart.FirstGroup.Item",
-            "shop.cart.SecondGroup.Item",
-            "shop.RouteReply",
+            "shop.NeutralSchemaKeysTest.SharedMoney",
+            "shop.MoneyAmount",
+            "shop.NeutralSchemaKeysTest.Page(String?)",
+            "shop.NeutralSchemaKeysTest.FirstGroup.Item",
+            "shop.NeutralSchemaKeysTest.SecondGroup.Item",
+            "shop.NeutralSchemaKeysTest.RouteReply",
             Lifecycle.TRANSFER_OWNER,
         ).doesNotContain(TransferOwner::class.java.name)
         // Collapsing the system command alias leaves the direct object schema under wow.lifecycle.TransferOwner.
         (completed.defs.getValue(Lifecycle.TRANSFER_OWNER) as Map<*, *>)["type"].assert().isEqualTo("object")
     }
 
-    private fun collisionFragment(): Manifest = Manifest(
+    private fun twoContexts(): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
                 name = "shop",
@@ -275,18 +276,17 @@ class NeutralSchemaKeysTest {
     )
 
     @Test
-    fun `disambiguates collisions by reaching root, enclosing class, and numeric suffix, and rewrites route params`() {
+    fun `each context keys what it holds, an argument is named as its class, and route params are rewritten`() {
         val defs = mapOf<String, Map<String, Any?>>(
             "a.OrderState" to mapOf(
                 "type" to "object",
                 "properties" to mapOf(
-                    "t1" to mapOf("\$ref" to schemaRef("p1.Tag")),
-                    "t2" to mapOf("\$ref" to schemaRef("p2.Tag")),
-                    "t3" to mapOf("\$ref" to schemaRef("p3.Tag")),
+                    "tag" to mapOf("\$ref" to schemaRef("p1.Tag")),
                     "shared" to mapOf("\$ref" to schemaRef("common.Currency")),
                     "pair" to mapOf(
                         "\$ref" to schemaRef("p1.Pair(p1.Box(p1.Tag),me.ahoo.wow.api.lifecycle.TransferOwner?)"),
                     ),
+                    "page" to mapOf("\$ref" to schemaRef("p1.Page(java.util.List(p1.Outer\$Inner?),a.Place,a.Uses)")),
                 ),
             ),
             "b.InvoiceState" to mapOf(
@@ -299,42 +299,42 @@ class NeutralSchemaKeysTest {
             ),
             "a.Amend" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p2.Item"))),
+                "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p1.Item"))),
             ),
             "p1.Item" to mapOf("type" to "object"),
-            "p2.Item" to mapOf("type" to "object"),
             "p1.Tag" to mapOf("type" to "object"),
-            "p2.Tag" to mapOf("type" to "object"),
-            "p3.Tag" to mapOf("type" to "object"),
             "common.Currency" to mapOf("type" to "string"),
             "a.OrderKind" to mapOf("type" to "string", "enum" to listOf("STANDARD")),
             "p1.Box(p1.Tag)" to mapOf("type" to "object"),
+            "p1.Page(java.util.List(p1.Outer\$Inner?),a.Place,a.Uses)" to mapOf("type" to "object"),
             "p1.Pair(p1.Box(p1.Tag),me.ahoo.wow.api.lifecycle.TransferOwner?)" to mapOf(
                 "type" to "object",
                 "properties" to mapOf("first" to mapOf("\$ref" to schemaRef("p1.Box(p1.Tag)"))),
             ),
         )
-        val rewritten = NeutralSchemaKeys.rewrite(collisionFragment(), defs) { null }.manifest
-        rewritten.defs.keys.assert().contains(
+        val rewritten = NeutralSchemaKeys.rewrite(twoContexts(), defs) { null }
+        rewritten.defs.keys.assert().containsExactlyInAnyOrder(
             "shop.order",
             "shop.order.Place",
             "shop.order.Amend",
-            "shop.order.Place.Item",
-            "shop.order.Amend.Item",
-            "shop.order.Tag",
-            "shop.order.Tag_2",
-            "shop.order.Tag_3",
-            "billing.Currency",
+            "shop.Item",
+            "shop.Tag",
+            "shop.Currency",
             "shop.OrderKind",
-            "shop.order.Box(shop.order.Tag)",
-            "shop.order.Pair(shop.order.Box(shop.order.Tag),wow.lifecycle.TransferOwner?)",
+            "shop.Box(shop.Tag)",
+            "shop.Pair(shop.Box(shop.Tag),wow.lifecycle.TransferOwner?)",
+            // An argument no definition holds (`a.Uses`, written in place) is named as it would be defined.
+            "shop.Page(List(shop.Outer.Inner?),shop.order.Place,shop.Uses)",
+            "billing.invoice",
+            "billing.Currency",
         )
+        rewritten.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
         val routeParam = rewritten.contexts.first { it.name == "shop" }.routes.single().parameters.single()
         routeParam.schema.assert().isEqualTo(mapOf("\$ref" to schemaRef("shop.OrderKind")))
     }
 
     @Test
-    fun `keeps non-alias system schemas and leaves unresolved refs untouched`() {
+    fun `keys a system command by its name and leaves unresolved refs untouched`() {
         val fragment = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -365,13 +365,12 @@ class NeutralSchemaKeysTest {
                 "type" to "object",
                 "properties" to mapOf("ext" to mapOf("\$ref" to schemaRef("missing.Type"))),
             ),
-            "wow.custom.Single" to mapOf("type" to "object"),
-            "wow.custom.ExternalRef" to mapOf("\$ref" to "https://example.com/schema"),
-            "wow.custom.OtherRef" to mapOf("\$ref" to schemaRef("a.OrderState")),
             TransferOwner::class.java.name to mapOf("type" to "object"),
         )
-        val rewritten = NeutralSchemaKeys.rewrite(fragment, defs) { null }.manifest
-        rewritten.defs.keys.assert().contains("shop.order", Lifecycle.TRANSFER_OWNER, "wow.custom.Single")
+        val rewritten = NeutralSchemaKeys.rewrite(fragment, defs) { null }
+        rewritten.defs.keys.assert().containsExactlyInAnyOrder("shop.order", Lifecycle.TRANSFER_OWNER)
+        rewritten.contexts.single().aggregates.single().commands.single().schema
+            .assert().isEqualTo(schemaRef(Lifecycle.TRANSFER_OWNER))
         val sub = rewritten.contexts.single().subscriptions.single()
         sub.source.eventSchemas.assert().containsExactly(schemaRef("missing.Event"))
         sub.derives.assert().containsExactly(schemaRef("missing.Cmd"), "shop.order.Direct")
@@ -442,15 +441,17 @@ class NeutralSchemaKeysTest {
     }
 
     @Test
-    fun `hoists shared command and event classes across aggregates in a context to context level`() {
+    fun `a command or an event class shared across aggregates is a definition of each`() {
         val alpha = compileContractTemplates("alpha.infra")
         val beta = compileContractTemplates("beta.contracts")
 
-        alpha.defs.keys.assert().contains(
+        alpha.defs.keys.filterNot { it.startsWith("wow.") }.assert().containsExactlyInAnyOrder(
             "infra.purchase_contract_template",
             "infra.sales_contract_template",
-            "infra.CreateContractTemplate",
-            "infra.ContractTemplateCreated",
+            "infra.purchase_contract_template.CreateContractTemplate",
+            "infra.sales_contract_template.CreateContractTemplate",
+            "infra.purchase_contract_template.ContractTemplateCreated",
+            "infra.sales_contract_template.ContractTemplateCreated",
             "infra.ContractClause",
             "infra.purchase_contract_template.ApprovePurchaseTemplate",
             "infra.purchase_contract_template.PurchaseTemplateApproved",
@@ -458,68 +459,41 @@ class NeutralSchemaKeysTest {
             "infra.purchase_contract_template.Archived",
             "infra.sales_contract_template.Archive",
             "infra.sales_contract_template.Archived",
-        ).doesNotContain(
-            "infra.purchase_contract_template.CreateContractTemplate",
-            "infra.sales_contract_template.CreateContractTemplate",
-            "infra.purchase_contract_template.ContractTemplateCreated",
-            "infra.sales_contract_template.ContractTemplateCreated",
         )
         beta.defs.keys.assert().isEqualTo(alpha.defs.keys)
 
         val infra = alpha.contexts.single()
-        val purchase = infra.aggregates.single { it.name == "purchase_contract_template" }
-        val sales = infra.aggregates.single { it.name == "sales_contract_template" }
-        purchase.commands.single { it.name == "CreateContractTemplate" }.schema
-            .assert().isEqualTo(schemaRef("infra.CreateContractTemplate"))
-        sales.commands.single { it.name == "CreateContractTemplate" }.schema
-            .assert().isEqualTo(schemaRef("infra.CreateContractTemplate"))
-        purchase.events.single { it.name == "ContractTemplateCreated" }.schema
-            .assert().isEqualTo(schemaRef("infra.ContractTemplateCreated"))
-        sales.events.single { it.name == "ContractTemplateCreated" }.schema
-            .assert().isEqualTo(schemaRef("infra.ContractTemplateCreated"))
-        purchase.commands.single { it.name == "Archive" }.schema
-            .assert().isEqualTo(schemaRef("infra.purchase_contract_template.Archive"))
-        sales.commands.single { it.name == "Archive" }.schema
-            .assert().isEqualTo(schemaRef("infra.sales_contract_template.Archive"))
+        infra.aggregates.forEach { aggregate ->
+            val commands = aggregate.commands.filterNot { it.system }.associate { it.name to it.schema }
+            val events = aggregate.events.associate { it.name to it.schema }
+            (commands + events).forEach { (name, schema) ->
+                schema.assert().isEqualTo(schemaRef("infra.${aggregate.name}.$name"))
+            }
+        }
 
         ManifestCompatibility.compare(alpha, beta).changes.assert().isEmpty()
     }
 
-    private fun sharedEdgeCaseAggregate(
-        name: String,
-        stateClass: String,
-        divergentDesc: String,
-        renamedCommand: String,
-    ): AggregateManifest = AggregateManifest(
-        name = name,
-        state = StateManifest(schemaRef(stateClass)),
-        commands = listOf(
-            CommandManifest("CreateContractTemplate", schema = schemaRef("a.CreateTemplate"), description = "Create"),
-            CommandManifest("DivergentDesc", schema = schemaRef("a.DivergentDesc"), description = divergentDesc),
-            CommandManifest(renamedCommand, schema = schemaRef("a.DivergentName")),
-            CommandManifest("PreExistingCollision", schema = schemaRef("a.SharedColliding")),
-            CommandManifest("SharedUnresolved", schema = schemaRef("a.UnresolvedShared")),
-        ),
-        events = listOf(EventManifest("ContractTemplateCreated", schema = schemaRef("a.TemplateCreated"))),
-    )
+    private fun sharingAggregate(name: String, stateClass: String, description: String, renamed: String) =
+        AggregateManifest(
+            name = name,
+            state = StateManifest(schemaRef(stateClass)),
+            commands = listOf(
+                CommandManifest("CreateTemplate", schema = schemaRef("a.CreateTemplate"), description = "Create"),
+                CommandManifest("DivergentDesc", schema = schemaRef("a.DivergentDesc"), description = description),
+                CommandManifest(renamed, schema = schemaRef("a.DivergentName")),
+                CommandManifest("SharedUnresolved", schema = schemaRef("a.UnresolvedShared")),
+            ),
+            events = listOf(EventManifest("TemplateCreated", schema = schemaRef("a.TemplateCreated"))),
+        )
 
-    private fun sharedEdgeCaseFragment(): Manifest = Manifest(
+    private fun sharingFragment(): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
                 name = "infra",
                 aggregates = listOf(
-                    sharedEdgeCaseAggregate(
-                        "purchase_contract_template",
-                        "a.PurchaseState",
-                        "Purchase desc",
-                        "RenamedA",
-                    ),
-                    sharedEdgeCaseAggregate(
-                        "sales_contract_template",
-                        "a.SalesState",
-                        "Sales desc",
-                        "RenamedB",
-                    ),
+                    sharingAggregate("purchase_contract_template", "a.PurchaseState", "Purchase desc", "RenamedA"),
+                    sharingAggregate("sales_contract_template", "a.SalesState", "Sales desc", "RenamedB"),
                 ),
                 subscriptions = listOf(
                     SubscriptionManifest(
@@ -532,63 +506,60 @@ class NeutralSchemaKeysTest {
                 ),
             ),
         ),
-        defs = mapOf("infra.PreExistingCollision" to mapOf("type" to "string")),
+        defs = mapOf("infra.Kept" to mapOf("type" to "string")),
     )
 
-    private fun sharedEdgeCaseDefs(): Map<String, Map<String, Any?>> = mapOf(
+    private fun sharedDefs(): Map<String, Map<String, Any?>> = mapOf(
         "a.PurchaseState" to mapOf("type" to "object"),
         "a.SalesState" to mapOf("type" to "object"),
         "a.CreateTemplate" to mapOf(
             "type" to "object",
-            "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p1.Item"))),
+            "properties" to mapOf(
+                "item" to mapOf("\$ref" to schemaRef("p1.Item")),
+                "kept" to mapOf("\$ref" to schemaRef("infra.Kept")),
+            ),
         ),
         "a.TemplateCreated" to mapOf(
             "type" to "object",
-            "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p2.Item"))),
+            "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p1.Item"))),
         ),
         "a.DivergentDesc" to mapOf("type" to "object"),
         "a.DivergentName" to mapOf("type" to "object"),
-        "a.SharedColliding" to mapOf("type" to "object"),
         "p1.Item" to mapOf("type" to "object"),
-        "p2.Item" to mapOf("type" to "object"),
     )
 
     @Test
-    fun `handles shared command and event edge cases for descriptions, names, collisions and subscriptions`() {
-        val rewritten = NeutralSchemaKeys.rewrite(sharedEdgeCaseFragment(), sharedEdgeCaseDefs()) { null }.manifest
-        rewritten.defs.keys.assert().contains(
-            "infra.CreateContractTemplate",
-            "infra.ContractTemplateCreated",
-            "infra.CreateContractTemplate.Item",
-            "infra.ContractTemplateCreated.Item",
-            "infra.PreExistingCollision",
-            "infra.PreExistingCollision_2",
-            "infra.purchase_contract_template.DivergentDesc",
-            "infra.sales_contract_template.DivergentDesc",
-            "infra.purchase_contract_template.RenamedA",
-            "infra.sales_contract_template.RenamedB",
-        ).doesNotContain(
-            "infra.purchase_contract_template.CreateContractTemplate",
-            "infra.sales_contract_template.CreateContractTemplate",
-            "infra.Item",
-            "infra.Item_2",
-            "infra.DivergentDesc",
-            "infra.RenamedA",
-            "infra.RenamedB",
+    fun `a shared payload is described by each entry, and by its class only where a member names it so`() {
+        val rewritten = NeutralSchemaKeys.rewrite(sharingFragment(), sharedDefs()) { null }
+        val each = listOf("infra.purchase_contract_template", "infra.sales_contract_template")
+        rewritten.defs.keys.assert().containsExactlyInAnyOrderElementsOf(
+            each + each.flatMap { listOf("$it.CreateTemplate", "$it.TemplateCreated", "$it.DivergentDesc") } +
+                listOf("${each[0]}.RenamedA", "${each[1]}.RenamedB") +
+                // The saga names these two by their classes, which two aggregates take.
+                listOf("infra.CreateTemplate", "infra.TemplateCreated", "infra.Item", "infra.Kept"),
         )
-        (rewritten.defs.getValue("infra.purchase_contract_template.DivergentDesc") as Map<*, *>)["description"]
-            .assert().isEqualTo("Purchase desc")
-        (rewritten.defs.getValue("infra.sales_contract_template.DivergentDesc") as Map<*, *>)["description"]
-            .assert().isEqualTo("Sales desc")
+        fun described(key: String) = (rewritten.defs.getValue(key) as Map<*, *>)["description"]
+        described("${each[0]}.DivergentDesc").assert().isEqualTo("Purchase desc")
+        described("${each[1]}.DivergentDesc").assert().isEqualTo("Sales desc")
+        described("${each[0]}.CreateTemplate").assert().isEqualTo("Create")
+        described("infra.CreateTemplate").assert().isNull()
         val infra = rewritten.contexts.single()
         infra.aggregates.forEach { aggregate ->
-            aggregate.commands.single { it.name == "PreExistingCollision" }.schema
-                .assert().isEqualTo(schemaRef("infra.PreExistingCollision_2"))
             aggregate.commands.single { it.name == "SharedUnresolved" }.schema
-                .assert().isEqualTo(schemaRef("infra.SharedUnresolved"))
+                .assert().isEqualTo(schemaRef("infra.${aggregate.name}.SharedUnresolved"))
         }
         val sub = infra.subscriptions.single()
-        sub.source.eventSchemas.assert().containsExactly(schemaRef("infra.ContractTemplateCreated"))
-        sub.derives.assert().containsExactly(schemaRef("infra.CreateContractTemplate"))
+        sub.source.eventSchemas.assert().containsExactly(schemaRef("infra.TemplateCreated"))
+        sub.derives.assert().containsExactly(schemaRef("infra.CreateTemplate"))
+    }
+
+    @Test
+    fun `a definition the fragment holds already keeps its key, which no other class takes`() {
+        assertThrows<IllegalStateException> {
+            NeutralSchemaKeys.rewrite(
+                sharingFragment().copyWith(defs = mapOf("infra.Item" to mapOf("type" to "string"))),
+                sharedDefs(),
+            ) { null }
+        }.message.assert().contains("infra.Item", "p1.Item")
     }
 }

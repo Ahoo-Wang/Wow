@@ -95,7 +95,7 @@ function bankManifest(pkg: string): ManifestDocument {
         properties: {
           balance: { type: 'integer', format: 'int32' },
           lastNote: {
-            anyOf: [{ type: 'null' }, { $ref: '#/$defs/bank.account.Note' }],
+            anyOf: [{ type: 'null' }, { $ref: '#/$defs/bank.Note' }],
           },
         },
         required: ['balance'],
@@ -105,7 +105,7 @@ function bankManifest(pkg: string): ManifestDocument {
         type: 'object',
         properties: {
           amount: { type: 'integer', format: 'int32' },
-          note: { $ref: '#/$defs/bank.account.Note' },
+          note: { $ref: '#/$defs/bank.Note' },
         },
         required: ['amount', 'note'],
         'x-wow-class': `${pkg}.Deposit`,
@@ -114,12 +114,12 @@ function bankManifest(pkg: string): ManifestDocument {
         type: 'object',
         properties: {
           amount: { type: 'integer', format: 'int32' },
-          note: { $ref: '#/$defs/bank.account.Note' },
+          note: { $ref: '#/$defs/bank.Note' },
         },
         required: ['amount', 'note'],
         'x-wow-class': `${pkg}.Deposited`,
       },
-      'bank.account.Note': {
+      'bank.Note': {
         type: 'object',
         properties: { text: { type: 'string' } },
         required: ['text'],
@@ -220,7 +220,7 @@ describe('neutral $defs keys (#8552)', () => {
     );
   });
 
-  it('emits clean shared command and event types without doubled aggregate prefixes (#8671)', async () => {
+  it('declares one type for a command or an event two aggregates share, without doubled aggregate prefixes (#8671)', async () => {
     const manifest: ManifestDocument = {
       format: 1,
       service: { name: 'infra-service' },
@@ -236,7 +236,8 @@ describe('neutral $defs keys (#8552)', () => {
                 {
                   name: 'CreateContractTemplate',
                   aliases: [],
-                  schema: '#/$defs/infra.CreateContractTemplate',
+                  schema:
+                    '#/$defs/infra.purchase_contract_template.CreateContractTemplate',
                   creation: 'required',
                   routes: [
                     {
@@ -276,7 +277,8 @@ describe('neutral $defs keys (#8552)', () => {
                   name: 'ContractTemplateCreated',
                   aliases: [],
                   revision: 1,
-                  schema: '#/$defs/infra.ContractTemplateCreated',
+                  schema:
+                    '#/$defs/infra.purchase_contract_template.ContractTemplateCreated',
                 },
               ],
               queries: [],
@@ -289,7 +291,8 @@ describe('neutral $defs keys (#8552)', () => {
                 {
                   name: 'CreateContractTemplate',
                   aliases: [],
-                  schema: '#/$defs/infra.CreateContractTemplate',
+                  schema:
+                    '#/$defs/infra.sales_contract_template.CreateContractTemplate',
                   creation: 'required',
                   routes: [
                     {
@@ -316,7 +319,8 @@ describe('neutral $defs keys (#8552)', () => {
                   name: 'ContractTemplateCreated',
                   aliases: [],
                   revision: 1,
-                  schema: '#/$defs/infra.ContractTemplateCreated',
+                  schema:
+                    '#/$defs/infra.sales_contract_template.ContractTemplateCreated',
                 },
               ],
               queries: [],
@@ -339,12 +343,22 @@ describe('neutral $defs keys (#8552)', () => {
           properties: { name: { type: 'string' } },
           required: ['name'],
         },
-        'infra.CreateContractTemplate': {
+        'infra.purchase_contract_template.CreateContractTemplate': {
           type: 'object',
           properties: { name: { type: 'string' } },
           required: ['name'],
         },
-        'infra.ContractTemplateCreated': {
+        'infra.purchase_contract_template.ContractTemplateCreated': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.sales_contract_template.CreateContractTemplate': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.sales_contract_template.ContractTemplateCreated': {
           type: 'object',
           properties: { name: { type: 'string' } },
           required: ['name'],

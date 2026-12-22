@@ -102,7 +102,7 @@ class ComputedPropertiesTest {
             mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "null")), "readOnly" to true),
         )
         // A computed container is read-only; its items are the class's, plain, not a property of their own.
-        val entryRef = mapOf("\$ref" to schemaRef("shop.plan.Entry"))
+        val entryRef = mapOf("\$ref" to schemaRef("shop.ComputedPropertiesTest.Entry"))
         properties["multiples"].assert()
             .isEqualTo(mapOf("type" to "array", "items" to entryRef, "readOnly" to true))
         properties["bySku"].assert()

@@ -6526,6 +6526,25 @@
         "required" : [ "orderId" ],
         "title" : "Commit an order's reservation"
       },
+      "eshop-ordering.OrderItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "exclusiveMinimum" : 0
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ]
+      },
       "eshop-ordering.ReleaseReservation" : {
         "type" : "object",
         "properties" : {
@@ -6567,7 +6586,7 @@
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
+              "$ref" : "#/components/schemas/eshop-ordering.OrderItem"
             }
           },
           "paymentId" : {
@@ -6622,25 +6641,6 @@
         "required" : [ "reason" ],
         "title" : "The order was cancelled"
       },
-      "eshop-ordering.order.OrderItem" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32",
-            "exclusiveMinimum" : 0
-          },
-          "unitPrice" : {
-            "type" : "number",
-            "format" : "decimal",
-            "exclusiveMinimum" : 0
-          }
-        },
-        "required" : [ "productId", "quantity", "unitPrice" ]
-      },
       "eshop-ordering.order.OrderPaid" : {
         "type" : "object",
         "properties" : {
@@ -6679,7 +6679,7 @@
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
+              "$ref" : "#/components/schemas/eshop-ordering.OrderItem"
             }
           }
         },
@@ -6710,7 +6710,7 @@
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
+              "$ref" : "#/components/schemas/eshop-ordering.OrderItem"
             },
             "minItems" : 1
           }

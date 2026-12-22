@@ -107,6 +107,8 @@ src/
   manifest/                   — A Wow V10 Manifest: reading and checking it (document.ts); Manifest → ManifestModel and its types (analyze.ts); no ts-morph
     model.ts                  — ManifestModel and its parts, which the emitters read
     analyze.ts                — analyzeManifest(): which types each context declares, the model and its warnings
+    equalTypes.ts             — mergeEqualTypes(): definitions of one simple name that say the same are one type
+    typeNames.ts              — How a $defs key names a type, qualified as far as a clash needs
     schemaTypes.ts            — SchemaTypes: $defs names, JSON Schema → type text, reference closure, state fields
     aggregates.ts             — An aggregate's model: commands, lifecycle, access, events, state, exact numbers
     serviceRoutes.ts          — A service route's model

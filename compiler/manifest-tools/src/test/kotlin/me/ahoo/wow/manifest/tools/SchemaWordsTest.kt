@@ -131,7 +131,7 @@ class SchemaWordsTest {
 
     @Test
     fun `a property's words should stand beside the reference to its type, whose own stay in its definition`() {
-        val price = schemaRef("shop.plan.Price")
+        val price = schemaRef("shop.SchemaWordsTest.Price")
         property("price").assert().isEqualTo(mapOf("\$ref" to price, "title" to "Unit price"))
         property("discount").assert().isEqualTo(
             mapOf(
@@ -170,7 +170,7 @@ class SchemaWordsTest {
         property("prices").assert().isEqualTo(
             mapOf(
                 "type" to "object",
-                "additionalProperties" to mapOf("\$ref" to schemaRef("shop.plan.Price")),
+                "additionalProperties" to mapOf("\$ref" to schemaRef("shop.SchemaWordsTest.Price")),
                 "title" to "Prices",
                 "description" to "By region.",
             ),

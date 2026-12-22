@@ -105,11 +105,11 @@ class NullableReferencesTest {
     fun `every key should be of the grammar, and none a nullable variant's`() {
         completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
         completed.defs.keys.assert().contains(
-            "jobs.job.Rule",
-            "jobs.job.Level",
-            "jobs.job.Sensitivity",
-            "jobs.job.Definition",
-        ).doesNotContain("jobs.job.Once", Once::class.java.name)
+            "$KEY.Rule",
+            "$KEY.Level",
+            "$KEY.Sensitivity",
+            "$KEY.Definition",
+        ).doesNotContain("$KEY.Once", Once::class.java.name)
     }
 
     @Test
@@ -131,7 +131,7 @@ class NullableReferencesTest {
     @Test
     fun `a parameterized type of a nullable argument referred to nullable should be its own key, never taken for a variant`() {
         // Its key ends in `?` by the grammar; the variant's key starts with what no key of the grammar starts with.
-        val box = "jobs.job.Box(String?)"
+        val box = "$KEY.Box(String?)"
         completed.defs.keys.assert().contains(box)
         listOf(Enable::class.java, Reschedule::class.java).forEach {
             property(it, "box").assert()
@@ -147,7 +147,7 @@ class NullableReferencesTest {
             property(it, "definition").assert().isEqualTo(nullable(Definition::class.java))
         }
         property(State::class.java, "requested").assert().isEqualTo(nullable(Definition::class.java))
-        property(Define::class.java, "definition").assert().isEqualTo(Manifest.refSchema("jobs.job.Definition"))
+        property(Define::class.java, "definition").assert().isEqualTo(Manifest.refSchema("$KEY.Definition"))
         def(Definition::class.java)["type"].assert().isEqualTo("object")
     }
 
@@ -201,5 +201,10 @@ class NullableReferencesTest {
             assertThrows<IllegalStateException> { NullableReferences.respelled(mapOf(variant to shape)) }
                 .message.assert().describedAs(shape.toString()).contains("in a shape this introspector does not know")
         }
+    }
+
+    private companion object {
+        /** What precedes a class of this file in its key. */
+        const val KEY = "jobs.NullableReferencesTest"
     }
 }

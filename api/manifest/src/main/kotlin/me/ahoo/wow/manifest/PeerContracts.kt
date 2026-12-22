@@ -86,7 +86,7 @@ object PeerContracts {
         val defs = SchemaEquivalence.mergeDefs(
             fragments.mapIndexed { index, fragment -> ManifestFragment("fragment[$index]", fragment) },
         ) { key, previous, current ->
-            conflicts += "schema $key of $current differs from $previous"
+            conflicts += "schema $key of ${current.source} differs from ${previous.source}"
         }
         check(conflicts.isEmpty()) {
             "Cannot build peer contract: ${conflicts.joinToString("; ")}."
@@ -302,7 +302,7 @@ object PeerContracts {
             }
         }
         val defs = SchemaEquivalence.mergeDefs(kept.map { it.first }.distinct()) { key, _, current ->
-            problems += "schema $key of $current differs from that of another contract of $owner"
+            problems += "schema $key of ${current.source} differs from that of another contract of $owner"
         }
         val services = kept.map { it.first }.distinct().mapNotNull { contract ->
             contract.manifest.service?.name?.let { it to contract.source }

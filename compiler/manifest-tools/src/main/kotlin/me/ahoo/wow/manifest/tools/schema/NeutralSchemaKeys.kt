@@ -13,539 +13,207 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import me.ahoo.wow.manifest.AggregateManifest
-import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SAME_NAME_ADVICE
 import me.ahoo.wow.manifest.SchemaWalk
-import me.ahoo.wow.manifest.ServiceRouteManifest
-import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.SystemCommandGroups
 
 /**
- * Rewrites the JVM-binary-name keys produced by [SchemaIntrospector] into neutral, stable model keys,
- * keeping the JVM binary class name solely inside each definition's `x-wow-class` keyword:
+ * Keys the definitions [SchemaIntrospector] writes under their classes' JVM binary names by what each one is, keeping
+ * the binary name in its `x-wow-class` alone. The context and the class decide a key; who else uses the class, and how
+ * often, never does:
  *
- * - An aggregate's state is keyed by its aggregate type: `<context>.<aggregate>`.
- * - A domain or mounted command is keyed by its model name: `<context>.<aggregate>.<Command>`, or hoisted to
- *   `<context>.<Command>` when 2+ aggregates in the same context share the same class with matching model name and
- *   effective description.
- * - A domain event is keyed by its model name: `<context>.<aggregate>.<Event>`, or hoisted to `<context>.<Event>`
- *   under the same rule when shared across 2+ aggregates in the same context.
- * - A system command is keyed by its system name (`wow.<group>.<Command>`), collapsing any binary-name reference to
- *   the same system command class onto that key.
- * - Any other type (nested/value objects, enums, polymorphic bases and subtypes, service route payloads, unresolved
- *   peer command/event references, and types referenced by `schemaOverrides`) is keyed by `<owner>.<name>`, where
- *   `<owner>` is the longest common dot-prefix of the scopes that reach it (`<context>.<aggregate>`, `<context>`, or
- *   `wow.<group>` for a type reached only from system commands) and `<name>` is the class's `@Name` if present, else
- *   its simple name (`Outer$Inner` -> `Inner`). Collisions within one owner qualify by the unique reaching root (or
- *   enclosing simple name for nested classes) before falling back to a numeric `_2`, `_3`, ... suffix.
- * - Types reachable from own-context public roots (aggregate states, commands, events, system commands, and service
- *   routes) are keyed before types reachable only from unresolved subscription, schedule, or `transformsTo` references,
- *   so a peer type that is pruned during manifest assembly can never displace or disambiguate an own-context key.
- * - A parameterized type `raw(arg1,arg2?)` neutralizes both its raw class and each type argument recursively, keeping
- *   the `(arg1,arg2?)` form that OpenAPI and `wow-generator` read.
+ * - An aggregate's state is `<context>.<aggregate>`.
+ * - A command or an event is `<context>.<aggregate>.<name>`, always: one several aggregates take is a definition of
+ *   each, with the description its aggregate's entry gives it.
+ * - A system command is its system name (`wow.lifecycle.TransferOwner`), named by its class or by that name.
+ * - Any other class, and a parameterized one, is keyed by its class ([ClassKeys]).
  *
- * Pre-existing definitions already present in the input fragment's `$defs` keep their keys untouched.
+ * A payload held as a value (a route that answers a state, a state that holds itself), or that a subscription, a
+ * schedule or a transforming command names by its class, is referred to by its own key; the class of several payloads
+ * has several, so it is referred to by its class's, under which it is then defined too.
+ *
+ * Two classes of one key stop the build, which names both: a suffix that told them apart would depend on the other
+ * class. A class reached through another context's command or event alone is no part of this context's contract, and
+ * leaves the Manifest once the assembly names that command: it takes its key after the context's own, numbered (`_2`)
+ * where that one is taken.
+ *
+ * A definition the fragment already holds keeps its key.
  */
 internal object NeutralSchemaKeys {
-    internal val SYSTEM_BY_CLASS: Map<String, String> = SystemCommandGroups.ALL.namesByClass
-
-    /** Rewritten [manifest] (contexts + `$defs`) and [keyMap] (`oldBinaryKey -> neutralKey`) for diagnostics/parity. */
-    data class Rewritten(
-        val manifest: Manifest,
-        val keyMap: Map<String, String>,
-    )
-
-    private data class ModelRootEntry(
-        val aggregateId: String,
-        val entryId: String,
-        val name: String,
-        val oldKey: String,
-        val description: String?,
-        val isEvent: Boolean,
-    )
-
-    private data class Reachability(
-        val owners: Map<String, Set<String>>,
-        val specifics: Map<String, Set<String>>,
-    )
-
-    private class RewriteState(
-        val preExisting: Set<String>,
-        val allDefs: Map<String, Any?>,
-        val used: MutableSet<String> = LinkedHashSet(preExisting),
-        val canonical: MutableMap<String, String> = LinkedHashMap(),
-        val targetDefs: MutableMap<String, Any?> = LinkedHashMap(),
-        val stateKeys: MutableMap<String, String> = LinkedHashMap(),
-        val commandKeys: MutableMap<String, String> = LinkedHashMap(),
-        val eventKeys: MutableMap<String, String> = LinkedHashMap(),
-    )
-
-    fun rewrite(
-        fragment: Manifest,
-        generatedDefs: Map<String, Map<String, Any?>>,
-        loadOrNull: (String) -> Class<*>?,
-    ): Rewritten {
-        val collapsed = collapseSystemAliases(generatedDefs)
-        val state = RewriteState(fragment.defs.keys, fragment.defs + collapsed)
-        assignPreExistingAndSystem(fragment, collapsed, state)
-        assignModelRoots(fragment, state)
-        assignRemainingKeys(fragment, state, loadOrNull)
-        val rewrittenDefs = state.targetDefs.mapValues { (_, schema) -> rewriteNode(schema, state.canonical) }
-            .toSortedMap()
-        val rewrittenContexts = rewriteContexts(fragment, state)
-        return Rewritten(
-            manifest = fragment.copyWith(contexts = rewrittenContexts, defs = rewrittenDefs),
-            keyMap = state.canonical,
-        )
-    }
-
-    private fun assignPreExistingAndSystem(
-        fragment: Manifest,
-        collapsed: Map<String, Map<String, Any?>>,
-        state: RewriteState,
-    ) {
-        fragment.defs.forEach { (key, schema) ->
-            state.canonical[key] = key
-            state.targetDefs[key] = schema
-        }
-        collapsed.keys.filter { it.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) }.sorted().forEach { sysKey ->
-            state.used += sysKey
-            state.canonical[sysKey] = sysKey
-            state.targetDefs[sysKey] = collapsed.getValue(sysKey)
-        }
-        collapsed.keys.filter { it in SYSTEM_BY_CLASS && it !in state.preExisting }.sorted().forEach { binaryKey ->
-            val sysKey = SYSTEM_BY_CLASS.getValue(binaryKey)
-            state.canonical[binaryKey] = sysKey
-            if (state.used.add(sysKey)) {
-                state.targetDefs[sysKey] = collapsed.getValue(binaryKey)
-            }
-        }
-    }
-
-    private fun assignModelRoots(fragment: Manifest, state: RewriteState) {
-        val contexts = fragment.contexts.sortedBy { it.name }
-        contexts.forEach { context ->
-            context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-                val aggregateId = "${context.name}.${aggregate.name}"
-                val stateOld = Manifest.schemaKey(aggregate.state.schema)
-                state.stateKeys[aggregateId] = assignModelRoot(stateOld, aggregateId, state)
-            }
-        }
-        contexts.forEach { context ->
-            assignContextCommandAndEventRoots(context, state)
-        }
-    }
-
-    private fun assignContextCommandAndEventRoots(context: ContextManifest, state: RewriteState) {
-        val entries = buildList {
-            context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-                val aggregateId = "${context.name}.${aggregate.name}"
-                aggregate.commands.filterNot { it.system }.sortedBy { it.name }.forEach { command ->
-                    add(
-                        ModelRootEntry(
-                            aggregateId = aggregateId,
-                            entryId = "$aggregateId.${command.name}",
-                            name = command.name,
-                            oldKey = Manifest.schemaKey(command.schema),
-                            description = command.description,
-                            isEvent = false,
-                        ),
-                    )
-                }
-                aggregate.events.sortedBy { it.name }.forEach { event ->
-                    add(
-                        ModelRootEntry(
-                            aggregateId = aggregateId,
-                            entryId = "$aggregateId.${event.name}",
-                            name = event.name,
-                            oldKey = Manifest.schemaKey(event.schema),
-                            description = event.description,
-                            isEvent = true,
-                        ),
-                    )
-                }
-            }
-        }
-        val hoisted = hoistSharedEntries(context.name, entries, state)
-        entries.filterNot { it.oldKey in hoisted }.forEach { entry ->
-            val assigned = assignModelRoot(
-                oldKey = entry.oldKey,
-                candidate = entry.entryId,
-                state = state,
-                description = entry.description,
-                shareSameOldKey = entry.oldKey.takeIf { entry.isEvent },
-            )
-            recordEntryKey(entry, assigned, state)
-        }
-    }
-
-    private fun hoistSharedEntries(
-        contextName: String,
-        entries: List<ModelRootEntry>,
-        state: RewriteState,
-    ): Set<String> {
-        val sharedGroups = entries
-            .filter { it.oldKey !in state.preExisting && it.oldKey !in SYSTEM_BY_CLASS }
-            .groupBy { it.oldKey }
-            .filterValues { group -> canHoist(group, state.allDefs[group.first().oldKey]) }
-        val hoisted = HashSet<String>(sharedGroups.size)
-        sharedGroups.entries
-            .sortedWith(
-                compareBy(
-                    { it.value.first().name },
-                    { it.value.first().aggregateId },
-                    { it.key },
-                ),
-            )
-            .forEach { (oldKey, group) ->
-                val representative = group.first()
-                val assigned = assignModelRoot(
-                    oldKey = oldKey,
-                    candidate = "$contextName.${representative.name}",
-                    state = state,
-                    description = representative.description,
-                )
-                group.forEach { entry -> recordEntryKey(entry, assigned, state) }
-                hoisted += oldKey
-            }
-        return hoisted
-    }
-
-    private fun canHoist(group: List<ModelRootEntry>, raw: Any?): Boolean {
-        if (group.mapTo(HashSet()) { it.aggregateId }.size < 2) return false
-        if (group.mapTo(HashSet()) { it.name }.size != 1) return false
-        val descriptions = if (raw is Map<*, *>) {
-            group.mapTo(HashSet()) { describedSchema(raw, it.description) }
-        } else {
-            group.mapTo(HashSet()) { it.description }
-        }
-        return descriptions.size == 1
-    }
-
-    private fun recordEntryKey(entry: ModelRootEntry, assigned: String, state: RewriteState) {
-        if (entry.isEvent) {
-            state.eventKeys[entry.entryId] = assigned
-        } else {
-            state.commandKeys[entry.entryId] = assigned
-        }
-    }
-
-    private fun assignRemainingKeys(
-        fragment: Manifest,
-        state: RewriteState,
-        loadOrNull: (String) -> Class<*>?,
-    ) {
-        val primary = collectReachability(fragment, state, ::markPrimaryReachability)
-        val reference = collectReachability(fragment, state, ::markReferenceReachability)
-        val fallbackOwner = fragment.contexts.singleOrNull()?.name ?: "wow"
-        val primaryRemaining = state.allDefs.keys.filter { it !in state.canonical && it in primary.owners }
-        assignTierKeys(primaryRemaining, primary, fallbackOwner, state, loadOrNull)
-        val secondaryRemaining = state.allDefs.keys.filter { it !in state.canonical }
-        assignTierKeys(secondaryRemaining, reference, fallbackOwner, state, loadOrNull)
-    }
-
-    private fun assignTierKeys(
-        keys: List<String>,
-        reachability: Reachability,
-        fallbackOwner: String,
-        state: RewriteState,
-        loadOrNull: (String) -> Class<*>?,
-    ) {
-        val plain = keys.filter { '(' !in it }.sorted()
-        val parameterized = keys.filter { '(' in it }.sortedWith(
-            compareBy({ it.count { ch -> ch == '(' } }, { it }),
-        )
-
-        val proposed = plain.associateWith { oldKey ->
-            val owner = ownerPrefix(reachability.owners[oldKey].orEmpty(), fallbackOwner)
-            "$owner.${localName(oldKey, loadOrNull)}"
-        }
-        val counts = proposed.values.groupingBy { it }.eachCount()
-        plain.forEach { oldKey ->
-            val base = proposed.getValue(oldKey)
-            val candidate = if (counts.getValue(base) == 1 && base !in state.used) {
-                base
-            } else {
-                disambiguatedCandidate(oldKey, base, reachability.specifics[oldKey].orEmpty(), loadOrNull)
-            }
-            val assigned = free(candidate, state.used)
-            state.canonical[oldKey] = assigned
-            state.targetDefs[assigned] = state.allDefs[oldKey]
-        }
-
-        parameterized.forEach { oldKey ->
-            val candidate = neutralizeParameterized(
-                oldKey,
-                reachability.owners[oldKey].orEmpty(),
-                fallbackOwner,
-                state.canonical,
-                loadOrNull,
-            )
-            val assigned = free(candidate, state.used)
-            state.canonical[oldKey] = assigned
-            state.targetDefs[assigned] = state.allDefs[oldKey]
-        }
-    }
-
-    private fun rewriteContexts(fragment: Manifest, state: RewriteState) = fragment.contexts.map { context ->
-        context.copyWith(
-            aggregates = context.aggregates.map { aggregate -> rewriteAggregate(context.name, aggregate, state) },
-            commands = context.commands.map { command ->
-                command.copyWith(transformsTo = rewriteRefs(command.transformsTo, state.canonical))
-            },
-            subscriptions = context.subscriptions.map { subscription -> rewriteSubscription(subscription, state) },
-            routes = context.routes.map { route -> rewriteRoute(route, state) },
-        )
-    }
-
-    private fun rewriteAggregate(
-        contextName: String,
-        aggregate: AggregateManifest,
-        state: RewriteState,
-    ): AggregateManifest {
-        val aggregateId = "$contextName.${aggregate.name}"
-        return aggregate.copyWith(
-            state = aggregate.state.copyWith(schema = Manifest.schemaRef(state.stateKeys.getValue(aggregateId))),
-            commands = aggregate.commands.map { command ->
-                val schema = if (command.system) {
-                    command.schema
-                } else {
-                    Manifest.schemaRef(state.commandKeys.getValue("$aggregateId.${command.name}"))
-                }
-                command.copyWith(schema = schema, transformsTo = rewriteRefs(command.transformsTo, state.canonical))
-            },
-            events = aggregate.events.map { event ->
-                event.copyWith(schema = Manifest.schemaRef(state.eventKeys.getValue("$aggregateId.${event.name}")))
-            },
-            schedules = rewriteRefs(aggregate.schedules, state.canonical),
-        )
-    }
-
-    private fun rewriteSubscription(
-        subscription: SubscriptionManifest,
-        state: RewriteState,
-    ) = subscription.copyWith(
-        source = subscription.source.copyWith(
-            eventSchemas = rewriteRefs(subscription.source.eventSchemas, state.canonical).orEmpty(),
-        ),
-        derives = rewriteRefs(subscription.derives, state.canonical),
-        calls = rewriteRefs(subscription.calls, state.canonical),
-        rejected = rewriteRefs(subscription.rejected, state.canonical),
-        committed = rewriteRefs(subscription.committed, state.canonical),
-        schedules = rewriteRefs(subscription.schedules, state.canonical),
-    )
-
-    private fun rewriteRoute(route: ServiceRouteManifest, state: RewriteState) = route.copyWith(
-        parameters = route.parameters.map { parameter ->
-            @Suppress("UNCHECKED_CAST")
-            parameter.copyWith(schema = rewriteNode(parameter.schema, state.canonical) as Map<String, Any?>)
-        },
-        request = route.request?.let {
-            @Suppress("UNCHECKED_CAST")
-            rewriteNode(it, state.canonical) as Map<String, Any?>
-        },
-        response = route.response?.let {
-            @Suppress("UNCHECKED_CAST")
-            rewriteNode(it, state.canonical) as Map<String, Any?>
-        },
-    )
+    /** The system commands' names, by the binary names of their classes. */
+    private val SYSTEM_BY_CLASS: Map<String, String> = SystemCommandGroups.ALL.namesByClass
 
     /**
-     * When a system command class was referenced both by its system name (`wow.lifecycle.TransferOwner`) and by its
-     * binary class name (`me.ahoo.wow.api.lifecycle.TransferOwner`), victools emits the definition under the binary
-     * name and leaves `wow.lifecycle.TransferOwner` as `{"$ref": "#/$defs/<binary>"}`. Unwrap that alias so the
-     * system key holds the schema directly.
+     * [fragment] with the [generated] definitions, by binary name, in its `$defs` under their keys, and every reference
+     * to one rewritten; [loadOrNull] finds a class, which its `@Name` is read from.
+     *
+     * @throws IllegalStateException when two classes of a context have one key, naming every such pair.
      */
-    private fun collapseSystemAliases(
-        generatedDefs: Map<String, Map<String, Any?>>,
-    ): Map<String, Map<String, Any?>> {
-        val result = LinkedHashMap(generatedDefs)
-        generatedDefs.forEach { (key, schema) ->
-            if (!key.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) || schema.size != 1) return@forEach
-            val ref = schema[SchemaShapes.REF] as? String ?: return@forEach
-            if (!Manifest.isSchemaRef(ref)) return@forEach
-            val targetKey = Manifest.schemaKey(ref)
-            if (SYSTEM_BY_CLASS[targetKey] == key) {
-                generatedDefs[targetKey]?.let { result[key] = it }
-            }
-        }
-        return result
-    }
-
-    private fun assignModelRoot(
-        oldKey: String,
-        candidate: String,
-        state: RewriteState,
-        description: String? = null,
-        shareSameOldKey: String? = null,
-    ): String {
-        if (oldKey in state.preExisting) return oldKey
-        SYSTEM_BY_CLASS[oldKey]?.let { return it }
-        if (shareSameOldKey != null && state.canonical[shareSameOldKey] == candidate) {
-            return candidate
-        }
-        val assigned = free(candidate, state.used)
-        state.canonical.putIfAbsent(oldKey, assigned)
-        val described = describedSchema(state.allDefs[oldKey], description)
-        if (described != null) {
-            state.targetDefs[assigned] = described
-        }
-        return assigned
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun describedSchema(raw: Any?, description: String?): Any? =
-        if (description != null && raw is Map<*, *>) {
-            SchemaWords.entryDescription(raw as Map<String, Any?>, description)
-        } else {
-            raw
-        }
-
-    private fun collectReachability(
+    fun rewrite(
         fragment: Manifest,
-        state: RewriteState,
-        collector: (ContextManifest, RewriteState, (Iterable<String>, String, String) -> Unit) -> Unit,
-    ): Reachability {
-        val owners = HashMap<String, LinkedHashSet<String>>()
-        val specifics = HashMap<String, LinkedHashSet<String>>()
-        val mark = { startKeys: Iterable<String>, owner: String, specific: String ->
-            markReachable(startKeys, owner, specific, state.allDefs, owners, specifics)
-        }
-        fragment.contexts.sortedBy { it.name }.forEach { context ->
-            collector(context, state, mark)
-        }
-        return Reachability(owners, specifics)
-    }
-
-    @Suppress("LongParameterList")
-    private fun markReachable(
-        startKeys: Iterable<String>,
-        owner: String,
-        specific: String,
-        allDefs: Map<String, Any?>,
-        owners: MutableMap<String, LinkedHashSet<String>>,
-        specifics: MutableMap<String, LinkedHashSet<String>>,
-    ) {
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        startKeys.forEach { key ->
-            if (key in allDefs && visited.add(key)) queue.addLast(key)
-        }
-        while (queue.isNotEmpty()) {
-            val current = queue.removeFirst()
-            owners.getOrPut(current, ::LinkedHashSet) += owner
-            specifics.getOrPut(current, ::LinkedHashSet) += specific
-            SchemaWalk.refKeys(allDefs[current]).forEach { next ->
-                if (next in allDefs && visited.add(next)) queue.addLast(next)
-            }
-        }
-    }
-
-    private fun markPrimaryReachability(
-        context: ContextManifest,
-        state: RewriteState,
-        mark: (Iterable<String>, String, String) -> Unit,
-    ) {
-        context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-            val aggOwner = "${context.name}.${aggregate.name}"
-            mark(listOf(Manifest.schemaKey(aggregate.state.schema)), aggOwner, aggOwner)
-            aggregate.commands.sortedBy { it.name }.forEach { command ->
-                val cmdKey = Manifest.schemaKey(command.schema)
-                if (command.system) {
-                    mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
-                } else {
-                    val cmdRoot = state.commandKeys.getValue("$aggOwner.${command.name}")
-                    mark(listOf(cmdKey), aggOwner, cmdRoot)
-                }
-            }
-            aggregate.events.sortedBy { it.name }.forEach { event ->
-                val eventRoot = state.eventKeys.getValue("$aggOwner.${event.name}")
-                mark(listOf(Manifest.schemaKey(event.schema)), aggOwner, eventRoot)
-            }
-        }
-        context.commands.sortedBy { it.name }.forEach { command ->
-            val cmdKey = Manifest.schemaKey(command.schema)
-            mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
-        }
-        context.routes.sortedBy { it.name }.forEach { route ->
-            val refs = (listOfNotNull(route.request, route.response) + route.parameters.map { it.schema })
-                .flatMap(SchemaWalk::refKeys)
-            mark(refs, context.name, "${context.name}.${route.name}")
-        }
-    }
-
-    private fun markReferenceReachability(
-        context: ContextManifest,
-        state: RewriteState,
-        mark: (Iterable<String>, String, String) -> Unit,
-    ) {
-        context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-            val aggOwner = "${context.name}.${aggregate.name}"
-            aggregate.commands.sortedBy { it.name }.forEach { command ->
-                val specific = if (command.system) {
-                    "$aggOwner.${command.name}"
-                } else {
-                    state.commandKeys.getValue("$aggOwner.${command.name}")
-                }
-                mark(refKeysOf(command.transformsTo), aggOwner, specific)
-            }
-            mark(refKeysOf(aggregate.schedules), aggOwner, aggOwner)
-        }
-        context.commands.sortedBy { it.name }.forEach { command ->
-            mark(refKeysOf(command.transformsTo), context.name, context.name)
-        }
-        context.subscriptions.sortedBy { it.name }.forEach { subscription ->
-            val refs = refKeysOf(
-                subscription.source.eventSchemas +
-                    subscription.derives.orEmpty() +
-                    subscription.calls.orEmpty() +
-                    subscription.rejected.orEmpty() +
-                    subscription.committed.orEmpty() +
-                    subscription.schedules.orEmpty(),
-            )
-            mark(refs, context.name, context.name)
-        }
-    }
-
-    private fun refKeysOf(refs: List<String>?): List<String> =
-        refs.orEmpty().filter(Manifest::isSchemaRef).map(Manifest::schemaKey)
-
-    /** `wow.schedule.EnableJob` -> `wow.schedule`; any other `wow.*` -> `wow`. */
-    private fun systemOwnerOf(sysKey: String): String {
-        val lastDot = sysKey.lastIndexOf('.')
-        return if (lastDot > 0) sysKey.substring(0, lastDot) else sysKey
-    }
-
-    private fun ownerPrefix(owners: Set<String>, fallback: String): String =
-        NeutralSchemaRewriter.ownerPrefix(owners, fallback)
-
-    private fun disambiguatedCandidate(
-        oldKey: String,
-        base: String,
-        specifics: Set<String>,
+        generated: Map<String, Map<String, Any?>>,
         loadOrNull: (String) -> Class<*>?,
-    ): String = NeutralSchemaRewriter.disambiguatedCandidate(oldKey, base, specifics, loadOrNull)
+    ): Manifest {
+        val written = fragment.defs + withoutAliases(generated)
+        val loose = written.keys - fragment.schemaRefs.map(Manifest::schemaKey).toSet() -
+            (written.values + fragment.contexts.flatMap { it.routes }.flatMap { it.parameters }.map { it.schema })
+                .flatMap(SchemaWalk::refKeys).toSet()
+        val contexts = fragment.contexts.map { context ->
+            ContextKeys(context, fragment.defs.keys, written, loose, ClassKeys(context.name, loadOrNull))
+        }
+        val clashes = contexts.flatMap { it.clashes }
+        check(clashes.isEmpty()) {
+            "The Manifest's schemas name two classes of one context alike:\n" +
+                clashes.joinToString("\n") { "- $it" } + "\nFor each, $SAME_NAME_ADVICE"
+        }
+        return fragment.copyWith(
+            contexts = contexts.map { NeutralSchemaRewriter.rewrite(it.context, it.references, it::payloadRef) },
+            defs = (fragment.defs + contexts.flatMap { it.definitions.entries }.associate { it.toPair() }).toSortedMap(),
+        )
+    }
 
-    private fun neutralizeParameterized(
-        oldKey: String,
-        owners: Set<String>,
-        fallbackOwner: String,
-        canonical: Map<String, String>,
-        loadOrNull: (String) -> Class<*>?,
-    ): String = NeutralSchemaRewriter.neutralizeParameterized(oldKey, owners, fallbackOwner, canonical, loadOrNull)
+    /**
+     * [generated] without a system command's alias: a command referred to both by its system name and by its class is
+     * written under the class, its system name only a reference to that, which the definition itself takes the place of.
+     */
+    private fun withoutAliases(generated: Map<String, Map<String, Any?>>): Map<String, Map<String, Any?>> =
+        generated.mapValues { (key, schema) ->
+            val target = schema.takeIf { it.size == 1 }?.let(SchemaWalk::refKeys)?.singleOrNull()
+            generated[target]?.takeIf { SYSTEM_BY_CLASS[target] == key } ?: schema
+        }
 
-    private fun localName(binary: String, loadOrNull: (String) -> Class<*>?): String =
-        NeutralSchemaRewriter.localName(binary, loadOrNull)
+    /** What a context's entry (a state, a command, an event) holds: its class [type], under the entry's own [key]. */
+    private class Payload(val key: String, val type: String, val role: String, val description: String? = null)
 
-    private fun free(candidate: String, used: MutableSet<String>): String =
-        NeutralSchemaRewriter.free(candidate, used)
+    /**
+     * The keys of what [context] holds and refers to, among the definitions [written] by binary name, those of [kept]
+     * under theirs, and of the [loose] ones nothing refers to (a nested map's type, beside the map written in place).
+     */
+    private class ContextKeys(
+        val context: ContextManifest,
+        private val kept: Set<String>,
+        private val written: Map<String, Any?>,
+        loose: Set<String>,
+        private val names: ClassKeys,
+    ) {
+        private val payloads: List<Payload> = payloadsOf(context)
+        private val payloadTypes: Set<String> = payloads.mapTo(HashSet()) { it.type }
 
-    private fun rewriteRefs(refs: List<String>?, keyMap: Map<String, String>): List<String>? =
-        NeutralSchemaRewriter.rewriteRefs(refs, keyMap)
+        /** The one key of each class that is the payload of one entry, or of several of one key. */
+        private val single: Map<String, String> = payloads.groupBy({ it.type }, { it.key })
+            .mapNotNull { (type, keys) -> keys.distinct().singleOrNull()?.let { type to it } }.toMap()
 
-    private fun rewriteNode(node: Any?, keyMap: Map<String, String>): Any? =
-        NeutralSchemaRewriter.rewriteNode(node, keyMap)
+        /** The classes each key was given, with what each of them is. */
+        private val holders = LinkedHashMap<String, LinkedHashMap<String, String>>()
+
+        /** The key a reference to a class, held as a value or named by a member, names; by the class's binary name. */
+        val references = LinkedHashMap<String, String>()
+
+        /** The definitions of this context, by key. */
+        val definitions = LinkedHashMap<String, Any?>()
+
+        init {
+            val named = namedByClass(context)
+            keyOwn(named.filter { it in payloadTypes })
+            keyOthers(named.filterNot { it in payloadTypes } + loose)
+            payloads.forEach { define(fixed(it.type) ?: it.key, it.type, it.description) }
+            references.forEach { (type, key) -> define(key, type) }
+        }
+
+        /** The keys two classes have, each with what its classes are. */
+        val clashes: List<String> = holders.filterValues { it.size > 1 }
+            .map { (key, held) -> "$key: ${held.values.joinToString(" and ")}" }
+
+        /** The reference of the entry of [key] whose payload is the class [ref] refers to. */
+        fun payloadRef(key: String, ref: String): String = Manifest.schemaRef(fixed(Manifest.schemaKey(ref)) ?: key)
+
+        /** Keys what the context's own members reach, and those of its payloads that its members [name][named] by class. */
+        private fun keyOwn(named: List<String>) {
+            kept.forEach { hold(it, it, "a definition of the fragment") }
+            payloads.filter { fixed(it.type) == null }.forEach { hold(it.key, it.type, it.role) }
+            val held = systemCommandsOf(context) + routeTypesOf(context)
+            (held + named + referredBy(payloadTypes + held)).filter { it in written }.forEach { type ->
+                val key = keyOf(type) ?: names.keyOf(type, ::keyOf)
+                hold(key, SYSTEM_BY_CLASS[type] ?: type, type)
+                references[type] = key
+            }
+        }
+
+        /** Keys [types] that are no part of the contract, and what they alone reach: an argument's class first. */
+        private fun keyOthers(types: List<String>) {
+            (types + referredBy(types)).distinct().filter { it in written && it !in references }
+                .sortedWith(compareBy({ it.count { char -> char == '(' } }, { it }))
+                .forEach { type -> references[type] = keyOf(type) ?: free(names.keyOf(type, ::keyOf), type) }
+        }
+
+        /** The key [type] has whatever holds it: of a definition the fragment holds already, or of a system command. */
+        private fun fixed(type: String): String? =
+            type.takeIf { it in kept || it in SystemCommandGroups.ALL.names } ?: SYSTEM_BY_CLASS[type]
+
+        /** The key [type] has other than its class's: a fixed one, its one payload's, or the one it was given. */
+        private fun keyOf(type: String): String? = fixed(type) ?: single[type] ?: references[type]
+
+        private fun hold(key: String, type: String, role: String) {
+            holders.getOrPut(key, ::LinkedHashMap).putIfAbsent(type, role)
+        }
+
+        /** [key] for [type], or where another class has it the first of `<name>_2`, `<name>_3`, … none has. */
+        private fun free(key: String, type: String): String {
+            val name = key.substringBefore('(')
+            val arguments = key.removePrefix(name)
+            val numbered = generateSequence(2) { it + 1 }.map { "${name}_$it$arguments" }
+            return (sequenceOf(key) + numbered).first { it !in holders }.also { hold(it, type, type) }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun define(key: String, type: String, description: String? = null) {
+            if (key in definitions || type !in written) return
+            val schema = NeutralSchemaRewriter.rewriteNode(written[type], references)
+            definitions[key] = when (description) {
+                null -> schema
+                else -> SchemaWords.entryDescription(schema as Map<String, Any?>, description)
+            }
+        }
+
+        /** The classes the schemas of [types] refer to, and those theirs do, transitively. */
+        private fun referredBy(types: Collection<String>): Set<String> =
+            SchemaWalk.reachable(types, written).values.flatMapTo(LinkedHashSet(), SchemaWalk::refKeys)
+    }
+
+    private fun payloadsOf(context: ContextManifest): List<Payload> = context.aggregates.flatMap { aggregate ->
+        val owner = "${context.name}.${aggregate.name}"
+        fun payload(name: String, kind: String, schema: String, description: String?): Payload {
+            val type = Manifest.schemaKey(schema)
+            return Payload("$owner.$name", type, "the $kind $type", description)
+        }
+        val state = Manifest.schemaKey(aggregate.state.schema)
+        listOf(Payload(owner, state, "the state $state")) +
+            aggregate.commands.filterNot { it.system }.map { payload(it.name, "command", it.schema, it.description) } +
+            aggregate.events.map { payload(it.name, "event", it.schema, it.description) }
+    }
+
+    /** The system commands: those among an aggregate's, and a context's own, which are all system ones. */
+    private fun systemCommandsOf(context: ContextManifest): List<String> =
+        (context.aggregates.flatMap { it.commands }.filter { it.system } + context.commands)
+            .map { Manifest.schemaKey(it.schema) }
+
+    private fun routeTypesOf(context: ContextManifest): List<String> = context.routes.flatMap { route ->
+        (listOfNotNull(route.request, route.response) + route.parameters.map { it.schema }).flatMap(SchemaWalk::refKeys)
+    }
+
+    /** The classes [context]'s members name by their schemas: another context's, and a command several aggregates take. */
+    private fun namedByClass(context: ContextManifest): Set<String> {
+        val commands = context.aggregates.flatMap { it.commands } + context.commands
+        val references = commands.flatMap { it.transformsTo.orEmpty() } +
+            context.aggregates.flatMap { it.schedules.orEmpty() } +
+            context.subscriptions.flatMap { subscription ->
+                subscription.source.eventSchemas + subscription.derives.orEmpty() + subscription.calls.orEmpty() +
+                    subscription.rejected.orEmpty() + subscription.committed.orEmpty() + subscription.schedules.orEmpty() +
+                    subscription.handlers.flatMap { it.derives.orEmpty() + it.calls.orEmpty() + it.schedules.orEmpty() }
+            }
+        return references.filter(Manifest::isSchemaRef).mapTo(LinkedHashSet(), Manifest::schemaKey)
+    }
 }
