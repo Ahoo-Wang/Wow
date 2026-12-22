@@ -19,6 +19,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
 import java.time.Duration
 
@@ -62,6 +63,30 @@ class DecodeCheckTest {
         report.streams.assert().isEqualTo(40)
         report.failed.values.assert().containsExactly(9L)
         reported.map { it.stream }.distinct().assert().hasSize(9)
+    }
+
+    @Test
+    fun `the ranges are walked at once, and a stop in one ends the others`() = runTest {
+        val inMemory = InMemoryNineXEventSource((1..8).flatMap { NineXExample.cartRemoving("cart-$it", "[]") })
+        val walked = mutableListOf<IdRange>()
+        val source = object : NineXEventSource by inMemory {
+            override fun instances(
+                aggregate: NineXAggregate,
+                range: IdRange,
+                after: NineXAggregateId?,
+                limit: Int,
+                maxStreams: Int,
+            ) = inMemory.instances(aggregate, range, after, limit, maxStreams)
+                .also { synchronized(walked) { walked += range } }
+        }
+        val options = ImportOptions(pageSize = 1, readParallelism = 2)
+        var pages = 0
+        val stopping = DecodeCheck(source, NineXExample.plan, null, options, running = { ++pages < 2 })
+        assertThrows<RunStopped> { stopping.check(cart) }.message.assert()
+            .startsWith("example-service.cart's 9.x streams checked up to ")
+        // Both ranges read a page before either is through: one walked alone would read its three others first.
+        walked.distinct().assert().hasSize(2)
+        walked.size.assert().isLessThan(8)
     }
 
     @Test

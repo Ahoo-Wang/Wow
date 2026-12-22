@@ -125,7 +125,7 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
  *
  * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
  * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to
- * record, and the next run then walks every instance again from the same [heads].
+ * record, or one whose id the target cannot hold ([ImportCheckpoints.withoutNul]), and the next run then walks every instance again from the same [heads].
  */
 internal data class SnapshotCheckpoint(
     val heads: Map<Int, Long>,
@@ -257,7 +257,8 @@ internal data class ImportCheckpoints(
      *
      * - A position is cut before the character ([cut]). That is a position no later in every order a walk reads in, so
      *   a resume skips nothing: it repeats what lies between the two, the ids and keys that begin alike and hold the
-     *   character, and the later tenants of the id it was cut to, and goes on once its run gets past them.
+     *   character, and the later tenants of the id it was cut to, and goes on once its run gets past them. The counts
+     *   kept beside the position take in what is repeated, so a run resumed there counts it again.
      * - Failed instances one of which holds it are recorded as too many are, null, so the next run walks every instance.
      *   A comparison again records no page with one ([AgainCheckpoint.recordable]).
      */

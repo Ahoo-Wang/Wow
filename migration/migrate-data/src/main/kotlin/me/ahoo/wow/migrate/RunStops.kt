@@ -72,8 +72,8 @@ internal fun againStopped(aggregate: NineXAggregate, after: String?, recorded: S
         "failing, or with $NUL_UNRECORDED, it records no page, so the next compare resumes $from"
 }
 
-/** Why failed instances few enough to record are not recorded, besides their number: one a PostgreSQL target cannot. */
-internal const val NUL_UNRECORDED = "one failed whose id holds \\u0000, which PostgreSQL cannot record"
+/** Why failed instances are not recorded, besides their number: one a PostgreSQL target's checkpoints cannot hold. */
+internal const val NUL_UNRECORDED = "one failed whose id holds \\u0000, which not every checkpoint can record"
 
 /** What the next snapshot run does after the catch-up [caught], stopped at its end. */
 internal fun caughtUpNext(caught: SnapshotProgress): String = when {
