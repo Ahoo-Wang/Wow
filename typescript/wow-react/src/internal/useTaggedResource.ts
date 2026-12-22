@@ -71,8 +71,8 @@ async function failureOf(thrown: unknown): Promise<Error> {
 }
 
 /**
- * Shared ETag-aware fetch state machine for dataset discovery, query
- * descriptors, and dataset reference actions (internal).
+ * Shared ETag-aware fetch state machine for dataset discovery and query
+ * descriptors (internal).
  *
  * - Latest-wins with `AbortController` and StrictMode safety.
  * - Zero HTTP requests when `active` is `false`.

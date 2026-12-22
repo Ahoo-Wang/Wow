@@ -554,8 +554,6 @@ interface BulkRun {
 // @public
 interface CachedDatasetEntry {
     // (undocumented)
-    readonly actionsPath?: string | null;
-    // (undocumented)
     readonly context: string;
     // (undocumented)
     readonly dataset: string;
@@ -1679,9 +1677,6 @@ const enCatalogue: {
     'label.dataset.access.scoped-and-masked': string;
     'label.dataset.access.masked-column': string;
     'label.dataset.access.join-mask': string;
-    'label.dataset.state-preview': string;
-    'label.dataset.state-loading': string;
-    'label.dataset.state-unavailable': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;
@@ -5009,7 +5004,7 @@ export interface QuickDatasetProps extends Omit<EmbeddedViewProps, 'engine' | 'i
 }
 
 // @public
-export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>;
+export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'title' | 'version'>;
 
 // @public
 export type QuickScopeFilter = FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;

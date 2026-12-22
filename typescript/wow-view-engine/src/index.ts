@@ -416,19 +416,6 @@ export {
   enumOptionsFromDescriptor,
 } from './runtime/define/enumOptions.js';
 export {
-  type DatasetActionsSender,
-  type DatasetActionsSourceLike,
-  type DatasetCommandInput,
-  type DatasetEntityActionGroup,
-  type DatasetReferenceActions,
-  type DatasetReferenceActionsOptions,
-  type DatasetReferenceActionsResult,
-  type DatasetReferenceCommand,
-  type DatasetReferenceField,
-  type EntityActionsOverride,
-  datasetReferenceActions,
-} from './runtime/datasetActions.js';
-export {
   type CachedDatasetEntry,
   invalidateDatasetDirectoryCache,
   listDatasetsCached,

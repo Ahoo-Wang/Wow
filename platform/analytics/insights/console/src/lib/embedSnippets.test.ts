@@ -79,6 +79,7 @@ describe("generateEmbedSnippet", () => {
     expect(code).toContain("createWowViewApp");
     expect(code).toContain("WowViewStore");
     expect(code).toContain("fallback: 'local'");
+    expect(code).not.toContain("bindEntity");
     expect(code).toContain('rolePreset="admin"');
   });
 });

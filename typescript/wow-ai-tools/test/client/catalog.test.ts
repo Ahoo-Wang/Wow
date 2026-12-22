@@ -22,7 +22,7 @@ import { TEST_DATASETS, TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('createWowCatalogProvider & catalog_discover', () => {
-  it('lists contexts, aggregates, commands (excluding internal:true), datasets (with actions), and routes', async () => {
+  it('lists contexts, aggregates, commands (excluding internal:true), datasets, and routes', async () => {
     const { requests } = stubFetch(req => {
       if (req.url.endsWith('/wow/manifest')) {
         return jsonResponse(TEST_MANIFEST);
@@ -33,27 +33,12 @@ describe('createWowCatalogProvider & catalog_discover', () => {
           headers: { 'content-type': 'application/json', ETag: '"ds-v1"' },
         });
       }
-      if (req.url.endsWith('/bff/crm/wow/dataset/crm/orders_wide/actions')) {
-        return jsonResponse({
-          dataset: 'crm.orders_wide',
-          fields: [
-            {
-              field: 'customerId',
-              context: 'crm',
-              aggregate: 'customer',
-              statePreview: true,
-              commands: [{ name: 'UpdateCustomer', inputs: [] }],
-            },
-          ],
-        });
-      }
       return new Response(null, { status: 404 });
     });
 
     const provider = createWowCatalogProvider({
       services: { crm: { fetcher: testFetcher() } },
       defaultService: 'crm',
-      includeDatasetActions: true,
       commandPolicy: {
         enabled: true,
         allowedCommands: [
@@ -101,18 +86,16 @@ describe('createWowCatalogProvider & catalog_discover', () => {
 
     const datasets = all.datasets as Array<Record<string, unknown>>;
     expect(datasets).toHaveLength(2);
-    expect(datasets[0]).toMatchObject({
+    // What a dataset is and where it belongs, and nothing about commands: a
+    // dataset has none of its own.
+    expect(datasets[0]).toEqual({
+      service: 'crm',
       name: 'crm.orders_wide',
-      hasActions: true,
-      referenceActions: [
-        {
-          field: 'customerId',
-          context: 'crm',
-          aggregate: 'customer',
-          statePreview: true,
-          commands: ['UpdateCustomer'],
-        },
-      ],
+      context: 'crm',
+      dataset: 'orders_wide',
+      title: 'Orders Wide Table',
+      description: 'Analytics wide table for CRM orders',
+      tags: ['crm', 'finance'],
     });
     expect(requests.filter(r => r.url.endsWith('/wow/manifest'))).toHaveLength(
       1,
@@ -345,26 +328,12 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       if (req.url.endsWith('/wow/dataset')) {
         return jsonResponse(TEST_DATASETS);
       }
-      if (req.url.endsWith('/actions')) {
-        return new Response(
-          JSON.stringify({
-            type: 'about:blank',
-            title: 'Server Error',
-            status: 500,
-          }),
-          {
-            status: 500,
-            headers: { 'content-type': 'application/problem+json' },
-          },
-        );
-      }
       return new Response(null, { status: 500 });
     });
 
     const provider = createWowCatalogProvider({
       services: { crm: { fetcher: testFetcher() } },
       defaultService: 'crm',
-      includeDatasetActions: true,
       maxOutputBytes: 250,
     });
 
@@ -577,9 +546,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       if (req.url.endsWith('/wow/dataset')) {
         return jsonResponse(TEST_DATASETS);
       }
-      if (req.url.endsWith('/actions')) {
-        return jsonResponse({ dataset: 'crm.orders_wide', fields: [] });
-      }
       if (req.url.endsWith('/crm/customer/snapshot/query')) {
         return jsonResponse(TEST_DESCRIPTOR);
       }
@@ -590,7 +556,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     const provider = createWowCatalogProvider({
       services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
       defaultService: 'crm',
-      includeDatasetActions: true,
       canAccess: subject => {
         seenSubjects.push({ ...subject });
         if (subject.kind === 'aggregate') return subject.name === 'customer';
@@ -626,9 +591,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     expect(
       (listed.routes as Array<Record<string, unknown>>).map(r => r.name),
     ).toEqual(['summary']);
-    // Denied dataset `crm.orders_wide` must NOT trigger dataset actions fetch
-    expect(requests.some(r => r.url.endsWith('/actions'))).toBe(false);
-
     // listRoutes enforces canAccess too
     const routesRes = await provider.listRoutes({});
     expect(routesRes.ok).toBe(true);
@@ -803,7 +765,7 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     expect(requests.some(r => r.url.endsWith('/wow/manifest'))).toBe(false);
   });
 
-  it('degrades partially on CoSec 403/404 across manifest, datasets, dataset actions, and describe without collapsing other services', async () => {
+  it('degrades partially on CoSec 403/404 across manifest, datasets, and describe without collapsing other services', async () => {
     stubFetch(req => {
       if (req.url.includes('/svc-a/wow/manifest')) {
         // Plain gateway 403 without application/problem+json
@@ -811,9 +773,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       }
       if (req.url.includes('/svc-a/wow/dataset')) {
         return jsonResponse(TEST_DATASETS);
-      }
-      if (req.url.endsWith('/bff/crm/wow/dataset/crm/orders_wide/actions')) {
-        return new Response('Forbidden', { status: 403 });
       }
       if (req.url.includes('/svc-b/wow/manifest')) {
         return jsonResponse(TEST_MANIFEST);
@@ -842,7 +801,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
         svcA: { fetcher: testFetcher(), basePath: '/svc-a' },
         svcB: { fetcher: testFetcher(), basePath: '/svc-b' },
       },
-      includeDatasetActions: true,
     });
 
     const listed = await provider.listCatalog({ scope: 'all' });
@@ -851,7 +809,7 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     expect(
       (listed.aggregates as Array<Record<string, unknown>>).length,
     ).toBeGreaterThan(0);
-    // svcA's datasets are still returned despite manifest 403 and actions 403
+    // svcA's datasets are still returned despite manifest 403
     expect((listed.datasets as Array<Record<string, unknown>>).length).toBe(2);
     expect(listed.degraded).toEqual(
       expect.arrayContaining([
@@ -860,13 +818,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
           source: 'manifest',
           reason: 'forbidden',
           status: 403,
-        }),
-        expect.objectContaining({
-          service: 'svcA',
-          source: 'dataset_actions',
-          reason: 'forbidden',
-          status: 403,
-          target: 'crm.orders_wide',
         }),
         expect.objectContaining({
           service: 'svcB',
@@ -932,13 +883,10 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       ],
     });
 
-    // Aborting during dataset actions re-throws/aborts rather than degrading
+    // Aborting while the datasets are read aborts rather than degrading
     const controller = new AbortController();
     stubFetch(req => {
       if (req.url.endsWith('/wow/dataset')) {
-        return jsonResponse(TEST_DATASETS);
-      }
-      if (req.url.endsWith('/actions')) {
         controller.abort();
         throw new DOMException('Aborted', 'AbortError');
       }
@@ -947,7 +895,6 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     const abortProvider = createWowCatalogProvider({
       services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
       defaultService: 'crm',
-      includeDatasetActions: true,
     });
     expect(
       await abortProvider.listCatalog({

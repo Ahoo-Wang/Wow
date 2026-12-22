@@ -60,8 +60,5 @@ export const datasetMessages = {
   'label.dataset.access.masked-column': 'Masked column: {column}',
   'label.dataset.access.join-mask':
     'Related {source} columns masked when outside your scope: {columns}',
-  'label.dataset.state-preview': 'Live record state',
-  'label.dataset.state-loading': 'Loading live state…',
-  'label.dataset.state-unavailable': 'Live state could not be loaded: {reason}',
   'dataset.read.failed': 'The datasets served could not be read: {reason}',
 } satisfies Record<string, string>;

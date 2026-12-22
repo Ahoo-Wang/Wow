@@ -213,7 +213,7 @@ export interface WowCatalogDegradedItem {
     readonly message: string;
     readonly reason: 'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
     readonly service: string;
-    readonly source: 'manifest' | 'datasets' | 'dataset_actions' | 'model_descriptor' | 'routes';
+    readonly source: 'manifest' | 'datasets' | 'model_descriptor' | 'routes';
     readonly status?: number;
     readonly target?: string;
 }
@@ -269,7 +269,6 @@ export interface WowCatalogProviderOptions {
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
     readonly commandPolicy?: WowCommandPolicy;
     readonly defaultService?: string;
-    readonly includeDatasetActions?: boolean;
     readonly maxOutputBytes?: number;
     readonly routePolicy?: WowRoutePolicy;
     readonly services: Readonly<Record<string, WowServiceEndpoint>>;

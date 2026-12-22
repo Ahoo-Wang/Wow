@@ -51,7 +51,7 @@ function layerBoundaries() {
     dsl: '(^|/)dsl(/|\\.js$|$)',
     // A module of the client, from inside the DSL: `../http.js`, `../../index.js`.
     client:
-      '^(\\.\\./)+(commands|datasetActions|datasets|descriptorNumbers|developmentCaller|dsl|http|index|manifest|problem|queries|readAllPages|routes|state|streams|wait|wire)\\.js$',
+      '^(\\.\\./)+(commands|datasets|descriptorNumbers|developmentCaller|dsl|http|index|manifest|problem|queries|readAllPages|routes|state|streams|wait|wire)\\.js$',
   };
   const packages = {
     fetcher: '^@ahoo-wang/fetcher',
@@ -94,7 +94,7 @@ function layerBoundaries() {
       rules: rule([
         deny(
           'errors',
-          '^\\./(commands|datasetActions|datasets|descriptorNumbers|dsl|http|index|manifest|queries|readAllPages|routes|state|streams)\\.js$',
+          '^\\./(commands|datasets|descriptorNumbers|dsl|http|index|manifest|queries|readAllPages|routes|state|streams)\\.js$',
         ),
         deny('errors', packages.fetcher),
         deny('errors', packages.decorator),

@@ -126,7 +126,8 @@ describe('the public surface of each entry', () => {
     // `permissionsForRolePreset`.
     // 71 (#9723): +1 `enumOptionsFromDescriptor`, opt-in descriptor enum label
     // shortening and FieldTone overlay helper for host view definitions.
-    expect(values).toHaveLength(71);
+    // 70 (#9770): `datasetReferenceActions` left with the dataset row actions.
+    expect(values).toHaveLength(70);
   });
 
   /**

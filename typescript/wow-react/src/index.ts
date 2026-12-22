@@ -1,7 +1,6 @@
 export * from './hooks/useAggregateQuery.js';
 export * from './hooks/useCountQuery.js';
 export * from './hooks/useCursorQuery.js';
-export * from './hooks/useDatasetActions.js';
 export * from './hooks/useDatasets.js';
 export * from './hooks/useListQuery.js';
 export * from './hooks/usePagedQuery.js';

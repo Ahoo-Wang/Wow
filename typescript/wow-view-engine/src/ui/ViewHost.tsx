@@ -91,8 +91,9 @@ export interface ViewHostProps {
    */
   bindings?: readonly ViewBinding[];
   /**
-   * Entity-level bindings (`bindEntity('context.aggregate', ...)`) shared
-   * across every dataset and dashboard under this host.
+   * Entity-level bindings (`bindEntity('context.aggregate', ...)`): their
+   * chips are drawn in the record views of every data workbench under this
+   * host.
    */
   entities?: readonly EntityBinding[];
   /**

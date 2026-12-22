@@ -1691,9 +1691,6 @@ const enCatalogue: {
     'label.dataset.access.scoped-and-masked': string;
     'label.dataset.access.masked-column': string;
     'label.dataset.access.join-mask': string;
-    'label.dataset.state-preview': string;
-    'label.dataset.state-loading': string;
-    'label.dataset.state-unavailable': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;

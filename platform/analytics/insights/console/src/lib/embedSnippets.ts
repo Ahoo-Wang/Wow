@@ -126,7 +126,6 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
       return [
         `import { Fetcher } from '@ahoo-wang/fetcher';`,
         `import {`,
-        `  bindEntity,`,
         `  createWowViewApp,`,
         `  DatasetWorkbench,`,
         `  ViewHost,`,
@@ -141,7 +140,6 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
         `  fetcher,`,
         `  datasets: true,`,
         `  store: { kind: 'auto', remote: new WowViewStore({ fetcher }), fallback: 'local' },`,
-        `  entities: [bindEntity('${datasetName}', { detail: 'auto-state' })],`,
         `});`,
         `void app.ready();`,
         ``,

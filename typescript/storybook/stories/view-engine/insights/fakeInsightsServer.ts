@@ -13,7 +13,6 @@
 
 import { Fetcher } from '@ahoo-wang/fetcher';
 import {
-  DatasetActionsClient,
   DatasetClient,
   FrameworkErrorCodes,
   type DatasetEntry,
@@ -26,36 +25,20 @@ import type {
   PagedQuery,
   QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
-import type { RecordData, ViewSource } from '@ahoo-wang/wow-view-engine';
+import type { ViewSource } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   INSIGHTS_NOW,
   allRetailDatasetSeeds,
   type RetailDatasetSeed,
 } from './retailData.js';
-import {
-  buildReferenceActions,
-  defaultEntityStates,
-} from './retailEntityStates.js';
-
-export { FORBIDDEN_JARGON, findDeveloperJargon } from './retailEntityStates.js';
 
 /** Simulated boundary mode on a dataset endpoint (Scenario 4). */
 export type DatasetBoundaryMode = 'normal' | 'forbidden' | 'unavailable';
 
-/** Recorded business action executed through `DatasetActionsClient.send`. */
-export interface ExecutedBusinessAction {
-  readonly id: number;
-  readonly entityLabel: string;
-  readonly targetId: string;
-  readonly commandLabel: string;
-  readonly summary: string;
-}
-
 interface DatasetRuntimeSlot {
   seed: RetailDatasetSeed;
   descriptor: QueryModelDescriptor;
-  rows: RecordData[];
   source: ViewSource;
   revision: number;
   boundary: DatasetBoundaryMode;
@@ -130,26 +113,19 @@ async function readBodyText(
 
 /**
  * In-process retail insights backend over `Fetcher` + `memorySource`:
- * serves `/wow/dataset`, descriptor/query/aggregate, multi-aggregate actions,
- * relative `{actionsPath}/{field}/state` live preview, and boundary modes
+ * serves `/wow/dataset`, descriptor/query/aggregate, and boundary modes
  * (`403` forbidden, `409` unavailable, scoped access, version updates).
  */
 export class FakeInsightsServer {
   readonly fetcher: Fetcher;
   readonly datasetClient: DatasetClient;
-  readonly actionsClient: DatasetActionsClient;
   readonly baseUrl: string;
 
   private readonly slots = new Map<string, DatasetRuntimeSlot>();
-  private readonly entityStates: Record<string, Record<string, unknown>>;
-  private readonly listeners = new Set<() => void>();
-  private executedActions: ExecutedBusinessAction[] = [];
-  private actionSeq = 0;
   private directoryRevision = 1;
 
   constructor(options: FakeInsightsServerOptions = {}) {
     this.baseUrl = options.baseUrl ?? 'https://insights.qimu-retail.local';
-    this.entityStates = defaultEntityStates();
     for (const seed of options.seeds ?? allRetailDatasetSeeds()) {
       const id = `${seed.context}.${seed.dataset}`;
       const access = options.initialAccess?.[id];
@@ -158,12 +134,10 @@ export class FakeInsightsServer {
         version: `desc-${id}-1`,
         ...(access ? { access } : {}),
       };
-      const rows = seed.rows.map(row => ({ ...row }));
       this.slots.set(id, {
         seed,
         descriptor,
-        rows,
-        source: memorySource(rows, { now: () => INSIGHTS_NOW }),
+        source: memorySource(seed.rows, { now: () => INSIGHTS_NOW }),
         revision: 1,
         boundary: options.initialBoundary?.[id] ?? 'normal',
       });
@@ -173,16 +147,7 @@ export class FakeInsightsServer {
       fetch: (input, init) => this.handle(input, init),
     });
     this.datasetClient = new DatasetClient({ fetcher: this.fetcher });
-    this.actionsClient = new DatasetActionsClient({ fetcher: this.fetcher });
   }
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  getExecutedActions = (): readonly ExecutedBusinessAction[] =>
-    this.executedActions;
 
   getSeed(id: string): RetailDatasetSeed | undefined {
     return this.slots.get(id)?.seed;
@@ -197,7 +162,6 @@ export class FakeInsightsServer {
       ...slot.descriptor,
       version: `desc-${id}-${slot.revision}`,
     };
-    this.emit();
   }
 
   setAccess(id: string, access: DatasetAccessDescriptor | undefined): void {
@@ -211,7 +175,6 @@ export class FakeInsightsServer {
     if (access) base.access = access;
     else delete base.access;
     slot.descriptor = base;
-    this.emit();
   }
 
   publishVersionBump(id: string, version: string): void {
@@ -224,11 +187,6 @@ export class FakeInsightsServer {
       version: `desc-${id}-${slot.revision}`,
     };
     this.directoryRevision += 1;
-    this.emit();
-  }
-
-  private emit(): void {
-    for (const listener of this.listeners) listener();
   }
 
   private directoryEntries(tag: string | null): DatasetEntry[] {
@@ -245,7 +203,6 @@ export class FakeInsightsServer {
         version: slot.seed.version,
         tags: [...slot.seed.tags],
         path: `${basePath}/query`,
-        actionsPath: `${basePath}/actions`,
       });
     }
     return list;
@@ -290,40 +247,6 @@ export class FakeInsightsServer {
     if (queryMatch) {
       const id = `${decodeURIComponent(queryMatch[1])}.${decodeURIComponent(queryMatch[2])}`;
       return this.handleQuery(id, method, input, init);
-    }
-
-    const actionsRootMatch = /^\/wow\/dataset\/([^/]+)\/([^/]+)\/actions$/.exec(
-      url.pathname,
-    );
-    if (actionsRootMatch && method === 'GET') {
-      const id = `${decodeURIComponent(actionsRootMatch[1])}.${decodeURIComponent(actionsRootMatch[2])}`;
-      if (!this.slots.has(id)) {
-        return problemResponse(404, 'NotFound', '未找到宽表', '该宽表不存在');
-      }
-      return jsonResponse(buildReferenceActions(id), 200, {
-        ETag: `"act-${id}-1"`,
-      });
-    }
-
-    const stateMatch =
-      /^\/wow\/dataset\/([^/]+)\/([^/]+)\/actions\/([^/]+)\/state$/.exec(
-        url.pathname,
-      );
-    if (stateMatch && method === 'GET') {
-      const fieldName = decodeURIComponent(stateMatch[3]);
-      const targetId = url.searchParams.get('id') ?? '';
-      return this.handleStatePreview(fieldName, targetId);
-    }
-
-    const sendMatch =
-      /^\/wow\/dataset\/([^/]+)\/([^/]+)\/actions\/([^/]+)\/([^/]+)$/.exec(
-        url.pathname,
-      );
-    if (sendMatch && method === 'POST') {
-      const id = `${decodeURIComponent(sendMatch[1])}.${decodeURIComponent(sendMatch[2])}`;
-      const fieldName = decodeURIComponent(sendMatch[3]);
-      const command = decodeURIComponent(sendMatch[4]);
-      return this.handleActionSend(id, fieldName, command, input, init);
     }
 
     return problemResponse(404, 'NotFound', '未找到资源', url.pathname);
@@ -417,96 +340,5 @@ export class FakeInsightsServer {
       return jsonResponse(await slot.source.paged(paged, callOpts));
     }
     return problemResponse(405, 'MethodNotAllowed', '不支持的请求', method);
-  }
-
-  private handleStatePreview(fieldName: string, targetId: string): Response {
-    const entityKey =
-      fieldName === 'order_no'
-        ? 'ordering.order'
-        : fieldName === 'customer_id'
-          ? 'crm.customer'
-          : 'catalog.product';
-    const snapshot = this.entityStates[`${entityKey}:${targetId}`] ?? {
-      编号: targetId,
-      状态: '正常生效中',
-    };
-    return jsonResponse(snapshot);
-  }
-
-  private async handleActionSend(
-    datasetId: string,
-    fieldName: string,
-    command: string,
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ): Promise<Response> {
-    const text = await readBodyText(input, init);
-    const payload = text
-      ? (JSON.parse(text) as {
-          target?: { id?: string };
-          body?: Record<string, unknown>;
-        })
-      : {};
-    const targetId = payload.target?.id ?? '';
-    const slot = this.slots.get(datasetId);
-
-    let entityLabel = '订单';
-    let commandLabel = command;
-    let summary = `已对 ${targetId} 完成操作`;
-
-    if (fieldName === 'order_no' && command === 'ship') {
-      commandLabel = '发货';
-      summary = `已为订单 ${targetId} 安排出库发货`;
-      const state = this.entityStates[`ordering.order:${targetId}`];
-      if (state) state['当前状态'] = '已发货';
-      if (slot) {
-        const row = slot.rows.find(r => r.order_no === targetId);
-        if (row) row.order_status = '已发货';
-        slot.source = memorySource(slot.rows, { now: () => INSIGHTS_NOW });
-      }
-    } else if (fieldName === 'order_no' && command === 'cancel') {
-      commandLabel = '取消订单';
-      summary = `已取消订单 ${targetId} 并释放库存`;
-      const state = this.entityStates[`ordering.order:${targetId}`];
-      if (state) state['当前状态'] = '已取消';
-      if (slot) {
-        const row = slot.rows.find(r => r.order_no === targetId);
-        if (row) row.order_status = '已取消';
-        slot.source = memorySource(slot.rows, { now: () => INSIGHTS_NOW });
-      }
-    } else if (fieldName === 'customer_id') {
-      entityLabel = '客户';
-      commandLabel = '查看客户并加标签';
-      const tag =
-        typeof payload.body?.tag === 'string' && payload.body.tag.trim()
-          ? payload.body.tag.trim()
-          : '重点回访';
-      summary = `已为客户 ${targetId} 添加标签「${tag}」`;
-      const state = this.entityStates[`crm.customer:${targetId}`];
-      if (state) {
-        const existing = String(state['客户标签'] ?? '');
-        if (!existing.includes(tag)) {
-          state['客户标签'] = existing ? `${existing}、${tag}` : tag;
-        }
-      }
-    } else if (fieldName === 'product_id') {
-      entityLabel = '商品';
-      commandLabel = '核查商品';
-      summary = `已发起商品 ${targetId} 质检与详情页核查`;
-    }
-
-    this.actionSeq += 1;
-    this.executedActions = [
-      ...this.executedActions,
-      { id: this.actionSeq, entityLabel, targetId, commandLabel, summary },
-    ];
-    this.emit();
-
-    return jsonResponse({
-      id: `cmd-${this.actionSeq}`,
-      stage: 'PROCESSED',
-      aggregateId: targetId,
-      summary,
-    });
   }
 }

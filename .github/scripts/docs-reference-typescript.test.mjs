@@ -335,14 +335,12 @@ test('the compatibility page lists the packages’ experimental declarations by 
   );
   for (const graduated of [
     '@ahoo-wang/wow-client DatasetClient',
-    '@ahoo-wang/wow-client DatasetActionsClient',
     '@ahoo-wang/wow-client/dsl QuerySemanticType',
     '@ahoo-wang/wow-client/dsl QuerySemanticTypes',
     '@ahoo-wang/wow-client/dsl QueryValueType',
     '@ahoo-wang/wow-client/dsl QueryValueTypes',
     '@ahoo-wang/wow-client/dsl SemanticMetricDescriptor',
     '@ahoo-wang/wow-react useDatasets',
-    '@ahoo-wang/wow-react useDatasetActions',
     '@ahoo-wang/wow-view-engine AggregationFunctionName',
     '@ahoo-wang/wow-view-engine AnalysisViewConfig',
     '@ahoo-wang/wow-view-engine compileAnalysis',

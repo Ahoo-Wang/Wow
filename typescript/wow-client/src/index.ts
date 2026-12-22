@@ -112,18 +112,6 @@ export {
   WowProblemError,
 } from './problem.js';
 export {
-  DatasetActionsClient,
-  type CommandInput,
-  type DatasetActionRequest,
-  type DatasetActionSendOptions,
-  type DatasetActionsSource,
-  type DatasetActionTarget,
-  type ReferenceActions,
-  type ReferenceActionsResult,
-  type ReferenceCommand,
-  type ReferenceField,
-} from './datasetActions.js';
-export {
   DatasetClient,
   type DatasetListOptions,
   type DatasetListResult,
