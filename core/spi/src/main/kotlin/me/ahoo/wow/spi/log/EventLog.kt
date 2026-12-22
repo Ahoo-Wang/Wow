@@ -23,7 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
- * The log of one bounded context: the only place a fact is written (axiom A1).
+ * The log of one bounded context: the only place a fact is written.
  *
  * What a backend must implement are the abstract members; [readTail] is an optional optimization whose default is
  * correct, and [appendAll]'s default is correct only for backends whose [append] never throws per-type unwritable

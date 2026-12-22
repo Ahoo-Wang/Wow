@@ -23,7 +23,7 @@ import java.security.MessageDigest
  * (`ViewPreferencesIds`, `DatasetWordingIds`): the tenant first, then the parts, joined by NUL, the first 32 hex
  * digits of their SHA-256. So the preferences and the wordings `migrate-data` imports from 9.x keep their ids, and a
  * route finds them after the cut-over (found by the 8c.1 rehearsal). The tenant is redundant in 10.x,
- * whose ids are unique per tenant (axiom A6), and no part names the aggregate type, since each type has its own
+ * whose ids are unique per tenant, and no part names the aggregate type, since each type has its own
  * streams; both stay for this compatibility.
  *
  * Preferences and a wording are one per space (#8976): the caller's space joins the parts last, and only when its
