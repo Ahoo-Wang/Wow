@@ -90,4 +90,4 @@ Keep every Wow package on one V10 minor ([Compatibility and Versions](../typescr
 5. Search for what the type check cannot see: 9.x error codes, `bodyType`, 9.x paths in fetches, gateway rules and CoSec policies, relative times without a zone or with 9.x's `zoneId`, arithmetic on exact numbers.
 6. Run the application against the V10 service, in development or staging: a command with its wait, a state read, a query, and a refusal shown to the user.
 
-JVM callers of a 9.x service's routes, `wow-apiclient` and `CommandGateway`, move to the `CommandClient` and `QueryApi` clients ([Calling Other Services](../guide/calling-services)).
+Kotlin callers of a 9.x service's routes, `wow-apiclient` and `CommandGateway`, move to the `CommandClient` and `QueryApi` clients ([Calling Other Services](../guide/calling-services)). A caller written in Java is rewritten in Kotlin over them.

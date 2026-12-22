@@ -105,12 +105,12 @@ class HandlerKeysTest {
     private fun decidesOpen(type: Class<*>) =
         "shop.cart declares a decide function for ${type.name}, an open (non-final) class: the kernel finds a " +
             "decide function by its command's class, so a subclass of ${type.simpleName} would not be handled under " +
-            "it. Make it final (or a Java record), or declare one for each subclass."
+            "it. Make it final, or declare one for each subclass."
 
     private fun evolvesOpen(type: Class<*>) =
         "shop.cart declares an evolve function for ${type.name}, an open (non-final) class: the kernel finds an " +
             "evolve function by its event's class, so a subclass of ${type.simpleName} would not be handled under " +
-            "it. Make it final (or a Java record), or declare one for each subclass."
+            "it. Make it final, or declare one for each subclass."
 
     private fun afterNames(vararg types: Class<*>) =
         "shop.cart has an after hook that names ${types.map { it.name }} in its include or exclude, which are none " +

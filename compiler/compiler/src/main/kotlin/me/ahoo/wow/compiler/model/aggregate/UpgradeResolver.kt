@@ -149,7 +149,7 @@ internal object UpgradeResolver {
                     if (upgrade.event != null && upgrade.event != eventName) {
                         add(
                             "upgrade ${upgrade.name} upgrades ${upgrade.event} but is declared in $simpleName: put it " +
-                                "on ${upgrade.event} itself, in its companion object (a static method of a Java class)",
+                                "on ${upgrade.event} itself, in its companion object",
                         )
                     }
                 }
@@ -190,7 +190,7 @@ internal object UpgradeResolver {
             if (!isStatic(function)) {
                 add(
                     "upgrade $name is a member of a class: it must be a top-level function, a member of an object " +
-                        "(a companion object included) or a Java static method, since the model calls it with no " +
+                        "(a companion object included), since the model calls it with no " +
                         "instance",
                 )
             }
@@ -237,7 +237,7 @@ internal object UpgradeResolver {
                 listOf(
                     "event $simpleName is at revision $revision but has no @Upgrade: declare one from $from, as " +
                         "@Upgrade(event = $simpleName::class, from = 1) on a function from JsonNode to JsonNode, in " +
-                        "$simpleName's companion object (a static method of a Java class), where it travels with " +
+                        "$simpleName's companion object, where it travels with " +
                         "the event to the modules that read it, or in this module",
                 )
             } else {

@@ -263,7 +263,12 @@ class HandlerKeysBuildTest {
                 schema["required"].assert().describedAs(record).isEqualTo(listOf("amount"))
             }
             val state = SchemaIntrospectorFixtures.defOf(completed, "sample.CartState")
-            (state["properties"] as Map<*, *>).keys.assert().contains("last")
+            // The state's value is that record, or null before its first event.
+            (state["properties"] as Map<*, *>)["last"].assert().isEqualTo(
+                mapOf(
+                    "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/shop.cart.Repriced")),
+                ),
+            )
         }
     }
 }

@@ -27,7 +27,7 @@ package me.ahoo.wow.api.annotation
  * its peers. A code with a dot is full, as written: one the context shares among its aggregates (`context.code`), or
  * one declared outside an aggregate.
  *
- * The compiler reads the code from the property's (or field's) initializer, which must be a string literal, and
+ * The compiler reads the code from the property's initializer, which must be a string literal, and
  * refuses one that is no code by the form above, such as one that ends in a dot or has an empty segment: the
  * generated contracts name a constant after each segment. A code may not take the framework's `wow.` prefix, and a
  * module declares each code once. Only the module the compiler processes is read: the codes belong in the domain
