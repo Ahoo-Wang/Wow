@@ -244,12 +244,13 @@ describe("the shop when a read of another service does not answer (#9107)", () =
   });
 
   it("offers the add once the stock is read, not while it is read", async () => {
+    // Made before the read is sent, so that answering first is no answer lost.
     let answerStock: () => void = () => {};
+    const stockAnswered = new Promise<void>((resolve) => (answerStock = resolve));
     const { answer, transport } = stockOf();
     answer.stock = [snapshot("mug", { available: 3, onHand: 3, reservations: {} })];
     const slow: typeof fetch = async (input, init) => {
-      if (String(input).endsWith("/eshop-inventory/stock/snapshot/query"))
-        await new Promise<void>((resolve) => (answerStock = resolve));
+      if (String(input).endsWith("/eshop-inventory/stock/snapshot/query")) await stockAnswered;
       return transport(input, init);
     };
     renderShop("/", ALICE, slow);
