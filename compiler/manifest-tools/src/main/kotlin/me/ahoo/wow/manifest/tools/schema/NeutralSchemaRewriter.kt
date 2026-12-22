@@ -16,16 +16,13 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SensitiveSchemas
-import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.renamed
 
-/** Rewrites the references of a context's members and of a schema from classes' binary names to [NeutralSchemaKeys]'s keys. */
+/** Rewrites the references of a context's members from classes' binary names to [NeutralSchemaKeys]'s keys. */
 internal object NeutralSchemaRewriter {
-    private const val REF = "\$ref"
-
     /**
      * [context] with each state, domain command and event referring to its own definition, which [payload] gives by the
      * entry's own key (`<context>.<aggregate>`, or that and its name) and its reference, and every other reference to a
@@ -39,7 +36,7 @@ internal object NeutralSchemaRewriter {
         aggregates = context.aggregates.map { rewrite(it, "${context.name}.${it.name}", references, payload) },
         commands = context.commands.map { rewrite(it, references) },
         subscriptions = context.subscriptions.map { rewrite(it, references) },
-        routes = context.routes.map { rewrite(it, references) },
+        routes = context.routes.map { it.renamed(references) },
     )
 
     private fun rewrite(
@@ -59,7 +56,7 @@ internal object NeutralSchemaRewriter {
 
     private fun rewrite(command: CommandManifest, references: Map<String, String>): CommandManifest =
         command.copyWith(
-            schema = rewriteRef(command.schema, references),
+            schema = SchemaWalk.renamedRef(command.schema, references),
             transformsTo = rewriteRefs(command.transformsTo, references),
         )
 
@@ -82,42 +79,6 @@ internal object NeutralSchemaRewriter {
             },
         )
 
-    @Suppress("UNCHECKED_CAST")
-    private fun rewrite(route: ServiceRouteManifest, references: Map<String, String>): ServiceRouteManifest {
-        fun rewritten(schema: Map<String, Any?>) = rewriteNode(schema, references) as Map<String, Any?>
-        return route.copyWith(
-            parameters = route.parameters.map { it.copyWith(schema = rewritten(it.schema)) },
-            request = route.request?.let(::rewritten),
-            response = route.response?.let(::rewritten),
-        )
-    }
-
     private fun rewriteRefs(refs: List<String>?, references: Map<String, String>): List<String>? =
-        refs?.map { rewriteRef(it, references) }
-
-    private fun rewriteRef(ref: String, references: Map<String, String>): String =
-        if (Manifest.isSchemaRef(ref)) references[Manifest.schemaKey(ref)]?.let(Manifest::schemaRef) ?: ref else ref
-
-    /** The schema [node] with every reference to a class of [references] naming its key; a value it holds is left as it is. */
-    fun rewriteNode(node: Any?, references: Map<String, String>): Any? = when (node) {
-        is Map<*, *> -> rewriteMap(node, references)
-        is List<*> -> node.map { rewriteNode(it, references) }
-        else -> node
-    }
-
-    private fun rewriteMap(node: Map<*, *>, references: Map<String, String>): Map<String, Any?> =
-        LinkedHashMap<String, Any?>().also { out ->
-            node.forEach { (rawKey, value) ->
-                val keyword = rawKey.toString()
-                out[keyword] = when {
-                    keyword == REF && value is String -> rewriteRef(value, references)
-                    SensitiveSchemas.holdsValues(keyword) -> value
-                    keyword in SensitiveSchemas.NAMED && value is Map<*, *> ->
-                        LinkedHashMap<String, Any?>().also { named ->
-                            value.forEach { (member, schema) -> named[member.toString()] = rewriteNode(schema, references) }
-                        }
-                    else -> rewriteNode(value, references)
-                }
-            }
-        }
+        refs?.map { SchemaWalk.renamedRef(it, references) }
 }

@@ -18,6 +18,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.Schedules
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * A command a saga refers to by its class is named by its wire name once a Manifest says which command that is: the
@@ -236,6 +237,28 @@ class CommandReferencesTest {
         ) { null }
         assembled.subscription().derives.assert().containsExactly("inventory.stock.Reserve")
         assembled.defs.keys.assert().doesNotContain("inventory.api.ReserveStock")
+    }
+
+    @Test
+    fun `an event no contract lists should be told of every fragment at once, before they are compared`() {
+        fun taking(event: String): ManifestFragment {
+            val manifest = ordering(saga(), event)
+            val context = manifest.contexts.single()
+            val subscriptions = context.subscriptions.map {
+                it.copyWith(source = it.source.copyWith(eventSchemas = listOf(ref(event))))
+            }
+            return ManifestFragment(
+                event,
+                manifest.copyWith(contexts = listOf(context.copyWith(subscriptions = subscriptions))),
+            )
+        }
+        // Both declare the context too, which the merge would refuse.
+        val fragments = listOf(taking("billing.api.Charged"), taking("billing.api.Refunded"))
+        val service = ServiceInfo("ordering-service")
+        assertThrows<ContractException> {
+            ManifestAssembly.assemble(fragments, service, listOf(inventory), sentByClass) { null }
+        }.problems.map { it.substringAfter(" takes ").substringBefore(',') }.assert()
+            .containsExactly("billing.api.Charged", "billing.api.Refunded")
     }
 
     @Test

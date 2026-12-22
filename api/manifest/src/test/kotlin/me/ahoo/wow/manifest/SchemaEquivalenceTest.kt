@@ -233,6 +233,34 @@ class SchemaEquivalenceTest {
     }
 
     @Test
+    fun `a description one module alone gives should merge, kept whichever module defines more`() {
+        val described = addressInlined + ("description" to "Where it goes.")
+        val described2 = addressRef + ("description" to "Where it goes.")
+        val nested = mapOf("sample.Money" to money)
+        fun merged(left: Map<String, Any?>, right: Map<String, Any?>): Any? {
+            val a = ManifestFragment("a", minimalFragment("shop", "sample.Address", left))
+            val b = ManifestFragment("b", minimalFragment("billing", "sample.Address", right))
+            return ManifestMerger.merge(listOf(a, b)).defs["sample.Address"].also {
+                ManifestMerger.merge(listOf(b, a)).defs["sample.Address"].assert().isEqualTo(it)
+            }
+        }
+        merged(mapOf("sample.Address" to described), nested + ("sample.Address" to addressRef)).assert()
+            .isEqualTo(described2)
+        merged(mapOf("sample.Address" to addressInlined), nested + ("sample.Address" to described2)).assert()
+            .isEqualTo(described2)
+        merged(mapOf("sample.Address" to described), mapOf("sample.Address" to addressInlined)).assert()
+            .isEqualTo(described)
+        // Two that differ still do, and so does a title, which a class alone gives.
+        assertThrows<ManifestConflictException> {
+            merged(
+                mapOf("sample.Address" to described),
+                mapOf("sample.Address" to addressInlined + ("description" to "Where it comes from.")),
+            )
+        }.message.assert().contains("schema sample.Address differs between")
+        SchemaEquivalence.equivalent(money, emptyMap(), money + ("title" to "Money"), emptyMap()).assert().isFalse()
+    }
+
+    @Test
     fun `nullable inlined objects should match nullable schema refs with or without sibling descriptions`() {
         val inlinedNullable = moneyWithWords + ("type" to listOf("object", "null")) + ("description" to "Fee")
         val refNullableFirst = mapOf(

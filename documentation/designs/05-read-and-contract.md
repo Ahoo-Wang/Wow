@@ -69,7 +69,7 @@
 - **schema 按 Jackson 的实际行为生成并由裁判把守**（D73、D504）：KSP 产出结构与类型清单（片段）；构建期的 Gradle 任务加载编译后的类，由 `wow-manifest-tools` 用 victools 加 Jackson 模块生成 JSON Schema 2020-12，并由 `WrittenModel`（从 Wow 映射器实际构造的序列化器与反序列化器树读出真相）把守读写一致性、敏感/只写路径与 `manifest.schema.json` 封闭方言（[契约类型的形状](2026-12-04-contract-shapes-design.md)）；状态 schema 指纹（快照，[03](03-log-and-snapshot.md) §3）也由它计算。任务由 `wow-gradle-plugin` 提供（D83），自定义序列化器由 `schemaOverrides` 显式声明（D84）。内省只在构建期，运行时仍不反射（D37）。
 - **组装与发布**（D74）：每个模块的片段放在 `META-INF/wow/manifest/<模块>.json`，运行时启动时合并，名字冲突拒绝启动；Gradle 任务同时合并出服务的 `manifest.json` 供离线工具使用。服务在公开端口发布 `GET /wow/manifest`，按普通 API 鉴权；跨上下文的下游从上游的构建产物或该端点取得，构建期生成类型化的消费代码。
 - **v0 的实现要点**（Ahoo-Wang/Wow#4259）：
-  - `wow-manifest` 是不带依赖的纯数据模型，合并函数一次报出全部冲突：同一上下文出现在两个片段、聚合重复、命令或事件全名重复（别名也算）、订阅名重复、同一 `$defs` 键的 schema 不同、片段格式不同。
+  - `wow-manifest` 是不带依赖的纯数据模型，合并函数一次报出全部冲突：同一上下文出现在两个片段、聚合重复、命令或事件全名重复（别名也算）、订阅名重复、同一 `$defs` 键的 schema 不同、片段格式不同。先在每个片段里把对端的命令和事件换成名称，再合并，对端的类因此不占用本上下文的键；只添加路由的模块看不到聚合，它描述的状态、命令或事件的类在合并时归到聚合的那个定义。
   - KSP 在 `META-INF/wow/manifest/<模块>.json` 写出片段，schema 先以类的二进制名占位。上下文由 KSP 选项 `wow.context` 指定，缺省取模块里唯一的 `@BoundedContext`，都没有时只告警、不写片段。签名推不出产出哪些事件时（如 `Decision`、`Any`）省略 `produces`。
   - 插件 `me.ahoo.wow` 提供两个任务：`generateWowManifestFragment` 补全片段 schema，`mergeWowManifest` 合并出 `build/wow/manifest.json`（暂不挂到 `assemble`）。内省代码在 `wow-manifest-tools`，由用户项目里的 `wowManifestTools` 配置解析，只进隔离 Worker 的类路径，不进构建脚本的类路径（D83）。
   - Jackson 写出来不是对象的类型（自定义序列化器、`@JsonValue`），要在 `schemaOverrides` 显式给出 schema，否则任务失败，不猜（D84）。`$defs` 的键是中立的模型名，只说明这个定义是什么，不随使用者改变；只引用一次的类型内联。

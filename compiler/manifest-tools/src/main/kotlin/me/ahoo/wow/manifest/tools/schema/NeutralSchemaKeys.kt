@@ -171,7 +171,7 @@ internal object NeutralSchemaKeys {
         @Suppress("UNCHECKED_CAST")
         private fun define(key: String, type: String, description: String? = null) {
             if (key in definitions || type !in written) return
-            val schema = NeutralSchemaRewriter.rewriteNode(written[type], references)
+            val schema = SchemaWalk.renamed(written[type], references)
             definitions[key] = when (description) {
                 null -> schema
                 else -> SchemaWords.entryDescription(schema as Map<String, Any?>, description)

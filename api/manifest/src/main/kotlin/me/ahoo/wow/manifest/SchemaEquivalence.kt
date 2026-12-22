@@ -23,7 +23,9 @@ package me.ahoo.wow.manifest
  *
  * [equivalent] compares two schemas by expanding `#/$defs/<key>` references against each side's own `$defs` (merging
  * sibling keywords the way inlining does and normalizing nullable object wrappers), respecting [SensitiveSchemas]
- * value-holding and named-map keywords and handling recursive `$ref` cycles coinductively. [mergeDefs] merges every
+ * value-holding and named-map keywords and handling recursive `$ref` cycles coinductively. A `description` only one of
+ * them has is no difference: a command's and an event's definition carries what its aggregate's entry says of it, which
+ * another module that describes the class does not see; two that differ are. [mergeDefs] merges every
  * fragment's `$defs`, refusing semantically different definitions and deterministically choosing the most factored
  * (most defined `$ref`s, then lexicographically smallest source) representation so the merged Manifest is
  * order-independent and introduces no dangling `$ref`.
@@ -76,8 +78,9 @@ internal object SchemaEquivalence {
     /**
      * Merges the `$defs` of [fragments] sorted by key, reporting each semantic conflict to [onConflict] with the key,
      * the fragment that defined it first and the one that conflicts. When two fragments declare semantically equivalent
-     * definitions for one key, keeps the one with more defined `$ref`s (breaking ties by source name), so the result
-     * is independent of fragment order and preserves every referenced definition.
+     * definitions for one key, keeps the one with more defined `$ref`s (breaking ties by source name), with the
+     * description of the other when it has none, so the result is independent of fragment order and preserves every
+     * referenced definition.
      */
     fun mergeDefs(
         fragments: List<ManifestFragment>,
@@ -95,13 +98,26 @@ internal object SchemaEquivalence {
                 } else {
                     val refs = definedRefCount(schema, fragmentDefs)
                     val first = existing.fragment.source
-                    if (refs > existing.refCount || (refs == existing.refCount && fragment.source < first)) {
-                        entries[key] = DefEntry(fragment, schema, refs)
-                    }
+                    entries[key] =
+                        if (refs > existing.refCount || (refs == existing.refCount && fragment.source < first)) {
+                            DefEntry(fragment, described(schema, existing.schema), refs)
+                        } else {
+                            DefEntry(existing.fragment, described(existing.schema, schema), existing.refCount)
+                        }
                 }
             }
         }
         return entries.mapValuesTo(sortedMapOf()) { it.value.schema }
+    }
+
+    /** [schema] with the description of [other], which describes the same, when it has none of its own. */
+    private fun described(schema: Any?, other: Any?): Any? {
+        val description = (other as? Map<*, *>)?.get(DESCRIPTION)
+        return if (schema !is Map<*, *> || description == null || DESCRIPTION in schema) {
+            schema
+        } else {
+            schema + (DESCRIPTION to description)
+        }
     }
 
     /**
@@ -145,9 +161,12 @@ internal object SchemaEquivalence {
             if ((leftExpanded.dereferenced || rightExpanded.dereferenced) && !visited.add(leftSchema to rightSchema)) {
                 return true
             }
-            if (leftSchema.size != rightSchema.size) return false
-            return leftSchema.entries.all { (rawKey, leftValue) ->
-                rawKey in rightSchema && equalKeyword(rawKey.toString(), leftValue, rightSchema[rawKey])
+            return (leftSchema.keys + rightSchema.keys).all { rawKey ->
+                if (rawKey in leftSchema && rawKey in rightSchema) {
+                    equalKeyword(rawKey.toString(), leftSchema[rawKey], rightSchema[rawKey])
+                } else {
+                    rawKey == DESCRIPTION
+                }
             }
         }
 

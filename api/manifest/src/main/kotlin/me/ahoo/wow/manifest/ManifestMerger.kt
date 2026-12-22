@@ -38,7 +38,8 @@ import me.ahoo.wow.api.wire.WireNames
  * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules),
  *   compared after resolving `$ref`s into each fragment's own `$defs` so a nested type inlined in one fragment and
  *   referenced in another does not conflict (#8433); a key that is one class in one and another class in the other is
- *   two classes of one name in a context, told so;
+ *   two classes of one name in a context, told so. The class of a state, a command or an event that a fragment only
+ *   adding routes describes is that entry's definition, under its key ([PayloadKeys]);
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
  *   names a service route once, and a service route lists a parameter once per name and location (a path variable
@@ -69,7 +70,8 @@ object ManifestMerger {
         val conflicts = fragments.filter { it.manifest.format != Manifest.FORMAT }.map {
             "${it.source} is of format ${it.manifest.format}, not ${Manifest.FORMAT}"
         }.toMutableList()
-        val declared = fragments.flatMap { fragment -> fragment.manifest.contexts.map { fragment.source to it } }
+        val aligned = PayloadKeys.aligned(fragments)
+        val declared = aligned.flatMap { fragment -> fragment.manifest.contexts.map { fragment.source to it } }
         declared.filterNot { it.second.routesOnly }.groupBy(
             { it.second.name },
             { it.first }
@@ -93,7 +95,7 @@ object ManifestMerger {
         conflicts += topicConflicts(contexts)
         conflicts += fragments.flatMap(::frameworkErrorConflicts)
 
-        val defs = SchemaEquivalence.mergeDefs(fragments) { key, previous, current ->
+        val defs = SchemaEquivalence.mergeDefs(aligned) { key, previous, current ->
             conflicts += SchemaEquivalence.conflictOf(key, previous, current)
         }
         if (conflicts.isNotEmpty()) {
