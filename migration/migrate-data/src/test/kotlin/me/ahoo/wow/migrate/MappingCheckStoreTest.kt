@@ -88,8 +88,9 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         )
         report.passed.assert().isFalse()
         report.problems.assert().containsExactly(
-            "the 9.x collection cart_event_stream has no (aggregateId, version) index, which 9.x creates and the " +
-                "import walks it in: create it on the 9.x side, db.getCollection(\"cart_event_stream\").createIndex(…)",
+            "the 9.x collection cart_event_stream has no (aggregateId, version) index that holds every stream and is " +
+                "not hidden, which 9.x creates and the import walks it in: on the 9.x side, run " +
+                "db.getCollection(\"cart_event_stream\").createIndex(…)",
         )
     }
 }

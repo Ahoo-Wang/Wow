@@ -85,13 +85,18 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     ): MappingReport {
         val problems = mapProblems().toMutableList()
         val warnings = mutableListOf<String>()
-        val held = inventories.associateBy { it.aggregate }
+        val (own, strays) = inventories.partition { it.strayIn == null }
+        val held = own.associateBy { it.aggregate }
         val excluded = plan.map.excluded.associateBy { it.subject() }
         inventories.filter { it.aggregate !in plan.aggregates }.forEach {
             val subject = "9.x aggregate ${it.aggregate}"
             excluded[subject]?.let { exclusion ->
                 warnings += "the $subject (${it.streams} streams) is excluded: ${exclusion.reason}"
             } ?: run { problems += "the $subject (${it.streams} streams) is not mapped" }
+        }
+        strays.filter { it.aggregate in plan.aggregates }.forEach {
+            warnings += "the 9.x collection ${it.strayIn} holds ${it.streams} streams of ${it.aggregate}, which the " +
+                "import reads from ${it.aggregate.name}${MongoNineXEventSource.SUFFIX} alone: they are not imported"
         }
         exclusionWarnings(held, prepareKeys.keys, tenantsOf, warnings)
         plan.aggregates.values.forEach { aggregate ->
@@ -100,6 +105,10 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 warnings += "the 9.x store holds no stream of ${aggregate.source}"
             } else {
                 store.storeProblems(aggregate, inventory, problems, warnings)
+                if (inventory.unseenIds.isNotEmpty()) {
+                    // The rest reads the store by instance, whose id is a text.
+                    return@forEach
+                }
                 ownerFindings(aggregate, ownersOf, idOwned, problems, warnings)
                 problems += listOfNotNull(tenantProblem(aggregate, outsideTenant))
                 warnings += listOfNotNull(tenantWarning(aggregate, inventory))
@@ -116,8 +125,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 "\"source\": { \"createCommitTimeIndex\": true } to let the tail create it, a write to the 9.x store"
         }
         walkIndexes.forEach { (collection, create) ->
-            problems += "the 9.x collection $collection has no (aggregateId, version) index, which 9.x creates and " +
-                "the import walks it in: create it on the 9.x side, $create"
+            problems += "the 9.x collection $collection has no (aggregateId, version) index that holds every stream " +
+                "and is not hidden, which 9.x creates and the import walks it in: on the 9.x side, run $create"
         }
         return MappingReport(problems, warnings, inventories, prepareKeys, compensation)
     }

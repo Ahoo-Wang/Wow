@@ -266,7 +266,7 @@ class MongoNineXEventSourceTest {
         source.ensureCommitTimeIndex(order)
         source.missingCommitTimeIndexes(listOf(order, cart)).keys.assert().containsExactly("cart_event_stream")
         database.getCollection("order_event_stream").listIndexes()
-            .count { MongoNineXEventSource.isCommitTimeKey(it.get("key", org.bson.Document::class.java)) }
+            .count { MongoNineXIndexes.isAscending(it.get("key", org.bson.Document::class.java), "createTime", "_id") }
             .assert().isEqualTo(1)
     }
 

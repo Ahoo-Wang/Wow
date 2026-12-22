@@ -24,8 +24,10 @@ internal data class NineXEventType(val name: String, val revision: String) {
  * [streamEventTypes]: the number of streams by the set of event types each holds, which tells the streams a mapping
  * would leave empty, [refusedIds]: the number of streams of each instance whose id V10 refuses ([RefusedIds]),
  * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too,
- * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams, and [broken]: each
- * instance whose streams are not every version from 1 to their last, as a V10 log holds them.
+ * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams, [broken]: each
+ * instance whose streams are not every version from 1 to their last, as a V10 log holds them, [unseenIds]: the number of
+ * streams of each aggregate id that is no text, shown with its type, which the import's walk does not see, and [strayIn]:
+ * the collection that holds these streams when it is not the aggregate's own, which alone the import reads.
  */
 internal data class NineXInventory(
     val aggregate: NineXAggregate,
@@ -38,6 +40,8 @@ internal data class NineXInventory(
     val tenantless: Map<String, Long> = emptyMap(),
     val instancesByTenant: Map<String, Long> = emptyMap(),
     val broken: Map<NineXAggregateId, NineXBreak> = emptyMap(),
+    val unseenIds: Map<String, Long> = emptyMap(),
+    val strayIn: String? = null,
 )
 
 /**
@@ -98,6 +102,7 @@ internal class StoreCheck(private val plan: MigrationPlan) {
             refused.takeIf { it.isNotEmpty() }?.let { refusedProblem(aggregate, it) },
             tenantless.takeIf { it.isNotEmpty() }?.let { tenantlessProblem(aggregate, it) },
             broken.takeIf { it.isNotEmpty() }?.let { brokenProblem(aggregate, it) },
+            inventory.unseenIds.takeIf { it.isNotEmpty() }?.let { unseenProblem(aggregate, it) },
         )
     }
 
@@ -128,6 +133,13 @@ internal class StoreCheck(private val plan: MigrationPlan) {
         return "$aggregate: streams of these 9.x aggregate ids record no tenant, which V10 refuses, so they cannot be " +
             "imported; exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
             "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
+    }
+
+    /** The problem of the streams of [aggregate] whose aggregate id is no text: no entry of the map can name one. */
+    private fun unseenProblem(aggregate: NineXAggregate, unseen: Map<String, Long>): String {
+        val listed = unseen.toSortedMap().map { (id, streams) -> "${RefusedIds.shown(id)}: $streams streams" }
+        return "$aggregate: these 9.x aggregate ids are no text, as 9.x writes every id, so the import would not see " +
+            "their streams; correct them in the 9.x store: ${listed.joinToString(", ")}"
     }
 
     /**

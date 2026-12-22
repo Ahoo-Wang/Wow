@@ -34,7 +34,7 @@ import org.bson.conversions.Bson
  * What the mapping check and `draft-map` count of a 9.x MongoDB event store ([MongoNineXEventSource.inventory]), one
  * collection of [database] at a time: events by type, commands, streams without a command, the sets of event types
  * streams hold, the instances whose id V10 refuses, those that record no tenant, the instances in each tenant, and
- * those whose streams are not every version from 1 to their last.
+ * those whose streams are not every version from 1 to their last, and the ids that are no text.
  */
 internal class MongoNineXInventory(private val database: MongoDatabase) {
     fun inventoryOf(collectionName: String): List<NineXInventory> {
@@ -69,6 +69,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         val tenantless = tenantlessOf(collection)
         val tenants = instancesByTenantOf(collection)
         val broken = MongoNineXHistories(collection).broken()
+        val unseen = unseenIdsOf(collection)
         return (events.map { it.first.aggregate() } + commands.map { it.first.aggregate() }).distinct().map { aggregate ->
             val ofAggregate = commands.filter { it.first.aggregate() == aggregate }
             NineXInventory(
@@ -90,6 +91,8 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 tenantless = tenantless[aggregate].orEmpty(),
                 instancesByTenant = tenants[aggregate].orEmpty(),
                 broken = broken[aggregate].orEmpty(),
+                unseenIds = unseen[aggregate].orEmpty(),
+                strayIn = collectionName.takeIf { it != aggregate.name + MongoNineXEventSource.SUFFIX },
             )
         }
     }
@@ -170,6 +173,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         collection.aggregate(
             listOf(
                 Aggregates.match(Filters.or(Filters.eq(TENANT_ID, null), Filters.regex(TENANT_ID, "^\\s*$"))),
+                Aggregates.match(Filters.not(NO_TEXT_ID)),
                 Document(
                     "\$group",
                     Document(
@@ -204,11 +208,32 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .groupBy({ it.first.aggregate() }) { (id, count) -> id.getString("tenant") to count }
             .mapValues { (_, tenants) -> tenants.toMap() }
 
+    /** The number of streams of each aggregate id that is no text, with its type, per aggregate, through the index. */
+    private fun unseenIdsOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<String, Long>> =
+        refusedOf(collection, NO_TEXT_ID)
+            .groupBy({ it.first.aggregate() }) { (group, count) ->
+                val id = group["id"]
+                "$id (${id?.javaClass?.simpleName})" to count
+            }
+            .mapValues { (_, ids) -> ids.groupBy({ it.first }) { it.second }.mapValues { it.value.sum() } }
+
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 
     private fun Document.count(): Long = (get("count") as Number).toLong()
 
     internal companion object {
+        /** An aggregate id of any type but a text, null and none at all, which are the empty id's ([RefusedIds]). */
+        private val NO_TEXT_ID: Bson = Document(
+            AGGREGATE_ID,
+            Document(
+                "\$type",
+                listOf(
+                    "number", "object", "array", "binData", "undefined", "objectId", "bool", "date", "regex", "dbPointer",
+                    "javascript", "symbol", "javascriptWithScope", "timestamp", "minKey", "maxKey",
+                ),
+            ),
+        )
+
         /**
          * The characters an id V10 refuses may begin or end with, more than it refuses: every control character and
          * every Unicode white space (`Zs`, `Zl`, `Zp`, and their neighbours), and the `.` of `.` and `..`.
