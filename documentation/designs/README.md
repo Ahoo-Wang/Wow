@@ -23,9 +23,9 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | [配置面定稿](2026-10-26-config-surface-design.md) | 配置键的命名规则 K1～K9、未知键的检查、自动推导、规则的放行清单（由测试守住）、CQ1～CQ5 的理由（D303） | 已实施 |
 | [数据权限](2026-11-02-data-permission-design.md) | D390 的设计：要求 R1～R8，访问属性（`@Access`）与访问策略取代标签与 ABAC，读写的生效位置，历史跟随当前属性（盖章与窗口），9.x 迁移，考虑过但不采用的方案 | 已实施 |
 | [契约类型的形状](2026-12-04-contract-shapes-design.md) | D504 的设计：受支持的形状表、裁判 `WrittenModel`、KSP 保守近似、`manifest.schema.json` 封闭方言与 PR 顺序 | 已实施 |
-| [数据集、统一权限与数据洞察](2026-12-15-dataset-insights-design.md) | D623 的设计：分析目录宽表定义与多应用分发、跨聚合服务统一数据权限（方案 D 与视图内联隐藏列）、数据洞察（`Wow Insights`）三层版图与视图引擎 L0～L3 全功能低成本集成、Storybook 终端场景验收基线、API 定级止血与分轨毕业标准 | 已采纳 |
+| [数据集、统一权限与数据洞察](2026-12-15-dataset-insights-design.md) | D623 的设计：分析目录宽表定义与多应用分发、跨聚合服务统一数据权限（方案 D 与视图内联隐藏列）、数据洞察（`Wow Insights`）三层版图与视图引擎 L0～L3 全功能低成本集成、Storybook 终端场景验收基线、API 定级止血与分轨毕业标准 | 已实施（Stage 0～3；Stage 4 归 10.x） |
 | [面向 LLM 工具调用的 Wow 全栈能力与视图引擎开放设计](2026-12-15-view-engine-ai-tools-design.md) | 面向嵌入式 AI 助手与无头 MCP/CLI 的全栈工具开放架构：`wow-client/dsl` 协议中立契约、`wow-client/tools` 与 `wow-view-engine/tools` 无环分层、4 域 15 工具全景、数据洞察（L1/L2）原生整合、四档 Profile 与 P2 写操作安全门禁（Anti-TOCTOU） | 实施中 |
-| [类型化消费者读发布事件的旧 revision](2026-12-20-published-event-upgrades-design.md) | D635 的设计：升级函数随事件类进入 api，消费者的编译器绑定、`PeerEvents` 执行；消费者先升级与从头读主题的逐步过程，门禁的拒绝与报告，三个 PR 的次序 | 已采纳 |
+| [类型化消费者读发布事件的旧 revision](2026-12-20-published-event-upgrades-design.md) | D635 的设计：升级函数随事件类进入 api，消费者的编译器绑定、`PeerEvents` 执行；消费者先升级与从头读主题的逐步过程，门禁的拒绝与报告，三个 PR 的次序 | 已实施 |
 | [网关分区亲和性设计](2026-12-21-gateway-partition-affinity-design.md) | D654 的设计：GCP 实测物理依据、对抗式盲审否决本地 HRW 与主动轮询、Passive Mismatch Hint（`Wow-Route-Hint`）+ SCG 5.1.0 原生 `ReactorServiceInstanceLoadBalancer`、`Partitioner` 零分配重载与安全防线、CoSec 零改动边界、Urda `ADR-008 Q6` 对齐及三阶段演进路线 | 实施中 |
 
 阅读顺序：00 → 决策台账；接手推进先看 GitHub 的里程碑与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
@@ -34,7 +34,7 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 
 本目录只解释为什么。工作现在在哪、还剩什么、哪些发现未处理、哪些事项已登记未排期，都在 GitHub（D578）：
 
-- **里程碑**承载一次发布的范围：`10.rc` 是 GA 之前要关闭的项，`10.1` 是 GA 之后的项；没有里程碑的 open issue 是未排期的 backlog。
+- **里程碑**承载一次发布的范围：`10.0.0` 是 GA 之前要关闭的项，`10.0.1` 是 GA 之后的补丁修复，`10.1` 是 GA 之后的增强（`10.rc` 已于 2026-12-14 关闭）；没有里程碑的 open issue 是未排期的 backlog。
 - **issue** 承载每一条审查发现与每一件已登记、未排期的事项，一事一 issue，带 `area:` 与 `severity:` 标签；做完即关闭。
 - 原来的进度、路线图与审查台账已于 2026-12-11 删去，条目已逐条迁为 issue；删去前的内容见 git 提交 `8389d50190`。
 

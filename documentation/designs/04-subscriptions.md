@@ -95,7 +95,7 @@ Saga 派生的命令被拒绝不算失败：不重试、不停放，交给 Saga 
 | `HANDLED(context.subscription)` | 指定订阅已处理这次提交；订阅可以在任何上下文。`SNAPSHOT` 即 `HANDLED(wow.snapshot)`（`Wow-Wait` 关键字仍为 `snapshot`），**是默认**（D69、D372 S9） | SNAPSHOT、PROJECTED、EVENT_HANDLED、SAGA_HANDLED |
 
 - **阶段只有三个**（D61）：快照由内置订阅 `wow.snapshot` 写入，`SNAPSHOT` 只是它的简写；订阅的种类（投影、React、Saga）由 Manifest 给出，不再各占一个阶段。
-- **默认等待快照**（D69）：快照是默认读模型（A6），命令返回时快照已写到这次提交的版本，调用方紧接着查询就能读到自己的写入。代价：
+- **默认等待快照**（D69）：快照是默认读模型（A11），命令返回时快照已写到这次提交的版本，调用方紧接着查询就能读到自己的写入。代价：
   - 延迟多出快照订阅的处理时间（同批同聚合合并写入，[03](03-log-and-snapshot.md) §3）。
   - 每条条目都要写 `WaitContext`（D25 的「只在超出 `COMMITTED` 时写」因此成为常态，约百余字节的传输段）。
   - 快照订阅停放或落后时，默认等待会超时；超时结果说明已到 `COMMITTED`，调用方知道事实已提交。

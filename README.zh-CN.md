@@ -134,7 +134,7 @@ flowchart LR
 | Java | 21 |
 | Kotlin | 2.4.21 |
 | KSP | 2.3.14 |
-| Spring Boot | 4.2.0 |
+| Spring Boot | 4.2.1 |
 
 ## 从 9.x 迁移
 
@@ -142,7 +142,7 @@ flowchart LR
 
 ## Agent Skills
 
-六个 Skill 帮助 Agent 编写、迁移和查询 Wow 应用：从 Ahoo Skills Hub 安装插件 `ahoo-wow-skills`，或者把某个确切 Wow tag 下的 [skills](skills) 复制到 Agent 的 Skills 目录。
+七个 Skill 帮助 Agent 编写、运维、迁移和查询 Wow 应用：从 Ahoo Skills Hub 安装插件 `ahoo-wow-skills`，或者把某个确切 Wow tag 下的 [skills](skills) 复制到 Agent 的 Skills 目录。
 
 ## 社区
 
