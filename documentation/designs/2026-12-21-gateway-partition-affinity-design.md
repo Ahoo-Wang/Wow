@@ -13,7 +13,7 @@
 
 Wow 10 默认启用集群内 `PartitionedRouter`（D6、H2），单写者汇聚保证了稳态下写侧 `LruStateCache` 与热点微批（D273）命中率接近 100%，但入口盲轮询（Round-Robin）会使 $(N-1)/N$ 的写命令先在接收节点完成准入、等待登记与 `ForwardCommand` 序列化，再转发给分区属主二次解码执行，并在默认 `WaitPlan.SNAPSHOT`（D69）下多出一次属主回传发起节点的跨节点 `WaitSignal`（下面的 E1、E3 数据不含这一次：它们不等快照）。
 
-GCP 实测数据（`c3-standard-8` 8-vCPU Wow 节点 × 1/2/3 对 `c3-standard-22-lssd` PG 17 + Kafka，单 AZ VPC RTT ~0.22 ms；E1 等待 `committed`，E3 等待 `committed > handled(TransferSaga.onPrepared) > committed`，都不是默认的 `SNAPSHOT`；`Partition-Aware` 由压测端自己计算属主并直发，是上界）：
+GCP 实测数据（`c3-standard-8` 8-vCPU Wow 节点 × 1/2/3 对 `c3-standard-22-lssd` PG 17 + Kafka，单 AZ VPC RTT ~0.22 ms；E1 等待 `committed`，E3 等待 `committed > handled(TransferSaga.onPrepared) > committed`，都不是默认的 `SNAPSHOT`；`Partition-Aware` 由压测端自己计算属主、把每条客户端命令直发，是上界：E1 没有转发；E3 只有转账的第一条命令直发，Saga 派生的 `Entry` 与 `Confirm` 在分区归别的节点时仍要转发）：
 
 | 规模与场景 | Blind Round-Robin（0-err 峰值） | Partition-Aware（0-err 峰值） | 亲和收益 / 盲轮询损失 |
 | :--- | ---: | ---: | :--- |
