@@ -335,7 +335,7 @@ GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：
 - 除非注明，键均匀分布；
 - JDK 25，4 GB 堆（`-Xms4g -Xmx4g`），G1；
 - 开启单 Broker KRaft Kafka 发布（`acks=all`）；部署 3 Broker Kafka `RF=3`、3 成员 MongoDB 副本集或 PostgreSQL 同步备库时，参见[分布式高可用开销](#ha-overhead)中的单可用区复制预算（跨可用区多 AZ 延迟代价尚未测量）；
-- `826f205a09` 的吞吐数字在命令先于 WebFlux 处理时测得，走的是一条直连 Reactor Netty 的路径，Wow 此后已移除它：现在每条命令都经过 WebFlux。在 Apple M5 Max 上以单节点、固定 6,650/s 测量，这条路径两轮下来为每条命令省下的 CPU 中位数为 0.0%（[成对测量](https://github.com/Ahoo-Wang/Wow/pull/10292#issuecomment-7933147961)）；它在峰值处值多少没有测过。`wow-cosec`、Spring Security、你自己的 `WebFilter` 或活跃的 `ObservationRegistry` 会给每条命令加上各自的开销，已提交的 GCP 报告没有测过：请在敲定节点数前用下方工具在你的安全配置上实测。
+- `826f205a09` 的数字（吞吐与延迟，以及每条命令的 CPU 与分配量）在命令先于 WebFlux 处理时测得，走的是一条直连 Reactor Netty 的路径，Wow 此后已移除它：现在每条命令都经过 WebFlux。单节点的[成对测量](https://github.com/Ahoo-Wang/Wow/pull/10292#issuecomment-7933147961)没有测到这条路径的收益；它在峰值处值多少没有测过，去掉它之后这些数字也没有重测。`wow-cosec`、Spring Security、你自己的 `WebFilter` 或活跃的 `ObservationRegistry` 会给每条命令加上各自的开销，已提交的 GCP 报告没有测过：请在敲定节点数前用下方工具在你的安全配置上实测。
 
 **你自己的数字**，在你的硬件上，于仓库根目录，用 Docker 与 JDK 25：
 

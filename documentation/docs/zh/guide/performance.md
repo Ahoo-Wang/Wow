@@ -40,7 +40,7 @@ outline: deep
 - **可持续：** p99 保持在 200 ms 以内且没有错误的最高速率。规划时用它而不是峰值；要算节点数，从[节点数公式](../operate/performance#formulas)所取的[开环速率](../operate/performance#sustainable-open-loop)出发。
 - **延迟只算已应答的命令。** 越过峰值后，被拒绝的命令立刻返回，所以要看的是应答速率。
 - **每个数字都注明其构建、CPU 与 JDK，没有跨构建计算的数字。** 比较只在相同硬件的同一批测量中进行，两侧交替运行（与 Axon 比较时为 W A A W），让两侧面对同一环境。
-- **命令先于 WebFlux 处理：** `826f205a09` 的吞吐数字来自这样一个构建：公开端口的命令先于 WebFlux，直接在 Reactor Netty 上回答。Wow 此后移除了这条路径，每条命令都经过 WebFlux。在 Apple M5 Max 上以单节点、固定 6,650/s 测量，这条路径在一轮中为每条命令省下 4.6% 的 CPU，在另一轮中多花 4.5%，中位数为 0.0%（[成对测量](https://github.com/Ahoo-Wang/Wow/pull/10292#issuecomment-7933147961)）。它在本页各峰值处值多少没有测过，去掉它之后这些数字也没有重测。见[数字何时适用](../operate/performance#transfer)。
+- **命令先于 WebFlux 处理：** `826f205a09` 的数字（吞吐与延迟，以及每条命令的 CPU 与分配量）来自这样一个构建：公开端口的命令先于 WebFlux，直接在 Reactor Netty 上回答。单节点的[成对测量](https://github.com/Ahoo-Wang/Wow/pull/10292#issuecomment-7933147961)没有测到这条路径的收益，Wow 此后移除了它，每条命令都经过 WebFlux。它在本页各峰值处值多少没有测过，去掉它之后这些数字也没有重测。见[数字何时适用](../operate/performance#transfer)。
 - 完整方法与结构化数据见[基准报告](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports)。
 
 ## 部署能走多远 {#how-far-a-deployment-goes}
