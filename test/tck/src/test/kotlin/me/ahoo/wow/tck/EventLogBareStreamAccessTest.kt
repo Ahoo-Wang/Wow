@@ -23,7 +23,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.tck.log.EventLogSpec
 import me.ahoo.wow.tck.log.HooklessLogSpec
@@ -99,8 +98,6 @@ class EventLogBareStreamAccessTest {
         override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
 
         override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = emptySet()
-
-        override suspend fun lineage(partition: Int): PartitionLineage = PartitionLineage.ROOT
 
         override suspend fun handedOff(partition: Int) = Unit
     }

@@ -268,7 +268,7 @@ class CreationIdsTest {
                 val ref = type.ref("t", id)
                 Partitioner.slotOf(ref).assert().isEqualTo(slot)
                 claims.partitionOf(ref).assert().isEqualTo(partition)
-                // Aiming at the full 12-bit slot preserves partition agreement across online 2x splits (64 -> 4096).
+                // An id in its request's slot is in its request's partition at every valid count.
                 listOf(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096).forEach { count ->
                     Partitioner.partitionOf(ref, count).assert()
                         .describedAs("id $id at P=$count")

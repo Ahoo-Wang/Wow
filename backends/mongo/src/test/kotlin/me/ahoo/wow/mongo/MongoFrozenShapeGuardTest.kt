@@ -97,9 +97,11 @@ import kotlin.time.Duration.Companion.seconds
  * Golden fail-on-change guard for every frozen MongoDB storage shape (#8631):
  * - Collection naming, `shard_key` name, and every index definition (key lists, unique/sparse flags, partial filters)
  *   across log, claims, snapshots, timers, reservations, checkpoints, incarnations, leases, members, and failure ledger.
- * - Extended JSON (BSON-typed) write-side documents for log streams, void documents, creation claims (`_id {t, r}`),
- *   `access_walk`, snapshots (with `stale_version`, `state_revision`, `schedules`, `access_null`), snapshot registry,
- *   timers, reservations, checkpoints, topic incarnations, leases, lease members, and failure ledger entries.
+ * - Extended JSON (BSON-typed) write-side documents for the log's partition counters (created at sequence 0, then with
+ *   the block a reservation adds, `{node, from, to, collections}`), log streams, void documents, creation claims
+ *   (`_id {t, r}`), `access_walk`, snapshots (with `stale_version`, `state_revision`, `schedules`, `access_null`),
+ *   snapshot registry, timers, reservations, checkpoints, topic incarnations, leases, lease members, and failure ledger
+ *   entries.
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden files after a deliberate format change.
  */
@@ -153,6 +155,7 @@ class MongoFrozenShapeGuardTest {
     @Test
     fun `every MongoDB write-side BSON document and field type should match the frozen golden shapes`() {
         val documents = linkedMapOf<String, Any?>(
+            "log_counter" to MongoFrozenCounterShape.capture(CONTEXT, AGGREGATE),
             "log_stream" to captureLogStreamDocument(),
             "log_void" to captureVoidDocument(),
             "creation_claim" to captureCreationClaimWrite(),

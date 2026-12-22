@@ -47,16 +47,14 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   when it is created;
  * - the transport section an append carries is opaque bytes ([TransportCodec]): a backend stores them as
  *   they are and [tail] and [readEntries] give them back unchanged, so a field a newer version adds needs no backend
- *   change;
- * - each partition stores its [PartitionLineage] beside its counter, [PartitionLineage.ROOT] for every partition the
- *   log was created with, and [lineage] reads it back (format 1's reservation for the online splits of 10.x).
+ *   change.
  */
 @WowSpi
 interface EventLog {
     /**
-     * The current number of partitions: a power of two that divides [Partitioner.SLOTS]. A log starts with this count
-     * and may grow it through online splits in 10.x ([PartitionLineage]); callers must not assume the count stays
-     * immutable for the context's entire lifetime.
+     * The number of partitions: a power of two that divides [Partitioner.SLOTS], fixed once the log holds entries. A
+     * later release may double it (#8888, not designed yet), so a caller reads it here rather than keep it for the
+     * context's lifetime.
      */
     val partitions: Int
 
@@ -290,14 +288,6 @@ interface EventLog {
      * it has no default, so that a wrapper written by hand cannot fall back silently.
      */
     suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int>
-
-    /**
-     * The lineage of [partition] as stored: [PartitionLineage.ROOT] for a partition the log was created
-     * with, which today is every partition. Format 1 reserves it for the online splits of 10.x, which nothing reads
-     * yet. A backend that stores no lineage validates `partition in 0 until partitions` and answers
-     * [PartitionLineage.ROOT]; a log that wraps another forwards the call, so it has no default.
-     */
-    suspend fun lineage(partition: Int): PartitionLineage
 
     /**
      * This node handed [partition] off: the commands it ran as the partition's owner are drained, and those it runs

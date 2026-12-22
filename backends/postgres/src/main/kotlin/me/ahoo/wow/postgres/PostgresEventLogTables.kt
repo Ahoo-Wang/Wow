@@ -21,9 +21,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  * The tables and statements of one context's log. Names derive from the context and the aggregate
  * types ([PostgresIdentifiers]) and are part of the format, whose version is [FORMAT]:
  *
- * - `wow_log_partition__<context>`: one counter row per partition, the context's, with the partition's lineage:
- *   `parent` (null) and `epoch` (0) for every partition the log is created with, reserved for the
- *   online splits of 10.x; its prefix is distinct from `wow_log__`, so no aggregate name can produce it;
+ * - `wow_log_partition__<context>`: one counter row per partition, the context's: the partition and its last
+ *   sequence; its prefix is distinct from `wow_log__`, so no aggregate name can produce it;
  * - `wow_log__<context>__<aggregate>`: the streams of one aggregate type, and the voids of its requests
  *   ([AggregateLogTable]);
  * - [REGISTRY], shared by every context: which aggregate tables each context's log has, so that a tail finds them all,
@@ -39,9 +38,7 @@ internal class PostgresEventLogTables(val context: String) {
         """
         CREATE TABLE IF NOT EXISTS $partitions (
             partition integer CONSTRAINT "$partitionsPrimaryKey" PRIMARY KEY,
-            sequence bigint NOT NULL,
-            parent integer,
-            epoch integer NOT NULL DEFAULT 0
+            sequence bigint NOT NULL
         )
         """.trimIndent(),
         """
@@ -56,17 +53,14 @@ internal class PostgresEventLogTables(val context: String) {
     )
 
     /**
-     * Creates the partition counters of an empty counter table, each with no parent at epoch 0; a table that has
-     * counters keeps them. Run under the creation's lock, since its emptiness is read by the statement's own snapshot
+     * Creates the partition counters of an empty counter table, each at sequence 0; a table that has counters keeps
+     * them. Run under the creation's lock, since its emptiness is read by the statement's own snapshot
      * ([PostgresLogCatalog.createSchema]).
      */
     fun initializePartitions(partitionCount: Int) =
-        "INSERT INTO $partitions (partition, sequence, parent, epoch) " +
-            "SELECT p, 0, NULL, 0 FROM generate_series(0, ${partitionCount - 1}) AS p " +
+        "INSERT INTO $partitions (partition, sequence) " +
+            "SELECT p, 0 FROM generate_series(0, ${partitionCount - 1}) AS p " +
             "WHERE NOT EXISTS (SELECT 1 FROM $partitions) ON CONFLICT (partition) DO NOTHING"
-
-    /** A partition's lineage, from its counter row: partition. */
-    val partitionRow = "SELECT parent, epoch FROM $partitions WHERE partition = ?"
 
     /** The table of [aggregate]. */
     fun aggregate(aggregate: String): AggregateLogTable =

@@ -45,7 +45,7 @@ class LogProperties {
                 "wow.log.partitions",
                 field,
                 "Set a power of two that divides ${Partitioner.SLOTS}, such as $DEFAULT_PARTITIONS.",
-            ) { "Partitions are the hash slots modulo their count, so that they split online by doubling." }
+            ) { "A partition is a hash slot modulo the count, which is fixed once the log holds entries." }
             return field
         }
 

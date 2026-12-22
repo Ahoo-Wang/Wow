@@ -35,7 +35,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.requireChains
@@ -43,9 +42,9 @@ import me.ahoo.wow.spi.log.requireChains
 /**
  * An [EventLog] in memory, for tests and samples. Appends are serialized by one lock, so the sequence within a
  * partition is trivially the order commits became visible. As the durable backends, it keeps the request key per
- * aggregate type. Each partition keeps its [PartitionLineage], [PartitionLineage.ROOT] as created. It keeps each
- * stream's stamp, stamps the access attributes over a history and records each type's walk ([AccessWalks]) as the
- * durable logs do; its aggregates are ordered by id, then tenant: an aggregate is one once its first stream committed.
+ * aggregate type. It keeps each stream's stamp, stamps the access attributes over a history and records each type's
+ * walk ([AccessWalks]) as the durable logs do; its aggregates are ordered by id, then tenant: an aggregate is one once
+ * its first stream committed.
  *
  * It refuses what the durable logs refuse, before it writes anything, with an [IllegalArgumentException]: given its
  * [context], a stream of another bounded context; and in [appendAll], a group of more than one context, or whose
@@ -87,7 +86,6 @@ class InMemoryEventLog(
     private val aggregateEntries = HashMap<AggregateRef, MutableList<LogEntry>>()
     private val entries = List(partitions) { ArrayList<LogEntry>() }
     private val appended = List(partitions) { MutableStateFlow(0L) }
-    private val lineages = List(partitions) { PartitionLineage.ROOT }
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         context?.let { require(stream.ref.type.context == it) { "${stream.ref} is not in context $it." } }
@@ -243,11 +241,6 @@ class InMemoryEventLog(
 
     /** The head: an append takes the next sequence of the partition's one list under the lock, so none lands below it. */
     override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
-
-    override suspend fun lineage(partition: Int): PartitionLineage {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-        return lineages[partition]
-    }
 
     /** Exact heads: every append lands in sequence order on the partition's one list. */
     override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =

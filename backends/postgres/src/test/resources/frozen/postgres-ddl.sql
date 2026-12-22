@@ -4,9 +4,7 @@ CREATE TABLE IF NOT EXISTS wow_format (structure text COLLATE "C" CONSTRAINT "wo
 -- == event_log_registry_and_partitions ==
 CREATE TABLE IF NOT EXISTS "wow_log_partition__shop" (
     partition integer CONSTRAINT "wow_log_partition__shop__pkey" PRIMARY KEY,
-    sequence bigint NOT NULL,
-    parent integer,
-    epoch integer NOT NULL DEFAULT 0
+    sequence bigint NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS wow_log_aggregate (

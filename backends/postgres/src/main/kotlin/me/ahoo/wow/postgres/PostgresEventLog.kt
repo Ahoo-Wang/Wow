@@ -37,7 +37,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
@@ -51,8 +50,6 @@ import javax.sql.DataSource
  *
  * The log takes one table per aggregate type, `wow_log__<context>__<aggregate>`; a context-level
  * table holds one counter row per partition, so partitions, their sequences, leases and checkpoints stay per context.
- * A counter row also holds its partition's lineage, `parent` (null) and `epoch` (0): format 1 reserves
- * them for the online splits of 10.x, and [lineage] reads them back.
  * An append is one autocommitted statement (see [AggregateLogTable.append]): it bumps its partition's counter, which
  * locks the row until the statement commits, and inserts the stream into its aggregate's table at that sequence only
  * if the aggregate is exactly one version behind. Because the lock is held until commit, the sequence order is the
@@ -138,7 +135,7 @@ class PostgresEventLog(
     /** The reads of one aggregate's streams. */
     private val aggregateReads = PostgresAggregateReads(dataSource, dispatcher, context, catalog, logRows, lookups)
 
-    /** The reads of a partition: its entries in sequence order, its head and its lineage. */
+    /** The reads of a partition: its entries in sequence order, and its head. */
     private val tailReads =
         PostgresTailReads(dataSource, dispatcher, context, partitions, options.tailBatch, catalog, tables, logRows)
 
@@ -359,8 +356,6 @@ class PostgresEventLog(
             }
         }
     }
-
-    override suspend fun lineage(partition: Int): PartitionLineage = tailReads.lineage(partition)
 
     override suspend fun head(partition: Int): Long? = tailReads.head(partition)
 
