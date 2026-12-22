@@ -73,7 +73,8 @@ internal data class RangeCheckpoint(
  * [failed] counts the instances that failed ([orFailed]: a 9.x snapshot that does not read, a V10 state that does not
  * rebuild, or a state that does not compare), which were not compared, and [failedInstances] names them by 9.x
  * aggregate id, a comparison again comparing them again; it is null once more than [StateComparison.MAX_RECORDED]
- * failed, too many to record, and the next comparison then compares in full.
+ * failed, too many to record, or one whose id the target cannot hold ([ImportCheckpoints.withoutNul]), and the next
+ * comparison then compares in full.
  */
 internal data class CompareCheckpoint(
     val since: ComparisonStart,
@@ -102,7 +103,11 @@ internal data class AgainCheckpoint(
     val recompared: Long = 0,
     val differs: Map<String, List<String>> = emptyMap(),
     val failed: List<String> = emptyList(),
-)
+) {
+    /** Whether where it stands can be recorded: few enough differ and fail, and no id among those holds U+0000. */
+    fun recordable(): Boolean = differs.size <= StateComparison.MAX_RECORDED &&
+        failed.size <= StateComparison.MAX_RECORDED && failed.none { NineXBson.NUL in it }
+}
 
 /**
  * Where a comparison started ([CompareCheckpoint.since]): [heads], where the V10 log had settled by partition (its
@@ -250,11 +255,11 @@ internal data class ImportCheckpoints(
      * These checkpoints with no text holding U+0000, as a PostgreSQL target records them, whose `jsonb` takes none: an
      * id or a key of 9.x's may hold one, and a walk stands at it whether or not it imported it.
      *
-     * - A position is cut before the character ([cut]). That is a position no later in every order a walk reads in, and
-     *   only ids and keys holding the character lie between the two, so a resume repeats those alone, and goes on once
-     *   its run gets past them.
-     * - Failed instances one of which holds it are recorded as too many are, null, so the next run walks every instance;
-     *   a comparison again half-way through is left out, so the next one starts it over.
+     * - A position is cut before the character ([cut]). That is a position no later in every order a walk reads in, so
+     *   a resume skips nothing: it repeats what lies between the two, the ids and keys that begin alike and hold the
+     *   character, and the later tenants of the id it was cut to, and goes on once its run gets past them.
+     * - Failed instances one of which holds it are recorded as too many are, null, so the next run walks every instance.
+     *   A comparison again records no page with one ([AgainCheckpoint.recordable]).
      */
     fun withoutNul(): ImportCheckpoints = copy(
         aggregates = aggregates.mapValues { (_, at) ->
@@ -264,8 +269,7 @@ internal data class ImportCheckpoints(
             at.copy(
                 after = at.after?.cut(),
                 failedInstances = at.failedInstances?.takeIf { ids -> ids.none { it != it.cut() } },
-                again = at.again?.takeIf { again -> again.failed.none { it != it.cut() } }
-                    ?.let { it.copy(after = it.after?.cut()) },
+                again = at.again?.let { it.copy(after = it.after?.cut()) },
             )
         },
         snapshots = snapshots.mapValues { (_, at) ->

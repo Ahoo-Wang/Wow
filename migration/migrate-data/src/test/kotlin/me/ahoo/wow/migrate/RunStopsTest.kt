@@ -238,7 +238,7 @@ internal class RunStopsTest : MigrateDataFixtures() {
             Arguments.of(
                 "a comparison again past its recording limit, after a page it recorded",
                 againStopped(ORDER, "c", "a"),
-                "past ${StateComparison.MAX_RECORDED} instances differing or failing it records no page, so the " +
+                "past ${StateComparison.MAX_RECORDED} instances differing or failing, or with $NUL_UNRECORDED, it records no page, so the " +
                     "next compare resumes after a",
             ),
             Arguments.of(

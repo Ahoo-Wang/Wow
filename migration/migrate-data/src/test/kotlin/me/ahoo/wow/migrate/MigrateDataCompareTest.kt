@@ -130,7 +130,8 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
             .contains(
                 "FAILED 1 instances of [example-service.cart] have no V10 snapshot, each printed above: fix them, then " +
                     "run snapshot again, which writes those instances first and then catches up on what the V10 log " +
-                    "changed since (past 1000 of an aggregate, it walks every instance again), and passes over the " +
+                    "changed since (past 1000 of an aggregate, or with $NUL_UNRECORDED, it walks every instance " +
+                    "again), and passes over the " +
                     "snapshots written.",
             )
             .doesNotContain("Snapshots done.")

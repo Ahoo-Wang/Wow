@@ -21,7 +21,7 @@ import java.io.PrintStream
  * `check` ([MigrateData]), and what of it `import` asks first: the map against the 9.x store and the V10 Manifests
  * ([mapping]), then the 9.x streams themselves ([DecodeCheck]): read with the V10 models under `--decode`, and without
  * it converted alone, when the target does not keep every text 9.x's store holds ([conversion]). It prints to [out],
- * writes nothing, and stops at a page once [running] says the stop signal came.
+ * writes nothing, and stops at a page of the streams once [running] says the stop signal came.
  */
 internal class CheckCommand(
     private val out: PrintStream,
@@ -38,10 +38,10 @@ internal class CheckCommand(
             }
             return FAILED
         }
+        val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
         if (!plan.keepsNul) {
             blocking { leftOut() }
         }
-        val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
         return if (passed) OK else FAILED
     }
 
@@ -68,25 +68,26 @@ internal class CheckCommand(
 
     /**
      * Warns of each reserved key and each unresolved execution the target cannot hold: the import leaves them out, each
-     * by its name (`UNRESOLVED`), and goes on, so a person learns of them before it starts.
+     * by its name (`UNRESOLVED`), and goes on, so a person learns of them, and of the way out, before it starts.
      */
     private fun leftOut() {
         val keys = connections.reservations
         plan.reservations.keys.forEach { name ->
             pages({ after: NineXPreparedKey? -> keys.keys(name, after?.key, config.pageSize) }) { key ->
-                key.takeIf { it.confirmed }?.holdingNul()?.let { warnLeftOut("PrepareKey $key", it) }
+                key.takeIf { it.confirmed }?.holdingNul()
+                    ?.let { warnLeftOut("PrepareKey $key", it, "reserve another key for its owner in 9.x") }
             }
         }
         connections.compensation?.let { executions ->
             pages({ after: NineXExecutionFailed? -> executions.unresolved(after?.id, config.pageSize) }) { execution ->
                 execution.takeIf { plan.compensation.covers(it.function) }?.holdingNul()
-                    ?.let { warnLeftOut("9.x execution $execution", it) }
+                    ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
             }
         }
     }
 
-    private fun warnLeftOut(subject: String, reason: String) {
-        out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason")
+    private fun warnLeftOut(subject: String, reason: String, way: String) {
+        out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason; $way before the cut-over")
     }
 
     /** Hands [each] item of the pages [read] gives after the last item of the one before, from the first, to the end. */
@@ -144,8 +145,8 @@ internal class CheckCommand(
         out.println(
             "Decode check failed: ${failed.sumOf { it.failed.values.sum() }} 9.x events of " +
                 "${failed.flatMap { it.failed.keys }.distinct().size} types do not read, and " +
-                "${failed.sumOf { it.unconverted }} streams do not convert. Give each type an @Upgrade that cleans " +
-                "its old shape.",
+                "${failed.sumOf { it.unconverted }} streams do not convert." +
+                if (failed.all { it.failed.isEmpty() }) "" else " Give each type an @Upgrade that cleans its old shape.",
         )
         return false
     }

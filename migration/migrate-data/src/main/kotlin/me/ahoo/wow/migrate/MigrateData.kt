@@ -45,8 +45,8 @@ import kotlin.system.exitProcess
  *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
  *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Into PostgreSQL, which does not keep
  *   every text a 9.x store holds, it converts every stream without `--decode` too, and names each that does not convert.
- * - `import` checks first, the streams of an aggregate before its first one is imported, and does not start on a failed
- *   check; then imports every mapped 9.x aggregate, resuming from
+ * - `import` checks first, into PostgreSQL the streams of an aggregate too before its first one is imported, and does
+ *   not start on a failed check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
  *   final complete pass once 9.x has stopped writing; `--final` is the shorter final pass when the tail followed 9.x
  *   until it stopped: one tail pass from its checkpoint with the final look-back window
@@ -436,7 +436,7 @@ internal class MigrateData(
                 "FAILED ${failed.sumOf { it.failed }} instances of ${failed.map { it.aggregate }} have no V10 " +
                     "snapshot, each printed above: fix them, then run snapshot again, which writes those instances " +
                     "first and then catches up on what the V10 log changed since (past ${SnapshotWriter.MAX_FAILED} " +
-                    "of an aggregate, it walks every instance again), and passes over the snapshots written.",
+                    "of an aggregate, or with $NUL_UNRECORDED, it walks every instance again), and passes over the snapshots written.",
             )
             return FAILED
         }
@@ -566,8 +566,9 @@ internal class MigrateData(
 }
 
 /**
- * Runs the command line; a stop signal (Ctrl-C, a `SIGTERM`) ends a tail after its current pass, and `import`,
- * `compare`, `snapshot` and `export` at their next settled page, where their checkpoint is recorded. The JVM then ends
+ * Runs the command line; a stop signal (Ctrl-C, a `SIGTERM`) ends a tail after its current pass, `import`, `compare`,
+ * `snapshot` and `export` at their next settled page, where their checkpoint is recorded, and a check of the 9.x streams
+ * after its page, which records nothing. The JVM then ends
  * the process with the signal's code (143, 130), whatever the run answers.
  */
 fun main(args: Array<String>) {

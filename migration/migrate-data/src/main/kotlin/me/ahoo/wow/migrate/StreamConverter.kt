@@ -122,7 +122,8 @@ internal class StreamConverter(
      * Fails [stream], which [subject] names, when its [record] holds U+0000 where PostgreSQL's log has a `text` or a
      * `jsonb` column: in a payload of its [converted] events, or in a field of its own; its id too, which the import
      * writes into a request id another instance holds ([InstanceAppends]). Each is named by where the 9.x stream holds
-     * it, never by its value. The headers the map keeps are written as JSON text, which holds the escape.
+     * it, a header by its name of today ([NineXHeaders.canonical]), and never by its value. The headers the map keeps
+     * are written as JSON text, which holds the escape.
      */
     private fun refuseNul(
         stream: NineXStream,
@@ -137,8 +138,8 @@ internal class StreamConverter(
             // Not one an ownership leaves out, or a transfer among the events replaces.
             "ownerId" to stream.ownerId.takeIf { it == record.scope.ownerId },
             "spaceId" to stream.spaceId.takeIf { it == record.scope.spaceId },
-            NineXHeaders.TRACE_ID to stream.header[NineXHeaders.TRACE_ID],
-            NineXOperators.HEADER to stream.header[NineXOperators.HEADER],
+            "header.${NineXHeaders.TRACE_ID}" to stream.header[NineXHeaders.TRACE_ID],
+            "header.${NineXOperators.HEADER}" to stream.header[NineXOperators.HEADER],
         ).filter { (_, text) -> text != null && NineXBson.NUL in text }.map { it.first }
         val payloads = converted.flatMapIndexed { position, (event, records) ->
             if (records.none { NineXBson.holdsNul(it.body) }) {
@@ -151,8 +152,7 @@ internal class StreamConverter(
         if (fields.isNotEmpty() || payloads.isNotEmpty()) {
             throw MigrationException(
                 "$subject: PostgreSQL keeps no text holding \\u0000, and this stream's holds it in " +
-                    "${(fields + payloads).joinToString()}; correct it in the 9.x store, in the stream and in the " +
-                    "instance's snapshot, or exclude it with ${exclusionOf(stream)}.",
+                    "${(fields + payloads).joinToString()}; $MEND_TEXT or exclude it with ${exclusionOf(stream)}.",
             )
         }
     }
@@ -196,12 +196,12 @@ internal class StreamConverter(
      */
     fun refOf(stream: NineXStream): AggregateRef {
         val (id, tenantId) = stream.aggregateId
-        val reason = RefusedIds.reasonOf(id)?.let { "V10 refuses its aggregate id ($it)" }
-            ?: "it records no tenant, which V10 refuses".takeIf { tenantId.isBlank() }
-            ?: "its tenant holds \\u0000, which PostgreSQL keeps in no text"
+        val reason = RefusedIds.reasonOf(id)?.let { "V10 refuses its aggregate id ($it);" }
+            ?: "it records no tenant, which V10 refuses;".takeIf { tenantId.isBlank() }
+            ?: "its tenantId holds \\u0000, which PostgreSQL keeps in no text; $MEND_TEXT or"
                 .takeIf { !plan.keepsNul && NineXBson.NUL in tenantId }
             ?: return plan.of(stream.aggregate).target.ref(tenantId, id)
-        throw MigrationException("${subjectOf(stream)}: $reason; exclude it with ${exclusionOf(stream)}.")
+        throw MigrationException("${subjectOf(stream)}: $reason exclude it with ${exclusionOf(stream)}.")
     }
 
     /** The entry of the map's `excluded` that leaves [stream]'s instance out, for a person to copy. */
@@ -396,6 +396,9 @@ internal class StreamConverter(
     private fun field(event: EventRecord, name: String): String? =
         WowJson.mapper.readTree(event.body).get(name)?.takeIf { it.isString }?.stringValue()?.ifBlank { null }
 }
+
+/** What mends a 9.x text the target cannot hold, but for leaving its instance out. */
+private const val MEND_TEXT = "correct it in the 9.x store, in the instance's streams and its snapshot,"
 
 /** The field of 9.x's tags event that holds the tags: `ResourceTagsApplied.tags`. */
 internal const val TAGS = "tags"

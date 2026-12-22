@@ -63,7 +63,7 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
         val stream = order("nul", change)
         assertThrows<MigrationException> { converter(keepsNul = false).convert(stream) }.message.assert().isEqualTo(
             "9.x stream s-nul (example-service.order/(0)/nul v1): PostgreSQL keeps no text holding \\u0000, and this " +
-                "stream's holds it in $field; correct it in the 9.x store, in the stream and in the instance's " +
+                "stream's holds it in $field; correct it in the 9.x store, in the instance's streams and its " +
                 "snapshot, or exclude it with {\"aggregate\": \"example-service.order\", \"stream\": \"nul\", " +
                 "\"reason\": \"…\"}.",
         )
@@ -112,7 +112,10 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
     fun `a stream whose tenant holds it is refused, and one whose kept header does is not`() {
         val tenant = order("nul") { copy(aggregateId = aggregateId.copy(tenantId = "a${NUL}b")) }
         assertThrows<MigrationException> { converter(keepsNul = false).convert(tenant) }.message.assert()
-            .contains("its tenant holds \\u0000, which PostgreSQL keeps in no text; exclude it with {\"aggregate\"")
+            .contains(
+                "its tenantId holds \\u0000, which PostgreSQL keeps in no text; correct it in the 9.x store, in the " +
+                    "instance's streams and its snapshot, or exclude it with {\"aggregate\"",
+            )
         // The log's headers are one JSON text in a text column, which holds the escape.
         val plan = MigrationPlan(
             NineXExample.map.copy(headers = mapOf("app_id" to "app_id")),
@@ -165,6 +168,32 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             .anyMatch { it.startsWith("PROBLEM 9.x stream s-nul ") }
             .anyMatch { it.startsWith("PROBLEM decode: the 9.x event cart_item_removed") }
         printed.assert().doesNotContain("Converting the 9.x streams")
+            .contains("Give each type an @Upgrade that cleans its old shape.")
+    }
+
+    @Test
+    fun `check --decode advises no upgrade for a stream PostgreSQL cannot hold`() {
+        source.add(order("nul") { detail("a${NUL}b") })
+        run("check", "--config", config().toString(), "--decode").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("0 9.x events of 0 types do not read, and 1 streams do not convert.")
+            .doesNotContain("@Upgrade")
+    }
+
+    @Test
+    fun `an event the map drops stops nothing, whatever it holds`() {
+        val noted = NineXEvent(
+            "e-2",
+            "order_noted",
+            NineXStream.DEFAULT_REVISION,
+            WowJson.mapper.readTree("{\"note\":\"a\\u0000b\"}"),
+        )
+        val map = NineXExample.map.copy(
+            aggregates = NineXExample.map.aggregates.map {
+                it.copy(events = it.events + EventMapping("order_noted", drop = true))
+            },
+        )
+        StreamConverter(MigrationPlan(map, NineXExample.manifest, keepsNul = false))
+            .convert(order("nul") { copy(events = events + noted) }).events.assert().hasSize(1)
     }
 
     @Test
@@ -203,11 +232,15 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
     @Test
     fun `into MongoDB no stream is read for it, and it is imported as it is`() {
         source.add(order("nul") { detail("a${NUL}b") })
-        val config = mongo(config())
+        prepared.add(preparedKey("no${NUL}1"))
+        val config = mongo(config(RESERVING))
         run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().doesNotContain("converted:").doesNotContain("Conversion check")
+            .doesNotContain("will not be imported")
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         held("nul").single().events.single().body.assert().contains("a\\u0000b")
+        printed.assert().contains("PrepareKey order_no reservations done: 1 keys, 1 imported")
+            .doesNotContain("UNRESOLVED")
     }
 
     @Test
@@ -269,30 +302,24 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
 
     @Test
     fun `a PrepareKey key that holds it is unresolved, by its name`() {
-        val value = WowJson.mapper.readTree("\"${created.aggregateId.id}\"")
-        listOf("no-1", "no${NUL}2").forEach {
-            prepared.add(NineXPreparedKey("order_no", it, value, NineXPreparedKey.TTL_FOREVER))
-        }
-        prepared.add(NineXPreparedKey("order_no", "expired$NUL", value, ttlAt = 1))
-        val config = config(
-            NineXExample.MAP_TEXT.replace(
-                "\"to\": \"example.order\",",
-                "\"to\": \"example.order\", \"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\" }],",
-            ),
-        )
+        listOf("no-1", "no${NUL}2", "no${NUL}3").forEach { prepared.add(preparedKey(it)) }
+        prepared.add(preparedKey("expired$NUL").copy(ttlAt = 1))
+        val config = config(RESERVING, pageSize = 1)
         run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         // Not the expired key, which no target is given.
-        printed.lines().filter { "will not be imported" in it }.assert().containsExactly(
-            "WARNING the PrepareKey order_no/no\\u00002 will not be imported: it holds \\u0000, which PostgreSQL keeps in " +
-                "no text",
+        printed.lines().filter { "will not be imported" in it }.assert().isEqualTo(
+            listOf("2", "3").map {
+                "WARNING the PrepareKey order_no/no\\u0000$it will not be imported: it holds \\u0000, which PostgreSQL " +
+                    "keeps in no text; reserve another key for its owner in 9.x before the cut-over"
+            },
         )
         run("import", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().contains(
             "UNRESOLVED PrepareKey order_no/no\\u00002: it holds \\u0000, which PostgreSQL keeps in no text; the key is " +
                 "not imported",
-        ).contains("PrepareKey order_no reservations done: 3 keys, 1 imported")
+        ).contains("PrepareKey order_no reservations done: 4 keys, 1 imported")
         run("compare", "--config", config.toString())
-        printed.assert().contains("PrepareKey order_no compared: 1 confirmed keys, 0 differ, 1 without an owner")
+        printed.assert().contains("PrepareKey order_no compared: 1 confirmed keys, 0 differ, 2 without an owner")
     }
 
     @Test
@@ -302,6 +329,7 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             MigrationPlan(NineXCompensationExample.map, NineXCompensationExample.manifest, keepsNul = it).compensation
         }
         listOf(
+            execution.copy(id = "a${NUL}b"),
             execution.copy(errorCode = "a${NUL}b"),
             execution.copy(aggregateId = execution.aggregateId.copy(id = "a${NUL}b")),
             execution.copy(aggregateId = execution.aggregateId.copy(tenantId = "a${NUL}b")),
@@ -323,7 +351,7 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
         run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.lines().filter { "will not be imported: its text" in it }.assert().containsExactly(
             "WARNING the 9.x execution $held will not be imported: its text \"a\\u0000b\" holds \\u0000, which " +
-                "PostgreSQL keeps in no text",
+                "PostgreSQL keeps in no text; retry or skip it in 9.x before the cut-over",
         )
     }
 
@@ -368,12 +396,9 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             it.failed.assert().isEqualTo(1)
         }
         held.snapshotsOf(order)!!.failedInstances.assert().isNull()
-        // A comparison again half-way through starts over.
-        ImportCheckpoints.EMPTY.with(
-            order,
-            CompareCheckpoint(since, again = AgainCheckpoint(since, failed = listOf(nul)))
-        )
-            .withoutNul().comparisonOf(order)!!.again.assert().isNull()
+        // A comparison again records no page with one, and says so when it is stopped there.
+        AgainCheckpoint(since, failed = listOf("x")).recordable().assert().isTrue()
+        AgainCheckpoint(since, failed = listOf("x", nul)).recordable().assert().isFalse()
     }
 
     @Test
@@ -401,8 +426,22 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             "\"reason\": \"A 9.x defect\" }],",
     )
 
+    /** A key 9.x holds for good for the example's order. */
+    private fun preparedKey(key: String) = NineXPreparedKey(
+        "order_no",
+        key,
+        WowJson.mapper.readTree("\"${created.aggregateId.id}\""),
+        NineXPreparedKey.TTL_FOREVER,
+    )
+
     companion object {
         private const val NUL = "\u0000"
+
+        /** The example's map, its order's `PrepareKey` order_no mapped. */
+        private val RESERVING = NineXExample.MAP_TEXT.replace(
+            "\"to\": \"example.order\",",
+            "\"to\": \"example.order\", \"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\" }],",
+        )
         private val created = NineXExample.stream("order-stream-v1.json")
 
         /** The example's order as the instance [id], changed by [change]. */
@@ -440,8 +479,13 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             row("requestId", { copy(requestId = "a${NUL}b") }) { it.requestId },
             row("ownerId", { copy(ownerId = "a${NUL}b") }) { it.scope.ownerId },
             row("spaceId", { copy(spaceId = "a${NUL}b") }) { it.scope.spaceId },
-            row("trace_id", { copy(header = header + ("trace_id" to "a${NUL}b")) }) { it.causation?.correlationId },
-            row("command_operator", { copy(header = header + ("command_operator" to "a${NUL}b")) }) { it.operator?.id },
+            row(
+                "header.trace_id",
+                { copy(header = header + ("trace_id" to "a${NUL}b")) }
+            ) { it.causation?.correlationId },
+            row("header.command_operator", { copy(header = header + ("command_operator" to "a${NUL}b")) }) {
+                it.operator?.id
+            },
         )
 
         /** What the tail meets first: a text of the stream, and the id or the tenant its first read of the log names. */
@@ -453,7 +497,7 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
                 { s: NineXStream -> s.copy(aggregateId = s.aggregateId.copy(id = "a${NUL}b")) }
             ),
             Arguments.of(
-                "its tenant holds \\u0000",
+                "its tenantId holds \\u0000",
                 { s: NineXStream -> s.copy(aggregateId = s.aggregateId.copy(tenantId = "a${NUL}b")) }
             ),
         )

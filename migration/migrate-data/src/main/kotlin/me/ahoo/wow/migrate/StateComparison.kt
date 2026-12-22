@@ -326,7 +326,7 @@ internal class StateComparison(
             since.fingerprint != options.fingerprint -> "$INPUTS_CHANGED since the last comparison"
 
             recorded == null -> "more than $MAX_RECORDED instances differed, too many to record"
-            failed == null -> "more than $MAX_RECORDED instances failed, too many to record"
+            failed == null -> "more than $MAX_RECORDED instances failed, too many to record, or $NUL_UNRECORDED"
 
             unindexed(aggregate) ->
                 "the 9.x store has no commit-time index to read what 9.x committed since (the tail creates it)"
@@ -399,7 +399,7 @@ internal class StateComparison(
             at = comparedAgain(target, page, at, stats)
             handledInRun += page.size
             if (index < pages.lastIndex) {
-                if (at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
+                if (at.recordable()) {
                     timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, saved.copy(again = at)) } }
                     recorded = at.after
                 }

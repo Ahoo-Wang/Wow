@@ -222,7 +222,8 @@ class SnapshotFailuresTest {
         writer(ahead).writeAll(order).failed.assert().isEqualTo(SnapshotWriter.MAX_FAILED + 5L)
         printed.assert().contains(
             "example-service.order: the last walk could not write the snapshots of more than 1000 instances, too " +
-                "many to record, so every instance is walked again; the catch-up then starts where that walk started.",
+                "many to record, or $NUL_UNRECORDED, so every instance is walked again; the catch-up then starts " +
+                "where that walk started.",
         )
         log.reads.size.assert().isEqualTo(SnapshotWriter.MAX_FAILED + 6)
         checkpoints.load().snapshotsOf(order)!!.heads.assert().isEqualTo(heads)
@@ -249,7 +250,8 @@ class SnapshotFailuresTest {
         writer(source).writeAll(cart).caughtUp.assert().isFalse()
         printed.assert().contains(
             "example-service.cart: the last walk could not write the snapshots of more than 1000 instances, too " +
-                "many to record, so every instance is walked again; the catch-up then starts where that walk started.",
+                "many to record, or $NUL_UNRECORDED, so every instance is walked again; the catch-up then starts " +
+                "where that walk started.",
         )
     }
 
