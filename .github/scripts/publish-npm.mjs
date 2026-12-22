@@ -31,8 +31,8 @@ import {
 //   node .github/scripts/publish-npm.mjs --list
 //
 // - `--list` prints the name of every PUBLISHED package, one per line, and
-//   stops: the runbook's rollback, audit and verification loops read it, so
-//   they always cover what the release published.
+//   stops: the rollback in typescript/RELEASING.md and fetcher-floor-check.sh
+//   read it, so they always cover what a release publishes.
 // - A real publish refuses a dirty working tree and a HEAD that is not the
 //   commit of `v<version>`: what goes out is exactly the tagged commit.
 // - `--pack <dir>` packs the packages, prints the SHA-256 of each tarball
@@ -58,8 +58,10 @@ import {
 /**
  * Published to npm, in dependency order: wow-react, wow-view-engine and
  * wow-view-store peer on wow-client, and wow-view-store on wow-view-engine.
- * Every list of "the published packages" (the rollback, the audit, the
- * Trusted Publisher setup in typescript/RELEASING.md) is this one.
+ * Every list of "the published packages" is this one. A package added here
+ * must exist at npm and trust this repository before the next release, or
+ * npm-deploy stops at it once Maven Central has the version
+ * (typescript/RELEASING.md, "The first version of a new package").
  */
 export const PUBLISHED = [
   'typescript/wow-client',

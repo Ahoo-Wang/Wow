@@ -1,6 +1,6 @@
 # Releasing Wow
 
-How a version is chosen, prepared, checked, published and repaired. Maven, npm, the server images and the Helm chart go out together, under one version and one tag, `v<version>`. What concerns npm alone (the dependency audit, dist-tags, a failed `npm-smoke`, taking a package back, peer ranges) is in [typescript/RELEASING.md](typescript/RELEASING.md); what to know before you change a release workflow is in [.github/AGENTS.md](.github/AGENTS.md).
+How a version is chosen, prepared, checked, published and repaired. Maven, npm, the server images and the Helm chart go out together, under one version and one tag, `v<version>`. What concerns npm alone (who may publish, the first version of a new package, the dependency audit, a failed `npm-smoke`, taking a version back, peer ranges) is in [typescript/RELEASING.md](typescript/RELEASING.md); what to know before you change a release workflow is in [.github/AGENTS.md](.github/AGENTS.md).
 
 **The owner says yes to every release candidate and every stable release before its tag is pushed**: what Maven Central and npm have taken cannot be taken back. An alpha or a beta needs no answer: release it, then report it. Everything up to the tag needs none either.
 
@@ -44,7 +44,13 @@ On the very commit that is released:
 - **The four** cover: faults and hand-over under load; MongoDB sharded and failing over; the chart behind the gateway; the import from 9.x. They count with their default inputs only. A run that leaves a case out or writes new baselines has not passed.
 - **Known violations** are the open issues labelled `violates-principles`; #9899 stands for the security ones, with their number and severity only. What a patch leaves unfixed is named in its notes; a security problem goes to the owner alone.
 - **Before a candidate**, build temporary copies of the real services with this commit, if you can reach them; otherwise write "not measured" in the pull request.
-- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. `main` also has no older stable tag in its history, so admission skips its check that the notes name every break: make it by hand.
+- **10.0.0**: after the last change of a stored or sent format, `main` takes only fixes, tests and documents; two rounds of independent review in a row find nothing new of high severity; and it differs from the last candidate in its version number alone. It has no minor to go back to: its notes say that going up and back between minors was never tried. `main` also has no older stable tag in its history, so admission skips its check that the notes name every break: make it by hand, from the three lists below, and delete this bullet afterwards.
+
+  ```bash
+  git log --first-parent --format='%s' v9.9.0..<commit> | grep -E '^[a-z]+(\([^)]*\))?!:'
+  git log --first-parent --format='%h %s' --grep='^BREAKING[ -]CHANGE' -E v9.9.0..<commit>
+  gh pr list --state merged --base main --label breaking-change --limit 1000 --json number,title
+  ```
 
 ## Steps
 
@@ -57,7 +63,13 @@ On the very commit that is released:
 
    `set-version` then lists the files that still name the old version. Update those that follow the release: the pages of `documentation/docs/{en,zh}` and the package READMEs that pin a version. They move with every release of the latest line, pre-releases included. Design pages and tests keep the version they speak of.
 
-   Audit the npm dependencies ([how](typescript/RELEASING.md)). For a stable version, write the notes from [the template](typescript/RELEASE_NOTES_TEMPLATE.md) into `typescript/release-notes/v<version>.md`, to be read with this pull request; delete the file after the release.
+   Audit the npm dependencies ([how](typescript/RELEASING.md#the-dependency-audit)), and see that npm knows every package. One it answers with 404 is new and needs [its first version](typescript/RELEASING.md#the-first-version-of-a-new-package) before the tag:
+
+   ```bash
+   for p in $(node .github/scripts/publish-npm.mjs --list); do npm view "$p" name; done
+   ```
+
+   For a stable version, write the notes from [the template](typescript/RELEASE_NOTES_TEMPLATE.md) into `typescript/release-notes/v<version>.md`, to be read with this pull request; delete the file after the release.
 
    This pull request is the rehearsal: its CI builds, signs with a throwaway key and checks every Maven publication, builds a user's project against them, and installs the npm packages as a user does. To find out why it is red:
 
@@ -111,7 +123,7 @@ On the very commit that is released:
 | Highest patch of an older line | `release-x.y` | the version, `x.y` | not latest |
 | An older patch, run again | `release-x.y.z` | the version | not latest |
 
-The chart only ever has the version. A new Maven module is published once it is in `publishedLibraries` (`build.gradle.kts`), with its first ABI dump in the same pull request; a new npm package once it is in `PUBLISHED` (`publish-npm.mjs`).
+The chart only ever has the version. A new Maven module is published once it is in `publishedLibraries` (`build.gradle.kts`), with its first ABI dump in the same pull request; a new npm package once it is in `PUBLISHED` (`publish-npm.mjs`) and the owner has [made it known to npm](typescript/RELEASING.md#the-first-version-of-a-new-package), before the tag.
 
 **What is out never changes.** The images and the chart are not built again once GHCR has the version. No release tag is moved or deleted: signatures and artifacts name it.
 
@@ -129,9 +141,9 @@ A re-run uses the code and the workflows of the tag. When those are at fault, or
 | `npm-pack`, `npm-check`, `preflight` | Nothing is out yet. Re-run if the network failed |
 | `central-deploy` | Look at the staging repository on Sonatype first. If it was released, do not publish again. If not, close and release it by hand, or drop it and re-run |
 | `maven-check` | It waits an hour for Maven Central. Once `curl -sI` on the address it names answers 200, re-run it. If the upload was green and nothing ever appears, find out why before anything else |
-| `npm-deploy`, `npm-smoke` | `npm-deploy` skips what npm already has, so re-run it. For the rest see [typescript/RELEASING.md](typescript/RELEASING.md) |
+| `npm-deploy`, `npm-smoke` | `npm-deploy` skips what npm already has, so re-run it. For the rest see [typescript/RELEASING.md](typescript/RELEASING.md#when-npm-deploy-or-npm-smoke-fails) |
 | Pushing an image or the chart | Re-run: it copies what is missing from GHCR |
-| The push: "could not be read", 401 or 403 | The repository does not exist or is private: see below |
+| The push: "could not be read", 401 or 403 | The repository does not exist or is private: see below. If it was there before, find out why it refuses before you re-run |
 | Signing | Re-run: it signs only what does not verify yet |
 | `image-check`, `chart-check`: "is missing" | Re-run the push. If that was green, find out why first |
 | "differs between the registries" | A re-run cannot mend it. Find out who moved the tag, copy GHCR's digest over it (below), re-run the check |
@@ -152,6 +164,6 @@ docker buildx imagetools create --prefer-index=false -t docker.io/ahoowang/wow-s
 ## When a version that is out is bad
 
 - **Release the next patch.** It takes the floating tags by itself.
-- **Take it back first, then patch**, when it cannot be installed, hits everyone, writes wrong data or is a security problem, and the fix takes more than a few hours; also when the fix itself breaks something and has to wait for an `x.Y.0`. For npm see [typescript/RELEASING.md](typescript/RELEASING.md). For the images, point `x.y` and `latest` back at the last good version on all three registries. Maven Central takes nothing back.
+- **Take it back first, then patch**, when it cannot be installed, hits everyone, writes wrong data or is a security problem, and the fix takes more than a few hours; also when the fix itself breaks something and has to wait for an `x.Y.0`. For npm see [typescript/RELEASING.md](typescript/RELEASING.md#taking-a-version-back). For the images, point `x.y` and `latest` back at the last good version on all three registries. Maven Central takes nothing back.
 - Either way, put a warning at the top of its release page that names the version to use. Whoever has locked the bad version gets nothing from a tag that moved.
 - Never delete the release, its tag or a version's image. A security problem follows [SECURITY.md](SECURITY.md).
