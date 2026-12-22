@@ -315,6 +315,7 @@ test('every rule file and design page has its limit', () => {
   );
   for (const [page, limit] of pages)
     assert.equal(limitOf(`${designs}/${page}`), limit * 1024, page);
+  assert.equal(limitOf(`${designs}/README.md`), undefined);
 });
 
 test('no file grows over its limit, and one that is over it may stay or shrink', () => {

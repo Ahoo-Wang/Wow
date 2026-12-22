@@ -46,7 +46,7 @@ outline: deep
 | `lineage` | 它的保护从哪里来：`source`（默认）或 `none`（[见下文](#protection)） |
 | `fields` | 每一列：它的 `types`、`nullable`、可选的 `semantic` 类型、`enum` 值和 `description` |
 
-字段也可以用 `"sensitive": {"level": "confidential", "keepSuffix": 4}` 声明自己的脱敏方式，只能比它的来源更严（[见下文](#protection)）。
+字段也可以用 `"sensitive": {"level": "confidential", "keepSuffix": 4}` 声明自己的脱敏方式，只能比它的来源更严（[见下文](#protection)）。把 `keepSuffix` 换成 `"redact": true`，答复就是 `null`；保密级别的数字这样脱敏，因为它没有可以保留一部分的文本。
 
 工作目录中 `<wow.query.dataset.config-directory>/wow/dataset/`（默认 `config/wow/dataset/`）下的文件，优先于类路径上的同名文件，所以运维人员不用重新构建就能调整一个数据集。
 

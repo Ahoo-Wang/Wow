@@ -49,7 +49,7 @@ object InternalOptInRules {
      * an `@OptIn(InternalWowApi::class)` or a compiler `optIn`, which would build an application on a declaration Wow
      * promises nothing about. Their tests may opt in, to build a fixture as a module does. A platform server's
      * declaration in [allowed] (`path#declaration`, with its reason) may opt in on itself, and its file import the
-     * marker: one that reads a host setting no public type gives (design rule K1); a file-level opt-in never may.
+     * marker: one that reads a host setting no public type gives; a file-level opt-in never may.
      */
     fun internalOptIns(repositoryRoot: File, allowed: Map<String, String> = emptyMap()): List<String> =
         USER_PROJECTS.flatMap { module ->

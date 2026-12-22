@@ -52,7 +52,7 @@ dependencies {
     testImplementation(libs.cosec.testkit)
     // ViewStoreDevelopmentCallersTest resolves callers of a MockServerRequest.
     testImplementation("org.springframework:spring-test")
-    // The generator of the configuration metadata of the service's own keys (design rule K8).
+    // The generator of the configuration metadata of the service's own keys.
     testImplementation(testFixtures(project(":spring-boot")))
     // The same contract on PostgreSQL in a container (decision D196).
     integrationTestImplementation(sourceSets["test"].output)

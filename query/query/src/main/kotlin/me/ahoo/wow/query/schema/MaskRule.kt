@@ -56,7 +56,11 @@ sealed interface QueryMask {
         }
     }
 
-    /** Redacts the value to JSON `null` in query responses instead of keeping a masked string. */
+    /**
+     * Redacts the value to JSON `null` in query responses instead of keeping a masked string. It alone masks a number,
+     * which has no text to keep a part of, and there it asks for [SensitivityLevel.CONFIDENTIAL]: a `DISPLAY` value may
+     * be made comparable, and range filters would then give the number away step by step.
+     */
     data object Redact : QueryMask
 
     companion object {

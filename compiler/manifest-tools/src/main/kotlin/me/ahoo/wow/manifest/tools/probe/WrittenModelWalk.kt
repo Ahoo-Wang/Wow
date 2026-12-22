@@ -294,6 +294,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
         val property = typed.propertyName ?: typeInfo?.propertyName
         val visible = typeInfo?.idVisible == true
+        // Deduction alone has no id resolver: Jackson's serializer for it writes no type id.
         val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
         val branchSerializer = own ?: if (static) lookups.found(type, owner, content = true) else null
         val branches = branchesOf(
