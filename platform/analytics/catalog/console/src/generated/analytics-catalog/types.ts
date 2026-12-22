@@ -108,7 +108,6 @@ export interface DatasetDefinition {
 export interface DatasetDistribution {
   appOverrides?: Record<string, number>;
   channels?: Record<string, number>;
-  servingMode?: 'CATALOG_HOSTED' | 'APP_EMBEDDED';
   targets?: { apps?: string[]; catalogHosted?: boolean; contexts?: string[]; tags?: string[]; };
 }
 

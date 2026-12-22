@@ -28,7 +28,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
@@ -100,7 +99,6 @@ class PublishedDatasetDescriptorsTest {
             artifact = sampleArtifact(),
             channel = DatasetDistribution.CANARY_CHANNEL,
             status = DatasetStatus.PUBLISHED,
-            servingMode = DatasetServingMode.APP_EMBEDDED,
             tags = setOf("sales", "retail"),
             updatedAt = 1234L,
         )

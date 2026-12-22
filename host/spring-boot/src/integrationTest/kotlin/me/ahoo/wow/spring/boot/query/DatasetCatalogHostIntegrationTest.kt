@@ -118,7 +118,7 @@ class DatasetCatalogHostIntegrationTest {
             "storage":{"backend":"clickhouse","table":"$table","deduplicate":"NONE"},
             "accessSources":[],"metrics":[],
             "catalogVersion":$version,"channel":"stable","etag":"$version-tag",
-            "status":"$status","servingMode":"APP_EMBEDDED","tags":["retail"],"updatedAt":${version * 1000L}
+            "status":"$status","tags":["retail"],"updatedAt":${version * 1000L}
         }
         """.trimIndent()
         return """{"channel":"stable","cursor":${version * 1000L},"incremental":$incremental,"datasets":[$desc]}"""
