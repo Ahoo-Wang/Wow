@@ -65,7 +65,7 @@ export function unknownGroupOp(
 /** Formats a refused filter input as a tool error payload. */
 export function filterRefusal(refused: string): ToolJsonObject {
   return toolError('invalid_arguments', refused, {
-    hint: 'Use op "and", "or" or "nor" for a filter group.',
+    hint: 'Give the filter as { op, conditions: [{ field, operator, value }] }, op being "and", "or" or "nor".',
   });
 }
 
@@ -96,7 +96,11 @@ export function readFilterNodes(
     const nodes: FilterNode[] = [];
     for (const item of input.conditions) {
       const read = isRecordObject(item)
-        ? normalizeQueryCondition(item, fields)
+        ? normalizeQueryCondition(
+            item,
+            fields,
+            groupOperatorOf(input) === FilterOperators.AND,
+          )
         : null;
       if (read === null) return unreadable(item);
       nodes.push(...read);

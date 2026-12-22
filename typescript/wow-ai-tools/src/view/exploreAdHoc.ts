@@ -25,9 +25,10 @@ import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { blankConditionRefusal } from './filterShape.js';
 import {
-  entryFiltersShapeRefusal,
-  filterShapeRefusal,
-} from './filterInputShape.js';
+  entryFilterFields,
+  entryFiltersRefusal,
+  filterInputRefusal,
+} from './filterMembers.js';
 import {
   buildAdHocValidationError,
   validateAdHocKindMatch,
@@ -103,12 +104,16 @@ export async function handleOpenAdHoc(
   const rawConfig = adHoc.config as Record<string, unknown>;
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
   if (kindError) return kindError;
-  const shape =
-    filterShapeRefusal(rawConfig.filter) ??
-    entryFiltersShapeRefusal(rawConfig.elements, rawConfig.metrics);
-  if (shape) return toolError('invalid_arguments', shape);
   const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
   if (mask) return mask;
+  const unheld =
+    filterInputRefusal(rawConfig.filter, def.fields) ??
+    entryFiltersRefusal(
+      rawConfig.elements,
+      rawConfig.metrics,
+      entryFilterFields(def, rawConfig.elements),
+    );
+  if (unheld) return toolError('invalid_arguments', unheld);
   const config = normalizeAdHocConfig(
     def,
     engine.limits,

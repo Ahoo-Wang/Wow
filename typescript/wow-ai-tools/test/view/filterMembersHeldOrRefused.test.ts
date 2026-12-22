@@ -1,0 +1,801 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * A member of a filter that the view's filter cannot hold is refused by its
+ * name, by every tool that takes a filter and wherever the filter stands;
+ * what the view can hold reaches the source as it was written.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AggregationGroupType,
+  filter as dsl,
+  type FilterExpression,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  defaultRuntimeEnvironment,
+  emptyDashboardConfig,
+  type AnalysisViewConfig,
+  type DataViewDefinition,
+  type DataViewRuntime,
+  type ViewSource,
+} from '@ahoo-wang/wow-view-engine';
+import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
+import type { ToolJsonObject } from '../../src/core/contract.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/view/index.js';
+import { analysisConfig, ordersDefinition } from '../fixtures.js';
+
+const NOW = new Date('2026-09-16T20:30:00.000Z');
+
+const LINE = [
+  { name: 'sku', label: 'SKU', kind: 'string' },
+  { name: 'at', label: 'At', kind: 'datetime' },
+];
+
+/**
+ * Orders with a field for each member a condition may carry: `status`
+ * compares text in any case and `code` by it, `q` searches two fields for
+ * words, `lines` takes an element match and `items` an analysis of its
+ * elements.
+ */
+function orders(): DataViewDefinition {
+  const base = ordersDefinition();
+  return {
+    ...base,
+    fields: [
+      ...base.fields,
+      {
+        name: 'code',
+        label: 'Code',
+        kind: 'string',
+        stringComparison: 'case-sensitive',
+      },
+      { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      { name: 'owner', label: 'Owner', kind: 'ownerId' },
+      {
+        name: 'q',
+        label: 'Search',
+        kind: 'search',
+        searchFields: ['status', 'warehouse'],
+      },
+      { name: 'lines', label: 'Lines', kind: 'elementMatch', elements: LINE },
+      { name: 'items', label: 'Items', kind: 'array', elements: LINE },
+    ],
+    analysis: {
+      ...base.analysis!,
+      elements: [
+        {
+          path: 'items',
+          aggregations: [
+            {
+              field: 'sku',
+              groups: [AggregationGroupType.TERMS],
+              functions: [],
+              expressionInput: false,
+            },
+          ],
+        },
+      ],
+    },
+    views: [
+      ...base.views!,
+      { id: 'count', title: 'Count', config: analysisConfig() },
+    ],
+  };
+}
+
+type Asked = Readonly<{
+  filter?: FilterExpression;
+  metrics?: readonly { filter?: FilterExpression }[];
+  elements?: readonly { filter?: FilterExpression }[];
+}>;
+
+/** Where a filter stands in a view, and where the query then carries it. */
+const PLACES = {
+  view: {
+    config: (filter: unknown) => ({ filter }),
+    asked: (query: Asked) => query.filter,
+  },
+  metric: {
+    config: (filter: unknown) => ({
+      metrics: [{ alias: 'orders', type: 'count', filter }],
+    }),
+    asked: (query: Asked) => query.metrics?.[0].filter,
+  },
+  element: {
+    config: (filter: unknown) => ({
+      elements: [{ path: 'items', filter }],
+      groups: [],
+      metrics: [{ alias: 'orders', type: 'count' }],
+    }),
+    asked: (query: Asked) => query.elements?.[0].filter,
+  },
+} as const;
+type Place = keyof typeof PLACES;
+
+/** What a tool answered, what it then had the source asked, and what it changed. */
+interface Outcome {
+  readonly out: ToolJsonObject;
+  readonly asked: Asked | undefined;
+  readonly changed: boolean;
+}
+
+async function setup() {
+  const memory = memorySource([], { now: () => NOW });
+  const queries: Asked[] = [];
+  const source: ViewSource = {
+    ...memory,
+    paged: (query, options) => {
+      queries.push(query as unknown as Asked);
+      return memory.paged!(query, options);
+    },
+    aggregate: (query, options) => {
+      queries.push(query as unknown as Asked);
+      return memory.aggregate!(query, options);
+    },
+  };
+  const engine = new ViewEngine({
+    resources: [
+      { definition: orders(), source },
+      {
+        definition: {
+          id: 'board',
+          kind: 'dashboard',
+          title: 'Board',
+          views: [
+            { id: 'main', title: 'Main', config: emptyDashboardConfig() },
+          ],
+        },
+      },
+    ],
+    store: new MemoryViewStore(),
+    environment: defaultRuntimeEnvironment({ now: () => NOW, timeZone: 'UTC' }),
+  });
+  const registry = createViewToolRegistry();
+  registry.setHostContext({ engine });
+  const tools = createViewEngineTools({
+    registry,
+    allowDashboardDraftEdit: true,
+  });
+  const run = async (name: string, args: unknown) =>
+    (await tools
+      .find(tool => tool.name === name)!
+      .execute(JSON.parse(JSON.stringify(args)) as ToolJsonObject, {
+        signal: new AbortController().signal,
+      })) as ToolJsonObject;
+  return { engine, registry, queries, run };
+}
+
+async function viewQuery(
+  view: 'all' | 'count',
+  args: unknown,
+): Promise<Outcome> {
+  const { engine, registry, queries, run } = await setup();
+  const runtime = (await engine.open(
+    `system:orders:${view}`,
+  )) as DataViewRuntime;
+  registry.registerSurface({
+    kind: view === 'all' ? 'record' : 'analysis',
+    targetId: 'view',
+    surfaceRole: 'workbench',
+    engine,
+    runtime,
+  } as Parameters<typeof registry.registerSurface>[0]);
+  // Opening asks once; what is counted is what the tool asks.
+  await vi.waitFor(() => expect(runtime.getSnapshot().result).not.toBeNull());
+  queries.length = 0;
+  const before = runtime.getSnapshot().draft;
+  const out = await run('view_query', {
+    targetId: 'view',
+    ...(args as object),
+  });
+  return {
+    out,
+    asked: queries.at(-1),
+    changed: runtime.getSnapshot().draft !== before,
+  };
+}
+
+async function openAdHoc(place: Place, filter: unknown): Promise<Outcome> {
+  const { queries, run } = await setup();
+  const out = await run('view_explore', {
+    action: 'open_ad_hoc',
+    targetDefinitionId: 'orders',
+    adHoc: {
+      kind: 'analysis',
+      config: PLACES[place].config(filter),
+      showInWorkbench: false,
+    },
+  });
+  return { out, asked: queries.at(-1), changed: false };
+}
+
+async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
+  const { engine, registry, queries, run } = await setup();
+  const runtime = await engine.open('system:board:main');
+  if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
+  runtime.setBuilding(true);
+  registry.registerSurface({
+    kind: 'dashboard',
+    targetId: 'board',
+    surfaceRole: 'workbench',
+    editable: true,
+    engine,
+    runtime,
+  });
+  const out = await run('dashboard_control', {
+    action: 'add_panel',
+    panelSpec: {
+      kind: 'view',
+      owned: {
+        definitionId: 'orders',
+        config: { ...analysisConfig(), ...PLACES[place].config(filter) },
+      },
+    },
+  });
+  const added = runtime.getSnapshot().draft.panels.at(-1) as
+    { owned?: { config: AnalysisViewConfig } } | undefined;
+  if (added?.owned) {
+    const view = engine.create('orders', {
+      title: 'Panel',
+      audience: 'personal',
+      config: added.owned.config,
+    });
+    view.apply();
+    await vi.waitFor(() => expect(queries.length).toBeGreaterThan(0));
+  }
+  return { out, asked: queries.at(-1), changed: added !== undefined };
+}
+
+/** The tools that take a filter the model writes. */
+const TOOLS: readonly [
+  string,
+  (place: Place, filter: unknown) => Promise<Outcome>,
+][] = [
+  [
+    'view_query',
+    (place, filter) =>
+      place === 'view'
+        ? viewQuery('all', { filter })
+        : viewQuery('count', { analysis: PLACES[place].config(filter) }),
+  ],
+  ['view_explore open_ad_hoc', openAdHoc],
+  ['dashboard_control add_panel', addPanel],
+];
+
+function expectRefused({ out, asked, changed }: Outcome, member: string) {
+  expect(out, JSON.stringify(out)).toMatchObject({
+    ok: false,
+    code: 'invalid_arguments',
+    message: expect.stringContaining(`"${member}"`),
+  });
+  expect(asked).toBeUndefined();
+  expect(changed).toBe(false);
+}
+
+const PAID = dsl.eq('status', 'PAID');
+const inLines = (predicate: unknown) => ({
+  op: 'element-match',
+  field: 'lines',
+  predicate,
+});
+
+/** A filter as an expression or a tree, and the member no view holds of it. */
+const REFUSED: readonly [string, unknown, string][] = [
+  ['before-now with an offset', dsl.beforeNow('createdAt', '-P7D'), 'offset'],
+  ['after-now with an offset', dsl.afterNow('createdAt', '-PT5H'), 'offset'],
+  [
+    'before-now in a time zone',
+    dsl.beforeNow('createdAt', 'PT0S', { timeZone: 'Asia/Shanghai' }),
+    'timeZone',
+  ],
+  [
+    'a calendar day in a time zone',
+    dsl.today('createdAt', { timeZone: 'Asia/Shanghai' }),
+    'timeZone',
+  ],
+  [
+    'recent days in a time zone',
+    dsl.recentDays('createdAt', 7, { timeZone: 'Asia/Shanghai' }),
+    'timeZone',
+  ],
+  [
+    'a comparison by case on a field that ignores it',
+    dsl.contains('status', 'red', 'case-sensitive'),
+    'stringComparison',
+  ],
+  [
+    'a comparison in any case on a field that heeds it',
+    dsl.startsWith('code', 'red', 'case-insensitive'),
+    'stringComparison',
+  ],
+  [
+    'a comparison in any case where equality has none',
+    {
+      op: 'eq',
+      field: 'status',
+      value: 'x',
+      stringComparison: 'case-insensitive',
+    },
+    'stringComparison',
+  ],
+  [
+    'a search of one field',
+    dsl.search('fox', { fields: ['warehouse'] }),
+    'fields',
+  ],
+  ['a search of the whole model', dsl.search('fox'), 'fields'],
+  [
+    'a search for a phrase',
+    { op: 'search', query: 'red fox', mode: 'phrase' },
+    'mode',
+  ],
+  ['match-all under or', dsl.or([dsl.matchAll(), PAID]), 'match-all'],
+  ['match-all under nor', dsl.nor([dsl.matchAll(), PAID]), 'match-all'],
+  [
+    'an and of match-all under or',
+    dsl.or([dsl.and([dsl.matchAll()]), PAID]),
+    'match-all',
+  ],
+  [
+    'match-all among the children of an or',
+    {
+      op: 'or',
+      children: [
+        { op: 'match-all' },
+        { field: 'status', operator: 'eq', value: 'PAID' },
+      ],
+    },
+    'match-all',
+  ],
+  ['match-none', dsl.matchNone(), 'match-none'],
+  ['before-today', dsl.beforeToday('createdAt', '08:00'), 'before-today'],
+  ['earlier-days', dsl.earlierDays('createdAt', 30), 'earlier-days'],
+  [
+    'an operator the view has not, among the children of a tree',
+    { op: 'and', children: [dsl.earlierDays('createdAt', 30)] },
+    'earlier-days',
+  ],
+  [
+    'a value beside an operator that takes none',
+    { op: 'is-null', field: 'status', value: false },
+    'value',
+  ],
+  [
+    'an offset written as the value of a tree condition',
+    {
+      op: 'and',
+      children: [{ field: 'createdAt', operator: 'before-now', value: '-P7D' }],
+    },
+    'value',
+  ],
+  [
+    'an offset beside a tree condition',
+    {
+      op: 'and',
+      children: [
+        { field: 'createdAt', operator: 'before-now', offset: '-P7D' },
+      ],
+    },
+    'offset',
+  ],
+  [
+    'a comparison beside a tree condition',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'status',
+          operator: 'ends-with',
+          value: 'red',
+          stringComparison: 'case-sensitive',
+        },
+      ],
+    },
+    'stringComparison',
+  ],
+  [
+    'a group operator beside a tree condition',
+    {
+      op: 'and',
+      children: [{ op: 'nor', field: 'status', operator: 'eq', value: 'PAID' }],
+    },
+    'op',
+  ],
+  [
+    'a time zone on a group',
+    { ...dsl.and([dsl.today('createdAt')]), timeZone: 'Asia/Shanghai' },
+    'timeZone',
+  ],
+  [
+    'a time zone in the value of a calendar window',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'createdAt',
+          operator: 'between',
+          value: { type: 'preset', preset: 'today', timeZone: 'Asia/Shanghai' },
+        },
+      ],
+    },
+    'timeZone',
+  ],
+  [
+    'a time zone in the value of a relative window',
+    {
+      op: 'gte',
+      field: 'createdAt',
+      value: { type: 'relative', amount: 7, unit: 'day', timeZone: '+08:00' },
+    },
+    'timeZone',
+  ],
+  [
+    'a value given twice',
+    { op: 'in', field: 'status', value: ['PAID'], values: ['NEW'] },
+    'value',
+  ],
+  [
+    'a field another operator reads',
+    { op: 'owner-id', field: 'status', value: 'u1' },
+    'field',
+  ],
+  [
+    'a member no filter has',
+    { op: 'eq', field: 'status', value: 'PAID', not: true },
+    'not',
+  ],
+  [
+    'an offset inside an element match',
+    inLines(dsl.beforeNow('lines.at', '-P7D')),
+    'offset',
+  ],
+  [
+    'an offset on a name of the element itself',
+    inLines(dsl.beforeNow('at', '-P7D')),
+    'offset',
+  ],
+  [
+    'a comparison by case inside an element match',
+    inLines(dsl.contains('lines.sku', 'a', 'case-sensitive')),
+    'stringComparison',
+  ],
+  [
+    'match-all under or inside the element match of a tree',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'lines',
+          operator: 'element-match',
+          value: dsl.or([dsl.matchAll(), dsl.eq('lines.sku', 'a')]),
+        },
+      ],
+    },
+    'match-all',
+  ],
+];
+
+/** The neighbours: the same operators as a view holds them. */
+const KEPT: readonly [string, unknown, FilterExpression][] = [
+  [
+    'before-now at now',
+    { op: 'before-now', field: 'createdAt', offset: 'P0D' },
+    dsl.beforeNow('createdAt'),
+  ],
+  [
+    'after-now with no offset',
+    { op: 'after-now', field: 'createdAt' },
+    dsl.afterNow('createdAt'),
+  ],
+  [
+    'a calendar day in no named zone',
+    { op: 'today', field: 'createdAt', timeZone: null },
+    dsl.between('createdAt', Date.UTC(2026, 8, 16), Date.UTC(2026, 8, 17) - 1),
+  ],
+  [
+    'an absolute window with a time zone of its own',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'createdAt',
+          operator: 'between',
+          value: {
+            type: 'absolute',
+            from: '2026-09-17',
+            to: '2026-09-17',
+            timeZone: 'Asia/Shanghai',
+          },
+        },
+      ],
+    },
+    dsl.between(
+      'createdAt',
+      Date.parse('2026-09-17T00:00:00+08:00'),
+      Date.parse('2026-09-18T00:00:00+08:00') - 1,
+    ),
+  ],
+  [
+    'the comparison of a field that ignores case',
+    dsl.contains('status', 'red', 'case-insensitive'),
+    dsl.contains('status', 'red', 'case-insensitive'),
+  ],
+  [
+    'the comparison of a field that heeds case',
+    dsl.contains('code', 'red', 'case-sensitive'),
+    dsl.contains('code', 'red', 'case-sensitive'),
+  ],
+  [
+    'the field’s own comparison beside a tree condition',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'code',
+          operator: 'ends-with',
+          value: 'red',
+          stringComparison: 'case-sensitive',
+        },
+      ],
+    },
+    dsl.endsWith('code', 'red', 'case-sensitive'),
+  ],
+  [
+    'a search as the view’s own, its fields in any order',
+    dsl.search('red fox', { fields: ['warehouse', 'status'] }),
+    dsl.search('red fox', { fields: ['status', 'warehouse'] }),
+  ],
+  ['match-all under and', dsl.and([dsl.matchAll(), PAID]), PAID],
+  [
+    'an empty group under or, a view’s way to say no condition',
+    {
+      op: 'or',
+      children: [
+        { op: 'and', children: [] },
+        { field: 'status', operator: 'eq', value: 'PAID' },
+      ],
+    },
+    PAID,
+  ],
+  [
+    'a value left empty beside an operator that takes none',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'lines',
+          operator: 'is-empty',
+          value: { op: 'and', children: [] },
+        },
+      ],
+    },
+    dsl.or([dsl.isEmpty('lines'), dsl.isNull('lines')]),
+  ],
+  [
+    'true beside an operator that takes no value',
+    { op: 'exists', field: 'status', value: true },
+    dsl.exists('status'),
+  ],
+  [
+    'the view’s own field beside an operator that names none',
+    { op: 'owner-id', field: 'owner', value: 'u1' },
+    dsl.ownerId('u1'),
+  ],
+  [
+    'a comparison inside an element match',
+    inLines(dsl.contains('lines.sku', 'a', 'case-insensitive')),
+    dsl.elementMatch('lines', dsl.contains('sku', 'a', 'case-insensitive')),
+  ],
+];
+
+describe.each(TOOLS)('%s', (_name, ask) => {
+  it.each(REFUSED)('refuses %s', async (_n, filter, member) => {
+    expectRefused(await ask('view', filter), member);
+  });
+
+  it.each(KEPT)('keeps %s', async (_n, filter, expected) => {
+    const { out, asked } = await ask('view', filter);
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.filter).toEqual(expected);
+  });
+
+  describe.each([
+    ['metric', 'status', 'createdAt'],
+    ['element', 'items.sku', 'items.at'],
+  ] as const)('in the filter of an analysis’s %s', (place, text, time) => {
+    it.each<[string, FilterExpression, string]>([
+      ['an offset', dsl.beforeNow(time, '-P7D'), 'offset'],
+      ['a time zone', dsl.today(time, { timeZone: '+08:00' }), 'timeZone'],
+      [
+        'a comparison by case',
+        dsl.contains(text, 'red', 'case-sensitive'),
+        'stringComparison',
+      ],
+      [
+        'match-all under nor',
+        dsl.nor([dsl.matchAll(), dsl.eq(text, 'red')]),
+        'match-all',
+      ],
+    ])('refuses %s', async (_n, filter, member) => {
+      expectRefused(await ask(place, filter), member);
+    });
+
+    it('keeps the comparison of the field', async () => {
+      const { out, asked } = await ask(
+        place,
+        dsl.contains(text, 'red', 'case-insensitive'),
+      );
+      expect(out.ok, JSON.stringify(out)).toBe(true);
+      expect(PLACES[place].asked(asked!)).toEqual(
+        dsl.contains(text.replace('items.', ''), 'red', 'case-insensitive'),
+      );
+    });
+  });
+});
+
+describe('view_query, a filter written as conditions', () => {
+  const VALUE = { field: 'status', operator: 'eq', value: 'PAID' };
+
+  it.each<[string, unknown, string]>([
+    [
+      'an offset',
+      {
+        conditions: [
+          { field: 'createdAt', operator: 'before-now', offset: '-P7D' },
+        ],
+      },
+      'offset',
+    ],
+    [
+      'a calendar day in a time zone',
+      {
+        conditions: [
+          { field: 'createdAt', operator: 'today', timeZone: '+08:00' },
+        ],
+      },
+      'timeZone',
+    ],
+    [
+      'a day beside a calendar operator',
+      {
+        conditions: [
+          { field: 'createdAt', operator: 'today', value: '2026-09-01' },
+        ],
+      },
+      'value',
+    ],
+    [
+      'match-all under or',
+      { op: 'or', conditions: [{ op: 'match-all' }, VALUE] },
+      'match-all',
+    ],
+    [
+      'a condition that is the whole filter',
+      { field: 'createdAt', operator: 'after-now', offset: 'P1D' },
+      'offset',
+    ],
+    ['a mode there is not', { mode: 'append', conditions: [VALUE] }, 'mode'],
+    ['conditions in no group', [VALUE], 'filter'],
+    ['text', 'status = PAID', 'filter'],
+    [
+      'members that make no condition',
+      { operator: 'eq', value: 1 },
+      'operator',
+    ],
+  ])('refuses %s', async (_n, filter, member) => {
+    expectRefused(await viewQuery('all', { filter }), member);
+  });
+
+  it.each([['or'], ['nor']])(
+    'refuses the default of a deletion condition under %s, on a view that declares none',
+    async op => {
+      const { out, asked, changed } = await viewQuery('all', {
+        filter: {
+          op,
+          conditions: [{ op: 'deletion', state: 'active' }, VALUE],
+        },
+      });
+      expect(out).toMatchObject({
+        ok: false,
+        issues: [
+          { code: 'filter.field.unknown', params: { field: 'deleted' } },
+        ],
+      });
+      expect(asked).toBeUndefined();
+      expect(changed).toBe(false);
+    },
+  );
+
+  it('takes merge as how a filter is put in force, beside a search too', async () => {
+    const { out, asked } = await viewQuery('all', {
+      filter: { mode: 'merge', op: 'search', query: 'fox' },
+    });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.filter).toEqual(
+      dsl.search('fox', { fields: ['status', 'warehouse'] }),
+    );
+  });
+});
+
+describe('dashboard_control, the value of a date filter', () => {
+  const ZONED = { type: 'preset', preset: 'today', timeZone: 'Asia/Shanghai' };
+  const TODAY = { type: 'preset', preset: 'today' };
+
+  async function board() {
+    const { engine, registry, run } = await setup();
+    const runtime = await engine.open('system:board:main');
+    if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
+    runtime.setBuilding(true);
+    const name = runtime.addFilter({ label: 'Day', type: 'date' })!;
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'board',
+      surfaceRole: 'workbench',
+      editable: true,
+      engine,
+      runtime,
+    });
+    return {
+      state: () => runtime.getSnapshot(),
+      control: (args: (filterName: string) => unknown) =>
+        run('dashboard_control', args(name)),
+    };
+  }
+
+  it.each<[string, (name: string, value: unknown) => unknown]>([
+    [
+      'set_filter',
+      (filterName, filterValue) => ({
+        action: 'set_filter',
+        filterName,
+        filterValue,
+      }),
+    ],
+    [
+      'manage_filter add',
+      (_name, defaultValue) => ({
+        action: 'manage_filter',
+        filterSpec: { op: 'add', label: 'Shipped', type: 'date', defaultValue },
+      }),
+    ],
+    [
+      'manage_filter update',
+      (name, defaultValue) => ({
+        action: 'manage_filter',
+        filterSpec: { op: 'update', name, defaultValue },
+      }),
+    ],
+  ])('%s refuses a time zone the value cannot hold', async (_n, args) => {
+    const { state, control } = await board();
+    const { draft, filters } = state();
+    const out = await control(name => args(name, ZONED));
+    expect(out, JSON.stringify(out)).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringContaining('"timeZone"'),
+    });
+    expect(state().draft).toBe(draft);
+    expect(state().filters.values).toEqual(filters.values);
+
+    expect(await control(name => args(name, TODAY))).toMatchObject({
+      ok: true,
+    });
+  });
+});

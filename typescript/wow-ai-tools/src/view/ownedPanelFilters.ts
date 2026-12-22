@@ -18,9 +18,10 @@ import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import {
-  entryFiltersShapeRefusal,
-  filterShapeRefusal,
-} from './filterInputShape.js';
+  entryFilterFields,
+  entryFiltersRefusal,
+  filterInputRefusal,
+} from './filterMembers.js';
 import { blankConditionRefusal } from './filterShape.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
@@ -32,8 +33,9 @@ import { shownMaskRefusal } from './withheldToken.js';
 /**
  * A panel whose owned view the model wrote, its filters read as `view_query`
  * and `open_ad_hoc` read theirs: the view's own, its elements' and its
- * metrics'. One that cannot be read as one meaning, that admission refuses,
- * or that holds a condition with no value is refused. Any other member of the
+ * metrics'. One that cannot be read as one meaning, that says what a view
+ * cannot hold, that admission refuses, or that holds a condition with no
+ * value is refused. Any other member of the
  * view is left as it was written, for admission to judge.
  */
 function readOwnedFilters(
@@ -45,12 +47,16 @@ function readOwnedFilters(
   const definition = engine.definitions.get(owned.definitionId);
   const raw: unknown = owned.config;
   if (definition?.kind !== 'data' || !isRecordObject(raw)) return { panel };
-  const shape =
-    filterShapeRefusal(raw.filter) ??
-    entryFiltersShapeRefusal(raw.elements, raw.metrics);
-  if (shape) return { error: toolError('invalid_arguments', shape) };
   const mask = shownMaskRefusal(withheldPaths(definition), raw);
   if (mask) return { error: mask };
+  const unheld =
+    filterInputRefusal(raw.filter, definition.fields) ??
+    entryFiltersRefusal(
+      raw.elements,
+      raw.metrics,
+      entryFilterFields(definition, raw.elements),
+    );
+  if (unheld) return { error: toolError('invalid_arguments', unheld) };
   // Without a kind its filters are read as an analysis's, the only view a
   // panel owns; admission then says the kind is missing.
   const read = normalizeAdHocConfig(
