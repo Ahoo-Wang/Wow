@@ -1,6 +1,6 @@
 # wow-migrate-data
 
-Moves a 9.x application's data into Wow V10: it checks `migration-map.json`, imports the 9.x MongoDB event store into the V10 log, imports the confirmed `PrepareKey` keys and the 9.x compensation service's unresolved executions, follows what 9.x keeps writing, compares every 9.x snapshot with the state V10 rebuilds, writes the V10 snapshots, and exports what V10 wrote back to 9.x for a rollback. 9.x tags become the V10 state's access attributes, which the V10 service stamps on the imported streams itself.
+Moves a 9.x application's data into Wow V10: it checks `migration-map.json`, imports the 9.x MongoDB event store into the V10 log, imports the confirmed `PrepareKey` keys and the 9.x compensation service's unresolved executions, follows what 9.x keeps writing, compares every 9.x snapshot with the state V10 rebuilds, writes the V10 snapshots, and exports what V10 wrote back to 9.x for a rollback. 9.x tags become the V10 state's access attributes, which `snapshot` stamps on the imported streams.
 
 ```bash
 ./gradlew :migrate-data:run --args="check --config /path/to/migrate-data.json"

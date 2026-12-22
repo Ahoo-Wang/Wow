@@ -284,7 +284,7 @@ A claim is the caller's principal attribute of the same name, prefix included: a
 
 - A caller without `abac.*` attributes read every aggregate. A comparison with a claim the caller does not hold denies: give such callers a rule of their own (`allowIf(caller.hasRole("auditor"))`).
 - An aggregate without a key was public to that key's rule. One without a value of the attribute matches no comparison: say in the policy what is public (`OrderStateAccess.REGION.isNull()` in an `anyOf`, or `allowAll()`).
-- A stream written before 9.x recorded tags was read by every caller. A stream not yet stamped with the access attributes, as every imported stream is until the access walk completes, shows to no caller under a policy ([Migrate the Data](./data#_7-the-access-attributes)).
+- A stream written before 9.x recorded tags was read by every caller. A stream not yet stamped with the access attributes, as every imported stream is until `snapshot`, or else the access walk, stamps it, shows to no caller under a policy ([Migrate the Data](./data#_7-the-access-attributes)).
 
 The migration map maps the 9.x tags event to the domain event with `"tags": true`, and each tag key to its attribute ([The map](../reference/migrate-data#tags)).
 

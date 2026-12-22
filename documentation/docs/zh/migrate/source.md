@@ -284,7 +284,7 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 
 - 没有 `abac.*` 属性的调用方能读取每个聚合。与调用方没有的声明作比较，结果是拒绝：给这样的调用方单独一条规则（`allowIf(caller.hasRole("auditor"))`）。
 - 没有某个键的聚合，对这个键的规则是公开的。没有该属性值的聚合不匹配任何比较：在策略里写明什么是公开的（在 `anyOf` 中写 `OrderStateAccess.REGION.isNull()`，或者 `allowAll()`）。
-- 9.x 开始记录标签之前写入的流，每个调用方都能读取。尚未盖上访问属性的流，在访问策略下对任何调用方都不显示；每条导入的流在访问遍历完成之前都是这样（[迁移数据](./data#_7-the-access-attributes)）。
+- 9.x 开始记录标签之前写入的流，每个调用方都能读取。尚未盖上访问属性的流，在访问策略下对任何调用方都不显示；每条导入的流在 `snapshot`（没有运行它时是访问遍历）为它盖章之前都是这样（[迁移数据](./data#_7-the-access-attributes)）。
 
 迁移映射以 `"tags": true` 把 9.x 的标签事件映射到这个领域事件，并把每个标签键映射到它的属性（[映射文件](../reference/migrate-data#tags)）。
 
