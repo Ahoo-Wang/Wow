@@ -153,6 +153,8 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 
 按版本或时刻读取状态、或读取轨迹时，返回 `wow.query.invalid`（400）且 violation 为 `replay-too-long`，表示要读的状态离得比 `wow.query.state.max-replay`（10,000）允许的提交数更远：较旧的状态要从第一个版本开始重放。改经事件查询读取聚合的事件，它没有这个上限；或者，如果部署需要读到那么早的状态，就调高上限（[读取状态](../guide/reading-state#replaying-is-bounded)）。
 
+状态读取或轨迹返回 `500`，而节点日志里有 `NonContiguousHistoryException`、`The history of … is not contiguous: expected version 2, got 3.`，说明事件日志丢了这个聚合的某个版本，或同一版本有两条。命令和需要该聚合状态的订阅，只要得重放缺失的版本，也同样失败，订阅会把该聚合停放。用不到缺失历史的照常，例如从缺口之后的快照读取或执行命令。事件只会追加，所以要查清是什么删除或还原了事件日志的行，并从备份恢复缺失的那些；在此之前，不会越过缺口读取。
+
 ## CoSec 网关偶尔拒绝有效的令牌 {#a-cosec-gateway-refuses-a-valid-token-now-and-then}
 
 时有时无的 `401`、代码为 `TOKEN_INVALID`，每一百次调用里最多几次，而令牌本身有效：这是令牌签发方的时钟比网关的快。每一次这样的拒绝都恰好落在某一秒结束之前。CoSec 网关拒绝 `iat`（签发时间）在它未来的令牌，没有任何容差，也没有可以设置容差的配置，所以几毫秒的偏差就够了。在一次演练中，签发方与网关的时钟相差约 3 毫秒，有 30 次调用这样被拒绝，每次都在 x.988 到 x.999 秒。在网关接受时钟偏差之前（Ahoo-Wang/CoSec#1666），签发令牌时把时间往前放一点，让 `iat` 比当前早 30 秒，并保持时钟同步。

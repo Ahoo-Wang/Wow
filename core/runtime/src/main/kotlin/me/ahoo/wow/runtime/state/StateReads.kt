@@ -94,7 +94,8 @@ interface StateReads {
     /**
      * The committed state of [ref] at [version], or null when the log does not hold that version. Its replay runs
      * under the node's [ReplayGate] and folds a bounded number of streams: past the bound, it
-     * throws [StateReplayLimitException].
+     * throws [StateReplayLimitException]. A log that lost a version the replay needs, [version] among them, fails the
+     * read, as it fails every read here that replays it: a gap is never answered as a version there is not.
      */
     suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>?
 

@@ -41,7 +41,6 @@ import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
-import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -287,14 +286,16 @@ class SnapshotRewriteGapTest {
                 minVersionWait = 10.milliseconds,
             )
 
-            // No snapshot: latest, at(version), at(instant), trace, latest(minVersion) refuse broken log.
-            reads.latest(broken).assert().isNull()
-            reads.at(broken, 3).assert().isNull()
-            reads.at(broken, Instant.MAX).assert().isNull()
-            reads.trace(broken, 1, 3, 10).assert().isEmpty()
-            reads.latest(broken, 3).assert().isNull()
+            // No snapshot: latest, at(version), at(instant), trace, latest(minVersion) fail on the broken log.
+            listOf<suspend () -> Any?>(
+                { reads.latest(broken) },
+                { reads.at(broken, 3) },
+                { reads.at(broken, Instant.MAX) },
+                { reads.trace(broken, 1, 3, 10) },
+                { reads.latest(broken, 3) },
+            ).forEach { read -> assertThrows<IllegalStateException> { runBlocking { read() } } }
 
-            // With a stored v1 snapshot matching v1: caughtUp answers Missing instead of adopting broken tail.
+            // With a stored v1 snapshot matching v1: caughtUp fails too, instead of adopting the broken tail.
             val v1Snap = codec.snapshotOf(
                 m1,
                 broken,
@@ -307,7 +308,7 @@ class SnapshotRewriteGapTest {
                 firstOperator = full[0].operator,
             )
             snapshots.save(v1Snap)
-            reads.caughtUp(broken).assert().isSameAs(StateReads.CatchUp.Missing)
+            assertThrows<IllegalStateException> { runBlocking { reads.caughtUp(broken) } }
 
             // SharedStateReader rebuilding v3 from broken log (with or without v1 snapshot) throws IllegalStateException.
             val views = SharedStates(codec, mapOf("proj" to setOf(type)))
