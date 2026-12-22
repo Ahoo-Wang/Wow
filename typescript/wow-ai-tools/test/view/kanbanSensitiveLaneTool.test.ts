@@ -18,6 +18,7 @@ import {
   ViewEngine,
   type DataViewDefinition,
   type FieldDefinition,
+  type RecordViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import type { ToolJsonObject } from '../../src/core/contract.js';
@@ -112,5 +113,57 @@ describe('kanban over a withheld field via dashboard_control', () => {
     expect(JSON.stringify(out)).toContain('lane-sensitive');
     expect(board.getSnapshot().draft.panels).toHaveLength(0);
     engine.dispose();
+  });
+});
+
+describe('an embedded view the user edited into a kanban over a sensitive lane field', () => {
+  async function embedded() {
+    const engine = new ViewEngine({
+      resources: [
+        { definition: definition([TIER, STAGE]), source: memorySource([]) },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    runtime.edit({ layout: 'kanban', kanban: { lane: 'tier' } });
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders',
+      surfaceRole: 'embed',
+      engine,
+      runtime,
+    });
+    const query = createViewEngineTools({ registry }).find(
+      tool => tool.name === 'view_query',
+    )!;
+    const run = async (args: ToolJsonObject) =>
+      (await query.execute(args, {
+        signal: new AbortController().signal,
+      })) as ToolJsonObject;
+    return { runtime, run };
+  }
+
+  const PAID = {
+    conditions: [{ field: 'status', operator: 'eq', value: 'PAID' }],
+  };
+
+  it('is reset, and filtered as it is saved', async () => {
+    const { runtime, run } = await embedded();
+    const out = await run({ reset: true, filter: PAID });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(runtime.getSnapshot().draft.layout).toBe('table');
+  });
+
+  it('takes no filter without a reset', async () => {
+    const { runtime, run } = await embedded();
+    const before = runtime.getSnapshot().draft;
+    expect(await run({ refresh: true, filter: PAID })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    });
+    expect(runtime.getSnapshot().draft).toBe(before);
   });
 });
