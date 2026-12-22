@@ -33,8 +33,8 @@ import kotlin.time.toKotlinDuration
  * - [manifestPeers]: the peer contexts described by their Manifest alone (none by default), called without their api
  *   jars: each takes [NamedCommand]s only, which its `GET /wow/manifest` must declare.
  *
- * Fields may be added: from Kotlin pass arguments by name; from Java start from [DEFAULT] and chain immutable
- * `with*` methods (which take [java.time.Duration]).
+ * Fields may be added: pass arguments by name, or start from [DEFAULT] and chain the immutable `with*` methods (which
+ * take [java.time.Duration]).
  */
 class WowClientOptions(
     val connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
@@ -59,15 +59,15 @@ class WowClientOptions(
         }
     }
 
-    /** These options with [connectTimeout] replaced, for Java callers ([java.time.Duration]). */
+    /** These options with [connectTimeout] replaced, given as a [java.time.Duration]. */
     fun withConnectTimeout(connectTimeout: java.time.Duration): WowClientOptions =
         copy(connectTimeout = connectTimeout.toKotlinDuration())
 
-    /** These options with [timeout] replaced, for Java callers ([java.time.Duration]). */
+    /** These options with [timeout] replaced, given as a [java.time.Duration]. */
     fun withTimeout(timeout: java.time.Duration): WowClientOptions =
         copy(timeout = timeout.toKotlinDuration())
 
-    /** These options with the timeout of [context] set to [timeout], for Java callers ([java.time.Duration]). */
+    /** These options with the timeout of [context] set to [timeout], a [java.time.Duration]. */
     fun withTimeout(context: String, timeout: java.time.Duration): WowClientOptions =
         copy(timeouts = timeouts + (context to timeout.toKotlinDuration()))
 
@@ -117,7 +117,7 @@ class WowClientOptions(
         /** How long the default JDK client takes to connect: 2 seconds. */
         val DEFAULT_CONNECT_TIMEOUT: Duration = HttpCommandCaller.DEFAULT_CONNECT_TIMEOUT
 
-        /** The default options, for Java callers to pass as-is or refine with `with*` methods. */
+        /** The default options, to pass as they are or refine with the `with*` methods. */
         @JvmField
         val DEFAULT: WowClientOptions = WowClientOptions()
     }

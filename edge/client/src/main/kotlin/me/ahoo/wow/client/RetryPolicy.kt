@@ -85,7 +85,7 @@ class RetryPolicy private constructor(
             backoff: Duration = DEFAULT.backoff,
         ): RetryPolicy = RetryPolicy(maxAttempts, maxRetryAfter, backoff)
 
-        /** A policy of the given bounds with Java types, for Java callers. */
+        /** A policy of the given bounds, its times given as [java.time.Duration]s. */
         @JvmStatic
         fun of(maxAttempts: Int, maxRetryAfter: java.time.Duration, backoff: java.time.Duration): RetryPolicy =
             RetryPolicy(maxAttempts, maxRetryAfter.toKotlinDuration(), backoff.toKotlinDuration())
