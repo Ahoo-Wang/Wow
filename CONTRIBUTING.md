@@ -13,10 +13,9 @@ The commands are in AGENTS.md. CI runs all of them again, with the modules that 
 - every touched module's `check` and `:architecture:test`; for a TypeScript package its lint, type check, tests and API report;
 - the `integrationTest` of a module whose store, broker or start-up you changed;
 - `pnpm docs:reference` and the documentation checks, when you touched a page, a doc comment or an API-level mark;
-- after the commit, `BASE_SHA=origin/main node .github/scripts/format-changed.mjs`, the formatting check CI runs;
 - last, `scripts/patch-coverage-local.mjs` with every module whose tests take the changed lines.
 
-The git pre-push script `scripts/pre-push.sh` runs the ones that take seconds; its head says how to install it. It may be skipped, since CI holds the same.
+The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the formatting and the documentation checks; its head says how to install it. It may be skipped, since CI holds the same.
 
 - See each new test fail without the fix, on `main` or with the behaviour broken by hand. A test that was never red proves nothing.
 - A changed line that can be reached gets a test of its behaviour. One that cannot is named in the description, with why. Code is never reshaped for the number.
@@ -113,7 +112,7 @@ A mistake made once must not come back because nobody remembered it, and a rule 
 | Patrol † | 7 days and 100 merged fixes after the last; a script opens its issue | the script lists; one session sorts by kind, with numbers | its issue closes once sorted; at most two correction issues, each closed only when its check is merged | overdue by 7 days: no `x.Y.0` and no candidate |
 | Read-through | an `x.Y.0` is due | sessions that did not write the code read the whole repository, documents too | ordinary issues | no record: no `x.Y.0` |
 
-The other conditions bind only an `x.Y.0`. For it, admission also checks that no violation is open but one an exception names by its issue, that no exception has expired, and that the four workflows the principles name passed on the released commit, starting those that have not run. That the principles name a test for every article of the constitution, CI holds on every commit.
+The other conditions bind only an `x.Y.0`; all that admission asks of one is in [RELEASING.md](RELEASING.md#what-a-version-must-have-passed).
 
 **Two checks on every pull request**, both in PR Safety: the review line, and that no rule file or design page over its limit grows.
 
