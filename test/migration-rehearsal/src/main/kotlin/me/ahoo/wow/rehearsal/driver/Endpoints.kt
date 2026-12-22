@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.rehearsal.driver
 
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.cfg.JsonNodeFeature
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
@@ -275,7 +277,12 @@ sealed class Endpoints(val base: URI) {
         const val WAIT_MILLIS = 10_000
         private const val JSON = "application/json"
         val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(30)
-        val MAPPER: JsonMapper = JsonMapper.builder().build()
+
+        /** It reads a decimal with every digit and its scale, so a comparison sees what each version answered. */
+        val MAPPER: JsonMapper = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build()
 
         /** The instances a states file leaves out, 9.x's snapshot of each behind its booked version (ViewsDriver). */
         const val STALE = "\$stale"

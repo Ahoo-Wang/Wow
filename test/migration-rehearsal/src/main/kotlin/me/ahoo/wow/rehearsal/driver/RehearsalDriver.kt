@@ -49,6 +49,7 @@ data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, 
  * driver states  --version=9x|v10 --base=<url> --book=<file> --out=<file> [--sample=N]
  * driver access  --base=<v10 url> --book=<file> [--tenant=t0] [--sample=N]
  * driver compare <states a> <states b>
+ * driver hostile --base=<v10 view store url> --expected=<file> --store=mongo|postgres  (see HostileRows)
  * driver views …  (the view store's part, see ViewsDriver)
  * ```
  *
@@ -82,9 +83,16 @@ class RehearsalDriver(private val args: List<String>) {
         "states" -> states()
         "access" -> access()
         "compare" -> compare(File(args[1]), File(args[2]))
+        "hostile" -> HostileRows(
+            ViewEndpoints.of("v10", required("base")),
+            File(required("expected")),
+            required("store"),
+        ).run()
         "views" -> ViewsDriver(args.drop(1), concurrency).run()
         else -> {
-            System.err.println("Usage: driver seed|traffic|await|states|access|compare|views … (see RehearsalDriver)")
+            System.err.println(
+                "Usage: driver seed|traffic|await|states|access|compare|hostile|views … (see RehearsalDriver)",
+            )
             USAGE
         }
     }

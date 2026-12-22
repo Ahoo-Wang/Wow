@@ -17,10 +17,13 @@
 # hosts, and rolled back before and after Wow 10 writes; an offline cut-over of the same data (D267 ⑳) runs first
 # (test/migration-rehearsal/rehearsal/rehearse.sh). The report is the run's summary; the steps' logs are an artifact.
 #
+# `offline_store` is the store the offline cut-over imports into, MongoDB unless it says PostgreSQL; the online cut-over
+# imports into the other one, so a run goes through both and two runs go through each store by each cut-over.
+#
 # `migrate_in` chooses the arm, or both, each on a runner of its own: `runner`, the stores in containers and
 # migrate-data from its distribution; `kind`, the stores in a kind cluster and every migrate-data command a Job of the
 # wow-migrate-data image built from the commit, as deploy/migrate-data runs it (rehearsal/kind/kind.sh), with the
-# import timed by where it runs, in the cluster or on the runner.
+# import timed by where it runs, in the cluster or on the runner; both its cut-overs import into PostgreSQL.
 #
 # `mode: bench` (the kind arm alone) seeds the 9.x store, then times the import of two migrate-data images and nothing
 # else: `baseline_ref`'s (A; the commit's own when empty, an A/A run) against the commit's (B), A B B A, each into a
@@ -30,9 +33,9 @@
 #
 # A run starts when a branch `ci-repro/migration-rehearsal/**` is pushed (`git push origin <ref>:ci-repro/migration-rehearsal/<name>`), with the
 # defaults below, over which `test/migration-rehearsal/rehearsal/run.json` at the pushed commit may set `orders`,
-# `dual_run_seconds`, `v10_seconds`, `concurrency`, `sample`, `final_pass`, `nine_x_ref` and `migrate_in`. Delete the
-# branch afterwards. It can also be dispatched by hand once the file is on the default branch. Never on a pull request
-# or a schedule: the heavy run belongs here, not on a pull request's checks.
+# `dual_run_seconds`, `v10_seconds`, `concurrency`, `sample`, `final_pass`, `offline_store`, `nine_x_ref` and
+# `migrate_in`. Delete the branch afterwards. It can also be dispatched by hand once the file is on the default branch.
+# Never on a pull request or a schedule: the heavy run belongs here, not on a pull request's checks.
 name: Migration rehearsal
 on:
   workflow_dispatch:
@@ -62,6 +65,11 @@ on:
         type: choice
         options: ['final', 'restart']
         default: 'final'
+      offline_store:
+        description: 'The store the offline cut-over imports into; the online one imports into the other (runner alone)'
+        type: choice
+        options: ['mongo', 'postgres']
+        default: 'mongo'
       nine_x_ref:
         description: 'Ref the 9.x example-server is built from'
         type: string
@@ -110,6 +118,7 @@ jobs:
       concurrency: ${{ steps.settings.outputs.concurrency }}
       sample: ${{ steps.settings.outputs.sample }}
       final_pass: ${{ steps.settings.outputs.final_pass }}
+      offline_store: ${{ steps.settings.outputs.offline_store }}
       nine_x_ref: ${{ steps.settings.outputs.nine_x_ref }}
       arms: ${{ steps.settings.outputs.arms }}
       mode: ${{ steps.settings.outputs.mode }}
@@ -129,6 +138,7 @@ jobs:
           CONCURRENCY: ${{ inputs.concurrency }}
           SAMPLE: ${{ inputs.sample }}
           FINAL_PASS: ${{ inputs.final_pass }}
+          OFFLINE_STORE: ${{ inputs.offline_store }}
           NINE_X_REF: ${{ inputs.nine_x_ref }}
           MIGRATE_IN: ${{ inputs.migrate_in }}
           MODE: ${{ inputs.mode }}
@@ -138,7 +148,7 @@ jobs:
           python3 - <<'EOF' >>"$GITHUB_OUTPUT"
           import json, os, re
           defaults = {"orders": "50000", "dual_run_seconds": "120", "v10_seconds": "60", "concurrency": "64",
-                      "sample": "10", "final_pass": "final",
+                      "sample": "10", "final_pass": "final", "offline_store": "mongo",
                       "nine_x_ref": "v10-9x-baseline", "migrate_in": "runner", "mode": "rehearsal",
                       "baseline_ref": "", "views": ""}
           settings = dict(defaults)
@@ -149,7 +159,7 @@ jobs:
           else:
               settings.update({key: os.environ[key.upper()] for key in defaults if os.environ.get(key.upper())})
           patterns = {"nine_x_ref": r"[A-Za-z0-9._/-]+", "migrate_in": r"runner|kind|both", "mode": r"rehearsal|bench|cutover",
-                      "baseline_ref": r"[A-Za-z0-9._/-]*", "views": r"[0-9]*"}
+                      "offline_store": r"mongo|postgres", "baseline_ref": r"[A-Za-z0-9._/-]*", "views": r"[0-9]*"}
           for key, value in settings.items():
               if not re.fullmatch(patterns.get(key, r"[0-9]+|final|restart"), value):
                   raise SystemExit(f"{key}: {value!r} is not a valid setting")
@@ -256,6 +266,7 @@ jobs:
           CONCURRENCY: ${{ needs.settings.outputs.concurrency }}
           SAMPLE: ${{ needs.settings.outputs.sample }}
           FINAL_PASS: ${{ needs.settings.outputs.final_pass }}
+          OFFLINE_STORE: ${{ needs.settings.outputs.offline_store }}
           MIGRATE_IN: ${{ matrix.migrate_in }}
           MODE: ${{ needs.settings.outputs.mode }}
           VIEWS: ${{ needs.settings.outputs.views }}

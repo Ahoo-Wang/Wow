@@ -1,0 +1,20 @@
+Suite: test/migration-rehearsal/rehearsal/hostile.sh
+Invariant: P1, a 9.x value is imported unchanged or refused by name
+Output: ArithmeticException: NaN can not be converted to a BigDecimal
+
+#7983: a `Decimal128` that is NaN, an infinity or a negative zero has no `BigDecimal`, and reading one threw out of the
+import, naming no instance.
+
+diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
+index d242508b50..6fb378681a 100644
+--- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
++++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXBson.kt
+@@ -64,7 +64,7 @@ internal object NineXBson {
+     }
+ 
+     private fun numberNode(value: Number): JsonNode = when (value) {
+-        is Decimal128 -> decimalNode(value)
++        is Decimal128 -> NODES.numberNode(value.bigDecimalValue())
+         is Int -> NODES.numberNode(value)
+         is Long -> NODES.numberNode(value)
+         else -> NODES.numberNode(value.toDouble())

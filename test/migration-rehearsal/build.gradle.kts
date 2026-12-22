@@ -31,6 +31,8 @@ dependencies {
     implementation("me.ahoo.wow:wow-spring-boot")
     // The CallerResolver that names the driver's tenant and owner.
     implementation("me.ahoo.wow:wow-http")
+    // The `mongo` and `postgres` profiles: the V10 log on either store a migration imports into.
+    implementation("me.ahoo.wow:wow-mongo")
     implementation("me.ahoo.wow:wow-postgres")
     // The pool the host makes of `spring.datasource.*` (decision D310).
     runtimeOnly("com.zaxxer:HikariCP")
@@ -38,4 +40,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-health")
     implementation("org.springframework.boot:spring-boot-actuator-autoconfigure")
     testImplementation("me.ahoo.wow:wow-test")
+}
+
+// The tests run the functions of the rehearsal's scripts and read its files.
+tasks.test {
+    inputs.dir("rehearsal").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("rehearsal")
 }

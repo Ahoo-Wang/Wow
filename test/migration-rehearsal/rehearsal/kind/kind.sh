@@ -18,21 +18,22 @@
 # checkpoints kept in the target (target:rehearsal), the classes of both V10 hosts copied from their images by init
 # containers and the Manifests read from them, and the recipe's NetworkPolicy. The 9.x example-server, the V10 hosts
 # and the driver stay on the runner, on the stores' NodePorts. where_timings then times the same import by where it
-# runs.
+# runs. Both cut-overs import into PostgreSQL: the arm proves the image and the Job, the runner arm the stores.
 #
 # Environment, besides rehearse.sh's: the images wow-migrate-data:local, wow-migration-rehearsal:local and
 # wow-view-store-server:local, loaded into the cluster; MIGRATE_IMAGE, the migrate-data image a Job runs
 # (wow-migrate-data:local); and for bench_imports and cutover_bench, wow-migrate-data:baseline.
 
 KIND_DIR="$REHEARSAL/kind"
-ROOT="$(cd "$REHEARSAL/../../.." && pwd)"
+# shellcheck disable=SC2034 # rehearse.sh reads them (store_of).
+OFFLINE_STORE=postgres ONLINE_STORE=postgres
 KIND_JOBS=0
 PF_MONGO_PORT=37017
 PF_POSTGRES_PORT=35432
 
 stores_up() {
   kubectl create configmap rehearsal-scripts --from-file="$REHEARSAL/seed-compensation.js" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --from-file="$REHEARSAL/seed-hostile.js" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl create secret generic migrate-data --from-literal=WOW_PG_PASSWORD=postgres \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl apply -f "$KIND_DIR/stores.yaml" -f "$ROOT/deploy/migrate-data/networkpolicy.yaml" >/dev/null
@@ -64,7 +65,7 @@ config_json() {
   fi
   cat <<EOF
 {
-  "map": "migration-map.json",
+  "map": "migration-map-postgres.json",
   "checkpoint": "target:rehearsal",
   "source": { "uri": "mongodb://$2", "database": "wow_example_db", "createCommitTimeIndex": true },
   "target": {
@@ -86,9 +87,9 @@ EOF
 # write_config DB: the configuration of database DB for the Jobs, into the ConfigMap with the map and the others.
 write_config() {
   local file args=()
-  cp "$REHEARSAL/migration-map.json" "$WORK/migration-map.json"
+  write_map postgres
   config_json "$1" mongo:27017 postgres:5432 >"$WORK/migrate-data-$1.json"
-  for file in "$WORK/migration-map.json" "$WORK"/migrate-data-*.json; do args+=("--from-file=$file"); done
+  for file in "$WORK/migration-map-postgres.json" "$WORK"/migrate-data-*.json; do args+=("--from-file=$file"); done
   kubectl create configmap migrate-data-config "${args[@]}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
@@ -174,7 +175,7 @@ tail_stop() {
 # runner_config DB MONGO POSTGRES: the Jobs' configuration of database DB for a run on the runner, the stores at MONGO
 # and POSTGRES, into $WORK/runner.
 runner_config() {
-  cp "$REHEARSAL/migration-map.json" "$WORK/runner/migration-map.json"
+  cp "$WORK/migration-map-postgres.json" "$WORK/runner/migration-map-postgres.json"
   config_json "$@" >"$WORK/runner/migrate-data-$1.json"
 }
 

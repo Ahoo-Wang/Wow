@@ -202,6 +202,8 @@ lines += [
     f"{seeded.get('views', '?')} view streams, {seeded.get('preferences', '?')} preferences streams, "
     f"{seeded.get('wordings', '?')} wording streams.",
     f"- 9.x compensation: {data('seed-compensation').get('executions', '?')} unresolved CartSaga executions.",
+    f"- V10 stores: the offline cut-over imports into {data('stores').get('offline', '?')}, the online one into "
+    f"{data('stores').get('online', '?')}.",
     "",
     "## Steps",
     "",
@@ -316,6 +318,27 @@ lines += [
     f"- Under the policy, offline, right after the start: {access('offline-access')}.",
     f"- Under the policy, online, on the standby hosts: {access('standby-access')}.",
     f"- Under the policy, online, right after the activation: {access('access')}.",
+]
+
+
+
+def hostile(cutover, prefix):
+    rows, refused = data(f"{prefix}hostile"), data(f"{prefix}refused")
+    return (
+        f"- {cutover}, on {rows.get('store', '?')}: {rows.get('broken', '?')} of {rows.get('rows', '?')} rows not as "
+        f"expected; {rows.get('refused', '?')} the store cannot hold, {refused.get('named', '?')} of them named by check."
+    )
+
+
+lines += [
+    "",
+    "## Hostile rows",
+    "",
+    "Views written straight into the 9.x store, read from V10 and compared with states a person wrote "
+    "(hostile-expected.json).",
+    "",
+    hostile("Offline", "offline-"),
+    hostile("Online", ""),
 ]
 
 views = data("seed-views")

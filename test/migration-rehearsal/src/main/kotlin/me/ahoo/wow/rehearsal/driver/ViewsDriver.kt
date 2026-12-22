@@ -515,11 +515,20 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
             val columns = """[{"$key":"$first"},{"$key":"$second"}]"""
             return when (kind) {
                 "analysis" ->
-                    """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{}}"""
+                    """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{},"settings":$SETTINGS}"""
                 else ->
-                    """{"kind":"$kind","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":$columns},"card":{"title":"$first","fields":[]}}"""
+                    """{"kind":"$kind","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":$columns},"card":{"title":"$first","fields":[]},"settings":$SETTINGS}"""
             }
         }
+
+        /**
+         * Members of a config neither view store reads, so each keeps them as its JSON and its store write them:
+         * decimals, a long no double holds, keys with a dot and a dollar, a null, and empty ones. 9.x's own encoding of
+         * them is then in every comparison of a view; what 9.x is never sent is in the hostile rows (HostileRows).
+         */
+        const val SETTINGS =
+            """{"rate":2.50,"small":0.0000001,"long":9007199254740993,"a.b":"dot","${'$'}c":"dollar",""" +
+                """"none":null,"list":[1,null,[]],"empty":{}}"""
 
         /**
          * A preferences body; [after] (the version it is set after) is part of it, so a set is never one the view
