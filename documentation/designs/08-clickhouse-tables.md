@@ -1,0 +1,52 @@
+# 08 ClickHouse 的表
+
+ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)。
+
+## 怎么填
+
+每种聚合一组，全名是 `<上下文>__<聚合>__state` 这样，本页只写末尾的 `_state`。
+
+```text
+状态事件 ─插入─▶ _state_events   每次提交一行，留着历史
+                  ├─物化视图─▶ _state    每个聚合一行，当前状态 ─视图─▶ _state_flat   只选出带类型的列
+                  └─物化视图─▶ _events   每个事件一行
+```
+
+- **每张表都由日志推出**，坏了就重填。重放会写出重复的行，由表的引擎按提交的标识合并，合并之前查得到两份，所以查的时候要带 `FINAL`。
+- **重填只有一条路**：删掉表和填它的物化视图，把 `sink.generation` 加一，从日志重放。不从 `_state_events` 灌 `_state`：历史里是每次提交当时的访问属性，撤销过的权限会回来；设了保留期的，早的提交也已经没了。
+- **数字另存一份原文**：ClickHouse 的 JSON 函数把数字读成 `Float64`，多的位数就丢了。状态顶层的数字以文本存进 `state_numbers`，定点数的列从那里取。
+- **列名只由属性自己决定**，分析师的 SQL 与数据集都按列名引用，加一个属性或访问属性不能让别的列改名。属性名（或去掉开头的 `state_` 之后）是 Wow 的列名，或以 `access_`、`wow_` 开头的，前面加 `state_`；Wow 以后给 `_state` 加列，一律以 `wow_` 开头。守 `FlatColumnsTest` `FlatColumnSpellingsTest`。
+- **格式号写在每张表与视图的注释里**（`wow-sink-format:1`），对不上就拒写；`ddl: none` 时不核对。同一格式里只加有默认值的列，`ddl: auto` 就地补上。
+- 今天的 Sink 还认候选版留下的表：给缺的列补上，对旧的表名与 `wow_catalog` 旧的键告警。[08](08-data-protocols.md) §9 说 10.0.0 之前不为旧形状留代码，这里不合。
+
+### Sink 只写一张基表，其余由物化视图生成
+
+一次插入就填好历史、当前状态与事件三张表，重试带同一个去重令牌，三张都不重复。Sink 分别写的话，写成一张、断在下一张，就对不上。基表每次提交存一份完整状态，所以也查得到任一版本的状态。代价是占空间：可以按聚合设 `history.ttl`，或用 `history.enabled: false` 只留当前状态，那时没有基表与事件表，直接写状态表。
+
+- 没取：Sink 分别写状态表与事件表，要插入两次，也没有历史状态
+- 守住：`ClickHouseSinkIntegrationTest` `ClickHouseSinkSchemaTest`
+- 来历：D164，改 D142
+
+### 带类型的列在插入时算好，不在视图里现算
+
+状态存成 JSON，分析要的是带类型的列。访问属性与顶层标量因此是 `_state` 上的 `MATERIALIZED` 列：`_state_flat` 只把它们选出来，数据集的访问策略直接比 `access_<名字>`。每行插入为 20 列多花约 2 µs。代价是属性改了类型，ClickHouse 要重写每一行才改得了列，所以 Sink 拒绝写入，要删表重填；新加属性只是加一列。
+
+- 没取：由视图在查询时从 JSON 里取，每次查询逐行解析：带访问策略的计数，耗时是不带的 4.60 倍，改成列以后 3.69 倍；所有列合成一个元组，加一个属性就要重写全部列，20 列每行只省约 1.5 µs，到 50 列（逐列 7.5～8.5 µs）再议；用 `JSON` 类型，按值推断，精确小数与可空管不住；另建一张带类型的表，状态存两份
+- 守住：`ClickHouseSinkSchemaTest` `ClickHouseSinkTest` `PublishedDdlTest`
+- 来历：D406、D412
+
+### 同一次提交的几行，留访问属性较新的那行
+
+访问属性随提交自己的行写下，提交改了它，新的一行就带着。模型换了属性或算法，或有提交没带属性，才由[访问遍历](10-data-access.md#数据权限)（`AccessWalking`）读出现在的行，换上新属性再写一行。两行谁先到不一定；按插入先后留，迟到的旧行就会把旧属性盖回去，直到这个聚合下次提交。所以行里记下属性是哪一版的（`access_as_of`），引擎的版本列 `replacing_order` 依次比提交版本、属性版本、是不是补盖的。
+
+- 没取：只按提交版本合并，同一版的几行由插入先后决定（原来的做法）
+- 守住：`ClickHouseAccessWalkIntegrationTest` `ClickHouseSinkAccessStampTest`
+- 来历：D636、#9825
+
+### Wow 对表的说明写进 `wow_catalog`，不写在注释里
+
+分析目录以数仓自己的元数据为准，一张物理表只有一个来源。表属于哪个聚合、哪些列是作用域、哪些路径敏感，元数据里没有，由 Sink 追加一行，带着表的 uuid 与列的哈希；目录采纳哪一行，哪句话谁写的都听，见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填，也在排序键里，一个账号的行顶替不了另一个的；真正的边界是谁有这张表的 `INSERT` 权限。写失败只告警，不挡提交的数据。
+
+- 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
+- 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
+- 来历：D241、D639

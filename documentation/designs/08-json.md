@@ -1,0 +1,35 @@
+# 08 JSON 与数字
+
+存下的、发出的与答复里的 JSON 怎么写、怎么读，为什么读得这样严。有哪些结构、怎么演进，见[数据协议](08-data-protocols.md)。每种平台类型写成什么，见文档站的 [JSON 中的值](../docs/zh/reference/json-values.md)。
+
+## 6. JSON
+
+载荷一律是 JSON，MongoDB 上存成等值的 BSON；要换二进制，先量出收益。读写只有一份配置 `WowJson`，内核、后端、节点间的消息与 HTTP 都从它来，另建映射器的要逐个登记理由，守 `ArchitectureTest`。它的模块是固定的，不从类路径上找，也不用宿主的映射器：存下与发出的形状不能随宿主带了什么而变。Wow 自己的线上类型靠其中的 Kotlin 模块读回默认值，不为此写 `@JsonCreator`；`CommandWire` 的主构造函数私有，才写。
+
+- **不认识的属性，看它在哪里。** 事件、状态、消息信封与本上下文存下的定时命令里的，忽略：新旧节点要读得了彼此写的。查询里的拒绝：少看一个条件就会多给数据。命令体里的也拒绝：忽略它，命令就按少了一样的意思提交了。台账的 `wow.ledger.*` 由运行时执行，它的忽略。
+- **命令体里不认识的属性是 `null`，看它从哪里来。** 从命令主题与节点间的转发来的，当作没有：那是较新的节点写的，丢了也不少什么。从端口来的，公开端口与别的服务同步调用的内部端口都算，照样拒绝：可能是拼错了名字，本想清空一个值。只有一种对象到处都拒绝：经构造函数读、又有 `@JsonUnwrapped` 成员的，Jackson 不问就拒绝。守 `UnknownNullBodiesTest`。
+- **Wow 自己的枚举写成小写短横线**（`catch-up`），读也只认这一种。新的枚举要登记进 `WowEnums`，漏了就照 Jackson 写成常量名。领域的枚举照领域自己的写法，所以不设全局的命名策略。守 `WowJsonTest` `WireSpellingTest`。
+
+### 数字按原样往返，存不准就拒绝
+
+金额差一分也是错，写进日志就改不回来。所以存储与线路上的数字保留每一位，也保留小数位数，`2.50` 不变成 `2.5`：没有类型的小数读成 `BigDecimal`；PostgreSQL 用 `jsonb`，只存不查的列（`headers`、定时规则与命令体）用 `text`；MongoDB 用 `Decimal128`，放不下超过 34 位有效数字的，这次写入就被拒绝。
+
+- 没取：照 JSON 库的默认读成 `Double`，或用驱动的 `Document.parse`，位数多了悄悄丢；存不准时舍入，事实被改了却没人知道
+- 守住：`WowJsonTest` `EventLogSpec` `SnapshotStoreSpec` `MongoLogAppenderTest`
+- 来历：D105、D122
+
+### 读 JSON 从严：会悄悄改值的写法一律拒绝
+
+Jackson 默认把 `1.5` 读成整数 `1`，丢掉 `LocalDate` 后面的时间，把未知时区读成 GMT，谁也不知道。所以换了 JSON 类型的标量、读了会丢东西的写法都拒绝（`StrictReads`）；Wow 写过的都读得回，9.0 以前写成数字与数组的时间也在内。
+
+- 没取：沿用 Jackson 的默认值，出了问题再收紧。发布以后，放宽是加法，收紧是破坏
+- 守住：`StrictReadsTest` `:runtime CommandBodiesTest`
+- 来历：D442、#6488、#6501
+
+### JSON 在验证过的每个 Jackson 次版本上答案相同，其余的不启动
+
+存下的事件与状态靠 Jackson 读回，次版本之间读法会变。Spring Boot 带来的是一个次版本，接了 springdoc 的 Gradle 应用却会解析到更新的一个，用户未必知道。所以两个都支持，编解码的测试在两边各跑一遍；两边读法不同的，都按更严的那个答。没验证过的次版本，或几个模块不在同一次版本，构建与启动时都拒绝，并说改哪里。
+
+- 没取：只认 Spring Boot 带来的那个，接了 springdoc 就起不来；不检查，可能悄悄读错存下的数据
+- 守住：`testOnSpringdocJackson` `checkWowJackson` `:spring-boot JacksonVersionsTest`
+- 来历：D463、#6657

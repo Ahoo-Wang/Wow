@@ -181,7 +181,8 @@ const LIMITS = [
   [6, /^documentation\/designs\/constitution\.md$/],
   [4, /^documentation\/designs\/exceptions\.md$/],
   [26, /^documentation\/designs\/principles\.md$/],
-  [20, /^documentation\/designs\/\d\d-[^/]+\.md$/],
+  [20, /^documentation\/designs\/00-[^/]+\.md$/],
+  [15, /^documentation\/designs\/\d\d-[^/]+\.md$/],
 ];
 
 /** The bytes `path` may have; undefined when it has no limit. */

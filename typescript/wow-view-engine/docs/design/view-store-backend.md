@@ -1,6 +1,6 @@
 # Wow 存储后端：`ViewStore` 的服务端（阶段 6）
 
-**状态**：用户已确认（2026-09-29），已全部实现（V0～V3，2026-09-30）。第 4 节是隔离与路径，第 5 节是聚合根，第 6 节是客户端与端口；各节的代码是拟定的形状，名字以实现为准。第 10 节是同一端口在 Wow V10 上的客户端（2026-10-14 实现，基线 `origin/v10` @ `1f7507ecd`）。裁定见 [D75](decisions.md#d75-首发前做-wow-存储后端用真服务端验证-viewstore2026-09-29)。
+**状态**：用户已确认（2026-09-29），已全部实现（V0～V3，2026-09-30）。第 4 节是隔离与路径，第 5 节是聚合根，第 6 节是客户端与端口；各节的代码是拟定的形状，名字以实现为准。第 10 节是同一端口在 Wow V10 上的客户端（2026-10-14 实现，基线 `origin/v10` @ `1f7507ecd`）。第 3～6 节的模块、路径与隔离是 9.x 服务端的，V10 与它不同的写在 10.3 与 10.6，以那里为准。裁定见 [D75](decisions.md#d75-首发前做-wow-存储后端用真服务端验证-viewstore2026-09-29)。
 
 ## 1. 为什么首发前做
 
@@ -15,7 +15,7 @@ Wow 自己做这个后端也最顺：端口的两条一致性规则在 Wow 里�
 | 端口的 8 个方法                                                                                | 订阅与告警、版本历史、验证、缓存（D22）              |
 | **就地改受众**：已有视图「设为共享／设为个人」（[D18](decisions.md) 第 10 条），端口加一个方法 | 图上的注释（[todo.md](todo.md)「首发后再议」）       |
 | 服务端配置的系统视图（只读）                                                                   | 管理员维护系统视图的界面（由业务系统的管理入口负责） |
-| 租户、应用、所有者三维隔离                                                                     | 按 space 隔离（见 4.4）                              |
+| 租户、应用、所有者三维隔离                                                                     | 按 space 隔离（见 4.4；V10 隔离，见 10.6）           |
 
 **补偿控制台也迁移**：补偿服务引入 **wow-view-store-starter**，自动获得视图能力（第 3 节）；控制台不登录，由它自己插入一个 fetcher 请求拦截器，给租户、所有者、应用注入缺省值（fetcher-cosec 的拦截器只在请求没给时才填，控制台的缺省值因此生效）。它是视图后端的第一个真实宿主，与 `typescript/integration-test` 一起做验证（第 7 节）。
 
@@ -42,7 +42,7 @@ Wow 自己做这个后端也最顺：端口的两条一致性规则在 Wow 里�
 | 租户   | 路径 `tenant/{tenantId}`                            | Wow 的租户路由：聚合不设静态租户，路由都带租户前缀                                                         | CoSec 按路径校验调用者的租户   |
 | 所有者 | 路径 `owner/{ownerId}`                              | Wow 的所有者路由（聚合要求所有者）；**所有者段就是受众**（4.2）                                            | CoSec 按路径校验               |
 | 应用   | 请求头 `CoSec-App-Id`（fetcher-cosec 每个请求都带） | 创建时写进状态；查询由服务端的查询策略按请求的应用追加过滤（调用方去不掉）；命令的应用与状态不符读作不存在 | CoSec 认证应用；服务端按头隔离 |
-| 空间   | —                                                   | **不隔离**（4.4）                                                                                          | —                              |
+| 空间   | —                                                   | 9.x **不隔离**（4.4）；V10 隔离（10.6）                                                                    | —                              |
 
 服务端不做鉴权：谁能读写哪个路径，由 CoSec 安全网关按路径规则决定。服务端要做的是把路径规则定义清楚、把隔离维度落进数据与查询。
 
@@ -76,7 +76,9 @@ Wow 自己做这个后端也最顺：端口的两条一致性规则在 Wow 里�
 
 每个写入都带 `Command-Request-Id`（端口的 `requestId`）与 `Command-Wait-Stage: SNAPSHOT`；修改类另带 `Command-Aggregate-Version`（端口的 `revision`）。**`Command-Request-Id` 必须显式给**：fetcher-cosec 每个请求都生成一个新的 `CoSec-Request-Id`，Wow 只在命令没有 requestId 时拿它来补，重试若不显式带同一个 requestId 就去不了重。
 
-### 4.4 不按 space 隔离
+### 4.4 9.x 不按 space 隔离
+
+这是 9.x 的裁定；V10 的视图、偏好与措辞都按空间隔离，见 10.6。
 
 视图是「怎么看」，不装数据；打开视图时的数据查询自带 space，数据的隔离在那里完成。视图若按 space 隔离，一个人管三家门店就要把同一个视图建三遍、总部的标准视图要每个 space 各一份、个人偏好换一个 space 就回到空白。以后真要「只在本团队内共享」，加一个受众即可：没带 space 的数据就在缺省的空 space，语义不变、不必迁移。
 
@@ -91,7 +93,7 @@ Wow 自己做这个后端也最顺：端口的两条一致性规则在 Wow 里�
 一个保存下来的视图：记录视图、分析视图或仪表盘。
 
 ```kotlin
-enum class ViewAudience { PERSONAL, SHARED }
+enum class ViewAudience { PERSONAL, SHARED } // V10 另有 SYSTEM 与 UNKNOWN（10.6）
 
 data class ViewState(
     val id: String,          // 服务端生成
@@ -116,7 +118,7 @@ data class ViewState(
 | **ShareView**（`…/owner/{ownerId}/view/{id}/share`）   | **ViewAudienceChanged** + 转移所有者 | 同上；发往视图当前所在的个人路径，转给 `(shared)`；已共享则原样答当前版本，不发命令                                                                                                                    |
 | **DeleteView**（删除聚合）                             | **ViewDeleted**（聚合已删除）        | 同上；软删，之后读作不存在                                                                                                                                                                             |
 
-- `config` 只做形状与大小的检查（是对象、`kind` 为记录／分析／仪表盘之一、不超过 240 KB——低于 WebFlux 默认缓冲的 256 KB 请求体；有 `panels` 时是对象数组，其中的引用 `instanceId`、`opens`、`click.instanceId` 是不超过 256 字的字符串——按类型建映射的存储（Elasticsearch）索引这几条路径，别的类型会让整条快照写不进去）；`definitionId` 不超过 256 字；语义由引擎打开时准入。
+- `config` 只做形状与大小的检查（是对象、`kind` 为记录／分析／仪表盘之一、不超过 240 KB——低于 WebFlux 默认缓冲的 256 KB 请求体；有 `panels` 时是对象数组，其中的引用 `instanceId`、`opens`、`click.instanceId` 是不超过 256 字的字符串——按类型建映射的存储（Elasticsearch）索引这几条路径，别的类型会让整条快照写不进去）；`definitionId` 不超过 256 字；语义由引擎打开时准入。V10 另按种类查骨架（10.6）。
 - 所有者不符由 Wow 自己拒绝（命令里的所有者与状态不符）；应用不符由领域拒绝为不存在，不暴露它在别的应用里存在。
 - 「被共享看板引用」由领域内一个快照查询回答：同租户、同应用、所有者为 `(shared)` 的仪表盘里，面板引用了这个 id 的；同应用的存储的系统仪表盘（租户 `(platform)`、所有者 `(system)`）也算，每个租户的读者都看得到它（#7022、D486 ④）。配置的系统视图不在快照里，不查。
 
@@ -126,7 +128,7 @@ data class ViewState(
 
 ```kotlin
 data class ViewPreferencesState(
-    val id: String,            // 服务端按「所有者 × 应用 × 定义」算出
+    val id: String,            // 服务端按「所有者 × 应用 × 定义」算出，V10 再加空间（10.6）
     val definitionId: String,
     val appId: String,
     val order: List<String>,
@@ -161,7 +163,7 @@ data class ViewPreferencesState(
 
 ```kotlin
 data class DatasetWordingState(
-    val id: String,          // 服务端按「租户 × 应用 × 数据集」算出
+    val id: String,          // 服务端按「租户 × 应用 × 数据集」算出，V10 再加空间（10.6）
     val dataset: String,     // 目录里的名字，{context}.{dataset}
     val appId: String,
     val title: String?,      // 去空白后 1～120 字
@@ -328,3 +330,11 @@ V10 的视图存储服务在 `platform/view-store`（7.2a，#4474；配置的系
 - **生命周期删除不核对应用**（#4474 已列）：别的应用的视图按 id 能删。
 - **`EXACT` 总数经 HTTP 被拒**：对 V10 是有意的（D150），服务端不改；`paged` 已答 `exact`，超出预算时 `exact: false`，引擎要学会据此说「至少 N 条」。
 - ~~**生成器把 `Map<String, Any>` 命名为 `Object`**~~：已解决；带类型参数的类型就地写出（`Record<string, unknown>` 等），不再声明。
+
+### 10.6 V10 服务端：空间、认不得的值与写入校验
+
+- **视图、偏好与措辞都按空间隔离，共享的也一样。** 调用方的作用域写了空间，就只读写这个空间里的。没写空间的，读写视图时不比空间，偏好与措辞只碰没有空间的那一份。系统视图不分空间。
+- **偏好与措辞每个空间一份，靠 id 与访问策略两处一起守。** id 由 **ScopedIds** 推出：空间排在最后，没有空间就不加，所以不用空间的部署和从 9.x 导入的，id 不变。访问策略（**ViewStoreConfiguration** 的 **exactSpace**）同时收紧到恰好这个空间；只有 id 分开而策略不收紧，看得见两份的调用方会读到任意一份，下次写入就冲突。推导 id 的各段以 NUL 相连，请求给的那几段（定义 id、数据集）含控制字符就拒绝。
+- **认不得的种类与受众读成 `unknown`，写入照旧拒绝。** 新版本写下的值，旧节点读事件与快照时不报错；受众认不得的视图，不能设为共享，也不能收为个人。
+- **写入时按种类查配置的骨架。** **ViewConfigShapes** 照着引擎各种视图的 `validateShape` 写，查必有的容器：筛选树、排序、表格的列、图表、看板的面板与它自带的分析。不对的答 400 `view-store.invalid`；字段、操作符与图型合不合用，仍由引擎打开时判，已存的视图读取时不查。这是各写各的两份：引擎改了骨架，要连它一起改，不然新写的视图存不进去。
+- 守住：**ViewStoreCoSecTest**、**ScopedIdsTest**、**ViewConfigsTest**。
