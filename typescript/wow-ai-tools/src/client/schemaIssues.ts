@@ -20,10 +20,10 @@ import {
   definitionKeyOf,
   isComputed,
   type ManifestDefinitions,
+  requiredOf,
+  type SchemaPart,
   schemaPartsOf,
 } from './manifestSchema.js';
-
-type Part = Readonly<Record<string, unknown>>;
 
 const EXACT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
   'int64',
@@ -80,11 +80,13 @@ class SchemaReader {
     return issues;
   }
 
+  /** @param beside - What holds of `value` beside `schema`, one of its alternatives */
   private issuesOf(
     value: ToolJsonValue,
     schema: unknown,
     path: string,
     met: Set<string>,
+    beside: readonly SchemaPart[] = [],
   ): string[] {
     const parts = schemaPartsOf(schema, this.defs, met);
     const kind = parts.flatMap(part => kindIssue(value, part, path) ?? []);
@@ -94,14 +96,17 @@ class SchemaReader {
       ...parts.flatMap(part =>
         [part.anyOf, part.oneOf].flatMap(branches =>
           Array.isArray(branches)
-            ? this.alternativeIssues(value, branches, path, met)
+            ? this.alternativeIssues(value, branches, path, met, [
+                ...beside,
+                ...parts,
+              ])
             : [],
         ),
       ),
       ...(Array.isArray(value)
         ? parts.flatMap(part => this.itemIssues(value, part, path))
         : isPlainObject(value)
-          ? this.objectIssues(value, parts, path)
+          ? this.objectIssues(value, parts, path, beside)
           : []),
     ];
   }
@@ -117,11 +122,12 @@ class SchemaReader {
     branches: readonly unknown[],
     path: string,
     met: ReadonlySet<string>,
+    beside: readonly SchemaPart[],
   ): string[] {
     const meant: string[][] = [];
     const others: string[][] = [];
     for (const branch of branches) {
-      const issues = this.issuesOf(value, branch, path, new Set(met));
+      const issues = this.issuesOf(value, branch, path, new Set(met), beside);
       if (issues.length === 0) return [];
       const parts = schemaPartsOf(branch, this.defs);
       if (parts.some(part => part.type === 'null')) continue;
@@ -141,7 +147,7 @@ class SchemaReader {
 
   private itemIssues(
     value: readonly ToolJsonValue[],
-    part: Part,
+    part: SchemaPart,
     path: string,
   ): string[] {
     const positions: readonly unknown[] = Array.isArray(part.prefixItems)
@@ -159,10 +165,12 @@ class SchemaReader {
   /** The object is one whatever its parts: a name any of them has is a name it has. */
   private objectIssues(
     value: ToolJsonObject,
-    parts: readonly Part[],
+    parts: readonly SchemaPart[],
     path: string,
+    beside: readonly SchemaPart[],
   ): string[] {
     const at = (name: string) => (path ? `${path}.${name}` : name);
+    const place = [...beside, ...parts];
     const properties = new Map<string, unknown[]>();
     const required = new Set<string>();
     for (const part of parts) {
@@ -171,29 +179,27 @@ class SchemaReader {
           properties.set(name, [...(properties.get(name) ?? []), schema]);
         }
       }
-      if (Array.isArray(part.required)) {
-        for (const name of part.required) {
-          if (typeof name === 'string') required.add(name);
-        }
+      for (const name of requiredOf(part, place, this.defs)) {
+        if (typeof name === 'string') required.add(name);
       }
     }
-    const computed = (name: string) =>
-      properties.get(name)?.some(schema => isComputed(schema, this.defs));
 
     const issues: string[] = [];
     for (const name of required) {
       if (path === '' && name === this.suppliedName) continue;
-      if (ownValue(value, name) !== undefined || computed(name)) continue;
-      issues.push(`Missing required property "${at(name)}".`);
+      if (ownValue(value, name) === undefined) {
+        issues.push(`Missing required property "${at(name)}".`);
+      }
     }
     const namesKnown = parts.every(part => this.saysItsNames(part));
     const others = parts.map(part => part.additionalProperties);
     for (const [name, entry] of Object.entries(value)) {
       const schemas = properties.get(name);
       if (schemas) {
-        // The service writes a computed property and reads none.
-        if (computed(name)) continue;
         for (const schema of schemas) {
+          // What a class computes the service does not read: a type id it
+          // computes is judged by the constant beside it.
+          if (isComputed(schema, this.defs)) continue;
           issues.push(...this.issuesAt(entry, schema, at(name)));
         }
       } else if (namesKnown && others.includes(false)) {
@@ -208,7 +214,7 @@ class SchemaReader {
   }
 
   /** Whether every name `part` allows stands in its `properties`, as far as it is read. */
-  private saysItsNames(part: Part): boolean {
+  private saysItsNames(part: SchemaPart): boolean {
     if (['anyOf', 'oneOf', 'patternProperties'].some(key => part[key])) {
       return false;
     }
@@ -221,7 +227,7 @@ class SchemaReader {
 /** That `value` is another kind of value than `part` takes, or none of its values. */
 function kindIssue(
   value: ToolJsonValue,
-  part: Part,
+  part: SchemaPart,
   path: string,
 ): string | undefined {
   if (
@@ -248,7 +254,7 @@ function kindIssue(
  * or by the constant it writes under a name or at a position, which is how a
  * sealed type names its subtypes.
  */
-function isAnother(value: ToolJsonValue, part: Part): boolean {
+function isAnother(value: ToolJsonValue, part: SchemaPart): boolean {
   if (kindIssue(value, part, '') !== undefined) return true;
   const { properties, prefixItems } = part;
   const held: [ToolJsonValue | undefined, unknown][] =
@@ -275,7 +281,11 @@ function isSameValue(value: ToolJsonValue, option: unknown): boolean {
     : stableFingerprint(value) === stableFingerprint(option);
 }
 
-function boundIssues(value: ToolJsonValue, part: Part, path: string): string[] {
+function boundIssues(
+  value: ToolJsonValue,
+  part: SchemaPart,
+  path: string,
+): string[] {
   const measure = measureOf(value);
   if (!measure) return [];
   const least = part[measure.least];

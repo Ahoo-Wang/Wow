@@ -280,6 +280,65 @@ describe('a computed property is not asked of a caller (D460)', () => {
       readOnly: true,
     });
   });
+
+  // No definition of the writer's requires a name beside the reference that
+  // computes it: these are the test's own, over one that does.
+  it('is not required beside the definition that computes it', async () => {
+    const reference = { $ref: '#/$defs/tools.order.Product' };
+    const required = ['searchCode', 'code'];
+    for (const labelled of [
+      { ...reference, required },
+      { allOf: [reference, { required }] },
+      { ...reference, anyOf: [{ required }] },
+    ]) {
+      const defs = { ...DEFS, labelled };
+      expect(await refusal(defs, 'labelled', product)).toBeUndefined();
+      expect(await refusal(defs, 'labelled', { id: '1', brandName: 'b' })).toBe(
+        'Missing required property "code".',
+      );
+      const text = JSON.stringify(await shown(defs, 'labelled'));
+      expect(text).toContain('"required":["code"]');
+      expect(text).not.toContain('"searchCode",');
+    }
+  });
+});
+
+describe('a type id a subtype computes is asked of a caller', () => {
+  // `EXISTING_PROPERTY`: `kind` is computed in the subtype's own part, and a
+  // constant in the part beside it, by which the service reads the subtype.
+  it('is asked for and judged', async () => {
+    expect(await create({ discount: { percent: 10 } })).toBe(
+      'Field "discount" is none of the 2 shapes it may be; of the closest: Missing required property "discount.kind".',
+    );
+    expect(await create({ discount: { kind: 'bogo', percent: 10 } })).toBe(
+      'Field "discount" is none of the 2 shapes it may be; of the closest: Field "discount.kind" must be "percent".',
+    );
+    expect(await create({ discount: { kind: 'amount', percent: 10 } })).toBe(
+      'Missing required property "discount.amountMinor".',
+    );
+    expect(
+      await create({ discount: { kind: 'amount', amountMinor: '5' } }),
+    ).toBeUndefined();
+  });
+
+  it('is not asked for of the subtype a value without one is read as', async () => {
+    expect(await create({ shipping: { days: 2 } })).toBeUndefined();
+    expect(await create({ shipping: { carrier: 'c' } })).toBe(
+      'Field "shipping" is none of the 2 shapes it may be; of the closest: Missing required property "shipping.kind".',
+    );
+  });
+
+  it('is shown as required where it is', async () => {
+    const properties = at(await shown(DEFS, ORDER), 'properties');
+    const required = (name: string, subtype: number) =>
+      [0, 1].map(part =>
+        at(properties, name, 'anyOf', subtype, 'allOf', part, 'required'),
+      );
+    expect(required('discount', 0)).toEqual([['amountMinor'], ['kind']]);
+    expect(required('discount', 1)).toEqual([['percent'], ['kind']]);
+    expect(required('shipping', 0)).toEqual([['carrier'], ['kind']]);
+    expect(required('shipping', 1)).toEqual([['days'], undefined]);
+  });
 });
 
 describe('the parts, the alternatives and the constant of a value', () => {

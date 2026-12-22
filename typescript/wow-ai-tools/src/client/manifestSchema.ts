@@ -28,6 +28,9 @@ export type ManifestDefinitions = Readonly<
   Record<string, Readonly<Record<string, unknown>>>
 >;
 
+/** A schema's own keywords, one part of what a value has to meet at its place. */
+export type SchemaPart = Readonly<Record<string, unknown>>;
+
 /** How a keyword holds the schemas it holds: one, a list, or one a name. */
 const SCHEMA_KEYWORDS: ReadonlyMap<string, 'one' | 'list' | 'named'> = new Map([
   ['items', 'one'],
@@ -38,6 +41,9 @@ const SCHEMA_KEYWORDS: ReadonlyMap<string, 'one' | 'list' | 'named'> = new Map([
   ['oneOf', 'list'],
   ['properties', 'named'],
 ]);
+
+/** The keywords whose schemas are alternatives of the value they stand at. */
+const ALTERNATIVES: ReadonlySet<string> = new Set(['anyOf', 'oneOf']);
 
 const DEFS_PREFIX = '#/$defs/';
 
@@ -63,8 +69,8 @@ export function definitionKeyOf(schema: object): string | undefined {
  * reference that cannot be written out (to a definition being written out
  * already, to a missing one, or past the bound) stays as it is.
  *
- * As the schema of an `'input'`, no `required` names a computed property
- * (`readOnly`), which a caller does not send (D460).
+ * As the schema of an `'input'`, a `required` names what a caller sends
+ * alone ({@link requiredOf}).
  */
 export function resolveManifestSchema(
   schema: unknown,
@@ -73,19 +79,25 @@ export function resolveManifestSchema(
 ): ToolJsonValue {
   let left = MAX_INLINED_DEFINITIONS;
 
-  const resolve = (node: unknown, open: ReadonlySet<string>): ToolJsonValue => {
+  /** `node` written out; `place` is what a value has to meet where it stands. */
+  const resolve = (
+    node: unknown,
+    open: ReadonlySet<string>,
+    place: readonly SchemaPart[] = schemaPartsOf(node, defs),
+  ): ToolJsonValue => {
     if (!isPlainObject(node)) return toToolJsonValue(node);
     const written: Record<string, ToolJsonValue> = {};
     for (const [keyword, held] of Object.entries(node)) {
       if (keyword === '$ref' || held === undefined) continue;
-      const kept = keyword === 'required' ? requiredOf(node) : held;
-      if (kept !== undefined) {
-        setOwnKey(
-          written,
-          keyword,
-          resolveHeld(keyword, kept, child => resolve(child, open)),
-        );
-      }
+      const kept = keyword === 'required' ? askedOf(node, place) : held;
+      if (kept === undefined) continue;
+      const child = (part: unknown) =>
+        keyword === 'allOf'
+          ? resolve(part, open, place)
+          : ALTERNATIVES.has(keyword)
+            ? resolve(part, open, [...place, ...schemaPartsOf(part, defs)])
+            : resolve(part, open);
+      setOwnKey(written, keyword, resolveHeld(keyword, kept, child));
     }
     if (node.$ref === undefined) return written;
     const key = definitionKeyOf(node);
@@ -94,23 +106,17 @@ export function resolveManifestSchema(
       return { $ref: toToolJsonValue(node.$ref), ...written };
     }
     left -= 1;
-    const named = resolve(definition, new Set(open).add(key));
+    const named = resolve(definition, new Set(open).add(key), place);
     if (Object.keys(written).length === 0) return named;
     const parts = Array.isArray(written.allOf) ? written.allOf : [];
     return { ...written, allOf: [...parts, named] };
   };
 
-  /** The `required` of `node`; none, as an input, when it named computed properties alone. */
-  const requiredOf = (node: Readonly<Record<string, unknown>>): unknown => {
-    const { required, properties } = node;
-    if (direction === 'output' || !Array.isArray(required)) return required;
-    const sent = required.filter(
-      name =>
-        typeof name !== 'string' ||
-        !isPlainObject(properties) ||
-        !isComputed(ownValue(properties, name), defs),
-    );
-    return sent.length === 0 && required.length > 0 ? undefined : sent;
+  /** The `required` of `node`; none, as an input, when it asks a caller for nothing. */
+  const askedOf = (node: SchemaPart, place: readonly SchemaPart[]): unknown => {
+    if (direction === 'output') return node.required;
+    const asked = requiredOf(node, place, defs);
+    return asked.length === 0 ? undefined : asked;
   };
 
   return resolve(schema, new Set());
@@ -145,9 +151,9 @@ export function schemaPartsOf(
   schema: unknown,
   defs: ManifestDefinitions,
   met: Set<string> = new Set(),
-): Readonly<Record<string, unknown>>[] {
+): SchemaPart[] {
   if (!isPlainObject(schema)) return [];
-  const parts: Readonly<Record<string, unknown>>[] = [schema];
+  const parts: SchemaPart[] = [schema];
   const key = definitionKeyOf(schema);
   if (key !== undefined && !met.has(key)) {
     met.add(key);
@@ -161,10 +167,47 @@ export function schemaPartsOf(
   return parts;
 }
 
-/** Whether `property` is computed: written by the service, never sent to it (D460). */
+/** Whether `property` is computed: written by the service, never read by it. */
 export function isComputed(
   property: unknown,
   defs: ManifestDefinitions,
 ): boolean {
   return schemaPartsOf(property, defs).some(part => part.readOnly === true);
+}
+
+/**
+ * The names `part` requires of a caller, `place` being the parts that hold
+ * together with it, itself among them. A computed property is none (D460):
+ * one the part itself has so, or, where the part has none of the name, one
+ * every other part that has it has so. A type id that a subtype computes
+ * (`EXISTING_PROPERTY`) is asked for all the same, by the part beside the
+ * subtype's own that gives it a constant; the subtype a value without a type
+ * id is read as (`defaultImpl`) has no such `required`.
+ */
+export function requiredOf(
+  part: SchemaPart,
+  place: readonly SchemaPart[],
+  defs: ManifestDefinitions,
+): unknown[] {
+  if (!Array.isArray(part.required)) return [];
+  const own = computedNames([part], defs);
+  const there = computedNames(place, defs);
+  return part.required.filter(name => !own.has(name) && !there.has(name));
+}
+
+/** The properties that every one of `parts` that has them says are computed. */
+function computedNames(
+  parts: readonly SchemaPart[],
+  defs: ManifestDefinitions,
+): ReadonlySet<unknown> {
+  const computed = new Set<unknown>();
+  const sent = new Set<unknown>();
+  for (const { properties } of parts) {
+    if (!isPlainObject(properties)) continue;
+    for (const [name, property] of Object.entries(properties)) {
+      (isComputed(property, defs) ? computed : sent).add(name);
+    }
+  }
+  for (const name of sent) computed.delete(name);
+  return computed;
 }
