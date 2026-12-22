@@ -40,6 +40,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -344,6 +345,65 @@ class ScheduledCommandCompatibilityTest {
             refOnlyInPeer.cart { it.copyWith(commands = it.commands - ADD_ITEM) },
             peers = listOf(peer),
         ).unreadable.map { it.path }.assert().containsExactly(cmdPath)
+    }
+
+    data class Close(val reason: String)
+
+    class ClosedState(val id: String)
+
+    /**
+     * What the generator writes of a command each of the aggregates [taking] it takes and the cart schedules: a
+     * definition of each, and the schedule naming its class, which has no one name on the wire.
+     */
+    private fun sharedCommand(vararg taking: String): Manifest {
+        val byClass = Manifest.schemaRef(Close::class.java.name)
+        fun aggregate(name: String) = AggregateManifest(
+            name = name,
+            state = StateManifest(Manifest.schemaRef(ClosedState::class.java.name)),
+            commands = if (name in taking) listOf(CommandManifest("Close", schema = byClass)) else emptyList(),
+            schedules = if (name == "cart") listOf(byClass) else null,
+        )
+        val context = ContextManifest("shop", aggregates = listOf(aggregate("cart"), aggregate("order")))
+        return SchemaIntrospector(javaClass.classLoader)
+            .complete(Manifest(service = ServiceInfo("shop-service", "10.0.0"), contexts = listOf(context)))
+    }
+
+    @Test
+    fun `a scheduled command several aggregates take should be guarded on each`() {
+        val baseline = sharedCommand("cart", "order")
+        val ofCart = "contexts[shop].aggregates[cart].commands[Close]"
+        val ofOrder = "contexts[shop].aggregates[order].commands[Close]"
+        ManifestCompatibility.compare(baseline, sharedCommand("cart")).unreadable.map { it.path }.assert()
+            .containsExactly(ofOrder)
+
+        val required = schema("reason" to STRING, "by" to STRING, required = listOf("reason", "by")) +
+            (CLASS_KEYWORD to Close::class.java.name)
+        val narrowed = baseline.def("shop.cart.Close", required).def("shop.order.Close", required)
+        ManifestCompatibility.compare(baseline, narrowed).unreadable.map { it.path }.assert()
+            .containsExactly("$ofCart.schema.by", "$ofOrder.schema.by")
+    }
+
+    @Test
+    fun `a baseline that keys a scheduled command several aggregates take otherwise records no entry for it`(
+        @TempDir directory: File,
+    ) {
+        val current = sharedCommand("cart", "order")
+        // One definition for both, as a release candidate recorded it: the command never left the schedules.
+        val one = Manifest.schemaRef("shop.Close")
+        val hoisted = current.cart { aggregate ->
+            aggregate.copyWith(
+                commands = aggregate.commands.map { it.copyWith(schema = one) },
+                schedules = aggregate.schedules?.map { one },
+            )
+        }.copyWith(defs = current.defs + ("shop.Close" to current.defs.getValue("shop.cart.Close")))
+        val baseline = File(directory, "manifest/baseline.json")
+        val built = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report.txt")
+        Baseline.of(hoisted, 10).write(baseline)
+        ManifestJson.write(current, built)
+        ManifestTools.recordBaseline(built, baseline, allowBreaking = false, report, owner)
+        Baseline.read(baseline).storedCommands.assert().isEmpty()
+        ManifestTools.checkCompatibility(baseline, built, report, owner).assert().isZero()
     }
 
     @Test
