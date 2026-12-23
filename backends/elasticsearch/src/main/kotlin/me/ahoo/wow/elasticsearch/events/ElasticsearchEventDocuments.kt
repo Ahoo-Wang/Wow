@@ -65,6 +65,9 @@ internal object ElasticsearchEventDocuments {
     /** The record field of each stored top-level field. */
     val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
 
+    /** The stored fields [stamped] reads. */
+    val STAMPED: List<String> = listOf(ACCESS, ElasticsearchEventIndex.ACCESS_VERSION)
+
     private val LOGICAL_OPERATORS: Set<String> = setOf(EventStreamFields.OPERATOR)
     private val PHYSICAL_OPERATORS: Set<String> = setOf(OPERATOR)
 
@@ -113,14 +116,21 @@ internal object ElasticsearchEventDocuments {
         document.put(ElasticsearchEventIndex.ACCESS_VERSION, version)
     }
 
-    /**
-     * Whether [document] is still to be stamped with [access] as of [version]: it holds no
-     * [ElasticsearchEventIndex.ACCESS_VERSION], an earlier one, or that one with other attributes (a new model's).
-     */
-    fun owesStamp(document: ObjectNode, access: Map<String, Any?>, version: Int): Boolean {
-        val held = document.get(ElasticsearchEventIndex.ACCESS_VERSION)?.intValue() ?: return true
-        return held < version || (held == version && AccessValues.of(document.get(ACCESS)) != access)
+    /** The access attributes a stream holds and the version they are of: neither, of one not stamped. */
+    class Stamped(val access: Map<String, Any?>?, val asOf: Int?) {
+        /**
+         * Whether the stream is still to be stamped with [access] as of [version]: it holds none, those of an earlier
+         * version, or others of that one (a new model's).
+         */
+        fun owes(access: Map<String, Any?>, version: Int): Boolean =
+            asOf == null || asOf < version || (asOf == version && this.access != access)
     }
+
+    /** What [document], or its part of [STAMPED], holds. */
+    fun stamped(document: ObjectNode): Stamped = Stamped(
+        AccessValues.of(document.get(ACCESS)),
+        document.get(ElasticsearchEventIndex.ACCESS_VERSION)?.intValue(),
+    )
 
     /** The stream record [source] holds: each record field it holds, in the record's order. */
     fun record(source: ObjectNode): ObjectNode = nodes.objectNode().apply {

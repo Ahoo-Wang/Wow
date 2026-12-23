@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.events
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
@@ -46,7 +47,12 @@ class ElasticsearchEventSinkStampTest {
     private fun access(department: String) =
         AccessValues.ofStream(mapOf("department" to department), Scope("alice"))
 
-    private fun record(version: Int, department: String) = StateEventRecord.of(
+    private fun record(
+        version: Int,
+        department: String,
+        asOf: Int = version,
+        ref: AggregateRef = this.ref,
+    ) = StateEventRecord.of(
         ref,
         version,
         commandId = "c-$version",
@@ -56,7 +62,7 @@ class ElasticsearchEventSinkStampTest {
         events = listOf(StateEventPayload.of("shop.order.Edited", 1, WowJson.mapper.readTree("""{"amount":1.10}"""))),
         scope = Scope("alice"),
         access = access(department),
-        accessVersion = version,
+        accessVersion = asOf,
     )
 
     private fun id(version: Int) = "6:tenant:o1@$version"
@@ -81,22 +87,25 @@ class ElasticsearchEventSinkStampTest {
             hold(1..2)
             hold(3..3, "eng")
             hold(4..4)
-            val read = (1..4).map { index.documents.getValue(id(it)) }
+            val read = (1..2).associateWith { index.documents.getValue(id(it)) }
             // 3 holds the stamp's attributes as of its version already.
             stamp("eng", asOf = 3, until = 5, sink(maxBatch = 2)).assert().isEqualTo(2)
             departments(1..4).assert().containsExactly("eng" to 3, "eng" to 3, "eng" to 3, "sales" to 4)
-            index.wholeReads().assert().containsExactly(listOf(id(1), id(2)), listOf(id(3)), listOf(id(4)))
-            val written = index.bulks.single()
-            written.refresh().assert().isNull()
-            written.requireAlias().assert().isEqualTo(true)
-            written.operations().map { it.index<ObjectNode>() }.forEachIndexed { at, write ->
-                write.id().assert().isEqualTo(id(at + 1))
-                write.ifSeqNo().assert().isEqualTo(read[at].seqNo)
+            // From the last version down, and the last that owes the stamp again once the others are written.
+            index.wholeReads().assert().containsExactly(listOf(id(4), id(3)), listOf(id(2), id(1)), listOf(id(2)))
+            index.replaced().assert().containsExactly(listOf(id(1)), listOf(id(2)))
+            index.bulks.assert().hasSize(2)
+            index.bulks.zip(1..2).forEach { (request, version) ->
+                request.refresh().assert().isNull()
+                request.requireAlias().assert().isEqualTo(true)
+                val write = request.operations().single().index<ObjectNode>()
+                val held = read.getValue(version)
+                write.ifSeqNo().assert().isEqualTo(held.seqNo)
                 write.ifPrimaryTerm().assert().isEqualTo(1L)
                 val document = write.document()
                 document.path("access_present").propertyNames().toList().assert().containsExactly("owner", "department")
-                document.path("events").assert().isEqualTo(read[at].source.path("events"))
-                document.propertyNames().toList().assert().isEqualTo(read[at].source.propertyNames().toList())
+                document.path("events").assert().isEqualTo(held.source.path("events"))
+                document.propertyNames().toList().assert().isEqualTo(held.source.propertyNames().toList())
             }
         }
 
@@ -104,7 +113,7 @@ class ElasticsearchEventSinkStampTest {
     fun `a stamp holds at most 200 whole documents at a time`(): Unit = runBlocking {
         hold(1..402)
         stamp("eng", asOf = 403, until = 403).assert().isEqualTo(402)
-        index.wholeReads().map { it.size }.assert().containsExactly(200, 200, 1, 1)
+        index.wholeReads().map { it.size }.assert().containsExactly(200, 200, 2, 1)
     }
 
     @Test
@@ -131,6 +140,165 @@ class ElasticsearchEventSinkStampTest {
         }
 
     @Test
+    fun `a stamp cut short is written whole when its record is read again with the attributes of a later version`(): Unit =
+        runBlocking {
+            hold(1..4)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(4) } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(listOf(record(5, "eng"))) } }
+            departments(1..5).assert()
+                .containsExactly("eng" to 5, "eng" to 5, "eng" to 5, "sales" to 4, "eng" to 5)
+            index.refusal = { null }
+            // Commit 6 went back to sales, and the log is stamped as of it before another node reads 5 again.
+            val again = sink()
+            again.write(listOf(record(5, "sales", asOf = 6)))
+            departments(1..5).assert().containsExactly(*Array(5) { "sales" to 6 })
+            again.write(listOf(record(6, "sales"), record(7, "sales")))
+            departments(1..7).assert().containsExactly(*Array(6) { "sales" to 6 }, "sales" to 7)
+        }
+
+    @Test
+    fun `a record read again with the attributes of a later version stamps its own document too`(): Unit =
+        runBlocking {
+            hold(1..4)
+            sink.write(listOf(record(5, "eng")))
+            departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+            val again = sink()
+            again.write(listOf(record(5, "ops", asOf = 6), record(6, "ops")))
+            departments(1..6).assert().containsExactly(*Array(6) { "ops" to 6 })
+            // The first document of an aggregate, which has none before it, as any other.
+            sink().write(listOf(record(1, "hr", asOf = 7)))
+            departments(1..1).assert().containsExactly("hr" to 7)
+        }
+
+    @Test
+    fun `a record read again stamps its own document also when those before it hold the later version`(): Unit =
+        runBlocking {
+            hold(1..5)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            val change = record(6, "ops")
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(listOf(change)) } }
+            departments(1..6).assert()
+                .containsExactly("ops" to 6, "sales" to 2, "ops" to 6, "ops" to 6, "sales" to 5, "ops" to 6)
+            index.refusal = { null }
+            // 4, the one before it, tells nothing of 2: its own document does.
+            sink().write(listOf(record(5, "ops", asOf = 6), change))
+            departments(1..6).assert().containsExactly(*Array(6) { "ops" to 6 })
+        }
+
+    @Test
+    fun `the last document the index holds is written once the others are, whatever a stamp reaches past it`(): Unit =
+        runBlocking {
+            hold(1..3)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { stamp("eng", asOf = 5, until = 6) } }
+            departments(1..3).assert().containsExactly("eng" to 5, "sales" to 2, "sales" to 3)
+            index.refusal = { null }
+            // So the records after it find the stamp cut short, also those read once the log was stamped.
+            sink.write(listOf(record(4, "eng", asOf = 5), record(5, "eng")))
+            departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+        }
+
+    @Test
+    fun `a record of a later version stamps the documents that hold an earlier one's, equal attributes among them`(): Unit =
+        runBlocking {
+            hold(1..2)
+            sink.write(listOf(record(3, "sales")))
+            // Another node stamped the index as of 5, ahead of this Sink, which remembers 3 as it wrote it.
+            stamp("eng", asOf = 5, until = 6, sink()).assert().isEqualTo(3)
+            sink.write(listOf(record(4, "sales", asOf = 6)))
+            departments(1..4).assert().containsExactly(*Array(4) { "sales" to 6 })
+            // A stamp ahead that was cut short.
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { stamp("ops", asOf = 7, until = 8, sink()) } }
+            index.refusal = { null }
+            sink().write(listOf(record(5, "sales", asOf = 8)))
+            departments(1..5).assert().containsExactly(*Array(5) { "sales" to 8 })
+        }
+
+    @Test
+    fun `a write stamps each aggregate by what its own documents hold`(): Unit = runBlocking {
+        val other = type.ref("tenant", "o2")
+        hold(1..3)
+        index.put("6:tenant:o2@1", ElasticsearchEventDocuments.document(record(1, "hr", ref = other)))
+        index.put("6:tenant:o2@2", ElasticsearchEventDocuments.document(record(2, "hr", ref = other)))
+        // One is read again as of a later version, the other's commit changed its attributes.
+        sink.write(listOf(record(3, "ops", asOf = 4), record(3, "eng", ref = other)))
+        departments(1..3).assert().containsExactly(*Array(3) { "ops" to 4 })
+        index.replaced().assert().containsExactly(
+            listOf(id(2), id(1), "6:tenant:o2@1"),
+            listOf(id(3), "6:tenant:o2@2"),
+        )
+    }
+
+    @Test
+    fun `a stamp cut short before a version without a document is written whole from any record read again`(): Unit =
+        runBlocking {
+            // The commit of 5 had no event to write.
+            hold(1..4)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            val change = record(6, "eng")
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(listOf(change)) } }
+            index.refusal = { null }
+            sink().write(listOf(record(4, "eng", asOf = 6), change))
+            departments(1..4).assert().containsExactly(*Array(4) { "eng" to 6 })
+        }
+
+    @Test
+    fun `the last document that owes a stamp is written after the others, also before one that holds it already`(): Unit =
+        runBlocking {
+            hold(1..3)
+            hold(4..4, "eng")
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(1) } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { stamp("eng", asOf = 4, until = 5) } }
+            departments(1..4).assert().containsExactly("sales" to 1, "eng" to 4, "sales" to 3, "eng" to 4)
+            index.refusal = { null }
+            // So the record at 4 finds it cut short.
+            sink().write(listOf(record(4, "eng")))
+            departments(1..4).assert().containsExactly(*Array(4) { "eng" to 4 })
+        }
+
+    @Test
+    fun `the last document is written after the others also when the copy that was read lacks it`(): Unit = runBlocking {
+        hold(1..3)
+        index.behind = { id -> id == id(3) }
+        index.afterRead = { index.behind = { false } }
+        stamp("eng", asOf = 4, until = 4).assert().isEqualTo(3)
+        index.replaced().assert().containsExactly(listOf(id(1)), listOf(id(2)), listOf(id(3)))
+    }
+
+    @Test
+    fun `a replay of records of one version into an index sends one request a write`(): Unit = runBlocking {
+        val replay = sink()
+        (1..9).map { record(it, "sales", asOf = 9) }.chunked(3).forEach { replay.write(it) }
+        departments(1..9).assert().containsExactly(*Array(9) { "sales" to 9 })
+        index.bulks.assert().hasSize(3)
+        index.reads.assert().isEmpty()
+    }
+
+    @Test
+    fun `a replay over the documents an index holds looks at them once a write, and stamps nothing`(): Unit =
+        runBlocking {
+            val held = (1..9).map { record(it, "sales", asOf = 9) }
+            held.forEach { index.put(id(it.version), ElasticsearchEventDocuments.document(it)) }
+            val replay = sink()
+            // Resumed past the first: the stream before it is among those it looks at.
+            held.drop(1).chunked(4).forEach { replay.write(it) }
+            index.bulks.assert().hasSize(2)
+            index.looks().assert().containsExactly((1..5).map(::id), (6..8).map(::id))
+            index.wholeReads().assert().isEmpty()
+            index.replaced().assert().isEmpty()
+        }
+
+    @Test
+    fun `a replay over documents of their own version sends one request a write`(): Unit = runBlocking {
+        hold(1..6)
+        val replay = sink()
+        (1..6).map { record(it, "sales") }.chunked(3).forEach { replay.write(it) }
+        index.bulks.assert().hasSize(2)
+        index.reads.assert().isEmpty()
+    }
+
+    @Test
     fun `stamps of one aggregate are written one after another, the next only once the one before holds`(): Unit =
         runBlocking {
             hold(1..3)
@@ -155,7 +323,7 @@ class ElasticsearchEventSinkStampTest {
                 listOf(AccessStamp(ref, access("eng"), 4, 1, 4), AccessStamp(other, access("eng"), 3, 1, 3)),
             ).assert().isEqualTo(5)
             index.replaced().assert().containsExactly(
-                listOf(id(1), id(2), "6:tenant:o2@1"),
+                listOf(id(2), id(1), "6:tenant:o2@1"),
                 listOf(id(3), "6:tenant:o2@2"),
             )
         }

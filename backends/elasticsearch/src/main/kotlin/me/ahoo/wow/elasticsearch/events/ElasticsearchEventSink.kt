@@ -31,6 +31,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider.Companion.TYPE
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.elasticsearch.events.ElasticsearchEventDocuments.Stamped
 import me.ahoo.wow.elasticsearch.query.orTooMuch
 import me.ahoo.wow.elasticsearch.query.smallerPage
 import me.ahoo.wow.elasticsearch.whenShardReady
@@ -40,13 +41,12 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.access.AccessValues
-import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import tools.jackson.databind.node.ObjectNode
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -74,15 +74,16 @@ import java.util.concurrent.ConcurrentHashMap
  *   the store's guarded writes answer it themselves: the stamp's retry reads the document again. The records a failed
  *   write wrote stay; the retry's `create`s of them answer `409`.
  *
- * - **Access attributes**: a document holds its record's attributes with the version they are of
- *   ([StateEventRecord.accessVersion]). After a write, each record whose attributes differ from those of the
- *   aggregate's stream before it (the record before it in the write, the last one this Sink wrote of the aggregate,
- *   [capacity] of them remembered, or else that stream's document) stamps them over the aggregate's earlier
- *   documents ([stampAll]), the last such record of each aggregate only. A stamp reads each document by id, in real
- *   time, so the documents just written are among them without a refresh. Records are written in log
- *   order, so the Sink follows the history it writes as the log does
- *   ([me.ahoo.wow.spi.access.AccessStamps]): a record read before a stamp of the log and one read after it differ,
- *   and the later version wins.
+ * - **Access attributes**: a document holds the attributes of the latest version ([StateEventRecord.accessVersion]),
+ *   also when its record is read again or a stamp was cut short. After a write, a record stamps its attributes over
+ *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
+ *   it still owes them ([owes]): its commit changed them, or the log had them stamped as of a later version when it
+ *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
+ *   this Sink wrote of the aggregate ([capacity] of them remembered), or else its document. A record of a later
+ *   version's attributes whose document was there already stamps that one too: its `409` does not say which it holds,
+ *   so the document is looked at. A log read again with nothing to stamp costs its writes and, for the documents of
+ *   such records, one look a write. A stamp reads each document by id, in real time, so the documents just written
+ *   are among them without a refresh.
  *
  * The index is an alias of one concrete index ([ElasticsearchIndices]), made sure of before the first write as the
  * store's DDL mode says (`auto` creates the pair, `validate` requires it, `none` assumes it), and its primary waited
@@ -118,8 +119,8 @@ class ElasticsearchEventSink internal constructor(
     private var ensured = false
 
     /** The last record this Sink wrote of each aggregate: its version and its attributes. */
-    private val last = object : LinkedHashMap<AggregateRef, Pair<Int, Map<String, Any?>?>>(INITIAL, LOAD, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<AggregateRef, Pair<Int, Map<String, Any?>?>>) =
+    private val last = object : LinkedHashMap<AggregateRef, Pair<Int, Stamped>>(INITIAL, LOAD, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<AggregateRef, Pair<Int, Stamped>>) =
             size > capacity
     }
 
@@ -150,89 +151,94 @@ class ElasticsearchEventSink internal constructor(
     }
 
     override suspend fun write(records: List<StateEventRecord>) {
-        if (records.isNotEmpty()) {
-            records.forEach { record ->
-                require(record.ref.type == type) { "The Sink of $type does not write ${record.ref}." }
-            }
-            // A record written before is answered 409 by its create: written.
-            bulk(records.map(::create), "streams")
+        if (records.isEmpty()) return
+        records.forEach { record ->
+            require(record.ref.type == type) { "The Sink of $type does not write ${record.ref}." }
         }
-        follow(records)
+        // A record written before is answered 409 by its create: written.
+        val items = bulk(records.map(::create), "streams")
+        val again = records.zip(items) { record, item ->
+            record.takeIf { item.status() == ElasticsearchFailures.CONFLICT && it.asOf > it.version }
+        }
+        follow(records, again.filterNotNull())
     }
 
-    /** Stamps the attributes of each aggregate whose records changed them over its earlier documents; see the class. */
-    private suspend fun follow(records: List<StateEventRecord>) {
+    /** The version the attributes of this record are of. */
+    private val StateEventRecord.asOf: Int get() = accessVersion ?: version
+
+    /**
+     * Stamps the attributes of each aggregate's records over the documents that still owe them; see the class. [again]
+     * are the records of a later version's attributes whose documents were there already.
+     */
+    private suspend fun follow(records: List<StateEventRecord>, again: List<StateEventRecord>) {
         val pending = walkPending()
         val startedEpoch = synchronized(last) { memoryEpoch }
-        val before = beforeOf(records, pending)
-        val changed = LinkedHashMap<AggregateRef, StateEventRecord>()
+        val firsts = records.distinctBy { it.ref }.filter { it.version > 1 }
+        val before = if (pending) HashMap() else remembered(firsts)
+        val unknown = firsts.filterNot { it.ref in before }
+        val held = heldOf(unknown.map { it.ref to it.version - 1 } + again.map { it.ref to it.version })
+        unknown.zip(held) { record, stamped -> before[record.ref] = stamped }
+        val own = again.zip(held.drop(unknown.size)).toMap(IdentityHashMap())
+        val changed = LinkedHashMap<AggregateRef, AccessStamp>()
         records.forEach { record ->
-            val access = record.access
-            if (access != null && record.version > 1 && before[record.ref] != access) {
-                changed[record.ref] = record
+            val reread = record in own
+            val earlierOwe = record.version > 1 && record.owes(before[record.ref])
+            if (earlierOwe || (reread && record.owes(own[record]))) {
+                val until = if (reread) record.version + 1 else record.version
+                changed[record.ref] = AccessStamp(record.ref, checkNotNull(record.access), record.asOf, 1, until)
             }
-            before[record.ref] = access
+            before[record.ref] = Stamped(record.access, record.accessVersion)
         }
         synchronized(last) {
             if (!walkPending() && memoryEpoch == startedEpoch) {
-                records.forEach { last[it.ref] = it.version to it.access }
+                records.forEach { last[it.ref] = it.version to Stamped(it.access, it.accessVersion) }
             } else {
                 records.forEach { last.remove(it.ref) }
             }
         }
-        stampAll(
-            changed.values.map {
-                AccessStamp(it.ref, checkNotNull(it.access), it.accessVersion ?: it.version, 1, it.version)
-            },
-        )
+        stampAll(changed.values.toList())
     }
 
     /**
-     * The attributes of the stream before the first record of each aggregate in [records]: the last record this Sink
-     * wrote of it when that is the one and no access walk is [pending], else that stream's document, read in one
-     * `mget`; null for none. A document the `mget` could not read (a failure item) fails the write as
-     * [ElasticsearchFailures.readFailure] tells it, naming its aggregate and the failure's type, never its reason: a
-     * shard not ready or a node gone is retried, as a failed request is, rather than stamped from attributes it did
-     * not read; one no retry clears stays a defect (#9828).
+     * Whether the documents up to one that holds [held], or that the index lacks (null), still owe this record's
+     * attributes: as [Stamped.owes] tells, but for those of its own commit, which changed nothing when they are equal.
      */
-    private suspend fun beforeOf(
-        records: List<StateEventRecord>,
-        pending: Boolean,
-    ): MutableMap<AggregateRef, Map<String, Any?>?> {
-        val firsts = records.distinctBy { it.ref }.filter { it.version > 1 }
-        val before = HashMap<AggregateRef, Map<String, Any?>?>()
-        val unknown = ArrayList<StateEventRecord>()
-        if (pending) {
-            unknown += firsts
-        } else {
-            synchronized(last) {
-                firsts.forEach { record ->
-                    val seen = last[record.ref]
-                    if (seen != null && seen.first == record.version - 1) {
-                        before[record.ref] = seen.second
-                    } else {
-                        unknown += record
-                    }
-                }
-            }
-        }
-        if (unknown.isEmpty()) return before
-        val ids = unknown.map { ElasticsearchNames.streamId(it.ref, it.version - 1) }
-        val response = whenShardReady {
-            client.mget({ it.index(index).ids(ids).sourceIncludes(EventStreamFields.ACCESS) }, ObjectNode::class.java)
-                .awaitElasticsearch()
-        }
-        response.docs().zip(unknown).forEach { (doc, record) ->
-            if (doc.isFailure) {
-                throw ElasticsearchFailures.readFailure(
-                    "the stream of ${record.ref} before version ${record.version}",
-                    doc.failure().error().type(),
-                )
-            }
-            before[record.ref] = doc.result().source()?.get(EventStreamFields.ACCESS)?.let(AccessValues::of)
-        }
-        return before
+    private fun StateEventRecord.owes(held: Stamped?): Boolean {
+        val access = access ?: return false
+        return held == null || (held.owes(access, asOf) && (asOf > version || held.access != access))
     }
+
+    /** What the last record this Sink wrote before each of [firsts] held, of those it remembers. */
+    private fun remembered(firsts: List<StateEventRecord>): MutableMap<AggregateRef, Stamped?> = synchronized(last) {
+        firsts.mapNotNull { record ->
+            last[record.ref]?.takeIf { it.first == record.version - 1 }?.let { record.ref to it.second }
+        }.toMap(HashMap())
+    }
+
+    /**
+     * What the documents of [streams], each an aggregate's at a version, hold, read in one `mget`; null for one the
+     * index lacks. A document it could not read (a failure item) fails the write as [ElasticsearchFailures.readFailure]
+     * tells it, naming its aggregate and the failure's type, never its reason: a shard not ready or a node gone is
+     * retried, as a failed request is, rather than stamped from attributes it did not read; one no retry clears stays a
+     * defect (#9828).
+     */
+    private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<Stamped?> {
+        if (streams.isEmpty()) return emptyList()
+        val ids = streams.map { (ref, version) -> ElasticsearchNames.streamId(ref, version) }
+        val response = whenShardReady {
+            client.mget(
+                { it.index(index).ids(ids).sourceIncludes(ElasticsearchEventDocuments.STAMPED) },
+                ObjectNode::class.java,
+            ).awaitElasticsearch()
+        }
+        return response.docs().zip(streams) { doc, (ref, version) ->
+            if (doc.isFailure) throw unreadable(ref, version, doc.failure().error().type())
+            doc.result().source()?.let(ElasticsearchEventDocuments::stamped)
+        }
+    }
+
+    private fun unreadable(ref: AggregateRef, version: Int, error: String?) =
+        ElasticsearchFailures.readFailure("the stream of $ref at version $version", error)
 
     /** Writes [access] as of [asOf] over the documents of [ref] from [from] until [until]: [stampAll] of one stamp. */
     override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
@@ -240,10 +246,10 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * Writes each of [stamps] over its documents, at most [MAX_STAMP_PAGE] at a time and never more than [maxBatch]: read
-     * whole by their ids ([ElasticsearchNames.streamId]) in one `mget`, and those still owed the stamp
-     * ([ElasticsearchEventDocuments.owesStamp]) written back whole in one `_bulk` request. Returns how many it wrote. A
-     * commit's numbers have to read as committed, so none is a partial or a scripted update, for which Elasticsearch
-     * writes the `_source` anew with its decimals as doubles.
+     * whole by their ids ([ElasticsearchNames.streamId]) in one `mget`, and those that still owe the stamp
+     * ([Stamped.owes]) written back whole in one `_bulk` request. Returns how many it wrote. A commit's numbers have
+     * to read as committed, so none is a partial or a scripted update, for which Elasticsearch writes the `_source`
+     * anew with its decimals as doubles.
      *
      * - **Every write that returned**: a document is read in real time, searchable or not, and one not found is asked
      *   for on its primary, since the copy that was read may be behind. So a stamp writes every stream of its range
@@ -257,7 +263,9 @@ class ElasticsearchEventSink internal constructor(
      *   still to write. So of two stamps the later wins whatever their order, and stamps of one aggregate are written
      *   one after another, in their order.
      * - **The last document speaks for the others**: a stamp counts as written only when every earlier document holds
-     *   it. [beforeOf] reads a range's last document alone to tell, so that one is written last, once the others are.
+     *   it. [follow] looks at the last one alone to tell, so the last one that owes the stamp, whatever the range
+     *   reaches past it, is written once the others are: each range is read from its last version down, and the first
+     *   document that owes the stamp is held back ([dueNow]).
      */
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
@@ -274,13 +282,13 @@ class ElasticsearchEventSink internal constructor(
             }
         }
         if (ranges.distinctBy { it.ref }.size < ranges.size) return super.stampAll(ranges)
-        val earlier = ranges.asSequence().flatMap { stamp ->
-            (stamp.from until stamp.until - 1).asSequence().map { StreamStamp(stamp, it) }
+        val pageSize = minOf(maxBatch, MAX_STAMP_PAGE)
+        val streams = ranges.asSequence().flatMap { stamp ->
+            (stamp.until - 1 downTo stamp.from).asSequence().map { StreamStamp(stamp, it) }
         }
-        val lasts = ranges.asSequence().map { StreamStamp(it, it.until - 1) }
-        return sequenceOf(earlier, lasts).sumOf { streams ->
-            streams.chunked(minOf(maxBatch, MAX_STAMP_PAGE)).sumOf { stampPage(it) }
-        }
+        val lasts = LinkedHashMap<AggregateRef, StreamStamp>()
+        return streams.chunked(pageSize).sumOf { stampPage(it, lasts) } +
+            lasts.values.chunked(pageSize).sumOf { stampPage(it, null) }
     }
 
     /** One stream's share of [stamp]: the document of [version]. */
@@ -289,14 +297,33 @@ class ElasticsearchEventSink internal constructor(
     }
 
     /**
-     * Stamps the documents of [page], of distinct streams, after [runs] runs that did not get past them; returns how
-     * many it wrote. A page that does not fit in memory is read in smaller ones.
+     * Which document is to be written now that [stream]'s was found to owe its stamp: itself, or none when it is the last
+     * one found of its stamp, held back in [lasts] in place of an earlier one, which is then due. [lasts] is null once
+     * they are due themselves; a stamp of one document has no others to wait for.
      */
-    private suspend fun stampPage(page: List<StreamStamp>, runs: Int = 0): Int {
+    private fun dueNow(stream: StreamStamp, lasts: MutableMap<AggregateRef, StreamStamp>?): StreamStamp? {
+        val stamp = stream.stamp
+        if (lasts == null || stamp.until - stamp.from == 1) return stream
+        val heldBack = lasts[stamp.ref]
+        if (heldBack != null && heldBack.version > stream.version) return stream
+        lasts[stamp.ref] = stream
+        return heldBack.takeIf { it !== stream }
+    }
+
+    /**
+     * Stamps the documents of [page], of distinct streams, but the last of each stamp, which it leaves in [lasts], after
+     * [runs] runs that did not get past them; returns how many it wrote. A page that does not fit in memory is read in
+     * smaller ones.
+     */
+    private suspend fun stampPage(
+        page: List<StreamStamp>,
+        lasts: MutableMap<AggregateRef, StreamStamp>?,
+        runs: Int = 0,
+    ): Int {
         val answers = orTooMuch(page.size) {
-            val writes = writesOf(page)
+            val writes = writesOf(page, lasts)
             if (writes.isEmpty()) emptyList() else writes.keys.zip(bulk(writes.values.toList(), "access stamps"))
-        } ?: return page.chunked(smallerPage(page.size)).sumOf { stampPage(it, runs) }
+        } ?: return page.chunked(smallerPage(page.size)).sumOf { stampPage(it, lasts, runs) }
         // A document whose write another one beat, or whose primary holds it though the read did not find it.
         val again = answers.filter { (_, item) -> (item.error() == null) == item.asked() }.map { it.first }
         if (again.isNotEmpty() && runs == MAX_STAMP_RUNS) {
@@ -306,17 +333,21 @@ class ElasticsearchEventSink internal constructor(
             )
         }
         val written = answers.count { (_, item) -> item.error() == null && !item.asked() }
-        return written + if (again.isEmpty()) 0 else stampPage(again, runs + 1)
+        return written + if (again.isEmpty()) 0 else stampPage(again, lasts, runs + 1)
     }
 
     /** Whether this item answers a question ([ask]), not a write. */
     private fun BulkResponseItem.asked(): Boolean = operationType() == OperationType.Update
 
     /**
-     * Reads the documents of [page]; the write of each still owed its stamp, and for each not found a question to its
-     * primary ([ask]). One that could not be read fails the stamp as [beforeOf] says, a missing alias by name.
+     * Reads the documents of [page]; the write of each that owes its stamp and is due ([dueNow]), and a question to the
+     * primary ([ask]) for each to be read again: one not found, and one no longer held back. One that could not be read
+     * fails the stamp as [heldOf] says, a missing alias by name.
      */
-    private suspend fun writesOf(page: List<StreamStamp>): Map<StreamStamp, BulkOperation> {
+    private suspend fun writesOf(
+        page: List<StreamStamp>,
+        lasts: MutableMap<AggregateRef, StreamStamp>?,
+    ): Map<StreamStamp, BulkOperation> {
         prepare()
         val ids = page.map { it.id }
         val docs = whenShardReady {
@@ -328,15 +359,15 @@ class ElasticsearchEventSink internal constructor(
             if (doc.isFailure) {
                 val error = doc.failure().error().type()
                 if (ElasticsearchFailures.isMissingAlias(ElasticsearchFailures.NOT_FOUND, error)) throw missingAlias()
-                val what = "the stream of ${stamp.ref} at version ${stream.version}"
-                throw ElasticsearchFailures.readFailure(what, error)
+                throw unreadable(stamp.ref, stream.version, error)
             }
             val document = doc.result().source()
             if (document == null) {
                 writes[stream] = ask(stream.id)
-            } else if (ElasticsearchEventDocuments.owesStamp(document, stamp.access, stamp.asOf)) {
+            } else if (ElasticsearchEventDocuments.stamped(document).owes(stamp.access, stamp.asOf)) {
                 ElasticsearchEventDocuments.stamp(document, stamp.access, stamp.asOf)
-                writes[stream] = replace(doc.result(), document)
+                val due = dueNow(stream, lasts)
+                if (due != null) writes[due] = if (due === stream) replace(doc.result(), document) else ask(due.id)
             }
         }
         return writes

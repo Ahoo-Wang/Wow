@@ -236,6 +236,28 @@ class ElasticsearchEventSinkAccessTest {
         }
 
     @Test
+    fun `a record read again gives every document the attributes of the later version, its own among them`(): Unit =
+        runBlocking {
+            sink().write((1..4).map { record(it, access("east")) })
+            sink().write(listOf(record(5, access("west"))))
+            documents().assert().containsExactly(*Array(5) { access("west") to 5 })
+            // The commit at 6 changed the attributes, the log is stamped, and another node reads 5 again, then 6.
+            sink().write(listOf(record(5, access("north"), accessVersion = 6), record(6, access("north"))))
+            documents().assert().containsExactly(*Array(6) { access("north") to 6 })
+        }
+
+    @Test
+    fun `a stamp cut short is written whole by a record of a later version with the attributes from before it`(): Unit =
+        runBlocking {
+            val sink = sink()
+            sink.write((1..4).map { record(it, access("east")) })
+            // The part of the stamp of 5 that was written, over 1 to 3.
+            sink.stamp(ref, access("west"), asOf = 5, from = 1, until = 4).assert().isEqualTo(3)
+            sink().write(listOf(record(5, access("east"), accessVersion = 6)))
+            documents().assert().containsExactly(*Array(5) { access("east") to 6 })
+        }
+
+    @Test
     fun `the stream before a record the Sink has not seen is read from its document, one without attributes too`(): Unit =
         runBlocking {
             sink().write(listOf(record(1, access("east"))))
