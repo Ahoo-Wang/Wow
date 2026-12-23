@@ -163,6 +163,10 @@ class Hop @InternalWowApi constructor(
  * taken as asked, so a snapshot hop the aggregate cannot reach is rejected at admission rather than left to time out.
  * [within] keeps the mark.
  *
+ * A command to another service, through its command topic or to its internal port (`wow-client`'s service mode), is
+ * followed to its COMMITTED and no further: [DEFAULT] and no plan are answered there, and a plan with a later hop, a
+ * HANDLED one or one in another context, is rejected before the command is sent.
+ *
  * Build a plan with [of] or take one of the constants, and give it a timeout with [within] (it takes
  * a `java.time.Duration` too); read it back with [timeout] or [javaTimeout]. Fields may be added, so the
  * constructor is internal to Wow.
@@ -212,7 +216,8 @@ class WaitPlan @InternalWowApi constructor(
 
         /**
          * The plan of a caller that asked for none: until the snapshot holds the commit, so the caller
-         * reads its own write; until COMMITTED for an aggregate without a snapshot subscription.
+         * reads its own write; until COMMITTED for an aggregate without a snapshot subscription, and for a command to
+         * another service, through its command topic or to its internal port.
          */
         @JvmField
         val DEFAULT: WaitPlan = WaitPlan(DEFAULT_HOPS, isDefault = true)

@@ -91,12 +91,12 @@ object ReferenceActionErrors {
  *   properties are strings, numbers, booleans or enumerations: what a row's form can ask for. A context without such
  *   a client offers nothing, nor does one whose Manifest cannot be read now.
  * - [send]: a command [actionsOf] offers, sent through the caller's commands as a [NamedCommand] to the aggregate
- *   of the row's id, in the call's tenant, waiting with the owning service's default plan (until its snapshot holds
- *   the commit, or it is committed). An unknown dataset or field is 404 ([ReferenceActionErrors]), a command not
- *   offered 400 `wow.command.unhandled`: the relay is no open door. An internal command of the owning service
- *   (`@InternalCommand`) is refused so whatever the rows offer: the relay reaches the owning service's internal port,
- *   where it is served, while a direct call of it is 404 on the public port. The owning service's refusal passes
- *   through, in its code, status and words.
+ *   of the row's id, in the call's tenant, waiting with the default plan ([WaitPlan.DEFAULT]: until it is committed
+ *   where the owning service is called in service mode, else until its snapshot holds the commit). An unknown dataset
+ *   or field is 404 ([ReferenceActionErrors]), a command not offered 400 `wow.command.unhandled`: the relay is no open
+ *   door. An internal command of the owning service (`@InternalCommand`) is refused so whatever the rows offer: the
+ *   relay reaches the owning service's internal port, where it is served, while a direct call of it is 404 on the
+ *   public port. The owning service's refusal passes through, in its code, status and words.
  *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */

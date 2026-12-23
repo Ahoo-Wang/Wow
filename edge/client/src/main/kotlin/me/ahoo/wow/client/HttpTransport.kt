@@ -621,9 +621,9 @@ internal class HttpTransport(
         }
 
         /**
-         * The result of the command [commandId] of the type [function] names to [ref], refused for its id
-         * ([unsendable]) before anything is sent: as the admission of its target refuses the id, so that a caller and
-         * a saga see one refusal, whoever made it.
+         * The result of the command [commandId] of the type [function] names to [ref], refused before anything is sent
+         * for its id ([unsendable]), or for what [code] says: as the admission of its target refuses it, so that a
+         * caller and a saga see one refusal, whoever made it.
          */
         fun refusedCommand(
             commandId: String,
@@ -632,6 +632,7 @@ internal class HttpTransport(
             name: String,
             refusal: String,
             now: Long,
+            code: String = FrameworkCodes.COMMAND_MALFORMED,
         ): CommandResult = CommandResult.rejected(
             commandId = commandId,
             requestId = requestId,
@@ -640,7 +641,7 @@ internal class HttpTransport(
             hop = Hop.accepted(ref.type.context),
             function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, name),
             version = null,
-            error = ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, refusal),
+            error = ErrorInfo(code, refusal),
             signalTime = now,
         )
 

@@ -16,11 +16,11 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.hopPastCommit
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.CallerAdmission
@@ -211,15 +211,10 @@ internal class PeerAdmission(
     /**
      * Why [wait] is not a plan a command of the peer aggregate [type] may have, or null when it is one: the command
      * topic's path delivers ACCEPTED, once the broker acknowledged the command, and the peer's COMMITTED, which its
-     * intake signals back; a later hop is not followed across services.
+     * intake signals back; a later hop ([hopPastCommit]) is not followed across services.
      */
     private fun peerPlanProblem(type: AggregateType, wait: WaitPlan?): String? {
-        if (wait == null || wait.isDefault) {
-            return null
-        }
-        val hop = wait.hops.firstOrNull { hop ->
-            hop.stage == Stage.HANDLED || hop.context != null && hop.context != type.context
-        } ?: return null
+        val hop = hopPastCommit(type, wait) ?: return null
         return "A command of $type, a context another service serves, goes through its command topic, which answers " +
             "at ACCEPTED or at its COMMITTED; hop $hop is not followed. Wait for COMMITTED, or read " +
             "the peer's state afterwards."

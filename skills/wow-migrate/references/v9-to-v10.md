@@ -844,8 +844,8 @@ A 9.x service whose peers stay on 9.x cannot move alone: V10 reads only V10 publ
 | 9.x `wow-apiclient` | V10 |
 |---|---|
 | `ReactiveRestCommandGateway`, `SyncRestCommandGateway` (`@CoApi @LoadBalanced`) | The host's `CommandClient` bean, the peer listed in `wow.peers.<context>` |
-| `RestCommandGateway.send(CommandRequest(body, …))` | `commandClient.of(caller).wait(command, id)`, the type from the peer's contract; `send(…)` answers at ACCEPTED, `stream(…)` per hop |
-| `CommandRequest.waitStage` / `waitContext` / `waitProcessor` / `waitTimeout` | `CommandRequest.of(command, id, wait = WaitPlan.…, timeout = …)` (`Wow-Wait`, `Wow-Wait-Timeout`) |
+| `RestCommandGateway.send(CommandRequest(body, …))` | `commandClient.of(caller).wait(command, id)`, the type from the peer's contract. In service mode, the default, `wait`, `send` and `stream` each answer one result, at the peer's commit; in user mode `wait` answers at the snapshot by default, `send(…)` at ACCEPTED, `stream(…)` per hop |
+| `CommandRequest.waitStage` / `waitContext` / `waitProcessor` / `waitTimeout` | `CommandRequest.of(command, id, wait = WaitPlan.…, timeout = …)`. In service mode a plan past `WaitPlan.COMMITTED` (`SNAPSHOT`, a `handled(…)` hop) is refused with `wow.wait.invalid` before the command is sent: code that waited for the snapshot to read right after reads `state(id, minVersion)` with the result's `version`, or calls the peer in user mode, which follows every plan (`Wow-Wait`, `Wow-Wait-Timeout`) |
 | `CommandRequest.tenantId`, `ownerId`, `spaceId` | The caller (`of(caller)`): in service mode its tenant and scope are asserted as the root context (`Wow-Call`); in user mode the end user's forwarded credential decides them; `targetTenant`/`targetScope` for a cross-scope caller |
 | `CommandRequest.aggregateId`, `aggregateVersion` | `CommandRequest.aggregateId`, `expectedVersion` (`If-Match`) |
 | `CommandRequest.requestId` | `CommandRequest.requestId`; a new one otherwise, kept by every retry |
