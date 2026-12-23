@@ -86,9 +86,9 @@ sealed interface QueryIndexDrop {
  * (a [CommandAction] of no instance, in the caller's tenant and scope), an operational one: without an [authorizer]
  * that decides operational commands it is refused, 403 `wow.auth.forbidden`, never allowed by default. The indexes are
  * every tenant's: a caller confined to one tenant ([TenantPolicy.confinedTo]) is refused before the [authorizer] is
- * asked, 403 `wow.auth.forbidden`, as by the subscriptions' route. A
- * query parameter, a `Wow-Scope` and a member of the body it does not take are refused with 400 ([OperatorRequests]).
- * The host registers it only where the stores drop what they manage, under `auto`.
+ * asked, 403 `wow.auth.forbidden`, as by the subscriptions' route. A query parameter, a `Wow-Scope` and a member of the
+ * body it does not take are refused with 400 ([OperatorRequests]). The host registers it only where the stores drop what
+ * they manage, under `auto`.
  */
 @InternalWowApi
 fun queryIndexRoutes(

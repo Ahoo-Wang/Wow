@@ -63,8 +63,8 @@ internal class OperatorRequests(
 
     /**
      * The caller of [request] and its body, an object that holds none but the [members] the route takes, empty when the
-     * request has none: another member, one that holds `null` too, is refused with 400 `wow.command.malformed`, named in
-     * the detail and a violation, as a body that is no JSON object is.
+     * request has none. Another member, one that holds `null` too, is refused with 400 `wow.command.malformed`, named in
+     * the detail and a violation; so is a body that is no JSON object, its detail saying where it goes wrong.
      */
     suspend fun read(request: ServerRequest, members: Set<String>): Pair<Caller, JsonNode> =
         caller(request, members) to body(request, members)
