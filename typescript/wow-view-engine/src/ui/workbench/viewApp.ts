@@ -11,17 +11,13 @@
  * limitations under the License.
  */
 
-import {
-  DatasetClient,
-  type DatasetEntry,
-  type WowClientOptions,
-} from '@ahoo-wang/wow-client';
+import { DatasetClient, type WowClientOptions } from '@ahoo-wang/wow-client';
 import type { Issue, RuntimeLimits, ViewInstance } from '../../model/index.js';
 import type { FieldKindRegistry } from '../../filter/index.js';
+import type { DatasetDirectoryEntry } from '../../runtime/datasetListing.js';
 import {
   DatasetResources,
   type DatasetCatalog,
-  type DatasetDirectoryEntry,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetResource,
@@ -119,11 +115,10 @@ export interface WowViewAppOptions {
   onIssue?(issue: Issue): void;
 }
 
-/** Result of {@link WowViewApp.ready}. */
-export interface WowViewAppReady {
+/** Result of {@link WowViewApp.ready}: the store in use, and what the first read of the datasets found. */
+export interface WowViewAppReady extends DatasetRefresh {
   readonly storeTier: WowViewStoreTier;
   readonly capabilities: ViewStoreCapabilitiesSnapshot | null;
-  readonly datasets: readonly DatasetResource[];
 }
 
 /**
@@ -165,7 +160,6 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   const datasetClient = new DatasetClient(clientOptions);
   const entities = Object.freeze([...(options.entities ?? [])]);
   const explicitBindings = [...(options.bindings ?? [])];
-  const entriesById = new Map<string, DatasetEntry>();
 
   const appStore = appStoreOf(options);
 
@@ -193,7 +187,7 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
         // what the datasets now are (#9948).
         onRefreshed: refreshed => rebuildBindings(refreshed.datasets),
         catalogs: [
-          primaryDatasetCatalog(datasetClient, datasetConfig, entriesById),
+          primaryDatasetCatalog(datasetClient, datasetConfig),
           ...(datasetConfig.extraCatalogs ?? []),
         ],
       })
@@ -219,7 +213,7 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   const refreshDatasets = async (
     readOptions: ReadOptions = {},
   ): Promise<DatasetRefresh> => {
-    if (!datasets) return { datasets: [], duplicates: [] };
+    if (!datasets) return { datasets: [], duplicates: [], missing: [] };
     return datasets.refresh(readOptions);
   };
 
@@ -227,8 +221,7 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   // asked again after one that failed (#9946).
   const ready = askedOnce(async (): Promise<WowViewAppReady> => {
     const { tier, capabilities } = await appStore.decide();
-    const refreshed = await refreshDatasets();
-    return { storeTier: tier, capabilities, datasets: refreshed.datasets };
+    return { storeTier: tier, capabilities, ...(await refreshDatasets()) };
   });
 
   return {
@@ -258,35 +251,32 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
 function primaryDatasetCatalog(
   client: DatasetClient,
   config: WowViewAppDatasetsOptions,
-  entriesById: Map<string, DatasetEntry>,
 ): DatasetCatalog {
   return {
     async list(readOptions) {
-      const result = await client.list({
+      const { datasets, missing } = await client.list({
         ...(config.tag === undefined ? {} : { tag: config.tag }),
         ...(readOptions?.signal === undefined
           ? {}
           : { signal: readOptions.signal }),
       });
-      entriesById.clear();
-      for (const entry of result.datasets) {
-        entriesById.set(`${entry.context}.${entry.dataset}`, entry);
-      }
-      return result.datasets.map(entry => ({
-        context: entry.context,
-        dataset: entry.dataset,
-        ...(entry.title ? { title: entry.title } : {}),
-        ...(entry.description ? { description: entry.description } : {}),
-        ...(entry.tags && entry.tags.length > 0 ? { tags: entry.tags } : {}),
-        ...(entry.version ? { version: entry.version } : {}),
-      }));
+      return {
+        datasets: datasets.map(entry => ({
+          context: entry.context,
+          dataset: entry.dataset,
+          path: entry.path,
+          ...(entry.title ? { title: entry.title } : {}),
+          ...(entry.description ? { description: entry.description } : {}),
+          ...(entry.tags && entry.tags.length > 0 ? { tags: entry.tags } : {}),
+          ...(entry.version ? { version: entry.version } : {}),
+        })),
+        ...(missing?.length ? { missing } : {}),
+      };
     },
-    source(entry) {
-      const full = entriesById.get(`${entry.context}.${entry.dataset}`);
-      return full
-        ? client.fromEntry(full)
-        : client.dataset(entry.context, entry.dataset);
-    },
+    source: ({ context, dataset, path }) =>
+      path === undefined
+        ? client.dataset(context, dataset)
+        : client.fromEntry({ path }),
     ...(config.overrides || config.valueLabels
       ? {
           overrides(

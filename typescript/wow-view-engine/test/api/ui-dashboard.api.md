@@ -1688,6 +1688,7 @@ const enCatalogue: {
     'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
+    'label.dataset.missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -2022,6 +2023,7 @@ const enCatalogue: {
     'label.panel.way-out.widen': string;
     'label.panel.way-out.author': string;
     'label.panel.way-out.dashboard': string;
+    'label.panel.way-out.unserved': string;
     'label.panel.way-out.retry': string;
     'label.panel.retry': string;
     'label.panel.finding': string;
@@ -3096,12 +3098,15 @@ const enCatalogue: {
     'runtime.query.too-many-values': string;
     'runtime.summary.page-only': string;
     'runtime.kanban.counts-unavailable': string;
+    'runtime.kanban.lanes-folded': string;
+    'runtime.kanban.lanes-folded-one': string;
     'view.abandon.failed': string;
     'view.change.notify-failed': string;
     'view.config.invalid': string;
     'view.create.forbidden': string;
     'view.definition.invalid': string;
     'view.definition.not-found': string;
+    'view.definition.unlisted': string;
     'view.changeAudience.failed': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;
@@ -3569,6 +3574,7 @@ const enCatalogue: {
     'label.kanban.load-more': string;
     'label.kanban.load-more-rest': string;
     'label.kanban.empty-lane': string;
+    'label.kanban.empty-shown': string;
     'label.kanban.lane': string;
     'label.kanban.lane-loaded': string;
     'label.kanban.more': string;

@@ -28,7 +28,7 @@ import {
   type WorkbenchController,
 } from '../../react/index.js';
 import { useStale } from '../../react/useStale.js';
-import { SurfaceAnnouncer, useAnnouncer } from '../kit/Announcer.js';
+import { SurfaceAnnouncer } from '../kit/Announcer.js';
 import { Button } from '../components/button.js';
 import { CardSettings } from '../record/CardSettings.js';
 import { ColumnSettings } from '../columns/ColumnSettings.js';
@@ -38,6 +38,7 @@ import { useExportOffer, type ExportedFile } from '../record/exportOffer.js';
 import { useQueryAnnouncement } from '../record/queryAnnouncement.js';
 import { FilterPanel } from '../filter/FilterPanel.js';
 import { FilterModes } from '../filter/FilterModes.js';
+import { emptyWords } from '../record/EmptyResult.js';
 import { RecordCards } from '../record/RecordCards.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { RecordKanban } from '../record/RecordKanban.js';
@@ -108,7 +109,8 @@ export interface RecordViewOptions {
    * The empty result in the host's own words — "no orders are waiting" says
    * more than "no rows". The way out of it is the workbench's either way:
    * conditions in force are cleared, and with none the condition editor
-   * opens.
+   * opens. An empty kanban with lanes folded away uses the workbench's own
+   * words: those lanes were not asked, so only the lanes shown are empty.
    */
   emptyTitle?: string;
   emptyDescription?: string;
@@ -246,6 +248,9 @@ export function RecordParts({
     onOpenChange: detailOptions?.onOpenChange,
   });
 
+  // Chosen once, for whichever layout draws it and for what is read out.
+  const empty = emptyWords(kanban, { emptyTitle, emptyDescription }, messages);
+
   // The one live region of this surface, and the queries it reads back.
   //
   // It lives with the result rather than in the shell: the result is what a
@@ -254,10 +259,7 @@ export function RecordParts({
   // the column settings and the sort editor each carry one of their own, but
   // only while their popover is open, and neither is on screen at the same
   // time as a drag of the other.
-  const { region: announcement, ...voice } = useAnnouncer(
-    'record-announcement',
-  );
-  const leadQuery = useQueryAnnouncement(table, messages, voice, emptyTitle);
+  const voice = useQueryAnnouncement(table, messages, empty.emptyTitle);
 
   const fields = record?.fields ?? [];
   // The record the detail holds, which the page may not: its actions are
@@ -279,7 +281,7 @@ export function RecordParts({
     say: voice.say,
     // The outcome leads the refresh's own sentence rather than being said
     // over by it.
-    sayOutcome: leadQuery,
+    sayOutcome: voice.lead,
     ...(wording ? { messages: wording } : {}),
     ...(locale ? { locale } : {}),
   });
@@ -478,8 +480,7 @@ export function RecordParts({
             stale={stale}
             kanban={kanban}
             renderCell={renderCell}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
@@ -492,8 +493,7 @@ export function RecordParts({
             stale={stale}
             renderCell={renderCell}
             selectable={selectable}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
@@ -505,8 +505,7 @@ export function RecordParts({
             stale={stale}
             renderCell={renderCell}
             selectable={selectable}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
@@ -551,7 +550,7 @@ export function RecordParts({
 
         {/* Last in the block, where nothing about it can be reached by a
             pointer or a tab: it draws nothing and is read, not seen. */}
-        {announcement}
+        {voice.region}
       </SurfaceAnnouncer>
     ),
     resultSlots: RESULT_SLOTS,

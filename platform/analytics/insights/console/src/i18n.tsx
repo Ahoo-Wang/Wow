@@ -76,6 +76,7 @@ const ZH_MESSAGES: PortalMessages = {
     guideColumnsLabel: "主要字段",
     countSummary: (shown, total) => `共展示 ${shown} / ${total} 个数据视图`,
   },
+  missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
   explore: {
     heading: "分析探索",
     subtitle: "自由筛选、切换图表与明细、下钻记录详情并保存常用分析视图。",
@@ -180,6 +181,7 @@ const EN_MESSAGES: PortalMessages = {
     guideColumnsLabel: "Fields",
     countSummary: (shown, total) => `Showing ${shown} of ${total} datasets`,
   },
+  missingDatasets: "Datasets may be missing here: {services} gave no listing.",
   explore: {
     heading: "Analysis Explorer",
     subtitle:

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Issue } from '../model/index.js';
 import type {
   DatasetDuplicate,
+  DatasetMissing,
   DatasetResource,
   DatasetResources,
 } from '../runtime/datasetResources.js';
@@ -30,6 +31,11 @@ export interface DatasetsState {
   datasets: readonly DatasetResource[];
   /** The datasets the last read left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
+  /**
+   * The upstreams the last read's listings miss (`DatasetRefresh.missing`):
+   * datasets of theirs may exist, so a screen says so beside `datasets`.
+   */
+  missing: readonly DatasetMissing[];
   /**
    * `idle` while paused before any read, `loading` while a read is under
    * way — the first, one `key` or `refresh` asked for, or the one a cleared
@@ -67,6 +73,7 @@ interface DatasetsRead {
   for: string | null;
   datasets: readonly DatasetResource[];
   duplicates: readonly DatasetDuplicate[];
+  missing: readonly DatasetMissing[];
   error: Issue | null;
 }
 
@@ -75,6 +82,7 @@ const UNREAD: DatasetsRead = {
   for: null,
   datasets: [],
   duplicates: [],
+  missing: [],
   error: null,
 };
 
@@ -105,9 +113,16 @@ export function useDatasets(
     let live = true;
     const reading = new AbortController();
     resources.refresh({ signal: reading.signal }).then(
-      ({ datasets, duplicates }) => {
+      ({ datasets, duplicates, missing }) => {
         if (live)
-          setLanded({ key, for: asked, datasets, duplicates, error: null });
+          setLanded({
+            key,
+            for: asked,
+            datasets,
+            duplicates,
+            missing,
+            error: null,
+          });
       },
       async (caught: unknown) => {
         const error = await sourceIssue(caught, 'dataset.read.failed');
@@ -130,6 +145,7 @@ export function useDatasets(
     () => ({
       datasets: read.datasets,
       duplicates: read.duplicates,
+      missing: read.missing,
       status: datasetsStatus(asked, read),
       error: read.error,
       refresh,

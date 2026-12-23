@@ -53,6 +53,7 @@ export {
   type FormSnapshot,
   type FormSubmitResult,
   type FormToolHandle,
+  type HostDatasetList,
   type HostDatasetSummary,
   type PendingActionFormOptions,
   type RecordDetailBridge,

@@ -44,6 +44,7 @@ export const recordZhCN = {
   'label.kanban.load-more': '加载更多',
   'label.kanban.load-more-rest': '加载更多（还有 {count} 条）',
   'label.kanban.empty-lane': '没有记录',
+  'label.kanban.empty-shown': '显示的各栏里没有记录。',
   'label.kanban.lane': '{lane}，{count} 条',
   'label.kanban.lane-loaded': '{lane}，已显示 {count} 条',
   'label.kanban.more': '{count}+',

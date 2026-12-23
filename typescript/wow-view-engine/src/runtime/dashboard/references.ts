@@ -21,7 +21,7 @@ import {
   referencedInstance,
   type PanelReference,
 } from '../../dashboard/index.js';
-import { panelFailure, reasonOf } from './panels.js';
+import { issue } from '../../filter/index.js';
 import { isViewCommandError } from '../write.js';
 
 /** Loads what a panel references; rejects when it is gone or unreadable. */
@@ -37,7 +37,9 @@ export type PanelResolver = (instanceId: string) => Promise<PanelReference>;
  * resolve, say), or a read that failed for a reason that may pass — the
  * store unreachable, or answering with an error of its own. Admission cannot
  * see either, so the reason is remembered here and reported against the
- * panel that asked for it (`dashboard.panel.failed`), and `retry` asks again.
+ * panel that asked for it (`dashboard.panel.failed`, or
+ * `dashboard.panel.view-unknown` for a definition not registered), and `retry`
+ * asks again.
  * Only a store's `NOT_FOUND` or `FORBIDDEN` — or another answer that would be
  * the same the next time — says the view is gone (`dashboard.panel.unavailable`).
  *
@@ -47,8 +49,8 @@ export type PanelResolver = (instanceId: string) => Promise<PanelReference>;
 export class PanelReferenceLoads {
   /** Resolved references by instance id; `null` once known to be unreadable. */
   private readonly references = new Map<string, PanelReference | null>();
-  /** Why a resolved reference could not be brought into service, by id. */
-  private readonly failures = new Map<string, string>();
+  /** What was thrown for a reference that could not be brought into service, by id. */
+  private readonly failures = new Map<string, unknown>();
   private readonly pending = new Map<string, Promise<void>>();
 
   constructor(
@@ -72,9 +74,21 @@ export class PanelReferenceLoads {
     return this.references.get(instanceId);
   }
 
-  /** Why the reference could not be put to work, if it could not. */
-  failure(instanceId: string): string | undefined {
-    return this.failures.get(instanceId);
+  /**
+   * Why the reference of the panel at `index` could not be put to work, as the
+   * panel's finding, if it could not. A saved view of a definition that is not
+   * registered reads as a declared one does (`missingView`).
+   */
+  failure(index: number, instanceId: string): Issue | undefined {
+    if (!this.failures.has(instanceId)) return undefined;
+    const error = this.failures.get(instanceId);
+    const at = ['panels', index, 'instanceId'];
+    return isUnregistered(error)
+      ? issue('dashboard.panel.view-unknown', at)
+      : issue('dashboard.panel.failed', at, {
+          instance: instanceId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
   }
 
   /**
@@ -117,17 +131,14 @@ export class PanelReferenceLoads {
   }
 
   /**
-   * Asks again for every reference whose load failed (`failure`) — narrowed to
-   * `only` when given so panels already removed from the board are not retried
-   * on every refresh (#9134) — and says whether any retry was started.
+   * Asks again for every reference whose load failed (`failure`) and that a
+   * panel of `boards` still names — one of a panel removed is not retried on
+   * every refresh (#9134) — and says whether any retry was started.
    */
-  retryFailed(only?: ReadonlySet<string>): boolean {
-    const failed = [...this.failures.keys()].filter(
-      id => only === undefined || only.has(id),
-    );
-    let retried = false;
-    for (const id of failed) if (this.retry(id)) retried = true;
-    return retried;
+  retryFailed(boards: readonly DashboardViewConfig[]): boolean {
+    const named = new Set(boards.flatMap(panelsOf).map(referencedInstance));
+    const failed = [...this.failures.keys()].filter(id => named.has(id));
+    return failed.filter(id => this.retry(id)).length > 0;
   }
 
   /**
@@ -150,9 +161,9 @@ export class PanelReferenceLoads {
   /**
    * A finding of admission as the reader should hear it: a view the kernel
    * finds missing (`dashboard.panel.unavailable`) because its read failed —
-   * not because the store said it is gone — is that failure
-   * (`dashboard.panel.failed`). A reader told the view was deleted, or not
-   * shared, would go and ask its owner for nothing.
+   * not because the store said it is gone — is that failure (`failure`). A
+   * reader told the view was deleted, or not shared, would go and ask its owner
+   * for nothing.
    */
   restate(found: Issue): Issue {
     const [, index] = found.path;
@@ -163,10 +174,7 @@ export class PanelReferenceLoads {
       typeof instance !== 'string'
     )
       return found;
-    const failure = this.failures.get(instance);
-    return failure === undefined
-      ? found
-      : panelFailure(index, instance, failure);
+    return this.failure(index, instance) ?? found;
   }
 
   private start(id: string, awaited: boolean): Promise<void> {
@@ -177,9 +185,7 @@ export class PanelReferenceLoads {
     const loading = this.resolve(id).then(
       reference => this.resolved(id, reference),
       (error: unknown) =>
-        gone(error)
-          ? this.resolved(id, null)
-          : this.unreadable(id, reasonOf(error)),
+        gone(error) ? this.resolved(id, null) : this.unreadable(id, error),
     );
     const settled = awaited
       ? loading
@@ -214,15 +220,15 @@ export class PanelReferenceLoads {
   }
 
   private failed(id: string, error: unknown): void {
-    this.failures.set(id, reasonOf(error));
+    this.failures.set(id, error);
     this.settled();
   }
 
   /** A read that failed for a reason that may pass; see `gone`. */
-  private unreadable(id: string, reason: string): void {
+  private unreadable(id: string, error: unknown): void {
     this.pending.delete(id);
     this.references.set(id, null);
-    this.failures.set(id, reason);
+    this.failures.set(id, error);
     this.settled();
   }
 }
@@ -239,8 +245,13 @@ export class PanelReferenceLoads {
  */
 function gone(error: unknown): boolean {
   if (isViewStoreError(error)) return error.code !== 'UNAVAILABLE';
+  return isViewCommandError(error) && !isUnregistered(error);
+}
+
+/** Whether `error` refuses a view whose definition the engine does not hold. */
+function isUnregistered(error: unknown): boolean {
   return (
     isViewCommandError(error) &&
-    error.issue.code !== 'view.definition.not-found'
+    error.issue.code === 'view.definition.not-found'
   );
 }

@@ -27,6 +27,7 @@ import {
   exactDecimalDiff,
   exactDecimalSum,
   isExactNumberText,
+  settleExact,
 } from '../model/values.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import {
@@ -178,12 +179,6 @@ function sumTerms(
     };
   }
   return { total: settleExact(exactDecimalSum(terms)), exact: true };
-}
-
-function settleExact(text: `${number}` | null): ExactTerm | null {
-  if (text === null) return null;
-  if (doubleHolds(text)) return Number(text);
-  return isExactNumberText(text) ? text : null;
 }
 
 /** A derived expression over one row's numbers; null where one is missing or a divisor is 0. */

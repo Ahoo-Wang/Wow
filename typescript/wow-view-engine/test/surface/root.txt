@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 475 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 478 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -49,6 +49,7 @@ type  BoxplotData
 type  BoxplotSpec
 type  BuiltinFieldKindId
 type  CachedDatasetEntry
+type  CachedDatasetList
 type  CalendarData
 type  CalendarDay
 type  CalendarSpec
@@ -110,8 +111,10 @@ type  DataViewConfigBase
 type  DataViewDefinition
 type  DatasetCatalog
 type  DatasetDirectoryEntry
+type  DatasetDirectoryList
 type  DatasetDuplicate
 type  DatasetFieldSpec
+type  DatasetMissing
 type  DatasetOverrides
 type  DatasetRefresh
 type  DatasetRegistrar

@@ -418,6 +418,7 @@ export {
 } from './runtime/define/enumOptions.js';
 export {
   type CachedDatasetEntry,
+  type CachedDatasetList,
   invalidateDatasetDirectoryCache,
   listDatasetsCached,
   resolveDatasetEntry,
@@ -432,10 +433,14 @@ export {
   probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
 } from './runtime/viewStoreCapabilities.js';
+export type {
+  DatasetDirectoryEntry,
+  DatasetDirectoryList,
+} from './runtime/datasetListing.js';
 export {
   type DatasetCatalog,
   type DatasetDuplicate,
-  type DatasetDirectoryEntry,
+  type DatasetMissing,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetRegistrar,
