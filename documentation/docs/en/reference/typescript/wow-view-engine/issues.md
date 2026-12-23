@@ -315,7 +315,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.link.label-empty` | A link needs a label. |
 | `dashboard.links.too-many` | A links panel holds at most {max} links. |
 | `dashboard.markdown.too-long` | A text panel holds at most {max} characters. |
-| `dashboard.panel.definition-unknown` | The data the analysis in this panel was built on is no longer available. |
+| `dashboard.panel.definition-unknown` | The data the analysis in this panel reads is not served here now. |
 | `dashboard.panel.failed` | The view this panel shows could not be opened. |
 | `dashboard.panel.id-duplicate` | Two panels share the id {id}. |
 | `dashboard.panel.id-empty` | A panel needs an id. |
@@ -334,7 +334,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.panel.unavailable` | The view this panel shows was deleted, or you do not have access to it. |
 | `dashboard.panel.unknown-kind` | This type of panel is not available. |
 | `dashboard.panel.view-undeclared` | “{definition}” has no view like the one this panel shows. |
-| `dashboard.panel.view-unknown` | The view this panel shows cannot be found in this application. |
+| `dashboard.panel.view-unknown` | The data the view in this panel reads is not served here now. |
 | `dashboard.panels.too-many` | A dashboard holds at most {max} panels. |
 | `dashboard.scope.unsupported` | A dashboard takes no outer condition: lock or hide its filters instead. |
 | `dashboard.shape.invalid` | This part of the dashboard is not in the expected shape. |
@@ -567,7 +567,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.failed.stream-not-resumable` | This data cannot be read to its end in this order; sort it another way or read fewer records. |
 | `runtime.query.failed.temporal-aggregation-unsupported` | {field} does not store its time as a date or a timestamp, so it cannot be grouped or measured by time. |
 | `runtime.query.failed.temporal-representation-required` | {field} is not stored as a known date or time, so a relative time cannot be asked of it. |
-| `runtime.query.failed.too-many-groups` | This summary has more groups than it may show and no order to choose them by; sort it, or raise its limit. |
+| `runtime.query.failed.too-many-groups` | This summary has more groups than it may show; set both a sort and a limit to show the first of them, or raise its limit. |
 | `runtime.query.failed.unknown-field` | The service does not know the field {field}. The view may be ahead of the data; remove the condition, column or group on it. |
 | `runtime.query.failed.unknown-property` | The service does not understand part of this query; it may be older than this view engine: {reason} |
 | `runtime.query.failed.unknown-type` | The service does not know an operator or metric this view uses; it may be older than this view engine: {reason} |
@@ -602,7 +602,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.config.too-large` | This view is too large to save: {size} KB, where the store keeps at most {max} KB. |
 | `view.create.forbidden` | You may not create views here. |
 | `view.definition.invalid` | The {id} definition has {issues} problem(s) and cannot be opened. |
-| `view.definition.not-found` | No definition named {id}. |
+| `view.definition.not-found` | No definition named {id} is served here now. |
+| `view.definition.unlisted` | No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs. |
 | `view.delete.failed` | This view could not be deleted. |
 | `view.delete.forbidden` | You may not delete this view; ask whoever owns it to remove it. |
 | `view.field.deprecated` | This view uses {field}, which its data source deprecates. |

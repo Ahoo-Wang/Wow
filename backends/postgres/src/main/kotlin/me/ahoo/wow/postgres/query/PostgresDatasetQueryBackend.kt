@@ -511,8 +511,9 @@ internal class PostgresDatasetQueryBackend(
                 null, is String, is Boolean, is BigDecimal -> value
                 is UUID -> value.toString()
                 is Int, is Long, is Short, is Byte -> BigDecimal.valueOf((value as Number).toLong())
-                is Double -> BigDecimal.valueOf(value)
-                is Float -> BigDecimal(value.toString())
+                // The double PostgreSQL compares a `real` as: its own shorter text is another number (#10638).
+                is Double, is Float -> (value as Number).toDouble().takeIf(Double::isFinite)?.let(BigDecimal::valueOf)
+                    ?: throw QueryExecutionException("Query result [${column.name}] must be finite.")
                 else -> throw QueryExecutionException(
                     "A sort value of type [${value.javaClass.simpleName}] has no cursor position.",
                 )

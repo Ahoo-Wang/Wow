@@ -315,7 +315,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.link.label-empty` | 链接需要一个标签。 |
 | `dashboard.links.too-many` | 链接面板最多放 {max} 个链接。 |
 | `dashboard.markdown.too-long` | 一段文字最多 {max} 个字符。 |
-| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据已经不可用了。 |
+| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据，这里现在没有提供。 |
 | `dashboard.panel.failed` | 这个面板显示的视图没能打开。 |
 | `dashboard.panel.id-duplicate` | 两个面板共用了 id {id}。 |
 | `dashboard.panel.id-empty` | 面板需要一个 id。 |
@@ -334,7 +334,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.panel.unavailable` | 这个面板显示的视图已被删除，或者你没有查看权限。 |
 | `dashboard.panel.unknown-kind` | 这种面板类型不可用。 |
 | `dashboard.panel.view-undeclared` | 「{definition}」里没有这个面板要显示的视图。 |
-| `dashboard.panel.view-unknown` | 这个面板要显示的视图在这个应用里找不到。 |
+| `dashboard.panel.view-unknown` | 这个面板显示的视图所用的数据，这里现在没有提供。 |
 | `dashboard.panels.too-many` | 一个仪表盘最多放 {max} 个面板。 |
 | `dashboard.scope.unsupported` | 仪表盘不接受外部条件：请改为锁定或隐藏它的筛选。 |
 | `dashboard.shape.invalid` | 仪表盘的这一部分不是预期的结构。 |
@@ -567,7 +567,7 @@ export type IssuePath = (string | number)[];
 | `runtime.query.failed.stream-not-resumable` | 按这个顺序没法一直读到底；换一种排序，或者少读一些记录。 |
 | `runtime.query.failed.temporal-aggregation-unsupported` | 「{field}」没有按日期或时间戳存时间，不能按时间分组或计算时间差。 |
 | `runtime.query.failed.temporal-representation-required` | 「{field}」存的不是已知的日期或时间，不能按相对时间筛选。 |
-| `runtime.query.failed.too-many-groups` | 这份汇总的分组超出了能显示的数量，又没有排序来决定显示哪些；请设置排序，或调大显示数量。 |
+| `runtime.query.failed.too-many-groups` | 这份汇总的分组超出了能显示的数量；要显示排在前面的，请同时设置排序与显示数量，否则请调大显示数量。 |
 | `runtime.query.failed.unknown-field` | 服务端不认识字段「{field}」。视图可能比数据新；去掉用到它的条件、列或维度。 |
 | `runtime.query.failed.unknown-property` | 服务端不认识这条查询的一部分，可能版本比视图引擎旧：{reason} |
 | `runtime.query.failed.unknown-type` | 服务端不认识这个视图用到的运算或指标，可能版本比视图引擎旧：{reason} |
@@ -602,7 +602,8 @@ export type IssuePath = (string | number)[];
 | `view.config.too-large` | 这个视图太大，存不下：{size} KB，上限是 {max} KB。 |
 | `view.create.forbidden` | 你不能在这里创建视图。 |
 | `view.definition.invalid` | {id} 定义有 {issues} 个问题，无法打开。 |
-| `view.definition.not-found` | 没有名为 {id} 的定义。 |
+| `view.definition.not-found` | 这里现在没有提供名为 {id} 的定义。 |
+| `view.definition.unlisted` | 清单里没有名为 {id} 的数据集，但 {services} 没有给出清单，它可能在那里。 |
 | `view.delete.failed` | 这个视图删不掉。 |
 | `view.delete.forbidden` | 你不能删除这个视图，请联系它的归属人。 |
 | `view.field.deprecated` | 这个视图用到了「{field}」，数据源已弃用它。 |

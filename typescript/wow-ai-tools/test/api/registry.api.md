@@ -9,6 +9,8 @@ import { AnalysisViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { Context } from 'react';
 import { DashboardRuntime } from '@ahoo-wang/wow-view-engine';
 import { FilterNode } from '@ahoo-wang/wow-view-engine';
+import { Issue } from '@ahoo-wang/wow-view-engine';
+import { QueryStatus } from '@ahoo-wang/wow-view-engine';
 import { ReactElement } from 'react';
 import { ReactNode } from 'react';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
@@ -326,6 +328,13 @@ export interface FormToolHandle {
 }
 
 // @public
+export interface HostDatasetList {
+    // (undocumented)
+    readonly datasets: readonly HostDatasetSummary[];
+    readonly missing?: readonly string[];
+}
+
+// @public
 export interface HostDatasetSummary {
     // (undocumented)
     readonly description?: string;
@@ -433,6 +442,11 @@ export interface SurfaceBindingBase {
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => {
+        readonly status: QueryStatus;
+        readonly error: Issue | null;
+        readonly cut?: number;
+    };
 }
 
 // @public
@@ -479,7 +493,7 @@ export interface ToolHostContext {
     // (undocumented)
     readonly engine?: ViewEngine;
     // (undocumented)
-    readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<HostDatasetList>;
     // (undocumented)
     readonly router?: ViewRouter;
     // (undocumented)

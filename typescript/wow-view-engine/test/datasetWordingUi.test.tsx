@@ -119,14 +119,16 @@ async function setup(
   await new DatasetResources(engine, {
     catalogs: {
       list: () =>
-        Promise.resolve([
-          {
-            context: 'analytics',
-            dataset: 'order_wide',
-            title: 'Orders',
-            version: 'sha256:1',
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+          ],
+        }),
       source: () => sourceOf(descriptor()),
       wordings,
       ...(overrides ? { overrides: () => overrides } : {}),
@@ -223,20 +225,22 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-            {
-              context: 'analytics',
-              dataset: 'returns_wide',
-              title: 'Returns',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+              {
+                context: 'analytics',
+                dataset: 'returns_wide',
+                title: 'Returns',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () => Promise.resolve(new Map()),
@@ -429,6 +433,12 @@ describe('the wording tab of the view manager (D91)', () => {
           city: '城市',
           dropped_label: '已删列',
           dropped_spec: { label: '已删规格', sortable: false },
+          dropped_items: {
+            elements: {
+              sku: '货号',
+              state: { options: { USED: '旧', NEW: '新' } },
+            },
+          },
           dropped_hidden: false,
         },
       },
@@ -459,6 +469,18 @@ describe('the wording tab of the view manager (D91)', () => {
           channel: { position: 2 },
           dropped_label: '已删列',
           dropped_spec: { label: '已删规格', sortable: false },
+          // The values of a category as a list, which keeps their order (#10475).
+          dropped_items: {
+            elements: {
+              sku: '货号',
+              state: {
+                options: [
+                  ['USED', '旧'],
+                  ['NEW', '新'],
+                ],
+              },
+            },
+          },
           dropped_hidden: false,
         },
       },
@@ -486,14 +508,16 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -598,14 +622,16 @@ describe('the wording tab of the view manager (D91)', () => {
       onError,
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -673,6 +699,14 @@ describe('the wording tab of the view manager (D91)', () => {
       sortable: false,
       options: { online: '线上', store: '门店' },
     };
+    // The values as a list: a store may order an object's keys itself (#10475).
+    const saved = {
+      ...narrowed,
+      options: [
+        ['online', '线上'],
+        ['store', '门店'],
+      ],
+    };
     const storedMap = new Map<
       string,
       { wording: DatasetOverrides; revision: string }
@@ -680,7 +714,7 @@ describe('the wording tab of the view manager (D91)', () => {
     const set = vi.fn(
       (dataset: string, wording: DatasetOverrides, revision: string) => {
         const next = String(Number(revision) + 1);
-        storedMap.set(dataset, { wording, revision: next });
+        storedMap.set(dataset, { wording: jsonb(wording), revision: next });
         return Promise.resolve(next);
       },
     );
@@ -692,14 +726,16 @@ describe('the wording tab of the view manager (D91)', () => {
       await new DatasetResources(engine, {
         catalogs: {
           list: () =>
-            Promise.resolve([
-              {
-                context: 'analytics',
-                dataset: 'order_wide',
-                title: 'Orders',
-                version: 'sha256:1',
-              },
-            ]),
+            Promise.resolve({
+              datasets: [
+                {
+                  context: 'analytics',
+                  dataset: 'order_wide',
+                  title: 'Orders',
+                  version: 'sha256:1',
+                },
+              ],
+            }),
           source: () => sourceOf(descriptor()),
           overrides: () => ({ fields: { channel: narrowed } }),
           wordings: {
@@ -739,7 +775,7 @@ describe('the wording tab of the view manager (D91)', () => {
       ),
     );
     expect(set.mock.calls[0][1].fields?.channel).toStrictEqual({
-      ...narrowed,
+      ...saved,
       hidden: true,
       position: 0,
     });
@@ -789,7 +825,7 @@ describe('the wording tab of the view manager (D91)', () => {
       ),
     );
     const restoredSpec = set.mock.calls[1][1].fields?.channel;
-    expect(restoredSpec).toStrictEqual({ ...narrowed, position: 0 });
+    expect(restoredSpec).toStrictEqual({ ...saved, position: 0 });
     expect('hidden' in (restoredSpec as object)).toBe(false);
     const restoredField = (
       second.definitions.get(ID) as DataViewDefinition
@@ -878,7 +914,9 @@ describe('the wording tab of the view manager (D91)', () => {
       await new DatasetResources(engine, {
         catalogs: {
           list: () =>
-            Promise.resolve([{ context: 'analytics', dataset: 'order_wide' }]),
+            Promise.resolve({
+              datasets: [{ context: 'analytics', dataset: 'order_wide' }],
+            }),
           source: () => sourceOf(descriptor()),
           wordings: {
             list: () => Promise.resolve(new Map(stored && [[ID, stored]])),

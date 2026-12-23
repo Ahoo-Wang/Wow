@@ -73,6 +73,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.time.Duration
 
 /**
@@ -462,6 +463,25 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
         ).first()
         record.has("events").assert().isFalse()
         record.path("aggregateId").stringValue().assert().isEqualTo("o2")
+        Unit
+    }
+
+    @Test
+    fun `a commit's numbers read as committed, whatever the projection keeps beside its events`() = blocking {
+        // A trailing zero, and more digits than a double holds.
+        val body = """{"total":2.50,"weight":12345678901234567890.123456789}"""
+        val fixture = given(listOf(stream("n1", 1, T0, listOf(event("OrderCreated", body)))))
+        listOf(
+            Projection(),
+            Projection(include = listOf(EVENTS)),
+            Projection(exclude = listOf(QueryField("commandId"))),
+        ).forEach { projection ->
+            val stored = fixture.list(ListQuery(MatchAllFilter, projection, limit = 1)).single()
+                .path("events").path(0).path("body")
+            listOf(stored.path("total"), stored.path("weight")).map { it.decimalValue() }
+                .assert().describedAs("$projection")
+                .containsExactly(BigDecimal("2.50"), BigDecimal("12345678901234567890.123456789"))
+        }
         Unit
     }
 

@@ -172,6 +172,7 @@ function makeDatasetsState(
   return {
     datasets,
     duplicates: [],
+    missing: [],
     status: 'success',
     error: null,
     refresh: vi.fn(),

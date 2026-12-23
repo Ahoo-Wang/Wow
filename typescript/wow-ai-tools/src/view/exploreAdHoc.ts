@@ -20,7 +20,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
-import type { SurfaceRegistrationEntry } from './types.js';
+import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { configBlankRefusal, configFiltersRefusal } from './filterMembers.js';
@@ -50,6 +50,7 @@ import {
 } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
+import { unknownDefinition } from './unknownDefinition.js';
 import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 export interface OpenAdHocOptions {
@@ -66,6 +67,7 @@ export async function handleOpenAdHoc(
   targetDefinitionId: string | undefined,
   adHoc: Record<string, unknown>,
   signal: AbortSignal,
+  host: ToolHostContext,
   options?: OpenAdHocOptions,
 ): Promise<ToolJsonObject> {
   const activeDefId = entry?.binding.runtime.definition.id;
@@ -84,17 +86,17 @@ export async function handleOpenAdHoc(
     const dataDefIds = [...engine.definitions.values()]
       .filter(d => d.kind === 'data')
       .map(d => d.id);
-    return toolError(
-      'not_found',
-      `Data view definition "${defId}" was not found.`,
-      {
-        availableDefinitionIds: dataDefIds,
-        hint:
-          dataDefIds.length > 0
-            ? `Choose targetDefinitionId from availableDefinitionIds (${dataDefIds.slice(0, 10).join(', ')}).`
-            : 'No data view definitions are registered in ViewEngine.',
-      },
-    );
+    const message = `Data view definition "${defId}" was not found.`;
+    const extra = {
+      availableDefinitionIds: dataDefIds,
+      hint:
+        dataDefIds.length > 0
+          ? `Choose targetDefinitionId from availableDefinitionIds (${dataDefIds.slice(0, 10).join(', ')}).`
+          : 'No data view definitions are registered in ViewEngine.',
+    };
+    return def
+      ? toolError('not_found', message, extra)
+      : unknownDefinition(host, defId, message, extra);
   }
   const rawConfig = adHoc.config as Record<string, unknown>;
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);

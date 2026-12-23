@@ -19,6 +19,7 @@ import {
   pastNumbers,
   pastSafe,
   type TextNumbers,
+  undeclaredNumbers,
 } from './exactJson.js';
 
 /**
@@ -55,7 +56,10 @@ export function numberMarkAt(
   for (const name of path.split('.')) {
     const next = new Set<TextNumbers>();
     for (const each of at) {
-      for (const member of membersOf(each, name)) next.add(member);
+      for (const member of membersOf(each, name)) {
+        // What no schema describes is no field a query names.
+        if (member !== undeclaredNumbers) next.add(member);
+      }
     }
     at = [...next];
     if (at.length === 0) return undefined;

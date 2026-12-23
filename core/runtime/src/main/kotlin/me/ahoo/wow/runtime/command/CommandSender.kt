@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.currentCoroutineContext
+import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -110,6 +112,9 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
             ),
         )
     }
+
+    /** Where the id of an aggregate of [type] comes from, as its contract says; null for a type of no contract. */
+    internal fun idSourceOf(type: AggregateType): AggregateIdSource? = contracts.aggregateOf(type)?.idSource
 
     /**
      * The full type name of [command], as the contracts give its class; a system command a saga sends by its system

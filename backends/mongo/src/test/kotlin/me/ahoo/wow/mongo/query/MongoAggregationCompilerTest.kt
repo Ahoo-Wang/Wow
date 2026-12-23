@@ -52,7 +52,10 @@ import java.math.BigDecimal
 class MongoAggregationCompilerTest {
     private val schema = MongoQueryTestSchemas.SCHEMA
 
-    private fun pipeline(query: AggregationQuery, limit: Int? = query.limit): List<Bson> {
+    private fun pipeline(
+        query: AggregationQuery,
+        limit: Int? = query.limit ?: AggregationQuery.DEFAULT_LIMIT,
+    ): List<Bson> {
         val admitted = QueryAdmission.Trusted.aggregate(query, schema)
         return MongoAggregationCompiler.compile(admitted, limit)
     }
@@ -399,6 +402,20 @@ class MongoAggregationCompilerTest {
         // Past 34 digits no Decimal128 holds it: its double, as before.
         condition(BigDecimal("1234567890123456789012345678901234567")).assert()
             .contains("""{"${'$'}numberDecimal": "1.2345678901234568E+36"}""")
+    }
+
+    @Test
+    fun `a plain field's sum and average evaluate the field's value once for a record`() {
+        listOf(AggregationFunction.SUM, AggregationFunction.AVG).forEach { function ->
+            val query = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                metrics = listOf(AggregationMetric.Numeric(function, AggregationExpression.Field(QUANTITY), "metric")),
+            )
+            val group = pipeline(query).map { it.toBsonDocument() }.first { "\$group" in it }.getDocument("\$group")
+            // The value of a field that may hold an array filters it: one filter is one evaluation.
+            group.getDocument("metric").toJson().split("\$filter").size.dec().assert()
+                .describedAs(function.name).isEqualTo(1)
+        }
     }
 
     private companion object {

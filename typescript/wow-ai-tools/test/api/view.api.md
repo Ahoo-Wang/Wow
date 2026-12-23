@@ -11,7 +11,9 @@ import { DataViewConfig } from '@ahoo-wang/wow-view-engine';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { FieldDefinition } from '@ahoo-wang/wow-view-engine';
 import { FilterNode } from '@ahoo-wang/wow-view-engine';
+import { Issue } from '@ahoo-wang/wow-view-engine';
 import { Manifest } from '@ahoo-wang/wow-client';
+import { QueryStatus } from '@ahoo-wang/wow-view-engine';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
 import { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
 import { RecordData } from '@ahoo-wang/wow-view-engine';
@@ -488,6 +490,13 @@ export interface FormToolHandle {
 }
 
 // @public
+export interface HostDatasetList {
+    // (undocumented)
+    readonly datasets: readonly HostDatasetSummary[];
+    readonly missing?: readonly string[];
+}
+
+// @public
 export interface HostDatasetSummary {
     // (undocumented)
     readonly description?: string;
@@ -761,6 +770,11 @@ export interface SurfaceBindingBase {
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => {
+        readonly status: QueryStatus;
+        readonly error: Issue | null;
+        readonly cut?: number;
+    };
 }
 
 // @public
@@ -836,7 +850,7 @@ export interface ToolHostContext {
     // (undocumented)
     readonly engine?: ViewEngine;
     // (undocumented)
-    readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<HostDatasetList>;
     // (undocumented)
     readonly router?: ViewRouter;
     // (undocumented)
@@ -904,6 +918,7 @@ export interface ViewInspectBase {
     };
     // (undocumented)
     readonly targets: readonly ViewInspectTargetSummary[];
+    readonly viewListing?: ToolJsonObject;
     // (undocumented)
     readonly views?: readonly ViewInspectViewEntry[];
 }

@@ -55,7 +55,7 @@ const READS = [
           ),
         ask: (signal?: AbortSignal) =>
           listDatasetsCached(fetcher as never, signal ? { signal } : {}).then(
-            entries => entries.length,
+            ({ datasets }) => datasets.length,
           ),
       };
     },

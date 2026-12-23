@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -38,9 +39,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The [Sink] of one aggregate type into ClickHouse: each record one row of the
- * [schema]'s target table ([ClickHouseSinkSchema.target], [ClickHouseRows]), from which ClickHouse's materialized
- * views fill the current state and the events.
+ * The [Sink] of one aggregate type into ClickHouse: each record, its state included ([StateSink]), one row of the
+ * [schema]'s target table ([ClickHouseSinkSchema.target], [ClickHouseRows]), whose views fill the state and the events.
  *
  * - **Batches**: the sink subscription hands [write] the records of every aggregate's commits waiting together, at
  *   most [maxBatch] ([batchSize]): their runs, each aggregate's in version order ([Sink.maxBatch]). A write splits
@@ -100,7 +100,7 @@ class ClickHouseSink internal constructor(
     private val includeClientFacts: Boolean = false,
     /** Whether the database's `wow_catalog` was guarded ([guardCatalog]): once a node. */
     private val catalogGuarded: AtomicBoolean = AtomicBoolean(false),
-) : Sink, AccessStamps, PreparableSink {
+) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
     private val stampSeq = AtomicLong(0L)

@@ -278,6 +278,38 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         (refused as QueryRequestException).violation.assert().isEqualTo(QueryViolation.TooManyGroups(2))
         orders.aggregate(byCity(3)).map { it.path("city").stringValue() }
             .assert().containsExactly("Beijing", "Hangzhou", "Shanghai")
+        // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut.
+        val many = labelled((0..AggregationQuery.DEFAULT_LIMIT).map { "g${100 + it}" to "label" })
+        fun sorted(group: AggregationGroup, by: String, limit: Int? = null, without: String = "none") =
+            AggregationQuery.builder()
+                .filter(NotEqualFilter(QueryField(ID), without))
+                .group(group)
+                .count("count")
+                .sortDesc(by)
+                .apply { limit?.let(::limit) }
+                .build()
+        // By the storage, and by the core, which orders by a metric itself after a dense fill it computes.
+        listOf(
+            AggregationGroup.Terms(QueryField(ID), "group"),
+            AggregationGroup.DateHistogram(
+                CREATED_AT,
+                "group",
+                AggregationDateUnit.DAY,
+                timeZone = "UTC",
+                dense = true,
+            ),
+        ).forEach { group ->
+            listOf("group", "count").forEach { by ->
+                val label = "${group.javaClass.simpleName} by $by"
+                val cut = runCatching { many.aggregate(sorted(group, by)) }.exceptionOrNull()
+                (cut as? QueryRequestException)?.violation.assert().describedAs(label)
+                    .isEqualTo(QueryViolation.TooManyGroups(AggregationQuery.DEFAULT_LIMIT))
+                many.aggregate(sorted(group, by, without = "g100")).assert().describedAs("$label, whole")
+                    .hasSize(AggregationQuery.DEFAULT_LIMIT)
+                many.aggregate(sorted(group, by, AggregationQuery.DEFAULT_LIMIT)).assert()
+                    .describedAs("$label, a top N").hasSize(AggregationQuery.DEFAULT_LIMIT)
+            }
+        }
         Unit
     }
 

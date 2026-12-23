@@ -20,12 +20,18 @@ import type {
   WowCatalogScope,
   WowTool,
 } from '../core/contract.js';
-import { isSystemInstanceId } from '@ahoo-wang/wow-view-engine';
+import {
+  isSystemInstanceId,
+  isViewCommandError,
+} from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
-import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type { ViewEngine, ViewListing } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { missingServices } from './hostDatasets.js';
+import { viewListingFields, viewListingWarnings } from './viewListing.js';
 import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { missingListingNote } from '../core/textUtils.js';
 import {
   describeViewSchemaPayload,
   summarizeDefinition,
@@ -42,6 +48,8 @@ import {
 
 const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
+/** How many definitions are asked for their views when none is named. */
+const MAX_LISTED_DEFINITIONS = 5;
 const CATALOG_SCOPES = [
   'all',
   'definitions',
@@ -165,6 +173,21 @@ function matchesKeyword(
   );
 }
 
+/**
+ * The views of one definition. A definition the engine refuses, one it does
+ * not know included, takes only its own views with it.
+ */
+function listViewsOf(
+  engine: ViewEngine,
+  definitionId: string,
+  signal: AbortSignal,
+): Promise<ViewListing> {
+  return engine.list(definitionId, { signal }).catch((error: unknown) => {
+    if (!isViewCommandError(error)) throw error;
+    return { items: [], failed: error.issue };
+  });
+}
+
 async function executeCatalogList(
   deps: CatalogToolDeps,
   args: Readonly<Record<string, unknown>>,
@@ -198,6 +221,7 @@ async function executeCatalogList(
     );
   }
   const out: Record<string, ToolJsonValue> = { ok: true, scope };
+  const warnings: string[] = [];
 
   if (
     engine &&
@@ -233,9 +257,22 @@ async function executeCatalogList(
     }
   }
 
-  if ((scope === 'all' || scope === 'datasets') && hostCtx.listDatasets) {
-    const listed = await hostCtx.listDatasets();
-    out.datasets = listed
+  const listed =
+    scope === 'all' || scope === 'datasets'
+      ? await hostCtx.listDatasets?.()
+      : undefined;
+  // A dataset is a definition, too, and has views.
+  const missing =
+    scope === 'definitions' || scope === 'views'
+      ? await missingServices(hostCtx)
+      : (listed?.missing ?? []);
+  if (missing === 'unread')
+    warnings.push(
+      'The list of datasets could not be read: some may exist that are not in this list.',
+    );
+  else if (missing.length > 0) warnings.push(missingListingNote(missing));
+  if (listed) {
+    out.datasets = listed.datasets
       .filter(item => (!tag ? true : (item.tags ?? []).includes(tag)))
       .filter(item =>
         matchesKeyword(keyword, [
@@ -269,17 +306,27 @@ async function executeCatalogList(
   }
 
   if (engine && (scope === 'views' || (scope === 'all' && definitionId))) {
+    const all = [...engine.definitions.keys()];
     const targetDefs = definitionId
       ? [definitionId]
-      : [...engine.definitions.keys()].slice(0, 5);
+      : all.slice(0, MAX_LISTED_DEFINITIONS);
+    const failed: { definitionId: string; code: string }[] = [];
+    const cut: { definitionId: string; at: number }[] = [];
+    const beyondLimit: { definitionId: string; found: number }[] = [];
     const views: ToolJsonObject[] = [];
     for (const defId of targetDefs) {
-      if (!engine.definitions.has(defId)) continue;
-      const listing = await engine.list(defId, { signal: ctx.signal });
+      const listing = await listViewsOf(engine, defId, ctx.signal);
+      if (listing.failed)
+        failed.push({ definitionId: defId, code: listing.failed.code });
+      if (listing.cut !== undefined)
+        cut.push({ definitionId: defId, at: listing.cut });
+      const definition = engine.definitions.get(defId);
+      if (!definition) continue;
       const permissions = engine.permissions(defId);
-      const definition = engine.definitions.get(defId)!;
       const words = (text: Parameters<typeof resolveText>[0]) =>
         resolveText(text, deps.textWords, hostCtx.textWords, engine);
+      const held = views.length;
+      let found = 0;
       for (const summary of listing.items) {
         const title = safeListedTitle(
           words(summary.title),
@@ -288,6 +335,8 @@ async function executeCatalogList(
           words(definition.title),
         );
         if (!matchesKeyword(keyword, [summary.id, title, defId])) continue;
+        found += 1;
+        if (views.length >= limit) continue;
         views.push(
           toToolJsonObject({
             id: summary.id,
@@ -305,11 +354,18 @@ async function executeCatalogList(
             },
           }),
         );
-        if (views.length >= limit) break;
       }
-      if (views.length >= limit) break;
+      if (views.length - held < found)
+        beyondLimit.push({ definitionId: defId, found });
     }
-    out.views = views;
+    const gaps = {
+      notAsked: definitionId ? [] : all.slice(MAX_LISTED_DEFINITIONS),
+      failed,
+      cut,
+      beyondLimit,
+    };
+    Object.assign(out, { views }, viewListingFields(gaps));
+    warnings.push(...viewListingWarnings(gaps));
   }
 
   const protocolScopes = new Set<string>([
@@ -333,10 +389,12 @@ async function executeCatalogList(
     });
   }
 
-  return applyOutputBudget(
+  const budgeted = applyOutputBudget(
     resolveJsonText(toToolJsonObject(out), resolver) as ToolJsonObject,
     maxBytes,
   );
+  // Said after the cut: the budget halves every list, this one too.
+  return warnings.length > 0 ? { ...budgeted, warnings } : budgeted;
 }
 
 /** Creates the `catalog_discover` read-only progressive discovery tool. */
@@ -374,7 +432,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         typeof args.definitionId === 'string' ? args.definitionId : undefined;
 
       if (action === 'view_schema') {
-        const schemaResult = describeViewSchemaPayload(
+        const schemaResult = await describeViewSchemaPayload(
           definitionId,
           engine,
           deps.registry,

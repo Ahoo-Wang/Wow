@@ -7,7 +7,7 @@ Three ways to read, by what the screen needs:
 | One aggregate, now, at a version or a time, or right after a command | `<Aggregate>StateClient` | `GET /{context}/{aggregate}/{id}/state` |
 | Many aggregates: filter, sort, page, count, aggregate | `<Aggregate>SnapshotQueryClient` | `POST /{context}/{aggregate}/snapshot/query` |
 | An aggregate's history: its commits and their events | `<Aggregate>EventQueryClient` | `POST /{context}/{aggregate}/events/query` |
-| A wide or warehouse table the service publishes | `DatasetClient` (`list()`, `dataset(context, name)`) | `GET /wow/dataset`, then its query route |
+| A wide or warehouse table the service publishes | `DatasetClient` (`list()`, `dataset(context, name)`; behind a BFF that merges several services, `fromEntry(entry)`, and name the services `list()` answers as `missing`: their datasets may exist) | `GET /wow/dataset`, then its query route |
 
 ## State reads
 
@@ -41,7 +41,7 @@ const page = await orders.paged(
 - **Projection:** a query written with a literal `projection: { include: ['state.status', 'aggregateId'] }` answers records typed to those paths (`Projected`); built by a factory or with `exclude` only, it answers whole records.
 - **Totals:** `paged` counts its total `'bounded'` by default (exact up to the server's limit); the query's `total` (`'exact' | 'bounded' | 'none'`; `pagedQuery({ …, total })`) chooses, and the page's `exact` says whether its `total` is exact. An exact total over HTTP is refused unless the service allows it.
 - **Cursor:** `cursor(cursorQuery({ … }))` answers `nextCursor`; pass it back unchanged with the same sort. Prefer it to deep `paged` pages.
-- **Aggregation:** `aggregate(aggregation.query({ groupBy: [aggregation.terms('state.status', 'status')], metrics: [aggregation.count('orders')] }))`; `aggregation.query()` admits the whole query against the server's rules where it is built. The events model has no aggregation over HTTP unless its descriptor says so.
+- **Aggregation:** `aggregate(aggregation.query({ groupBy: [aggregation.terms('state.status', 'status')], metrics: [aggregation.count('orders')] }))`; `aggregation.query()` admits the whole query against the server's rules where it is built. One that does not name both a `sort` and a `limit` is refused, not cut, when it has more groups than its limit, 100 when it names none (`wow.query.too-many-groups`). The events model has no aggregation over HTTP unless its descriptor says so.
 - **Streams:** `stream(query)` reads a list as server-sent events and resumes where the server cut it (`Last-Event-ID`); `options.resume` tunes it, `false` turns it off. Its `limit` counts every record read.
 
 ## What the backend admits: the descriptor
@@ -56,4 +56,4 @@ A dataset's client (`DatasetClient.dataset(context, dataset)`, no marks given) r
 
 ## Refusals
 
-A refused query is a `WowProblemError` with `code` `wow.query.invalid` or `wow.query.malformed` and `violations`, each with a `code` from `QueryErrorCodes` (`@ahoo-wang/wow-client/dsl`: `UNSUPPORTED_CAPABILITY`, `UNKNOWN_FIELD`, …), a `path` and a `message`; the list only grows, so fall back to `detail`. `wow.query.busy` (429) means back off by `Retry-After`; `wow.query.timeout` (504) a query too heavy for the budget; `wow.query.dataset-unavailable` (409) a dataset being revised.
+A refused query is a `WowProblemError` with `code` `wow.query.invalid`, `wow.query.malformed` or `wow.query.too-many-groups` and `violations`, each with a `code` from `QueryErrorCodes` (`@ahoo-wang/wow-client/dsl`: `UNSUPPORTED_CAPABILITY`, `UNKNOWN_FIELD`, …), a `path` and a `message`; the list only grows, so fall back to `detail`. `wow.query.busy` (429) means back off by `Retry-After`; `wow.query.timeout` (504) a query too heavy for the budget; `wow.query.dataset-unavailable` (409) a dataset being revised.

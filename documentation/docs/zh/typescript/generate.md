@@ -231,11 +231,11 @@ export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValid
 | 成员、`'*'` | 对象按名字的成员；`'*'` 是数组的每一项和映射的每个值 | `{ lines: { '*': { amount: true } } }` |
 | `() => marks` | 只在值到达那里时才读取的标记：递归类型的标记 | `const tree: TextNumbers = { amount: true, children: { '*': () => tree } }` |
 | `textNumbersOr(marks)` | 精确数字，或以 `marks` 标记的对象或数组，取决于值是哪一种 | `decimal \| { amount: decimal }` 用 `textNumbersOr({ amount: true })` |
-| `textNumbersBy(member, cases)` | 按对象成员 `member` 的字符串值选择该对象的标记 | `textNumbersBy('kind', { decimal: { amount: true } })` |
+| `textNumbersBy(member, cases)` | 按对象成员 `member` 的字符串值选择该对象的标记；`'*'` 一项标记其余的 | `textNumbersBy('kind', { decimal: { amount: true } })` |
 
 有两类值没有自己的标记（聚合查询中以带标记的字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，即该字段的一个值，与该字段一样按文本读取，在元素之下也是如此，所以两个分组不会读成同一个键）：
 
-- 命令结果的 `results` 是服务自己的值，Manifest 没有给出它们的 schema：命令在其中返回的 `Long` 或 `BigDecimal`，在 JavaScript 的 `number` 装得下时以 `number` 到达，装不下时（超出 ±(2^53 − 1) 的整数，或 double 装不下的小数）以其数字文本（`string`）到达。请把这样的值按 `number | string` 读，或者以字符串返回。拒绝的 `extensions` 也是这样，无论它在结果的 `error` 里还是在 problem 里。
+- 命令结果的 `results` 是服务自己的值，Manifest 没有给出它们的 schema：命令在其中返回的 `Long` 或 `BigDecimal`，在 JavaScript 的 `number` 装得下时以 `number` 到达，装不下时（超出 ±(2^53 − 1) 的整数，或 double 装不下的小数）以其数字文本（`string`）到达。请把这样的值按 `number | string` 读，或者以字符串返回。拒绝的 `extensions` 也是这样，无论它在结果的 `error` 里还是在 problem 里；快照的 `schedules` 里规则的 `epochMillis` 与 `millis`，以及事件 `wow.schedule.ScheduleSet` 的 `rule` 与 `command` 也是。
 - 聚合查询中计算得出的指标值：平均值、百分位数或表达式上的指标，结果超出 `number` 能表示的范围时会被取整。对精确字段取 `min`、`max` 或 `sum`，在 `number` 装得下时是 `number`，装不下时为其数字文本（[查询快照](./queries#query-snapshots)）。
 
 Kotlin 的 `Double` 或 `Float` 是 `number`。持有非数或无穷的值以字符串 `"NaN"`、`"Infinity"` 或 `"-Infinity"` 到达，与 Wow 的 JSON 写出的一样（[JSON 值](../reference/json-values)），尽管它的类型写着 `number`：可能持有这类值的字段要检查 `typeof value === 'string'`。为一个状态很少持有的值放宽每个 double，会让每个调用方都多一层负担。

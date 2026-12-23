@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.schedule
 
+import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.aggregate.AggregateIdSource.ASSIGNED
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
@@ -98,7 +100,9 @@ internal object ScheduleOpsFixtures {
         }
     }
 
-    fun stockModel(): AggregateModel<StockState> = aggregate(SHOP, "stock") {
+    /** The stock, its id its owner's when [ids] says so. */
+    fun stockModel(ids: AggregateIdSource = ASSIGNED): AggregateModel<StockState> = aggregate(SHOP, "stock") {
+        id(ids)
         initial { StockState() }
         lifecycle()
         decide<ReceiveStock>(Creation.ALLOWED) { _, body ->
@@ -124,7 +128,7 @@ internal object ScheduleOpsFixtures {
         }
     }
 
-    fun manifest(): Manifest = Manifest(
+    fun manifest(stockIds: AggregateIdSource = ASSIGNED): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
                 SHOP,
@@ -160,6 +164,7 @@ internal object ScheduleOpsFixtures {
                         events = listOf(
                             EventManifest("StockReceived", schema = Manifest.schemaRef("StockReceived")),
                         ),
+                        idSource = stockIds,
                     ),
                 ),
             ),
@@ -178,8 +183,8 @@ internal object ScheduleOpsFixtures {
         ),
     )
 
-    fun billingContracts(): ContractDirectory = ContractDirectory(
-        manifest(),
+    fun billingContracts(ids: AggregateIdSource = ASSIGNED): ContractDirectory = ContractDirectory(
+        manifest(ids),
         listOf(
             ManifestFragment(
                 "billing-api",
@@ -198,6 +203,7 @@ internal object ScheduleOpsFixtures {
                                             creation = Creation.ALLOWED,
                                         ),
                                     ),
+                                    idSource = ids,
                                 ),
                             ),
                         ),

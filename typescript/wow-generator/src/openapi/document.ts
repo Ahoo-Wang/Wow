@@ -25,10 +25,8 @@ export interface OpenApiDocument {
   /** Its components, if it has any. */
   readonly components?: Components;
   /**
-   * Every operation with its method and path, the path item's parameters
-   * merged into its own (an operation's parameter overrides the path item's
-   * one of the same name and location), ordered by operation id, then path,
-   * then method.
+   * Every operation with its method, its path and the parameters the path
+   * item holds for it, ordered by operation id, then path, then method.
    */
   readonly endpoints: readonly OperationEndpoint[];
 }
@@ -42,6 +40,6 @@ export function openApiDocument(openAPI: OpenAPI): OpenApiDocument {
   return {
     openAPI,
     components: openAPI.components,
-    endpoints: extractOperationEndpoints(openAPI.paths, openAPI.components),
+    endpoints: extractOperationEndpoints(openAPI.paths),
   };
 }

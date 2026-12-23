@@ -180,6 +180,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;
@@ -1172,7 +1173,7 @@ export function datasetBindings(served: readonly DatasetResource[], input: Datas
 
 // @public
 interface DatasetCatalog {
-    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    list(options?: ReadOptions): Promise<DatasetDirectoryList>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
@@ -1186,12 +1187,20 @@ interface DatasetDirectoryEntry {
     dataset: string;
     // (undocumented)
     description?: string;
+    path?: string;
     // (undocumented)
     tags?: readonly string[];
     // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
+}
+
+// @public
+interface DatasetDirectoryList {
+    // (undocumented)
+    datasets: readonly DatasetDirectoryEntry[];
+    missing?: readonly string[];
 }
 
 // @public
@@ -1206,6 +1215,14 @@ interface DatasetDuplicate {
 // @public
 interface DatasetFieldSpec extends FieldSpec {
     position?: number;
+}
+
+// @public
+interface DatasetMissing {
+    catalog: number;
+    // (undocumented)
+    kind: 'upstream';
+    upstream: string;
 }
 
 // @public
@@ -1247,6 +1264,7 @@ export interface DatasetPlazaProps {
 interface DatasetRefresh {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
+    missing: readonly DatasetMissing[];
 }
 
 // @public
@@ -1291,6 +1309,7 @@ interface DatasetsState {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
     error: Issue | null;
+    missing: readonly DatasetMissing[];
     refresh(): void;
     status: QueryStatus;
 }
@@ -1846,6 +1865,7 @@ const enCatalogue: {
     'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
+    'label.dataset.missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -2180,6 +2200,7 @@ const enCatalogue: {
     'label.panel.way-out.widen': string;
     'label.panel.way-out.author': string;
     'label.panel.way-out.dashboard': string;
+    'label.panel.way-out.unserved': string;
     'label.panel.way-out.retry': string;
     'label.panel.retry': string;
     'label.panel.finding': string;
@@ -3260,6 +3281,7 @@ const enCatalogue: {
     'view.create.forbidden': string;
     'view.definition.invalid': string;
     'view.definition.not-found': string;
+    'view.definition.unlisted': string;
     'view.changeAudience.failed': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;
@@ -4920,6 +4942,7 @@ interface MountedSurfaceBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => Pick<ViewListState, 'status' | 'error' | 'cut'>;
 }
 
 // @public
@@ -6196,9 +6219,15 @@ interface SurfaceExploreBridge {
 // @public
 interface SurfaceHostContextData {
     readonly engine?: ViewEngine;
-    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
     readonly router?: ViewRouter;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+interface SurfaceHostDatasetList {
+    readonly datasets: readonly SurfaceHostDatasetSummary[];
+    readonly missing?: readonly string[];
 }
 
 // @public
@@ -8557,11 +8586,9 @@ export interface WowViewAppOptions {
 }
 
 // @public
-export interface WowViewAppReady {
+export interface WowViewAppReady extends DatasetRefresh {
     // (undocumented)
     readonly capabilities: ViewStoreCapabilitiesSnapshot | null;
-    // (undocumented)
-    readonly datasets: readonly DatasetResource[];
     // (undocumented)
     readonly storeTier: WowViewStoreTier;
 }

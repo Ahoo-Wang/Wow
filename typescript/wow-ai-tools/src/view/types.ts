@@ -12,6 +12,7 @@
  */
 
 import type { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
+import type { HostDatasetList } from './hostDatasets.js';
 import type {
   CommandFormOpener,
   ToolConfirmDecision,
@@ -23,6 +24,8 @@ import type {
 import type {
   AnalysisViewConfig,
   FilterNode,
+  Issue,
+  QueryStatus,
   RecordData,
   RecordKey,
   RecordViewConfig,
@@ -217,6 +220,15 @@ export interface SurfaceBindingBase {
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Optional provider listing presets and saved views for this surface's definition. */
   readonly listViews?: () => readonly ViewInstanceSummary[];
+  /**
+   * How that list stands: still loading, failed (`error`), or cut at a number
+   * of views. Absent, nothing is known to be missing from it.
+   */
+  readonly viewListState?: () => {
+    readonly status: QueryStatus;
+    readonly error: Issue | null;
+    readonly cut?: number;
+  };
   /**
    * Optional callback switching the active view. A view with unsaved changes
    * is not left (`blockedBy: 'dirty'`), unless the caller passes
@@ -492,13 +504,7 @@ export type SurfaceResolveResult =
       readonly expectedKinds: readonly SurfaceKind[];
     };
 
-/** Dataset summary item optionally exposed by host context for catalog discovery. */
-export interface HostDatasetSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly tags?: readonly string[];
-  readonly description?: string;
-}
+export type { HostDatasetList, HostDatasetSummary } from './hostDatasets.js';
 
 /** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. */
 export interface ToolHostContext {
@@ -506,7 +512,7 @@ export interface ToolHostContext {
   readonly router?: ViewRouter;
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   readonly commandFormOpener?: CommandFormOpener;
-  readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+  readonly listDatasets?: () => Promise<HostDatasetList>;
 }
 
 /** Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). */

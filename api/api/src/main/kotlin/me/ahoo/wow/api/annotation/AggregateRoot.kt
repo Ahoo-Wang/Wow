@@ -65,10 +65,14 @@ import kotlin.reflect.KClass
  * event's `@Revision`. Raise it when the snapshots already written no longer read as the state, or no longer hold
  * what the state now derives: an `evolve` or `@Upgrade` whose meaning changed, a field renamed or retyped, or a field
  * added that the history must compute. The service then rebuilds the stored snapshots from the log in place, in the
- * background. An optional field added needs no new revision. The revision covers the service's own snapshots only:
+ * background. Any other field added needs no new revision for the service to run, but the snapshots stay without it
+ * until their aggregates commit again, and a query takes it as null there. The Manifest compatibility gate names each
+ * that is never null or computed, with the revision to write; whether a nullable one should hold more than null there
+ * is yours to say. The revision covers the service's own snapshots only:
  * the state is also the snapshot query's fields and, unless the stream leaves it out, the payload of the published
- * stream, so the Manifest compatibility gate reports a field removed, retyped or made required as breaking whatever
- * the revision, unless the aggregate has neither (a new major version, or a new field beside the old one, then).
+ * stream, so the Manifest compatibility gate reports a field removed, retyped or made required, or a required one added
+ * (a never-null property of the class body is one), as breaking whatever the revision, unless the aggregate has neither
+ * (a new major version, or a new field beside the old one, then).
  *
  * [accessRevision] is the revision of how the aggregate's access attributes (`@Access`) are derived from its state, 1
  * by default. Raise it when the attributes its history carries are no longer what the state derives, while each

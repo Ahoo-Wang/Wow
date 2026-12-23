@@ -98,8 +98,9 @@ export const QueryErrorCodes = Object.freeze({
    */
   RESIDUAL_GROUPS_EXCEEDED: 'residual-groups-exceeded',
   /**
-   * An aggregation that names no sort found more groups than its `limit`;
-   * `path` is `limit`. Add a sort for a top-N, or raise the limit.
+   * An aggregation that does not name both a `sort` and a `limit` found more
+   * groups than its limit, 100 when it names none; `path` is `limit`. Name
+   * both for a top-N, or raise the limit.
    */
   TOO_MANY_GROUPS: 'too-many-groups',
   /**

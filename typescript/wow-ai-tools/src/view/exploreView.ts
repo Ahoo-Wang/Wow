@@ -48,6 +48,11 @@ import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
 import { switchedTitle } from './withheldTitles.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const VIEW_EXPLORE_ACTIONS = [
@@ -265,27 +270,34 @@ async function handleNavigationAction(
   }
   if (typeof nav.instanceId === 'string' && entry?.binding.switchView) {
     const switched = await entry.binding.switchView(nav.instanceId);
-    return switched.ok
-      ? toToolJsonObject({
-          ok: true,
-          action,
-          instanceId: switched.instanceId,
-          title: switchedTitle(
-            switched.title,
-            switched.instanceId,
-            entry.binding,
-          ),
-        })
-      : toolError(
-          switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
-          switched.message,
-          {
-            hint:
-              switched.blockedBy === 'dirty'
-                ? UNSAVED_WORK_HINT
-                : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.',
-          },
-        );
+    if (switched.ok) {
+      return toToolJsonObject({
+        ok: true,
+        action,
+        instanceId: switched.instanceId,
+        title: switchedTitle(
+          switched.title,
+          switched.instanceId,
+          entry.binding,
+        ),
+      });
+    }
+    const gaps =
+      switched.blockedBy === 'not_found'
+        ? surfaceListingGaps(entry.binding)
+        : undefined;
+    const baseHint =
+      switched.blockedBy === 'dirty'
+        ? UNSAVED_WORK_HINT
+        : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
+    return toolError(
+      switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
+      switched.message,
+      {
+        ...(gaps ? viewListingFields(gaps) : {}),
+        hint: [baseHint, ...(gaps ? viewListingWarnings(gaps) : [])].join(' '),
+      },
+    );
   }
   return toolError(
     'unsupported',
@@ -388,6 +400,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             : undefined,
           adHoc,
           ctx.signal,
+          hostCtx,
           {
             resolveLabels,
             resolver,
@@ -515,6 +528,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         resolver,
         maxBytes,
         what => leaveRefusal(deps.registry, what),
+        hostCtx,
       );
     },
   };

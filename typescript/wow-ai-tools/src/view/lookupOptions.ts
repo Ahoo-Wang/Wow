@@ -41,6 +41,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { unknownDefinition } from './unknownDefinition.js';
 import { withheldSafeError } from './withheldConditions.js';
 
 const PAGE_CURSOR_PREFIX = '__fve_page__:';
@@ -494,12 +495,17 @@ export async function lookupFromDefinition(params: {
       : dataDefIds.length > 0
         ? `Choose definitionId from availableDefinitionIds (closest: ${formatBoundedList(rankedDefIds)}), or call catalog_discover(action: "list", scope: "definitions").`
         : 'No data view definitions are registered in ViewEngine.';
+    const extra = { availableDefinitionIds: rankedDefIds, hint };
     return {
       engine,
-      payload: toolError('not_found', message, {
-        availableDefinitionIds: rankedDefIds,
-        hint,
-      }),
+      payload: isDashboard
+        ? toolError('not_found', message, extra)
+        : await unknownDefinition(
+            registry.getHostContext(),
+            definitionId,
+            message,
+            extra,
+          ),
     };
   }
   const payload = await lookupFromDataField(

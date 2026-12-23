@@ -166,7 +166,7 @@ export const viewZhCN = {
   [wireKey('runtime.query.failed', QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED)]:
     '这份汇总的分组太多，服务端没法按指标筛选或排序；先缩小数据范围。',
   [wireKey('runtime.query.failed', QueryErrorCodes.TOO_MANY_GROUPS)]:
-    '这份汇总的分组超出了能显示的数量，又没有排序来决定显示哪些；请设置排序，或调大显示数量。',
+    '这份汇总的分组超出了能显示的数量；要显示排在前面的，请同时设置排序与显示数量，否则请调大显示数量。',
   [wireKey('runtime.query.failed', QueryErrorCodes.REPLAY_TOO_LONG)]:
     '要看的状态离现在的变更太多，无法重建：{reason}',
   [wireKey(
@@ -198,7 +198,9 @@ export const viewZhCN = {
   'view.config.invalid': '先修正这个视图报出的问题，再保存。',
   'view.create.forbidden': '你不能在这里创建视图。',
   'view.definition.invalid': '{id} 定义有 {issues} 个问题，无法打开。',
-  'view.definition.not-found': '没有名为 {id} 的定义。',
+  'view.definition.not-found': '这里现在没有提供名为 {id} 的定义。',
+  'view.definition.unlisted':
+    '清单里没有名为 {id} 的数据集，但 {services} 没有给出清单，它可能在那里。',
   'view.changeAudience.failed': '没能改变这个视图的可见范围。',
   'view.addToDashboard.failed': '没能放进仪表盘。',
   'view.addToDashboard.not-board': '那不是一个仪表盘。',

@@ -432,7 +432,8 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             failing = "o-1" to 6
             val subscriptions = start("node-1")
 
-            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
+            // Once the partition is read up to the parked offset (#10759).
+            eventually { subscriptions.retry(BOARD, order("o-1")) == RetryOutcome.PARKED }
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             parked.fromVersion.assert().isEqualTo(6)
             parked.fromPosition.assert().isEqualTo(offsetOf("o-1", 7))

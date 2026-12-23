@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query
 
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -119,6 +120,49 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 all.aggregate(QueryAdmission.Trusted.aggregate(having, residual)).toList()
             }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(1))
             all.groupWindows.single().assert().isEqualTo(GroupWindow.All)
+        }
+    }
+
+    @Test
+    fun `a sort without a limit asks the storage for one more too, by a key or a metric, natively or not`() {
+        runTest {
+            val native = schema
+            val topN = schema.withStorage(StorageSupport(aggregation = AggregationSupport(topN = SupportMode.RESIDUAL)))
+            val termsTopN = schema.withStorage(
+                StorageSupport(
+                    aggregation = AggregationSupport(topN = SupportMode.RESIDUAL, termsTopN = setOf(MetricSpec.COUNT)),
+                ),
+            )
+            val default = AggregationQuery.DEFAULT_LIMIT
+            fun groups(count: Int) = (1..count).map { group("n${1000 + it}", it.toLong()) }.asFlow()
+            fun sorted(by: String, limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
+                .sortDesc(by).apply { limit?.let(::limit) }.build()
+            listOf(
+                Triple("name", native, GroupWindow.First(default + 1)),
+                Triple("count", native, GroupWindow.First(default + 1)),
+                Triple("count", termsTopN, GroupWindow.First(default + 1)),
+                Triple("count", topN, GroupWindow.All),
+            ).forEach { (by, support, window) ->
+                val more = RecordingBackend(groups = { groups(default + 2) })
+                assertThrows<QueryRequestException> {
+                    // Refused at the first group too many, before the groups the core may process run out.
+                    more.aggregate(
+                        QueryAdmission.Trusted.aggregate(sorted(by), support),
+                        QueryBudget(QueryBudget.HTTP_LABEL, maxResidualGroups = default + 1),
+                    ).toList()
+                }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(default))
+                more.groupWindows.single().assert().isEqualTo(window)
+                val whole = RecordingBackend(groups = { groups(default) })
+                whole.aggregate(QueryAdmission.Trusted.aggregate(sorted(by), support)).toList()
+                    .assert().hasSize(default)
+                val top = RecordingBackend(groups = { groups(default + 1) })
+                top.aggregate(QueryAdmission.Trusted.aggregate(sorted(by, default), support)).toList()
+                    .assert().hasSize(default)
+            }
+            // The whole of a residual sort is still in its order.
+            val ranked = RecordingBackend(groups = { groups(default) })
+            ranked.aggregate(QueryAdmission.Trusted.aggregate(sorted("count"), topN)).toList()
+                .map { it["count"].intValue() }.assert().containsExactlyElementsOf((default downTo 1).toList())
         }
     }
 

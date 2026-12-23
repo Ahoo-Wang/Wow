@@ -705,7 +705,7 @@
   }, {
     "code" : "wow.query.too-many-groups",
     "status" : 400,
-    "description" : "An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit."
+    "description" : "An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by default; name both for a top-N, or raise the limit."
   }, {
     "code" : "wow.query.out-of-range",
     "status" : 400,
