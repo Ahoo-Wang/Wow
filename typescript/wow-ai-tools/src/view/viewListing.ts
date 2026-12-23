@@ -21,7 +21,13 @@ import type { ToolJsonObject } from '../core/contract.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { formatBoundedList, toToolJsonObject } from './text.js';
 
-/** The definitions whose views are not all in an answer, and why. */
+/** How many of the definitions not asked are named; the rest are counted. */
+const MAX_NAMED_DEFINITIONS = 10;
+
+/**
+ * The definitions whose views are not all in an answer, and why. Views that go
+ * to fit the byte limit are not told here: `outputTruncated` says so.
+ */
 export interface ViewListingGaps {
   /** Not asked: the answer covers so many definitions and no more. */
   readonly notAsked?: readonly string[];
@@ -37,18 +43,31 @@ export interface ViewListingGaps {
     readonly definitionId: string;
     readonly at: number;
   }[];
+  /** The answer took no more: so many views were found, and some are left out. */
+  readonly beyondLimit?: readonly {
+    readonly definitionId: string;
+    readonly found: number;
+  }[];
 }
 
 /** `gaps` as members of an answer: none where nothing is missing. */
 export function viewListingFields(gaps: ViewListingGaps): {
   readonly viewListing?: ToolJsonObject;
 } {
-  const held = Object.entries(gaps).filter(
-    ([, list]) => (list as readonly unknown[] | undefined)?.length,
-  );
+  const held = Object.entries(gaps)
+    .filter(([, list]) => (list as readonly unknown[] | undefined)?.length)
+    .map(([gap, list]) => [gap, gap === 'notAsked' ? named(list) : list]);
   return held.length === 0
     ? {}
     : { viewListing: toToolJsonObject(Object.fromEntries(held)) };
+}
+
+/** A host may register hundreds, and the byte limit cannot shorten this list. */
+function named(definitionIds: readonly string[]) {
+  return {
+    count: definitionIds.length,
+    first: definitionIds.slice(0, MAX_NAMED_DEFINITIONS),
+  };
 }
 
 /** What `gaps` means for whoever reads the list, a sentence each. */
@@ -57,11 +76,12 @@ export function viewListingWarnings({
   loading = [],
   failed = [],
   cut = [],
+  beyondLimit = [],
 }: ViewListingGaps): string[] {
   return [
     ...(notAsked.length > 0
       ? [
-          `The saved views of ${formatBoundedList(notAsked)} were not asked for: pass definitionId to list those of one definition.`,
+          `The saved views of ${formatBoundedList(notAsked, MAX_NAMED_DEFINITIONS)} were not asked for: pass definitionId to list those of one definition. Scope definitions with a keyword finds its id.`,
         ]
       : []),
     ...(loading.length > 0
@@ -75,8 +95,17 @@ export function viewListingWarnings({
     ),
     ...cut.map(
       ({ definitionId, at }) =>
-        `The list of the saved views of ${definitionId} was cut at ${at}: there may be more.`,
+        `Reading the saved views of ${definitionId} stopped at ${at}: there may be more.`,
     ),
+    ...(beyondLimit.length > 0
+      ? [
+          `The limit of this answer left out views of ${beyondLimit
+            .map(
+              ({ definitionId, found }) => `${definitionId} (${found} found)`,
+            )
+            .join(', ')}: pass a definitionId, a keyword or a higher limit.`,
+        ]
+      : []),
   ];
 }
 

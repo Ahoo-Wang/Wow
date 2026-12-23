@@ -297,6 +297,7 @@ async function executeCatalogList(
       : all.slice(0, MAX_LISTED_DEFINITIONS);
     const failed: { definitionId: string; code: string }[] = [];
     const cut: { definitionId: string; at: number }[] = [];
+    const beyondLimit: { definitionId: string; found: number }[] = [];
     const views: ToolJsonObject[] = [];
     for (const defId of targetDefs) {
       const listing = await listViewsOf(engine, defId, ctx.signal);
@@ -308,6 +309,8 @@ async function executeCatalogList(
       const definition = engine.definitions.get(defId)!;
       const words = (text: Parameters<typeof resolveText>[0]) =>
         resolveText(text, deps.textWords, hostCtx.textWords, engine);
+      const held = views.length;
+      let found = 0;
       for (const summary of listing.items) {
         const title = safeListedTitle(
           words(summary.title),
@@ -316,7 +319,8 @@ async function executeCatalogList(
           words(definition.title),
         );
         if (!matchesKeyword(keyword, [summary.id, title, defId])) continue;
-        if (views.length >= limit) break;
+        found += 1;
+        if (views.length >= limit) continue;
         views.push(
           toToolJsonObject({
             id: summary.id,
@@ -335,11 +339,14 @@ async function executeCatalogList(
           }),
         );
       }
+      if (views.length - held < found)
+        beyondLimit.push({ definitionId: defId, found });
     }
     const gaps = {
       notAsked: definitionId ? [] : all.slice(MAX_LISTED_DEFINITIONS),
       failed,
       cut,
+      beyondLimit,
     };
     Object.assign(out, { views }, viewListingFields(gaps));
     warnings.push(...viewListingWarnings(gaps));

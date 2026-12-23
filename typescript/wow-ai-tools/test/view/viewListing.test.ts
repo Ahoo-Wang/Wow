@@ -13,7 +13,8 @@
 
 /**
  * A list of saved views says what it lacks: definitions not asked, a store
- * that could not be read, and a list that was cut (#10460).
+ * that could not be read, a list that was cut, and views past the limit of
+ * the answer (#10460).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -31,9 +32,9 @@ import {
 } from '../../src/view/index.js';
 import { ordersDefinition, recordConfig } from '../fixtures.js';
 
-const saved = (id: string): ViewInstance => ({
+const saved = (id: string, definitionId = 'orders'): ViewInstance => ({
   id,
-  definitionId: 'orders',
+  definitionId,
   title: id,
   scope: 'shared',
   revision: '1',
@@ -102,6 +103,10 @@ async function setup({
 }
 
 const VIEWS = { action: 'list', scope: 'views' };
+const many = (count: number, definitionId?: string) =>
+  Array.from({ length: count }, (_, i) =>
+    saved(`${definitionId ?? 'mine'}-${i}`, definitionId),
+  );
 
 describe('catalog_discover, scope views', () => {
   it('says nothing of a list that is whole', async () => {
@@ -115,10 +120,66 @@ describe('catalog_discover, scope views', () => {
   it('names the definitions it did not ask', async () => {
     const run = await setup({ more: ['b', 'c', 'd', 'e', 'f', 'g'] });
     const out = await run('catalog_discover', VIEWS);
-    expect(out.viewListing).toEqual({ notAsked: ['f', 'g'] });
+    expect(out.viewListing).toEqual({
+      notAsked: { count: 2, first: ['f', 'g'] },
+    });
     expect(out.warnings).toEqual([expect.stringContaining('of f, g were not')]);
     const one = await run('catalog_discover', { ...VIEWS, definitionId: 'g' });
     expect(one).not.toHaveProperty('viewListing');
+  });
+
+  it('counts the definitions it did not ask, and leaves the bytes to the views', async () => {
+    const run = await setup({
+      more: Array.from({ length: 700 }, (_, i) => `a-service.definition-${i}`),
+      instances: many(40),
+    });
+    const out = await run('catalog_discover', VIEWS);
+    expect(out).toMatchObject({
+      outputTruncated: false,
+      viewListing: {
+        notAsked: {
+          count: 696,
+          first: Array.from(
+            { length: 10 },
+            (_, i) => `a-service.definition-${i + 4}`,
+          ),
+        },
+      },
+    });
+    expect(out.views).toHaveLength(30);
+    expect(out.warnings).toContainEqual(expect.stringContaining('+686 more'));
+  });
+
+  it('counts the views past the limit of the answer, of each definition', async () => {
+    const run = await setup({
+      more: ['b', 'c'],
+      instances: [...many(40), ...many(3, 'b')],
+    });
+    // Each definition declares one view beside the saved ones.
+    const out = await run('catalog_discover', VIEWS);
+    expect(out.views).toHaveLength(30);
+    expect(out.viewListing).toEqual({
+      beyondLimit: [
+        { definitionId: 'orders', found: 41 },
+        { definitionId: 'b', found: 4 },
+        { definitionId: 'c', found: 1 },
+      ],
+    });
+    expect(out.warnings).toEqual([
+      expect.stringContaining('orders (41 found), b (4 found), c (1 found)'),
+    ]);
+
+    // Only what the keyword matches counts, and a list that just fits is whole.
+    const some = await run('catalog_discover', {
+      ...VIEWS,
+      keyword: 'mine-3',
+      limit: 11,
+    });
+    expect(some.views).toHaveLength(11);
+    expect(some).not.toHaveProperty('viewListing');
+    const all = await run('catalog_discover', { ...VIEWS, limit: 46 });
+    expect(all.views).toHaveLength(46);
+    expect(all).not.toHaveProperty('viewListing');
   });
 
   it('says that the store could not be read, by its code and not its words', async () => {
@@ -144,6 +205,7 @@ describe('catalog_discover, scope views', () => {
     expect(out.views).toHaveLength(1);
     expect(out.viewListing).toMatchObject({
       failed: [{ definitionId: 'orders' }, { definitionId: 'b' }],
+      beyondLimit: [{ definitionId: 'b', found: 1 }],
     });
   });
 
@@ -204,7 +266,23 @@ describe('catalog_discover, scope views', () => {
     expect(out.viewListing).toEqual({
       cut: [{ definitionId: 'orders', at: 1 }],
     });
-    expect(out.warnings).toEqual([expect.stringContaining('cut at 1')]);
+    expect(out.warnings).toEqual([
+      expect.stringContaining('saved views of orders stopped at 1:'),
+    ]);
+  });
+
+  it('does not take what was read for what the answer holds', async () => {
+    const run = await setup({ instances: many(60), maxListedViews: 50 });
+    const out = await run('catalog_discover', VIEWS);
+    expect(out.views).toHaveLength(30);
+    expect(out.viewListing).toEqual({
+      cut: [{ definitionId: 'orders', at: 50 }],
+      beyondLimit: [{ definitionId: 'orders', found: 51 }],
+    });
+    expect(out.warnings).toEqual([
+      expect.stringContaining('saved views of orders stopped at 50:'),
+      expect.stringContaining('orders (51 found)'),
+    ]);
   });
 });
 
@@ -220,7 +298,7 @@ describe('the views of an open surface', () => {
       'a list that was cut',
       { status: 'success', error: null, cut: 7 },
       { cut: [{ definitionId: 'orders', at: 7 }] },
-      'was cut at 7',
+      'stopped at 7:',
     ],
     [
       'a list still being read',
