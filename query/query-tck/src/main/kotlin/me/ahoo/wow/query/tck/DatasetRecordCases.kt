@@ -499,6 +499,66 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
+    @TestFactory
+    fun `a float that is not finite fails the query that returns it`(): List<DynamicTest> {
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        return refusesNotFinite(
+            "a list" to { table, filter -> target(table).list(ListQuery(filter)) },
+            "a single record" to { table, filter ->
+                val target = target(table)
+                val query = SingleQuery(filter, sort = byId)
+                listOfNotNull(target.backend.single(QueryAdmission.Trusted.single(query, target.schema)))
+            },
+            "a page" to { table, filter ->
+                val target = target(table)
+                target.backend.paged(QueryAdmission.Trusted.paged(PagedQuery(filter, sort = byId), target.schema)).list
+            },
+            "a cursor ascending" to { table, filter -> walkByScore(table, filter, Sort.Direction.ASC) },
+            "a cursor descending" to { table, filter -> walkByScore(table, filter, Sort.Direction.DESC) },
+            "a stream ascending" to { table, filter -> streamByScore(table, filter, Sort.Direction.ASC) },
+            "a stream descending" to { table, filter -> streamByScore(table, filter, Sort.Direction.DESC) },
+        )
+    }
+
+    /** The pages of one row a cursor by `score` answers, the column itself read by the position alone. */
+    private suspend fun walkByScore(
+        table: DatasetTable,
+        filter: FilterExpression,
+        direction: Sort.Direction,
+    ): List<ObjectNode> {
+        val target = target(table)
+        assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val rows = mutableListOf<ObjectNode>()
+        var cursor: String? = null
+        do {
+            val query = byScore(filter, direction, cursor)
+            val page = target.backend.cursor(QueryAdmission.Trusted.cursor(query, target.schema))
+            rows += page.list
+            cursor = page.nextCursor
+        } while (cursor != null)
+        return rows
+    }
+
+    /** As [walkByScore], the pages the server reads for itself to stream them. */
+    private suspend fun streamByScore(
+        table: DatasetTable,
+        filter: FilterExpression,
+        direction: Sort.Direction,
+    ): List<ObjectNode> {
+        val target = target(table)
+        assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val query = QueryAdmission.Trusted.cursor(byScore(filter, direction), target.schema)
+        return target.backend.chunks(query).toList().map { it.record }
+    }
+
+    private fun byScore(filter: FilterExpression, direction: Sort.Direction, cursor: String? = null) = CursorQuery(
+        filter,
+        projection = Projection(include = listOf(QueryField(ID))),
+        sort = listOf(Sort(SCORE, direction)),
+        size = 1,
+        cursor = cursor,
+    )
+
     private companion object {
         const val TEXT_COLUMN = "city"
 

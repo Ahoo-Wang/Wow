@@ -103,6 +103,8 @@ The body is a query of the [Query Language](../reference/query-language): a buye
 
 `wow.query.dataset.max-concurrent` (8) bounds how many dataset queries a node runs at once, under a bulkhead of their own, so analytics never take the warehouse the sink is writing to; a query beyond it waits briefly, then answers `429 wow.query.busy`. A dataset that is served but cannot be queried now, such as one whose publication from a subscribed catalog asks for a protection this node cannot read, answers `409 wow.query.dataset-unavailable`, and an unknown one `404 wow.query.dataset-not-found`.
 
+A float column may hold `NaN` or an infinity, which is no number an answer can carry. A query that returns one, in a record, a group, a metric or the position of a cursor, fails with `500 wow.query.failed`; it is never answered as `null`. To serve such rows, read them through a view that turns the value into `NULL`, `ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, and declare the column `"nullable": true`.
+
 ## Datasets across services
 
 A dataset that joins the tables of several services, or that analysts define and review without a release, belongs to the analytics catalog, which publishes each version as a ClickHouse view. Its own nodes serve it, and those of each service that subscribes with `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).
