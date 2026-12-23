@@ -445,6 +445,85 @@ class ClickHouseInlinedAccessSqlTest {
         ).where.assert().contains("isNotNull(`__access_c__raw`)")
     }
 
+    /** [wideTable] as a view gives it that rolls the source `c` up, its hidden columns replaced by the ones given. */
+    private fun rolledUp(vararg hidden: Pair<String, String>) = ClickHouseTable(
+        database = wideTable.database,
+        name = wideTable.name,
+        engine = wideTable.engine,
+        columns = wideTable.columns.values.filterNot { it.name.startsWith("__access_c") }.map { it.column } +
+            hidden.map { (name, type) -> ClickHouseColumn(name, type) },
+    )
+
+    private fun rolledUpPlan(
+        table: ClickHouseTable,
+        predicate: FilterExpression,
+        mode: DatasetJoinAccessMode = DatasetJoinAccessMode.RESTRICT,
+        allowUnmatched: Boolean = false,
+    ): ClickHouseAccessPlan {
+        val dataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                alias = "c",
+                aggregate = customerType,
+                role = DatasetAccessSourceRole.LEFT,
+                mode = mode,
+                allowUnmatched = allowUnmatched,
+                accessColumnPrefix = "__access_c_",
+                rawAccessColumn = "__access_c__raw",
+                dependentColumns = setOf("vip_level", "tags"),
+            ),
+        )
+        val admitted = admitList(dataset, schemaOf(dataset, table), DatasetAccess.sourceRestriction("c", predicate))
+        return ClickHouseAccessPlan.of(dataset, admitted, table, table.qualifiedName, SqlParameters(), null)
+    }
+
+    @Test
+    fun `a rolled-up source's predicate is compiled once, of each access record as a whole`() {
+        val table = rolledUp(
+            "__access_o__raw" to "String",
+            "__access_c__records" to
+                "Array(Tuple(access String, access_region Nullable(String), access_teams Array(Int64)))",
+        )
+        val raw = "if(empty(`__access_c__records`), NULL, " +
+            "if(has(tupleElement(`__access_c__records`, 'access'), ''), '', '1'))"
+        val east = EqualFilter(QueryField("region"), "east")
+        val rule = AndFilter(listOf(east, InFilter(QueryField("teams"), listOf(7L))))
+        rolledUpPlan(table, rule).where.assert().isEqualTo(
+            "(isNotNull($raw) AND $raw != '' AND " +
+                "(arrayAll((`__access_c_access`, `__access_c_access_region`, `__access_c_access_teams`) -> " +
+                "ifNull((`__access_c_access_region` IN ({p1:String}) " +
+                "AND hasAny(`__access_c_access_teams`, [{p3:Int64}])), 0), " +
+                "tupleElement(`__access_c__records`, 'access'), " +
+                "tupleElement(`__access_c__records`, 'access_region'), " +
+                "tupleElement(`__access_c__records`, 'access_teams'))))",
+        )
+        val masked = rolledUpPlan(table, east, DatasetJoinAccessMode.MASK_COLUMNS)
+        masked.hasMaskedColumns.assert().isTrue()
+        Regex("arrayAll").findAll(masked.fromSource).count().assert().isEqualTo(1)
+        // An order without records is unmatched, though the array it holds is no NULL.
+        rolledUpPlan(table, MatchNoneFilter, allowUnmatched = true).where.assert().isEqualTo("isNull($raw)")
+        rolledUpPlan(table, MatchAllFilter).where.assert().isEqualTo("isNotNull($raw)")
+        // An attribute no record holds is refused, as one a table has no column of is.
+        assertThrows<QuerySchemaValidationException> {
+            rolledUpPlan(table, EqualFilter(QueryField("level"), 1L))
+        }.message.assert().contains("[level]")
+    }
+
+    @Test
+    fun `a view that holds no access of a source is refused, whatever the predicate`() {
+        listOf(
+            rolledUp(),
+            // Another source's records, records without names, and records that are no array.
+            rolledUp("__access_x__records" to "Array(Tuple(access String))"),
+            rolledUp("__access_c__records" to "Array(Tuple(String, Nullable(String)))"),
+            rolledUp("__access_c__records" to "Tuple(access String)"),
+        ).forEach { table ->
+            listOf(MatchAllFilter, MatchNoneFilter, EqualFilter(QueryField("region"), "east")).forEach { predicate ->
+                assertThrows<QuerySchemaValidationException> { rolledUpPlan(table, predicate) }
+                    .message.assert().contains("[__access_c__raw]", "[c]")
+            }
+        }
+    }
+
     @Test
     fun `declaring a field with reserved __access_ prefix is rejected by QueryDataset`() {
         assertThrows<IllegalArgumentException> {
