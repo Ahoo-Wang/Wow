@@ -536,12 +536,22 @@ describe('a candle’s four numbers', () => {
             : OHLC.find(metric => metric.alias === alias),
       ),
     ).toBe(false);
+    const otherMetrics: AnalysisMetric[] = [
+      { ...open, alias: 'o2', orderBy: 'placedAt' },
+      { ...high, alias: 'h2' },
+      { ...low, alias: 'l2' },
+      { ...close, alias: 'c2', orderBy: 'placedAt' },
+    ];
     const other = { open: 'o2', high: 'h2', low: 'l2', close: 'c2' };
     const first = ohlcSets(OHLC)[0]!;
-    // A set the spec names is kept; one the metrics no longer hold is not.
-    expect(ohlcSet(other, [first, other])).toBe(other);
-    expect(ohlcSet(other, [first])).toBe(first);
-    expect(ohlcSet(undefined, [])).toEqual({
+    const both = new Map(
+      [...OHLC, ...otherMetrics].map(metric => [metric.alias, metric]),
+    );
+    const onlyFirst = new Map(OHLC.map(metric => [metric.alias, metric]));
+    // A set the spec names is kept while `isOhlcSet` accepts it; one the metrics no longer hold is not.
+    expect(ohlcSet(other, [first], alias => both.get(alias))).toEqual(other);
+    expect(ohlcSet(other, [first], alias => onlyFirst.get(alias))).toBe(first);
+    expect(ohlcSet(undefined, [], () => undefined)).toEqual({
       open: '',
       high: '',
       low: '',
@@ -629,6 +639,56 @@ describe('the candlestick family', () => {
       high: 'high',
       low: 'low',
       close: 'close',
+    });
+    // A chosen valid candle stays even when another open/close pair of the
+    // same field appears earlier in the metrics, and updates `x` if the group
+    // changes; removing or marking a slot as a moment replaces it.
+    const openOther: AnalysisMetric = {
+      type: AggregationMetricType.FIRST,
+      alias: 'open_placed',
+      field: 'price',
+      orderBy: 'placedAt',
+    };
+    const closeOther: AnalysisMetric = {
+      type: AggregationMetricType.LAST,
+      alias: 'close_placed',
+      field: 'price',
+      orderBy: 'placedAt',
+    };
+    const chosenCandle = {
+      x: 'day',
+      open: 'open',
+      high: 'high',
+      low: 'low',
+      close: 'close',
+    };
+    expect(
+      fitChartSlots(
+        { type: 'candlestick', candlestick: chosenCandle },
+        [DAY],
+        [openOther, closeOther, ...OHLC],
+      ).candlestick,
+    ).toEqual(chosenCandle);
+    expect(
+      fitChartSlots(
+        { type: 'candlestick', candlestick: chosenCandle },
+        [{ ...DAY, alias: 'week' }],
+        [openOther, closeOther, ...OHLC],
+      ).candlestick,
+    ).toEqual({ ...chosenCandle, x: 'week' });
+    expect(
+      fitChartSlots(
+        { type: 'candlestick', candlestick: chosenCandle },
+        [DAY],
+        [openOther, closeOther, ...OHLC],
+        new Set(['close']),
+      ).candlestick,
+    ).toEqual({
+      x: 'day',
+      open: 'open_placed',
+      high: 'high',
+      low: 'low',
+      close: 'close_placed',
     });
   });
 
