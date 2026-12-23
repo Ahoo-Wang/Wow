@@ -16,6 +16,7 @@ package me.ahoo.wow.viewstore.server
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
@@ -23,13 +24,20 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.test.server.eventually
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.api.ViewStoreContract as Contract
 import me.ahoo.wow.viewstore.api.view.CreateView
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -506,6 +514,68 @@ abstract class ViewStoreContract {
         }
         store.get(SYSTEM_VIEWS_PATH, ALICE).assertOk().json["views"].values().map { it["id"].asString() }.assert()
             .contains("all-orders", "open-orders")
+    }
+
+    /**
+     * The history of a stored system view as an import writes it: the creation at [revision] straight in the log, past
+     * the checks of a write. Revision 1 is 9.x's, which records no kind.
+     */
+    @OptIn(InternalWowApi::class)
+    private fun importSystemView(id: String, body: String, revision: Int = 1, app: String = Who.APP) {
+        val created = """{"title":"Imported","audience":"system","appId":"$app",$body}"""
+        val stream = EventStreamRecord(
+            Contract.View.TYPE.ref(ViewStoreContext.SYSTEM_TENANT_ID, id),
+            version = 1,
+            commandId = "import-$id",
+            requestId = "import-$id",
+            commandType = "view-store.view.CreateView",
+            commitTime = 1,
+            events = listOf(EventRecord("view-store.view.ViewCreated", revision, created)),
+            scope = Scope(ViewStoreContext.SYSTEM_OWNER_ID),
+        )
+        val log = store.server.bean<ServiceNode>().context(ViewStoreContext.NAME).backends.log
+        runBlocking { log.append(stream) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `a stored system view an import brought should be served as it is stored, though a write would refuse it`() {
+        val definition = definition()
+        val board = """{"kind":"dashboard","panels":[]}"""
+        val refused = """{"definitionId":"$definition","title":"Board","config":$board}"""
+        store.post(VIEWS, refused, ADMIN.system).assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        // The board a write refuses, a kind of a later version and an id kept for the views declared in code.
+        importSystemView("a-$definition", """"definitionId":"$definition","config":$board""")
+        val future = """"definitionId":"$definition","kind":"kanban","config":{"kind":"kanban","lanes":[]}"""
+        importSystemView("b-$definition", future, revision = 2)
+        importSystemView("system:$definition", """"definitionId":"$definition","config":$RECORD""")
+        importSystemView("c-$definition", """"definitionId":"$definition","config":$RECORD""", app = "other-console")
+        val written = create(ADMIN.system, definition)
+        fun listed(who: Who): List<JsonNode> = store.get("$SYSTEM_VIEWS_PATH?definitionId=$definition", who)
+            .assertOk().json["views"].values().toList()
+        eventually("the imported views have their snapshots") {
+            listed(ALICE).size == 4 && listed(ALICE.inApp("other-console")).size == 1
+        }
+        val views = listed(ALICE)
+        views.map { it["id"].asString() to it["kind"].asString() }.assert().containsExactly(
+            "a-$definition" to "dashboard",
+            "b-$definition" to "unknown",
+            "system:$definition" to "record",
+            written to "record",
+        )
+        views[0]["config"].toString().assert().isEqualTo(board)
+        views[1]["config"]["kind"].asString().assert().isEqualTo("kanban")
+        views.forEach { view ->
+            val read = store.get("$VIEW_BY_ID/${view["id"].asString()}", ALICE).assertOk().json
+            listOf("id", "title", "kind", "config", "source", "version", "revision").forEach { field ->
+                read[field].assert().describedAs(field).isEqualTo(view[field])
+            }
+        }
+        // Every tenant reads them; another application reads its own alone.
+        listed(ALICE_ELSEWHERE).assert().isEqualTo(views)
+        listed(ALICE.inApp("other-console")).map { it["id"].asString() }.assert().containsExactly("c-$definition")
+        store.get("$VIEW_BY_ID/c-$definition", ALICE).assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+        store.get("$VIEW_BY_ID/a-$definition", ALICE.inApp("other-console"))
+            .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
     }
 
     @Test
