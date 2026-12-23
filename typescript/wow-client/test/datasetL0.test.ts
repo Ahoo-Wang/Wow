@@ -576,7 +576,7 @@ describe('DatasetClient L0 helpers (list, listTagged, fromEntry, open)', () => {
       list: listing,
     });
     // Even if a proxy attaches an ETag to a partial listing, version stays absent.
-    stubFetch(() => jsonResponse(listing, 200, { etag: '"proxy-tag"' }));
+    stubFetch(() => jsonText(JSON.stringify(listing), { ETag: '"proxy-tag"' }));
     expect(await datasets.listTagged('dir-v1')).toEqual({
       notModified: false,
       list: listing,
