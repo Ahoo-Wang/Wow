@@ -160,7 +160,7 @@ const HINT_COMMAND_SCHEMA =
   'Command body failed validation; inspect schema via catalog_discover(action: "command_schema").';
 /** What to do of a write whose outcome is unknown: look first, then the same request again. */
 export const HINT_OUTCOME_UNKNOWN =
-  'It may have been applied: check first, for a command with wow_query(mode: "state"). To send it again, call this tool with exactly the same arguments in this conversation: it goes out under the same request id, so a command already applied is answered as a duplicate and not applied twice; what a route does with a repeated id is up to the route.';
+  'It may have been applied: look at the state first, for a command with wow_query(mode: "state"), and do not send it again if it shows. If it does not, make the same call with exactly the same arguments: as long as the host has kept these tools since, it goes out under the same request id, and a command is not applied twice under one (what a route does with it is up to the route). After a reload or a restart it would be a new request: then only the state can tell, so ask the user.';
 const HINT_METRIC_FILTER =
   'Metric filters only allow scalar predicates (no "search", "element-match", or array fields); move to top-level filter or elements[].filter.';
 const HINT_SORT_LIMITS =

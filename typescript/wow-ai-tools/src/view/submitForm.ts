@@ -119,6 +119,10 @@ const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
     'Submission failed; review the error message and form state via form_inspect before retrying.',
 };
 
+/** For a run that was stopped with some of its records done. */
+const STOPPED_PART_WAY_HINT =
+  'The run was stopped part way: "data" lists the records it was done for (doneKeys), the ones that failed, and the ones it was not started for (notStarted). Tell the user which; submit again only for the last, and only if the user asks.';
+
 function isFormWhitelisted(
   snap: FormSnapshot,
   policy: FormSubmitPolicy,
@@ -539,7 +543,10 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
                 }
               : {}),
             hint:
-              SUBMIT_RESULT_HINTS[result.code] ?? SUBMIT_RESULT_HINTS.failed,
+              result.code === 'aborted' && result.data !== undefined
+                ? STOPPED_PART_WAY_HINT
+                : (SUBMIT_RESULT_HINTS[result.code] ??
+                  SUBMIT_RESULT_HINTS.failed),
           },
         );
         return refused.data === undefined

@@ -450,7 +450,7 @@ function resultOf(
     return {
       ok: false,
       code: 'aborted',
-      message: 'Action run was stopped.',
+      message: `Action run was stopped: done for ${succeeded.length} record(s), not started for ${skipped.length}.`,
       data,
     };
   const [first] = [...failed, ...refused];

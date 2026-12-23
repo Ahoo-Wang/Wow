@@ -99,7 +99,8 @@ async function actionTool(
     policy: { enabled: true, allowedActions: ['refund'] },
     now: () => clock,
   });
-  return async (rowKeys: string[], stop = new AbortController()) => {
+  const refresh = vi.spyOn(runtime, 'refresh');
+  const run = async (rowKeys: string[], stop = new AbortController()) => {
     const args = { actionId: 'refund', place: 'bulk', rowKeys };
     const call = { callId: 'c', signal: stop.signal };
     await tool.confirmation!(args, call);
@@ -109,6 +110,7 @@ async function actionTool(
       confirmedAt: clock,
     })) as ToolJsonObject;
   };
+  return Object.assign(run, { refresh });
 }
 
 describe('view_run_action', () => {
@@ -130,6 +132,8 @@ describe('view_run_action', () => {
       unknown: [{ key: 'o1', reason }],
       hint: expect.stringContaining('a new run is a new request'),
     });
+    // Read again: what the record holds now is what there is to go by.
+    expect(run.refresh).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -184,6 +188,30 @@ describe('view_run_action', () => {
     });
   });
 
+  /** A host's own runner of the action, which opens a form where it has one. */
+  const hosted = (
+    runAction: NonNullable<WorkbenchActionProvider['runAction']>,
+    hasForm = false,
+  ) =>
+    actionTool(
+      {},
+      {
+        listBulkActions: () => [
+          {
+            id: 'refund',
+            label: 'Refund',
+            place: 'bulk',
+            tone: 'default',
+            available: true,
+            disabledReason: null,
+            asksFirst: false,
+            hasForm,
+          },
+        ],
+        runAction,
+      },
+    );
+
   it.each<[string, NonNullable<WorkbenchActionProvider['runAction']>]>([
     ['throws without an answer', gateway],
     [
@@ -198,25 +226,7 @@ describe('view_run_action', () => {
   ])(
     "tells a host's own runner that %s as unknown",
     async (_how, runAction) => {
-      const run = await actionTool(
-        {},
-        {
-          listBulkActions: () => [
-            {
-              id: 'refund',
-              label: 'Refund',
-              place: 'bulk',
-              tone: 'default',
-              available: true,
-              disabledReason: null,
-              asksFirst: false,
-              hasForm: false,
-            },
-          ],
-          runAction,
-        },
-      );
-
+      const run = await hosted(runAction);
       expect(await run(['o1'])).toMatchObject({
         ok: false,
         code: 'outcome_unknown',
@@ -224,6 +234,23 @@ describe('view_run_action', () => {
       });
     },
   );
+
+  it("tells a host's own runner stopped with a reason of the host's as unknown", async () => {
+    const stop = new AbortController();
+    const run = await hosted(({ signal }) => {
+      setTimeout(() => stop.abort(new Error('The user left')));
+      return cutBy({ signal });
+    });
+    expect(await run(['o1'], stop)).toMatchObject({
+      code: 'outcome_unknown',
+      message: 'The user left',
+    });
+  });
+
+  it("leaves a host's own runner that failed to open a form as it was: nothing was sent", async () => {
+    const run = await hosted(gateway, true);
+    await expect(run(['o1'])).rejects.toThrow('502 Bad Gateway');
+  });
 });
 
 describe('form_submit of an action form', () => {
@@ -312,7 +339,10 @@ describe('form_submit of an action form', () => {
       { succeeded: ['o1'], skipped: ['o2', 'o3'] },
       {
         code: 'aborted',
+        message:
+          'Action run was stopped: done for 1 record(s), not started for 2.',
         data: { doneKeys: ['o1'], notStarted: ['o2', 'o3'] },
+        hint: expect.stringContaining('stopped part way'),
       },
     ],
     [
@@ -356,16 +386,24 @@ describe('view_manage', () => {
     // Asked for once more, it is not sent as another write.
     expect(await ask(renaming)).toMatchObject({
       ok: false,
-      hint: expect.stringContaining('resolve_conflict'),
+      code: 'refused',
+      requestId,
+      hint: expect.stringContaining(`writeId: "${requestId}"`),
     });
 
-    expect(
-      await ask({
-        action: 'resolve_conflict',
-        conflictResolution: 'retry',
-        writeId: requestId,
-      }),
-    ).toMatchObject({ ok: true });
+    const retrying = {
+      action: 'resolve_conflict',
+      conflictResolution: 'retry',
+      writeId: requestId,
+    };
+    expect(await ask(retrying)).toMatchObject({ ok: true });
+    // Settled: no advice to save, which would be a new write.
+    expect(await ask(retrying)).toMatchObject({
+      ok: false,
+      code: 'not_found',
+      message: expect.stringContaining('it was sent again or given up'),
+      hint: expect.stringContaining('only if it does not show'),
+    });
     expect(rename.mock.calls.map(call => call[3].requestId)).toEqual([
       requestId,
       requestId,

@@ -266,6 +266,12 @@ function targetedWrite(
             ? runtimeWrite !== null && id === runtimeWrite.requestId
             : true,
   );
+  if (writeId.value !== undefined && candidates.length === 0)
+    return refusal(
+      'not_found',
+      `No write is pending under "${writeId.value}": it was sent again or given up meanwhile, or this page never sent it.`,
+      'Look with view_inspect(include: ["views"]) at what the view holds now; make the change again only if it does not show, since that is a new write.',
+    );
   if (candidates.length !== 1) {
     return candidates.length === 0
       ? refusal(

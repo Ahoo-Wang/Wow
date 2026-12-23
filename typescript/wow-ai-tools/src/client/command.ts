@@ -387,7 +387,8 @@ export function createWowCommandTool(
             conversation: ctx.conversationId,
             service: checked.service,
             command: checked.resolved.fullName,
-            aggregate: checked.targetAggregateKey,
+            // A system command is named alike on every aggregate.
+            aggregate: checked.resolved.aggregate?.name,
             aggregateId: checked.aggregateId,
             expectedVersion: checked.expectedVersion,
             body: checked.body,

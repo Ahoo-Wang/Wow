@@ -18,6 +18,7 @@
  * id, as Wow does, before it answers, or does not.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Manifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
 import {
@@ -33,6 +34,8 @@ type Answer = (
   request: SentRequest,
   stop: () => void,
 ) => Response | Promise<Response>;
+
+const cut = () => Promise.reject(new TypeError('cut'));
 
 const COMMAND = {
   tool: 'wow_command_execute',
@@ -51,6 +54,42 @@ const READ = {
   args: { context: 'crm', route: 'summary', pathParams: { day: 'd' } },
 };
 type Call = { tool: string; args: ToolJsonObject };
+
+/** A route that writes to a path and a query. */
+const PUSH = {
+  name: 'push',
+  route: { method: 'POST', path: '/crm/push/{day}' },
+  parameters: [
+    { name: 'day', in: 'path', schema: { type: 'string' }, required: true },
+    { name: 'to', in: 'query', schema: { type: 'string' }, required: false },
+  ],
+};
+const DELETE = 'wow.lifecycle.DeleteAggregate';
+const [context] = TEST_MANIFEST.contexts;
+const MANIFEST = {
+  ...TEST_MANIFEST,
+  contexts: [
+    {
+      ...context,
+      // A lifecycle command, which every aggregate takes under one name.
+      aggregates: context.aggregates.map(aggregate => ({
+        ...aggregate,
+        commands: [
+          ...aggregate.commands.filter(({ name }) => name !== DELETE),
+          {
+            name: DELETE,
+            aliases: [],
+            schema: '#/$defs/Empty',
+            creation: 'none',
+            system: true,
+            routes: [{ method: 'DELETE', path: `/crm/${aggregate.name}/{id}` }],
+          },
+        ],
+      })),
+      routes: [...context.routes!, PUSH, { ...PUSH, name: 'pull' }],
+    },
+  ],
+} as Manifest;
 
 const problemOf = (status: number, body: object) =>
   new Response(JSON.stringify({ status, ...body }), {
@@ -92,12 +131,16 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
   const applied: string[] = [];
   const sent: string[] = [];
   let answer: Answer | undefined;
+  /** Whether the request reaches the service at all. */
+  let applies = true;
   let stop = () => {};
+  /** Whether the user has confirmed the call. */
+  let executing = false;
   stubFetch(request => {
     const requestId = requestIdOf(request);
     sent.push(requestId);
     const duplicate = applied.includes(requestId);
-    if (!duplicate) applied.push(requestId);
+    if (!duplicate && applies) applied.push(requestId);
     if (answer) return answer(request, stop);
     return jsonResponse(
       request.url.includes('/update')
@@ -106,27 +149,37 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
     );
   });
   const tools = createWowClientTools({
-    services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+    services: {
+      crm: { fetcher: testFetcher(), manifest: MANIFEST },
+      other: { fetcher: testFetcher(), manifest: MANIFEST },
+    },
+    defaultService: 'crm',
     commandPolicy: {
       enabled: true,
-      allowedCommands: ['crm.customer.UpdateCustomer'],
+      allowedCommands: [
+        'crm.customer.UpdateCustomer',
+        'crm.customer.PatchByBodyId',
+        DELETE,
+      ],
+      allowDestructive: true,
       ...options,
     },
     routePolicy: {
       enabled: true,
-      allowedRoutes: ['crm:syncWebhook', 'crm:summary'],
+      allowedRoutes: ['crm:syncWebhook', 'crm:summary', 'crm:push', 'crm:pull'],
       allowWriteMethods: true,
     },
   });
   let calls = 0;
   const ask = async (
     { tool: name, args }: Call,
-    how: { answer?: Answer; conversationId?: string } = {},
+    how: { answer?: Answer; conversationId?: string; applies?: boolean } = {},
   ) => {
     const tool = tools.find(found => found.name === name)!;
     const controller = new AbortController();
     stop = () => controller.abort();
     answer = how.answer;
+    applies = how.applies !== false;
     const ctx = {
       callId: `call-${(calls += 1)}`,
       signal: controller.signal,
@@ -134,19 +187,26 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
         ? {}
         : { conversationId: how.conversationId }),
     };
+    executing = false;
     await tool.confirmation!(args, ctx);
+    executing = true;
     return (await tool.execute(args, {
       ...ctx,
       confirmedAt: Date.now() + 1,
     })) as ToolJsonObject;
   };
-  return { applied, sent, ask, stop: () => stop() };
+  /** Stops the call between its confirmation and its sending. */
+  const stopUnsent = () => {
+    if (executing) stop();
+    return Promise.resolve(true);
+  };
+  return { applied, sent, ask, stopUnsent };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 const NO_ANSWER: [string, Answer][] = [
-  ['the connection is cut', () => Promise.reject(new TypeError('cut'))],
+  ['the connection is cut', cut],
   [
     'the call is stopped',
     (request, stop) => {
@@ -191,7 +251,13 @@ describe.each<[string, Call]>([
       const again = await service.ask(call);
 
       expect(again).toMatchObject({ ok: true, requestId });
-      if (call === COMMAND) expect(again.duplicate).toBe(true);
+      const [said] = again.warnings as string[];
+      expect(said).toContain(
+        call === COMMAND
+          ? 'had been applied already, and this call applied nothing further'
+          : 'is up to the route',
+      );
+      expect(said).toContain('the same call from now on is a new write');
       expect(service.applied).toEqual([requestId]);
 
       // Decided now: asked for once more, it is a write of its own.
@@ -201,48 +267,101 @@ describe.each<[string, Call]>([
     },
   );
 
-  it('is not mixed up with another write or another conversation', async () => {
+  it('says when it had not been applied, and that a like one is still open', async () => {
     const service = serve();
-    const answer = () => Promise.reject(new TypeError('cut'));
-    const one = await service.ask(call, { answer, conversationId: 'a' });
-
-    const other = await service.ask(
-      { ...call, args: { ...call.args, body: { name: 'Other' } } },
-      { conversationId: 'a' },
-    );
-    const elsewhere = await service.ask(call, { conversationId: 'b' });
-    const again = await service.ask(call, { conversationId: 'a' });
-
-    expect(other.requestId).not.toBe(one.requestId);
-    expect(elsewhere.requestId).not.toBe(one.requestId);
-    expect(again.requestId).toBe(one.requestId);
-  });
-
-  it('keeps each of two like writes that were both lost', async () => {
-    const service = serve();
-    const answer = () => Promise.reject(new TypeError('cut'));
-    const lost = await Promise.all([
-      service.ask(call, { answer }),
-      service.ask(call, { answer }),
+    await Promise.all([
+      service.ask(call, { answer: cut, applies: false }),
+      service.ask(call, { answer: cut, applies: false }),
     ]);
 
-    await service.ask(call);
-    await service.ask(call);
+    const [first] = (await service.ask(call)).warnings as string[];
+    const [second] = (await service.ask(call)).warnings as string[];
 
-    expect(new Set(service.applied)).toEqual(
-      new Set(lost.map(({ requestId }) => requestId)),
-    );
+    if (call === COMMAND)
+      expect(first).toContain('had not been applied, and this call applied it');
+    expect(first).toContain('1 more like it got no answer');
+    expect(second).toContain('the same call from now on is a new write');
+    expect(service.sent.slice(2)).toEqual(service.sent.slice(0, 2));
     expect(service.applied).toHaveLength(2);
   });
+});
+
+describe('the same write', () => {
+  const COUNTED = {
+    tool: 'wow_command_execute',
+    args: { ...COMMAND.args, expectedVersion: 4 },
+  };
+  const PUSHED = {
+    tool: 'wow_service_route',
+    args: {
+      context: 'crm',
+      route: 'push',
+      pathParams: { day: 'd1' },
+      query: { to: 'a' },
+      body: { target: 'x' },
+    },
+  };
+
+  it.each<[string, Call, ToolJsonObject]>([
+    ['command', COUNTED, { command: 'crm.customer.PatchByBodyId' }],
+    ['aggregate id', COUNTED, { aggregateId: 'cust-2' }],
+    ['expected version', COUNTED, { expectedVersion: 5 }],
+    ['body', COUNTED, { body: { name: 'Other', customerId: 'cust-1' } }],
+    ['service', COUNTED, { service: 'other' }],
+    [
+      'aggregate',
+      {
+        tool: 'wow_command_execute',
+        args: {
+          command: DELETE,
+          aggregateId: 'a',
+          targetAggregate: { context: 'crm', name: 'customer' },
+        },
+      },
+      { targetAggregate: { context: 'crm', name: 'profile' } },
+    ],
+    ['route', PUSHED, { route: 'pull' }],
+    ['path', PUSHED, { pathParams: { day: 'd2' } }],
+    ['query', PUSHED, { query: { to: 'b' } }],
+    ['body', PUSHED, { body: { target: 'y' } }],
+    ['service', PUSHED, { service: 'other' }],
+  ])(
+    'is another one by its %s (%#)',
+    async (_part, { tool, args }, changed) => {
+      const service = serve();
+      // What the first has in common with the second but for the part.
+      const base =
+        changed.command === undefined
+          ? args
+          : { ...args, body: { name: 'Acme', customerId: 'cust-1' } };
+      await service.ask({ tool, args: base }, { answer: cut });
+
+      await service.ask({ tool, args: { ...base, ...changed } });
+      await service.ask({ tool, args: base });
+
+      expect(service.sent).toHaveLength(3);
+      expect(service.sent[1]).not.toBe(service.sent[0]);
+      expect(service.sent[2]).toBe(service.sent[0]);
+    },
+  );
+
+  it.each([COMMAND, ROUTE])(
+    'is another one in another conversation (%#)',
+    async call => {
+      const service = serve();
+      await service.ask(call, { answer: cut, conversationId: 'a' });
+      await service.ask(call, { conversationId: 'b' });
+      await service.ask(call, { conversationId: 'a' });
+      expect(service.sent[1]).not.toBe(service.sent[0]);
+      expect(service.sent[2]).toBe(service.sent[0]);
+    },
+  );
 });
 
 describe('a write the service did decide, or that never left', () => {
   it('is cancelled when it is stopped before it is sent', async () => {
     const service = serve({
-      canExecute: () => {
-        service.stop();
-        return Promise.resolve(true);
-      },
+      canExecute: () => service.stopUnsent(),
     });
 
     expect(await service.ask(COMMAND)).toMatchObject({
@@ -297,35 +416,117 @@ describe('a write the service did decide, or that never left', () => {
     expect(service.sent[1]).toBe(service.sent[0]);
   });
 
-  it.each<[string, () => Response, boolean]>([
+  const page = (status: number) => () =>
+    new Response('<html>Proxy</html>', { status });
+  const coded = (status: number, code: string) => () =>
+    problemOf(status, { code });
+
+  it.each<[string, Answer]>([
+    ['turned away for its caller', coded(403, 'wow.command.forbidden')],
+    ['asked who it is', coded(401, 'wow.auth.unauthenticated')],
+    ['one too many', coded(429, 'wow.request.rate-limited')],
+    ['answered 400 by a proxy', page(400)],
+    ['answered 404 by a proxy', page(404)],
+    ['answered 408 by a proxy', page(408)],
+    ['answered 413 by a proxy', page(413)],
+    ['answered by a proxy with a code of its own', coded(400, 'BAD_REQUEST')],
     [
-      'turned away for its caller',
-      () => problemOf(403, { code: 'wow.command.forbidden' }),
-      true,
-    ],
-    [
-      'one too many',
-      () => problemOf(429, { code: 'wow.request.rate-limited' }),
-      true,
-    ],
-    [
-      'refused for its request id',
-      () => problemOf(409, { code: 'wow.command.request-id-reused' }),
-      false,
+      'stopped before it is sent',
+      () => {
+        throw new Error('not sent');
+      },
     ],
   ])(
-    'after a lost answer, a second attempt %s decides nothing of the first but by its id',
-    async (_what, answer, kept) => {
-      const service = serve();
-      await service.ask(COMMAND, {
-        answer: () => Promise.reject(new TypeError('cut')),
+    'leaves the lost one before it open, and says so, when it is %s',
+    async (what, answer) => {
+      let stops = false;
+      const service = serve({
+        canExecute: () =>
+          stops ? service.stopUnsent() : Promise.resolve(true),
       });
-      await service.ask(COMMAND, { answer });
+      await service.ask(COMMAND, { answer: cut });
+      stops = what === 'stopped before it is sent';
+      const second = await service.ask(COMMAND, { answer });
+      stops = false;
+
+      const [requestId] = service.sent;
+      expect(second).toMatchObject({ ok: false, requestId });
+      expect(second.code).not.toBe('outcome_unknown');
+      expect((second.hints as string[])[0]).toContain(
+        `under the request id ${requestId}, may have been applied`,
+      );
+
+      await service.ask(COMMAND);
+      expect(new Set(service.sent)).toEqual(new Set([requestId]));
+      expect(service.applied).toEqual([requestId]);
+    },
+  );
+
+  it.each<[string, Answer]>([
+    ['refuses the request id', coded(409, 'wow.command.request-id-reused')],
+    [
+      'rejects the command',
+      request =>
+        problemOf(400, {
+          code: 'crm.name-taken',
+          result: {
+            ...resultOf(requestIdOf(request)),
+            status: 'rejected',
+            error: { code: 'crm.name-taken', message: 'Name taken' },
+          },
+        }),
+    ],
+  ])(
+    'closes the lost one before it when the service %s',
+    async (_how, answer) => {
+      const service = serve();
+      await service.ask(COMMAND, { answer: cut, applies: false });
+      const decided = await service.ask(COMMAND, { answer, applies: false });
+      expect(JSON.stringify(decided)).not.toContain('earlier attempt');
 
       await service.ask(COMMAND);
 
       expect(service.sent[1]).toBe(service.sent[0]);
-      expect(service.sent[2] === service.sent[0]).toBe(kept);
+      expect(service.sent[2]).not.toBe(service.sent[0]);
+    },
+  );
+
+  it('goes out under its request id again after its subscription parked', async () => {
+    const service = serve();
+    const parked = await service.ask(COMMAND, {
+      answer: request =>
+        problemOf(500, {
+          code: 'wow.subscription.parked',
+          result: {
+            ...resultOf(requestIdOf(request)),
+            hop: { stage: 'handled' },
+            status: 'failed',
+            error: { code: 'wow.subscription.parked', message: 'parked' },
+          },
+        }),
+    });
+    expect(parked).toMatchObject({ ok: false, code: 'failed' });
+
+    const again = await service.ask(COMMAND);
+
+    expect(service.applied).toEqual([service.sent[0]]);
+    expect((again.warnings as string[])[0]).toContain('nothing further');
+  });
+
+  it.each([COMMAND, ROUTE])(
+    'is unknown when a gateway behind the service was the one to answer (%#)',
+    async call => {
+      const service = serve();
+      expect(
+        await service.ask(call, {
+          answer: () =>
+            problemOf(502, { code: 'http.502', retry: 'same-request' }),
+        }),
+      ).toMatchObject({
+        code: 'outcome_unknown',
+        message: expect.stringContaining('is unknown'),
+        requestId: service.sent[0],
+      });
     },
   );
 
@@ -345,7 +546,7 @@ describe('a write the service did decide, or that never left', () => {
     const service = serve();
     expect(
       await service.ask(READ, {
-        answer: () => Promise.reject(new TypeError('cut')),
+        answer: cut,
       }),
     ).toMatchObject({ code: 'failed' });
   });

@@ -264,7 +264,8 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     expect(await pSkipped).toEqual({
       ok: false,
       code: 'aborted',
-      message: 'Action run was stopped.',
+      message:
+        'Action run was stopped: done for 0 record(s), not started for 1.',
       data: { doneCount: 0, doneKeys: [], notStarted: ['o1'] },
     });
 
@@ -288,7 +289,8 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     expect(await pPartial).toEqual({
       ok: false,
       code: 'aborted',
-      message: 'Action run was stopped.',
+      message:
+        'Action run was stopped: done for 1 record(s), not started for 1.',
       data: { doneCount: 1, doneKeys: ['o1'], notStarted: ['o2'] },
     });
 

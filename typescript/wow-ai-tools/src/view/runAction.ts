@@ -158,8 +158,12 @@ async function runResolvedActionPlan(
       const settled = await settleAction(() => Promise.reject(error as Error), {
         signal: ctx.signal,
       });
+      // Stopped with a reason of the host's own, it is thrown as that reason.
+      const lost =
+        settled.kind === 'unknown' ||
+        (ctx.signal.aborted && error === ctx.signal.reason);
       // An action with a form only opens it here, which sends nothing.
-      if (settled.kind !== 'unknown' || plan.hasForm) throw error;
+      if (!lost || settled.kind === 'done' || plan.hasForm) throw error;
       return toolError(
         'outcome_unknown',
         resolveText(settled.reason, resolver),

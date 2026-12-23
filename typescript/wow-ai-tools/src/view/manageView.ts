@@ -332,17 +332,30 @@ interface ResolvedManagePlan {
 /**
  * What a write the store gave no answer to tells the assistant, or `null` for
  * any other failure. The engine holds such a write and sends it again under
- * its own request id, so nothing here leads to a second one.
+ * its own request id. It refuses the same change of the same view meanwhile;
+ * a copy asked for again is another view, which only the words here prevent.
  */
-function unknownWrite(error: unknown): ToolJsonObject | null {
-  if (isViewCommandError(error))
-    return error.issue.code === 'view.write.unknown-pending'
-      ? toolError(
-          'refused',
-          'An earlier write to this view has an unknown outcome: nothing new was sent.',
-          { hint: settleWith('<the requestId of that write>') },
-        )
-      : null;
+function unknownWrite(
+  error: unknown,
+  { engine, effect }: ResolvedManagePlan,
+): ToolJsonObject | null {
+  if (isViewCommandError(error)) {
+    if (error.issue.code !== 'view.write.unknown-pending') return null;
+    const { action } = error.issue.params ?? {};
+    const [held] = [...engine.pendingWrites()].filter(
+      ([, { kind, payload }]) =>
+        kind === 'unknown' &&
+        payload.action === action &&
+        (!('id' in payload) || payload.id === effect.view?.id),
+    );
+    return toolError(
+      'refused',
+      'An earlier write to this view has an unknown outcome: nothing new was sent.',
+      held === undefined
+        ? {}
+        : { requestId: held[0], hint: settleWith(held[0]) },
+    );
+  }
   if (!isViewWriteError(error) || error.state.kind !== 'unknown') return null;
   const { requestId, issue } = error.state;
   const reason = issue?.params?.reason;
@@ -506,7 +519,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const unknown = unknownWrite(error);
+        const unknown = unknownWrite(error, plan);
         if (unknown) return unknown;
         return toolError('failed', message, {
           hint: /conflict|revision/i.test(message)
