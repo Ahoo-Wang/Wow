@@ -85,6 +85,13 @@ export function unservedRefusal(id: string): ViewStoreError | undefined {
     : undefined;
 }
 
+/** Why no view can be created under `id`: the namespace of system views. */
+export function reservedRefusal(id: string): ViewStoreError | undefined {
+  return isSystemInstanceId(id)
+    ? invalid(`Reserved id namespace: ${id}`)
+    : undefined;
+}
+
 /** What a refusal said — a `DOMException` is an `Error` only in some realms. */
 export function reasonOf(error: unknown): string {
   if (typeof error === 'object' && error !== null) {

@@ -233,7 +233,11 @@ test('what a body says of its review, against what the change asks for', () => {
   const filled = template.replace(/^Review:$/m, 'Review: quick eccdb011dc 0');
   for (const [changes, body, verdict] of [
     [SPI, 'Review: quick eccdb011dc 0', 'pass'],
-    [SPI, 'Review: deep eccdb011dc 0', 'pass'],
+    // A deep one says where its report is, at 0 findings too; a quick one need not.
+    [SPI, 'Review: deep eccdb011dc 0', 'refused'],
+    [SPI, `Review: deep eccdb011dc 0 ${REPORT}`, 'pass'],
+    [RELEASE, 'Review: deep eccdb011dc 0', 'refused'],
+    [RELEASE, 'Review: deep eccdb011dc 0, report below', 'pass'],
     [SPI, `Review: deep eccdb011dc 2 ${REPORT}`, 'pass'],
     [RELEASE, `Review: deep eccdb011dc 2, all fixed: ${REPORT}`, 'pass'],
     // What was found is kept, whatever the change asked for.
@@ -260,10 +264,14 @@ test('what a body says of its review, against what the change asks for', () => {
     [SPI, 'Review: quick eccdb011dc 5\nReview: quick a0920c5140 0', 'refused'],
     [
       SPI,
-      `Review: quick eccdb011dc 5 ${REPORT}\nReview: deep a0920c5140 0`,
+      `Review: quick eccdb011dc 5 ${REPORT}\nReview: deep a0920c5140 0 below`,
       'pass',
     ],
-    [SPI, 'Review: quick eccdb011dc 5\nReview: deep a0920c5140 0', 'refused'],
+    [
+      SPI,
+      'Review: quick eccdb011dc 5\nReview: deep a0920c5140 0 below',
+      'refused',
+    ],
     [SPI, 'Review: deep eccdb011dc 5 below\n\n1. x', 'pass'],
     // Whoever read a small change found something: it is no small one.
     [{ 'README.md': 9 }, `Review: quick eccdb011dc 5 ${REPORT}`, 'refused'],
@@ -297,13 +305,17 @@ test('a refusal names the files and the lines to write, as the template and CONT
   const files = Array.from({ length: 7 }, (_, i) => `${COMPILER}/F${i}.kt`);
   const large = Object.fromEntries(files.map(file => [file, 50]));
   assert.match(judge(large, '').message, /350 changed .*F4\.kt, and 2 more\n/);
-  assert.match(judge(large, '').message, /\nReview: deep <commit> <findings/);
+  assert.match(
+    judge(large, '').message,
+    /\nReview: deep <commit> <findings of medium or above> <link to the report, or "below">\n/,
+  );
 
   // Copied as they stand, they work.
-  assert.match(
-    judge(SPI, 'Review: deep eccdb011dc 2').message,
-    /\nReview: deep <commit> <findings of medium or above> <link>$/,
-  );
+  for (const findings of [0, 2])
+    assert.match(
+      judge(SPI, `Review: deep eccdb011dc ${findings}`).message,
+      /\nReview: deep <commit> <findings of medium or above> <link>$/,
+    );
   assert.equal(judge(SPI, `Review: deep eccdb011dc 2 ${REPORT}`).findings, 2);
   assert.equal(judge(SPI, 'Review: none only a move').findings, undefined);
   // A later line does not take back what an earlier one found.
@@ -341,6 +353,7 @@ test('every rule file and design page has its limit', () => {
     [],
   );
   assert.equal(limitOf('CONTRIBUTING.md'), 16384);
+  assert.equal(limitOf('.github/RULES.md'), 8192);
   const designs = 'documentation/designs';
   const rows = read(`${designs}/README.md`).matchAll(
     /^\| (\[.*?) \|.*\| .*?(\d+) KB/gm,

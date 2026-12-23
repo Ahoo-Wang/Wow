@@ -39,7 +39,11 @@ export interface AggregateType {
 export interface AggregateTextNumbers {
   /** Those of its state. */
   readonly state?: TextNumbers;
-  /** Those of each event's body, by the event's name as the server sends it. */
+  /**
+   * Those of each event's body, by the event's name as the server sends it,
+   * or under `'*'` alone those of every event's, whatever its name, as an
+   * events descriptor marks them (`events.body`).
+   */
   readonly events?: Readonly<Record<string, TextNumbers>>;
   /** Those of each command's body, by the command's full name, as a request names it. */
   readonly commands?: Readonly<Record<string, TextNumbers>>;

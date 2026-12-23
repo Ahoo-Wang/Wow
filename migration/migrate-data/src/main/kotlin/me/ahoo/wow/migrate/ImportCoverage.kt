@@ -26,7 +26,8 @@ import java.time.Instant
 /**
  * How [ImportCoverage] runs: [pageSize] streams read at once, [concurrency] instances looked up in the log at a time;
  * [lookbackMillis] is the tail's, read again before where the last check ended; [marginMillis] is how far before the
- * tail's checkpoint the check ends (the final pass's look-back); [restart] checks again from the full import's start.
+ * tail's checkpoint the check ends (the final pass's look-back); [restart] checks again from the full import's start;
+ * [maxTailAgeMillis] is how recent the tail's last pass must be for it to follow 9.x still, as the final pass asks.
  */
 internal data class CoverageOptions(
     val pageSize: Int = 500,
@@ -34,6 +35,7 @@ internal data class CoverageOptions(
     val lookbackMillis: Long = 300_000,
     val marginMillis: Long = 60_000,
     val restart: Boolean = false,
+    val maxTailAgeMillis: Long = 600_000,
 ) {
     init {
         require(pageSize >= 1) { "A page holds at least one stream." }
@@ -84,7 +86,9 @@ internal data class CoverageReport(
  * Its position is kept in its own checkpoint ([CoverageCheckpoint]) when nothing is missing, so the
  * next check reads only what 9.x committed since, less the look-back: the cut-over's `compare` costs what the dual
  * run's writes cost since the last one. A check that finds a stream missing reads the same streams again next time.
- * An aggregate the tail never followed is not checked: its full import, the final pass then, walked every stream.
+ * An aggregate no tail follows, as none ran or its last pass ended more than [CoverageOptions.maxTailAgeMillis] ago, is
+ * checked up to the last stream 9.x holds, in one read of the store that needs no index, and keeps no position: 9.x may
+ * have served on or again since (#10402).
  */
 internal class ImportCoverage(
     private val source: NineXEventSource,
@@ -93,15 +97,19 @@ internal class ImportCoverage(
     private val checkpoints: CheckpointRepository,
     private val options: CoverageOptions = CoverageOptions(),
     private val report: (String) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
     private val running: () -> Boolean = { true },
 ) {
     /** Checks that the log holds the streams 9.x committed to [aggregate] since its full import started. */
     suspend fun check(aggregate: NineXAggregate): CoverageReport {
-        val checkpoint = checkpoints.load().of(aggregate)
-        val tailedTo = checkpoint?.tailedTo
-            ?: return CoverageReport(aggregate, unchecked = "the tail never followed it").also { report(it.render()) }
-        val checked = checkpoints.load().coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
+        val saved = checkpoints.load()
+        val checkpoint = checkNotNull(saved.of(aggregate)) { "compare needs the import first" }
+        val checked = saved.coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
         val from = (checked ?: checkpoint.startedAt) - options.lookbackMillis
+        val tailedTo = checkpoint.tailedTo
+        if (tailedTo == null || clock() - (checkpoint.tailedAt ?: 0) > options.maxTailAgeMillis) {
+            return checkToEnd(aggregate, from)
+        }
         val to = tailedTo - options.marginMillis
         if (to < from) {
             val unchecked = "the tail's checkpoint is within ${options.marginMillis} ms of where the check starts"
@@ -118,6 +126,21 @@ internal class ImportCoverage(
             from,
             to,
             streams,
+            latest.size.toLong(),
+            missing.size.toLong(),
+        ).also { report(it.render()) }
+    }
+
+    /** Checks that the log holds every stream 9.x committed to [aggregate] since [from]. */
+    private suspend fun checkToEnd(aggregate: NineXAggregate, from: Long): CoverageReport {
+        val changed = blocking { source.changedSince(aggregate, from) { plan.excludes(aggregate, it.id) } }.values
+        val latest = changed.map { it.latest }
+        val missing = checkLatest(aggregate, logOf(plan.of(aggregate).target.context), from, latest)
+        return CoverageReport(
+            aggregate,
+            from,
+            maxOf(from, latest.maxOfOrNull { it.createTime } ?: from),
+            changed.sumOf { it.streams },
             latest.size.toLong(),
             missing.size.toLong(),
         ).also { report(it.render()) }

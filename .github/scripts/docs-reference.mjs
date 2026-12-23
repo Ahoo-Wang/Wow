@@ -923,6 +923,7 @@ export function staleMessage(stale) {
     `They are generated from: ${sources.join(', ')}.`,
     'Fix: run `pnpm docs:reference` (or `node .github/scripts/docs-reference.mjs --write`) and commit those pages',
     'with the change to their sources.',
+    'Read what changed first: a line you did not mean is a defect to find, not a page to commit. Name the others in the description.',
   ].join('\n');
 }
 

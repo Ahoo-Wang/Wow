@@ -80,8 +80,9 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'runtime',
     'store',
   ],
-  // Everything but the router adapter, whose peer `/ui` must never load.
-  ui: LAYERS.filter(layer => layer !== 'react-router'),
+  // Everything but the router adapter, whose peer `/ui` must never load, and
+  // `testing`, which is for a host's tests and would ship in `/ui`.
+  ui: LAYERS.filter(layer => layer !== 'react-router' && layer !== 'testing'),
   // The in-memory source a host tests against (`/testing`, D65): it answers
   // the contracts the engine reads, and nothing depends on it.
   testing: ['model', 'runtime'],

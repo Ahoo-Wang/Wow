@@ -135,7 +135,7 @@ internal class MongoMissingSequences(
      * at each of the block's sequences in every collection it names; a tail that does not read one of them would find
      * the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
      * tail waits at [sequence], and warns of the collection ([MongoTailReads]), until a node records it, as a node of
-     * this version does at its first use of the type, or an operator does.
+     * this version does at its first use of the type.
      *
      * Under `ddl: none` neither is a block sealed while a collection it names does not exist or lacks its unique keys
      * (#7545): the seal would create it without them. The tail waits, with an error naming the partition and the
@@ -162,9 +162,8 @@ internal class MongoMissingSequences(
      * Counts the graces [sequence] has had no open block of [blocks] holding it, and warns once it has had none for
      * [UNHELD_WARN] graces, then every [UNHELD_REPEAT]. Nothing resolves such a sequence on its own (e.g. an
      * unregistered log collection holding the stream, or a log entry missing after a damaged or incomplete restore), so
-     * the tail warns instead of stalling silently. The warning names the placeholder an operator inserts once they have
-     * checked that no stream is at that position (Operate › MongoDB), into a collection that may take it
-     * ([MongoLogCollections.repairInto]).
+     * the tail warns instead of stalling silently. Nobody writes to the log by hand: a node records an unregistered
+     * collection, and a complete backup brings a lost entry back (Operate › MongoDB).
      */
     private fun unheld(sequence: Long, blocks: List<MongoSequencer.OpenBlock>) {
         if (blocks.holding(sequence) != null) {
@@ -173,16 +172,14 @@ internal class MongoMissingSequences(
         }
         unheld++
         if (!warnsAt(unheld)) return
-        val id = MongoEventLog.positionId(partition, sequence)
-        val where = collections.repairInto()
         logger.warn {
             "The tail of partition $partition of $context has waited at sequence $sequence, which no open block holds, " +
                 "for $unheld graces: no append can land there any more, and a tail never steps over a missing " +
-                "sequence. If a log collection of $context that the registry ${MongoEventLog.REGISTRY} does not list " +
-                "holds a stream at that position, record that collection instead. Once no collection of $context " +
-                "holds one, insert the placeholder " +
-                "{_id: NumberLong(\"$id\"), partition: $partition, sequence: NumberLong(\"$sequence\"), " +
-                "gap: \"recovered\", gap_node: \"operator\"} into $where with w: majority (Operate > MongoDB)."
+                "sequence. Either a log collection of $context that the registry ${MongoEventLog.REGISTRY} does not " +
+                "list holds the stream: a node records it at its first use of the aggregate type, once the store's " +
+                "account may insert into ${MongoEventLog.REGISTRY}. Or the log has lost the entry, as an incomplete " +
+                "restore does: stop every node and restore a complete backup. Write nothing into the log by hand " +
+                "(Operate > MongoDB)."
         }
     }
 

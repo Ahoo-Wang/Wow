@@ -17,14 +17,14 @@ Within 10, use the packages of the version of the services a front end calls. A 
 
 ## Versions
 
-The packages share one version with the Kotlin modules and are released from the same tag. Breaking changes ship only in an `x.Y.0` release and are listed under "Breaking" in the [release notes](https://github.com/Ahoo-Wang/Wow/releases).
+The packages share one version with the Kotlin modules and are released from the same tag. From 10.0.0 on, a stable declaration changes or goes only in a major release; a minor (`x.Y.0`) may add, may change what is [experimental](#experimental-declarations), and may raise the lowest version it takes of a [peer](#runtimes-and-peers) such as React; a patch (`x.y.Z`) breaks nothing. Each break is listed under "Breaking" in the [release notes](https://github.com/Ahoo-Wang/Wow/releases).
 
 - **Use one version for every Wow package of an application.** `wow-react` and the view engine take `@ahoo-wang/wow-client` as a peer with `~x.y.z`, and `wow-generator` takes it as an optional peer (an OpenAPI-only project need not install it), so the package manager warns when they differ in minor version.
 - **Generate with the generator of the same version** as the `wow-client` the generated code compiles against.
 
 ### Version ranges
 
-The version follows Wow, not semver: a minor release (`x.Y.0`) may change the TypeScript API, and only patch releases (`x.y.Z`) are guaranteed compatible, except for the [experimental declarations](#experimental-declarations). `pnpm add` and `npm install` save a caret range (`^x.y.z`) by default, which lets a later install pick up the next minor without anyone deciding to. Save a tilde range instead, which accepts the patches of one minor only. pnpm reads the setting from `pnpm-workspace.yaml`:
+Keep the Wow packages on one minor: they take each other as peers with `~x.y.z`, and a minor may change an [experimental declaration](#experimental-declarations). `pnpm add` and `npm install` save a caret range (`^x.y.z`) by default, which lets a later install pick up the next minor of one package without anyone deciding to. Save a tilde range instead, which accepts the patches of one minor only. pnpm reads the setting from `pnpm-workspace.yaml`:
 
 ```yaml
 savePrefix: '~'
@@ -45,7 +45,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 Move to the next minor on purpose, every Wow package together, after reading the "Breaking" section of its release notes. The Fetcher peers follow semver, so a caret range suits them: add them with an explicit range (`pnpm add @ahoo-wang/fetcher@^<version>`) when the tilde setting is on.
 
-If you publish a shared client library built with `wow-generator`, do not pin an exact `@ahoo-wang/wow-client` version in `peerDependencies`: declare a minor-compatible range instead — `>=10.0.0-rc.32 <10.1.0` during pre-releases, or `~10.0.0` after 10.0.0 GA — and avoid `^10.0.0` since minor releases may introduce breaking changes. Pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` in `devDependencies` only so the library's own build stays reproducible while consuming frontend apps can upgrade across pre-releases and patches in the same minor line without unmet peer dependency warnings ([Packaging generated clients as a library](./generate#packaging-generated-clients-as-a-library)).
+If you publish a shared client library built with `wow-generator`, do not pin an exact `@ahoo-wang/wow-client` version in `peerDependencies`: declare a minor-compatible range instead — `>=10.0.0-rc.32 <10.1.0` during pre-releases, or `~10.0.0` after 10.0.0 GA — and avoid `^10.0.0`, which accepts a minor other than the one your client was generated for. Pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` in `devDependencies` only so the library's own build stays reproducible while consuming frontend apps can upgrade across pre-releases and patches in the same minor line without unmet peer dependency warnings ([Packaging generated clients as a library](./generate#packaging-generated-clients-as-a-library)).
 
 ### Upgrading across a repository {#upgrading-across-a-repository}
 
@@ -66,7 +66,7 @@ If you publish a shared client library built with `wow-generator`, do not pin an
 
 ### Experimental declarations
 
-Experimental TypeScript declarations mirror Kotlin's `@ExperimentalWowApi` surface ([API Levels](../reference/api-levels#experimental-declarations)) and carry `@experimental` in their TSDoc, which an editor shows on hover. The freeze of the 10.0 API and the compatibility of patch releases do not cover experimental declarations: any 10.x release may change or remove them, and its release notes say so. In 10.0.0, the aggregation protocol, dataset queries and actions, query schema value and semantic types (`QueryValueType`, `QuerySemanticType`), and the view engine's analysis and dataset surfaces graduated to stable.
+Experimental TypeScript declarations mirror Kotlin's `@ExperimentalWowApi` surface ([API Levels](../reference/api-levels#experimental-declarations)) and carry `@experimental` in their TSDoc, which an editor shows on hover. The freeze of the 10.0 API does not cover them: a 10.x minor release may change or remove one, and its release notes say so. The view engine's entry `@ahoo-wang/wow-view-engine/spi` is experimental as a whole, though its declarations do not carry the tag. In 10.0.0, the aggregation protocol, dataset queries and actions, query schema value and semantic types (`QueryValueType`, `QuerySemanticType`), and the view engine's analysis and dataset surfaces graduated to stable.
 
 A stored analysis view (`AnalysisViewConfig` in the view store) persists the aggregation protocol's wire names and shapes directly; `validateAnalysis` checks a stored config on open and rejects shapes that do not match the current protocol.
 

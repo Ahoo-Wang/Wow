@@ -29,10 +29,12 @@ export function recordNumbers(
 
 /**
  * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each
- * event's `body` by its `name`.
+ * event's `body` by its `name`, or every event's by the marks of `'*'`.
  */
 export function eventNumbers(type: AggregateType): TextNumbers | undefined {
   const events = type.textNumbers?.events;
+  const every = events?.['*'];
+  if (every !== undefined) return { body: every };
   return events === undefined
     ? undefined
     : textNumbersBy(
