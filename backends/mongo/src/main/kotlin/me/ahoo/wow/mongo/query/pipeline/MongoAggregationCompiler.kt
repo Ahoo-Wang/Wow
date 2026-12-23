@@ -145,7 +145,7 @@ internal object MongoAggregationCompiler {
                         val accumulates = metric.function == AggregationFunction.SUM ||
                             metric.function == AggregationFunction.AVG
                         val input = if (accumulates && metric.expression is AggregationExpression.Field) {
-                            Document("\$cond", listOf(contributes, integerAsDecimal(participation), null))
+                            integerAsDecimal(participation)
                         } else {
                             participation
                         }
@@ -320,11 +320,17 @@ internal object MongoAggregationCompiler {
 
     /** [value] as a Decimal128 when it is a BSON integer, else as it is: `$toDecimal` of a double keeps 15 digits. */
     private fun integerAsDecimal(value: Any): Document = Document(
-        "\$cond",
-        listOf(
-            Document("\$in", listOf(Document("\$type", value), listOf("int", "long"))),
-            Document("\$toDecimal", value),
-            value,
+        "\$let",
+        Document("vars", Document("value", value)).append(
+            "in",
+            Document(
+                "\$cond",
+                listOf(
+                    Document("\$in", listOf(Document("\$type", "\$\$value"), listOf("int", "long"))),
+                    Document("\$toDecimal", "\$\$value"),
+                    "\$\$value",
+                ),
+            ),
         ),
     )
 }
