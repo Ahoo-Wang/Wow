@@ -222,7 +222,9 @@ export interface AggregationQuery<
   sort?: FieldSort[];
   /**
    * The most rows returned, 1 to `AGGREGATION_LIMITS.MAX_LIMIT`; the
-   * server returns `DEFAULT_LIMIT` (100) when absent.
+   * server's default is `DEFAULT_LIMIT` (100). Named with a `sort`, it asks
+   * for a top-N. Otherwise, a `sort` without a `limit` included, the server
+   * refuses a query with more groups (`wow.query.too-many-groups`).
    */
   limit?: number;
   /**
@@ -247,7 +249,10 @@ export interface AggregationResult<ROW = Record<string, unknown>> {
  * complaint next to the call that built the query.
  */
 export const AGGREGATION_LIMITS = Object.freeze({
-  /** Rows returned when a query names no limit of its own. */
+  /**
+   * The most groups of a query that names no limit of its own: the server
+   * refuses one with more.
+   */
   DEFAULT_LIMIT: 100,
   /** The largest `limit`. */
   MAX_LIMIT: 10_000,

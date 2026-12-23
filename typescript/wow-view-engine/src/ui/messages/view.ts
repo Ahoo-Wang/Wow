@@ -220,7 +220,7 @@ export const viewMessages = {
   [wireKey('runtime.query.failed', QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED)]:
     'This summary has too many groups for the service to filter or sort by a metric; narrow the data first.',
   [wireKey('runtime.query.failed', QueryErrorCodes.TOO_MANY_GROUPS)]:
-    'This summary has more groups than it may show and no order to choose them by; sort it, or raise its limit.',
+    'This summary has more groups than it may show; set both a sort and a limit to show the first of them, or raise its limit.',
   [wireKey('runtime.query.failed', QueryErrorCodes.REPLAY_TOO_LONG)]:
     'That state is too many changes away to rebuild: {reason}',
   [wireKey(
