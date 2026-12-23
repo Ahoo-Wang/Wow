@@ -85,6 +85,8 @@ outline: deep
 
 `wow.subscription.backlog` 持续增长，subscriptions 健康组件处于降级。处理函数比日志增长得慢：缓慢的外部调用、写入一个需要索引的存储，或者下游在施加背压（`wow.subscription.throttled.partitions` 大于零）。先加快处理函数，再增加节点来分散它的分区（[伸缩与容量](./scaling#subscriptions)）。
 
+健康项列在 `failing` 下的分区完全没有在读：原因见订阅的日志，某次读取成功后它自行继续。带 `remedy` 的分区在等你动手，例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+
 ## 分区没有属主 {#a-partition-has-no-owner}
 
 ownership 健康组件为 `DOWN`，或者在某个节点离开期间，某些聚合的命令变慢了。宕掉的节点的租约在 `wow.cluster.lease-ttl`（10 秒）后过期，然后分区会移动。如果没有移动：

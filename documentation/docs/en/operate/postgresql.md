@@ -166,7 +166,8 @@ A failover to a standby keeps that guarantee only with synchronous replication. 
 - a saga's derived command, committed in another context;
 - a message on Kafka, read by other contexts;
 - a projection's write to another system, such as a view or an index;
-- a snapshot kept in another store.
+- a snapshot kept in another store;
+- a state in the shared cache of a type listed in `wow.cocache.publish`, which the running nodes do not check again.
 
 The log then gives the lost positions and versions to new commits, so one aggregate version can appear twice outside the service, with different events.
 
@@ -175,7 +176,7 @@ The log then gives the lost positions and versions to new commits, so one aggreg
 - a subscription whose checkpoints are in another store stands past its partition's head (`GET /wow/ops/subscriptions` shows each partition's position and head, [The Ops Service and Console](./ops-console#without-the-ops-service));
 - the service's Kafka topics, and the read models and systems the subscriptions write, hold commits the log no longer has.
 
-Then recover as after a restore to an earlier point: rebuild the read models kept outside, and tell the owners of the contexts that read the service's streams ([Restore a database](./backup#restore-a-database)).
+Then recover as after a restore to an earlier point: rebuild the read models kept outside, clear the state view caches with the service's nodes stopped ([After a restore](../guide/extensions/cocache#after-a-restore)), and tell the owners of the contexts that read the service's streams ([Restore a database](./backup#restore-a-database)).
 
 **Closing it.** Make the failover target a synchronous standby. On the primary's `postgresql.conf`:
 
