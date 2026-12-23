@@ -29,6 +29,7 @@ import {
 import { COMPARISON_SIGN } from '../../filter/operatorWords.js';
 import { segmentText } from './band.js';
 import { valueText } from './display.js';
+import { onItsClock } from './displayTime.js';
 import {
   displayValue,
   type DisplayContext,
@@ -61,7 +62,8 @@ export function deletionLabel(
  * parts — a field, an operator and a closed union of value shapes — and the
  * words come from the catalogue, the values from `display.ts`: option labels
  * the kind already resolved, dates in the surface's language and in the
- * condition's own zone or else the surface's, numbers in their field's format.
+ * condition's own zone, named where it is not the surface's, numbers in their
+ * field's format.
  */
 export function summaryText(
   item: FilterSummaryItem,
@@ -292,7 +294,25 @@ function operatorWord(
   );
 }
 
+/** What a value says, and the clock its dates are on where it is another. */
 function summaryValue(
+  value: FilterSummaryValue,
+  item: FilterSummaryItem,
+  messages: MessageFormatters,
+  context: DisplayContext,
+): string {
+  const said = valueWords(value, item, messages, context);
+  return 'timeZone' in value
+    ? onItsClock(
+        said,
+        value.kind === 'text' ? value.value : value.from,
+        value.timeZone,
+        context,
+      )
+    : said;
+}
+
+function valueWords(
   value: FilterSummaryValue,
   item: FilterSummaryItem,
   messages: MessageFormatters,
@@ -422,7 +442,10 @@ function periodText(
     value.unit === AggregationDateUnits.WEEK
       ? 'label.filter.period-week'
       : 'label.filter.period',
-    { field: item.label ?? '', period: periodValue(value, context) },
+    {
+      field: item.label ?? '',
+      period: summaryValue(value, item, messages, context),
+    },
   );
 }
 

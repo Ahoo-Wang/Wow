@@ -27,6 +27,7 @@ import { SurfaceCalendar } from './calendar.js';
 import { TimeOfDay } from './time.js';
 import { Popover, PopoverTrigger } from '../../components/popover.js';
 import { PopoverContent } from '../../kit/popups.js';
+import { onItsClock } from '../../kit/displayTime.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import {
   displayValue,
@@ -103,11 +104,14 @@ export function AbsoluteDate({
     onChange(
       writeValue(
         range
-          ? {
-              ...value,
-              from: storeBound(start, from, value.from),
-              to: end.day === '' ? undefined : storeBound(end, to, value.to),
-            }
+          ? onOneClock(
+              {
+                ...value,
+                from: storeBound(start, from, value.from),
+                to: end.day === '' ? undefined : storeBound(end, to, value.to),
+              },
+              display.timeZone,
+            )
           : oneDay
             ? { ...value, from: storeBound(start), to: storeBound(start) }
             : { ...value, from: storeBound(start, from, value.from) },
@@ -156,12 +160,18 @@ export function AbsoluteDate({
   // picked the library opens on today.
   const opensOn = range ? (days.from ?? days.to) : day;
   // What the trigger shows. A range of one day is that day: 「9月21日 –
-  // 9月21日」 said it twice, and read as a span.
-  const shown =
-    formatDate(value.from, withTime, blank, display) +
-    (range && !(value.from !== '' && value.to === value.from)
-      ? ` – ${formatDate(value.to, withTime, blank, display)}`
-      : '');
+  // 9月21日」 said it twice, and read as a span. A field without a time shows
+  // days, so there they are compared as shown: an end nobody touched may be
+  // an instant of that day.
+  const starts = formatDate(value.from, withTime, blank, display);
+  const ends = formatDate(value.to, withTime, blank, display);
+  const one = withTime ? value.to === value.from : ends === starts;
+  const shown = onItsClock(
+    range && !(value.from !== '' && one) ? `${starts} – ${ends}` : starts,
+    value.from,
+    display.timeZone,
+    surface,
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -322,6 +332,25 @@ function storeBound(bound: DayTime, read?: DayTime, stored?: string): string {
   if (stored && bound.day === read?.day && bound.time === read.time)
     return stored;
   return bound.time === '' ? bound.day : `${bound.day}T${bound.time}`;
+}
+
+/**
+ * A range whose one end is an instant, kept as stored, and whose other is a
+ * time on a clock, with the `zone` its boxes were read in beside them where it
+ * named none. An instant is one moment for everybody: with the other end on
+ * each reader's own clock, the range was of another length for each of them,
+ * and turned around for some.
+ */
+function onOneClock(
+  value: AbsoluteDateTimeValue,
+  zone = hostTimeZone(),
+): AbsoluteDateTimeValue {
+  const { from, to, timeZone } = value;
+  return timeZone === undefined &&
+    to !== undefined &&
+    WALL_CLOCK.test(from) !== WALL_CLOCK.test(to)
+    ? { ...value, timeZone: zone }
+    : value;
 }
 
 /** A stored day as the `Date` the calendar selects by. */
