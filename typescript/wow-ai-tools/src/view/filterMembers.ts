@@ -118,11 +118,12 @@ const NO_GROUP =
 const WHY: Readonly<Record<string, string>> = {
   offset:
     'it compares with now itself. Compare with a time instead, by gte or lte and a value',
+  // By gt or lt an absolute value takes its whole day in, so it is no way out.
   timeZone:
-    'it reads days in the time zone of the viewer. Leave it out, or give the days as { type: "absolute", from, to, timeZone }',
+    'it reads days in the time zone of the viewer. Leave it out, or name the days by between, gte or lte with { type: "absolute", from, to, timeZone }; gt and lt take a plain ISO date or time',
   op: NO_GROUP,
   logic: NO_GROUP,
-  mode: 'a filter is put in force by "merge" or "replace"',
+  mode: 'the whole filter alone says how it is put in force, by "merge" or "replace"',
 };
 
 function unheld(member: string, on: string, why: string): string {
@@ -231,7 +232,13 @@ function conditionRefusal(
   const op = String(inTree ? given.operator : given.op);
   const operands = ownValue(OPERANDS, op) ?? (inTree ? ['value'] : undefined);
   if (!operands)
-    return unheld(op, 'as an operator', 'none of its conditions has it');
+    return unheld(
+      op,
+      'as an operator',
+      op === FilterOperators.EXPRESSION
+        ? 'it compares the time between two fields alone. Write { field, operator: "expression", value: { from, comparison, value, unit } }'
+        : 'none of its conditions has it. Use one of the operators view_inspect(include: ["schema"]) lists for the field',
+    );
   const kind = inTree ? undefined : ownValue(KIND_OF, op);
   const field = fields.find(entry =>
     kind ? entry.kind === kind : entry.name === given.field,
@@ -272,11 +279,10 @@ function conditionRefusal(
   if (op === FilterOperators.ELEMENT_MATCH)
     return nodeRefusal(
       given.predicate ?? given.value,
-      // An element's field is named from inside the array, or from outside.
-      (field.elements ?? []).flatMap(element => [
-        element,
-        { ...element, name: `${field.name}.${element.name}` },
-      ]),
+      (field.elements ?? []).map(element => ({
+        ...element,
+        name: `${field.name}.${element.name}`,
+      })),
     );
   return isDateField(field) && op !== FilterOperators.EXPRESSION
     ? dateValueRefusal(given.value, `in the value ${on}`)
@@ -323,7 +329,7 @@ function nodeRefusal(node: unknown, fields: Fields): string | undefined {
         ? unheld(
             FilterOperators.MATCH_ALL,
             `under "${String(group)}"`,
-            'it has no condition that every record meets, and would drop this one',
+            'it has no condition that every record meets, and would drop this one. With it an "or" matches every record and a "nor" none: take the group out, or this out of it',
           )
         : nodeRefusal(child, fields);
     if (refused) return refused;

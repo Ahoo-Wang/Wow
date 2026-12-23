@@ -19,7 +19,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  aggregation,
   AggregationGroupType,
+  ComparisonOperator,
+  DateDiffUnit,
   filter as dsl,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
@@ -68,6 +71,7 @@ function orders(): DataViewDefinition {
         stringComparison: 'case-sensitive',
       },
       { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      { name: 'shippedAt', label: 'Shipped', kind: 'datetime' },
       { name: 'owner', label: 'Owner', kind: 'ownerId' },
       {
         name: 'q',
@@ -115,6 +119,14 @@ const PLACES = {
   },
   metric: {
     config: (filter: unknown) => ({
+      metrics: [{ alias: 'orders', type: 'count', filter }],
+    }),
+    asked: (query: Asked) => query.metrics?.[0].filter,
+  },
+  metricOfElements: {
+    config: (filter: unknown) => ({
+      elements: [{ path: 'items' }],
+      groups: [],
       metrics: [{ alias: 'orders', type: 'count', filter }],
     }),
     asked: (query: Asked) => query.metrics?.[0].filter,
@@ -451,6 +463,30 @@ const REFUSED: readonly [string, unknown, string][] = [
     'timeZone',
   ],
   [
+    'a member no date has, in a date with no type',
+    { op: 'gte', field: 'createdAt', value: { from: '2026-09-17', tz: 'Z' } },
+    'tz',
+  ],
+  [
+    'an expression a view writes as a duration',
+    dsl.expression(
+      aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+      ComparisonOperator.GT,
+      2,
+    ),
+    'expression',
+  ],
+  [
+    'how a filter is put in force, on a group inside it',
+    { op: 'and', children: [{ mode: 'merge', op: 'or', children: [PAID] }] },
+    'mode',
+  ],
+  [
+    'an offset that is no duration',
+    { op: 'before-now', field: 'createdAt', offset: 'P' },
+    'offset',
+  ],
+  [
     'a value given twice',
     { op: 'in', field: 'status', value: ['PAID'], values: ['NEW'] },
     'value',
@@ -502,6 +538,50 @@ const KEPT: readonly [string, unknown, FilterExpression][] = [
     'before-now at now',
     { op: 'before-now', field: 'createdAt', offset: 'P0D' },
     dsl.beforeNow('createdAt'),
+  ],
+  [
+    'before-now at the number 0',
+    { op: 'before-now', field: 'createdAt', offset: 0 },
+    dsl.beforeNow('createdAt'),
+  ],
+  [
+    'before-now at a zero with a fraction',
+    { op: 'before-now', field: 'createdAt', offset: '-PT0.0S' },
+    dsl.beforeNow('createdAt'),
+  ],
+  [
+    'a duration between two times',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'shippedAt',
+          operator: 'expression',
+          value: {
+            from: 'createdAt',
+            comparison: 'gt',
+            value: 2,
+            unit: 'hour',
+          },
+        },
+      ],
+    },
+    dsl.expression(
+      aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+      ComparisonOperator.GT,
+      2,
+    ),
+  ],
+  [
+    'all of, or any of, one condition',
+    {
+      op: 'and',
+      children: [
+        { op: 'and', field: 'status', operator: 'eq', value: 'PAID' },
+        { logic: 'OR', field: 'code', operator: 'eq', value: 'A' },
+      ],
+    },
+    dsl.and([PAID, dsl.eq('code', 'A')]),
   ],
   [
     'after-now with no offset',
@@ -622,6 +702,7 @@ describe.each(TOOLS)('%s', (_name, ask) => {
 
   describe.each([
     ['metric', 'status', 'createdAt'],
+    ['metricOfElements', 'items.sku', 'items.at'],
     ['element', 'items.sku', 'items.at'],
   ] as const)('in the filter of an analysis’s %s', (place, text, time) => {
     it.each<[string, FilterExpression, string]>([
@@ -651,6 +732,61 @@ describe.each(TOOLS)('%s', (_name, ask) => {
         dsl.contains(text.replace('items.', ''), 'red', 'case-insensitive'),
       );
     });
+  });
+});
+
+describe('what the refusal of a time zone says to write instead', () => {
+  const DAY = Date.parse('2026-09-17T00:00:00+08:00');
+  const LAST = DAY + 86_400_000 - 1;
+  const by = (operator: string, to?: string) => ({
+    conditions: [
+      {
+        field: 'createdAt',
+        operator,
+        value: {
+          type: 'absolute',
+          from: '2026-09-17',
+          ...(to ? { to } : {}),
+          timeZone: 'Asia/Shanghai',
+        },
+      },
+    ],
+  });
+
+  it('names no gt or lt, by which an absolute value takes its whole day in', async () => {
+    const { out } = await viewQuery('all', {
+      filter: {
+        ...dsl.gt('createdAt', '2026-09-17'),
+        timeZone: 'Asia/Shanghai',
+      },
+    });
+    expect(out.message).toContain(
+      'by between, gte or lte with { type: "absolute", from, to, timeZone }; gt and lt take a plain ISO date',
+    );
+  });
+
+  it.each<[string, unknown, FilterExpression]>([
+    ['gte', by('gte'), dsl.gte('createdAt', DAY)],
+    ['lte', by('lte'), dsl.lte('createdAt', LAST)],
+    [
+      'between',
+      by('between', '2026-09-17'),
+      dsl.between('createdAt', DAY, LAST),
+    ],
+    [
+      'gt and a plain date',
+      dsl.gt('createdAt', '2026-09-17'),
+      dsl.gte('createdAt', Date.UTC(2026, 8, 18)),
+    ],
+    [
+      'lt and a plain date',
+      dsl.lt('createdAt', '2026-09-17'),
+      dsl.lte('createdAt', Date.UTC(2026, 8, 17) - 1),
+    ],
+  ])('asks what it says, by %s', async (_n, filter, expected) => {
+    const { out, asked } = await viewQuery('all', { filter });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.filter).toEqual(expected);
   });
 });
 

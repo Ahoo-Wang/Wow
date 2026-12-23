@@ -14,10 +14,9 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type { NewPanel } from '@ahoo-wang/wow-view-engine';
 import type { OwnedView } from '@ahoo-wang/wow-view-engine';
-import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
-import { configFiltersRefusal } from './filterMembers.js';
+import { configFiltersRefusal, entryFilterFields } from './filterMembers.js';
 import { blankConditionRefusal } from './filterShape.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
@@ -45,7 +44,8 @@ function readOwnedFilters(
   if (definition?.kind !== 'data' || !isRecordObject(raw)) return { panel };
   const mask = shownMaskRefusal(withheldPaths(definition), raw);
   if (mask) return { error: mask };
-  const unheld = configFiltersRefusal(definition, raw);
+  const fields = entryFilterFields(definition, raw.elements);
+  const unheld = configFiltersRefusal(definition, raw, fields);
   if (unheld) return { error: toolError('invalid_arguments', unheld) };
   // Without a kind its filters are read as an analysis's, the only view a
   // panel owns; admission then says the kind is missing.
@@ -56,27 +56,13 @@ function readOwnedFilters(
     raw,
   );
   // What admission takes for no condition is refused, as elsewhere.
-  const scope =
-    read.kind === 'analysis' &&
-    definition.analysis &&
-    (read.elements === undefined || Array.isArray(read.elements))
-      ? analysisScope(definition, definition.analysis, read)
-      : null;
   const blank = [
     blankConditionRefusal(read.filter, definition.fields, engine.kinds),
     ...filtersOf(read, 'metrics').map(filter =>
-      blankConditionRefusal(
-        filter,
-        scope ? [...scope.fields.values()] : definition.fields,
-        engine.kinds,
-      ),
+      blankConditionRefusal(filter, fields.metrics, engine.kinds),
     ),
     ...filtersOf(read, 'elements').map((filter, at) =>
-      blankConditionRefusal(
-        filter,
-        [...(scope?.elements[at]?.fields.values() ?? [])],
-        engine.kinds,
-      ),
+      blankConditionRefusal(filter, fields.element(at), engine.kinds),
     ),
   ].find(found => found !== undefined);
   if (blank) return { error: toolError('invalid_arguments', blank) };

@@ -11,11 +11,12 @@
  * limitations under the License.
  */
 
-/** Whether an ISO-8601 duration is zero (`PT0S`, `P0D`, `-PT0S`). */
-export function isZeroDuration(text: unknown): boolean {
+const ZERO =
+  /^[+-]?P(?=.*0)(?:0+[YMWD])*(?:T(?=0)(?:0+[HM])*(?:0+(?:[.,]0*)?S)?)?$/i;
+
+/** Whether a duration is zero: `0`, or ISO-8601's `PT0S`, `P0D`, `-PT0.0S`. */
+export function isZeroDuration(duration: unknown): boolean {
   return (
-    typeof text === 'string' &&
-    /^[+-]?P(?:T)?(?:0+[YMWDHS]|T0+[HMS])*$/i.test(text) &&
-    !/[1-9]/.test(text)
+    duration === 0 || (typeof duration === 'string' && ZERO.test(duration))
   );
 }
