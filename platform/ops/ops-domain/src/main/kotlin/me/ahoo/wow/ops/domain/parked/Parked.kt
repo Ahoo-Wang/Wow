@@ -59,7 +59,7 @@ import java.time.Instant
  * command of its name. It has no lifecycle command: it mirrors the owning service's ledger, which alone
  * resolves it.
  */
-@AggregateRoot(lifecycle = [], published = false, ownership = Ownership.TENANT)
+@AggregateRoot(lifecycle = [], ownership = Ownership.TENANT)
 @Description("One service's parked entry, as its failure ledger publishes it, and an operator's actions on it")
 class Parked(private val state: ParkedState) {
     fun onCommand(command: Command<RecordParked>): ParkedRecorded? {

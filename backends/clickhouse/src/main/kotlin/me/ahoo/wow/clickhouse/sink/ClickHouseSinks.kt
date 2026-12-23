@@ -72,7 +72,6 @@ class ClickHouseSinks internal constructor(
                 options.batchSize,
                 options.insertInterval,
                 catalog = { catalogOf(schema) },
-                recheckEvery = options.recheckInterval,
                 maxBatchBytes = options.maxBatchBytes,
                 ambiguousFormer = ambiguousFormer,
                 checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },

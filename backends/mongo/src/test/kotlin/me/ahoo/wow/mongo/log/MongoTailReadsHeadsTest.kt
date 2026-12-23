@@ -14,7 +14,6 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoClientSettings
-import com.mongodb.MongoInterruptedException
 import com.mongodb.MongoNamespace
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
@@ -42,13 +41,6 @@ import org.bson.BsonDocument
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
-import kotlin.time.TimeSource
 
 /**
  * Unit tests for counter-first [MongoTailReads.headsOf] and [MongoTailReads.headOf] (#9550, #9591): verifies
@@ -294,250 +286,6 @@ class MongoTailReadsHeadsTest {
         }
     }
 
-    @Test
-    fun `active partitions are cached permanently and markActive skips distinct probes`() {
-        val harness = Harness(count = 2)
-        // Mark coll0 partition 0 active via local append before first headsOf: coll0 needs zero distinct probes!
-        harness.reads.markActive(harness.names[0], 0)
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[1]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)))
-
-        harness.reads.headOf(0).assert().isEqualTo(10L)
-        // Only coll1 ran distinct; coll0 was already known active via markActive.
-        harness.distinctCalls.assert().containsExactly(harness.names[1])
-
-        // Second call: both coll0 and coll1 are permanently known active -> zero distinct calls!
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 12L))
-        harness.registryResponses.add(emptyList())
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 12L)))
-
-        harness.reads.headOf(0).assert().isEqualTo(12L)
-        harness.distinctCalls.assert().containsExactly(harness.names[1])
-    }
-
-    @Test
-    fun `inactive partitions are cached while counter is unchanged and re-queried on counter advance or TTL expiry`() {
-        val time = TestTimeSource()
-        val harness = Harness(count = 1, inactiveCacheTtl = 5.seconds, time = time)
-        // Call 1: counter=10, distinct returns empty -> cached inactive at seq=10.
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.registryResponses.add(emptyList())
-        harness.reads.headOf(0).assert().isNull()
-        harness.distinctCalls.assert().hasSize(1)
-
-        // Call 2 (within TTL, same counter=10): skips distinct!
-        time += 2.seconds
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.registryResponses.add(emptyList())
-        harness.reads.headOf(0).assert().isNull()
-        harness.distinctCalls.assert().hasSize(1)
-
-        // Call 3 (within TTL, counter advanced to 20): invalidates inactive cache and re-queries distinct!
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 20L))
-        harness.registryResponses.add(emptyList())
-        harness.reads.headOf(0).assert().isNull()
-        harness.distinctCalls.assert().hasSize(2)
-
-        // Call 4 (TTL expired, same counter=20): re-queries distinct and discovers newly active partition!
-        time += 6.seconds
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 20L))
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 20L)))
-        harness.reads.headOf(0).assert().isEqualTo(20L)
-        harness.distinctCalls.assert().hasSize(3)
-    }
-
-    @Test
-    fun `headsOf starting after leader entered readCounters runs a fresh wave and coalesces later arrivals`() {
-        val wave1Entered = CountDownLatch(1)
-        val wave2Queued = CountDownLatch(1)
-        val wave2FollowerJoined = CountDownLatch(1)
-        val releaseWave1 = CountDownLatch(1)
-        val counterCalls = java.util.concurrent.atomic.AtomicInteger()
-        val harness = Harness(
-            count = 1,
-            onCounterFind = {
-                if (counterCalls.incrementAndGet() == 1) {
-                    wave1Entered.countDown()
-                    releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
-                }
-            },
-        )
-        harness.reads.activePartitions.onWaveQueued = { wave2Queued.countDown() }
-        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
-        // Wave 1 sees head 10; commit 15 happens while wave 1 is in flight -> wave 2 must run fresh and see 15!
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
-        harness.registryResponses.add(emptyList())
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
-        )
-
-        val executor = Executors.newFixedThreadPool(3)
-        try {
-            val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
-            // Second arrives after wave 1 entered readCounters -> queues wave 2 rather than joining stale wave 1.
-            val second = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
-            // Third arrives while wave 2 has not started yet -> coalesces into wave 2.
-            val third = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
-            releaseWave1.countDown()
-            first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
-            second.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
-            third.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
-        } finally {
-            executor.shutdownNow()
-        }
-        // Exactly 2 sweeps for 3 concurrent callers: wave 2 ran fresh (linearizable) and coalesced second + third.
-        harness.counterFinds.assert().hasSize(2)
-        harness.distinctCalls.assert().hasSize(1)
-    }
-
-    @Test
-    fun `inactive cache never skips a collection listed in an open block of the partition counter`() {
-        val time = TestTimeSource()
-        val harness = Harness(count = 1, inactiveCacheTtl = 5.seconds, time = time)
-        val openBlock = listOf(
-            Document(MongoSequencer.NODE, "other-node")
-                .append(MongoSequencer.FROM, 1L)
-                .append(MongoSequencer.TO, 256L)
-                .append(MongoSequencer.COLLECTIONS, listOf(harness.names[0])),
-        )
-        // Call 1: counter=256 with open block listing coll0, distinct returns empty -> MUST NOT cache inactive!
-        harness.counterFindResponses += listOf(
-            Document(ID, 0).append(SEQUENCE, 256L).append(MongoSequencer.BLOCKS, openBlock),
-        )
-        harness.registryResponses.add(emptyList())
-        harness.reads.headOf(0).assert().isNull()
-        harness.distinctCalls.assert().hasSize(1)
-
-        // Call 2 (same counter=256, within TTL, another node committed seq 2 inside open block): MUST re-query distinct!
-        time += 1.seconds
-        harness.counterFindResponses += listOf(
-            Document(ID, 0).append(SEQUENCE, 256L).append(MongoSequencer.BLOCKS, openBlock),
-        )
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            emptyList(),
-            listOf(Document(SEQUENCE, 2L)),
-        )
-        harness.reads.headOf(0).assert().isEqualTo(2L)
-        harness.distinctCalls.assert().hasSize(2)
-    }
-
-    @Test
-    fun `leader interruption during coalesced headsOf lets uncancelled waiter recompute and succeed`() {
-        val wave1Entered = CountDownLatch(1)
-        val wave2Queued = CountDownLatch(1)
-        val wave2FollowerJoined = CountDownLatch(1)
-        val releaseWave1 = CountDownLatch(1)
-        val calls = java.util.concurrent.atomic.AtomicInteger()
-        val harness = Harness(
-            count = 1,
-            onCounterFind = {
-                when (calls.incrementAndGet()) {
-                    1 -> {
-                        wave1Entered.countDown()
-                        releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
-                    }
-                    2 -> throw MongoInterruptedException("leader timed out", InterruptedException("timeout"))
-                }
-            },
-        )
-        harness.reads.activePartitions.onWaveQueued = { wave2Queued.countDown() }
-        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
-        harness.registryResponses.add(emptyList())
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
-        )
-
-        val executor = Executors.newFixedThreadPool(3)
-        try {
-            val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val wave2Leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val wave2Waiter = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
-            releaseWave1.countDown()
-            first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
-            runCatching { wave2Leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
-            wave2Waiter.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
-        } finally {
-            executor.shutdownNow()
-        }
-        calls.get().assert().isEqualTo(3)
-    }
-
-    @Test
-    fun `interrupting wave2 leader while waiting for wave1 fails leader and lets follower recover`() {
-        val wave1Entered = CountDownLatch(1)
-        val wave2Queued = CountDownLatch(1)
-        val wave2FollowerJoined = CountDownLatch(1)
-        val releaseWave1 = CountDownLatch(1)
-        val leaderThread = java.util.concurrent.atomic.AtomicReference<Thread>()
-        val calls = java.util.concurrent.atomic.AtomicInteger()
-        val harness = Harness(
-            count = 1,
-            onCounterFind = {
-                if (calls.incrementAndGet() == 1) {
-                    wave1Entered.countDown()
-                    releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
-                }
-            },
-        )
-        harness.reads.activePartitions.onWaveQueued = {
-            leaderThread.set(Thread.currentThread())
-            wave2Queued.countDown()
-        }
-        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
-        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
-        harness.registryResponses.add(emptyList())
-        harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
-        )
-
-        val executor = Executors.newFixedThreadPool(3)
-        try {
-            val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val wave2Leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val wave2Follower = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val target = checkNotNull(leaderThread.get())
-            while (target.state != Thread.State.WAITING) {
-                Thread.onSpinWait()
-            }
-            target.interrupt()
-            runCatching { wave2Leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
-            releaseWave1.countDown()
-            first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
-            wave2Follower.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
-        } finally {
-            executor.shutdownNow()
-        }
-        calls.get().assert().isEqualTo(2)
-    }
-
     private fun toBson(bson: Bson): BsonDocument =
         bson.toBsonDocument(Document::class.java, MongoClientSettings.getDefaultCodecRegistry())
 
@@ -546,9 +294,6 @@ class MongoTailReadsHeadsTest {
         initiallyKnown: Int = count,
         mongos: Boolean = false,
         maxUnions: Int = UNIONS,
-        inactiveCacheTtl: Duration = DEFAULT_INACTIVE_CACHE_TTL,
-        time: TimeSource = TimeSource.Monotonic,
-        onCounterFind: (() -> Unit)? = null,
     ) {
         val types = (0 until count).map { AggregateType(context, "agg$it") }
         val names = types.map { MongoNames.of(MongoEventLog.PREFIX, context, it.name) }
@@ -568,7 +313,6 @@ class MongoTailReadsHeadsTest {
         private val client: MongoClient = mockk(relaxed = true)
         private val committedCounters: MongoCollection<Document> = mockk {
             every { find(any<Bson>()) } answers {
-                onCounterFind?.invoke()
                 counterFinds += firstArg<Bson>()
                 findIterableOf(counterFindResponses.removeFirst())
             }
@@ -630,8 +374,6 @@ class MongoTailReadsHeadsTest {
             context = context,
             mongos = mongos,
             maxUnions = maxUnions,
-            inactiveCacheTtl = inactiveCacheTtl,
-            time = time,
         )
     }
 

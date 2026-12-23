@@ -46,7 +46,7 @@ class ClickHouseDatasetProviderTest {
         options.settings.assert().isEqualTo(mapOf("max_memory_usage" to "1000000"))
         val defaults = provider.optionsOf(QueryDatasetConfig.of("clickhouse"))
         defaults.database.assert().isEqualTo("default")
-        defaults.metadataTtl.assert().isEqualTo(Duration.ofMinutes(5))
+        defaults.metadataTtl.assert().isEqualTo(Duration.ofMinutes(1))
         defaults.maxOffsetWindow.assert().isEqualTo(ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW)
         provider.optionsOf(QueryDatasetConfig.of("clickhouse", mapOf("query.max-offset-window" to "0")))
             .maxOffsetWindow.assert().isNull()
