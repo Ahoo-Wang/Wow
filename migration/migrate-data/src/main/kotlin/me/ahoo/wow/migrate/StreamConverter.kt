@@ -165,23 +165,26 @@ internal class StreamConverter(
      * Fails [stream], which [subject] names, when its [record] fills a row of an index of PostgreSQL's log or snapshots
      * past [MAX_INDEXED]. Each such index leads with the tenant, then holds one more of its ids: the request id with the
      * stream's id, as [InstanceAppends] writes it when another instance holds it, and the owner and the space as V10
-     * records them. The fields of the row are named with their lengths, and never with their values. PostgreSQL
-     * compresses a long text first, by what it holds, so a row that would have fitted is refused too.
+     * records them, which it takes no longer than [AccessValues.MAX_VALUE_BYTES] each. The fields are named with their
+     * lengths, and never with their values. PostgreSQL compresses a long text first, by what it holds, so a row that
+     * would have fitted is refused too.
      */
     private fun refuseLong(stream: NineXStream, record: EventStreamRecord, subject: String) {
         val tenant = "tenantId" to record.ref.tenantId
         val request = if (stream.requestId.isBlank()) "commandId" else "requestId"
-        val long = listOf(
+        val scope = listOf("ownerId" to record.scope.ownerId.orEmpty(), "spaceId" to record.scope.spaceId.orEmpty())
+        val rows = listOf(
             listOf(tenant, "aggregateId" to record.ref.id),
             listOf(tenant, request to record.requestId, "_id" to stream.id),
-            listOf(tenant, "ownerId" to record.scope.ownerId.orEmpty()),
-            listOf(tenant, "spaceId" to record.scope.spaceId.orEmpty()),
-        ).filter { row -> row.sumOf { (_, text) -> utf8Length(text) } > MAX_INDEXED }.flatten().distinct()
+        ) + scope.map { listOf(tenant, it) }
+        val long = rows.filter { row -> row.sumOf { (_, text) -> utf8Length(text) } > MAX_INDEXED }.flatten() +
+            scope.filter { (_, text) -> utf8Length(text) > AccessValues.MAX_VALUE_BYTES }
         if (long.isNotEmpty()) {
             throw MigrationException(
                 "$subject: PostgreSQL's indexes take no row longer than $INDEX_ROW bytes, so a stream's texts in one " +
-                    "are at most $MAX_INDEXED bytes together, and this one's are longer: " +
-                    "${long.joinToString { (field, text) -> "$field (${utf8Length(text)} bytes)" }}; $MEND_TEXT or " +
+                    "are at most $MAX_INDEXED bytes together, an owner or a space ${AccessValues.MAX_VALUE_BYTES} " +
+                    "alone, and this one's are longer: " +
+                    "${long.distinct().joinToString { (field, text) -> "$field (${utf8Length(text)} bytes)" }}; $MEND_TEXT or " +
                     "exclude it with ${exclusionOf(stream)}.",
             )
         }
@@ -434,11 +437,10 @@ private const val MEND_TEXT = "correct it in the 9.x store, in the instance's st
 private const val INDEX_ROW = 2704
 
 /**
- * The most bytes of a stream's texts, in UTF-8, in one row of an index of PostgreSQL's: [INDEX_ROW] less ample room for
- * the row's header, its padding and a version, and no more than V10 stamps of an owner or a space
- * ([AccessValues.MAX_VALUE_BYTES]). V10's own ids fit: admission takes 256 characters of each, 768 bytes at most.
+ * The most bytes of a stream's texts, in UTF-8, in one row of an index of PostgreSQL's: [INDEX_ROW] less room for the
+ * row's header, its padding and a version. V10's own ids fit: admission takes 256 characters of each, 768 bytes at most.
  */
-internal const val MAX_INDEXED = 2048
+internal const val MAX_INDEXED = 2600
 
 /** The field of 9.x's tags event that holds the tags: `ResourceTagsApplied.tags`. */
 internal const val TAGS = "tags"

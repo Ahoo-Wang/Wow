@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -55,7 +56,8 @@ internal class OverlongIdsTest {
         val long = text(3000)
         refused(order("long") { copy(requestId = long, ownerId = long) }).assert().isEqualTo(
             "9.x stream s-long (example-service.order/(0)/long v1): PostgreSQL's indexes take no row longer than 2704 " +
-                "bytes, so a stream's texts in one are at most 2048 bytes together, and this one's are longer: " +
+                "bytes, so a stream's texts in one are at most 2600 bytes together, an owner or a space 2048 alone, and " +
+                "this one's are longer: " +
                 "tenantId (3 bytes), requestId (3000 bytes), _id (6 bytes), ownerId (3000 bytes); correct it in the " +
                 "9.x store, in the instance's streams and its snapshot, or exclude it with {\"aggregate\": " +
                 "\"example-service.order\", \"stream\": \"long\", \"reason\": \"…\"}.",
@@ -66,13 +68,22 @@ internal class OverlongIdsTest {
     fun `the tenant counts with the aggregate id too`() {
         fun stream(tenant: Int) = order("long") { copy(aggregateId = NineXAggregateId(text(200), text(tenant))) }
         converter().convert(stream(MAX_INDEXED - 200))
-        refused(stream(MAX_INDEXED - 199)).assert().contains("tenantId (1849 bytes), aggregateId (200 bytes);")
+        refused(stream(MAX_INDEXED - 199)).assert().contains("tenantId (2401 bytes), aggregateId (200 bytes);")
+    }
+
+    @Test
+    fun `the tenant counts with the owner too`() {
+        fun stream(owner: Int) = order("long") {
+            copy(aggregateId = aggregateId.copy(tenantId = text(MAX_INDEXED - 2000)), ownerId = text(owner))
+        }
+        converter().convert(stream(2000))
+        refused(stream(2001)).assert().contains("tenantId (600 bytes), ownerId (2001 bytes);")
     }
 
     @Test
     fun `the length is the bytes of UTF-8`() {
-        refused(order("long") { copy(requestId = "中".repeat(700)) }).assert().contains("requestId (2100 bytes)")
-        converter().convert(order("long") { copy(requestId = "中".repeat(600)) })
+        refused(order("long") { copy(requestId = "中".repeat(900)) }).assert().contains("requestId (2700 bytes)")
+        converter().convert(order("long") { copy(requestId = "中".repeat(800)) })
     }
 
     @Test
@@ -107,8 +118,8 @@ internal class OverlongIdsTest {
 
         /**
          * Each field of a stream that can fill a row of an index: how a message names it, the bytes of the others in its
-         * longest row for an order of a four-letter id, and how a stream holds a text there. The aggregate id fills none
-         * alone: V10 refuses one past 512 bytes ([RefusedIds]).
+         * longest row for an order of a four-letter id, and how a stream holds a text there. An owner or a space reaches
+         * its own bound first. The aggregate id fills none alone: V10 refuses one past 512 bytes ([RefusedIds]).
          */
         @JvmStatic
         fun rows(): List<Arguments> = listOf(
@@ -116,8 +127,8 @@ internal class OverlongIdsTest {
             row("requestId", 9) { copy(requestId = it) },
             row("commandId", 9) { copy(requestId = "", commandId = it) },
             row("_id", 9) { copy(id = it) },
-            row("ownerId", 3) { copy(ownerId = it) },
-            row("spaceId", 3) { copy(spaceId = it) },
+            row("ownerId", MAX_INDEXED - AccessValues.MAX_VALUE_BYTES) { copy(ownerId = it) },
+            row("spaceId", MAX_INDEXED - AccessValues.MAX_VALUE_BYTES) { copy(spaceId = it) },
         )
     }
 }
