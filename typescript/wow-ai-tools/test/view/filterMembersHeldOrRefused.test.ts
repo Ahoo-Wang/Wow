@@ -114,6 +114,7 @@ function orders(): DataViewDefinition {
     ],
     analysis: {
       ...base.analysis!,
+      expressions: true,
       elements: [
         {
           path: 'items',
@@ -1187,7 +1188,7 @@ describe('a group gives its conditions as a list', () => {
     [{ children: null }],
     [{ operands: null }],
     [{ children: [] }],
-    [{ operands: [] }],
+    [{ op: 'and', operands: [] }],
     [{ conditions: [] }],
     [{ op: 'or', conditions: [] }],
   ])('view_query reads %j as no condition', async filter => {
