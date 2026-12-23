@@ -218,16 +218,15 @@ class Subscription private constructor(
     /**
      * Whether [stream] is this subscription's to handle: its [filter] matches it, or it takes every entry. The entry of
      * an undecodable message ([UndecodableMessage]) is taken by the aggregate it names, whatever events it held; that of
-     * a published record that holds no event ([RetiredOnly]) by none.
+     * a published record that holds no event ([RetiredOnly]) by none, nor is that of a [PassedOverMessage] by any.
      */
-    internal fun takes(stream: EventStreamRecord): Boolean = takesAll ||
-        if (UndecodableMessage.isUndecodable(stream)) {
-            filter.copy(events = emptySet()).matches(stream)
-        } else {
-            !RetiredOnly.isRetiredOnly(stream) &&
-                filter.matches(stream) &&
-                (takesEventless || hasNonScheduleEvent(stream.events))
-        }
+    internal fun takes(stream: EventStreamRecord): Boolean = when {
+        PassedOverMessage.isPassedOver(stream) -> false
+        takesAll -> true
+        UndecodableMessage.isUndecodable(stream) -> filter.copy(events = emptySet()).matches(stream)
+        RetiredOnly.isRetiredOnly(stream) -> false
+        else -> filter.matches(stream) && (takesEventless || hasNonScheduleEvent(stream.events))
+    }
 
     private fun hasNonScheduleEvent(events: List<me.ahoo.wow.spi.log.EventRecord>): Boolean {
         for (i in 0 until events.size) {

@@ -272,6 +272,21 @@ class PostgresSnapshotSqlCompilerTest {
     }
 
     @Test
+    fun `a range over an array asks one element for both its bounds`() {
+        fun elements(filter: FilterExpression) = list(filter).sql.split("EXISTS (").size - 1
+        list(BetweenFilter(KEYWORDS, "b", "c")).parameters.assert()
+            .containsSubsequence(SqlParameter.Text("b"), SqlParameter.Text("c"))
+        elements(BetweenFilter(KEYWORDS, "b", "c")).assert().isEqualTo(1)
+        // Also where a bound holds a NUL, which compares with what precedes it.
+        list(BetweenFilter(KEYWORDS, "b\u0000", "c\u0000")).parameters.assert()
+            .containsSubsequence(SqlParameter.Text("b"), SqlParameter.Text("c"))
+        elements(BetweenFilter(KEYWORDS, "b\u0000", "c")).assert().isEqualTo(1)
+        // Two comparisons are two conditions, each met by an element of its own.
+        elements(AndFilter(listOf(GreaterThanOrEqualFilter(KEYWORDS, "b"), LessThanOrEqualFilter(KEYWORDS, "c"))))
+            .assert().isEqualTo(2)
+    }
+
+    @Test
     fun `system columns bind integral values as int8`() {
         list(EqualFilter(QueryField("version"), 3)).let { statement ->
             statement.sql.assert().contains("(version = ?)")

@@ -266,6 +266,11 @@ internal class TopicIncarnations(
             check(topic)
             return source.offsets(topic, partition)
         }
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            check(topic)
+            return source.offsets(topic, partitions)
+        }
     }
 
     companion object {

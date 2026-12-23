@@ -162,6 +162,20 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
     }
 
     @Test
+    fun `a tags event whose payload is no object is refused for either target, as its tags cannot be read`() {
+        listOf("null", "\"t\"", "7", "[1]").forEach { payload ->
+            val stream = tagged(5, "{}").let { stream ->
+                stream.copy(events = listOf(stream.events.single().copy(body = json(payload))))
+            }
+            listOf(true, false).forEach { mongo ->
+                val converter = StreamConverter(MigrationPlan(map(), manifest, keepsNul = mongo))
+                assertThrows<MigrationException> { converter.convert(stream) }.message.assert().describedAs(payload)
+                    .contains("its payload is no JSON object (").contains(", which its tags are read from; ")
+            }
+        }
+    }
+
+    @Test
     fun `values convert by the attribute's Manifest entry`() {
         TagValues.valueOf(teams, listOf("b", "a", "b")).assert().isEqualTo(listOf("b", "a"))
         TagValues.valueOf(teams, null).assert().isEqualTo(emptyList<String>())

@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.pauses
+import me.ahoo.wow.runtime.node.runtimes
 import me.ahoo.wow.runtime.node.stalled
 import me.ahoo.wow.runtime.node.throttled
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -38,18 +39,19 @@ import kotlin.time.DurationUnit
  *   the cap, so a flood of parked entries costs one bounded read per sample, shared with the node's health. The ledgers are the service's, shared by its
  *   nodes, so one node reports them ([reportsParked]): the one that runs partition 0 of the service's first log group
  *   (by context name), or every node of a service without one. Summed across nodes, the count is the service's once.
- * - [WowMetrics.POSITION], [WowMetrics.BACKLOG] and [WowMetrics.PROGRESS]: for each subscription of each log group,
- *   in each partition it runs on this node ([me.ahoo.wow.runtime.subscription.SubscriptionRuntime.positions]), its
- *   watermark, the entries of the log after it, and the watermark over the log's head: how far a rebuild (a
- *   subscription under a new name, from the beginning) has come.
- * - [WowMetrics.STALLED]: for each subscription in each partition that has a position here, and each that reports one
- *   (an intake's, another context's topic's, `ServiceNode.stalled`), how long its oldest attempt has run, once that is
- *   its stalled-after or longer ([me.ahoo.wow.runtime.subscription.StalledPartition]), else 0.
- * - [WowMetrics.PAUSED_PARTITIONS] and [WowMetrics.THROTTLED_PARTITIONS]: for each subscription of each log group
- *   that runs here, and each intake or other context's topic that has one (`ServiceNode.pauses`,
- *   `ServiceNode.throttled`), how many of its partitions on this node it has paused on a systemic failure,
- *   or throttles on backpressure: 0 while it runs them all, so one series per subscription,
- *   not one per partition.
+ * - [WowMetrics.POSITION], [WowMetrics.BACKLOG] and [WowMetrics.PROGRESS]: for each subscription of each runtime
+ *   (`ServiceNode.runtimes`: of a log, a command topic or another context's topic), in each partition it runs on this
+ *   node ([me.ahoo.wow.runtime.subscription.SubscriptionRuntime.positions]), its watermark, the entries after it, and
+ *   the share of the partition it has handled: how far a rebuild (a subscription under a new name, from the beginning)
+ *   has come. What a topic's retention dropped is neither before it nor after it, but for what the subscription has in
+ *   hand ([NodeSample.remaining]).
+ * - [WowMetrics.STALLED]: for each subscription in each partition that has a position here, how long its oldest attempt
+ *   has run, once that is its stalled-after or longer ([me.ahoo.wow.runtime.subscription.StalledPartition],
+ *   `ServiceNode.stalled`), else 0.
+ * - [WowMetrics.PAUSED_PARTITIONS] and [WowMetrics.THROTTLED_PARTITIONS]: for each subscription that has a position
+ *   here, how many of its partitions on this node it has paused on a systemic failure (`ServiceNode.pauses`), or
+ *   throttles on backpressure (`ServiceNode.throttled`): 0 while it runs them all, so one series per subscription, not
+ *   one per partition.
  *
  * - [WowMetrics.EXECUTOR_IN_FLIGHT], [WowMetrics.EXECUTOR_LANES] and [WowMetrics.APPEND_QUEUE_DEPTH], per context: the
  *   commands in its executor, the aggregates with commands in flight, and the appends queued on its partitions,
@@ -62,7 +64,7 @@ import kotlin.time.DurationUnit
  *
  * A gauge a sample no longer takes (a partition handed off to another node, the parked count of a node that no
  * longer reports it) is removed from [meters], so it does not report its last value forever. One whose subject is
- * still there but that the sample could not read (a ledger's count or a log's heads failing or slower than the read
+ * still there but that the sample could not read (a ledger's count or a log's or topic's heads failing or slower than the read
  * timeout, [NodeSample.unreadParked], [NodeSample.unreadHeads]) keeps its last value until a sample reads it again, so
  * an alert on it neither clears nor fires by itself; the sampler logs the read's failure as it starts and as it ends.
  *
@@ -113,17 +115,11 @@ class NodeMetrics(
         node.contexts.values.mapNotNull(ContextNode::accessWalking).forEach { walks(it, taken) }
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
-        val subscriptions = HashSet<Tags>(paused.keys + throttled.keys)
         val stalled = node.stalled.associate {
             WowMetrics.STALLED.tagsOf(*groupTags(it.group), it.subscription, it.partition.toString()) to
                 it.stalledFor.toDouble(DurationUnit.SECONDS)
         }
-        subscriptions += positions(sample, stalled, taken)
-        // The intakes and other contexts' topics have no position here: they report while they stall, pause or throttle.
-        stalled.filterKeys { WowMetrics.STALLED.name to it !in taken }.forEach { (tags, seconds) ->
-            taken += gauge(WowMetrics.STALLED, tags, seconds)
-        }
-        subscriptions.forEach { tags ->
+        positions(sample, stalled, taken).forEach { tags ->
             taken += gauge(WowMetrics.PAUSED_PARTITIONS, tags, (paused[tags] ?: 0).toDouble())
             taken += gauge(WowMetrics.THROTTLED_PARTITIONS, tags, (throttled[tags] ?: 0).toDouble())
         }
@@ -131,8 +127,8 @@ class NodeMetrics(
     }
 
     /**
-     * Sets the gauges of each subscription's position in each partition of the node's log groups from [sample], its
-     * stall from [stalled], into [taken]; returns the subscriptions they are of.
+     * Sets the gauges of each subscription's position in each partition the node runs from [sample], its stall from
+     * [stalled], into [taken]; returns the subscriptions they are of.
      */
     private fun positions(
         sample: NodeSample,
@@ -140,26 +136,26 @@ class NodeMetrics(
         taken: MutableSet<Pair<String, Tags>>,
     ): Set<Tags> {
         val subscriptions = HashSet<Tags>()
-        node.contexts.values.flatMap { it.logGroups }.forEach { group ->
-            val runtime = group.subscriptions
+        node.runtimes.forEach { runtime ->
+            val group = runtime.shown()
             runtime.positions().forEach { position ->
                 val tags = WowMetrics.POSITION.tagsOf(
-                    *groupTags(runtime.group),
+                    *groupTags(group),
                     position.subscription,
                     position.partition.toString()
                 )
                 taken += gauge(WowMetrics.POSITION, tags, position.watermark.toDouble())
                 taken += gauge(WowMetrics.STALLED, tags, stalled[tags] ?: 0.0)
-                val head = sample.heads[runtime.group to position.partition]
-                if (head != null) {
-                    taken += gauge(WowMetrics.BACKLOG, tags, (head - position.watermark).coerceAtLeast(0).toDouble())
-                    taken += gauge(WowMetrics.PROGRESS, tags, progress(position.watermark, head))
-                } else if (runtime.group in sample.unreadHeads) {
+                val remaining = sample.remaining(group, position)
+                if (remaining != null) {
+                    taken += gauge(WowMetrics.BACKLOG, tags, (remaining.end - remaining.start).toDouble())
+                    taken += gauge(WowMetrics.PROGRESS, tags, progress(remaining.start, remaining.end))
+                } else if (group in sample.unreadHeads) {
                     // A head the sample could not read keeps the backlog and progress at their last values, not wrong.
                     taken += WowMetrics.BACKLOG.name to tags
                     taken += WowMetrics.PROGRESS.name to tags
                 }
-                subscriptions += subscriptionTags(runtime.group, position.subscription)
+                subscriptions += subscriptionTags(group, position.subscription)
             }
         }
         return subscriptions

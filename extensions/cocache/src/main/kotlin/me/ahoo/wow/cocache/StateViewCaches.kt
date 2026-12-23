@@ -20,8 +20,13 @@ import me.ahoo.cocache.api.Versioned
 import me.ahoo.cocache.core.CacheFailures
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.KeyEncoder
+import me.ahoo.cocache.core.Locks
 import me.ahoo.cocache.core.SuspendingCacheLoader
 import me.ahoo.cocache.core.VersionedCacheSpec
+import me.ahoo.cocache.core.policy.CachePolicy
+import me.ahoo.cocache.core.policy.PolicyField
+import me.ahoo.cocache.core.policy.RefreshWindow
+import me.ahoo.cocache.core.policy.Ttl
 import me.ahoo.cocache.core.suspendingVersionedLoader
 import me.ahoo.cocache.core.versionedCacheSpec
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -65,11 +70,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   node's queries, in process when the node serves the aggregate, else over HTTP as this service; a batch read is one
  *   query per tenant, its ids in one `IN`. The fill holds CoCache's lease, which the owner's write takes over: a fill
  *   never puts back a state older than the owner's. An aggregate never created is cached as absent (CoCache's negative
- *   cache).
+ *   cache);
+ * - what a miss fills lives for [FILL_TTL] at most, a state, a tombstone and an absence alike, and every local copy of
+ *   it ends with it (#10448). Nothing tells a reader whether the owner writes the type's states: where it does not, no
+ *   later commit replaces a fill, so its lifetime is the only bound on how old it gets. A longer `ttl`, `absent-ttl` or
+ *   `tombstone-ttl` in the application's CoCache settings is cut down to it, with one WARN line ([fillLocks]). What the
+ *   owner writes lives for the lifetime the owner passes ([writerOf]), which no reader's setting touches;
  * - no early refresh (`refreshWindow = off()`): the owner writes every version after its commit, so a refresh would
  *   only read the owner again, over HTTP on a reader. The declaration keeps CoCache's global
  *   `cocache.defaults.cache.refresh-window` off these caches; `cocache.caches.[wow.<context>.<aggregate>].refresh-window`
- *   still turns it on for one.
+ *   still turns it on for one, when it is shorter than [FILL_TTL].
  *
  * ## Cross-minor shared cache contract
  * - **Namespace & format**: `wow.<context>.<aggregate>` is permanently bound to Format 1 (percent-escaped
@@ -99,9 +109,12 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
     /** The cache of the states [V] views, created on first use. */
     inline fun <reified V : Any> of(): StateViewCache<V> = of(V::class.java)
 
-    /** The writer of the states [viewType] views, each written for [ttl], else for the cache's lifetime. */
+    /**
+     * The writer of the states [viewType] views, each written for [ttl], else for `wow.cocache.ttl`'s default of one
+     * hour: never for the cache's own lifetime, which is that of a reader's fill.
+     */
     fun <V : Any> writerOf(viewType: Class<V>, ttl: Duration? = null): StateViewWriter<V> = typed(viewType).let {
-        StateViewWriter(it.cache, it.codec, ttl)
+        StateViewWriter(it.cache, it.codec, ttl ?: WowCoCacheProperties().ttl)
     }
 
     /** Creates the caches of [viewTypes] now: CoCache's starter checks its settings against the caches it knows. */
@@ -111,14 +124,25 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
 
     private fun <V : Any> typed(viewType: Class<V>): Typed<V> {
         val type = typeOf(viewType)
-        val typed = caches.computeIfAbsent(
-            type
-        ) { Typed(viewType, factory.create(rawSpecOf(type, queries)).suspending()) }
+        val typed = caches.computeIfAbsent(type) { Typed(viewType, create(type)) }
         check(typed.viewType == viewType) {
             "The state views ${typed.viewType.name} and ${viewType.name} both view $type: a view is of one aggregate."
         }
         @Suppress("UNCHECKED_CAST")
         return typed as Typed<V>
+    }
+
+    private fun create(type: AggregateType): SuspendingVersionedCache<StateKey, JsonNode> {
+        val cut = linkedMapOf<String, Any>()
+        val cache = factory.create(rawSpecOf(type, queries), fillLocks(cut)).suspending()
+        if (cut.isNotEmpty()) {
+            log.warn {
+                "The state view cache ${cache.name} does not take its settings $cut as they are: what a reader fills " +
+                    "lives for $FILL_TTL at most and without a jitter, and is refreshed ahead only within a shorter " +
+                    "window. The owner's writes live for wow.cocache.ttl on the owner."
+            }
+        }
+        return cache
     }
 
     private class Typed<V : Any>(
@@ -208,6 +232,44 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
     }
 
     companion object {
+        private val log = KotlinLogging.logger(StateViewCaches::class.java.name)
+
+        /**
+         * The longest a reader's fill lives, and so how far a cached state whose owner does not write it may lag: ten
+         * seconds, as long as CoCache keeps a copy it could not share (`degraded-local-max-age`).
+         */
+        internal val FILL_TTL: Duration = Duration.ofSeconds(10)
+
+        /** The lifetimes of a fill, exact: a jitter would lengthen half of them. */
+        private fun CachePolicy.Builder.fills() {
+            ttl = FILL_TTL
+            absentTtl = FILL_TTL
+            tombstoneTtl = FILL_TTL
+            ttlJitter = Duration.ZERO
+            refreshWindow = off()
+        }
+
+        /**
+         * What the application's settings cannot lift: a fill's lifetimes are [FILL_TTL] at most, exact, and a refresh
+         * window that is no shorter than them is off, which CoCache would refuse to start with. Each setting cut down
+         * is put into [cut], its key to the value that was set.
+         */
+        private fun fillLocks(cut: MutableMap<String, Any>): Locks {
+            fun <T : Any> Locks.Builder.bound(field: PolicyField<T>, bounded: (T) -> T) = constrain(field) { set ->
+                bounded(set).also { if (it != set) cut[field.key] = set }
+            }
+            val longest = Ttl.of(FILL_TTL)
+            return Locks.builder("wow-cocache")
+                .bound(PolicyField.TTL) { it.min(longest) }
+                .bound(PolicyField.ABSENT_TTL) { minOf(it, FILL_TTL) }
+                .bound(PolicyField.TOMBSTONE_TTL) { it.min(longest) }
+                .bound(PolicyField.TTL_JITTER) { Duration.ZERO }
+                .bound(PolicyField.REFRESH_WINDOW) { window ->
+                    window.takeIf { (it.toDuration() ?: Duration.ZERO) < FILL_TTL } ?: RefreshWindow.Off
+                }
+                .build()
+        }
+
         /** The cache of the states of [type]: `wow.<context>.<aggregate>`. */
         fun nameOf(type: AggregateType): String = "wow.$type"
 
@@ -231,6 +293,9 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         /**
          * The typed spec of the cache of the states [viewType] views, misses read through [queries].
          *
+         * It declares a fill's lifetimes ([FILL_TTL]), but holds no one to them: a factory that applies longer settings
+         * of the application to it fills for as long as they say. The caches of [StateViewCaches] do not.
+         *
          * [StateViewCaches] itself uses [rawSpecOf] so the shared cache holds raw masked JSON and never writes back a
          * truncated view from an older minor.
          */
@@ -242,7 +307,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
                 keyEncoder = KeyEncoder(::textOf)
                 this.codec = codec
                 suspendingVersionedLoader(TypedStateViewLoader(rawLoader, codec))
-                policy { refreshWindow = off() }
+                policy { fills() }
             }
         }
 
@@ -252,7 +317,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
                 keyEncoder = KeyEncoder(::textOf)
                 codec = RawStateCodec
                 suspendingVersionedLoader(StateViewLoader(type, queries))
-                policy { refreshWindow = off() }
+                policy { fills() }
             }
     }
 }

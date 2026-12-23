@@ -20,6 +20,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.result.WaitPlan
 
 /**
  * Sends command objects to aggregates, wherever they are served: the same calls reach an
@@ -43,10 +44,22 @@ import me.ahoo.wow.api.result.Violation
  * - [send] answers once the command is accepted: durable for a peer's command, whose topic acknowledged it, within the
  *   request's [timeout][CommandRequest.timeout]. A request whose wait plan waits for more fails before it is sent:
  *   [wait] answers with that plan's result.
- * - [wait] answers with the result the request's wait plan ([CommandRequest.wait]) ends with, the server's default
- *   plan when it names none.
+ * - [wait] answers with the result the request's wait plan ([CommandRequest.wait]) ends with, the default plan
+ *   ([WaitPlan.DEFAULT]) when it names none.
  * - [stream] emits each result of that plan's hops as each is reached, the last one the result [wait] would answer
  *   with; collecting the flow sends the command.
+ *
+ * A command to another service is followed to its commit and no further, through its command topic and over HTTP to its
+ * internal port (service mode, a peer's default) alike:
+ *
+ * - One that names no plan is answered at its commit, not at its snapshot. To see the write, read the state at the
+ *   result's version (`state(id, minVersion)`): a list may not hold it yet.
+ * - One whose plan goes past the commit, with a hop a subscription handles (`snapshot` among them) or a hop in another
+ *   context, is rejected before it is sent, `wow.wait.invalid`.
+ * - Over the internal port every answer comes at the commit: [send] answers there too, and [stream] emits that one
+ *   result.
+ *
+ * Over HTTP to its public routes (user mode) its whole plan is followed, the default one to its snapshot.
  *
  * [send] and [wait] answer only a result that succeeded, and map what a command is answered by the result's status,
  * not by where it was refused (`@ahoo-wang/wow-client`'s `CommandClient` maps it the same way):
@@ -74,7 +87,7 @@ interface CommandClient {
     /** This client sending as [caller]. */
     fun of(caller: Caller): CommandClient
 
-    /** Sends [request], and answers once its command is accepted, whatever its wait plan. */
+    /** Sends [request], which waits for no more than acceptance, and answers once its command is accepted. */
     suspend fun send(request: CommandRequest<*>): CommandResult
 
     /** Sends [request], and answers with the result its wait plan ends with. */
@@ -88,6 +101,10 @@ interface CommandClient {
  * The command was rejected ([CommandResult.Status.REJECTED]): by its aggregate, a business outcome with the domain's
  * [code], or at admission (an unknown command, a malformed or invalid one, a forbidden caller), with the fields it broke
  * ([violations]). Sending it again with the same request id is rejected again.
+ *
+ * A wait that goes on past the commit ends with it too when a handler of the commit, or a command a saga derived from
+ * it, was rejected. The [result]'s hop is then `HANDLED`, or its `commandId` is not its `correlationId`: the command
+ * itself has committed, and sent again as a new request it is carried out twice.
  */
 class CommandRejectedException(val result: CommandResult) :
     RuntimeException("${result.ref} rejected the command: ${result.error?.code} ${result.error?.message}") {
