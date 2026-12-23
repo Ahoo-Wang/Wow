@@ -262,7 +262,10 @@
         "/^org\\.springdoc:/"
       ],
       "groupName": "spring",
-      "commitMessageTopic": "Spring ecosystem"
+      "commitMessageTopic": "Spring ecosystem",
+      "prBodyNotes": [
+        "Spring Boot brings the MongoDB and Kafka clients and reactor-netty: when this gives it a new minor version, read a `bench.yml` run against `main` before merging. Otherwise merge when green."
+      ]
     },
     {
       "description": "Group Kotlin compiler, Kotlin plugins, KSP, and Kotlin compile-testing updates.",

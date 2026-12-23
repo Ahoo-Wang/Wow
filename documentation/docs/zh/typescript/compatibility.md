@@ -17,14 +17,14 @@ Wow 10 的包与 Wow 10 的服务通信，并从 Wow 10 的 Manifest 生成。�
 
 ## 版本 {#versions}
 
-这些包与 Kotlin 模块共用一个版本号，从同一个 tag 发布。破坏性改变只在 `x.Y.0` 版本中发布，并在[发布说明](https://github.com/Ahoo-Wang/Wow/releases)的 “Breaking” 下列出。
+这些包与 Kotlin 模块共用一个版本号，从同一个 tag 发布。从 10.0.0 起，稳定的声明只在主版本中改变或移除；次版本（`x.Y.0`）可以新增，可能改动[实验性](#experimental-declarations)的声明，也可能抬高 React 这类 [peer 依赖](#runtimes-and-peers)的最低版本；补丁版本（`x.y.Z`）不破坏任何东西。每个破坏都在[发布说明](https://github.com/Ahoo-Wang/Wow/releases)的 “Breaking” 下列出。
 
 - **应用中的每个 Wow 包使用同一个版本。** `wow-react` 和视图引擎以 `~x.y.z` 把 `@ahoo-wang/wow-client` 作为 peer 依赖，`wow-generator` 把它作为可选的 peer 依赖（只用 OpenAPI 的项目不必安装它），所以它们的次版本不同时，包管理器会发出警告。
 - **用同一版本的生成器生成**，即与生成代码所编译依赖的 `wow-client` 相同的版本。
 
 ### 版本范围 {#version-ranges}
 
-版本号跟随 Wow，而不是语义化版本：次版本（`x.Y.0`）可能改变 TypeScript API，只有补丁版本（`x.y.Z`）才保证兼容，[实验性声明](#experimental-declarations)除外。`pnpm add` 和 `npm install` 默认保存插入符范围（`^x.y.z`），这会让之后的安装在没有任何人决定的情况下拿到下一个次版本。改为保存波浪号范围，它只接受同一个次版本的补丁。pnpm 从 `pnpm-workspace.yaml` 读取这个设置：
+让 Wow 的包停在同一个次版本上：它们以 `~x.y.z` 互为 peer 依赖，而次版本可能改动[实验性声明](#experimental-declarations)。`pnpm add` 和 `npm install` 默认保存插入符范围（`^x.y.z`），这会让之后的安装在没有任何人决定的情况下拿到某个包的下一个次版本。改为保存波浪号范围，它只接受同一个次版本的补丁。pnpm 从 `pnpm-workspace.yaml` 读取这个设置：
 
 ```yaml
 savePrefix: '~'
@@ -45,7 +45,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 有意地迁移到下一个次版本，所有 Wow 包一起，在读过它发布说明中的 “Breaking” 部分之后。Fetcher 的 peer 依赖遵循语义化版本，所以插入符范围适合它们：打开波浪号设置时，用显式的范围添加它们（`pnpm add @ahoo-wang/fetcher@^<version>`）。
 
-如果你发布用 `wow-generator` 构建的共享客户端库，不要在 `peerDependencies` 中固定 `@ahoo-wang/wow-client` 的精确版本：改为声明次版本兼容范围——预发布期间用 `>=10.0.0-rc.32 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——并避免使用 `^10.0.0`（因为次版本可能带有破坏性改动）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 和 `@ahoo-wang/wow-client` 的精确版本，既保证客户端库自身的构建可复现，又让消费它的各个前端应用在同一个次版本线内升级预发布或补丁版本时不出现 unmet peer 依赖警告（[将生成的客户端打包为共享库](./generate#packaging-generated-clients-as-a-library)）。
+如果你发布用 `wow-generator` 构建的共享客户端库，不要在 `peerDependencies` 中固定 `@ahoo-wang/wow-client` 的精确版本：改为声明次版本兼容范围——预发布期间用 `>=10.0.0-rc.32 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——并避免使用 `^10.0.0`（它会接受与生成你的客户端时不同的次版本）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 和 `@ahoo-wang/wow-client` 的精确版本，既保证客户端库自身的构建可复现，又让消费它的各个前端应用在同一个次版本线内升级预发布或补丁版本时不出现 unmet peer 依赖警告（[将生成的客户端打包为共享库](./generate#packaging-generated-clients-as-a-library)）。
 
 ### 在多文件仓库中升级 {#upgrading-across-a-repository}
 
@@ -66,7 +66,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 ### 实验性声明 {#experimental-declarations}
 
-实验性的 TypeScript 声明与 Kotlin 的 `@ExperimentalWowApi` 接口面相对应（见 [API 级别](../reference/api-levels#experimental-declarations)），在 TSDoc 中带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不覆盖实验性声明：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。在 10.0.0 中，聚合协议、数据集查询与操作、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析与数据集接口面均已毕业为稳定 API。
+实验性的 TypeScript 声明与 Kotlin 的 `@ExperimentalWowApi` 接口面相对应（见 [API 级别](../reference/api-levels#experimental-declarations)），在 TSDoc 中带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结不覆盖它们：10.x 的次版本可能改动或移除其中的声明，并在发布说明中写明。视图引擎的入口 `@ahoo-wang/wow-view-engine/spi` 整个是实验性的，虽然它的声明没有带这个标记。在 10.0.0 中，聚合协议、数据集查询与操作、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析与数据集接口面均已毕业为稳定 API。
 
 已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构；打开视图时 `validateAnalysis` 会校验存储配置，拒绝不符合当前协议的形状。
 

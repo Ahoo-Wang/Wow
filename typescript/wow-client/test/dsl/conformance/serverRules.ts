@@ -14,37 +14,8 @@
 import { aggregation, filter, type FilterExpression } from '../../../src/dsl';
 import { anyMetrics, type ConformanceRule } from './register';
 
-/**
- * Wow's rules that only the server applies: the deprecated Condition shape, and
- * what is left to the server.
- */
+/** Wow's rules that only the server applies. */
 export const serverRules: ConformanceRule[] = [
-  // ---- The deprecated Condition shape, which only the server reads -------
-  {
-    wow: 'Operator must be DELETED, but was $operator.',
-    source: 'wow-api Condition.kt deletionState',
-    byConstruction:
-      '`deletionState()` reads a stored Condition. `deleted()` here always pairs the DELETED operator with its value, and the whole Condition API is deprecated in favour of `filter.deletion`.',
-  },
-  {
-    wow: 'Value must be String, Boolean, or DeletionState, but was ${value::class.simpleName}.',
-    source: 'wow-api Condition.kt deletionState',
-    byConstruction: '`deleted()` takes a DeletionState and emits it unchanged.',
-  },
-  {
-    wow: 'datePatternOptions value must be String or DateTimeFormatter',
-    source: 'wow-api Condition.kt datePatternOptions',
-    byConstruction:
-      'The date condition builders take a string pattern; there is no DateTimeFormatter in TypeScript to confuse it with.',
-  },
-
-  // ---- Left to the server ------------------------------------------------
-  {
-    wow: 'Unsupported legacy query type: ${inputType.name}.',
-    source: 'wow-api QueryJsonDeserializer.kt',
-    serverOnly:
-      'Raised while reading a stored query of the deprecated shape. This package writes queries and never deserialises one.',
-  },
   {
     wow: 'A $key is lower-kebab like the built-ins: [$value] is not; write [${WireNames.of(value)}].',
     source: 'wow-api schema/QuerySchemaTypes.kt',
@@ -112,19 +83,14 @@ export const serverRules: ConformanceRule[] = [
     serverOnly: 'Needs the aggregate schema.',
   },
   {
-    wow: 'Unknown relative-time field: [${input.field}].',
-    source: 'wow-query FilterNormalizer.kt',
-    serverOnly: 'Needs the aggregate schema to resolve the temporal value.',
-  },
-  {
-    wow: 'MongoDB permits one text expression and none beneath NOR.',
-    source: 'wow-mongo AbstractMongoFilterCompiler.kt validateNativeText',
+    wow: 'more than one search filter, or a search filter beneath OR or NOR',
+    source: 'wow-mongo MongoMatchCompiler.kt validateNativeText',
     serverOnly:
       'A MongoDB rule, not a protocol one: the same query is accepted against Elasticsearch, and the client does not know the backend.',
   },
   {
-    wow: 'MongoDB PHRASE search query cannot contain double quotes.',
-    source: 'wow-mongo AbstractMongoFilterCompiler.kt',
+    wow: 'double quotes in a PHRASE search query',
+    source: 'wow-mongo MongoMatchCompiler.kt',
     serverOnly: 'Backend-specific, as above.',
   },
 ];

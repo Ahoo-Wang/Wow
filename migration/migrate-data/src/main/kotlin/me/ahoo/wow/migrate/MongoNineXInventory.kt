@@ -33,8 +33,9 @@ import org.bson.conversions.Bson
 /**
  * What the mapping check and `draft-map` count of a 9.x MongoDB event store ([MongoNineXEventSource.inventory]), one
  * collection of [database] at a time: events by type, commands, streams without a command, the sets of event types
- * streams hold, the instances whose id V10 refuses, those that record no tenant, the instances in each tenant, and
- * those whose streams are not every version from 1 to their last.
+ * streams hold, the instances whose id V10 refuses, those that record no tenant, the instances in each tenant, those
+ * whose streams are not every version from 1 to their last, the ids that are no text, and streams by the headers they
+ * record.
  */
 internal class MongoNineXInventory(private val database: MongoDatabase) {
     fun inventoryOf(collectionName: String): List<NineXInventory> {
@@ -52,23 +53,14 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 ),
             ),
         ).map { it.get("_id", Document::class.java) to it.count() }.toList()
-        val commands = collection.aggregate(
-            listOf(
-                Document(
-                    "\$group",
-                    Document(
-                        "_id",
-                        Document("context", "\$$CONTEXT_NAME").append("aggregate", "\$$AGGREGATE_NAME")
-                            .append("command", COMMAND_OF_STREAM),
-                    ).append("count", Document("\$sum", 1)),
-                ),
-            ),
-        ).map { it.get("_id", Document::class.java) to it.count() }.toList()
+        val grouped = commandsOf(collection)
+        val commands = grouped.map { it.get("_id", Document::class.java) to it.count() }
         val shapes = streamEventTypesOf(collection)
         val refused = refusedIdsOf(collection)
         val tenantless = tenantlessOf(collection)
         val tenants = instancesByTenantOf(collection)
         val broken = MongoNineXHistories(collection).broken()
+        val unseen = if (grouped.all { it["unseen"] == 0 }) emptyMap() else unseenIdsOf(collection)
         return (events.map { it.first.aggregate() } + commands.map { it.first.aggregate() }).distinct().map { aggregate ->
             val ofAggregate = commands.filter { it.first.aggregate() == aggregate }
             NineXInventory(
@@ -82,7 +74,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 },
                 commands = ofAggregate.mapNotNull { (id, count) ->
                     id.getString("command")?.takeIf { it.isNotBlank() }?.let { it to count }
-                }.toMap(),
+                }.summed(),
                 streamsWithoutCommand = ofAggregate.filter { it.first.getString("command").isNullOrBlank() }
                     .sumOf { it.second },
                 streamEventTypes = shapes.getValue(aggregate),
@@ -90,6 +82,11 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 tenantless = tenantless[aggregate].orEmpty(),
                 instancesByTenant = tenants[aggregate].orEmpty(),
                 broken = broken[aggregate].orEmpty(),
+                unseenIds = unseen[aggregate].orEmpty(),
+                strayIn = collectionName.takeIf { it != aggregate.name + MongoNineXEventSource.SUFFIX },
+                headers = ofAggregate.flatMap { (id, count) ->
+                    id.getList("headers", String::class.java).filterNot(NineXHeaders::isFramework).map { it to count }
+                }.summed(),
             )
         }
     }
@@ -101,7 +98,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
      * is admission's, never a copy of it in a query.
      */
     private fun refusedIdsOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<NineXAggregateId, Long>> =
-        REFUSED_CANDIDATES.flatMap { candidates -> refusedOf(collection, candidates) }
+        REFUSED_CANDIDATES.flatMap { refusedOf(collection, Filters.and(it, Filters.expr(TEXT_ID))) }
             .filter { (id, _) -> RefusedIds.reasonOf(id.getString("id")) != null }
             .groupBy({ it.first.aggregate() }) { (id, count) ->
                 NineXAggregateId(id.getString("id"), id.getString("tenant").orEmpty()) to count
@@ -170,6 +167,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         collection.aggregate(
             listOf(
                 Aggregates.match(Filters.or(Filters.eq(TENANT_ID, null), Filters.regex(TENANT_ID, "^\\s*$"))),
+                Aggregates.match(Filters.expr(TEXT_ID)),
                 Document(
                     "\$group",
                     Document(
@@ -204,11 +202,53 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .groupBy({ it.first.aggregate() }) { (id, count) -> id.getString("tenant") to count }
             .mapValues { (_, tenants) -> tenants.toMap() }
 
+    /**
+     * The number of streams of each 9.x command, and of those that record none, by the names of the headers they record
+     * (`headers`), per aggregate, with how many of them are of an id that is no text (`unseen`): a scan of the whole
+     * collection.
+     */
+    private fun commandsOf(collection: MongoCollection<Document>): List<Document> = collection.aggregate(
+        listOf(
+            Document(
+                "\$group",
+                Document(
+                    "_id",
+                    Document("context", "\$$CONTEXT_NAME").append("aggregate", "\$$AGGREGATE_NAME")
+                        .append("command", COMMAND_OF_STREAM).append("headers", HEADERS_OF_STREAM),
+                ).append("count", Document("\$sum", 1))
+                    .append("unseen", Document("\$sum", Document("\$cond", listOf(TEXT_ID, 0, 1)))),
+            ),
+        ),
+    ).toList()
+
+    /** The number of streams of each aggregate id that is no text, with its type, per aggregate: asked when a scan made anyway counts one. */
+    private fun unseenIdsOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<String, Long>> =
+        refusedOf(collection, Filters.expr(Document("\$not", listOf(TEXT_ID))))
+            .groupBy({ it.first.aggregate() }) { (group, count) ->
+                // As MongoDB's shell takes it: a binary one has no text of its own in Java.
+                val id = Document("id", group["id"]).toJson().removeSurrounding("{\"id\": ", "}")
+                "$id (${group["id"]?.javaClass?.simpleName})" to count
+            }
+            .mapValues { (_, ids) -> ids.groupBy({ it.first }) { it.second }.mapValues { it.value.sum() } }
+
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 
     private fun Document.count(): Long = (get("count") as Number).toLong()
 
+    /** The counts of each name, added up. */
+    private fun List<Pair<String, Long>>.summed(): Map<String, Long> =
+        groupBy({ it.first }) { it.second }.mapValues { it.value.sum() }
+
     internal companion object {
+        /**
+         * Whether a stream's aggregate id is a text, or null or none at all, which read as the empty one
+         * ([RefusedIds]): the type itself, as a pattern or a range matches the members of an array too.
+         */
+        private val TEXT_ID: Document = Document(
+            "\$in",
+            listOf(Document("\$type", "\$$AGGREGATE_ID"), listOf("string", "null", "missing")),
+        )
+
         /**
          * The characters an id V10 refuses may begin or end with, more than it refuses: every control character and
          * every Unicode white space (`Zs`, `Zl`, `Zp`, and their neighbours), and the `.` of `.` and `..`.
@@ -233,20 +273,27 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             Filters.`in`(AGGREGATE_ID, null, AggregateRef.UNASSIGNED),
         )
 
+        /** A stream's headers as pairs, none when it records none: a field name with a dot is no path. */
+        private val HEADER_PAIRS: Document =
+            Document("\$objectToArray", Document("\$ifNull", listOf("\$$HEADER", Document())))
+
+        /** The names of a stream's headers, as it records them. */
+        private val HEADERS_OF_STREAM: Document =
+            Document("\$map", Document("input", HEADER_PAIRS).append("in", "\$\$this.k"))
+
         /** The headers naming a stream's command, the first one written winning. */
         private val COMMAND_HEADERS =
             listOf(NineXHeaders.UPSTREAM_NAME, NineXHeaders.DOTTED_UPSTREAM_NAME, NineXHeaders.COMMAND_NAME)
 
         /**
          * A stream's command name, as [NineXStream.commandName] reads it: `upstream_name`, else an older 9.x's
-         * `upstream.name`, else its `command.name`. Field names with dots are no paths, so the header is read as its
-         * pairs; missing when it names none.
+         * `upstream.name`, else its `command.name`; missing when it names none.
          */
         private val COMMAND_OF_STREAM: Document = Document(
             "\$let",
             Document(
                 "vars",
-                Document("pairs", Document("\$objectToArray", Document("\$ifNull", listOf("\$$HEADER", Document())))),
+                Document("pairs", HEADER_PAIRS),
             ).append(
                 "in",
                 Document(

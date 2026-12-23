@@ -219,7 +219,9 @@ class TopicIncarnationsTest {
                 mapOf("" to listOf(Checkpoint.of(READER, 1, 2)), A to listOf(Checkpoint.of(READER, 0, 7))),
             )
             intake.earlierReport(B, left = null).assert().isNotNull().doesNotContain("Board.onOrder")
-                .doesNotContain("wow.snapshot").endsWith("by incarnation: none named: 1 ($READER); $A: 1 ($READER).")
+                .doesNotContain("wow.snapshot").endsWith(
+                    "by incarnation: none named: 1 ($READER); $A: 1 ($READER). They are harmless: leave them.",
+                )
         }
 
     @Test

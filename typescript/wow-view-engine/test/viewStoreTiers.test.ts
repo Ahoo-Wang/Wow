@@ -24,7 +24,7 @@ import {
   type ViewInstance,
   type ViewStoreCapabilitiesSnapshot,
 } from '../src/index.js';
-import { ordersDefinition } from './fixtures.js';
+import { dashboardConfig, ordersDefinition } from './fixtures.js';
 
 function fakeStorage() {
   const map = new Map<string, string>();
@@ -138,6 +138,73 @@ describe('localViewStore (Tier 1)', () => {
     const replaceResult = storeC.importBundle(json, { mode: 'replace' });
     expect(replaceResult.replaced).toBe(true);
     expect(replaceResult.imported).toBe(parsed.instances.length);
+  });
+
+  it('merges the views of two browsers with none skipped', async () => {
+    const def = ordersDefinition();
+    const browsers = ['Mine', 'Theirs'].map(title => ({
+      title,
+      store: localViewStore('retail-app', {
+        storage: fakeStorage().storage,
+        events: null,
+      }),
+    }));
+    // Each saves a view, and a board that shows it.
+    for (const { title, store } of browsers) {
+      const shown = await store.create(
+        {
+          definitionId: def.id,
+          title,
+          scope: 'personal',
+          config: defaultRecordConfig(def),
+        },
+        { requestId: `save-${title}` },
+      );
+      await store.create(
+        {
+          definitionId: 'overview',
+          title: `Board of ${title}`,
+          scope: 'personal',
+          config: dashboardConfig({
+            panels: [
+              {
+                id: 'panel',
+                kind: 'view',
+                instanceId: shown.id,
+                bindings: [],
+                layout: { x: 0, y: 0, w: 6, h: 4 },
+              },
+            ],
+          }),
+        },
+        { requestId: `board-${title}` },
+      );
+    }
+    const [mine, theirs] = browsers.map(({ store }) => store);
+
+    expect(mine.importBundle(theirs.exportBundle())).toEqual({
+      imported: 2,
+      skipped: 0,
+      replaced: false,
+    });
+    // An imported board shows the view it came with, not one held here.
+    const boards = (await mine.list('overview')).items;
+    const shows = boards.map(async ({ id, title }) => {
+      const { config } = await mine.get(id);
+      if (config.kind !== 'dashboard') throw new Error(config.kind);
+      const [panel] = config.panels;
+      if (panel.kind !== 'view' || !('instanceId' in panel))
+        throw new Error(panel.kind);
+      return [title, (await mine.get(panel.instanceId!)).title];
+    });
+    expect(await Promise.all(shows)).toEqual([
+      ['Board of Mine', 'Mine'],
+      ['Board of Theirs', 'Theirs'],
+    ]);
+    expect((await mine.list(def.id)).items.map(item => item.title)).toEqual([
+      'Mine',
+      'Theirs',
+    ]);
   });
 
   it('refuses exportBundle/importBundle when portable is false and rejects malformed bundles', () => {

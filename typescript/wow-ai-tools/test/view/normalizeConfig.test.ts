@@ -141,9 +141,17 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
       to: '2026-09-30',
       timeZone: 'UTC',
     });
+    // A zone that is no name is kept, for validation to refuse.
     expect(
       coerceDateTimeValue(
-        { from: '2026-09-01' },
+        { from: '2026-09-01', timeZone: 8 },
+        FilterOperator.GTE,
+        createdAtField,
+      ),
+    ).toEqual({ type: 'absolute', from: '2026-09-01', timeZone: 8 });
+    expect(
+      coerceDateTimeValue(
+        { from: '2026-09-01', timeZone: null },
         FilterOperator.GTE,
         createdAtField,
       ),

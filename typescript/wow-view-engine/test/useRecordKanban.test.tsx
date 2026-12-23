@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  type DataViewDefinition,
   type RecordData,
   type RecordViewRuntime,
   type ViewInstance,
@@ -36,6 +37,7 @@ import {
   dealsDefinition,
   dealsKanban,
   kanbanConfig,
+  pagedDealsDefinition,
 } from './fixtures/kanban.js';
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
@@ -65,9 +67,10 @@ function definition() {
 async function openHook(
   instance: ViewInstance = dealsKanban,
   source: ViewSource = memorySource(DEALS),
+  deals: DataViewDefinition = definition(),
 ) {
   const engine = new ViewEngine({
-    resources: resourcesOf([definition()], () => source),
+    resources: resourcesOf([deals], () => source),
     store: new MemoryViewStore({ instances: [instance] }),
   });
   const { result } = renderHook(() => {
@@ -101,6 +104,39 @@ describe('useRecordKanban', () => {
     expect(kanban.spec).toEqual({ lane: 'stage' });
     expect(kanban.maxLanes).toBe(MAX_KANBAN_LANES);
   });
+
+  // Asked for the whole, a next page reads every lane from its first again.
+  it.each([
+    ['by number', pagedDealsDefinition()],
+    ['by cursor', definition()],
+  ])(
+    'turns no page of the whole while a lane has more, over a source paged %s',
+    async (_paged, deals) => {
+      const won = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5'];
+      const result = await openHook(
+        dealsKanban,
+        memorySource([
+          { id: 'l-1', stage: 'LEAD' },
+          ...won.map(id => ({ id, stage: 'WON' })),
+        ]),
+        deals,
+      );
+      const { lanes } = result.current.kanban;
+      act(() => result.current.kanban.loadLane(lanes[1]!.id));
+      await waitFor(() => expect(result.current.table.rows).toHaveLength(5));
+      act(() => result.current.table.select(['w-3']));
+      expect(result.current.table.hasNext).toBe(true);
+
+      act(() => result.current.table.next());
+
+      const { status, rows, selection } = result.current.table;
+      expect({ status, rows: rows.map(row => row.key), selection }).toEqual({
+        status: 'success',
+        rows: ['l-1', 'w-1', 'w-2', 'w-3', 'w-4'],
+        selection: ['w-3'],
+      });
+    },
+  );
 
   it('runs a lane folded away, and puts it back as the JSON it was', async () => {
     const result = await openHook();

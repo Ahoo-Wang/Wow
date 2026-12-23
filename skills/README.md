@@ -80,6 +80,13 @@ SKILLS_EVAL_RUNS=3 SKILLS_EVAL_MAX_COST=5 SKILLS_EVAL_CONCURRENCY=2 node scripts
 
 脚本在每个 Skill 目录内分两轮调用 `claude plugin eval`：`activation` 用例以 `--ablation none` 运行（不加载 Skill 的对照臂对触发判断没有意义），且用例设 `max_turns: 2`（Skill 是否加载在第一轮就已确定，更多轮次只为无人评判的后续工作付费；达到轮次上限的运行照常评分，不计为错误）；`behavior` 用例默认以 with/without 对照运行，`SKILLS_EVAL_ABLATION=none` 去掉不加载 Skill 的对照臂（费用约减半，用于比较同一 Skill 的两个版本；此时 `tool_used: Skill` grader 计入分数）；随后汇总每个 Skill 的触发召回率与精确率、行为通过率（含不加载 Skill 的基线）和费用。只有被测 Skill 会加载，所以相邻 Skill 的竞争不在评估范围内。环境变量：`CLAUDE_BIN`（默认 `claude`）、`SKILLS_EVAL_RUNS`（默认 1）、`SKILLS_EVAL_MAX_COST`（每个 Skill 两轮共享的美元上限，默认 2）、`SKILLS_EVAL_CONCURRENCY`（1–8，默认 1）、`SKILLS_EVAL_PASSES`（`activation`、`behavior`，默认两者）、`SKILLS_EVAL_ABLATION`（behavior 轮的 `--ablation`：`with-without` 或 `none`，默认 `with-without`）、`SKILLS_EVAL_MODEL` 与 `SKILLS_EVAL_CASE`（两轮共用的 `--case` 用例名 glob，只重跑部分用例；只支持一个含 `*`、`?` 的 glob，如 `a07-*`；默认全部）。报告写入不纳入版本控制的 `skills/<name>/evals/results/`。分数只记录、不设门槛（`--threshold 0`）：脚本仅在某一轮未完成（费用上限、登录失效、错误）时退出 1，找不到 `claude` 时退出 127。
 
+## 凭结果去留
+
+- 新增一个 Skill，或改动它教的做法，PR 里写明同样的任务“有它”与“没有它”各得几分；判分的人不知道哪份是哪份。只改错字、链接与过时名称，或跟着代码改正事实的不用。
+- 没有它也做得一样好的，不加；已有的，删掉多余的正文，只留有用的脚本或参考。整个去掉一个已发布的 Skill 算去掉一项功能，先问所有者。
+- “没有它”也做不错的任务分不出高下，不拿来作证。
+- 一次跑分只算方向。要下结论，换一批任务再跑一次。
+
 ## Distribution
 
-`plugins.json` 显式列出可分发的七个 Skill。本架构不分发旧名称或兼容别名。源码验证、插件发布和安装刷新应分别报告状态：仓库源码修订不代表 Hub 已分发，也不会更新既有安装。
+`plugins.json` 显式列出可分发的七个 Skill。本架构不分发旧名称或兼容别名。源码验证、插件发布和安装刷新应分别报告状态：仓库源码修订不代表 Hub 已分发，也不会更新既有安装。Hub（`Ahoo-Wang/skills`）每六小时自动同步 `main`，不用发版；装了插件的人更新之后才拿到。

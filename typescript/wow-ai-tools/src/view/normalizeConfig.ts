@@ -52,7 +52,8 @@ import {
   readFilterNodes,
   unknownGroupOp,
 } from './filterShape.js';
-import { filterShapeRefusal, lowerGroupOps } from './filterInputShape.js';
+import { lowerGroupOps } from './filterInputShape.js';
+import { filterInputRefusal } from './filterMembers.js';
 import { isRecordObject, normalizeSortDirection } from './text.js';
 
 const LOWER_BOUNDS: ReadonlySet<string> = new Set([
@@ -166,9 +167,9 @@ export function buildNextFilterWithWarnings(
     : current;
   if (!filterArg) return { filter: base, warnings: [] };
   // A group keeps its operator, at any depth and in any case, and a part
-  // that cannot be read refuses the filter (#9912).
-  const shape = filterShapeRefusal(filterArg);
-  if (shape) return { filter: base, warnings: [], refused: shape };
+  // that cannot be read (#9912) or held (#10407) refuses the filter.
+  const unheld = filterInputRefusal(filterArg, fields);
+  if (unheld) return { filter: base, warnings: [], refused: unheld };
   const input = lowerGroupOps(filterArg) as Record<string, unknown>;
   const op = groupOperatorOf(input);
   if (!op)

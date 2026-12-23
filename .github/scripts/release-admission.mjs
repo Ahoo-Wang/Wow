@@ -19,8 +19,8 @@ import {
 
 // Admits a release of the commit checked out at HEAD, the commit of a v* tag, or
 // refuses it with every reason it finds (RELEASING.md, "What a version must have
-// passed"). 1 to 3 bind every version, 4 a stable one, 5 a candidate and an
-// x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
+// passed"). 1 to 3 bind every version, 4 and 8 a stable one, 5 a candidate and
+// an x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
 //
 //   GITHUB_REPOSITORY=<owner/repo> node .github/scripts/release-admission.mjs --dry-run [<version>]
 //
@@ -61,9 +61,8 @@ import {
 //    by the `(#N)` a squash merge appends to the subject: a rebase merge, or
 //    a subject whose `(#N)` was edited away, is caught only by its own `!` or
 //    BREAKING CHANGE footer.
-// 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
-//    themselves"). Its record is the issue labelled `patrol`, closed as
-//    completed.
+// 5. The patrol is not overdue (.github/RULES.md). Its record is the issue
+//    labelled `patrol`, closed as completed with every question answered.
 // 6. The nightly has finished on main within two days of a commit that merged,
 //    and the read-through is on record: an issue titled `Read-through:
 //    <version>` and labelled `read-through`, closed as completed.
@@ -73,6 +72,9 @@ import {
 //    ended, and principles.md marks no check as wanted by this version (缺).
 //    That it names a test for every article of the constitution is a test of
 //    ours, so the full ci.yml run holds it.
+// 8. The milestone of the version, `10.0.1`, or `10.1` or `10.1.0` for 10.1.0,
+//    has no open issue: what a stable version freezes cannot be put right after
+//    it. An x.Y.0 has one; a patch without one is only told so.
 //
 // ci.yml is the one CI workflow; its dispatch run turns every scope on, the
 // JVM jobs included, with their tests on JDK 25 and, as the floor, on JDK 21.
@@ -462,37 +464,58 @@ export const PATROL = {
   label: 'patrol',
   days: 7,
   fixes: 100,
+  // Then it is due however few fixes there were.
+  atMost: 28,
   since: '2026-12-22T00:00:00Z',
+  title: 'Patrol since ',
+  // What stands under a question of its issue until somebody answers it.
+  unanswered: '_unanswered_',
+  questions: [
+    'What becomes of each issue listed below?',
+    'Did the two kinds corrected last time come back?',
+    'Which two kinds of mistakes weigh most now?',
+    'Did the rules and Skills changed before do what was promised?',
+    'Are we nearer the goal?',
+    'Did the rulers hold?',
+  ],
 };
 
+/** Whether an issue with the patrol's label is the patrol's own, and answers every question. */
+export const isAnswered = ({ title, body }) =>
+  title.startsWith(PATROL.title) &&
+  PATROL.questions.every(question => body?.includes(`## ${question}`)) &&
+  !body.split(/\r?\n/).some(line => line.trim() === PATROL.unanswered);
+
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
-const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
+export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);
 
 /** Whether an issue is the record of something done: closed, and not as "not planned". GitHub gives a pull request no reason. */
 const isRecord = issue => issue.state_reason === 'completed';
 
 /**
- * The patrol is less than 7 days overdue: `patrols` are the issues with its
- * label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
+ * The patrol is less than 7 days overdue, and one that left a question open is
+ * none: `patrols` are the issues with its label, `commits` those of main (`sha`, `date`, `subject`), the newest first.
  */
 export function requirePatrol(patrols, commits, now) {
-  const last =
-    patrols
-      .filter(isRecord)
-      .map(issue => issue.closed_at)
-      .sort()
-      .at(-1) ?? PATROL.since;
+  const done = patrols
+    .filter(issue => isRecord(issue) && isAnswered(issue))
+    .sort((a, b) => a.closed_at.localeCompare(b.closed_at))
+    .at(-1);
+  const last = done?.closed_at ?? PATROL.since;
+  // As the patrol counts: what merged while the last one was done is the next one's.
+  const from = done?.created_at ?? last;
   const aWeekAgo = now - 7 * DAY;
   const fixes = commits.filter(
     ({ date, subject }) =>
       isFix(subject) &&
-      Date.parse(date) > Date.parse(last) &&
+      Date.parse(date) > Date.parse(from) &&
       Date.parse(date) <= aWeekAgo,
   );
   assert.ok(
     Date.parse(last) + PATROL.days * DAY > aWeekAgo ||
-      fixes.length < PATROL.fixes,
-    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)}. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
+      (fixes.length < PATROL.fixes &&
+        Date.parse(last) + PATROL.atMost * DAY > aWeekAgo),
+    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)} with every question answered. Do it as .github/RULES.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
   );
 }
 
@@ -609,7 +632,7 @@ export async function admit({
   );
 
   let notes;
-  if (kind === 'patch' || kind === 'x.Y.0')
+  if (kind === 'patch' || kind === 'x.Y.0') {
     await ask('the release notes', async () => {
       notes = await fetchReleaseNotes(repo, ref.slice('refs/tags/'.length), {
         json,
@@ -617,6 +640,32 @@ export async function admit({
       });
       requireStableReleaseNotes(version, notes);
     });
+    await ask('the milestone', async () => {
+      const names = [version, version.replace(/\.0$/, '')];
+      const milestones = (
+        await pages(`repos/${repo}/milestones?state=all&per_page=100`)
+      )
+        .flat()
+        .filter(({ title }) => names.includes(title));
+      if (milestones.length === 0) {
+        const none = `no milestone is titled ${[...new Set(names)].join(' or ')}`;
+        assert.ok(
+          kind === 'patch',
+          `${none}, so nothing says what this version still lacks: give its milestone that title`,
+        );
+        log(`${none}: whether ${version} lacks something is left to you`);
+      }
+      for (const { number, title } of milestones) {
+        const open = (await issues(`state=open&milestone=${number}`))
+          .filter(issue => !issue.pull_request)
+          .map(issue => `#${issue.number}`);
+        assert.ok(
+          open.length === 0,
+          `the milestone ${title} has ${open.length} open issue(s): ${open.join(', ')}. Close each, or move it out of the milestone and say why in it`,
+        );
+      }
+    });
+  }
   const previous = previousReleaseTag(
     git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(Boolean),
     version,
@@ -721,7 +770,7 @@ export async function admit({
       );
     });
     log(
-      'Left to you: whether an exception that ends with an event has ended, and going up and back between this version and the minor before it (from 10.1.0 on)',
+      'Left to you: whether an exception that ends with an event has ended, whether an issue that still holds lost the label `violates-principles` or was closed as not planned, and going up and back between this version and the minor before it (from 10.1.0 on)',
     );
   }
 

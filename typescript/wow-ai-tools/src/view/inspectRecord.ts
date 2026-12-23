@@ -77,7 +77,11 @@ function collectRecordWarnings(params: {
       `Record query failed (${params.queryErrorCode ?? 'error'}). Inspect queryError and adjust filters or sort with view_query.`,
     );
   }
-  if (params.paging?.mode === 'paged' && params.paging.exact === false) {
+  if (
+    params.paging?.mode === 'paged' &&
+    params.paging.total !== null &&
+    params.paging.exact === false
+  ) {
     warnings.push('Total row count is approximate (exact: false).');
   }
   if (params.rows?.truncated) {
@@ -419,7 +423,8 @@ export function buildRecordInspect(options: {
         field: item.field,
         direction: item.direction,
       })),
-      // A kanban's paging is its first lane's: none for a sensitive one.
+      // A kanban's paging tells whether a lane has more: none for a
+      // sensitive one.
       paging: closed ? null : paging,
       summaries,
       ...(kanban ? { kanban } : {}),

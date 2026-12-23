@@ -364,11 +364,11 @@ export interface RecordTableController {
   /**
    * Whether there is a page after this one: the next cursor for a cursor
    * source; for a paged one, the pages it can reach against the page that
-   * ran. A source that reports no total cannot say, so it is taken as
-   * "there may be" — up to its window, where it declares one.
+   * ran, and "there may be" where it reports no total — up to its window,
+   * where it declares one. Under a kanban, whether any lane has more.
    */
   hasNext: boolean;
-  /** No-op at the end, where there is no next page to ask for. */
+  /** No-op at the end, and under a kanban: a lane loads more by `loadLane`. */
   next(): void;
   previous(): void;
   refresh(): void;
@@ -736,15 +736,15 @@ export function useRecordTable(
     ),
     hasNext,
     next: useCallback(() => {
-      if (!runtime || !paging || !hasNext) return;
+      if (!runtime || !paging || !hasNext || view?.lanes) return;
       // Which move "next" is depends on the protocol the definition declared;
-      // past the last page there is nothing to ask either source for.
+      // there is none past the last page, nor for a kanban: its lanes page.
       if (paging.mode === 'cursor') {
         runtime.page({ cursor: paging.nextCursor });
         return;
       }
       runtime.page({ index: paging.index + 1 });
-    }, [runtime, paging, hasNext]),
+    }, [runtime, paging, hasNext, view?.lanes]),
     previous: useCallback(() => {
       if (!runtime || paging?.mode !== 'paged' || paging.index <= 1) return;
       runtime.page({ index: paging.index - 1 });

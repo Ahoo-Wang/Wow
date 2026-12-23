@@ -212,8 +212,8 @@ class NineXWalkTest {
         source.missingWalkIndexes(listOf(order, NineXAggregate("example-service", "cart"), absent)).assert()
             .isEqualTo(mapOf("order_event_stream" to create))
         assertThrows<MigrationException> { source.instances(order, null, 10, 100) }.message.assert().isEqualTo(
-            "The 9.x collection order_event_stream has no (aggregateId, version) index, which 9.x creates and the " +
-                "import walks it in: create it, $create.",
+            "The 9.x collection order_event_stream has no (aggregateId, version) index that holds every stream in the " +
+                "collection's own collation and is not hidden, which 9.x creates and the import walks it in: run $create.",
         )
         assertThrows<MigrationException> { source.aggregateIds(order, null, 10) }
         source.instances(absent, null, 10, 100).assert().isEmpty()
@@ -223,8 +223,9 @@ class NineXWalkTest {
         )
         report.passed.assert().isFalse()
         report.render().assert().contains(
-            "the 9.x collection order_event_stream has no (aggregateId, version) index, which 9.x creates and the " +
-                "import walks it in: create it on the 9.x side, $create",
+            "the 9.x collection order_event_stream has no (aggregateId, version) index that holds every stream in the " +
+                "collection's own collation and is not hidden, which 9.x creates and the import walks it in: on the " +
+                "9.x side, run $create",
         )
     }
 
@@ -232,9 +233,10 @@ class NineXWalkTest {
     fun `an import resumes mid-run from its checkpoint, in a file or in the target`() = runBlocking {
         NineXMongoStore.collidable(database, order.name)
         listOf("a" to "t1", "b" to "t1", "b" to "t2", "c" to "t1").forEach { (id, tenant) -> insertOrder(id, tenant) }
-        // As the walk before this one wrote it, a page into the ids that collide: b of t1 imported, b of t2 not.
+        // As the walk before this one wrote it, a page into the ids that collide: b of t1 imported, b of t2 not. It
+        // started after 9.x committed them all, so none is new since.
         val written = """
-            {"format":1,"aggregates":{"example-service.order":{"startedAt":1,"completed":false,
+            {"format":1,"aggregates":{"example-service.order":{"startedAt":4102444800000,"completed":false,
             "ranges":[{"after":{"id":"b","tenantId":"t1"}}]}}}
         """.trimIndent()
         val file = directory.resolve("checkpoints.json").also { Files.writeString(it, written) }

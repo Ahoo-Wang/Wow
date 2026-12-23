@@ -8,7 +8,7 @@ assignees: Ahoo-Wang
 
 <!--
 Only for what "Ask the owner first" in AGENTS.md lists; decide the rest yourself. Every part is needed.
-This issue is public: no name or data of a real business and no secret. A security hole goes where SECURITY.md says.
+This issue is public: no name, code or data of a real business and no secret. A security hole goes where SECURITY.md says.
 Open the pull request after the answer; trying out and measuring need none.
 -->
 
@@ -39,3 +39,7 @@ The decision this changes, with its page and heading, its issue or its number. I
 ## Recommendation
 
 What you would do, so that a "yes" is enough of an answer.
+
+## Answer
+
+To be filled in by the session that hears it: what the owner decided and when, in English and not as a quotation. That session takes the assignee off, so that an open issue without one is a decision waiting to be carried out; searches the whole repository for the old words with `git grep`; and lists each place here as a checkbox. The issue closes when the last one is merged.

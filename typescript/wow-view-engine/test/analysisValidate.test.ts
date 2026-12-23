@@ -292,6 +292,41 @@ describe('validateAnalysis', () => {
     ).toEqual(['analysis.alias.invalid']);
   });
 
+  // `descending` is no `desc`: read as ascending, a top 10 is the ten smallest.
+  // An address may hold what no string can be made of: refused as well.
+  it.each([
+    ['descending', 'descending'],
+    ['DESC', 'DESC'],
+    ['missing', undefined],
+    ['no text', { toString: 1, valueOf: 1 }],
+  ])(
+    'refuses a sort whose direction is %s, neither way it knows',
+    (_, direction) => {
+      expect(
+        validateAnalysis(
+          definition(),
+          config({
+            sort: [
+              { alias: 'wh', direction: SortDirection.ASC },
+              {
+                alias: 'orders',
+                direction: direction as unknown as SortDirection,
+              },
+            ],
+          }),
+          builtinFieldKindRegistry,
+        ),
+      ).toEqual([
+        {
+          code: 'analysis.sort.direction-invalid',
+          severity: 'error',
+          path: ['sort', 1, 'direction'],
+          params: { alias: 'orders' },
+        },
+      ]);
+    },
+  );
+
   it('refuses the same alias sorted twice', () => {
     expect(
       check({

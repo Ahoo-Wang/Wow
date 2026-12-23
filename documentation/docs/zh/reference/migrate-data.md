@@ -41,9 +41,9 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | --- | --- | --- |
 | `draft-map` | `--out <file>`、`--force`、`--dry-run` | 根据 9.x 存储里的名字和 V10 的 Manifest 起草映射文件，并把它匹配不上的列为例外：见[起草映射文件](#draft-the-map)。 |
 | `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。目标是 PostgreSQL 时，随后读取已映射聚合的每条流，指出每条文本里含 `\u0000` 的流，PostgreSQL 不接受它（[检查映射文件](../migrate/data#_2-check-the-map)）。不写任何东西。 |
-| `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。 |
+| `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。接着之前某次导入的检查点运行时，不论那次做没做完，都会把它开始之后 9.x 提交的事件流也导进来。 |
 | `tail` | `--once` | 追踪 9.x 在导入之后提交的内容，直到被停止。它先对照 Manifest 检查映射的目标，有问题时拒绝启动，什么也不写。 |
-| `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来、到追尾读到的位置为止 9.x 提交的每一条流，然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
+| `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来 9.x 提交的每一条流（追尾还跟着 9.x 时，到它读到的位置为止），然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
 | `snapshot` | `--restart` | 为每个导入的聚合写入它最后一个版本的 V10 快照，并用状态的访问属性为它的历史盖章；某个 V10 类型的快照全部无失败地写完时，记下它的访问遍历（[访问属性](../migrate/data#_7-the-access-attributes)）。写不了快照的实例（状态无法重建，或者快照被存储拒绝，比如超出大小上限）逐个打印出来并继续，遍历完所有聚合后失败并列出它们；下次运行先写这些实例。一次遍历完成之后，只为这些实例和 V10 日志之后变化的实例写快照（[写入快照](../migrate/data#_6-write-the-snapshots)）。 |
 | `export` | `--dry-run`、`--restart` | 为回滚把 V10 在切换之后写入的流写回 9.x 存储；拒绝带有 V10 独有类型的流。 |
 
@@ -85,7 +85,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `STOPPED` | 停止信号（`SIGTERM`、Ctrl-C）让运行停在某一遍处理完一页并记录检查点之处：它停在哪里，下一次运行从哪里继续。`import`、`snapshot` 和 `export` 从那里继续，`compare` 的状态比对（完整比对或再次比对）也是如此（再次比对中不同或失败的实例超过 1000 个之后，或者有失败实例的 ID 含 `\u0000` 时，不再按页记录，从最后记录的一页继续）；同时处理多页的一遍（导入的各个区间、导出的各个分区）会重复它当时在处理的几页。`compare` 对导入的流、预留键和挂起条目的检查在完成之前不记录位置，所以下一次 `compare` 会从头再查一遍；`snapshot` 的追赶只在结束时记录一次，并在那里停下。再次给出 `--restart` 时，命令从头开始；停下的 `import --restart` 或 `import --final` 要按原样再运行一次，因为普通的 `import` 只会续做那一遍。`export` 的扫描和计数、`draft-map`，以及 `check` 为映射文件所做的读取不会停下；`check` 对 9.x 流的读取，以及 `import` 在导入某个聚合第一条流之前的读取，会在处理完一页后停下，不记录位置，所以下一次运行从头再读。演练（dry run）什么都不记录。进程以信号的退出码结束，和停下的 `tail` 一样；`tail` 在当前一轮结束后停下（`Tail stopped.`）。 |
 | `WARNING` | 检查发现了不阻止导入的问题，例如没有被用到的映射。 |
 | `DIFFERS` | `compare` 发现了差异：状态、预留或停放的条目。 |
-| `MISSING` | `compare` 发现一条导入以来、在追尾读到的位置之前 9.x 提交的流，日志没有在它的版本上以它的命令持有它。 |
+| `MISSING` | `compare` 发现一条导入以来 9.x 提交的流（追尾还跟着 9.x 时，只到它读到的位置之前），日志没有在它的版本上以它的命令持有它。 |
 | `UNRESOLVED` | 某个预留键或补偿执行无法安置，没有导入。 |
 | `RELEASED` | 之前导入的某个预留被释放了，因为 9.x 不再确认它属于那个所有者。 |
 | `RESOLVED` | 之前导入的某个停放条目被标为已解决，因为它对应的 9.x 执行已经解决。 |
@@ -228,7 +228,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | --- | --- |
 | `format` | `1`。 |
 | `aggregates` | 每个 9.x 聚合一项；见下文。同一个 9.x 聚合有两项的映射文件会被拒绝，因为每个命令都只会读其中一项，另一项无人读取。 |
-| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
+| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃；存储里有的，除框架请求头外，检查逐个警告，并给出记录它的事件流条数。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
 | `subscriptions` | 有未解决补偿执行的 9.x 处理器，映射到 V10 订阅；见下文。 |
 | `exceptions` | `draft-map` 匹配不上的内容，每行一项，由人解决后删除。检查会把它仍然找到的每一行作为警告打印出来。 |
 | `excluded` | 映射文件有意不迁移的 9.x 聚合（`aggregate`，`contextName.aggregateName`）和 `PrepareKey`（`prepareKey`），每项都要给出 `reason`（必填）。同时写有 `aggregate` 和 `stream` 的项只排除该聚合的一个实例的事件流，以其 9.x 聚合 ID 命名，覆盖所有租户：用于 V10 无法接收的实例，例如 ID 被 V10 拒绝的实例（见下文）。检查把每一项连同原因作为警告打印，而不是失败；既被映射又被排除、或被排除两次的项会使检查失败，存储中没有的项是警告，所属聚合未被映射文件导入的实例事件流也是警告。`import`、`snapshot` 和 `compare` 都不读取其中任何一项；被排除的实例什么都不导入：既不导入它的事件流，也不导入它拥有的预留键或它上面的补偿执行，每一项都以 `UNRESOLVED` 打印，并给出该项的原因。`draft-map` 从不写入它。 |

@@ -1,6 +1,6 @@
 # `@ahoo-wang/wow-generator`
 
-The CLI and API that write typed clients from a Wow Manifest, and models and API clients from any OpenAPI 3 document. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md). Read the sections of [the design](docs/design/architecture.md) your change touches: 2 the layers and one run, 3 the public surface, 4 the tests and their helpers, 6 the Manifest.
+The CLI and API that write typed clients from a Wow Manifest, and models and API clients from any OpenAPI 3 document. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md). Read the sections of [the design](docs/design/architecture.md) your change touches: 2 the layers and one run, 3 the public surface, 4 the tests and their helpers, 5 the speed and how to measure it, 6 the Manifest.
 
 ## The generated code is a public surface
 

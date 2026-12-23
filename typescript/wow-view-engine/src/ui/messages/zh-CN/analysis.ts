@@ -349,6 +349,8 @@ export const analysisZhCN = {
     '{metric} 按每条记录自己的币种记账，但数据源核对不了币种，加起来的数可能混了几种货币；按「{field}」分组可以分开看。',
   'analysis.split.whole-failed':
     '没能把较小的系列并成「其他」，颜色会重复：{reason}',
+  'analysis.sort.direction-invalid':
+    '「{alias}」的排序方向既不是升序也不是降序。',
   'analysis.sort.duplicate': '排序已经按「{alias}」排过了。',
   'analysis.sort.root-group-first':
     '排序把「{alias}」排在了按记录本身字段的维度之前；这类维度须排在最前。',

@@ -58,3 +58,7 @@ No reachable service is no reason to stop: give the exact request bodies and the
 - $wow-client: TypeScript code that queries a Wow service.
 - $wow-view-definition: a view people open again and again instead of a one-off answer.
 - $wow-develop: a refused query that should be valid, a wrong result, or a failing query route.
+
+## When this Skill is wrong
+
+Where it disagrees with the source of the version in use, follow the source and say so. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-data-query: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.

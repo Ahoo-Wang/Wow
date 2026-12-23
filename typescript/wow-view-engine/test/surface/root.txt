@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 477 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 474 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -215,9 +215,7 @@ type  IssuePath
 type  IssueSeverity
 type  JsonValue
 type  LiteralEnums
-type  LocalSourceOptions
 type  LocalStorageSnapshotOptions
-type  LocalViewSource
 type  LocalViewStore
 type  LocalViewStoreOptions
 value MAX_VIEW_CONFIG_BYTES
@@ -454,7 +452,6 @@ value isViewStoreError
 value isViewWriteError
 value issue
 value listDatasetsCached
-value localSource
 value localStorageSnapshot
 value localViewStore
 value permissionsForRolePreset
