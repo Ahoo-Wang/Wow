@@ -38,7 +38,7 @@ import type {
   WowCatalogModelKind,
   WowToolErrorCode,
 } from '../core/contract.js';
-import { editDistance } from '../core/textUtils.js';
+import { editDistance, UNLISTED_DATASET_HINT } from '../core/textUtils.js';
 import { findForbiddenOverrideKeys } from './redact.js';
 import type { WowCatalogDegradedItem, WowToolErrorOutput } from './types.js';
 
@@ -481,9 +481,7 @@ export function formatClientError(
   }
   if (error instanceof UnlistedDatasetError) {
     return toolError('failed', error.message, {
-      hints: [
-        'Do not say that the dataset does not exist. Try again later, or use one that is listed.',
-      ],
+      hints: [UNLISTED_DATASET_HINT],
     });
   }
   if (mayBeCarriedOut(error)) return perhapsCarriedOut(error);

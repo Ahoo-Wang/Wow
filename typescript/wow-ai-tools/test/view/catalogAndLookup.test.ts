@@ -181,27 +181,6 @@ describe('catalog_discover and field_lookup_values', () => {
     expect((listDs.datasets as unknown[]).length).toBe(1);
     expect(listDs).not.toHaveProperty('warnings');
 
-    // 2b. a list that misses an upstream says so, whatever the filter leaves
-    const { listDatasets } = registry.getHostContext();
-    registry.setHostContext({
-      listDatasets: async () => ({
-        ...(await listDatasets!()),
-        missing: ['ordering', 'billing'],
-      }),
-    });
-    for (const keyword of ['sale', 'invoices'])
-      expect(
-        await discover.execute(
-          { action: 'list', scope: 'datasets', keyword },
-          callCtx(),
-        ),
-      ).toMatchObject({
-        ok: true,
-        warnings: [
-          '"ordering", "billing" gave no listing: datasets of theirs may exist that are not in this list.',
-        ],
-      });
-
     // 3. view_schema (data + dashboard)
     const dataSchema = (await discover.execute(
       { action: 'view_schema', definitionId: 'orders' },

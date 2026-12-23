@@ -61,6 +61,8 @@ const CATALOG_SCOPES = [
   'routes',
 ] as const;
 const CATALOG_SCOPE_SET = new Set<string>(CATALOG_SCOPES);
+/** The scopes a dataset is listed under: as a definition, too, and by its views. */
+const DATASET_SCOPES = new Set(['all', 'definitions', 'datasets', 'views']);
 const MODEL_KINDS = ['snapshot', 'events', 'dataset'] as const;
 const MODEL_KIND_SET = new Set<string>(MODEL_KINDS);
 
@@ -256,10 +258,13 @@ async function executeCatalogList(
     }
   }
 
-  if ((scope === 'all' || scope === 'datasets') && hostCtx.listDatasets) {
-    const { datasets, missing = [] } = await hostCtx.listDatasets();
-    if (missing.length > 0) warnings.push(missingListingNote(missing));
-    out.datasets = datasets
+  const listed = DATASET_SCOPES.has(scope)
+    ? await hostCtx.listDatasets?.()
+    : undefined;
+  if (listed?.missing?.length)
+    warnings.push(missingListingNote(listed.missing));
+  if (listed && (scope === 'all' || scope === 'datasets')) {
+    out.datasets = listed.datasets
       .filter(item => (!tag ? true : (item.tags ?? []).includes(tag)))
       .filter(item =>
         matchesKeyword(keyword, [
@@ -419,7 +424,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         typeof args.definitionId === 'string' ? args.definitionId : undefined;
 
       if (action === 'view_schema') {
-        const schemaResult = describeViewSchemaPayload(
+        const schemaResult = await describeViewSchemaPayload(
           definitionId,
           engine,
           deps.registry,

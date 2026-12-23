@@ -38,6 +38,10 @@ export function missingListingNote(missing: readonly string[]): string {
   return `${missing.map(name => `"${name}"`).join(', ')} gave no listing: datasets of theirs may exist that are not in this list.`;
 }
 
+/** What to do about a dataset that may be one of a service that gave no listing. */
+export const UNLISTED_DATASET_HINT =
+  'Do not say that the dataset does not exist. Try again later, or use one that is listed.';
+
 /** Returns `true` when `value` contains `marker` anywhere inside nested JSON values. */
 export function containsMarkerValue(value: unknown, marker: string): boolean {
   if (value === marker) return true;

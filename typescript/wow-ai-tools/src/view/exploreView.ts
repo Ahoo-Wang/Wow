@@ -400,6 +400,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             : undefined,
           adHoc,
           ctx.signal,
+          hostCtx,
           {
             resolveLabels,
             resolver,
@@ -527,6 +528,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         resolver,
         maxBytes,
         what => leaveRefusal(deps.registry, what),
+        hostCtx,
       );
     },
   };
