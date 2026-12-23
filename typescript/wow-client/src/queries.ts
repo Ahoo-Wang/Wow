@@ -31,6 +31,7 @@ import {
   WowProblemError,
 } from './problem.js';
 import { bodyNumbers, rowNumbers } from './queryNumbers.js';
+import { sanitizeCause } from './sanitizeError.js';
 import type {
   CountQuery,
   CountResult,
@@ -512,7 +513,11 @@ export function invalidQueryAnswer(
   );
 }
 
-/** `answer`'s JSON, checked to have `fields` (internal). */
+/**
+ * `answer`'s JSON, checked to have `fields` (internal). Only text that is no
+ * JSON is the answer's fault: what else ends the read (a connection lost past
+ * the head, the caller's abort) rejects as it came, as one before the head does.
+ */
 export async function readQueryJson<T>(
   answer: Answer,
   operation: string,
@@ -522,6 +527,7 @@ export async function readQueryJson<T>(
   try {
     data = await answer.json<unknown>();
   } catch (error) {
+    if (!(error instanceof SyntaxError)) throw sanitizeCause(error);
     throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
   }
   const issue = describeObjectShape(data, fields);
