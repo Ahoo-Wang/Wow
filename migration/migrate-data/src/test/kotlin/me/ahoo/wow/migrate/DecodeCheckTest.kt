@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
 import java.time.Duration
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 
 class DecodeCheckTest {
     private data class PinEvent(val pin: Int)
@@ -69,6 +71,8 @@ class DecodeCheckTest {
     fun `the ranges are walked at once, and a stop in one ends the others`() = runTest {
         val inMemory = InMemoryNineXEventSource((1..8).flatMap { NineXExample.cartRemoving("cart-$it", "[]") })
         val walked = mutableListOf<IdRange>()
+        // A read not yet begun when the other range stops never runs: each range's first waits for the other's.
+        val bothStarted = CyclicBarrier(2)
         val source = object : NineXEventSource by inMemory {
             override fun instances(
                 aggregate: NineXAggregate,
@@ -76,15 +80,19 @@ class DecodeCheckTest {
                 after: NineXAggregateId?,
                 limit: Int,
                 maxStreams: Int,
-            ) = inMemory.instances(aggregate, range, after, limit, maxStreams)
-                .also { synchronized(walked) { walked += range } }
+            ): List<NineXInstance> {
+                val first = synchronized(walked) { (range !in walked).also { walked += range } }
+                if (first) {
+                    bothStarted.await(10, TimeUnit.SECONDS)
+                }
+                return inMemory.instances(aggregate, range, after, limit, maxStreams)
+            }
         }
         val options = ImportOptions(pageSize = 1, readParallelism = 2)
         var pages = 0
         val stopping = DecodeCheck(source, NineXExample.plan, null, options, running = { ++pages < 2 })
         assertThrows<RunStopped> { stopping.check(cart) }.message.assert()
             .startsWith("example-service.cart's 9.x streams checked up to ")
-        // Both ranges read a page before either is through: one walked alone would read its three others first.
         walked.distinct().assert().hasSize(2)
         walked.size.assert().isLessThan(8)
     }
