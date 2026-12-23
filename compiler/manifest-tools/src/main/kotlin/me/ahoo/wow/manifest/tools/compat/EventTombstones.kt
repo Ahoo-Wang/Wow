@@ -51,9 +51,9 @@ internal data class EventTombstone(
 
 /**
  * Tracks, serializes and checks per-event removed-field tombstones in a service's [Baseline] (#8486): when a field is
- * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, so the
- * removal breaks only readers; if a later release adds a field of the same name back at that revision with an
- * incompatible shape, older stored records still carry the previous value and fail to load. The walk that keeps and
+ * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, which the
+ * event's class has to answer for ([lostEventFields]); if a later release adds a field of the same name back at that
+ * revision with an incompatible shape, older stored records still carry the previous value and fail to load. The walk that keeps and
  * checks the removed fields ([nextRemoved], [readded]) and the reading of an entry serve the body of a command timers
  * store as well ([StoredCommands], #8837).
  */

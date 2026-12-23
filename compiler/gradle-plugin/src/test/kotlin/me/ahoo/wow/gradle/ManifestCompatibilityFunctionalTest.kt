@@ -303,6 +303,7 @@ class ManifestCompatibilityFunctionalTest {
             cancelCall: String = """CancelOrder("timeout")""",
             revision: Int = 1,
             includeUpgrade: Boolean = false,
+            line: String = "data class Line(val sku: String, val note: String = \"\")",
         ) {
             val revisionAnn = if (revision > 1) "@Revision($revision)" else ""
             val upgrade = if (includeUpgrade) {
@@ -326,6 +327,7 @@ class ManifestCompatibilityFunctionalTest {
                 import me.ahoo.wow.api.annotation.Upgrade
                 import me.ahoo.wow.api.decide.DecideScope
                 import me.ahoo.wow.api.schedule.ScheduleRule
+                import com.fasterxml.jackson.annotation.JsonIgnoreProperties
                 import kotlin.time.Duration.Companion.minutes
 
                 @BoundedContext(name = "shop")
@@ -335,9 +337,11 @@ class ManifestCompatibilityFunctionalTest {
                 data class PlaceOrder(val orderId: String)
                 data class CancelOrder($cancelFields)
 
+                $line
+
                 $revisionAnn
-                data class OrderPlaced($eventFields)
-                data class OrderCancelled(val reason: String)
+                data class OrderPlaced($eventFields, val line: Line? = null)
+                data class OrderCancelled(val reason: String, val line: Line? = null)
 
                 $upgrade
 
@@ -365,16 +369,30 @@ class ManifestCompatibilityFunctionalTest {
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
 
-        // Release 2.0.0 (#8486 step 1): remove count from OrderPlaced at revision 1 -> records tombstone.
+        // Release 2.0.0 (#10338): a field lost from the value type two events hold is refused at both places...
         build.writeText(build.readText().replace("""version = "1.0.0"""", """version = "2.0.0""""))
-        writeOrder(cancelFields = "val reason: String", eventFields = "val orderId: String")
+        val events = "contexts[shop].aggregates[order].events"
+        val counted = "val orderId: String, val count: Int = 0"
+        writeOrder("val reason: String", counted, line = "data class Line(val sku: String)")
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING", "-P$DISCARD_HISTORY").buildAndFail().output.assert()
+            .contains(
+                "refuses to record 2 field(s) of its stored events that no class reads any more",
+                "  - $events[OrderPlaced].schema.line.note: ",
+                "  - $events[OrderCancelled].schema.line.note: ",
+                "@JsonIgnoreProperties(\"note\")",
+            )
+
+        // ...and named once on that type, both pass. Removing count from OrderPlaced, which names it, records a tombstone.
+        val named = "@JsonIgnoreProperties(\"note\") data class Line(val sku: String)"
+        val given = "val orderId: String"
+        writeOrder("val reason: String", given, line = "$named\n@JsonIgnoreProperties(\"count\")")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"eventTombstones\"", "\"shop.order.OrderPlaced\"")
 
         // Release 3.0.0 (#8486 step 2): re-add optional count: String? at rev 1 -> UNREADABLE even on a new major!
         build.writeText(build.readText().replace("""version = "2.0.0"""", """version = "3.0.0""""))
-        writeOrder(cancelFields = "val reason: String", eventFields = "val orderId: String, val count: String? = null")
+        writeOrder("val reason: String", "val orderId: String, val count: String? = null", line = named)
         runner("check").buildAndFail().output.assert().contains(
             "leave the service's own stored history unreadable, which no version allows",
             "contexts[shop].aggregates[order].events[OrderPlaced].schema.count",
@@ -387,10 +405,11 @@ class ManifestCompatibilityFunctionalTest {
             eventFields = "val orderId: String, val count: String? = null",
             revision = 2,
             includeUpgrade = true,
+            line = named,
         )
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        baseline.readText().assert().doesNotContain("\"eventTombstones\"")
+        baseline.readText().assert().doesNotContain("\"shop.order.OrderPlaced\" : {")
 
         // Release 4.0.0 (#8482): adding a required field to scheduled CancelOrder -> UNREADABLE even on a new major!
         build.writeText(build.readText().replace("""version = "3.0.0"""", """version = "4.0.0""""))
@@ -400,6 +419,7 @@ class ManifestCompatibilityFunctionalTest {
             cancelCall = """CancelOrder("timeout", ticketId = "t1")""",
             revision = 2,
             includeUpgrade = true,
+            line = named,
         )
         runner("check").buildAndFail().output.assert().contains(
             "leave the service's own stored history unreadable, which no version allows",
@@ -409,18 +429,21 @@ class ManifestCompatibilityFunctionalTest {
 
         // #8837: a field removed from the scheduled CancelOrder keeps its name in the baseline (storedCommands)...
         val event = "val orderId: String, val count: String? = null"
-        writeOrder("val reason: String, val note: String? = null", event, revision = 2, includeUpgrade = true)
+        val revised = { cancelFields: String ->
+            writeOrder(cancelFields, event, revision = 2, includeUpgrade = true, line = named)
+        }
+        revised("val reason: String, val note: String? = null")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         build.writeText(build.readText().replace("""version = "4.0.0"""", """version = "5.0.0""""))
-        writeOrder("val reason: String", event, revision = 2, includeUpgrade = true)
+        revised("val reason: String")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"storedCommands\"", "\"shop.order.CancelOrder\"")
 
         // ...so it cannot come back at another type, even on a new major: the timers stored before hold a string.
         build.writeText(build.readText().replace("""version = "5.0.0"""", """version = "6.0.0""""))
-        writeOrder("val reason: String, val note: Int? = null", event, revision = 2, includeUpgrade = true)
+        revised("val reason: String, val note: Int? = null")
         runner("check").buildAndFail().output.assert().contains(
             "leave the service's own stored history unreadable, which no version allows",
             "contexts[shop].aggregates[order].commands[CancelOrder].schema.note",

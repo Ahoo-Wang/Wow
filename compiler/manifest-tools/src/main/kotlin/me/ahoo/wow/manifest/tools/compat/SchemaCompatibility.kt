@@ -61,8 +61,9 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * field removed is additive. A [stored][SchemaDirection.STORED] one's, the service's own records, is an input's but for
  * the bounds, `pattern` and `multipleOf`, which are additive whichever way they move, and but that what refuses a
  * value a stored record holds is [unreadable][ChangeKind.UNREADABLE] rather than breaking: Wow's JSON does not read
- * that record into the class (#8431). A name the class no longer has is not refused, since Wow's JSON ignores it: a
- * field removed or an object closed stays breaking, for the readers.
+ * that record into the class (#8431). A name the class no longer has is not refused here, since Wow's JSON ignores it:
+ * a field removed or an object closed stays breaking, for the readers. What it means for an event's own records is
+ * [lostEventFields]' to say.
  *
  * | Change | Kind |
  * | --- | --- |

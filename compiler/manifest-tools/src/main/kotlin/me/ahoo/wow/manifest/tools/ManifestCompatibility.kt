@@ -146,10 +146,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   current revision: raising the revision (with an `@Upgrade` from each earlier one) only reads the service's own old
  *   records. So no revision turns a breaking change additive. A lowered revision leaves the records stored at the
  *   higher one unreadable, and so does an event's shape at the same revision that its class refuses a stored record
- *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. A
- *   field removed or an object closed is not one, since Wow's JSON ignores a name the class does not have: it breaks
- *   the event's readers alone. A state's shape never leaves anything unreadable: a snapshot that no longer reads is
- *   dropped and the state replayed from the log.
+ *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. So
+ *   does a field its class no longer reads at the same revision and does not name, or an object closed, since Wow's
+ *   JSON leaves out a name the class does not have, without a word ([lostEventFields], #10338). A state's shape never
+ *   leaves anything unreadable: a snapshot that no longer reads is dropped and the state replayed from the log.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
  *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
  *   path: one renamed there breaks, since a caller that fills the path by name and the OpenAPI document use its name,
