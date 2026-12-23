@@ -48,6 +48,8 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   aggregate: { rows: [], limited: false },
 };
 
+const CUSTOMER = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
 async function call(name: string, args: Record<string, unknown>) {
   const { requests } = stubFetch(req => {
     if (req.method === 'POST')
@@ -67,7 +69,7 @@ async function call(name: string, args: Record<string, unknown>) {
   }).find(each => each.name === name)!;
   const out = (await tool.execute(
     {
-      target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      target: CUSTOMER,
       ...args,
     } as never,
     { signal: new AbortController().signal },
@@ -113,8 +115,15 @@ const READ: Readonly<Record<string, readonly string[]>> = {
   paged: [...ROWS, 'includeState', 'index', 'size', 'totalMode'],
   cursor: [...ROWS, 'includeState', 'size', 'cursor'],
   count: [...ROWS, 'includeState', 'size', 'totalMode'],
-  state: ['aggregateId', 'includeState', ...STATE_AT, 'size', 'limit'],
-  own_state: ['includeState', ...STATE_AT, 'size', 'limit'],
+  state: [
+    'aggregateId',
+    'includeState',
+    ...STATE_AT,
+    'size',
+    'totalMode',
+    'limit',
+  ],
+  own_state: ['includeState', ...STATE_AT, 'size', 'totalMode', 'limit'],
   trace: ['aggregateId', 'includeState', 'fromVersion', 'toVersion', 'limit'],
 };
 const BASE = (mode: string) =>
@@ -149,6 +158,7 @@ describe('wow_query says what to write instead', () => {
     ['state', 'toVersion', 'as version'],
     ['trace', 'version', 'fromVersion and toVersion'],
     ['trace', 'size', 'stateOptions.limit'],
+    ['trace', 'cursor', 'stateOptions.fromVersion'],
     ['single', 'size', 'mode "list"'],
   ])('mode %s with %s: %s', async (mode, argument, instead) => {
     const { out } = await call('wow_query', {
@@ -157,6 +167,28 @@ describe('wow_query says what to write instead', () => {
       ...GIVEN[argument],
     });
     expect(out.message).toContain(instead);
+  });
+
+  it.each([
+    ['trace', { limit: 5 }, 'stateOptions.limit'],
+    ['trace', { cursor: 'c' }, 'stateOptions.fromVersion'],
+    ['list', { limit: 5 }, 'pagination.size'],
+    ['state', { limit: 5 }, 'leave it out'],
+    ['list', { target: { ...CUSTOMER, service: 'crm' } }, 'of the call itself'],
+  ])('mode %s with %j: %s', async (mode, extra, instead) => {
+    const { out } = await call('wow_query', { mode, ...BASE(mode), ...extra });
+    expect(out.message).toContain(instead);
+  });
+
+  it('names no mode of states for a dataset', async () => {
+    const { out } = await call('wow_query', {
+      target: { kind: 'dataset', context: 'crm', name: 'orders_wide' },
+      mode: 'list',
+      stateOptions: { version: 1 },
+      includeState: true,
+    });
+    expect(out.message).toContain('a dataset has no states');
+    expect(out.message).not.toContain('use mode');
   });
 
   it('for a dataset, which has no aggregate id', async () => {
@@ -186,7 +218,10 @@ describe('an argument that changes nothing is passed over', () => {
     ['list', { pagination: { index: 1, cursor: null, totalMode: 'none' } }],
     ['list', { aggregateId: '', includeState: false, stateOptions: {} }],
     ['single', { pagination: { index: 1, size: 1 } }],
-    ['state', { deletion: 'all', filter: null, sort: [] }],
+    ['state', { deletion: 'all', filter: { op: 'match-all' }, sort: [] }],
+    ['own_state', { pagination: { totalMode: 'exact' }, filter: {} }],
+    ['list', { includeState: true }],
+    ['list', { stateOptions: { includeState: true } }],
     ['state', { pagination: { index: 1, size: 20 } }],
     ['trace', { includeState: false, pagination: { index: 1 } }],
     ['count', { sort: [{ field: 'state.name', direction: 'asc' }] }],

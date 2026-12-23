@@ -17,6 +17,8 @@ import type { ToolJsonObject } from '../core/contract.js';
 import { ownValue } from '../core/ownKeys.js';
 import {
   allOf,
+  type CallPart,
+  holdsNoCondition,
   onlyMembers,
   type ReadMembers,
   unreadRefusal,
@@ -72,10 +74,11 @@ const STATE: ModeReads = {
     pagination: isPlainObject,
     // The state of a deleted aggregate is read too, and marked as deleted.
     deletion: value => value === 'all',
+    filter: holdsNoCondition,
     includeState: anyway,
   },
   // One state is one record, on one page.
-  pagination: { ...NO_PAGES, size: anyway },
+  pagination: { ...NO_PAGES, size: anyway, totalMode: anyway },
   stateOptions: {
     ...allOf('version', 'at', 'minVersion'),
     includeState: anyway,
@@ -114,6 +117,17 @@ const A_STATE = 'use mode "state"';
 const A_TRACE = 'use mode "trace"';
 const RECORDS = 'use mode "single" or "list"';
 
+const NEXT_COMMITS =
+  'go on with the next of the answer before, as stateOptions.fromVersion';
+
+/** Where a count of rows or of commits is given. */
+function sizeOf(mode: WowQueryMode): string {
+  if (mode === 'trace') return 'give it as stateOptions.limit';
+  return mode === 'state' || mode === 'own_state' || mode === 'single'
+    ? 'leave it out, since one record is read'
+    : 'give it as pagination.size';
+}
+
 /** What to write instead of an argument, by its path, that a mode does not read. */
 const INSTEAD: Readonly<
   Record<
@@ -132,14 +146,16 @@ const INSTEAD: Readonly<
   sort: RECORDS,
   projection: RECORDS,
   deletion: RECORDS,
-  size: 'give it as pagination.size',
-  limit: 'give it as pagination.size',
-  cursor: 'give it as pagination.cursor',
+  size: sizeOf,
+  limit: sizeOf,
+  cursor: mode =>
+    mode === 'trace' ? NEXT_COMMITS : 'give it as pagination.cursor',
   'pagination.index': mode =>
     mode === 'cursor'
       ? 'go on with the nextCursor of the answer before, as pagination.cursor'
       : 'use mode "paged"',
-  'pagination.cursor': 'use mode "cursor"',
+  'pagination.cursor': mode =>
+    mode === 'trace' ? NEXT_COMMITS : 'use mode "cursor"',
   'pagination.totalMode':
     'use mode "paged" for a total beside the rows, or "count"',
   'pagination.size': mode =>
@@ -168,6 +184,18 @@ function refusal(
     : toolError('invalid_arguments', message, { hints: [reads] });
 }
 
+function targetPart({ target }: ToolJsonObject): CallPart {
+  return {
+    name: 'target',
+    given: target,
+    reads: onlyMembers(TARGET),
+    instead: member =>
+      member === 'service'
+        ? 'give it as the "service" of the call itself'
+        : undefined,
+  };
+}
+
 const namesOf = (reads: ReadMembers): string =>
   Object.keys(reads)
     .filter(name => reads[name] === true)
@@ -181,7 +209,10 @@ export function unreadQueryArguments(
 ): WowToolErrorOutput | undefined {
   const { call, pagination, stateOptions } = READS[mode];
   const insteadIn = (part: string) => (member: string) => {
-    const said = ownValue(INSTEAD, `${part}${member}`);
+    const path = `${part}${member}`;
+    if (kind === 'dataset' && /^(stateOptions|includeState)/.test(path))
+      return 'leave it out, since a dataset has no states';
+    const said = ownValue(INSTEAD, path);
     return typeof said === 'function' ? said(mode, kind) : said;
   };
   // A record of a snapshot holds its state.
@@ -196,7 +227,7 @@ export function unreadQueryArguments(
         ),
         instead: insteadIn(''),
       },
-      { name: 'target', given: args.target, reads: onlyMembers(TARGET) },
+      targetPart(args),
       {
         name: 'pagination',
         given: args.pagination,
@@ -206,11 +237,13 @@ export function unreadQueryArguments(
       {
         name: 'stateOptions',
         given: args.stateOptions,
-        reads: onlyMembers(stateOptions),
+        reads: onlyMembers(
+          holdsState ? { includeState: anyway, ...stateOptions } : stateOptions,
+        ),
         instead: insteadIn('stateOptions.'),
       },
     ]),
-    `It reads ${namesOf(call)}; of pagination: ${namesOf(pagination) || 'none'}; of stateOptions: ${namesOf(stateOptions) || 'none'}.`,
+    `It reads service, ${namesOf(call)}; of pagination: ${namesOf(pagination) || 'none'}; of stateOptions: ${namesOf(stateOptions) || 'none'}.`,
   );
 }
 
@@ -225,7 +258,7 @@ export function unreadAggregateArguments(
   return refusal(
     unreadRefusal('wow_aggregate', [
       { name: '', given: args, reads: onlyMembers(AGGREGATE) },
-      { name: 'target', given: args.target, reads: onlyMembers(TARGET) },
+      targetPart(args),
     ]),
     `It reads ${namesOf(AGGREGATE)}.`,
   );

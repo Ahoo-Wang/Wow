@@ -101,7 +101,8 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
             'Alias of top-level includeState for mode="trace" (defaults to false).',
         },
       },
-      description: 'Optional state read or trace bounds.',
+      description:
+        'Optional state read or trace bounds: version, at or minVersion for mode="state" and "own_state"; fromVersion, toVersion and limit for mode="trace". An argument the mode does not read is refused.',
     },
     filter: {
       type: 'object',
@@ -132,6 +133,8 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
     pagination: {
       type: 'object',
       additionalProperties: false,
+      description:
+        'Pages of a model query: size for mode="list", "events", "paged" and "cursor", and as the limit of a "count"; index and totalMode for mode="paged"; cursor for mode="cursor".',
       properties: {
         index: { type: 'integer', minimum: 1 },
         size: { type: 'integer', minimum: 1, maximum: 100 },

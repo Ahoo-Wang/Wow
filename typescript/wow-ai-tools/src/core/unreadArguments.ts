@@ -65,6 +65,28 @@ export function saysNothing(value: unknown): boolean {
   return isPlainObject(value) && Object.values(value).every(saysNothing);
 }
 
+/** What says no condition alone: a group's operator, or every record. */
+const NO_CONDITION: ReadonlySet<unknown> = new Set([
+  'and',
+  'or',
+  'nor',
+  'match-all',
+]);
+
+/** Whether a filter holds no condition, so that nothing of it is lost unread. */
+export function holdsNoCondition(filter: unknown): boolean {
+  return (
+    saysNothing(filter) ||
+    (isPlainObject(filter) &&
+      Object.entries(filter).every(
+        ([key, value]) =>
+          saysNothing(value) ||
+          ((key === 'op' || key === 'logic') &&
+            NO_CONDITION.has(String(value).toLowerCase())),
+      ))
+  );
+}
+
 /**
  * Why a call cannot be carried out as it was given: every member of `parts`
  * that is not read, by name, and what to write instead. `undefined` where all
@@ -88,5 +110,5 @@ export function unreadRefusal(
   const said = [...unread].map(
     ([to, paths]) => `${paths.join(', ')}${to && `: ${to}`}`,
   );
-  return `${asked} does not read ${said.join('; ')}. What is left would ask something else, so nothing was done.`;
+  return `${asked} does not read ${said.join('; ')}. Passed over, the answer could be to another question, so nothing was done.`;
 }

@@ -48,7 +48,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     targetId: { type: 'string' },
     presetId: {
       type: 'string',
-      description: 'Switch to a saved or system preset view ID.',
+      description:
+        'Switch to a saved or system preset view ID; the rest goes in a second call without it.',
     },
     reset: {
       type: 'boolean',
@@ -119,6 +120,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     record: {
       type: 'object',
       additionalProperties: false,
+      description: 'For a record view; refused on an analysis.',
       properties: {
         page: {
           type: 'object',
@@ -196,6 +198,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     analysis: {
       type: 'object',
       additionalProperties: false,
+      description: 'For an analysis; refused on a record view.',
       properties: {
         elements: { type: 'array', items: { type: 'object' } },
         groups: { type: 'array', items: { type: 'object' } },

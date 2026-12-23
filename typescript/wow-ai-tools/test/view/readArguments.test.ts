@@ -39,7 +39,7 @@ const ROWS = [
   { id: 'o3', status: 'PAID', warehouse: 'CN', amount: 3 },
 ];
 
-type View = 'all' | 'count' | 'board';
+type View = 'all' | 'count' | 'board' | 'cursor';
 
 async function viewQuery(view: View, args: Record<string, unknown>) {
   const memory = memorySource(ROWS);
@@ -72,7 +72,11 @@ async function viewQuery(view: View, args: Record<string, unknown>) {
                 }
               : field,
           ),
-          record: { ...base.record!, layouts: ['table', 'card', 'kanban'] },
+          record: {
+            ...base.record!,
+            layouts: ['table', 'card', 'kanban'],
+            ...(view === 'cursor' ? { paging: 'cursor' } : {}),
+          },
           views: [
             { id: 'all', title: 'All', config: recordConfig() },
             { id: 'count', title: 'Count', config: analysisConfig() },
@@ -92,8 +96,9 @@ async function viewQuery(view: View, args: Record<string, unknown>) {
     ],
     store: new MemoryViewStore(),
   });
-  const runtime = (await engine.open(`system:orders:${view}`)) as
-    RecordViewRuntime | AnalysisViewRuntime;
+  const runtime = (await engine.open(
+    `system:orders:${view === 'cursor' ? 'all' : view}`,
+  )) as RecordViewRuntime | AnalysisViewRuntime;
   const switchView = vi.fn((instanceId: string) =>
     Promise.resolve({ ok: true as const, instanceId, title: 'Opened' }),
   );
@@ -165,7 +170,41 @@ describe('view_query refuses what it does not read', () => {
       'all',
       { record: { pageSize: 50 } },
       'pageSize',
-      'of record',
+      'give it as the size of record.page',
+    ],
+    [
+      'the next page of a kanban',
+      'board',
+      { record: { page: { index: 2 } } },
+      'index',
+      'record.kanban.loadMoreLaneId',
+    ],
+    [
+      'the next page of a table laid out as a kanban',
+      'all',
+      {
+        record: {
+          layout: 'kanban',
+          kanban: { laneField: 'status' },
+          page: { page: 2 },
+        },
+      },
+      'page',
+      'record.kanban.loadMoreLaneId',
+    ],
+    [
+      'a cursor beside an index',
+      'all',
+      { record: { page: { index: 1, cursor: 'c' } } },
+      'cursor',
+      'this view pages by index',
+    ],
+    [
+      'an index beside a cursor',
+      'cursor',
+      { record: { page: { index: 2, cursor: 'c' } } },
+      'index',
+      'this view pages by cursor',
     ],
     [
       'a page by a name there is not',
@@ -221,7 +260,7 @@ describe('view_query refuses what it does not read', () => {
       'count',
       { analysis: { chart: { type: 'line', cartesian: { x: 'warehouse' } } } },
       'cartesian',
-      'of analysis.chart',
+      'as the options of analysis.chart',
     ],
     [
       'a member of a top',
@@ -273,6 +312,44 @@ describe('view_query refuses what it does not read', () => {
 describe('view_query takes what it reads, and what asks nothing', () => {
   it.each<[string, View, Record<string, unknown>]>([
     [
+      'a filter of no condition in the analysis',
+      'count',
+      { analysis: { filter: { op: 'and', children: [] }, limit: 5 } },
+    ],
+    [
+      'a filter of every record in the record',
+      'all',
+      { record: { filter: { op: 'match-all' } } },
+    ],
+    [
+      'a where of no condition',
+      'all',
+      { where: { op: 'and', conditions: [] } },
+    ],
+    [
+      'the first cards of a kanban',
+      'board',
+      { record: { page: { index: 1, size: 5 } } },
+    ],
+    [
+      'the question as view_inspect shows it, sent back whole',
+      'count',
+      {
+        analysis: {
+          kind: 'analysis',
+          filterMode: 'advanced',
+          refresh: { interval: null },
+          appliedFilterSummary: ['Status is PAID'],
+          lockedScopeFilterSummary: ['Warehouse is CN'],
+          issues: [{ code: 'x' }],
+          unavailableCount: 0,
+          totalsEnabled: false,
+          sort: [],
+          limit: 5,
+        },
+      },
+    ],
+    [
       'an analysis and a preset left empty on a record view',
       'all',
       { analysis: {}, presetId: null, clearFilter: false },
@@ -313,7 +390,7 @@ describe('view_query takes what it reads, and what asks nothing', () => {
       presetId: 'system:orders:count',
       reset: true,
       refresh: true,
-      filter: null,
+      filter: { conditions: [], op: 'and' },
     });
     expect(out).toMatchObject({ ok: true, switchedTo: 'system:orders:count' });
     expect(switchView).toHaveBeenCalledWith('system:orders:count');

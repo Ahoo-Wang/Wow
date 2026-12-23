@@ -13,15 +13,19 @@
 
 /** What of a call `view_query` reads: with a preset, on a record view and on an analysis. */
 
+import { CHART_FAMILY } from '@ahoo-wang/wow-view-engine/spi';
 import type { ToolJsonObject } from '../core/contract.js';
 import { hasOwnKey, ownValue } from '../core/ownKeys.js';
 import {
   allOf,
   type CallPart,
+  holdsNoCondition,
   onlyMembers,
   type ReadMembers,
+  type ReadsMember,
   unreadRefusal,
 } from '../core/unreadArguments.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import { FILTER_NAMES, filterPartsIn } from './misplacedFilter.js';
 import { isRecordObject, toolError } from './text.js';
 import type { AnalysisSurfaceBinding, RecordSurfaceBinding } from './types.js';
@@ -34,6 +38,8 @@ const isText: Is = value => typeof value === 'string';
 const isNumber: Is = value => typeof value === 'number';
 const isTrue: Is = value => value === true;
 const isList: Is = Array.isArray;
+/** A member that describes the view, and asks nothing of it. */
+const describes: Is = () => true;
 
 /** What both kinds of view read of the call itself. */
 const EITHER: ReadMembers = {
@@ -61,13 +67,7 @@ const RECORD: ReadMembers = {
   selection: isRecordObject,
   detail: isRecordObject,
 };
-const PAGE: ReadMembers = {
-  size: isNumber,
-  pageSize: isNumber,
-  index: isNumber,
-  page: isNumber,
-  cursor: isText,
-};
+
 const COLUMNS: ReadMembers = {
   show: isList,
   hide: isList,
@@ -99,9 +99,16 @@ const INSTEAD: Readonly<Record<string, string>> = {
     'the open view is an analysis; open a record view first, by presetId or view_explore(action: "open_ad_hoc")',
   analysis:
     'the open view is a record view; open an analysis first, by presetId or view_explore(action: "open_ad_hoc")',
+  index: 'this view pages by cursor',
+  page: 'this view pages by cursor',
+  cursor: 'this view pages by index',
+  pageSize: 'give it as the size of record.page',
   presetId: 'give the id of the view as text',
   keys: 'mode "clear" takes every row out; use "remove" for these alone',
 };
+
+/** The chart families of a configuration: `view_query` takes one as options. */
+const FAMILIES: ReadonlySet<string> = new Set(Object.values(CHART_FAMILY));
 
 /** What to write instead of `member` of the part `name`. */
 function insteadOf(
@@ -109,19 +116,67 @@ function insteadOf(
   member: string,
   reads: ReadMembers,
 ): string | undefined {
-  if (hasOwnKey(reads, member)) return 'its value is none that is taken there';
+  if (name === 'analysis.chart' && FAMILIES.has(member))
+    return 'give its members as the options of analysis.chart';
   const ofCall = name.startsWith('record') ? ON_RECORD : ON_ANALYSIS;
+  if (hasOwnKey(reads, member)) return 'its value is none that is taken there';
   return name !== '' && hasOwnKey(ofCall, member)
     ? `give it as the "${member}" of the call itself`
     : ownValue(INSTEAD, member);
 }
 
-function part(name: string, given: unknown, reads: ReadMembers): CallPart {
+/**
+ * Reads `reads`, and passes over what asks nothing: a filter without a
+ * condition, and what the view already holds with the same value, as a
+ * configuration sent back whole does.
+ */
+function readsOf(reads: ReadMembers, held: object = {}): ReadsMember {
+  const isRead = onlyMembers(reads);
+  return (member, value) =>
+    isRead(member, value) ||
+    (FILTER_NAMES.includes(member) && holdsNoCondition(value)) ||
+    (hasOwnKey(held, member) &&
+      stableFingerprint((held as Record<string, unknown>)[member]) ===
+        stableFingerprint(value));
+}
+
+function part(
+  name: string,
+  given: unknown,
+  reads: ReadMembers,
+  held?: object,
+): CallPart {
   return {
     name,
     given,
-    reads: onlyMembers(reads),
+    reads: readsOf(reads, held),
     instead: member => insteadOf(name, member, reads),
+  };
+}
+
+/**
+ * The size of a page, and its place in the way the view pages: by index or by
+ * cursor. A kanban has no pages, and shows the first cards of each lane anyway.
+ */
+function pagePart(
+  { runtime }: RecordSurfaceBinding,
+  layout: unknown,
+  page: unknown,
+): CallPart {
+  const size = { size: isNumber, pageSize: isNumber };
+  const inPages = (reads: ReadMembers) =>
+    part('record.page', page, { ...size, ...reads });
+  if ((layout ?? runtime.getSnapshot().draft.layout) !== 'kanban')
+    return inPages(
+      runtime.definition.record?.paging === 'cursor'
+        ? { cursor: isText }
+        : { index: isNumber, page: isNumber },
+    );
+  const isFirst: Is = value => value === 1;
+  return {
+    ...inPages({ index: isFirst, page: isFirst }),
+    instead: () =>
+      'a kanban has no pages, so load more cards of one lane by record.kanban.loadMoreLaneId',
   };
 }
 
@@ -135,13 +190,16 @@ function entriesIn(
   );
 }
 
-function recordParts(given: unknown): CallPart[] {
+function recordParts(
+  binding: RecordSurfaceBinding,
+  given: unknown,
+): CallPart[] {
   if (!isRecordObject(given)) return [];
-  const { page, columns, summaries, kanban, selection, detail } = given;
+  const { layout, page, columns, summaries, kanban, selection, detail } = given;
   const clears = isRecordObject(selection) && selection.mode === 'clear';
   return [
-    part('record', given, RECORD),
-    part('record.page', page, PAGE),
+    part('record', given, RECORD, binding.runtime.getSnapshot().draft),
+    pagePart(binding, layout, page),
     part('record.columns', columns, COLUMNS),
     ...entriesIn('record.summaries', summaries, allOf('field', 'function')),
     part('record.kanban', kanban, {
@@ -172,16 +230,32 @@ function analysisParts(
     withheldPaths(runtime.definition),
   );
   return [
-    part('analysis', given, ANALYSIS),
+    part(
+      'analysis',
+      given,
+      {
+        ...ANALYSIS,
+        // What `view_inspect` says about its question, beside the question.
+        filterMode: describes,
+        appliedFilterSummary: describes,
+        lockedScopeFilterSummary: describes,
+        issues: describes,
+        unavailableCount: describes,
+        totalsEnabled: value => value === (draft.table?.totals === true),
+      },
+      draft,
+    ),
     part(
       'analysis.top',
       given.top,
       allOf('within', 'metric', 'count', 'direction'),
     ),
-    part('analysis.chart', given.chart, {
-      type: isText,
-      options: isRecordObject,
-    }),
+    part(
+      'analysis.chart',
+      given.chart,
+      { type: isText, options: isRecordObject },
+      draft.chart,
+    ),
     ...filterPartsIn(
       {
         name: 'analysis',
@@ -211,7 +285,7 @@ export function unreadViewArguments(
       {
         name: '',
         given: args,
-        reads: onlyMembers(read),
+        reads: readsOf(read),
         instead: () =>
           'with presetId a call opens that view and does nothing else, so give the rest in a second call without it',
       },
@@ -222,7 +296,7 @@ export function unreadViewArguments(
       part('', args, isRecord ? ON_RECORD : ON_ANALYSIS),
       ...entriesIn('sort', args.sort, allOf('field', 'alias', 'direction')),
       ...(isRecord
-        ? recordParts(args.record)
+        ? recordParts(binding, args.record)
         : analysisParts(binding, args.analysis)),
     ];
   }

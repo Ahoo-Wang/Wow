@@ -22,11 +22,14 @@
 import type { AnalysisMetric } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../core/contract.js';
 import { stableFingerprint } from '../core/snapshots.js';
-import { type CallPart, unreadRefusal } from '../core/unreadArguments.js';
-import { GROUP_OPS, NESTS } from './filterInputShape.js';
-import { isNothing } from './filterMembers.js';
+import {
+  type CallPart,
+  holdsNoCondition,
+  unreadRefusal,
+} from '../core/unreadArguments.js';
+import { NESTS } from './filterInputShape.js';
 import { isRecordObject, toolError } from './text.js';
-import { AggregationMetricTypes, FilterOperators } from './wire.js';
+import { AggregationMetricTypes } from './wire.js';
 import { entriesOf } from './withheldConditions.js';
 
 /** The names a filter is given under: its own, and those of its conditions. */
@@ -36,12 +39,6 @@ export const FILTER_NAMES: readonly string[] = [
   'where',
   ...NESTS,
 ];
-
-/** What says no condition alone: a group's operator, or every record. */
-const NO_CONDITION: ReadonlySet<string> = new Set([
-  ...GROUP_OPS,
-  FilterOperators.MATCH_ALL,
-]);
 
 const OWN_FILTER = 'write it as its "filter", { op, children: [ ... ] }';
 
@@ -55,20 +52,6 @@ export interface FilterPlace {
   readonly belongs?: string;
   /** The metrics the view holds already, where the tool has them at hand. */
   readonly held?: readonly AnalysisMetric[];
-}
-
-/** Whether a filter holds no condition, so that nothing of it is lost. */
-function holdsNone(filter: unknown): boolean {
-  return (
-    isNothing(filter) ||
-    (isRecordObject(filter) &&
-      Object.entries(filter).every(
-        ([key, value]) =>
-          isNothing(value) ||
-          ((key === 'op' || key === 'logic') &&
-            NO_CONDITION.has(String(value).toLowerCase())),
-      ))
-  );
 }
 
 /** An expression of a metric and those it is made of, none of which reads a filter. */
@@ -112,7 +95,7 @@ function metricPlaces(
       isRead,
       belongs: isRead
         ? OWN_FILTER
-        : 'leave it out, since a derived metric reads none and it changes nothing; or, if it was meant, give it to the metrics this one is computed from',
+        : 'a derived metric reads none, so leave it out; or, if it was meant, give it to the metrics this one is computed from',
     },
     ...expressionsOf(`${name}.expression`, given.expression),
   ];
@@ -145,7 +128,7 @@ function partOf(place: FilterPlace, belongs: string): CallPart {
     reads: (member, value) =>
       !FILTER_NAMES.includes(member) ||
       (member === 'filter' && place.isRead === true) ||
-      holdsNone(value),
+      holdsNoCondition(value),
     instead: () => place.belongs ?? belongs,
   };
 }

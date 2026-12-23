@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   allOf,
+  holdsNoCondition,
   onlyMembers,
   saysNothing,
   unreadRefusal,
@@ -42,6 +43,27 @@ describe('what a value asks', () => {
   );
 });
 
+describe('a filter without a condition', () => {
+  it.each([
+    [{}],
+    [{ op: 'and', children: [] }],
+    [{ logic: 'OR', operands: null }],
+    [{ op: 'and', conditions: [] }],
+    [{ op: 'match-all' }],
+  ])('%j holds none', filter => {
+    expect(holdsNoCondition(filter)).toBe(true);
+  });
+
+  it.each([
+    [{ op: 'match-none' }],
+    [{ mode: 'replace', conditions: [] }],
+    [{ op: 'eq', field: 'a', value: 1 }],
+    ['status = PAID'],
+  ])('%j says something', filter => {
+    expect(holdsNoCondition(filter)).toBe(false);
+  });
+});
+
 describe('the arguments a tool does not read', () => {
   const reads = onlyMembers({
     ...allOf('a', 'toString2'),
@@ -56,7 +78,7 @@ describe('the arguments a tool does not read', () => {
 
   it('names every other, a name each object inherits too', () => {
     expect(refused({ page: 2, b: 1, constructor: 1 })).toBe(
-      'it does not read "page", "b", "constructor". What is left would ask something else, so nothing was done.',
+      'it does not read "page", "b", "constructor". Passed over, the answer could be to another question, so nothing was done.',
     );
   });
 
@@ -73,7 +95,7 @@ describe('the arguments a tool does not read', () => {
         { name: 'none', given: 'text', reads },
       ]),
     ).toBe(
-      'it does not read "b"; "c" of in, "d" of in: write a. What is left would ask something else, so nothing was done.',
+      'it does not read "b"; "c" of in, "d" of in: write a. Passed over, the answer could be to another question, so nothing was done.',
     );
   });
 });
