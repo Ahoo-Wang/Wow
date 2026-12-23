@@ -5884,7 +5884,8 @@
           }
         },
         "required" : [ "reason" ],
-        "title" : "A payment was refunded"
+        "title" : "A payment was refunded",
+        "x-wow-given-up" : [ "disputeId" ]
       },
       "eshop-payment.payment.PaymentRequested" : {
         "type" : "object",

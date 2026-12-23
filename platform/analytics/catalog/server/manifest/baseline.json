@@ -1478,6 +1478,7 @@
           "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets"
         }
       },
+      "x-wow-given-up" : [ "servingMode" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution"
     },
     "analytics-catalog.DatasetEnumValue" : {

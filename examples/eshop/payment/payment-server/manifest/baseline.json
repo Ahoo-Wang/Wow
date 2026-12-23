@@ -655,6 +655,7 @@
       },
       "required" : [ "reason" ],
       "title" : "A payment was refunded",
+      "x-wow-given-up" : [ "disputeId" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded"
     },
     "eshop-payment.payment.PaymentRequested" : {
