@@ -165,7 +165,7 @@ internal data class ComparisonReport(
  *   ([EventLog.frontier]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that
  *   differ. Once it has completed, `compare` compares again only: the 9.x snapshots taken since, less [CompareOptions.lookbackMillis]
  *   ([NineXSnapshotSource.takenSince]); the instances 9.x committed streams of since, on the commit-time index
- *   ([NineXEventSource.committedSince]); those the V10 log holds entries of after the heads ([changedSince]); and those
+ *   ([NineXEventSource.changedSince]); those the V10 log holds entries of after the heads ([changedSince]); and those
  *   found differing. Every other instance compares as it did: one comparison reads the instance's 9.x snapshot, its V10
  *   log up to that version, which only grows, and what the fingerprint holds. Its result then stands for every
  *   instance, and it records where it started, as the full comparison did. It compares the instances in id order, a
@@ -501,7 +501,7 @@ internal class StateComparison(
     ): List<String> {
         val aggregate = target.plan.source
         val ids = LinkedHashSet(taken)
-        ids += committedSince(aggregate, since)
+        blocking { events.changedSince(aggregate, since, plan.excludedIds(aggregate)) }.keys.forEach { ids += it.id }
         // Up to the heads now, read through: the start records frontiers, below which nothing lands later (#8429).
         target.log.changedSince(target.plan.target, from.since.heads, target.log.heads()).forEach { ids += it.id }
         ids += from.differs.keys
@@ -557,20 +557,6 @@ internal class StateComparison(
             }
             page.forEach { taken += it.aggregateId.id }
             after = page.last().aggregateId.id
-        }
-    }
-
-    /** The ids of [aggregate]'s instances 9.x committed streams of at or after [from]. */
-    private suspend fun committedSince(aggregate: NineXAggregate, from: Long): Set<String> {
-        val ids = LinkedHashSet<String>()
-        var after: NineXPosition? = null
-        while (true) {
-            val page = blocking { events.committedSince(aggregate, from, after, options.pageSize) }
-            if (page.isEmpty()) {
-                return ids
-            }
-            page.forEach { ids += it.aggregateId.id }
-            after = page.last().let { NineXPosition(it.createTime, it.id) }
         }
     }
 
