@@ -77,6 +77,9 @@ internal object DatasetCompilerSql {
             access.attributes.associate { "access_${it.name}" to "${access.accessColumnPrefix}${it.name}" }
     }
 
+    /** The hidden column of a view that holds the access records of the rows a group of the rollup [alias] adds up. */
+    fun recordsColumn(alias: String): String = "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${alias}__records"
+
     /**
      * The access records of the rows a group of [rollup] adds up, each distinct one once: an array of tuples, whose
      * parts are the source's own access columns. The rollup is grouped by its declared keys alone, so the join pairs a
@@ -93,7 +96,7 @@ internal object DatasetCompilerSql {
         // The parts keep the columns' names: a server set to name the tuple itself does so too, and casts it by name.
         val parts = columns.joinToString(", ") { "${DatasetCompiler.quote(it)} ${types.getValue(it)}" }
         return "CAST(groupUniqArray(tuple($values)), ${DatasetCompiler.literal("Array(Tuple($parts))")}) AS " +
-            DatasetCompiler.quote(DatasetBinder.accessRecordsOf(rollup.alias))
+            DatasetCompiler.quote(recordsColumn(rollup.alias))
     }
 
     private fun rollupAggregate(

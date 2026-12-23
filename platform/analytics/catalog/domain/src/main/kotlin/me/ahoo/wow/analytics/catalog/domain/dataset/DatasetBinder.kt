@@ -561,10 +561,6 @@ internal object DatasetBinder {
         return enrichment.accessAttributes.any { "$ACCESS_ATTR_PREFIX${it.name}" !in columnNames }
     }
 
-    /** The hidden column that holds the access records of the rows a group of the rollup [alias] adds up. */
-    fun accessRecordsOf(alias: String): String = "${HIDDEN_ACCESS_PREFIX}${alias}__records"
-
-    /** The [rollups]' own names count too: a node reads a column of one of them as that source's of one row. */
     private fun checkHiddenAccessCollisions(
         subject: BoundSource?,
         joins: List<BoundJoin>,
@@ -579,7 +575,7 @@ internal object DatasetBinder {
         }
         governedSources.forEach { bound ->
             val names = listOf("${HIDDEN_ACCESS_PREFIX}${bound.alias}__raw") +
-                listOfNotNull(accessRecordsOf(bound.alias).takeIf { bound.alias in rollups }) +
+                listOfNotNull(DatasetCompilerSql.recordsColumn(bound.alias).takeIf { bound.alias in rollups }) +
                 bound.state.enrichment?.accessAttributes.orEmpty()
                     .map { "${HIDDEN_ACCESS_PREFIX}${bound.alias}_${it.name}" }
             names.forEach { name ->

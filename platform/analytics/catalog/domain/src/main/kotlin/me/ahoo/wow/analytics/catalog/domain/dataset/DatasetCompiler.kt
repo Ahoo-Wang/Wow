@@ -341,7 +341,7 @@ object DatasetCompiler {
     ): List<String> = accessSources.flatMap { source ->
         val hidden = DatasetCompilerSql.accessColumns(source)
         val columns = if (hidden.isNotEmpty() && source.alias in rollups) {
-            DatasetBinder.accessRecordsOf(source.alias).let { mapOf(it to it) }
+            DatasetCompilerSql.recordsColumn(source.alias).let { mapOf(it to it) }
         } else {
             hidden
         }
