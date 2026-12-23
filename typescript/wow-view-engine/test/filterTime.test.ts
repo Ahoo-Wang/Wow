@@ -37,14 +37,17 @@ import {
   RELATIVE_DATE_UNITS,
 } from '../src/filter/values.js';
 import { describeFilter } from '../src/filter/describe.js';
-import { periodOf, resolveDateTimeBound } from '../src/filter/time.js';
+import {
+  periodOf,
+  resolveDateTimeBound,
+  resolveDateTimeRange,
+} from '../src/filter/time.js';
 import {
   andTree as tree,
   errorCodes as errors,
   filterContext as context,
   filterFields as fields,
 } from './fixtures/filter.js';
-import { resolveDateTimeRange } from '../src/filter/time.js';
 
 describe('relative and preset dates', () => {
   const now = new Date('2026-09-16T10:30:00.000Z');
@@ -1225,5 +1228,53 @@ describe('strict absolute date parsing and relative month/year anchors (#9927)',
     );
     expect(may29.from).toBe('2026-04-30T00:00:00.000Z');
     expect(may30.from).toBe('2026-05-01T00:00:00.000Z');
+  });
+});
+
+/**
+ * A day whose last hour repeats ends a millisecond before the next day's first
+ * reading of midnight, and a day whose midnight repeats starts at its first
+ * reading on either side of Greenwich (#10811; full matrix in filterTimeDst.test.ts).
+ */
+describe('day bounds on repeated-hour transitions (#10811)', () => {
+  it('reaches the last millisecond of Santiago 2026-04-04 and anchors Amman 2021-10-28/29', () => {
+    const santiago = {
+      from: '2026-04-04T03:00:00.000Z',
+      to: '2026-04-05T03:59:59.999Z',
+    };
+    expect(
+      resolveDateTimeRange(
+        { type: 'absolute', from: '2026-04-04', to: '2026-04-04' },
+        context.now,
+        'America/Santiago',
+      ),
+    ).toEqual(santiago);
+    expect(
+      resolveDateTimeRange(
+        { type: 'preset', preset: 'yesterday' },
+        new Date('2026-04-05T15:00:00.000Z'),
+        'America/Santiago',
+      ),
+    ).toEqual(santiago);
+    expect(
+      resolveDateTimeRange(
+        { type: 'absolute', from: '2021-10-28', to: '2021-10-28' },
+        context.now,
+        'Asia/Amman',
+      ),
+    ).toEqual({
+      from: '2021-10-27T21:00:00.000Z',
+      to: '2021-10-28T20:59:59.999Z',
+    });
+    expect(
+      resolveDateTimeRange(
+        { type: 'absolute', from: '2021-10-29', to: '2021-10-29' },
+        context.now,
+        'Asia/Amman',
+      ),
+    ).toEqual({
+      from: '2021-10-28T21:00:00.000Z',
+      to: '2021-10-29T21:59:59.999Z',
+    });
   });
 });

@@ -32,6 +32,7 @@ const MS = {
   [AggregationDateUnits.MINUTE]: 60_000,
   [AggregationDateUnits.HOUR]: 3_600_000,
 } as const;
+const DAY_MS = 24 * MS[AggregationDateUnits.HOUR];
 
 /**
  * The bucket a date-histogram key names: `[from, to)` in epoch milliseconds,
@@ -231,12 +232,12 @@ function pad2(part: number): string {
 /**
  * The instant a wall-clock time in `timeZone` names. `Date.UTC` carries an
  * overflowing day or month into the next, which is what `advance` relies on.
- * The zone's offset is read at a first guess and once more at the answer.
- * A repeated hour keeps the earlier reading. A time a transition skips
- * settles at the transition, as Wow's `DateBuckets` cuts it: neither offset
- * reads the wall clock back, so it is taken in the offset before the change,
- * which moves it forward by the gap (00:00 in America/Santiago on
- * 7 September 2025 is 01:00 -03:00).
+ * Offsets are probed 24 hours either side so a repeated hour keeps its earlier
+ * reading on either side of Greenwich. A time a transition skips settles at
+ * the transition, as Wow's `DateBuckets` cuts it: neither offset reads the
+ * wall clock back, so it is taken in the offset before the change, which moves
+ * it forward by the gap (00:00 in America/Santiago on 7 September 2025 is
+ * 01:00 -03:00).
  */
 function zonedToUtc(wall: WallClock, timeZone: string): number {
   const asUtc = Date.UTC(
@@ -260,11 +261,13 @@ function zonedToUtc(wall: WallClock, timeZone: string): number {
       ) - ms
     );
   };
-  const first = offsetAt(asUtc);
-  const second = offsetAt(asUtc - first);
-  if (second === first) return asUtc - first;
-  const settled = asUtc - second;
-  if (offsetAt(settled) === second) return settled;
-  // A skipped time: the offset rose across it, so the earlier is the lower.
-  return asUtc - Math.min(first, second);
+  const before = offsetAt(asUtc - DAY_MS);
+  const after = offsetAt(asUtc + DAY_MS);
+  const earlier = asUtc - before;
+  if (before === after || offsetAt(earlier) === before) return earlier;
+  const later = asUtc - after;
+  if (offsetAt(later) === after) return later;
+  // A skipped time: take the offset before the transition, moving forward by
+  // the gap, matching DateBuckets.
+  return earlier;
 }
