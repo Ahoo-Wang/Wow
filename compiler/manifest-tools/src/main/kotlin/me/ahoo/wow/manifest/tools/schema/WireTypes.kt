@@ -447,6 +447,29 @@ internal object WireTypes {
         "kotlin.ULong" to "kotlin.ULong",
     )
 
+    /**
+     * The numbers written as a map's key, as text ([MapKeys.schemaOf]), whose every text another number's key reads as
+     * the same number, by the class that reads: what [WITHIN] says of the classes a key may be, a `Float`'s text apart,
+     * which a `Double` reads as another number (`0.1`).
+     */
+    val KEY_READS: Map<String, Set<String>> = run {
+        val byte = java.lang.Byte::class.java.name
+        val short = java.lang.Short::class.java.name
+        val int = java.lang.Integer::class.java.name
+        val long = java.lang.Long::class.java.name
+        val bigInteger = java.math.BigInteger::class.java.name
+        val integers = setOf(byte, short, int, long)
+        mapOf(
+            short to setOf(byte),
+            int to setOf(byte, short),
+            long to setOf(byte, short, int),
+            bigInteger to integers,
+            java.math.BigDecimal::class.java.name to integers + bigInteger,
+            java.lang.Float::class.java.name to setOf(byte, short),
+            java.lang.Double::class.java.name to setOf(byte, short, int),
+        )
+    }
+
     /** The classes a plain JSON type reads back as: a string, a boolean, a number. */
     private val PLAIN: Set<Class<*>> = setOf(
         String::class.java,

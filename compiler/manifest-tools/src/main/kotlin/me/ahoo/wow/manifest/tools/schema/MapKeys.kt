@@ -12,19 +12,26 @@
  */
 package me.ahoo.wow.manifest.tools.schema
 
+import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.jackson.annotation.JsonKey
 import com.github.victools.jsonschema.generator.MemberScope
+import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
 import kotlin.reflect.KClass
+import kotlin.reflect.KType
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
@@ -48,6 +55,10 @@ import kotlin.reflect.jvm.kotlinFunction
  * key is a name no mask reaches.
  */
 internal object MapKeys {
+    private const val TYPE = "type"
+    private const val STRING = "string"
+    private const val ENUM = "enum"
+
     /** Whether Wow's JSON writes a key of [type] as text that names a value of it, not by its `toString`. */
     fun isText(type: Class<*>): Boolean = when {
         type in UNKEYED_SCALARS -> false
@@ -59,6 +70,56 @@ internal object MapKeys {
             isText(declared)
         } ?: type.isEnum
     }
+
+    /**
+     * What a map's schema says of its key of [type] (`propertyNames`), a name being text whatever it is parsed as: the
+     * names an enumeration's constants are written by, a value type's as its member's, a scalar written as a string by
+     * its format or its class, and a number or a boolean by the class that parses its text, never as a JSON number,
+     * which no name is. A key whose text its author writes, by a serializer of its class or, [authored], of its
+     * property, is a string named by its class. Null for a key the build cannot tell (`Any`, a type variable).
+     */
+    fun schemaOf(type: Type, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
+        val key = rawOf(type) ?: return null
+        val schema = context.generatorConfig.createObjectNode().put(TYPE, STRING)
+        if (key == String::class.java) return schema
+        if (authored) return schema.put(WireTypes.CLASS_KEYWORD, WireTypes.binaryName(key))
+        keyMemberOf(key)?.let { member ->
+            return schemaOf(KotlinMembers.propertyOf(member)?.returnType?.let(::rawOf) ?: typeOf(member), context)
+        }
+        if (isKeyedByAuthor(key)) return schema.put(WireTypes.CLASS_KEYWORD, key.name)
+        if (key.isEnum) {
+            val names = schema.putArray(ENUM)
+            key.enumConstants.forEach { names.add(nameOf(it)) }
+            return schema
+        }
+        ValueMember.of(key)?.let { member ->
+            return schemaOf(member.kotlinType?.let(::rawOf) ?: member.javaType, context)
+        }
+        val scalar = WireTypes.SCALARS[key] ?: return null
+        val text = scalar.type == WireTypes.JsonType.STRING
+        if (text && scalar.format != null) schema.put(WireTypes.FORMAT, scalar.format)
+        if (!text || WireTypes.isNamed(key)) schema.put(WireTypes.CLASS_KEYWORD, key.kotlin.javaObjectType.name)
+        return schema
+    }
+
+    /** The name Wow's JSON writes the [constant] of an enumeration by as a key: asked of it, whatever renames it. */
+    private fun nameOf(constant: Any): String =
+        StateJson.mapper.valueToTree<JsonNode>(mapOf(constant to true)).propertyNames().single()
+
+    private fun rawOf(type: KType): Class<*>? = (type.classifier as? KClass<*>)?.java
+
+    private fun rawOf(type: Type): Class<*>? = when (type) {
+        is ResolvedType -> (TypeArguments.nullableValue(type) ?: type).erasedType
+        is Class<*> -> type
+        is ParameterizedType -> type.rawType as? Class<*>
+        else -> null
+    }
+
+    private fun typeOf(member: Member): Type = (member as? Method)?.genericReturnType ?: (member as Field).genericType
+
+    /** Whether [annotations] give a map a key serializer of its own. */
+    fun hasKeySerializer(annotations: List<Annotation>): Boolean = annotations.filterIsInstance<JsonSerialize>()
+        .any { it.keyUsing.java != ValueSerializer.None::class.java }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
     private fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || supertypesOf(type).any {
@@ -127,9 +188,7 @@ internal object MapKeys {
                 sensitive
             )?.let { "${key.name}, whose @JsonKey member $it is sensitive, $UNMASKED" }
         }?.let { return it }
-        val keyUsing = annotations.filterIsInstance<JsonSerialize>()
-            .any { it.keyUsing.java != ValueSerializer.None::class.java }
-        if (keyUsing) return null
+        if (hasKeySerializer(annotations)) return null
         return keys.firstOrNull { !isText(it) }?.let { "${it.name}, ${why(it)}" }
     }
 

@@ -38,6 +38,7 @@ internal object SchemaShapes {
     const val REQUIRED = "required"
     const val ITEMS = "items"
     const val ADDITIONAL_PROPERTIES = "additionalProperties"
+    const val PROPERTY_NAMES = "propertyNames"
     const val INTEGER = "integer"
     const val NUMBER = "number"
     const val OBJECT = "object"

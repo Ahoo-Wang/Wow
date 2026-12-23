@@ -35,6 +35,7 @@ export type SchemaPart = Readonly<Record<string, unknown>>;
 const SCHEMA_KEYWORDS: ReadonlyMap<string, 'one' | 'list' | 'named'> = new Map([
   ['items', 'one'],
   ['additionalProperties', 'one'],
+  ['propertyNames', 'one'],
   ['prefixItems', 'list'],
   ['allOf', 'list'],
   ['anyOf', 'list'],

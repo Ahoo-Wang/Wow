@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTY_NAMES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
@@ -91,6 +92,8 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s, a `Year`'s or an unsigned number's by its `x-wow-class`) | breaking / additive |
  * | a number's range changed to one neither holds the other of | breaking |
  * | a plain string's parsed class (`x-wow-class`, [WireTypes.parsedOf]) changed to one that does not read what was written, for an input or a stored record; to one its readers do not read, for an output | breaking (stored: unreadable) |
+ * | a map's key (`propertyNames`) changed | as the same change of a value, at `{key}` |
+ * | a map's key said where the baseline says nothing of it, or no longer said | additive |
  * | a number's range spelt another way (`number` and `number` of `format: double`) | none |
  * | any other validation keyword (`format`, `pattern`, …) changed | breaking |
  * | a validation keyword, a bound included, added / removed | breaking / additive |
@@ -262,11 +265,28 @@ internal class SchemaCompatibility(
                 if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
                 additionalPairOf(old, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
                     ?.let { (o, n) -> compare("$path{}", o, n, null) }
+                compareKeys(path, old, new)
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
             }
             if (pair != null) comparing.remove(pair)
+        }
+
+        /**
+         * What a map's key is (`propertyNames`), compared as its value is (#10397): a constant removed, or a key parsed
+         * as another class, refuses a key that was written. A side that says nothing of its keys, a baseline recorded
+         * before the schemas said it or a schema a module declares, is no break: there is nothing to compare.
+         */
+        private fun compareKeys(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            val oldKey = old[PROPERTY_NAMES]
+            val newKey = new[PROPERTY_NAMES]
+            when {
+                oldKey == newKey -> Unit
+                oldKey == null -> additive("$path{key}", "the schema now says what a key is")
+                newKey == null -> additive("$path{key}", "the schema no longer says what a key is")
+                else -> compare("$path{key}", oldKey, newKey, null)
+            }
         }
 
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
@@ -554,11 +574,11 @@ internal class SchemaCompatibility(
 
         /** The keywords that say what a value is: a schema with none of them takes any value. */
         val SHAPES = setOf(
-            REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+            REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
         ) + ALTERNATIVES
 
         val HANDLED = setOf(
-            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
             QueryKeywords.ALIAS_KEYWORD,
         ) + ALTERNATIVES
         val IGNORED: Set<String> = SchemaShapes.IGNORED
@@ -577,4 +597,4 @@ internal class SchemaCompatibility(
  */
 private val PARSED_READS: Map<String, Set<String>> = mapOf(
     "java.time.ZoneId" to setOf("java.time.ZoneOffset"),
-)
+) + WireTypes.KEY_READS
