@@ -51,6 +51,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
     private val treeReader: ObjectReader = mapper.reader()
+    private val leftOutFields = LeftOutFields(mapper)
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
     val sizes: StateSizes = StateSizes()
@@ -67,14 +68,23 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * read as a record of the current revision is; a record named by a former name is still found. A record of a
      * retired event fails, as one of a name the model does not know: skip it ([decodeUnlessRetired]).
      */
-    fun decode(model: AggregateModel<*>, record: EventRecord): Any {
+    fun decode(model: AggregateModel<*>, record: EventRecord): Any =
+        read(model, record).let { if (it is PartlyRead) it.event else it }
+
+    /**
+     * The event [record] holds, as [decode] gives it, for a state to evolve: a [PartlyRead] that names the fields left
+     * out, those its class does not know ([LeftOutFields]). Of a record of the current revision alone: what
+     * an upgrade leaves over in an older one, most often the old name of a field it renamed, is not told, so a release
+     * that reads such a field again raises the state's revision. A field the class names in `@JsonIgnoreProperties` is
+     * not told either.
+     */
+    internal fun read(model: AggregateModel<*>, record: EventRecord): Any {
         val type = model.eventType(record.name)
         check(record.revision <= type.revision) {
             "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
         }
-        val reader = readerFor(type.type)
         if (record.revision == type.revision) {
-            return reader.readValue(record.body)
+            return leftOutFields.read(model, type, record.body)
         }
         // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
         var payload = treeReader.readTree(record.body)
@@ -83,7 +93,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         }
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
-        return reader.readValue(writeJsonText(payload))
+        return readerFor(type.type).readValue(writeJsonText(payload))
     }
 
     /**
@@ -183,9 +193,9 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     }
 
     /**
-     * The snapshot of [state], which folds [ref]'s event streams up to [version]; [scope] is the aggregate's, the
-     * scope of the last of them, and [firstEventTime] and [lastEventTime] are the commit times of the
-     * first and the last. [deleted] and [schedules] are the aggregate's after them, evolved by the lifecycle
+     * The snapshot of [state], which folds [ref]'s event streams up to [version], none of their fields left out;
+     * [scope] is the aggregate's, the scope of the last of them, and [firstEventTime] and [lastEventTime] are the
+     * commit times of the first and the last. [deleted] and [schedules] are the aggregate's after them, evolved by the lifecycle
      * and schedule events; a state the kernel loaded holds them ([CachedState]). [operator] and [firstOperator] are the
      * operators of the last and the first of them.
      */
@@ -214,12 +224,14 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         firstOperator,
         schedules,
         accessOf(model, state),
+        leftOut = emptySet(),
     )
 
     /**
      * The snapshot of a state this codec already serialized as [stateText]: the shared state taken
      * when the stream at [version] committed, so it is not serialized again, and [access] its declared access
-     * attributes in their stored form ([accessOf], [accessAfter]). The rest is as for the snapshot of a state object.
+     * attributes in their stored form ([accessOf], [accessAfter]). [leftOut] names the fields of its events it was
+     * computed without ([CachedState.leftOut]). The rest is as for the snapshot of a state object.
      */
     fun snapshotOf(
         model: AggregateModel<*>,
@@ -234,12 +246,13 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         firstOperator: Operator? = null,
         schedules: Map<String, ScheduleRule> = emptyMap(),
         access: Map<String, Any?>,
+        leftOut: Set<String>,
     ): SnapshotRecord {
         require(ref.type == model.type) { "$ref is not a ${model.type}." }
         return SnapshotRecord(
             ref = ref,
             version = version,
-            schemaFingerprint = stateSchemaFingerprint(model),
+            schemaFingerprint = stateSchemaFingerprint(model, leftOut),
             stateRevision = model.stateRevision,
             state = stateText,
             scope = scope,
@@ -347,6 +360,17 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     fun stateSchemaFingerprint(model: AggregateModel<*>): String =
         stateFingerprints[model.stateType]
             ?: stateFingerprints.computeIfAbsent(model.stateType) { StateJson.fingerprint(it, mapper) }
+
+    /** [stateSchemaFingerprint] of a state computed without the fields [leftOut] names, which it then tells. */
+    fun stateSchemaFingerprint(model: AggregateModel<*>, leftOut: Set<String>): String =
+        LeftOutFields.mark(stateSchemaFingerprint(model), leftOut)
+
+    /**
+     * Whether the state of [snapshot], one of [model], was computed without a field of its events that this node does
+     * not leave out itself: this node computes another state from the log.
+     */
+    fun lacksFields(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean =
+        LeftOutFields.namesOf(snapshot.schemaFingerprint).any { !leftOutFields.leavesOut(model, it) }
 
     /** The description [stateSchemaFingerprint] hashes. */
     internal fun stateShape(stateType: Class<*>): String = StateJson.shape(stateType, mapper)

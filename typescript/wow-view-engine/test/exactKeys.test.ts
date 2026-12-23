@@ -29,6 +29,7 @@ import {
   type DataViewDefinition,
   DEFAULT_RUNTIME_LIMITS,
   type FilterNode,
+  projectAnalysis,
   type RecordRow,
 } from '../src/index.js';
 import { FilterOperators } from '../src/model/index.js';
@@ -84,10 +85,11 @@ function exactSource() {
 
 /**
  * A dataset's client, no marks given, over a stubbed fetch: its descriptor
- * declares `id` and `quantity` integers (#8975). A page holds ids on both
- * sides of 2^53; an aggregation answers `aggregate`. The bodies it posted.
+ * declares `id` and `quantity` integers (#8975) and `amount` an `amountType`.
+ * A page holds ids on both sides of 2^53; an aggregation answers `aggregate`.
+ * The bodies it posted.
  */
-function datasetSource(aggregate = '{"rows":[]}') {
+function datasetSource(aggregate = '{"rows":[]}', amountType = 'decimal') {
   const bodies: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -100,9 +102,13 @@ function datasetSource(aggregate = '{"rows":[]}') {
         return json(
           JSON.stringify({
             model: 'dataset',
-            fields: ['id', 'quantity'].map(path => ({
+            fields: [
+              ['id', 'integer'],
+              ['quantity', 'integer'],
+              ['amount', amountType],
+            ].map(([path, type]) => ({
               path,
-              types: ['integer'],
+              types: [type],
               kind: 'scalar',
               aliases: [],
             })),
@@ -362,4 +368,55 @@ describe('a metric of an integer column past 2^53', () => {
     expect(large!.max).toBe(KEY);
     expect(measure(large!, 'max')).toBe(UNMEASURED);
   });
+});
+
+describe('a sum past what a double holds', () => {
+  it.each([
+    ['decimal', '123456789012345678.9012'],
+    ['integer', KEY],
+  ])(
+    'of a %s column is its digits in the table, and a point at its double on the chart (#10330)',
+    async (type, wide) => {
+      const { source } = datasetSource(
+        `{"rows":[{"warehouse":"A","total":42},{"warehouse":"B","total":${wide}}]}`,
+        type,
+      );
+      const total = {
+        type: 'numeric',
+        function: AggregationFunction.SUM,
+        expression: { type: 'field', field: 'amount' },
+        alias: 'total',
+      } as const;
+      const { rows } = await recordSource(source).aggregate({
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'warehouse',
+            alias: 'warehouse',
+          },
+        ],
+        metrics: [total],
+      } as never);
+      const view = projectAnalysis(
+        ordersDefinition(),
+        analysisConfig({
+          metrics: [total],
+          layout: 'chart',
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'warehouse', series: [{ metric: 'total' }] },
+          },
+        }),
+        rows,
+      );
+      expect(view.rows.map(row => row.total)).toEqual([42, wide]);
+      expect(view.chart).toMatchObject({
+        type: 'cartesian',
+        points: [
+          { values: { total: 42 } },
+          { values: { total: Number(wide) } },
+        ],
+      });
+    },
+  );
 });

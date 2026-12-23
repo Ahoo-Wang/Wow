@@ -515,7 +515,7 @@ describe('tools/serviceRegistry helpers', () => {
       format: 1,
       commandId: 'c1',
       requestId: 'r1',
-      correlationId: 'corr1',
+      correlationId: 'c1',
       ref: {
         type: { context: 'crm', name: 'customer' },
         tenantId: 't1',
@@ -558,7 +558,7 @@ describe('tools/serviceRegistry helpers', () => {
       format: 1,
       commandId: 'c2',
       requestId: 'r2',
-      correlationId: 'corr2',
+      correlationId: 'c2',
       ref: {
         type: { context: 'crm', name: 'customer' },
         tenantId: 't1',

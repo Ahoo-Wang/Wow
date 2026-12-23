@@ -305,6 +305,41 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     });
   });
 
+  it.each([
+    [
+      'another field: one group, in simple mode',
+      { field: 'amount', operator: FilterOperator.GTE, value: 50 },
+      (group: unknown) => [group],
+      'simple',
+    ],
+    [
+      'the field of the group: beside it, in advanced mode',
+      { field: 'warehouse', operator: FilterOperator.NE, value: 'US' },
+      (group: unknown) => [{ op: FilterOperator.AND, children: [group] }],
+      'advanced',
+    ],
+  ])(
+    'cross_dataset_drill joins the group to a filter on %s (#10512)',
+    async (_where, own, beside, filterMode) => {
+      const { navigate, run } = await drillSetup(undefined, PAID_SCOPE, {
+        op: FilterOperator.AND,
+        children: [own],
+      });
+      expect((await run(DRILL as ToolJsonObject)).ok).toBe(true);
+      const { config } = navigate.mock.calls[0][0];
+      const group = {
+        field: 'warehouse',
+        operator: FilterOperator.EQ,
+        value: 'CN',
+      };
+      expect(config.filter).toEqual({
+        op: FilterOperator.AND,
+        children: [own, ...beside(group)],
+      });
+      expect(config.filterMode).toBe(filterMode);
+    },
+  );
+
   it('refuses a drill whose scope has no field in the target, and names a filter part left behind', async () => {
     const base = ordersDefinition().fields;
     const noStatus = base.filter(field => field.name !== 'status');

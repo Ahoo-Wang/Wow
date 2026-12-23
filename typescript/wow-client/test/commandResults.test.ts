@@ -298,6 +298,78 @@ describe('CommandClient', () => {
     expect(error.isFramework).toBe(true);
   });
 
+  // The Manifest gives `results` no schema (#10330): a number JavaScript's
+  // `number` does not hold comes as its digits, at any depth, else as a number.
+  describe('the numbers of its results', () => {
+    const sent =
+      '{"id":9007199254740993,"near":9007199254740991,"cost":4.50,"rate":1.0E-7,' +
+      '"total":123456789012345678.9012,"lines":[{"id":-9007199254740993,"n":2},9007199254740993]}';
+    const read = {
+      id: '9007199254740993',
+      near: 9007199254740991,
+      cost: 4.5,
+      rate: 1e-7,
+      total: '123456789012345678.9012',
+      lines: [{ id: '-9007199254740993', n: 2 }, '9007199254740993'],
+    };
+    const wire = (status: CommandResult['status'] = 'succeeded') =>
+      JSON.stringify(result(status)).replace(
+        '"results":{}',
+        `"results":${sent}`,
+      );
+    const json = (body: string, status = 200) =>
+      new Response(body, {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const sending = { command: 'c.a.X', aggregateId: '1' };
+    const commands = () =>
+      new CommandClient(client(), { manifest: TEST_MANIFEST });
+
+    it.each<[string, () => Response, () => Promise<unknown>]>([
+      [
+        'a waited result',
+        () => json(wire()),
+        async () => (await commands().wait(sending)).results,
+      ],
+      [
+        'a sent one',
+        () => json(wire()),
+        async () => (await commands().send(sending)).results,
+      ],
+      [
+        'a streamed one',
+        () => sseResponse(`event:committed\ndata:${wire()}\n\n${END}`),
+        async () =>
+          (await readAll(await commands().stream(sending)))[0].results,
+      ],
+      [
+        'one an intermediary sent whole',
+        () => json(wire()),
+        async () =>
+          (await readAll(await commands().stream(sending)))[0].results,
+      ],
+      [
+        "a failed one, in the service's problem",
+        () =>
+          json(
+            `{"status":504,"code":"wow.wait.timeout","result":${wire('failed')}}`,
+            504,
+          ),
+        () =>
+          commands()
+            .wait(sending)
+            .then(
+              () => undefined,
+              (error: WowProblemError) => error.result?.results,
+            ),
+      ],
+    ])('are read in %s', async (_, answer, results) => {
+      stubFetch(answer);
+      expect(await results()).toEqual(read);
+    });
+  });
+
   it('streams one result per hop', async () => {
     const { requests } = stubFetch(() =>
       sseResponse(
