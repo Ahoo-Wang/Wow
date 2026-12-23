@@ -134,6 +134,8 @@ interface Pressed {
   panel: DashboardViewPanel;
   index: number;
   groups: DrilledGroup[];
+  /** The fields of the panel's view, which name the groups. */
+  fields: DataViewRuntime['fields'];
 }
 
 /**
@@ -365,9 +367,11 @@ export class PanelPresses {
    * what this board's filter holds at the press (its default until a reader
    * set another) — and the rest at the target's defaults. A source with
    * nothing to give — the records without a value, a filter left blank, a
-   * value the target filter refuses (several into one that takes one) —
-   * leaves that filter at its default too. Where that would leave behind what
-   * the page holds, the press is refused instead (#10238).
+   * reader's value the target filter refuses (several into one that takes
+   * one) — leaves that filter at its default too. The press is refused
+   * instead where that would leave behind the value pressed (the empty
+   * string, which no text filter holds: #10511) or what the page holds
+   * (#10238): the board would open over more, and nothing would say so.
    */
   private async toDashboard(
     click: BoardClick,
@@ -385,6 +389,7 @@ export class PanelPresses {
     const filters = defaultFilters(config);
     const byName = new Map(filtersOf(config).map(field => [field.name, field]));
     const held = this.host.filters().values;
+    const untaken = new Set<string>();
     for (const [name, source] of Object.entries(click.values)) {
       const filter = byName.get(name);
       if (!filter) continue;
@@ -392,13 +397,15 @@ export class PanelPresses {
         'filter' in source
           ? (held[source.filter] ?? null)
           : this.groupValue(filter, source.dimension, pressed);
+      if (value === null) continue;
       if (
-        value !== null &&
         filterValueIssues(filter, value, this.host.kinds, [name]).length === 0
       )
         filters.values[name] = value;
+      else if ('dimension' in source) untaken.add(source.dimension);
     }
     const lost = this.host.leftBehind(click, filters);
+    if (untaken.size > 0) lost.unshift(labelsOf([...untaken], pressed.fields));
     if (lost.length > 0) return { refused: notCarried(at, lost.join(', ')) };
     return {
       to: {
@@ -470,7 +477,7 @@ export class PanelPresses {
       timeZone: child.environment.timeZone,
       labelOf: (remote, id) => child.labels.text(remote, id),
     });
-    return groups ? { ...found, groups } : null;
+    return groups ? { ...found, groups, fields: child.fields } : null;
   }
 
   /** The group's value in the filter's shape, or `null` for none. */
@@ -481,16 +488,11 @@ export class PanelPresses {
     row: RecordData,
   ): FilterValue | null {
     const pressed = this.pressedOn(panelId, row);
-    const type = filterTypeOf(filter.kind);
-    const drilled = pressed?.groups.find(
-      entry =>
-        entry.group.field === field && takesGroup(type, entry.group.type),
-    );
-    return drilled ? filterValueOf(type, drilled) : null;
+    return pressed && this.groupValue(filter, field, pressed);
   }
 }
 
-/** Why a press opens nothing: it would leave behind what the page holds. */
+/** Why a press opens nothing: it would leave behind what it stands under. */
 const notCarried = (at: IssuePath, fields: string): Issue =>
   issue('dashboard.click.scope-not-carried', at, { fields });
 
