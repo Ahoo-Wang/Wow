@@ -75,6 +75,43 @@ internal inline fun ownOutcome(
     InstanceOutcome(TriggerStatus.FAILED, reason = "$ref failed: ${classification.reasonOf(failure)}")
 }
 
+/**
+ * What the [instances] of one manual run came to: the outcome of each, in their order, as far as the run got. When
+ * [unavailable] says what a store failed with, [outcomes] ends before the instance that met it: the rest were not run.
+ */
+internal class InstanceRuns(
+    val instances: List<AggregateRef>,
+    val outcomes: List<InstanceOutcome>,
+    val unavailable: String? = null,
+)
+
+/**
+ * Runs [job]'s instances [targets] in turn, each by [run] with its partition ([ownOutcome]). A store that is out ends
+ * the run, and is thrown only when no instance has run, so that what earlier ones sent is told (#10353). One that is
+ * disabled or held ([TriggerStatus.IN_PROGRESS]) has not run; one that failed may have sent commands, so it has.
+ */
+internal inline fun runInstances(
+    job: ScheduleJob,
+    targets: List<Pair<AggregateRef, Int?>>,
+    classification: FailureClassification,
+    run: (AggregateRef, Int?) -> InstanceOutcome,
+): InstanceRuns {
+    val instances = targets.map { it.first }
+    val outcomes = ArrayList<InstanceOutcome>(targets.size)
+    targets.forEach { (ref, partition) ->
+        try {
+            outcomes += ownOutcome(job, ref, classification) { run(ref, partition) }
+        } catch (unavailable: StorageUnavailableException) {
+            if (outcomes.all { it.status == TriggerStatus.DISABLED || it.status == TriggerStatus.IN_PROGRESS }) {
+                throw unavailable
+            }
+            logger.warn(unavailable) { "The manual run of job '${job.name}' ended at $ref: a store is unavailable." }
+            return InstanceRuns(instances, outcomes, classification.reasonOf(unavailable))
+        }
+    }
+    return InstanceRuns(instances, outcomes)
+}
+
 /** The runs' own category: [ScheduleOps]'s. */
 private val logger = KotlinLogging.logger(ScheduleOps::class.java.name)
 
@@ -131,18 +168,20 @@ private fun mixedDispatchCount(job: String, outcomes: List<InstanceOutcome>): St
 }
 
 /**
- * The answer of a manual run of the job [job] from its instances' [outcomes]: disabled when every instance is, failed
- * when one failed or one command did, in progress when none ran and one was running, dispatched when any instance
- * committed its due slot's own tick for subscriptions to run, no work when no command was derived (or the tick made no
- * change), executed otherwise; an answer of instances that ran, some others not run, says how many were not, and why.
+ * The answer of a manual run of the job [job] from what its instances came to ([runs]): disabled when every instance
+ * is, failed when one failed, one command did or a store ended the run ([failureReason]), in progress when none ran
+ * and one was running, dispatched when any instance committed its due slot's own tick for subscriptions to run, no work
+ * when no command was derived (or the tick made no change), executed otherwise; an answer of instances that ran, some
+ * others not run, says how many were not, and why.
  */
 internal fun jobTriggerResultOf(
     context: String,
     job: String,
     effectiveTenant: String,
     effectiveInstant: Instant,
-    outcomes: List<InstanceOutcome>,
+    runs: InstanceRuns,
 ): JobTriggerResult {
+    val outcomes = runs.outcomes
     val commands = outcomes.flatMap { it.commands }
     val filteredOut = outcomes.sumOf { it.filteredOut }
     fun result(
@@ -164,15 +203,8 @@ internal fun jobTriggerResultOf(
     if (outcomes.all { it.status == TriggerStatus.DISABLED }) {
         return result(TriggerStatus.DISABLED, reason = "Job '$job' is disabled for tenant '$effectiveTenant'.")
     }
-    val failedCommand = commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
-    val failureReason = outcomes.firstOrNull { it.status == TriggerStatus.FAILED }?.reason
-    if (failureReason != null || failedCommand != null) {
-        return result(
-            TriggerStatus.FAILED,
-            commands,
-            filteredOut,
-            failureReason ?: failedCommand?.error?.message ?: "One or more derived commands failed.",
-        )
+    if (outcomes.any { it.failed } || runs.unavailable != null) {
+        return result(TriggerStatus.FAILED, commands, filteredOut, failureReason(job, runs))
     }
     val inProgressReason = outcomes.firstOrNull { it.status == TriggerStatus.IN_PROGRESS }?.reason
     val executedAny = outcomes.any {
@@ -183,7 +215,7 @@ internal fun jobTriggerResultOf(
     if (inProgressReason != null && !executedAny) {
         return result(TriggerStatus.IN_PROGRESS, commands, filteredOut, inProgressReason)
     }
-    val notRun = notRunCount(job, outcomes)
+    val notRun = notRunReason(job, runs)
     if (outcomes.any { it.status == TriggerStatus.DISPATCHED }) {
         val summary = (mixedDispatchCount(job, outcomes) + notRun).trimEnd().ifEmpty { null }
         return result(TriggerStatus.DISPATCHED, commands, filteredOut, summary)
@@ -194,6 +226,38 @@ internal fun jobTriggerResultOf(
     return result(TriggerStatus.EXECUTED, commands, filteredOut, notRun.trimEnd().ifEmpty { null })
 }
 
+/** Whether the instance failed, or a command of it did. */
+private val InstanceOutcome.failed: Boolean
+    get() = status == TriggerStatus.FAILED || commands.any { it.status == CommandOutcomeStatus.FAILED }
+
+/**
+ * Why a run failed: the reason of the job's only instance; of several, how many failed and which, with the first one's
+ * reason, and which were not run ([notRunReason]).
+ */
+private fun failureReason(job: String, runs: InstanceRuns): String {
+    val failed = runs.instances.zip(runs.outcomes).filter { (_, outcome) -> outcome.failed }
+    val first = failed.firstOrNull()?.second?.run {
+        reason ?: commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }?.error?.message
+            ?: "One or more derived commands failed."
+    }
+    if (first != null && runs.instances.size == 1) {
+        return first
+    }
+    val failures = first?.let {
+        "${countOf(failed.map { (ref, _) -> ref }, job, runs)} failed, the first with: ${it.removeSuffix(".")}. "
+    }
+    return (failures.orEmpty() + notRunReason(job, runs)).trimEnd()
+}
+
+/** The ids of [instances], the first [MAX_NAMED] of them and how many more there are. */
+private fun named(instances: List<AggregateRef>): String {
+    val more = instances.size - MAX_NAMED
+    return instances.take(MAX_NAMED).joinToString { it.id } + if (more > 0) " and $more more" else ""
+}
+
+/** The most instances an answer names of those that failed, and of those not run. */
+private const val MAX_NAMED = 10
+
 private fun noWorkReason(job: String, outcomes: List<InstanceOutcome>, filteredOut: Int): String =
     outcomes.firstOrNull { it.status == TriggerStatus.NO_WORK && it.reason != null }?.reason
         ?: if (filteredOut > 0) {
@@ -203,16 +267,36 @@ private fun noWorkReason(job: String, outcomes: List<InstanceOutcome>, filteredO
         }
 
 /**
- * How many of a run's several instances were not run, being run elsewhere ([TriggerStatus.IN_PROGRESS]), and the first
- * one's reason, before the answer of the others that ran: empty when none was held.
+ * How many of a run's several instances were not run, and which: disabled, held ([TriggerStatus.IN_PROGRESS]), or kept
+ * from running by a store that was unavailable; empty when all ran. A held one's own reason is left to the run of its
+ * partition alone: it says to run the job again, which would send again what the other instances sent.
  */
-private fun notRunCount(job: String, outcomes: List<InstanceOutcome>): String {
-    val held = outcomes.filter { it.status == TriggerStatus.IN_PROGRESS }
-    if (held.isEmpty()) {
-        return ""
+private fun notRunReason(job: String, runs: InstanceRuns): String {
+    fun of(status: TriggerStatus) =
+        runs.instances.zip(runs.outcomes).filter { (_, outcome) -> outcome.status == status }.map { (ref, _) -> ref }
+    val disabled = of(TriggerStatus.DISABLED)
+    val held = of(TriggerStatus.IN_PROGRESS)
+    return buildString {
+        if (disabled.isNotEmpty()) {
+            append("${countOf(disabled, job, runs)} are disabled. ")
+        }
+        if (held.isNotEmpty()) {
+            append("${countOf(held, job, runs)} were not run, held by another run or an earlier tick, ")
+            append("which may be doing their work and which each names when it is run alone. ")
+        }
+        runs.unavailable?.let {
+            val rest = runs.instances.drop(runs.outcomes.size)
+            append("${countOf(rest, job, runs)} were not run, a store being unavailable: ${it.removeSuffix(".")}. ")
+        }
+        if (held.isNotEmpty() || runs.unavailable != null) {
+            append("Run what is still missing alone, by `partition`: a run of the whole job runs the others again. ")
+        }
     }
-    return "${held.size} of ${outcomes.size} instances of job '$job' were not run: ${held.first().reason} "
 }
+
+/** [instances] in words: how many of the instances of [runs], the run of [job], they are, and their ids. */
+private fun countOf(instances: List<AggregateRef>, job: String, runs: InstanceRuns): String =
+    "${instances.size} of ${runs.instances.size} instances of job '$job' (${named(instances)})"
 
 /** What a manual run of a job instance answers, in words ([ScheduleOps.runJob]). */
 internal object ManualRunReasons {
