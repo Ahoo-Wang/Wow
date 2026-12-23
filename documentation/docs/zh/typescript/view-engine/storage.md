@@ -193,7 +193,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 - 每次写入都把端口的请求 ID 作为 `Wow-Request-Id`、把 revision 作为 `If-Match` 发送，并等待快照。服务对请求 ID 去重（包括创建），所以重试得到的是第一次尝试的结果。
 - 过期的 revision 是 `CONFLICT`，并带上视图现在的样子。
-- 服务对一个定义最多列出 1,000 个存储的系统视图；共享与个人视图分页读取，总数最多到 `maxListedViews`。超出的视图仍可按 id 读取。
+- 服务答出一个定义的全部系统视图，存储的照存的给出；共享与个人视图分页读取。引擎总共至多读 `maxListedViews` 个（[很长的列表](#long-lists)），超出的视图仍可按 id 读取。
 
 ### 错误 {#errors}
 

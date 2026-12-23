@@ -13,26 +13,29 @@
 
 package me.ahoo.wow.viewstore.server.system
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.viewstore.api.SystemViewSource
+import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.ObjectNode
 
-/** The configured system views: checked at startup, matched by tenant and application, revised by content. */
+/**
+ * The configured system views: checked at startup, matched by tenant and application, revised by content; and the stored
+ * ones, each served as it is stored and none left out.
+ */
 class SystemViewsTest {
     private fun entry(
         id: String = "all",
@@ -81,44 +84,87 @@ class SystemViewsTest {
         ConfiguredSystemViews(listOf(entry(), entry(appId = "a1"))).systemViews("t", "a1").assert().hasSize(2)
     }
 
-    private fun stored(id: String, title: String) = WowJson.mapper.createObjectNode().apply {
-        put("aggregateId", id)
-        put("version", 1)
-        putObject("state").apply {
-            put("definitionId", "orders")
-            put("title", title)
-            set("config", WowJson.mapper.readTree(RECORD_JSON))
+    private fun row(id: String, config: String = RECORD_JSON, kind: String = "record", version: Int = 1): ObjectNode =
+        WowJson.mapper.createObjectNode().apply {
+            put("aggregateId", id)
+            put("version", version)
+            putObject("state").apply {
+                put("definitionId", "orders")
+                put("title", "Title of $id")
+                put("kind", kind)
+                set("config", WowJson.mapper.readTree(config))
+            }
         }
-    }
 
-    private fun storedViews(records: () -> Flow<ObjectNode>): StoredSystemViews {
-        val rows = mockk<RowQueries<ObjectNode>> { every { list(any()) } answers { records() } }
-        val api = mockk<NodeQueryApi> {
-            every {
-                trusted().snapshots(ViewStoreContract.View.TYPE).dynamic(ObjectNode::class.java)
-            } returns rows
+    /** The system views over the stored [rows], read as a store reads them: a list and a stream stop at their limit. */
+    private fun systemViews(rows: List<ObjectNode>, configured: List<SystemViewProperties> = emptyList()) =
+        StoredSystemViews(ConfiguredSystemViews(configured)) {
+            val queries = mockk<RowQueries<ObjectNode>> {
+                every { list(any()) } answers { rows.matching(firstArg()).take(firstArg<ListQuery>().limit!!).asFlow() }
+                every { stream(any(), any()) } answers {
+                    val limit = firstArg<ListQuery>().limit ?: rows.size
+                    rows.matching(firstArg()).take(limit).map { Positioned.of(it, null) }.asFlow()
+                }
+            }
+            mockk<NodeQueryApi> {
+                every {
+                    trusted().snapshots(ViewStoreContract.View.TYPE).dynamic(ObjectNode::class.java)
+                } returns queries
+            }
         }
-        return StoredSystemViews(ConfiguredSystemViews(emptyList())) { api }
+
+    /** The rows of the id [query] names, or every one when it names none. */
+    private fun List<ObjectNode>.matching(query: ListQuery): List<ObjectNode> {
+        val id = (query.filter as AndFilter).operands.filterIsInstance<IdFilter>().singleOrNull()?.value
+        return filter { id == null || it["aggregateId"].asString() == id }
     }
 
     @Test
-    fun `a stored view failing the checks should be logged by its id, or without one, and left out (R2_3-7)`() {
-        val nameless = stored("nameless", "Nameless").apply { remove("aggregateId") }
-        val broken = stored("system:x", "Broken")
-        val views = storedViews { flowOf(stored("kept", "Kept"), broken, nameless) }
-        val logger = LoggerFactory.getLogger(StoredSystemViews::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        val listed = try {
-            runBlocking { views.systemViews("t1", "app") }
-        } finally {
-            logger.detachAppender(appender)
+    fun `a stored view should be listed and read by its id as it is stored, though a write would refuse it`(): Unit =
+        runBlocking {
+            val board = """{"kind":"dashboard","panels":[]}"""
+            val future = """{"kind":"kanban","lanes":[]}"""
+            // The checks of a write refuse each of them: a board without its 24 columns, a kind this version does not
+            // know, an id kept for the views declared in code.
+            assertThrownBy<IllegalArgumentException> { ConfiguredSystemViews(listOf(entry(config = board))) }
+            val views = systemViews(
+                listOf(
+                    row("kept"),
+                    row("board", board, kind = "dashboard", version = 3),
+                    row("future", future, kind = "kanban"),
+                    row("system:imported"),
+                ),
+                configured = listOf(entry("board", title = "Configured"), entry("all")),
+            )
+            val listed = views.systemViews("t1", "app")
+            listed.map { it.id to it.kind }.assert().containsExactly(
+                "all" to ViewKind.RECORD,
+                "kept" to ViewKind.RECORD,
+                "board" to ViewKind.DASHBOARD,
+                "future" to ViewKind.UNKNOWN,
+                "system:imported" to ViewKind.RECORD,
+            )
+            listed.single { it.id == "board" }.let { view ->
+                view.title.assert().isEqualTo("Title of board")
+                view.config.assert().isEqualTo(mapOf("kind" to "dashboard", "panels" to emptyList<Any>()))
+                view.source.assert().isEqualTo(SystemViewSource.STORED)
+                view.version.assert().isEqualTo(3)
+            }
+            listed.single { it.id == "future" }.config["kind"].assert().isEqualTo("kanban")
+            // The revision is the hash of the content, a stored view's as a configured one's.
+            listed.single { it.id == "kept" }.revision.assert()
+                .isEqualTo(SystemViews.of("other-id", "orders", "Title of kept", RECORD_MAP).revision)
+            listed.forEach { view ->
+                views.systemView("t1", "app", view.id).assert().describedAs(view.id).isEqualTo(view)
+            }
         }
-        listed.map { it.id }.assert().containsExactly("kept")
-        val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-        warnings.assert().hasSize(2)
-        warnings[0].assert().contains("[system:x] of app is not a valid system view")
-        warnings[1].assert().contains("[null] of app is not a valid system view")
+
+    @Test
+    fun `every stored view should be listed, however many there are`(): Unit = runBlocking {
+        val ids = (1..1001).map { "view-$it" }
+        val views = systemViews(ids.map { row(it) })
+        views.systemViews("t1", "app").map { it.id }.assert().isEqualTo(ids)
+        views.systemViews("t1", "app", "orders").map { it.id }.assert().isEqualTo(ids)
     }
 
     private companion object {
