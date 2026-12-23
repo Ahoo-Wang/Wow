@@ -147,7 +147,7 @@ useRecordKanban(runtime): RecordKanbanController
 - `spec`／`setKanban(patch)`——草稿里看板视图那一半与改它的命令，一次 `edit` 加至多一次 `apply`，跑不跑与 `setCard` 同一条规矩（`pendingBesides`）；
 - `laneFields`——可作分栏字段的字段（带 `options` 的 `enum`），设置面板列它们；`laneOptions`——草稿分栏字段的全部选项（含收起的），设置面板逐栏开关它们；`maxLanes` 是 `MAX_KANBAN_LANES`。
 
-`useRecordTable().setLayout('kanban')` 在草稿没有 `kanban` 时顺带写上默认的那一份（第一个可作分栏字段的字段，前 `MAX_KANBAN_LANES` 栏），并且总是跑（切进看板视图是另一组问题）；它的每页条数梯子与表格同一套（`pageSizes`），每栏那么多张。（见 test/useRecordKanban.test.tsx）
+`useRecordTable().setLayout('kanban')` 在草稿没有 `kanban` 时顺带写上默认的那一份（第一个可作分栏字段的字段，前 `MAX_KANBAN_LANES` 栏），没有别的待应用修改时当场跑（切进看板视图是另一组问题，不像表格与卡片之间只换画法）；它的每页条数梯子与表格同一套（`pageSizes`），每栏那么多张。（见 test/useRecordKanban.test.tsx）
 
 ## useRecordDetail
 

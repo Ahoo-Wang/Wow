@@ -40,7 +40,7 @@ import {
   RecordPanelPaging,
 } from '../src/ui/dashboard/PanelBodies.js';
 import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
-import type { RecordViewRuntime } from '../src/index.js';
+import type { DataViewDefinition, RecordViewRuntime } from '../src/index.js';
 import { resourcesOf } from './fixtures.js';
 import {
   DEALS,
@@ -347,6 +347,16 @@ describe('an empty kanban with lanes folded away', () => {
     await waitFor(() => expect(announced()).toBe('No deals match'));
   });
 
+  /** A condition edited and not applied, which holds back what comes after. */
+  const holdBack = async () => {
+    await description();
+    fireEvent.click(editorToggle());
+    await addConditions(['Amount']);
+    fireEvent.change(await screen.findByLabelText('Amount value'), {
+      target: { value: '10' },
+    });
+  };
+
   // A layout pressed while a condition waits for Apply asks nothing: the
   // answer on screen is still the one before the press.
   it.each<[string, string, () => unknown, string[]]>([
@@ -370,14 +380,15 @@ describe('an empty kanban with lanes folded away', () => {
       () => open(filtered, folded, words, manyStagesDefinition()),
       ['Nothing to show', SAID, 'Nothing to show'],
     ],
+    [
+      "leaves them out over a folded kanban's answer",
+      'Cards',
+      () => open(filtered, folded, words, manyStagesDefinition()),
+      ['Nothing to show', SAID, 'Nothing to show'],
+    ],
   ])('%s, %s pressed and not run', async (_name, press, opened, said) => {
     opened();
-    await description();
-    fireEvent.click(editorToggle());
-    await addConditions(['Amount']);
-    fireEvent.change(await screen.findByLabelText('Amount value'), {
-      target: { value: '10' },
-    });
+    await holdBack();
 
     const layout = screen.getByRole('button', { name: press });
     fireEvent.click(layout);
@@ -386,6 +397,40 @@ describe('an empty kanban with lanes folded away', () => {
     expect(layout.getAttribute('aria-pressed')).toBe('true');
     expect(editorToggle().textContent).toContain('not applied');
     expect([title(), await description(), announced()]).toEqual(said);
+  });
+
+  it("keeps the host's words over an answer that folded nothing, another lane field chosen and not run", async () => {
+    const base = dealsDefinition();
+    const priority: DataViewDefinition['fields'][number] = {
+      name: 'priority',
+      label: 'Priority',
+      kind: 'enum',
+      options: [{ value: 'P1', label: 'Urgent' }],
+    };
+    open(
+      dealsKanban,
+      [],
+      words,
+      dealsDefinition({ fields: [...base.fields, priority] }),
+    );
+    await holdBack();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Kanban settings' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Lanes by' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Priority' }),
+    );
+    await settle();
+
+    expect(editorToggle().textContent).toContain('not applied');
+    expect([title(), await description(), announced()]).toEqual([
+      words.emptyTitle,
+      words.emptyDescription,
+      words.emptyTitle,
+    ]);
   });
 
   it('says so in an embedded view', async () => {
