@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -113,7 +114,8 @@ class CommitTimeReadsTest {
         listOf("a", "b", "c").forEach { insert(it, Date(started)) }
         assertThrows<MigrationException> { source.unplaced(order, 2, emptySet()) }.message.assert().isEqualTo(
             "More than 2 9.x streams of example-service.order, 9.x stream s-a among them, record a createTime that is " +
-                "no number or an _id that is no text, as 9.x writes them: correct them in the 9.x store.",
+                "no number or an _id that is no text, as 9.x writes them: correct them in the 9.x store, or read them " +
+                "all with a pageSize above their number.",
         )
         source.unplaced(order, 2, setOf("a")).map { it.id }.assert().containsExactlyInAnyOrder("s-b", "s-c")
     }
@@ -131,7 +133,57 @@ class CommitTimeReadsTest {
         coverage().check(order).also {
             it.missing.assert().isEqualTo(0)
             it.instances.assert().isEqualTo(2)
+            it.streams.assert().isEqualTo(2)
         }
+        insert("number", started + 1, streamId = 5)
+        assertThrows<MigrationException> { runBlocking { importer().tailOnce(order) } }.message.assert().isEqualTo(
+            "A 9.x stream has the _id 5 (Integer), no text, as 9.x writes it: correct it in the 9.x store.",
+        )
+    }
+
+    @Test
+    fun `a stream read apart is held to the check's end, counted once, and moves no checkpoint`(): Unit = runBlocking {
+        importer().importAll(order)
+        insert("placed", started + 1, streamId = ObjectId())
+        insert("ahead", Date(started + 9_000_000))
+        importer().tailOnce(order)
+        checkpoints.load().of(order)!!.tailedTo!!.assert().isLessThan(started + 9_000_000)
+        // Committed since the tail's pass, which the next one reads: the check ends before it.
+        insert("later", started + 5_000, streamId = ObjectId())
+        insert("later-date", Date(started + 5_000))
+        coverage().check(order).also {
+            it.missing.assert().isEqualTo(0)
+            it.streams.assert().isEqualTo(1)
+        }
+        importer().tailOnce(order)
+        listOf("placed", "ahead", "later", "later-date").forEach { versionsOf(it).assert().containsExactly(1) }
+    }
+
+    /** The parser reads an id that is no text as the empty one, and one mongosh made as its text. */
+    @Test
+    fun `an excluded id is left out however it is stored, and another that is no text is refused`(): Unit = runBlocking {
+        val hex = "65f0c0c0c0c0c0c0c0c0c0c0"
+        val exclusions = listOf(RefusedIds.EMPTY, hex).map {
+            Exclusion(aggregate = "example-service.order", reason = "Broken", stream = it)
+        }
+        val plan = MigrationPlan(NineXExample.map.copy(excluded = exclusions), NineXExample.manifest)
+        importer(plan).importAll(order)
+        insert("later", started + 1)
+        listOf(null, 5, true, Date(1), ObjectId(hex)).forEach { stored ->
+            insert("changed", started + 2.5)
+            streams.updateOne(Filters.eq("_id", "s-changed"), Updates.set("aggregateId", stored))
+            importer(plan).tailOnce(order)
+            versionsOf("later").assert().containsExactly(1)
+            coverage(plan).check(order).missing.assert().isEqualTo(0)
+            source.changedSince(order, started, plan.excludedIds(order)).keys.map { it.id }.assert()
+                .containsExactly("later")
+            streams.deleteOne(Filters.eq("_id", "s-changed"))
+        }
+        insert("changed", started + 2)
+        streams.updateOne(Filters.eq("_id", "s-changed"), Updates.set("aggregateId", 5))
+        assertThrows<MigrationException> { source.changedSince(order, started, emptySet()) }.message.assert().isEqualTo(
+            "9.x stream s-changed has the aggregateId 5 (Integer), no text, as 9.x writes it: correct it in the 9.x store.",
+        )
     }
 
     @Test
@@ -154,8 +206,9 @@ class CommitTimeReadsTest {
         listOf<Pair<Any?, Any?>>(
             1 to null,
             1 to "2026",
+            1 to started + 9_000.5,
             "3" to started + 2,
-            2.5 to started + 2
+            2.5 to started + 2,
         ).forEach { (version, at) ->
             insert("changed", at, version)
             importer(excluding).tailOnce(order)

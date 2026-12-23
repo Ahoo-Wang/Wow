@@ -164,7 +164,8 @@ internal class ImportCoverage(
             }
         }
         val unplaced = blocking { source.unplaced(aggregate, options.pageSize, excluded) }
-        unplaced.forEach(::keep)
+            .filter { it.createTime <= to }.associateBy { it.id }
+        unplaced.values.forEach(::keep)
         var streams = unplaced.size.toLong()
         var after: NineXPosition? = null
         while (true) {
@@ -173,7 +174,7 @@ internal class ImportCoverage(
             if (page.isEmpty()) {
                 break
             }
-            streams += page.size
+            streams += page.count { it.id !in unplaced }
             page.forEach(::keep)
             if (page.size < read.size || read.size < options.pageSize) {
                 break

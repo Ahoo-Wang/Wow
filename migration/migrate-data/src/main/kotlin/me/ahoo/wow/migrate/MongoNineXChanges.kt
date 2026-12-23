@@ -23,8 +23,10 @@ import me.ahoo.wow.migrate.NineXMongoFields.CREATE_TIME
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
+import org.bson.BsonType
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 
 /** The streams committed at or after [from], or after [after] when it is given, up to [until]'s commit time. */
@@ -41,8 +43,8 @@ internal val PLACED: Bson =
     Filters.and(Filters.gte(CREATE_TIME, Double.NEGATIVE_INFINITY), Filters.lt(CREATE_TIME, Double.POSITIVE_INFINITY))
 
 /**
- * The others: MongoDB compares a number with numbers alone. An array of numbers is held by its members, so one of old
- * numbers alone is not found: a query for arrays would read the whole collection.
+ * The others: MongoDB compares a number with numbers alone. It holds an array by its members, so one with an old number
+ * is not found unless another member is a current one or an infinity: a query for arrays would read the whole collection.
  */
 private val UNTIMED: Bson = Filters.or(
     Filters.not(Filters.gte(CREATE_TIME, Double.NEGATIVE_INFINITY)),
@@ -55,18 +57,44 @@ private val UNTIMED: Bson = Filters.or(
  */
 internal val UNPLACED: Bson = Filters.or(UNTIMED, Filters.not(Filters.gte(ID, "")))
 
-/** [document], a 9.x stream or a part of one, as JSON; a value that has no JSON is refused by the stream's name. */
-internal fun nodeOf(document: Document): JsonNode = try {
-    NineXBson.toNode(document)
-} catch (unsupported: MigrationException) {
-    throw MigrationException("9.x stream ${document[ID]}: ${unsupported.message}")
+/**
+ * [document], a 9.x stream or a part of one, as JSON. An id that is no text, but for the one mongosh gives, or a value
+ * that has no JSON is refused by the stream's name.
+ */
+internal fun nodeOf(document: Document): JsonNode {
+    val stream = "9.x stream ${textOf(document[ID], ID, "A 9.x stream")}"
+    return try {
+        NineXBson.toNode(document)
+    } catch (unsupported: MigrationException) {
+        throw MigrationException("$stream: ${unsupported.message}")
+    }
 }
 
-/** Every stream but those of the [excluded] ids; a stream that records no id is of the empty one. */
-internal fun butOf(excluded: Set<String>): Bson = when {
-    excluded.isEmpty() -> Filters.empty()
-    "" in excluded -> Filters.nin(AGGREGATE_ID, excluded + null)
-    else -> Filters.nin(AGGREGATE_ID, excluded)
+/** The id [value] at [field] of [subject], as [NineXStream.parse] reads it, empty for none; any other type is refused. */
+private fun textOf(value: Any?, field: String, subject: String): String = when (value) {
+    null -> ""
+    is String -> value
+    is ObjectId -> value.toHexString()
+    else -> throw MigrationException(
+        "$subject has the $field $value (${value.javaClass.simpleName}), no text, as 9.x writes it: correct it in the " +
+            "9.x store.",
+    )
+}
+
+/**
+ * Every stream but those of the [excluded] ids, each as [NineXStream.parse] reads it: an id that is no text, or none at
+ * all, is the empty one, and one mongosh made is its hexadecimal text.
+ */
+internal fun butOf(excluded: Set<String>): Bson {
+    val ids = excluded + excluded.filter(ObjectId::isValid).map(::ObjectId)
+    return when {
+        excluded.isEmpty() -> Filters.empty()
+        "" in excluded -> Filters.and(
+            Filters.or(Filters.gt(AGGREGATE_ID, ""), Filters.type(AGGREGATE_ID, BsonType.OBJECT_ID)),
+            Filters.nin(AGGREGATE_ID, ids),
+        )
+        else -> Filters.nin(AGGREGATE_ID, ids)
+    }
 }
 
 /** [NineXEventSource.changedSince] over a 9.x event stream [collection]. */
@@ -86,9 +114,10 @@ internal class MongoNineXChanges(private val collection: MongoCollection<Documen
             ),
         ).allowDiskUse(true).associate { group ->
             val instance = group.get(ID, Document::class.java)
+            val subject = "9.x stream ${group.get("last", Document::class.java)[ID]}"
             val id = NineXAggregateId(
-                instance.getString(AGGREGATE_ID).orEmpty(),
-                instance.getString(TENANT_ID).orEmpty(),
+                textOf(instance[AGGREGATE_ID], AGGREGATE_ID, subject),
+                textOf(instance[TENANT_ID], TENANT_ID, subject),
             )
             id to changeOf(id, group)
         }

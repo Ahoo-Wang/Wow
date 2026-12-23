@@ -429,7 +429,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             throw MigrationException(
                 "More than $limit 9.x streams of $aggregate, 9.x stream ${streams.minOf { it.id }} among them, record a " +
                     "$CREATE_TIME that is no number or an $ID that is no text, as 9.x writes them: correct them in the " +
-                    "9.x store.",
+                    "9.x store, or read them all with a pageSize above their number.",
             )
         }
         return streams
