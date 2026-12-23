@@ -85,27 +85,6 @@ const NEEDS = {
   'previous-year': [WindowFunctions.PREVIOUS],
 } as const;
 
-/**
- * How many hidden metrics `compileAnalysis` may still add without exceeding
- * the query's `maxMetrics` ceiling (the capability's limit and Wow's own
- * `MAX_METRICS`), after the config's own metrics, the currency companions,
- * and a per-group top-N rank metric are counted (#8014).
- */
-export function hiddenMetricRoom(
-  config: Pick<AnalysisViewConfig, 'metrics' | 'top'>,
-  companionCount: number,
-  maxMetrics?: number,
-): number {
-  const ceiling = Math.min(
-    maxMetrics ?? Number.POSITIVE_INFINITY,
-    AGGREGATION_LIMITS.MAX_METRICS,
-  );
-  return Math.max(
-    0,
-    ceiling - config.metrics.length - companionCount * 2 - (config.top ? 1 : 0),
-  );
-}
-
 interface PlannedServerLine {
   line: DerivedSeries;
   order: FieldSort;

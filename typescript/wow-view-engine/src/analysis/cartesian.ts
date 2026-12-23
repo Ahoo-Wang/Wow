@@ -193,10 +193,10 @@ export function shapeCartesian(
 ): CartesianData {
   const byX = new Map<unknown, Record<string, number | null>>();
   // A histogram the source filled itself (`dense`) answers an empty bucket
-  // with counts 0 and value metrics null: what adds is a known 0 there,
-  // filled and named so (Q14), as a hole the kernel places itself is —
-  // unless the projection wrote that null (`answeredEmpty`). What does not
-  // add stays no number. Asked to leave gaps, nothing is filled.
+  // with counts 0 and value metrics null: a sum that read no records is a
+  // known 0 there (`answeredEmpty`), filled and named so (Q14), as a hole
+  // the kernel places itself is. Any other null is no number. Asked to leave
+  // gaps, nothing is filled.
   const answered = spec.missing === 'gap' ? () => false : answeredEmpty(config);
   const read = metricReader(config, numericMetrics);
   const emptyAt = new Map<unknown, Set<string>>();

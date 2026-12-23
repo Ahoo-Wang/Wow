@@ -523,8 +523,9 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
             EqualFilter(SCORE, 1.14) to 2L,
             EqualFilter(SCORE, 20.0 / 7) to 2L,
             InFilter(SCORE, listOf(1.14, 20.0 / 7)) to 4L,
-            GreaterThanFilter(SCORE, 1.14) to 2L,
-            LessThanFilter(SCORE, 20.0 / 7) to 2L,
+            // On the side where a misread operand counts the records that hold the number itself.
+            GreaterThanFilter(SCORE, 20.0 / 7) to 0L,
+            LessThanFilter(SCORE, 1.14) to 0L,
         ).forEach { (filter, count) -> doubles.count(filter).assert().describedAs("$filter").isEqualTo(count) }
         Unit
     }

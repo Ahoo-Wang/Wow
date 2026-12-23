@@ -64,7 +64,6 @@
     "typescript/wow-client/src/queries.ts": 629,
     "typescript/wow-client/src/wire.ts": 623,
     "typescript/wow-generator/src/manifest/schemaTypes.ts": 947,
-    "typescript/wow-view-engine/src/analysis/compile.ts": 610,
     "typescript/wow-view-engine/src/analysis/drill.ts": 681,
     "typescript/wow-view-engine/src/analysis/metricCard.ts": 664,
     "typescript/wow-view-engine/src/filter/time.ts": 601,
