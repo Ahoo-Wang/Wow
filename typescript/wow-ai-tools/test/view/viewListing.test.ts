@@ -22,6 +22,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   type ViewInstance,
+  type ViewPermissions,
   type ViewStore,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
@@ -41,6 +42,14 @@ const saved = (id: string, definitionId = 'orders'): ViewInstance => ({
   config: recordConfig(),
 });
 
+const allowed: ViewPermissions = {
+  createPersonal: true,
+  createShared: true,
+  editSystem: false,
+  reorder: true,
+  setDefault: true,
+};
+
 async function setup({
   more = [],
   broken = [],
@@ -49,6 +58,7 @@ async function setup({
   isDown = false,
   state,
   maxOutputBytes,
+  permissions,
 }: {
   more?: readonly string[];
   /** Definitions before the sound ones whose source nobody registered. */
@@ -58,8 +68,12 @@ async function setup({
   isDown?: boolean;
   state?: object;
   maxOutputBytes?: number;
+  permissions?: (definitionId: string) => ViewPermissions;
 } = {}) {
-  const store: ViewStore = new MemoryViewStore({ instances });
+  const store: ViewStore = new MemoryViewStore({
+    instances,
+    ...(permissions ? { permissions } : {}),
+  });
   if (isDown)
     vi.spyOn(store, 'list').mockRejectedValue(
       new Error('no route to 10.0.0.7'),
@@ -223,15 +237,14 @@ describe('catalog_discover, scope views', () => {
   });
 
   it('says that a definition is not known, rather than that it has no views', async () => {
-    const run = await setup();
     // A host's store may know the permissions of its own definitions alone.
-    const permissions = vi
-      .spyOn(MemoryViewStore.prototype, 'permissions')
-      .mockImplementation(id => {
-        throw new Error(`No permissions of ${id}.`);
-      });
+    const run = await setup({
+      permissions: id => {
+        if (id !== 'orders') throw new Error(`No permissions of ${id}.`);
+        return { ...allowed };
+      },
+    });
     const out = await run('catalog_discover', { ...VIEWS, definitionId: 'x' });
-    permissions.mockRestore();
     expect(out.views).toEqual([]);
     expect(out.viewListing).toEqual({
       failed: [{ definitionId: 'x', code: 'view.definition.not-found' }],
