@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { aggregationRules } from './conformance/aggregationRules';
 import { filterRules } from './conformance/filterRules';
@@ -29,6 +30,42 @@ const RULES: ConformanceRule[] = [
   ...pagingRules,
   ...serverRules,
 ];
+
+const REPOSITORY = new URL('../../../../', import.meta.url);
+const QUERY_API = 'api/query-api/src/main/kotlin/me/ahoo/wow/api/query/';
+
+/**
+ * Where Wow states these rules. A file that comes in here goes into
+ * `ci-scope.mjs` too, so that a change of it runs this test.
+ */
+const SOURCES = [
+  ...readdirSync(new URL(QUERY_API, REPOSITORY))
+    .filter(name => name.endsWith('.kt'))
+    .map(name => `${QUERY_API}${name}`),
+  'backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoMatchCompiler.kt',
+  'core/spi/src/main/kotlin/me/ahoo/wow/spi/json/query/FilterExpressionJson.kt',
+  'edge/http/src/main/kotlin/me/ahoo/wow/http/query/QueryBodies.kt',
+  'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QuerySchemaTypes.kt',
+  'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QuerySemanticType.kt',
+  'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QueryViolation.kt',
+].map(path =>
+  readFileSync(new URL(path, REPOSITORY), 'utf8')
+    // A message written over two lines is one.
+    .replace(/" \+\s*"/g, ''),
+);
+
+/**
+ * Whether Wow says `message`, whatever the values in it are called there. Any
+ * of the sources will do: a rule dropped in one stays green while another says
+ * the same, and where a rule's `source` points is not compared (#10520).
+ */
+function stated(message: string): boolean {
+  const fixed = message
+    .split(/\$\{[^}]*\}|\$\w+/)
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(fixed.join('[^\\n]*?'));
+  return SOURCES.some(source => pattern.test(source));
+}
 
 describe('Wow query conformance', () => {
   const mirrored = RULES.filter(rule => rule.violate);
@@ -54,6 +91,15 @@ describe('Wow query conformance', () => {
       ]);
     for (const [, sources] of byMessage)
       expect(new Set(sources).size).toBe(sources.length);
+  });
+
+  it('quotes every rule as Wow states it today', () => {
+    // A rule Wow dropped or reworded: change its entry, and the builder that
+    // mirrors it.
+    expect(
+      RULES.filter(rule => !stated(rule.wow)).map(rule => identity(rule)),
+    ).toEqual([]);
+    expect(stated('$operator values cannot be blank.')).toBe(false);
   });
 
   it('gives a reason for every rule it does not exercise', () => {

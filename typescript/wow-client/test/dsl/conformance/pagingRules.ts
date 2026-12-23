@@ -42,13 +42,13 @@ export const pagingRules: ConformanceRule[] = [
 
   // ---- Sort / Projection ------------------------------------------------
   {
-    wow: 'Query field is invalid: [$path]. (Sort.field)',
+    wow: 'Query field is invalid: [$path].',
     source: 'wow-api Queryable.kt Sort(field: QueryField, …)',
     violate: () => asc('9 not a path'),
     throws: 'Query field is invalid: [9 not a path].',
   },
   {
-    wow: 'Query field is invalid: [$path]. (Projection.include/exclude)',
+    wow: 'Query field is invalid: [$path].',
     source:
       'wow-api Queryable.kt Projection(include/exclude: List<QueryField>)',
     violate: () => projection({ include: ['9 not a path'] }),
@@ -56,8 +56,8 @@ export const pagingRules: ConformanceRule[] = [
   },
 
   {
-    wow: 'Unsupported aggregation expression: ${expression::class.java.name}.',
-    source: 'wow-api AggregationQuery.kt requireValidExpressions',
+    wow: 'Unknown type [${jackson.typeId}]',
+    source: 'wow-http QueryBodies.kt',
     violate: () =>
       aggregation.query({
         metrics: anyMetrics(aggregation.sum({ type: 'WINDOW' } as never, 'm')),

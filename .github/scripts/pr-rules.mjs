@@ -137,13 +137,16 @@ export function review({ files, body, bot }, version) {
   const needed = said.some(words => /^quick [0-9a-f]+,? 0*[1-9]/.test(words))
     ? 'deep'
     : level;
-  // The reader is gone by the time a patrol asks what was found: each line that
-  // counts something says where the report is.
-  const linked = said.every(
-    words =>
-      !Number(READ.exec(words)?.[2] ?? 0) ||
-      /https:\/\/\S+|\bbelow\b/.test(words),
-  );
+  // The reader is gone by the time a patrol asks what was found, and 0 findings
+  // do not tell what was read from what was not: a line that counts something,
+  // and every one of a deep review, says where the report is.
+  const linked = said.every(words => {
+    const [, read, count = 0] = READ.exec(words) ?? [];
+    return (
+      (read !== 'deep' && !Number(count)) ||
+      /https:\/\/\S+|\bbelow\b/.test(words)
+    );
+  });
   const lowered = new RegExp(`^none,? (${LOWERED.join('|')})([.:]|$)`);
   const verdict =
     linked &&
@@ -177,12 +180,12 @@ export function review({ files, body, bot }, version) {
             needed === level
               ? 'Once somebody who did not write it has read it, the body carries:'
               : 'Its quick review found something of medium or above, so a deep one follows, and the body then carries:',
-            `Review: ${needed} <commit> <findings of medium or above> <link to the report, or "below", when there are any>`,
+            `Review: ${needed} <commit> <findings of medium or above> <link to the report, or "below"${needed === 'deep' ? '' : ', when there are any'}>`,
             'A change that is nothing but a move, a rename or comments carries one of these instead:',
             ...LOWERED.map(reason => `Review: none ${reason}`),
           ]
         : [
-            'Its review found something of medium or above. Each line that counts a finding ends with the link to the report on the pull request, or with "below" when the report stands in the body: nobody can ask the reader later.',
+            'The line of a deep review, at 0 findings too, and any line that counts one of medium or above, ends with the link to the report on the pull request, or with "below" when the report stands in the body: nobody can ask the reader later what was read.',
             `Review: ${given ?? needed} <commit> <findings of medium or above> <link>`,
           ],
   }[verdict].join('\n');
