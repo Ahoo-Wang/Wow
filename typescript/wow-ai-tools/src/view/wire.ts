@@ -17,6 +17,8 @@ export {
   DeletionState as DeletionStates,
   DerivedExpressionType as DerivedExpressionTypes,
   FilterOperator as FilterOperators,
+  SearchMode as SearchModes,
   SortDirection as SortDirections,
+  StringComparison as StringComparisons,
   WindowFunction as WindowFunctions,
 } from '@ahoo-wang/wow-client/dsl';

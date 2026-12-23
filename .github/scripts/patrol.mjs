@@ -10,11 +10,11 @@ import { readProjectVersion } from './project-version.mjs';
 import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 // Opens the patrol's issue when one is due, with the pull requests it has to
-// read (CONTRIBUTING.md, "How the rules correct themselves"). Which paths hold
-// a check or a limit, and which review a change asks for, only pr-rules.mjs
-// says. The issue names pull requests by number alone: their titles are text
-// that others wrote. Its table says what came of the changes since the last
-// patrol, under the rows of the patrols before.
+// read (.github/RULES.md). Which paths hold a check or a limit, and which
+// review a change asks for, only pr-rules.mjs says. The issue names pull
+// requests by number alone: their titles are text that others wrote. Its table
+// says what came of the changes since the last patrol, under the rows of the
+// patrols before.
 //
 //   [GH_REPO=<owner/repo>] node .github/scripts/patrol.mjs [--dry-run]
 //
@@ -29,15 +29,15 @@ import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 export const RESULTS = {
   heading: 'What came of it',
   head: [
-    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again |',
-    '|---|---|---|---|---|---|',
+    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again | Published main code grew by | Pages grew by |',
+    '|---|---|---|---|---|---|---|---|',
   ],
-  first: '| 2026-12-19 | 209 | - | - | 66% | 32% |',
+  first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -1,075 |',
 };
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
-  /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
+  /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|RULES|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
 
 /** Limits, the scripts that hold most of them, and the lists of exceptions from a check. */
 const LIMIT =
@@ -52,7 +52,7 @@ const answering = (before, since) => [
   'Run the search that was written down for each.',
   'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
   `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
-  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
+  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?`,
   'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
 ];
 
@@ -61,13 +61,18 @@ export const isCode = title =>
   isFix(title) || /^(?:feat|perf|refactor)(?:\([^)]*\))?!?:/.test(title);
 
 /**
- * The row of these changes in the table of results. `runs` are the runs of
+ * The row of these changes in the table of results: of the changes of code, but
+ * for the lines, which are the net of all but a bot's. `runs` are the runs of
  * ci.yml for pull requests, each `[branch, commit, conclusion, attempt]`.
  * GitHub keeps the conclusion of the last attempt alone, so a second attempt
  * stands for a failure; a job that failed in a run which the next push then
  * cancelled is not seen.
  */
 export function results(since, changes, runs) {
+  const lines = of => {
+    const sum = changes.reduce((all, change) => all + change[of], 0);
+    return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
+  };
   const code = changes.filter(({ title }) => isCode(title));
   const read = code.filter(({ findings }) => findings !== undefined);
   const heads = new Map(
@@ -100,6 +105,8 @@ export function results(since, changes, runs) {
       seen.filter(commits => [...commits.values()].includes(true)),
       seen,
     ),
+    lines('grown'),
+    lines('pages'),
   ].join(' | ')} |`;
 }
 
@@ -172,6 +179,9 @@ export function patrol({
         title,
         headRefName,
         ...review({ files, body, bot: false }, version),
+        pages: files
+          .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
+          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
         breaking: labels.some(({ name }) => name === 'breaking-change'),
         touches: pattern => files.some(file => pattern.test(file.filename)),
       };
@@ -219,7 +229,7 @@ export function patrol({
     '```bash',
     `gh pr list --state merged --base main --limit 1000 --search '${merged} fix in:title'`,
     '```\n',
-    'What to do with them is in CONTRIBUTING.md, "How the rules correct themselves". Answer each question in its place here, in this text and not in a comment. What the owner has to decide goes into "Ask the owner" issues, at most three, linked here at the top. Then close this as completed: it is the record, and the next patrol counts from the day this was opened.',
+    'What to do with them is in .github/RULES.md. Answer each question in its place here, in this text and not in a comment. What the owner has to decide goes into "Ask the owner" issues, at most three, linked here at the top. Then close this as completed: it is the record, and the next patrol counts from the day this was opened.',
     ...answering(done.slice(-2), since).map(
       (how, n) =>
         `\n## ${PATROL.questions[n]}\n\n${how}\n\n${PATROL.unanswered}`,

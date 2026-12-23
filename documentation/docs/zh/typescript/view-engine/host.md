@@ -352,7 +352,7 @@ const wording = {
 export const ENGINE_WORDS = { ...zhCN, ...wording };
 ```
 
-消息键是公开的：补丁版本不会重命名或删除任何一个。
+消息键是公开的：从 10.0.0 起，只有主版本才会重命名或删除其中一个。
 
 ## 测试接线 {#testing}
 

@@ -57,6 +57,7 @@ import {
   type ServiceRegistry,
   toolError,
 } from './serviceRegistry.js';
+import { SentWrites } from './sentWrites.js';
 import {
   buildRouteConfirmationPrompt,
   buildRouteUnavailablePrompt,
@@ -323,6 +324,8 @@ export function createWowServiceRouteTool(
     };
   };
 
+  const writes = new SentWrites();
+
   return defineConfirmedTool<ToolJsonObject, ValidatedRoute, FrozenRoute>({
     name: 'wow_service_route',
     title: 'Call Wow Service Route',
@@ -459,50 +462,70 @@ export function createWowServiceRouteTool(
               : { textNumbers: endpoint.endpoint.routeNumbers }),
           },
         );
-        const requestId = newRequestId();
-        const rawData = await routesClient.call(
-          checked.resolved.context.name,
-          checked.resolved.route.name,
-          {
-            ...(checked.pathParams === undefined
-              ? {}
-              : { path: checked.pathParams }),
-            ...(checked.query === undefined ? {} : { query: checked.query }),
-            ...(checked.body === undefined ? {} : { body: checked.body }),
-          },
-          { signal: ctx.signal, requestId },
-        );
+        const call = async (requestId: string): Promise<ToolJsonObject> => {
+          const rawData = await routesClient.call(
+            checked.resolved.context.name,
+            checked.resolved.route.name,
+            {
+              ...(checked.pathParams === undefined
+                ? {}
+                : { path: checked.pathParams }),
+              ...(checked.query === undefined ? {} : { query: checked.query }),
+              ...(checked.body === undefined ? {} : { body: checked.body }),
+            },
+            { signal: ctx.signal, requestId },
+          );
 
-        const redacted =
-          rawData === undefined
-            ? null
-            : redactToolValue(toToolJsonValue(rawData));
-        const envelope: ToolJsonObject = {
-          ok: true,
-          service: checked.service,
-          context: checked.resolved.context.name,
-          route: checked.resolved.route.name,
-          method: checked.resolved.route.route.method,
-          requestId,
-          data: redacted,
-          outputTruncated: false,
+          const redacted =
+            rawData === undefined
+              ? null
+              : redactToolValue(toToolJsonValue(rawData));
+          const envelope: ToolJsonObject = {
+            ok: true,
+            service: checked.service,
+            context: checked.resolved.context.name,
+            route: checked.resolved.route.name,
+            method: checked.resolved.route.route.method,
+            requestId,
+            data: redacted,
+            outputTruncated: false,
+          };
+          if (jsonByteLength(envelope) <= maxBytes) {
+            return envelope;
+          }
+          return {
+            ok: true,
+            service: checked.service,
+            context: checked.resolved.context.name,
+            route: checked.resolved.route.name,
+            method: checked.resolved.route.route.method,
+            requestId,
+            data: truncateTextToBudget(
+              JSON.stringify(redacted),
+              Math.max(256, maxBytes - 512),
+            ),
+            outputTruncated: true,
+          };
         };
-        if (jsonByteLength(envelope) <= maxBytes) {
-          return envelope;
-        }
-        return {
-          ok: true,
-          service: checked.service,
-          context: checked.resolved.context.name,
-          route: checked.resolved.route.name,
-          method: checked.resolved.route.route.method,
-          requestId,
-          data: truncateTextToBudget(
-            JSON.stringify(redacted),
-            Math.max(256, maxBytes - 512),
-          ),
-          outputTruncated: true,
-        };
+        // A read has no outcome to lose.
+        if (checked.resolved.route.route.method === 'GET')
+          return await call(newRequestId());
+        return await writes.send({
+          kind: 'route',
+          identity: {
+            conversation: ctx.conversationId,
+            service: checked.service,
+            route: checked.resolved.key,
+            pathParams: checked.pathParams,
+            query: checked.query,
+            body: checked.body,
+          },
+          signal: ctx.signal,
+          call: async requestId => ({
+            output: await call(requestId),
+            decided: true,
+          }),
+        });
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal)),

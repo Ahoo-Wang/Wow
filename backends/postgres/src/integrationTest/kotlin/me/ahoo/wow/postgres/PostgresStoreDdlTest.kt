@@ -263,7 +263,7 @@ class PostgresStoreDdlTest {
         assertThrows<IllegalStateException> { validating().createTable("order") }.message.assert().contains(
             "The log table $base of order in $context has no record in wow_log_aggregate",
             "ddl validate could not write it",
-            "Grant INSERT on wow_log_aggregate, or insert its record: ('$context', 'order', '$base').",
+            "Grant the store's account INSERT on wow_log_aggregate: the store then writes the record itself.",
         )
         PostgresEventLog(dataSource, context, PARTITIONS).createTable("order")
         validating().createTable("order")
@@ -287,7 +287,7 @@ class PostgresStoreDdlTest {
                 .contains(
                     "The timer table $base of order in $context has no record in wow_timer_aggregate",
                     "ddl validate could not write it",
-                    "Grant INSERT on wow_timer_aggregate, or insert its record: ('$context', 'order', '$base').",
+                    "Grant the store's account INSERT on wow_timer_aggregate: the store then writes the record itself.",
                 )
             PostgresTimerStore(dataSource, context).find(owner, "first")
             PostgresTimerStore(account, context, ddl = Ddl.VALIDATE).also { it.createSchema() }

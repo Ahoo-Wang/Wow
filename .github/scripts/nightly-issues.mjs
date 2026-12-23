@@ -9,8 +9,7 @@ import { testedInFull } from './ci-run.mjs';
 import { fetchJson, fetchPages, JOBS_PER_PAGE } from './release-admission.mjs';
 
 // What failed though no change explains it opens an issue by itself
-// (CONTRIBUTING.md, "How the rules correct themselves"), labelled
-// `nightly-failure`:
+// (.github/RULES.md), labelled `nightly-failure`:
 //
 // - `Nightly: <workflow> failed`, for a workflow that nightly.yml dispatches:
 //   it went red on main, or left no finished run though main had moved. A

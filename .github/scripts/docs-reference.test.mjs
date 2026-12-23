@@ -278,6 +278,7 @@ test('a failed check names the pages, their sources and the command that fixes t
       'They are generated from: api/manifest/src/main/kotlin/me/ahoo/wow/manifest/FrameworkErrors.kt, api/manifest/src/test/resources/framework-errors.json, api/query-api/src/main/kotlin/me/ahoo/wow/api/query/QueryErrorCodes.kt.',
       'Fix: run `pnpm docs:reference` (or `node .github/scripts/docs-reference.mjs --write`) and commit those pages',
       'with the change to their sources.',
+      'Read what changed first: a line you did not mean is a defect to find, not a page to commit. Name the others in the description.',
     ].join('\n'),
   );
 });

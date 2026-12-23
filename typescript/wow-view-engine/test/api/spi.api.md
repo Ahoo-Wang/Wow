@@ -2706,6 +2706,23 @@ type SeriesExtremes = Record<string, {
 }>;
 
 // @public
+export function settleAction(send: (options: {
+    signal: AbortSignal;
+}) => Promise<unknown>, options: {
+    timeout?: number;
+    signal: AbortSignal;
+    onError?: (error: unknown) => void;
+}): Promise<SettledAction>;
+
+// @public
+export type SettledAction = {
+    kind: 'done';
+} | {
+    kind: 'failed' | 'refused' | 'unknown';
+    reason: string;
+};
+
+// @public
 export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';
 
 // @public

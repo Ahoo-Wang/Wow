@@ -6,10 +6,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { handWriteProblems } from './docs-hand-writes.mjs';
 import { trackedFiles } from './docs-layout.mjs';
 import { blocks, isSampled } from './docs-samples.mjs';
 
-// Four checks of the documentation that read only tracked files:
+// Five checks of the documentation that read only tracked files:
 //
 // - The English and Chinese sites are one structure: the same pages, and in
 //   each page the same headings by level and the same code blocks by
@@ -26,6 +27,8 @@ import { blocks, isSampled } from './docs-samples.mjs';
 //   sorted unique terms and Chinese translations, and every relative link and
 //   heading anchor in a glossary definition resolves to a real page and heading
 //   in both locales.
+// - No page and no printed message tells anybody to write to Wow's data by
+//   hand, but the few docs-hand-writes.mjs lists.
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SITE = 'documentation/docs/';
@@ -501,10 +504,11 @@ if (
       .flatMap(path => configProblems(path, read(path), known)),
     ...sidebarSymbolProblems(files, sidebars),
     ...glossaryProblems(sitePages),
+    ...handWriteProblems(files, read),
   ];
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
   console.log(
-    `The documentation's locales and configuration keys agree (${site.length} pages)`,
+    `The documentation's locales and configuration keys agree, and nothing tells to write to Wow's data by hand (${site.length} pages)`,
   );
 }

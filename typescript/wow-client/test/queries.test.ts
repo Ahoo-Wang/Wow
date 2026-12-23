@@ -267,11 +267,14 @@ describe('query clients', () => {
   });
 
   it('ends a stream whose error event is no problem with a 500', async () => {
-    stubFetch(() => sseResponse('event:error\ndata:{}\n\n'));
+    const { requests } = stubFetch(() =>
+      sseResponse('event:error\ndata:{}\n\n'),
+    );
     const stream = await new EventQueryClient(PRODUCT, client()).stream({
       filter: filter.eq('aggregateId', 'p1'),
     });
     await expect(readAll(stream)).rejects.toMatchObject({ status: 500 });
+    expect(requests).toHaveLength(1);
   });
 
   it('describes a model, conditionally on the version held', async () => {

@@ -1,4 +1,4 @@
-# Message keys — 2342.
+# Message keys — 2343.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -72,6 +72,7 @@ analysis.percentile.undeclared
 analysis.result.at-limit
 analysis.result.mixed-currency
 analysis.result.more-groups
+analysis.sort.direction-invalid
 analysis.sort.duplicate
 analysis.sort.metric-unsupported
 analysis.sort.requires-group

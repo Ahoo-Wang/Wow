@@ -233,9 +233,10 @@ class NineXWalkTest {
     fun `an import resumes mid-run from its checkpoint, in a file or in the target`() = runBlocking {
         NineXMongoStore.collidable(database, order.name)
         listOf("a" to "t1", "b" to "t1", "b" to "t2", "c" to "t1").forEach { (id, tenant) -> insertOrder(id, tenant) }
-        // As the walk before this one wrote it, a page into the ids that collide: b of t1 imported, b of t2 not.
+        // As the walk before this one wrote it, a page into the ids that collide: b of t1 imported, b of t2 not. It
+        // started after 9.x committed them all, so none is new since.
         val written = """
-            {"format":1,"aggregates":{"example-service.order":{"startedAt":1,"completed":false,
+            {"format":1,"aggregates":{"example-service.order":{"startedAt":4102444800000,"completed":false,
             "ranges":[{"after":{"id":"b","tenantId":"t1"}}]}}}
         """.trimIndent()
         val file = directory.resolve("checkpoints.json").also { Files.writeString(it, written) }
