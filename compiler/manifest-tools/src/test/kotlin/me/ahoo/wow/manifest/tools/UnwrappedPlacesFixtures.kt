@@ -463,11 +463,9 @@ class UpPassedHeard(val sku: String, @param:JsonUnwrapped heard: UpHeard, @JsonU
     fun kept() = kept
 }
 
-/** A write-only member whose own deserializer reads under its name; refused on states and events. */
-data class UpWriteOnlyOwnReader(
-    val sku: String,
-    @JsonUnwrapped
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    @JsonDeserialize(using = UpHomeReader::class)
-    val home: UpHome,
-)
+/** A non-property parameter of a scalar kind that Jackson never unwraps. */
+class UpPassedText(val sku: String, @param:JsonUnwrapped note: String, @JsonUnwrapped val home: UpHome) {
+    private val kept = note
+
+    fun kept() = kept
+}
