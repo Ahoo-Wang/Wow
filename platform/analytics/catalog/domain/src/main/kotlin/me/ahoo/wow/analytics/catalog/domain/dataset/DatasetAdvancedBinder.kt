@@ -71,6 +71,10 @@ internal data class BoundRollup(
 
     fun metricByName(name: String): BoundRollupMetric? = metrics.firstOrNull { it.name == name }
 
+    /** The value the output [name] is null for want of, its key's or its metric's; none for a count, never null. */
+    fun nullFrom(name: String): DatasetExpression.Ref? = keyByName(name)?.ref
+        ?: metricByName(name)?.takeIf { it.function != DatasetRollupFunction.COUNT }?.ref
+
     /** The rollup's output key column holding its source's tenant column, or null when tenantless. */
     fun tenantKeyName(): String? {
         val tenantCol = source.state.tenantColumn ?: return null

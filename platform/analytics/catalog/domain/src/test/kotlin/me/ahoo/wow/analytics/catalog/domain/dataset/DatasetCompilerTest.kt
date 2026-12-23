@@ -22,6 +22,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
@@ -152,18 +156,44 @@ class DatasetCompilerTest {
             .problems.assert().containsExactly("The subject x is not an alias of the sources.")
     }
 
-    /** Each filter operator of the query protocol, rendered with its semantics there (`ClickHouseFilterCompiler`). */
-    @Test
-    fun `filters should mean in the view what the query protocol's filters mean`() {
+    /** Notes joined, as [kind] says, with a rollup of themselves by their note, and filtered by [filter]. */
+    private fun notesFiltered(filter: String, kind: DatasetJoinKind = DatasetJoinKind.INNER): String {
         val notes = DatasetFixtures.analyst(
             "notes",
             listOf(
                 SourceColumn("tenant", "String"),
                 SourceColumn("a", "Int64"),
-                SourceColumn("note", "Nullable(String)")
+                SourceColumn("b", "Nullable(Int64)"),
+                SourceColumn("note", "Nullable(String)"),
             ),
             tenant = "tenant",
         )
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("n", "notes")),
+            subject = "n",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "r",
+                    sourceId = "notes",
+                    groupBy = listOf(DatasetRollupKey("tenant", "r.tenant"), DatasetRollupKey("key", "r.note")),
+                    metrics = listOf(
+                        DatasetRollupMetric("total", DatasetRollupFunction.SUM, "r.b"),
+                        DatasetRollupMetric("least", DatasetRollupFunction.MIN, "r.a"),
+                        DatasetRollupMetric("counted", DatasetRollupFunction.COUNT, "r.b"),
+                        DatasetRollupMetric("rows", DatasetRollupFunction.COUNT),
+                    ),
+                ),
+            ),
+            joins = listOf(DatasetJoin("r", on = listOf(DatasetJoinKey("n.tenant", "r.tenant")), kind = kind)),
+            columns = listOf(DatasetColumn("a", from = "n.a")),
+            filters = listOf(filter),
+        )
+        return DatasetCompiler.compile(bound(definition, mapOf("notes" to notes)), "shop", "notes", 1).ddl
+    }
+
+    /** Each filter operator of the query protocol, rendered with its semantics there (`ClickHouseFilterCompiler`). */
+    @Test
+    fun `filters should mean in the view what the query protocol's filters mean`() {
         val table = listOf(
             "n.a = 1" to "(`n`.`a` = 1)",
             "n.note = null" to "`n`.`note` IS NULL",
@@ -172,7 +202,6 @@ class DatasetCompilerTest {
             "n.note != 'x'" to "((`n`.`note` != 'x') OR isNull(`n`.`note`))",
             "n.note not in ('x')" to "(`n`.`note` NOT IN ('x') OR isNull(`n`.`note`))",
             "n.a not in (1)" to "`n`.`a` NOT IN (1)",
-            "lower(n.note) not in ('x')" to "lower(`n`.`note`) NOT IN ('x')",
             "n.a in (1, 2)" to "`n`.`a` IN (1, 2)",
             "n.a between 1 and 2" to "(`n`.`a` BETWEEN 1 AND 2)",
             "contains(n.note, 'x')" to "(position(`n`.`note`, 'x') > 0)",
@@ -181,16 +210,42 @@ class DatasetCompilerTest {
             "startsWithIgnoreCase(n.note, 'x')" to "match(`n`.`note`, '^[Xx]')",
             "endsWith(n.note, 'x')" to "endsWith(`n`.`note`, 'x')",
             "endsWithIgnoreCase(n.note, 'x')" to "match(`n`.`note`, '[Xx]$')",
+            // not is a NOR of one: what a null leaves undecided does not hold, so not holds (#10444).
+            "not (n.note = 'x')" to "NOT ifNull((`n`.`note` = 'x'), 0)",
+            "not n.note in ('x')" to "NOT ifNull(`n`.`note` IN ('x'), 0)",
+            "not n.note between 'x' and 'y'" to "NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0)",
+            "not contains(n.note, 'x')" to "NOT ifNull((position(`n`.`note`, 'x') > 0), 0)",
+            // What is computed, by a call, arithmetic or a comparison, can be null.
+            "lower(n.note) not in ('x')" to "(lower(`n`.`note`) NOT IN ('x') OR isNull(lower(`n`.`note`)))",
+            "lower(n.note) != 'x'" to "((lower(`n`.`note`) != 'x') OR isNull(lower(`n`.`note`)))",
+            "'x' != lower(n.note)" to "(('x' != lower(`n`.`note`)) OR isNull(lower(`n`.`note`)))",
+            "n.b + 1 != 2" to "(((`n`.`b` + 1) != 2) OR isNull((`n`.`b` + 1)))",
+            "(n.b > 1) != true" to "(((`n`.`b` > 1) != true) OR isNull((`n`.`b` > 1)))",
+            "n.note != lower(n.note)" to
+                "ifNull((`n`.`note` != lower(`n`.`note`)), (isNull(`n`.`note`) != isNull(lower(`n`.`note`))))",
+            "null not in ('x')" to "(NULL NOT IN ('x') OR isNull(NULL))",
+            // A rollup's key or metric can be null when the column it reads can; a count never is.
+            "r.key != 'x'" to "((`r`.`key` != 'x') OR isNull(`r`.`key`))",
+            "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",
+            "r.tenant != 'x'" to "(`r`.`tenant` != 'x')",
+            "r.least not in (0)" to "`r`.`least` NOT IN (0)",
+            "r.counted != 0" to "(`r`.`counted` != 0)",
+            "r.rows != 0" to "(`r`.`rows` != 0)",
         )
         table.forEach { (filter, sql) ->
-            val definition = DatasetDefinition(
-                sources = listOf(DatasetSource("n", "notes")),
-                subject = "n",
-                columns = listOf(DatasetColumn("a", from = "n.a")),
-                filters = listOf(filter),
-            )
-            DatasetCompiler.compile(bound(definition, mapOf("notes" to notes)), "shop", "notes", 1).ddl.assert()
-                .describedAs(filter).endsWith("WHERE ($sql)")
+            notesFiltered(filter).assert().describedAs(filter).endsWith("WHERE ($sql)")
+        }
+    }
+
+    @Test
+    fun `a left joined rollup's values should keep their nulls under != and not in, a count's too`() {
+        val table = listOf(
+            "r.tenant != 'x'" to "((`r`.`tenant` != 'x') OR isNull(`r`.`tenant`))",
+            "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",
+            "r.rows != 0" to "((`r`.`rows` != 0) OR isNull(`r`.`rows`))",
+        )
+        table.forEach { (filter, sql) ->
+            notesFiltered(filter, DatasetJoinKind.LEFT).assert().describedAs(filter).contains("WHERE ($sql)\n")
         }
     }
 

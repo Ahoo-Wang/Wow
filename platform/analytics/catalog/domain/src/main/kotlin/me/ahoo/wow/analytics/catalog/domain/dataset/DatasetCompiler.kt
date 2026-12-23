@@ -416,8 +416,9 @@ object DatasetCompiler {
 
         is DatasetExpression.Call -> call(expression, dataset)
 
+        // A NOR of one, as the query protocol's: an operand that is null does not hold, so NOT holds for it.
         is DatasetExpression.Unary -> if (expression.operator == "NOT") {
-            "NOT (${expression(expression.operand, dataset)})"
+            "NOT ifNull(${expression(expression.operand, dataset)}, 0)"
         } else {
             "-(${expression(expression.operand, dataset)})"
         }
@@ -522,28 +523,29 @@ object DatasetCompiler {
     private fun isNullLiteral(expression: DatasetExpression): Boolean =
         (expression as? DatasetExpression.Literal)?.kind == DatasetExpression.Literal.Kind.NULL
 
-    /**
-     * [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are: a nullable column
-     * (including `LowCardinality(Nullable(...))`), a value inside a `JSON` column, or any value of a source a left
-     * join brings in (`join_use_nulls`).
-     */
+    /** [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are. */
     private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
         if (isNullable(operand, dataset)) "($predicate OR isNull(${expression(operand, dataset)}))" else predicate
 
+    /**
+     * Whether [operand] may be null: any value of a source or a rollup a left join brings in (`join_use_nulls`), a
+     * nullable column (including `LowCardinality(Nullable(...))`), a value inside a `JSON` column, a rollup's key or
+     * metric that reads one of these (a count is never null), and whatever is computed: a call, arithmetic or a
+     * comparison is null where what it reads is, or where the function says so. For one that never is, the `isNull`
+     * this adds is false.
+     */
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean {
-        val ref = operand as? DatasetExpression.Ref ?: return false
+        val ref = operand as? DatasetExpression.Ref
+            ?: return operand !is DatasetExpression.Literal || isNullLiteral(operand)
         val unnest = dataset.unnestsByAlias[ref.alias]
-        if (unnest != null) {
-            return dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == unnest.rootSourceAlias }
-        }
+        val source = unnest?.rootSourceAlias ?: ref.alias
+        if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == source }) return true
+        if (unnest != null) return false
         val rollup = dataset.rollupsByAlias[ref.alias]
-        if (rollup != null) {
-            return dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == rollup.alias }
-        }
-        val type = dataset.sources.first { it.alias == ref.alias }.state.columns.first { it.name == ref.column }.type
-        val joinedLeft = dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == ref.alias }
-        return joinedLeft || type.removePrefix(LOW_CARDINALITY).startsWith(NULLABLE) ||
-            ref.path.isNotEmpty() && JSON_TYPE.containsMatchIn(type)
+        val read = if (rollup == null) ref else rollup.nullFrom(ref.column) ?: return false
+        val type = dataset.sources.first { it.alias == source }.state.columns.first { it.name == read.column }.type
+        return type.removePrefix(LOW_CARDINALITY).startsWith(NULLABLE) ||
+            read.path.isNotEmpty() && JSON_TYPE.containsMatchIn(type)
     }
 
     /**
