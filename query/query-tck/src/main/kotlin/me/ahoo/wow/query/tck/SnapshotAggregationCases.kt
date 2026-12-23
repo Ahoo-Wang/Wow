@@ -321,6 +321,27 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             (refused as QueryRequestException).violation.assert().isEqualTo(QueryViolation.TooManyGroups(2))
             fixture.aggregate(byStatus(3)).map { it.path("status").stringValue() }
                 .assert().containsExactly("CANCELLED", "NEW", "PAID")
+            // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut.
+            val many = given(
+                (0..AggregationQuery.DEFAULT_LIMIT).map { snapshot("g$it", """{"name":"n${100 + it}","amount":$it}""") },
+            )
+            fun sorted(by: String, limit: Int? = null, from: Int = 0) = AggregationQuery.builder()
+                .filter(GreaterThanOrEqualFilter(AMOUNT, from))
+                .terms("state.name", "name")
+                .metrics(listOf(AggregationMetric.Count("count"), numeric(AggregationFunction.SUM, "total")))
+                .sortDesc(by)
+                .apply { limit?.let(::limit) }
+                .build()
+            // By the key, by a metric every storage orders by, and by one Elasticsearch leaves to the core.
+            listOf("name", "count", "total").forEach { by ->
+                val cut = runCatching { many.aggregate(sorted(by)) }.exceptionOrNull()
+                (cut as? QueryRequestException)?.violation.assert().describedAs("by $by")
+                    .isEqualTo(QueryViolation.TooManyGroups(AggregationQuery.DEFAULT_LIMIT))
+                many.aggregate(sorted(by, from = 1)).assert().describedAs("by $by, whole")
+                    .hasSize(AggregationQuery.DEFAULT_LIMIT)
+                many.aggregate(sorted(by, AggregationQuery.DEFAULT_LIMIT)).assert().describedAs("by $by, a top N")
+                    .hasSize(AggregationQuery.DEFAULT_LIMIT)
+            }
             Unit
         }
 

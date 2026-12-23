@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.exc.InvalidTypeIdException
+import tools.jackson.databind.exc.MismatchedInputException
 import java.math.BigDecimal
 
 /** The 17 JSON tests of 9.x `AggregationQueryTest`, read and written by [QueryProtocolJson.mapper]. */
@@ -62,7 +63,7 @@ class AggregationQueryJsonTest {
         query.elements.assert().isEmpty()
         query.groupBy.assert().isEmpty()
         query.sort.assert().isEmpty()
-        query.limit.assert().isEqualTo(100)
+        query.limit.assert().isNull()
         query.having.assert().isNull()
     }
 
@@ -109,6 +110,15 @@ class AggregationQueryJsonTest {
             """{"metrics": [{"type": "count", "alias": "count", "filter": null}]}""",
         ).forEach { json ->
             assertThrows<JacksonException> { read(json) }
+        }
+    }
+
+    @Test
+    fun `a null limit is refused at limit, as a number of another kind is`() {
+        listOf("null", "1.5", "\"7\"").forEach { limit ->
+            assertThrows<MismatchedInputException> {
+                read("""{"limit": $limit, "metrics": [{"type": "count", "alias": "count"}]}""")
+            }.path.single().propertyName.assert().describedAs(limit).isEqualTo("limit")
         }
     }
 
@@ -205,7 +215,7 @@ class AggregationQueryJsonTest {
             """{"filter":{"op":"match-all"},"metrics":[{"type":"numeric","function":"sum","expression":""" +
                 """{"type":"binary","operator":"subtract","left":{"type":"binary","operator":"multiply",""" +
                 """"left":{"type":"field","field":"price"},"right":{"type":"field","field":"quantity"}},""" +
-                """"right":{"type":"constant","value":10.0}},"alias":"total"}],"limit":100}""",
+                """"right":{"type":"constant","value":10.0}},"alias":"total"}]}""",
         )
     }
 
@@ -285,7 +295,7 @@ class AggregationQueryJsonTest {
             """{"filter":{"op":"match-all"},"metrics":[{"type":"count","alias":"total"},""" +
                 """{"type":"count","alias":"paid","filter":{"field":"status","value":"PAID","op":"eq"}},""" +
                 """{"type":"numeric","function":"sum","expression":{"type":"field","field":"amount"},""" +
-                """"alias":"paidAmount","filter":{"field":"status","value":"PAID","op":"eq"}}],"limit":100}""",
+                """"alias":"paidAmount","filter":{"field":"status","value":"PAID","op":"eq"}}]}""",
         )
     }
 
