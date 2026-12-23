@@ -484,7 +484,6 @@ describe('a write the service did decide, or that never left', () => {
   );
 
   it.each<[string, Answer]>([
-    ['refuses the request id', coded(409, 'wow.command.request-id-reused')],
     [
       'rejects the command',
       request =>
@@ -511,6 +510,57 @@ describe('a write the service did decide, or that never left', () => {
       expect(service.sent[2]).not.toBe(service.sent[0]);
     },
   );
+
+  it.each<[string, string, Call]>(
+    (
+      [
+        [
+          'wow.command.request-voided',
+          'Nothing was applied under this request id, and nothing will be: the same call from now on is a new write.',
+        ],
+        [
+          'wow.command.request-id-reused',
+          'A command was committed under this request id already: look at the state first, for a command with wow_query(mode: "state"). The same call from now on is a new write.',
+        ],
+      ] as const
+    ).flatMap(([code, hint]) => [
+      [code, hint, COMMAND],
+      [code, hint, ROUTE],
+    ]),
+  )(
+    'is a new one after %s, which it says alone (%#)',
+    async (code, hint, call) => {
+      const service = serve();
+      await service.ask(call, { answer: cut, applies: false });
+
+      const spent = await service.ask(call, {
+        answer: coded(409, code),
+        applies: false,
+      });
+      await service.ask(call);
+
+      expect(spent).toMatchObject({ ok: false, requestId: service.sent[0] });
+      expect((spent.hints as string[])[0]).toBe(hint);
+      expect(JSON.stringify(spent)).not.toMatch(/earlier attempt|fresh call/);
+      expect(service.sent[1]).toBe(service.sent[0]);
+      expect(service.sent[2]).not.toBe(service.sent[0]);
+    },
+  );
+
+  it('keeps its place among like ones when it is left open again', async () => {
+    const service = serve();
+    await Promise.all([
+      service.ask(COMMAND, { answer: cut, applies: false }),
+      service.ask(COMMAND, { answer: cut, applies: false }),
+    ]);
+    const [first, second] = service.sent;
+
+    await service.ask(COMMAND, { answer: page(404), applies: false });
+    await service.ask(COMMAND);
+    await service.ask(COMMAND);
+
+    expect(service.sent.slice(2)).toEqual([first, first, second]);
+  });
 
   it('is not said to be settled when the second attempt was only accepted', async () => {
     const service = serve();

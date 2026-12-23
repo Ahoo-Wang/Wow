@@ -173,8 +173,6 @@ const HINT_TOO_MANY_GROUPS =
   'Unsorted aggregation exceeded limit; add sort ([{ "field": "<metricAlias>", "direction": "desc" }]), narrow filter, or raise limit.';
 const HINT_CURSOR_RESET =
   'Restart cursor pagination from page 1 (omit cursor) with unique cursor-sortable fields, or use mode: "paged".';
-const HINT_FRESH_RETRY =
-  'Request ID conflict or expired reservation; retry as a fresh call.';
 const HINT_ROUTE_SCHEMA =
   'Request inputs failed validation; inspect schema via catalog_discover(action: "routes").';
 const HINT_AGGREGATE_DELETED =
@@ -253,8 +251,10 @@ export const PROBLEM_CODE_HINTS: Readonly<Record<string, string>> = {
     'Aggregate does not handle this command; verify name/targetAggregate via catalog_discover(action: "list", scope: "commands").',
   [FrameworkErrorCodes.WAIT_INVALID]:
     'Set wait to "default", "accepted", "committed", or "snapshot".',
-  [FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED]: HINT_FRESH_RETRY,
-  [FrameworkErrorCodes.COMMAND_REQUEST_VOIDED]: HINT_FRESH_RETRY,
+  [FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED]:
+    'A command was committed under this request id already: look at the state first, for a command with wow_query(mode: "state"). The same call from now on is a new write.',
+  [FrameworkErrorCodes.COMMAND_REQUEST_VOIDED]:
+    'Nothing was applied under this request id, and nothing will be: the same call from now on is a new write.',
   [FrameworkErrorCodes.COMMAND_CONTENDED]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.COMMAND_BUSY]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.REQUEST_RATE_LIMITED]: HINT_BUSY_RETRY,

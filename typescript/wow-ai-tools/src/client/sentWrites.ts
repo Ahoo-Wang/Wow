@@ -71,16 +71,27 @@ function isParked(error: unknown): boolean {
   );
 }
 
+/** The codes that say of the request id itself that it is done with. */
+const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
+  FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+  FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED,
+]);
+
 /**
- * Whether `error` closes a command's request id an earlier attempt left
- * open: the service, which looks for the id before it decides, decided it.
- * Only its own word does, a command's result or a code. A page of a proxy
+ * Whether `error` closes a request id an earlier attempt left open. What
+ * says that the id is spent does, for a route as well, whose commands get
+ * their ids from its own and would meet it each time. Else a route's handler
+ * runs again for the second attempt, and what it meets says nothing of the
+ * first. For a command the service looks for the id before it decides, so
+ * its own word closes it, a command's result or a code. A page of a proxy
  * says nothing of the attempt before, and neither does an answer at the
- * door, to the caller (401, 403) or to one too many (any `retry`). A
- * proxy's own code has no dot, as `BAD_REQUEST`; an id left open for want of
- * one costs nothing.
+ * door, to the caller (401, 403) or to one too many (any `retry`). A proxy's
+ * own code has no dot, as `BAD_REQUEST`; an id left open for want of one
+ * costs nothing.
  */
-function closes(error: unknown): boolean {
+function closes(error: unknown, kind: SentWrite['kind']): boolean {
+  if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
+  if (kind === 'route') return false;
   const status = httpStatusOf(error);
   if (status === 401 || status === 403 || isParked(error)) return false;
   if (!isWowProblemError(error)) return isAnswer(error);
@@ -136,7 +147,7 @@ interface SentWrite {
    * A command's client names each lost answer, so any other error but a stop
    * refused the call before it left, and the service looks for a command's
    * request id before it decides. A route's client passes on what cut the
-   * call, and its handler runs again whatever the id.
+   * call, and its handler runs again whatever the id ({@link closes}).
    */
   readonly kind: 'command' | 'route';
   /** What tells it from another: its target, its input, its conversation. */
@@ -152,7 +163,9 @@ interface OpenWrite {
   readonly identity: string;
   readonly requestId: string;
   /** Whether an attempt under this id may have been applied. */
-  readonly maybeApplied: boolean;
+  maybeApplied: boolean;
+  /** Whether an attempt under this id is on its way: a like call takes the next. */
+  sending: boolean;
 }
 
 /**
@@ -171,12 +184,16 @@ interface OpenWrite {
  * were forgotten.
  */
 export class SentWrites {
-  private readonly open: OpenWrite[] = [];
+  /** In the order they were left open, which is the order they are sent again in. */
+  private open: OpenWrite[] = [];
 
   async send(write: SentWrite): Promise<ToolJsonObject> {
-    const { signal } = write;
+    const { signal, kind } = write;
     const identity = stableFingerprint(write.identity);
-    const earlier = this.open.find(sent => sent.identity === identity);
+    const earlier = this.open.find(
+      sent => sent.identity === identity && !sent.sending,
+    );
+    const maybeApplied = earlier?.maybeApplied === true;
     const answer = (error: WowToolErrorOutput, stillOpen: boolean) => {
       const told = enrichClientError(error, { command: write.command });
       return toToolJsonValue(
@@ -185,35 +202,46 @@ export class SentWrites {
           : told,
       ) as ToolJsonObject;
     };
-    const maybeApplied = earlier?.maybeApplied === true;
     // Not sent yet: this one alone is cancelled.
     if (signal.aborted)
       return answer(formatClientError(undefined, signal), maybeApplied);
-    if (earlier) this.open.splice(this.open.indexOf(earlier), 1);
-    const requestId = earlier?.requestId ?? newRequestId();
+    const sent = earlier ?? {
+      identity,
+      requestId: newRequestId(),
+      maybeApplied: false,
+      sending: false,
+    };
+    const { requestId } = sent;
+    sent.sending = true;
     try {
       const { output, decided } = await write.call(requestId);
+      const kept = maybeApplied && !decided;
+      this.settle(sent, kept);
       if (!maybeApplied) return output;
-      const like = this.open.filter(sent => sent.identity === identity).length;
-      if (!decided) this.open.push({ identity, requestId, maybeApplied });
+      const like = this.open.filter(each => each.identity === identity).length;
       return sentAgain(output, requestId, decided ? like : undefined);
     } catch (error) {
       const unknown = isAnswer(error)
         ? leavesOpen(error)
-        : signal.aborted || write.kind === 'route';
+        : signal.aborted || kind === 'route';
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
         : formatClientError(error);
-      const kept =
-        earlier !== undefined && (write.kind === 'route' || !closes(error));
-      if (kept || isParked(error) || failed.retry === 'same-request')
-        this.open.push({
-          identity,
-          requestId,
-          maybeApplied: maybeApplied || unknown || isParked(error),
-        });
+      const kept = earlier !== undefined && !closes(error, kind);
+      sent.maybeApplied ||= unknown || isParked(error);
+      this.settle(
+        sent,
+        kept || isParked(error) || failed.retry === 'same-request',
+      );
       return answer(failed, kept && maybeApplied);
     }
+  }
+
+  /** Leaves `sent` open for the next call like it, in its place, or closes it. */
+  private settle(sent: OpenWrite, open: boolean): void {
+    sent.sending = false;
+    if (!open) this.open = this.open.filter(each => each !== sent);
+    else if (!this.open.includes(sent)) this.open.push(sent);
   }
 }
 

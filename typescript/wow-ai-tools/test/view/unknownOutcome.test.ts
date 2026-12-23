@@ -410,27 +410,81 @@ describe('view_manage', () => {
     ]);
   });
 
-  it("names the lost default of the definition it is asked for, not another's", async () => {
-    const { store, engine, manage, mine, board, tick } = await fixture();
-    const ask = async (definitionId: string, instanceId: string) => {
-      const args = { action: 'set_default', definitionId, instanceId };
-      await manage.confirmation!(args, ctx({ callId: 'c' }));
-      return (await manage.execute(
-        args,
-        ctx({ callId: 'c', confirmedAt: tick() }),
-      )) as ToolJsonObject;
-    };
-    store.loseNextPreferences = true;
-    await ask('orders', mine.id);
-    store.loseNextPreferences = true;
-    const lost = await ask('dash', board.id);
-    expect(engine.pendingWrites().size).toBe(2);
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  type Lost = 'loseNextPreferences' | 'loseNextCreate' | 'loseNextSave';
 
-    expect(await ask('dash', board.id)).toMatchObject({
-      code: 'refused',
-      requestId: lost.requestId,
-    });
-  });
+  it.each<
+    [string, Lost, (f: Fixture) => ToolJsonObject | Promise<ToolJsonObject>]
+  >([
+    [
+      'the default of one of two definitions',
+      'loseNextPreferences',
+      ({ board }) => ({
+        action: 'set_default',
+        definitionId: 'dash',
+        instanceId: board.id,
+      }),
+    ],
+    [
+      "a copy of a panel's view",
+      'loseNextCreate',
+      async f => ({
+        action: 'duplicate',
+        targetId: 'B',
+        panelId: (await f.boardOnScreen()).panelId,
+        title: 'Copied',
+      }),
+    ],
+    [
+      'a view added to a board',
+      'loseNextSave',
+      ({ board, mine }) => ({
+        action: 'add_to_dashboard',
+        targetId: 'screen',
+        dashboardId: board.id,
+        instanceId: mine.id,
+      }),
+    ],
+    [
+      'a view published as a system one',
+      'loseNextCreate',
+      ({ team }) => ({
+        action: 'publish_as_system',
+        targetId: 'screen',
+        instanceId: team.id,
+      }),
+    ],
+  ])(
+    'names the write that was lost when it is asked for again: %s',
+    async (_what, lose, argsOf) => {
+      const f = await fixture();
+      const args = await argsOf(f);
+      const ask = async (asked: ToolJsonObject) => {
+        await f.manage.confirmation!(asked, ctx({ callId: 'c' }));
+        return (await f.manage.execute(
+          asked,
+          ctx({ callId: 'c', confirmedAt: f.tick() }),
+        )) as ToolJsonObject;
+      };
+      // Another definition's default is lost beside it.
+      f.store.loseNextPreferences = true;
+      await ask({
+        action: 'set_default',
+        definitionId: 'orders',
+        instanceId: f.mine.id,
+      });
+
+      f.store[lose] = true;
+      const lost = await ask(args);
+      expect(lost).toMatchObject({ code: 'outcome_unknown' });
+
+      expect(await ask(args)).toMatchObject({
+        code: 'refused',
+        requestId: lost.requestId,
+        hint: expect.stringContaining(`writeId: "${String(lost.requestId)}"`),
+      });
+    },
+  );
 
   it('says that nothing was saved when the browser kept nothing', async () => {
     const { store, manage, mine, tick } = await fixture();

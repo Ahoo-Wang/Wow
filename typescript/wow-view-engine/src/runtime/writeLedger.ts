@@ -551,18 +551,14 @@ export class WriteLedger {
    * ends up as two instances, so a new intent waits; only the replay of the
    * unknown write itself, under its own `requestId`, goes through.
    */
-  private requireNoUnknownWrite(
-    key: string,
-    requestId: string | undefined,
-  ): void {
-    for (const [pendingId, pending] of this.writes) {
-      if (pendingId === requestId || pending.kind !== 'unknown') continue;
-      if (writeKey(pending.payload, this.owners.get(pendingId)) !== key)
-        continue;
+  private requireNoUnknownWrite(key: string, replayed?: string): void {
+    for (const [requestId, { kind, payload }] of this.writes) {
+      if (requestId === replayed || kind !== 'unknown') continue;
+      if (writeKey(payload, this.owners.get(requestId)) !== key) continue;
+      const { action } = payload;
+      // The id is the write to settle first, for who has only the refusal.
       throw new ViewCommandError(
-        issue('view.write.unknown-pending', [], {
-          action: pending.payload.action,
-        }),
+        issue('view.write.unknown-pending', [], { action, requestId }),
       );
     }
   }
