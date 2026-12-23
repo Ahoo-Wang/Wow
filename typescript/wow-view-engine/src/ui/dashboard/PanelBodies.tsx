@@ -18,8 +18,8 @@
  * look is its own.
  */
 
-import { useState } from 'react';
-import type { Issue, RecordData } from '../../model/index.js';
+import { useEffect, useRef, useState } from 'react';
+import type { RecordData } from '../../model/index.js';
 import { presentationMembersOf } from '../../dashboard/index.js';
 import {
   useAnalysisEditor,
@@ -62,19 +62,12 @@ import { emptyHintOf } from '../record/EmptyResult.js';
 import type { RecordViewOptions } from '../workbench/RecordParts.js';
 import type { ViewBinding } from '../workbench/bindings.js';
 import { QueryStrip } from '../kit/StatusStrip.js';
-import { isForbiddenQuery } from '../../runtime/failure/queryFailure.js';
 import {
   useViewMessages,
   type MessageFormatters,
 } from '../kit/MessagesProvider.js';
-import { Button } from '../components/button.js';
-import {
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
-} from '../components/alert.js';
-import { LineAlert } from '../kit/alerts.js';
-import { Skeleton } from '../components/skeleton.js';
+import { useLanding } from '../kit/focus.js';
+import { PanelFailed, PanelLoading, PressRefusal } from './PanelStatus.js';
 import { usePanelFollowUps } from '../../react/usePanelFollowUps.js';
 
 /**
@@ -296,6 +289,7 @@ export function AnalysisPanel({
   const analysis = useAnalysisEditor(runtime);
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
+  const land = useLanding();
   // The workbench the follow-ups drive is the host's, reached by its route.
   const followUps = usePanelFollowUps(runtime, {
     navigate: press?.navigate,
@@ -313,7 +307,27 @@ export function AnalysisPanel({
   const failed = state?.query.status === 'error';
   // Which group was pressed, and where, while the menu over it is open.
   const [pick, setPick] = useState<Pressed | null>(null);
+  // Why the last press on this panel opened or changed nothing (#10575),
+  // shown on the panel as well as said once by the board's live region.
+  const [refusal, setRefusal] = useState<{
+    runtime: AnalysisViewRuntime;
+    text: string;
+  } | null>(null);
+  const refuse = (text: string | null) =>
+    setRefusal(text ? { runtime, text } : null);
+  // The destination press currently in flight; cleared on unmount (or a
+  // swapped runtime) and replaced by the next press so a slow read never
+  // acts after the board is gone or another group was pressed (#10575).
+  const activePress = useRef<symbol | null>(null);
+  useEffect(
+    () => () => {
+      activePress.current = null;
+    },
+    [runtime],
+  );
   const mode = result.pickable ? pressMode(press) : null;
+  const shownRefusal =
+    mode !== null && refusal?.runtime === runtime ? refusal.text : null;
   const onPick =
     mode === null || !press
       ? undefined
@@ -323,6 +337,8 @@ export function AnalysisPanel({
           origin?: HTMLElement,
           through?: RecordData,
         ) => {
+          activePress.current = null;
+          setRefusal(null);
           // A span asks the menu whatever a press does (D33 Q52): a brush
           // is not a press on one group.
           if (mode === 'menu' || through) {
@@ -331,20 +347,30 @@ export function AnalysisPanel({
           }
           if (mode === 'filter') {
             // The group as the follow-up menu heads it: 「仓库 是 华南」.
+            const outcome = press.crossFilter(row);
             const said = crossFilterSaid(
-              press.crossFilter(row),
+              outcome,
               messages,
               groupWords(result.followUp(row), messages, display),
             );
-            if (said) press.say(said);
+            if (said) {
+              if (outcome.kind === 'no-value') refuse(said);
+              press.say(said);
+            }
             return;
           }
+          const token = Symbol();
+          activePress.current = token;
           void press.destination(row).then(where => {
+            if (activePress.current !== token) return;
+            activePress.current = null;
             if (!where) return;
             if ('to' in where) press.navigate?.(where.to);
-            else if ('refused' in where)
-              press.say(messages.issue(where.refused));
-            else {
+            else if ('refused' in where) {
+              const said = messages.issue(where.refused);
+              refuse(said);
+              press.say(said);
+            } else {
               // A click gone stale (D23 Q17): said, and the follow-up menu
               // opens on the group pressed instead — batch D's rule.
               press.say(messages.issue(where.fallback));
@@ -364,6 +390,7 @@ export function AnalysisPanel({
           press,
           messages,
           display,
+          refuse,
         )
       : null;
   if (failed && !view)
@@ -382,8 +409,10 @@ export function AnalysisPanel({
         data={chartData}
         spec={chart}
         columns={view.schema ?? view.columns}
-        // Under the stale line the chart takes what is left of the panel.
-        className={failed ? 'fve:min-h-0 fve:flex-1' : 'fve:h-full'}
+        // Under a stale or refusal strip the chart takes what is left of the panel.
+        className={
+          failed || shownRefusal ? 'fve:min-h-0 fve:flex-1' : 'fve:h-full'
+        }
         cutShort={view.truncated || view.atLimit !== undefined}
         onPick={onPick}
         highlight={highlight}
@@ -411,7 +440,7 @@ export function AnalysisPanel({
       away
     />
   );
-  if (!failed)
+  if (!failed && !shownRefusal)
     return (
       <>
         {body}
@@ -420,12 +449,23 @@ export function AnalysisPanel({
     );
   return (
     <div className="fve:flex fve:h-full fve:flex-col fve:gap-2">
-      <QueryStrip
-        error={state.query.error}
-        stale
-        conditionsChanged={state.query.conditionsChanged === true}
-        onRetry={onRetry}
-      />
+      {failed && (
+        <QueryStrip
+          error={state.query.error}
+          stale
+          conditionsChanged={state.query.conditionsChanged === true}
+          onRetry={onRetry}
+        />
+      )}
+      {shownRefusal && (
+        <PressRefusal
+          message={shownRefusal}
+          onDismiss={body => {
+            land(() => body);
+            setRefusal(null);
+          }}
+        />
+      )}
       {body}
       {menu}
     </div>
@@ -458,6 +498,7 @@ function panelFollowUp(
   press: PanelPress,
   messages: MessageFormatters,
   display: DisplayContext,
+  onRefused: (message: string | null) => void,
 ): FollowUp | null {
   const through = pick.through;
   if (!base || !through) return base;
@@ -466,11 +507,9 @@ function panelFollowUp(
     kind: 'filter',
     filter: filter.label,
     run: () => {
-      const said = crossFilterSaid(
-        press.pressSpan(filter.name, pick.row, through),
-        messages,
-        group,
-      );
+      const outcome = press.pressSpan(filter.name, pick.row, through);
+      const said = crossFilterSaid(outcome, messages, group);
+      onRefused(outcome.kind === 'no-value' ? said : null);
       if (said) press.say(said);
     },
   }));
@@ -509,66 +548,4 @@ export function presentationMark(
         : `label.chart.type.${draft.chart.type}`,
     ),
   });
-}
-
-/**
- * One panel's failed query with no earlier result behind it: reported as a
- * compact per-panel error bar (UI-24, #9287) while the other panels keep
- * running, with a single-panel retry rather than repeating full-body error
- * dialogs across the board. A panel whose source refused the reader says so
- * in the warning tone and offers no retry.
- */
-function PanelFailed({
-  error,
-  onRetry,
-}: {
-  error: Issue | undefined;
-  onRetry?: () => void;
-}) {
-  const messages = useViewMessages();
-  // The source refused the reader: the permission state, with no retry to
-  // press into the same refusal.
-  const forbidden = isForbiddenQuery(error);
-  const title = messages.label(
-    forbidden ? 'label.query.forbidden' : 'label.query.failed',
-  );
-  const detail = error ? messages.issue(error) : undefined;
-  return (
-    <LineAlert
-      tone={forbidden ? 'warning' : 'error'}
-      data-slot="panel-failed"
-      data-forbidden={forbidden || undefined}
-    >
-      <AlertTitle>{title}</AlertTitle>
-      {onRetry && !forbidden && (
-        <AlertAction>
-          <Button variant="outline" size="xs" onClick={onRetry}>
-            {messages.label('label.query.retry')}
-          </Button>
-        </AlertAction>
-      )}
-      {detail !== undefined && detail !== title && (
-        <AlertDescription className="fve:w-full">{detail}</AlertDescription>
-      )}
-    </LineAlert>
-  );
-}
-
-/**
- * A panel whose first answer is on its way (U-13): the skeleton for the
- * eye, and for a reader who reaches the panel's body a word saying so and
- * the body marked busy. Not a live region: a board opens a dozen panels at
- * once, and a dozen voices saying 「加载中」 is the noise the board's one
- * region is there to prevent.
- */
-function PanelLoading() {
-  const messages = useViewMessages();
-  return (
-    <div data-slot="panel-loading" aria-busy="true">
-      <span className="fve:sr-only">
-        {messages.label('label.status.loading')}
-      </span>
-      <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
-    </div>
-  );
 }
