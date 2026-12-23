@@ -34,6 +34,7 @@ import {
   type AnalysisViewConfig,
   type AnalysisViewRuntime,
   type DataViewDefinition,
+  type FilterTree,
   type RecordViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
@@ -51,6 +52,22 @@ const LINE = [
   { name: 'sku', label: 'SKU', kind: 'string' },
   { name: 'at', label: 'At', kind: 'datetime' },
 ];
+
+/** A metric computed from another, and the filter a view still holds on it. */
+const SHARE = {
+  alias: 'share',
+  type: 'derived',
+  expression: {
+    type: 'binary',
+    operator: 'divide',
+    left: { type: 'metric-ref', metric: 'orders' },
+    right: { type: 'metric-ref', metric: 'orders' },
+  },
+} as const;
+const SHARE_HELD: FilterTree = {
+  op: 'and',
+  children: [{ field: 'status', operator: 'eq', value: 'NEW' }],
+};
 
 /**
  * Orders with a field for each member a condition may carry: `status`
@@ -114,6 +131,16 @@ function orders(): DataViewDefinition {
     views: [
       ...base.views!,
       { id: 'count', title: 'Count', config: analysisConfig() },
+      {
+        id: 'share',
+        title: 'Share',
+        config: analysisConfig({
+          metrics: [
+            { alias: 'orders', type: 'count' },
+            { ...SHARE, filter: SHARE_HELD },
+          ] as unknown as AnalysisViewConfig['metrics'],
+        }),
+      },
     ],
   };
 }
@@ -213,7 +240,7 @@ async function setup() {
 }
 
 async function viewQuery(
-  view: 'all' | 'count',
+  view: 'all' | 'count' | 'share',
   args: unknown,
 ): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
@@ -903,7 +930,7 @@ describe('what the refusal of a time zone says to write instead', () => {
       },
     });
     expect(out.message).toContain(
-      'by gt, gte, lt or lte with { type: "absolute", from, timeZone }',
+      'by gte or lte, or by gt or lt in an expression ({ op, field, value }), with { type: "absolute", from, timeZone }',
     );
   });
 
@@ -942,6 +969,31 @@ describe('what the refusal of a time zone says to write instead', () => {
   });
 });
 
+describe('a filter a view holds on a derived metric', () => {
+  const sent = (filter: unknown) =>
+    viewQuery('share', {
+      analysis: {
+        metrics: [
+          { alias: 'orders', type: 'count' },
+          { ...SHARE, filter },
+        ],
+      },
+    });
+
+  it('is sent back as it is held', async () => {
+    const { out, asked } = await sent(SHARE_HELD);
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.metrics?.map(metric => metric.filter)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('is refused when it is another', async () => {
+    expectRefused(await sent(PAID), 'filter');
+  });
+});
+
 describe('a filter given where none is read', () => {
   const COUNT = { alias: 'orders', type: 'count' };
   const ANALYSIS_TOOLS: readonly [
@@ -976,24 +1028,41 @@ describe('a filter given where none is read', () => {
       ],
       [
         'filter of a derived metric',
+        { metrics: [COUNT, { ...SHARE, filter: PAID }] },
+        'filter',
+        'leave it out, since a derived metric reads none and it changes nothing',
+      ],
+      [
+        'filter inside the expression of a derived metric',
         {
           metrics: [
             COUNT,
             {
-              alias: 'share',
-              type: 'derived',
+              ...SHARE,
               expression: {
-                type: 'binary',
-                operator: 'divide',
-                left: { type: 'metric', metric: 'orders' },
-                right: { type: 'metric', metric: 'orders' },
+                ...SHARE.expression,
+                left: { ...SHARE.expression.left, filter: PAID },
               },
-              filter: PAID,
             },
           ],
         },
         'filter',
-        'give those the filter',
+        'compute from that metric',
+      ],
+      [
+        'where in the expression of a numeric metric',
+        {
+          metrics: [
+            {
+              alias: 'orders',
+              type: 'numeric',
+              function: 'sum',
+              expression: { type: 'field', field: 'amount', where: PAID },
+            },
+          ],
+        },
+        'where',
+        'write it as the "filter" of a metric',
       ],
       [
         'filter of a group',

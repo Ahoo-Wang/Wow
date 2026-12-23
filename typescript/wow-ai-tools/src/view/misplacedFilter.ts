@@ -18,7 +18,9 @@
  * for (#10524). What else a call gives and no tool reads is #10461.
  */
 
+import type { AnalysisMetric } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../core/contract.js';
+import { stableFingerprint } from '../core/snapshots.js';
 import { GROUP_OPS, NESTS } from './filterInputShape.js';
 import { isNothing } from './filterMembers.js';
 import { isRecordObject, toolError } from './text.js';
@@ -38,6 +40,8 @@ const NO_CONDITION: ReadonlySet<string> = new Set([
   FilterOperators.MATCH_ALL,
 ]);
 
+const OWN_FILTER = 'write it as its "filter", { op, children: [ ... ] }';
+
 /** A part of a call that may hold a filter, and whether its `filter` is read. */
 export interface FilterPlace {
   /** As the call spells it: `analysis.metrics[0]`. */
@@ -46,6 +50,8 @@ export interface FilterPlace {
   readonly isRead?: boolean;
   /** Where the filter belongs, if it is not the view's. */
   readonly belongs?: string;
+  /** The metrics the view holds already, where the tool has them at hand. */
+  readonly held?: readonly AnalysisMetric[];
 }
 
 /** Whether a filter holds no condition, so that nothing of it is lost. */
@@ -62,8 +68,54 @@ function holdsNone(filter: unknown): boolean {
   );
 }
 
-/** The parts of a view's configuration, one level down, that may hold a filter. */
-function partsOf({ name, given }: FilterPlace): FilterPlace[] {
+/** An expression of a metric and those it is made of, none of which reads a filter. */
+function expressionsOf(name: string, given: unknown): FilterPlace[] {
+  if (!isRecordObject(given)) return [];
+  return [
+    {
+      name,
+      given,
+      belongs:
+        'an expression has none, so write it as the "filter" of a metric, and compute from that metric',
+    },
+    ...['left', 'right'].flatMap(side =>
+      expressionsOf(`${name}.${side}`, given[side]),
+    ),
+  ];
+}
+
+/**
+ * A metric, and its expression. A derived metric reads no filter, but a view
+ * may hold one from before the metric was derived, and shows it: sent back
+ * as it is held, it says nothing new.
+ */
+function metricPlaces(
+  name: string,
+  given: unknown,
+  held: readonly AnalysisMetric[] = [],
+): FilterPlace[] {
+  if (!isRecordObject(given)) return [];
+  const own = held.find(metric => metric.alias === given.alias);
+  const isRead =
+    given.type !== AggregationMetricTypes.DERIVED ||
+    (own !== undefined &&
+      'filter' in own &&
+      stableFingerprint(own.filter) === stableFingerprint(given.filter));
+  return [
+    {
+      name,
+      given,
+      isRead,
+      belongs: isRead
+        ? OWN_FILTER
+        : 'leave it out, since a derived metric reads none and it changes nothing; or, if it was meant, give it to the metrics this one is computed from',
+    },
+    ...expressionsOf(`${name}.expression`, given.expression),
+  ];
+}
+
+/** The parts of a view's configuration that may hold a filter. */
+function partsOf({ name, given, held }: FilterPlace): FilterPlace[] {
   if (!isRecordObject(given)) return [];
   return Object.entries(given)
     .filter(
@@ -71,26 +123,13 @@ function partsOf({ name, given }: FilterPlace): FilterPlace[] {
       ([member]) => member !== 'having' && !FILTER_NAMES.includes(member),
     )
     .flatMap(([member, value]) =>
-      (Array.isArray(value) ? value : [value]).map(
-        (part: unknown, at): FilterPlace => {
-          const place = Array.isArray(value) ? `${member}[${at}]` : member;
-          const isDerived =
-            isRecordObject(part) &&
-            part.type === AggregationMetricTypes.DERIVED;
-          const isRead =
-            member === 'elements' || (member === 'metrics' && !isDerived);
-          return {
-            name: `${name}.${place}`,
-            given: part,
-            isRead,
-            belongs: isRead
-              ? `write it as its "filter", { op, children: [ ... ] }`
-              : member === 'metrics'
-                ? 'a derived metric is computed from others, so give those the filter'
-                : undefined,
-          };
-        },
-      ),
+      (Array.isArray(value) ? value : [value]).flatMap((part: unknown, at) => {
+        const place = `${name}.${member}${Array.isArray(value) ? `[${at}]` : ''}`;
+        if (member === 'metrics') return metricPlaces(place, part, held);
+        return member === 'elements'
+          ? [{ name: place, given: part, isRead: true, belongs: OWN_FILTER }]
+          : [{ name: place, given: part }];
+      }),
     );
 }
 

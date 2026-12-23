@@ -130,7 +130,7 @@ const WHY: Readonly<Record<string, string>> = {
   offset:
     'it compares with now itself. Compare with a time instead, by gte or lte and a value',
   timeZone:
-    'it reads days in the time zone of the viewer. Leave it out, or name the day by gt, gte, lt or lte with { type: "absolute", from, timeZone }, or the days by between with a "to" as well',
+    'it reads days in the time zone of the viewer. Leave it out, or name the day by gte or lte, or by gt or lt in an expression ({ op, field, value }), with { type: "absolute", from, timeZone }, or the days by between with a "to" as well',
   op: NO_GROUP,
   logic: NO_GROUP,
   mode: 'the whole filter alone says how it is put in force, by "merge" or "replace"',
