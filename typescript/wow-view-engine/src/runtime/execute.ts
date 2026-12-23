@@ -77,7 +77,7 @@ import {
   aggregationWeight,
   queryWeight,
   type QueryWeight,
-} from './queryWeight.js';
+} from '../filter/queryWeight.js';
 
 /** Everything an execution needs besides the config itself. */
 export interface KernelContext {
@@ -378,17 +378,9 @@ async function executeAnalysis(
   controller: AbortController,
 ): Promise<ProjectedView> {
   const { definition, kinds, limits, source } = context;
-  const query = compileAnalysis(definition, config, {
-    kinds,
-    context: filterContext,
-    limits,
-  });
-  const totalsQuery = compileAnalysisTotals(
-    definition,
-    config,
-    kinds,
-    filterContext,
-  );
+  const asked = { kinds, context: filterContext, limits };
+  const query = compileAnalysis(definition, config, asked);
+  const totalsQuery = compileAnalysisTotals(definition, config, asked);
 
   const [answer, totals] = await Promise.all([
     source.aggregate(query, { signal: controller.signal }),

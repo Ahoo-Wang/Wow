@@ -124,6 +124,7 @@ public final class me/ahoo/wow/query/tck/DatasetColumn$Type : java/lang/Enum {
 	public static final field DATE Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field DECIMAL Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field FLOAT Lme/ahoo/wow/query/tck/DatasetColumn$Type;
+	public static final field FLOAT32 Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field INTEGER Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING_ARRAY Lme/ahoo/wow/query/tck/DatasetColumn$Type;
@@ -209,9 +210,12 @@ protected final class me/ahoo/wow/query/tck/DatasetQueryFixtures$Target {
 
 public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/query/tck/DatasetQueryFixtures {
 	public final fun NOR holds for a record whose condition has no value ()V
+	public final fun a cursor and a stream by a 32-bit float give each record once, in both directions ()V
+	public final fun a cursor and a stream by a 64-bit float give each record once, in both directions ()V
 	public final fun a cursor over instants a microsecond apart walks each record once, in time order ()V
 	public final fun a date compares at its millisecond, two instants within one equal and one in the next apart ()V
 	public final fun a date sorts by time, instants a millisecond apart included ()V
+	public final fun a filter by a 64-bit float compares it with the very double ()V
 	public final fun a float that is not finite fails the query that returns it ()Ljava/util/List;
 	public final fun a single record is the first in sort order, or none ()V
 	public final fun a stream reads keyset chunks with positions and resumes strictly after one ()V
@@ -275,6 +279,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun a body condition matches only the events that declare its path, at a revision the node knows ()V
 	public final fun a body field an upgraded event declares is not filtered ()V
 	public final fun a caller's exists reads a declared attribute's key, null or not, and a built-in's value ()V
+	public final fun a commit's numbers read as committed, whatever the projection keeps beside its events ()V
 	public final fun a condition that matches an absent field reads the path as absent on the events that do not declare it ()V
 	public final fun a cursor traverses every commit once by tenant, aggregate and version ()V
 	public final fun a policy's is null grants a stream stamped with the attribute null, not one stamped before it was declared ()V
@@ -506,6 +511,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotFilterCases : me/ahoo/wow/qu
 public abstract class me/ahoo/wow/query/tck/SnapshotHavingOperandCases : me/ahoo/wow/query/tck/SnapshotValueComparisonCases {
 	public final fun a HAVING operand meets a sum computed in doubles as its double ()V
 	public final fun a HAVING operand past a double meets an exact sum as the number its text spells ()V
+	public final fun a sum of whole numbers past 2^63 keeps its digits, and a HAVING operand meets it so ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/query/tck/SnapshotRecordCases {
@@ -579,6 +585,7 @@ protected final class me/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture {
 
 public abstract class me/ahoo/wow/query/tck/SnapshotRecordCases : me/ahoo/wow/query/tck/SnapshotFilterCases {
 	public final fun count is exact below its limit and bounded above it ()V
+	public final fun every read answers a number as it was written, whatever its projection keeps ()V
 	public final fun list sorts by several fields in either direction and honors the limit ()V
 	public final fun list without a limit streams every record ()V
 	public final fun paged bounded total stops at its limit and says it is not exact ()V

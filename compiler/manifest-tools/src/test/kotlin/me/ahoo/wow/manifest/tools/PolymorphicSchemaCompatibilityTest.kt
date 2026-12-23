@@ -27,6 +27,7 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.snapshotsStay
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -134,9 +135,10 @@ class PolymorphicSchemaCompatibilityTest {
         val updated = manifest.copyWith(defs = manifest.defs + (key to withNote))
         val report = ManifestCompatibility.compare(manifest, updated)
         report.breaking.assert().isEmpty()
+        val choice = "contexts[poly].aggregates[choice].state.choice"
         report.changes.map { it.toString() }.assert().containsExactlyInAnyOrder(
-            "ADDITIVE contexts[poly].aggregates[choice].state.choice.anyOf[0].payload.note: optional field added",
-            "ADDITIVE contexts[poly].aggregates[choice].state.choice.anyOf[1].inner.anyOf[0].payload.note: optional field added",
+            "ADDITIVE $choice.anyOf[0].payload.note: optional field added: ${snapshotsStay(2)}",
+            "ADDITIVE $choice.anyOf[1].inner.anyOf[0].payload.note: optional field added: ${snapshotsStay(2)}",
         )
     }
 

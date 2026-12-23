@@ -34,14 +34,15 @@ import { drawnBars } from './waterfallOption.js';
  * reaches each through the family's row of `FAMILY_VIEWS`.
  */
 
-/** `text` for a value the kernel filled in on the axis `alias`, said so. */
+/** `text` for a `metric` the kernel filled in on the axis `alias`, said so. */
 function noted(
   text: string,
   filled: boolean,
   ctx: ReadingContext,
   alias: string | undefined,
+  metric: string | undefined,
 ): string {
-  return filled && ctx.filled ? ctx.filled(alias, text) : text;
+  return filled && ctx.filled ? ctx.filled(alias, text, metric) : text;
 }
 
 export function readCartesian(
@@ -79,6 +80,7 @@ export function readCartesian(
       data.points[index]?.filled?.includes(series.key) === true,
       ctx,
       cartesian?.x,
+      series.metric,
     );
     const share = shareAt(series.key, index);
     return share === undefined
@@ -322,6 +324,7 @@ export function readMetric(
         point.filled === true,
         ctx,
         card?.trend?.x,
+        card?.metric,
       ),
     ]);
   return {

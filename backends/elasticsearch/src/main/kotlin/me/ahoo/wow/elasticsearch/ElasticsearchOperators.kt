@@ -64,8 +64,8 @@ internal object ElasticsearchOperators {
     }
 
     /**
-     * The query record's operator object (`{id, tenantId, actedElsewhere}`) of [node], keeping only the fields present
-     * so a source filter over one sub-field reads cleanly; JSON null for null or a non-object.
+     * The query record's operator object (`{id, tenantId, actedElsewhere}`) of [node], with the fields it holds; JSON
+     * null for null or a non-object.
      */
     fun record(node: JsonNode): JsonNode {
         if (!node.isObject) return nodes.nullNode()

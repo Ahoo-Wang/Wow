@@ -13,6 +13,7 @@
 
 import {
   HavingExpressionType,
+  type AggregationMetric,
   type AggregationQuery,
   type FilterExpression,
   type HavingExpression,
@@ -74,14 +75,22 @@ export function aggregationWeight(query: AggregationQuery): QueryWeight {
     [
       query.filter ?? MATCH_ALL,
       ...(query.elements ?? []).map(element => element.filter ?? MATCH_ALL),
-      ...query.metrics.flatMap(metric =>
-        'filter' in metric && metric.filter && !isMatchAll(metric.filter)
-          ? [metric.filter]
-          : [],
-      ),
+      ...query.metrics.flatMap(narrowing),
     ],
     query.having,
   );
+}
+
+/** The nodes one more `metric` adds to the weight of an aggregation query. */
+export function metricNodes(metric: AggregationMetric): number {
+  return queryWeight(narrowing(metric)).nodes;
+}
+
+/** A metric's own filter, where it narrows anything. */
+function narrowing(metric: AggregationMetric): FilterExpression[] {
+  return 'filter' in metric && metric.filter && !isMatchAll(metric.filter)
+    ? [metric.filter]
+    : [];
 }
 
 const MATCH_ALL = { op: FilterOperators.MATCH_ALL } as FilterExpression;

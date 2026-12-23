@@ -441,7 +441,7 @@ class ScheduleOps internal constructor(
                 reason = rejected.result.error?.message ?: rejected.message ?: "Synchronous call was rejected.",
             )
         }
-        val (kept, filtered) = filterCommands(rawCommands, context, effectiveTenant, scope)
+        val (kept, filtered) = filterCommands(rawCommands.map(derived::addressed), context, effectiveTenant, scope)
         if (kept.isEmpty()) {
             return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
         }

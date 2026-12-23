@@ -53,6 +53,11 @@ import {
   resolveText,
   toolError,
 } from './text.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -159,6 +164,7 @@ function buildInspectBase(
   include: ReadonlySet<string>,
   resolver: TextResolver,
   storedDefault: StoredDefault | undefined,
+  listingGaps: ReturnType<typeof surfaceListingGaps> | undefined,
 ): ViewInspectBase {
   const snapshot = registry.getSnapshot();
   const runtime = entry.binding.runtime;
@@ -219,7 +225,12 @@ function buildInspectBase(
       dirty: runtimeState.dirty,
       ...(page ? { page } : {}),
     },
-    ...(views ? { views } : {}),
+    ...(views
+      ? {
+          views,
+          ...(listingGaps ? viewListingFields(listingGaps) : {}),
+        }
+      : {}),
     outputTruncated: false,
   };
 }
@@ -414,19 +425,23 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         include.has('views') && entry.binding.listViews
           ? await readStoredDefault(entry.binding, ctx.signal)
           : undefined;
+      const listingGaps =
+        include.has('views') && entry.binding.listViews
+          ? surfaceListingGaps(entry.binding)
+          : undefined;
       const base = buildInspectBase(
         deps.registry,
         entry,
         include,
         resolver,
         storedDefault,
+        listingGaps,
       );
       const finalize = (raw: ToolJsonObject) =>
-        finalizeInspectOutput(
-          raw,
-          maxBytes,
-          storedDefault?.isRead === false ? [DEFAULT_UNREAD] : [],
-        );
+        finalizeInspectOutput(raw, maxBytes, [
+          ...(storedDefault?.isRead === false ? [DEFAULT_UNREAD] : []),
+          ...(listingGaps ? viewListingWarnings(listingGaps) : []),
+        ]);
 
       if (entry.binding.kind === 'record') {
         const out = buildRecordInspect({

@@ -23,6 +23,7 @@ import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import org.apache.hc.core5.http.ContentTooLongException
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration
@@ -37,7 +38,8 @@ import kotlin.time.TimeSource
  * Transient are a request that never got an answer (a connection refused, reset or timed out: a [TransportException]
  * or an [IOException]) and an answer that says the cluster cannot take it now: `429` (rejected, a queue is full),
  * `502`, `503` (no master, shards not ready) and `504`; a `429` is a cluster at its capacity, a
- * [StorageBusyException].
+ * [StorageBusyException]. An answer longer than the client holds in memory ([tooLarge]) is not: the cluster gave it, and
+ * gives the same again.
  */
 internal object ElasticsearchFailures {
     private val TRANSIENT_STATUSES = setOf(TOO_MANY_REQUESTS, 502, 503, 504)
@@ -63,9 +65,28 @@ internal object ElasticsearchFailures {
     /** Whether [failure] is a transient failure of the cluster or the connection. */
     fun isTransient(failure: Throwable): Boolean = when (failure) {
         is ElasticsearchException -> isTransient(failure.status())
-        is TransportException, is IOException -> true
+        is TransportException, is IOException -> tooLarge(failure) == null
         else -> false
     }
+
+    /**
+     * The client's refusal, [failure] or a cause of it, of an answer longer than it holds in memory (100 MiB), its
+     * message naming both; null for any other failure.
+     */
+    fun tooLarge(failure: Throwable): ContentTooLongException? =
+        causes(failure).firstNotNullOfOrNull { it as? ContentTooLongException }
+
+    /**
+     * Whether [failure], a search's, says that its answer does not fit in memory: the client's ([tooLarge]) or the
+     * cluster's, whose circuit breaker refuses it (`429`). A search for fewer hits may pass where the same one does not.
+     */
+    fun isTooMuchAtOnce(failure: Throwable): Boolean = tooLarge(failure) != null || causes(failure).any { cause ->
+        cause is ElasticsearchException &&
+            (cause.error().type() == CIRCUIT_BREAKING || cause.error().rootCause().any { it.type() == CIRCUIT_BREAKING })
+    }
+
+    private fun causes(failure: Throwable): Sequence<Throwable> =
+        generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH)
 
     /**
      * [failure] as a [StorageBusyException] when it is a `429`, as a [StorageUnavailableException] when it
@@ -157,8 +178,7 @@ internal object ElasticsearchFailures {
 
     /** Whether [failure] says the index does not exist, or, for a write with `require_alias`, its alias. */
     fun isIndexNotFound(failure: Throwable): Boolean =
-        generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH)
-            .any { it is ElasticsearchException && it.error().type() == INDEX_NOT_FOUND }
+        causes(failure).any { it is ElasticsearchException && it.error().type() == INDEX_NOT_FOUND }
 
     /**
      * Whether [failure] says the index's shard cannot serve the request yet (a primary still recovering or not
@@ -169,7 +189,7 @@ internal object ElasticsearchFailures {
      * body as it came.
      */
     fun isShardNotReady(failure: Throwable): Boolean =
-        generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH)
+        causes(failure)
             .any { cause ->
                 when (cause) {
                     is ElasticsearchException -> cause.status() == UNAVAILABLE && (
@@ -200,8 +220,11 @@ internal object ElasticsearchFailures {
         "send_request_transport_exception",
     )
 
+    /** The error type of a request the cluster has no memory for. */
+    private const val CIRCUIT_BREAKING = "circuit_breaking_exception"
+
     /** The error types of a cluster at its capacity: a full queue, a circuit breaker. */
-    private val BUSY = setOf("es_rejected_execution_exception", "circuit_breaking_exception")
+    private val BUSY = setOf("es_rejected_execution_exception", CIRCUIT_BREAKING)
 
     private const val INDEX_NOT_FOUND = "index_not_found_exception"
     private const val MAX_CAUSE_DEPTH = 8
