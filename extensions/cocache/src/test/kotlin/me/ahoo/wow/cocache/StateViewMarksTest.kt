@@ -53,13 +53,13 @@ class StateViewMarksTest {
     @Test
     fun `another node should read each partition's mark, which an earlier commit never takes back`() {
         sinkOn(runtimeOn(backend)) { sink ->
-            sink.marks(listOf(0, 1, 2, 3)).assert().isEmpty()
+            (0..3).mapNotNull { sink.markIn(it) }.assert().isEmpty()
             sink.mark(markAt(5))
             sink.mark(markAt(7, partition = 2))
             sinkOn(runtimeOn(backend)) { late -> late.mark(markAt(4)) }
-            sink.marks(listOf(0, 1, 2, 3)).assert().isEqualTo(mapOf(0 to markAt(5), 2 to markAt(7, partition = 2)))
+            (0..3).map { sink.markIn(it) }.assert().isEqualTo(listOf(markAt(5), null, markAt(7, partition = 2), null))
             sink.mark(markAt(6))
-            sink.marks(listOf(0)).assert().isEqualTo(mapOf(0 to markAt(6)))
+            sink.markIn(0).assert().isEqualTo(markAt(6))
         }
     }
 
@@ -70,7 +70,7 @@ class StateViewMarksTest {
             clock.advance(Duration.ofDays(3_650))
             sink.mark(markAt(1))
             sink.write(listOf(recordOf(ORDER.ref("t", "o-1"), 1, """{"item":"book"}""")))
-            sink.marks(listOf(0)).assert().isEqualTo(mapOf(0 to markAt(5)))
+            sink.markIn(0).assert().isEqualTo(markAt(5))
         }
     }
 
@@ -79,7 +79,7 @@ class StateViewMarksTest {
         val long = markAt(5, id = "o".repeat(256)).copy(commandId = "c".repeat(256))
         sinkOn(runtimeOn(backend)) { sink ->
             sink.mark(long)
-            sink.marks(listOf(0)).assert().isEqualTo(mapOf(0 to long))
+            sink.markIn(0).assert().isEqualTo(long)
         }
     }
 
@@ -89,9 +89,9 @@ class StateViewMarksTest {
         sinkOn(CacheRuntime.builder().backend(down).build()) { sink ->
             sink.mark(markAt(5))
             down.failReads = true
-            assertThrows<StorageUnavailableException> { runBlocking { sink.marks(listOf(0)) } }
+            assertThrows<StorageUnavailableException> { runBlocking { sink.markIn(0) } }
                 .message.assert().contains("commit:0", "wow.shop.order")
-            assertThrows<StorageUnavailableException> { runBlocking { sink.marks(listOf(1)) } }
+            assertThrows<StorageUnavailableException> { runBlocking { sink.markIn(1) } }
         }
     }
 
@@ -112,7 +112,7 @@ class StateViewMarksTest {
                 )
                 runBlocking { marks.put(markAt(5)) }
                 down.afterRead = { _, read -> read.also { down.failReads = true } }
-                assertThrows<StorageUnavailableException> { runBlocking { marks.of(listOf(0)) } }
+                assertThrows<StorageUnavailableException> { runBlocking { marks.of(0) } }
             }
         }
     }
@@ -126,7 +126,7 @@ class StateViewMarksTest {
                 val spec = StateViewCaches.rawSpecOf(ORDER) { mockk() }
                 CoCacheFactory(it).create(spec).putIfNewer(MarkKey(0), RawStateCodec.decode("{}".toByteArray()), 9)
             }
-            assertThrows<StorageUnavailableException> { runBlocking { sink.marks(listOf(0)) } }
+            assertThrows<StorageUnavailableException> { runBlocking { sink.markIn(0) } }
         }
     }
 

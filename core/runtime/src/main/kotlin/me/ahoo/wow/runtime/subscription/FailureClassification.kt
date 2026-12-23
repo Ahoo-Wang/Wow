@@ -20,7 +20,6 @@ import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
 import me.ahoo.wow.runtime.command.UndeliverableReceiptException
 import me.ahoo.wow.runtime.contract.PeerRevisionException
-import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
@@ -30,7 +29,7 @@ import me.ahoo.wow.spi.subscription.FailureDescription
  * How the subscriptions of a runtime classify their handlers' failures: the kernel's classification
  * ([FailureClassification], the one the test DSL classifies with too), the application's classifiers first, then the
  * modules' on the classpath ([FailureClassification.MODULES]), then what only the runtime throws ([ExecutorFailures],
- * [ReceiptFailures], [HistoryFailures]), then the built-in rules.
+ * [ReceiptFailures]), then the built-in rules.
  */
 internal object RuntimeFailures {
     /** The runtime's own classification, with no application classifier or describer. */
@@ -45,7 +44,7 @@ internal object RuntimeFailures {
         describers: List<FailureDescriber> = emptyList(),
     ): FailureClassification = FailureClassification.of(
         application,
-        own = listOf(ExecutorFailures, ReceiptFailures, UndecodableFailures, HistoryFailures),
+        own = listOf(ExecutorFailures, ReceiptFailures, UndecodableFailures),
         reasons = FailureReasons.of(describers, own = listOf(RuntimeDescriptions)),
     )
 }
@@ -193,14 +192,4 @@ internal object ReceiptFailures : FailureClassifier {
 internal object UndecodableFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? =
         FailureClass.RECOVERABLE.takeIf { failure is UndecodableEntryException }
-}
-
-/**
- * A sink's destination that holds a history the log no longer has ([LostHistoryException]) is
- * [FailureClass.SYSTEMIC]: every aggregate of the partition would be refused alike, so the partition pauses, parks
- * nothing, and runs again once the destination is cleared.
- */
-internal object HistoryFailures : FailureClassifier {
-    override fun classify(failure: Throwable): FailureClass? =
-        FailureClass.SYSTEMIC.takeIf { failure is LostHistoryException }
 }

@@ -27,8 +27,9 @@ import kotlin.time.Duration.Companion.nanoseconds
  * name, from the node's last sample: its lag, its parked entries, the partitions it has paused ([pausedOf]), those it
  * has stalled in ([stalledOf]: an attempt that has run its `stalled-after` or longer, under `stalled`, with how long,
  * never the aggregate, whose id may carry data and is in the log), and those whose reads fail
- * ([SubscriptionRuntime.progressOf], under `failing`, with how long and the failure's class). Each of them degrades it. So
- * does a log or a topic whose heads the sample could not read: the subscription is marked `unread`, without a lag.
+ * ([SubscriptionRuntime.progressOf], under `failing`, with how long, the failure's class and, where it waits for the
+ * operator, the `remedy`). Each of them degrades it. So does a log or a topic whose heads the sample could not read: the
+ * subscription is marked `unread`, without a lag.
  */
 internal class SubscriptionsHealth(
     private val options: HealthOptions,
@@ -108,13 +109,12 @@ internal class SubscriptionsHealth(
         val details = linkedMapOf<String, Any?>()
         if (held.paused.isNotEmpty()) {
             details["paused"] = held.paused.map {
-                buildMap {
-                    put("partition", it.partition)
-                    put("pausedMillis", (clock.millis() - it.since).coerceAtLeast(0))
-                    // The class name alone: a failure's message may carry data. A remedy names none.
-                    put("failure", it.failure)
-                    it.remedy?.let { remedy -> put("remedy", remedy) }
-                }
+                mapOf(
+                    "partition" to it.partition,
+                    "pausedMillis" to (clock.millis() - it.since).coerceAtLeast(0),
+                    // The class name alone: a failure's message may carry data.
+                    "failure" to it.failure,
+                )
             }
         }
         if (held.stalled.isNotEmpty()) {
@@ -125,11 +125,12 @@ internal class SubscriptionsHealth(
         }
         if (held.failing.isNotEmpty()) {
             details["failing"] = held.failing.sortedBy { it.partition }.map {
-                mapOf(
-                    "partition" to it.partition,
-                    "failingMillis" to it.failingFor.inWholeMilliseconds,
-                    "failure" to it.failure,
-                )
+                buildMap {
+                    put("partition", it.partition)
+                    put("failingMillis", it.failingFor.inWholeMilliseconds)
+                    put("failure", it.failure)
+                    it.remedy?.let { remedy -> put("remedy", remedy) }
+                }
             }
         }
         return details

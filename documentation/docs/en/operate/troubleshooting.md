@@ -75,7 +75,7 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 
 ## A subscription stops for every aggregate
 
-`wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself. A pause that waits for you says so in the `subscriptions` health, under `remedy`: a state view cache that outlived a restore of the log, for one, whose keys have to be deleted ([After a restore](../guide/extensions/cocache#after-a-restore)). A pause whose probes fail with no failure classified systemic, such as one the log says 3 aggregates failed for, ends once 1 minute passes with no handling succeeding (`wow.subscription.systemic.max-inferred-pause`): the failing aggregates are then charged and parked, so a handler bug shows up in the ledger.
+`wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself. A pause whose probes fail with no failure classified systemic, such as one the log says 3 aggregates failed for, ends once 1 minute passes with no handling succeeding (`wow.subscription.systemic.max-inferred-pause`): the failing aggregates are then charged and parked, so a handler bug shows up in the ledger.
 
 ## A subscription is stalled in a partition
 
@@ -84,6 +84,8 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 ## A subscription falls behind
 
 `wow.subscription.backlog` grows and the subscriptions health component is degraded. The handler is slower than the log grows: a slow external call, writes to a store that needs an index, or a downstream that pushes back (`wow.subscription.throttled.partitions` above zero). Speed up the handler, then add nodes to spread its partitions ([Scaling and Capacity](./scaling#subscriptions)).
+
+A partition its health lists under `failing` is not read at all: the subscription's log says why, and it goes on by itself once a read succeeds. One with a `remedy` waits for you, such as a state view cache that outlived a restore of the log, whose keys have to be deleted ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
 ## A partition has no owner
 

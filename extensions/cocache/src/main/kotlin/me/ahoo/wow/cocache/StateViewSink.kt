@@ -73,7 +73,7 @@ internal class StateViewSink<V : Any>(
 
     override suspend fun mark(mark: CommitMark) = writer.marks.put(mark)
 
-    override suspend fun marks(partitions: Collection<Int>): Map<Int, CommitMark> = writer.marks.of(partitions)
+    override suspend fun markIn(partition: Int): CommitMark? = writer.marks.of(partition)
 
     override suspend fun write(records: List<StateEventRecord>) {
         records.forEach { record ->

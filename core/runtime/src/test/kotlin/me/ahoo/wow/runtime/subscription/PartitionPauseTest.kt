@@ -22,13 +22,9 @@ import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.sink.LostHistory
-import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.spi.StorageTimeoutException
-import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.sink.CommitMark
 import me.ahoo.wow.spi.subscription.FailureClass
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -58,25 +54,6 @@ class PartitionPauseTest {
         pause.isPaused.assert().isFalse()
         pause.state.assert().isNull()
         pause.awaitRunning()
-    }
-
-    @Test
-    fun `a pause on an outage that hid a lost history goes on for that, and says what ends it`() {
-        val pause = pause()
-        pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
-        val since = clock.millis()
-        pause.state!!.remedy.assert().isNull()
-        val mark = CommitMark(cart("y"), 3, 0, "c-3", LogPosition(0, 7))
-        val lost = LostHistoryException.of(listOf(LostHistory("sink", mark, "Clear it.")))
-        pause.failed(cart("x"), FailureClass.SYSTEMIC, lost, probing = true).assert().isTrue()
-        pause.state!!.assert().satisfies({
-            it.since.assert().isEqualTo(since)
-            it.failure.assert().isEqualTo(LostHistoryException::class.java.name)
-            it.reason.assert().startsWith("a systemic failure: ").contains("sink partition 0")
-            it.remedy.assert().isEqualTo("Clear it.")
-        })
-        pause.succeeded(cart("x"))
-        pause.state.assert().isNull()
     }
 
     @Test

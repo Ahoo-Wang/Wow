@@ -20,8 +20,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
  * A subscription's partition paused on a systemic failure: since [since] (epoch milliseconds), for
  * [reason], [subscription] of the subscription [group] handles nothing in [partition] but one probe at a time, until a
  * handling succeeds. [reason] says it in full, the failure's message and aggregate included, for the log; [failure] is
- * the class name of the failure that paused it, which the health details show, since a message may carry data;
- * [remedy] is what the operator does about it, which names no data and is shown too, where the failure says it.
+ * the class name of the failure that paused it, all the health details show, since a message may carry data.
  */
 @InternalWowApi
 data class PausedPartition(
@@ -31,7 +30,6 @@ data class PausedPartition(
     val since: Long,
     val reason: String,
     val failure: String,
-    val remedy: String? = null,
 )
 
 /**

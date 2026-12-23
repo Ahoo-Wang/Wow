@@ -155,7 +155,7 @@ class LostHistoryTest {
         val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)
         val node = node(backends, caches)
         node.start()
-        eventually { sink.marks(listOf(0, 1)).values.map { it.version } == listOf(2, 2) }
+        eventually { (0 until PARTITIONS).map { sink.markIn(it)?.version } == listOf(2, 2) }
         ids.forEach { id -> coEvery { snapshots.state(id) } returns stateOf(id, 1, "first") }
         eventually { caches.item(ids[0]) == "second" && caches.item(ids[1]) == last }
         node.stop()

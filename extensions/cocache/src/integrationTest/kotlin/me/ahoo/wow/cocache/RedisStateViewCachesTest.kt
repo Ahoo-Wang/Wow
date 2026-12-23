@@ -233,15 +233,15 @@ class RedisStateViewCachesTest {
         val restarted = second.writerOf(RedisOrderView::class.java).marks
         writer.marks.put(last)
         writer.marks.put(earlier)
-        restarted.of(listOf(0, PARTITION)).assert().isEqualTo(mapOf(PARTITION to last))
+        listOf(0, PARTITION).map { restarted.of(it) }.assert().isEqualTo(listOf(null, last))
         redisCli("pttl", "${prefix}commit:$PARTITION").toLong().assert().isGreaterThan(TEN_YEARS_MILLIS)
 
         restarted.remedy.assert().contains("$prefix*")
         redisCli("--scan", "--pattern", "$prefix*").lines().forEach { redisCli("del", it) }
         // Asked of Redis, not of the copy this node read above.
-        restarted.of(listOf(PARTITION)).assert().isEmpty()
+        restarted.of(PARTITION).assert().isNull()
         writer.marks.put(earlier)
-        reads(mapOf(PARTITION to earlier)) { restarted.of(listOf(PARTITION)) }
+        reads(earlier) { restarted.of(PARTITION) }
     }
 
     private fun redisCli(vararg command: String): String =

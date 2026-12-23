@@ -33,7 +33,7 @@ internal object RestoredLogs {
     suspend fun requireNoneBehind(subscriptions: Map<ContextNode, List<Subscription>>) {
         subscriptions.keys.forEach { context -> context.logGroups.forEach { it.subscriptions.checkCheckpoints() } }
         val histories = subscriptions.values.flatten().mapNotNull { it.externalSink?.history }
-        // A destination away answers after its client's timeout: asked together, the start waits one timeout.
+        // A destination away answers after its client's timeout: asked together, so the start does not wait for each.
         val lost = coroutineScope { histories.map { async { it.lost() } }.awaitAll() }.flatten()
         if (lost.isNotEmpty()) {
             throw LostHistoryException.of(lost).also { refused -> logger.error { refused.message } }

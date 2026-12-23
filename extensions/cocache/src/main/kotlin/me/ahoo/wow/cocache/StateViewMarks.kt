@@ -14,9 +14,6 @@
 package me.ahoo.wow.cocache
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import me.ahoo.cocache.api.CacheReadException
 import me.ahoo.cocache.api.SuspendingVersionedCache
@@ -65,16 +62,13 @@ internal class StateViewMarks(
         cache.putIfNewer(MarkKey(mark.position.partition), treeOf(mark), mark.position.sequence, NO_END)
     }
 
-    /** The marks of [partitions], those that have one, as the shared cache holds them. */
-    suspend fun of(partitions: Collection<Int>): Map<Int, CommitMark> =
-        coroutineScope { partitions.map { partition -> async { markOf(MarkKey(partition)) } }.awaitAll() }
-            .filterNotNull().associateBy { it.position.partition }
-
     /**
-     * The mark under [key]. Whether there is one is asked of the shared cache itself, never of a read through the
-     * cache: that one takes a shared cache it cannot reach for one that holds nothing, and asks the loader.
+     * The mark of [partition], null when it has none. Whether there is one is asked of the shared cache itself, never of
+     * a read through the cache: that one takes a shared cache it cannot reach for one that holds nothing, and asks the
+     * loader.
      */
-    private suspend fun markOf(key: MarkKey): CommitMark? {
+    suspend fun of(partition: Int): CommitMark? {
+        val key = MarkKey(partition)
         val held = withContext(Dispatchers.IO) { admin.inspect(key.text) }.remote
         return when (held.state) {
             RemoteState.VALUE -> markOf(key, read(key)) ?: throw unreadable(key, "this version does not know its form")

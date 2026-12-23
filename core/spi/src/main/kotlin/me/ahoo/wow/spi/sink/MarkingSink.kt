@@ -40,11 +40,11 @@ interface MarkingSink : Sink {
     suspend fun mark(mark: CommitMark)
 
     /**
-     * The marks of [partitions]; a partition that holds none is left out.
+     * The mark of [partition], null when it holds none.
      *
-     * @throws me.ahoo.wow.spi.StorageUnavailableException when the destination cannot tell now: never an empty answer.
+     * @throws me.ahoo.wow.spi.StorageUnavailableException when the destination cannot tell now: never null then.
      */
-    suspend fun marks(partitions: Collection<Int>): Map<Int, CommitMark>
+    suspend fun markIn(partition: Int): CommitMark?
 }
 
 /** The commit a [MarkingSink]'s destination names: the stream of [ref] at [version], at [position] in the log. */

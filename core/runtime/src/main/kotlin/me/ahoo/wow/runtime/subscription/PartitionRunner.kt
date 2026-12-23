@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.health.launchWorker
+import me.ahoo.wow.runtime.sink.SinkHistory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
@@ -54,7 +55,10 @@ import kotlin.time.TimeSource
  * a partition that changed owner never waits for another's catch-up (#6407). The backlog is measured once, at the
  * head the partition opened behind: entries committed after it are live and change nothing.
  *
- * A read that fails is made again until it succeeds; until then its reader's partition is [failing].
+ * A worker whose sink's destination may hold a history the log lost takes nothing before the partition is checked
+ * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits then.
+ *
+ * A read that fails is made again until it succeeds, the check too; until then its reader's partition is [failing].
  */
 internal class PartitionRunner(
     private val partition: Int,
@@ -91,11 +95,14 @@ internal class PartitionRunner(
     /** The sequence of the last entry the shared tail fanned out, or where it started. Guarded by `lock`. */
     private var head = 0L
 
-    /** Starts the shared tail where the most advanced of [workers] is; the others catch up from their own cursors. */
+    /**
+     * Starts the shared tail where the most advanced of [workers] is; the others, and those whose sink is not checked
+     * yet, catch up from their own cursors.
+     */
     fun start(workers: List<SubscriptionWorker>) {
         this.workers += workers
         head = workers.maxOfOrNull { it.cursor } ?: 0L
-        val (current, behind) = workers.partition { it.cursor >= head }
+        val (current, behind) = workers.partition { it.cursor >= head && uncheckedHistoryOf(it) == null }
         joined += current
         readers.launch { open() }
         behind.forEach(::catchUp)
@@ -213,6 +220,7 @@ internal class PartitionRunner(
                 { "read partition $partition for ${worker.subscription.name} to catch up" },
                 failures::failed,
             ) {
+                uncheckedHistoryOf(worker)?.check(partition)
                 if (!tryJoin(worker)) {
                     failures.began()
                     source.tail(partition, worker.cursor.takeIf { it > 0 })
@@ -229,6 +237,10 @@ internal class PartitionRunner(
             false
         }
     }
+
+    /** The history of [worker]'s sink, while what it wrote to the partition is not checked against the log. */
+    private fun uncheckedHistoryOf(worker: SubscriptionWorker): SinkHistory? =
+        worker.subscription.externalSink?.history?.takeUnless { it.isChecked(partition) }
 
     private suspend fun tryJoin(worker: SubscriptionWorker): Boolean = lock.withLock {
         if (worker.cursor >= head) {

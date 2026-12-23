@@ -21,7 +21,8 @@ import me.ahoo.wow.runtime.sink.SinkHistory
  * the store-bound subscriptions catch up, so a slow external sink never starves other partitions' store-bound
  * catch-ups (#7953).
  *
- * [history] checks what the sink wrote against the log it was written from, before the node starts; null for a sink
- * whose destination names no commit.
+ * [history] checks what the sink wrote against the log it was written from, before the node starts or, where that could
+ * not tell, before the sink takes an entry of the partition ([PartitionRunner]); null for a sink whose destination
+ * names no commit.
  */
 internal class ExternalSink(val history: SinkHistory? = null)

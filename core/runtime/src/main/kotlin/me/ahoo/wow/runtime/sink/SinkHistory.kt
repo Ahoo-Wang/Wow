@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -28,43 +31,71 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - At the start of the node, [lost] looks the commit of every partition up; the node refuses to start on any the log
  *   does not hold ([LostHistoryException.of]).
- * - A destination that cannot be read then does not stop the node, which says so. Each partition is looked up before
- *   the first write there instead ([before]): a lost history fails that write as systemic, so the subscription
- *   pauses this partition alone, writes nothing to it, and goes on by itself once the destination is cleared.
+ * - A partition whose commit cannot be read then does not stop the node, which says so. Whoever runs it asks again
+ *   ([check]) until it is read, and hands the sink none of its entries before
+ *   ([me.ahoo.wow.runtime.subscription.PartitionRunner]).
  */
 internal class SinkHistory(private val name: String, private val sink: MarkingSink, private val log: EventLog) {
-    /** The partitions whose mark was looked up: a log is restored only while no node runs, so once is enough. */
+    /**
+     * The partitions whose mark was looked up, once each: a log is restored while no node runs. A failover that loses
+     * commits under running nodes is not seen here.
+     */
     private val checked = ConcurrentHashMap.newKeySet<Int>()
 
-    /** What the destination holds of commits the log does not; empty when it cannot be read now, which is said. */
+    /** What the destination holds of commits the log does not, where it can be read now; where it cannot is said. */
     suspend fun lost(): List<LostHistory> {
-        val partitions = (0 until log.partitions).toList()
-        val marks = try {
-            sink.marks(partitions)
-        } catch (unavailable: StorageUnavailableException) {
-            logger.warn(unavailable) {
-                "What the sink $name wrote cannot be read now, so whether it holds a history the log no longer has " +
-                    "is not known. The node starts; each partition is checked before the sink's first write there."
-            }
-            return emptyList()
+        val unread = ConcurrentHashMap<Int, StorageUnavailableException>()
+        val marks = coroutineScope {
+            (0 until log.partitions).map { partition ->
+                async {
+                    try {
+                        sink.markIn(partition)
+                    } catch (unavailable: StorageUnavailableException) {
+                        unread[partition] = unavailable
+                        null
+                    }
+                }
+            }.awaitAll()
+        }.filterNotNull()
+        val lost = marks.filterNot { isHeld(it) }.map { LostHistory(name, it, sink.remedy) }
+        if (lost.isNotEmpty()) {
+            return lost
         }
-        val lost = marks.values.filterNot { isHeld(it) }.map { LostHistory(name, it, sink.remedy) }
-        if (lost.isEmpty()) {
-            checked += partitions
-            tellUnknown(partitions - marks.keys)
+        checked += (0 until log.partitions) - unread.keys
+        if (unread.isNotEmpty()) {
+            logger.warn(unread.values.first()) {
+                "What the sink $name wrote to the partitions ${unread.keys.sorted()} cannot be read now, so whether it " +
+                    "holds a history the log no longer has is not known. The node starts; the sink takes nothing of " +
+                    "such a partition until it is read, and the subscriptions health lists it."
+            }
+        } else if (marks.isEmpty()) {
+            logger.info {
+                "The sink $name names no commit: whether it holds a history the log no longer has is not known."
+            }
         }
         return lost
     }
 
-    /** Before [entry]'s record is written: its partition checked, and its commit named by the destination. */
+    /** Whether [partition] was looked up, and nothing lost was found there. */
+    fun isChecked(partition: Int): Boolean = partition in checked
+
+    /** Looks [partition] up: fails when it cannot be read now, or names a commit the log does not hold. */
+    suspend fun check(partition: Int) {
+        val mark = sink.markIn(partition)
+        if (mark != null && !isHeld(mark)) {
+            throw LostHistoryException.of(listOf(LostHistory(name, mark, sink.remedy)))
+        }
+        checked += partition
+    }
+
+    /** Before [entry]'s record is written: its commit named by the destination. */
     suspend fun before(entry: SubscribedEntry) {
         val position = checkNotNull(entry.position) { "The sink $name reads the log, whose entries have a position." }
-        if (position.partition !in checked) {
-            val mark = sink.marks(listOf(position.partition))[position.partition]
-            if (mark != null && !isHeld(mark)) {
-                throw LostHistoryException.of(listOf(LostHistory(name, mark, sink.remedy)))
-            }
-            checked += position.partition
+        if (!isChecked(position.partition)) {
+            // The retry of a parked entry, which does not wait for the check: an outage to it, so it is charged nothing.
+            throw StorageUnavailableException(
+                "What the sink $name wrote to the partition ${position.partition} is not checked against the log yet."
+            )
         }
         val stream = entry.stream
         sink.mark(CommitMark(stream.ref, stream.version, stream.commitTime, stream.commandId, position))
@@ -73,16 +104,6 @@ internal class SinkHistory(private val name: String, private val sink: MarkingSi
     private suspend fun isHeld(mark: CommitMark): Boolean {
         val stream = log.read(mark.ref, mark.version, mark.version).firstOrNull() ?: return false
         return stream.commandId == mark.commandId && stream.commitTime == mark.commitTime
-    }
-
-    private suspend fun tellUnknown(unmarked: List<Int>) {
-        val written = log.heads(unmarked).filterValues { it != null }.keys.sorted()
-        if (written.isNotEmpty()) {
-            logger.info {
-                "The sink $name names no commit for the partitions $written: whether it holds a history the log no " +
-                    "longer has is not known there."
-            }
-        }
     }
 
     private companion object {
@@ -96,7 +117,7 @@ internal data class LostHistory(val sink: String, val mark: CommitMark, val reme
 /**
  * The destinations of one or more sinks hold a history the log does not have: it was restored to an earlier point
  * without clearing them, or they hold another log's, which this check cannot tell apart. At the start of a node it
- * refuses the start; on a sink's write it is systemic.
+ * refuses the start; later the sink takes nothing of the partition until the operator did what [remedy] says.
  */
 internal class LostHistoryException private constructor(message: String, val remedy: String) :
     IllegalStateException(message) {

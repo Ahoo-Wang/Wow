@@ -75,7 +75,7 @@ outline: deep
 
 ## 订阅对每个聚合都停下了 {#a-subscription-stops-for-every-aggregate}
 
-`wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。需要你动手的暂停，会在 `subscriptions` 健康项的 `remedy` 下写明要做什么：例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。探测失败而没有失败被分类为系统性的暂停（例如日志说明因 3 个聚合失败而暂停的），在 1 分钟内没有处理成功时结束（`wow.subscription.systemic.max-inferred-pause`）：失败的聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
+`wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。探测失败而没有失败被分类为系统性的暂停（例如日志说明因 3 个聚合失败而暂停的），在 1 分钟内没有处理成功时结束（`wow.subscription.systemic.max-inferred-pause`）：失败的聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
 
 ## 订阅在某个分区停滞 {#a-subscription-is-stalled-in-a-partition}
 
@@ -84,6 +84,8 @@ outline: deep
 ## 订阅落后 {#a-subscription-falls-behind}
 
 `wow.subscription.backlog` 持续增长，subscriptions 健康组件处于降级。处理函数比日志增长得慢：缓慢的外部调用、写入一个需要索引的存储，或者下游在施加背压（`wow.subscription.throttled.partitions` 大于零）。先加快处理函数，再增加节点来分散它的分区（[伸缩与容量](./scaling#subscriptions)）。
+
+健康项列在 `failing` 下的分区完全没有在读：原因见订阅的日志，某次读取成功后它自行继续。带 `remedy` 的分区在等你动手，例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 ## 分区没有属主 {#a-partition-has-no-owner}
 

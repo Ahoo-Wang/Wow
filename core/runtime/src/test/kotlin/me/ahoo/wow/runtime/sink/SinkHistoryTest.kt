@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.sink
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -32,17 +33,24 @@ import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.binding.orderModel
 import me.ahoo.wow.runtime.binding.shopManifest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.health.HealthOptions
+import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.node.InMemoryBackends
+import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.node.pauses
+import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.sink.CommitMark
 import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -51,17 +59,23 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A sink whose destination outlives a restore of the log (#10449): the node looks up the commits the destination names
- * before it starts, or before the sink's first write in a partition when the destination could not be read then.
+ * before it starts, or, where the destination cannot be read then, before the sink takes an entry of the partition.
  */
 class SinkHistoryTest {
     private val destination = Destination()
     private val nodes = ArrayList<ServiceNode>()
 
-    /** Ids of orders, the first two in partition 0 and the last two in partition 1. */
-    private val ids = (0 until PARTITIONS).flatMap { partition ->
+    /** Ids of orders, by partition. */
+    private val orders = (0 until PARTITIONS).map { partition ->
         generateSequence(1) { it + 1 }.map { "o-$it" }
-            .filter { Partitioner.partitionOf(ORDER.ref(TENANT, it), PARTITIONS) == partition }.take(2).toList()
+            .filter { Partitioner.partitionOf(ORDER.ref(TENANT, it), PARTITIONS) == partition }.take(3).toList()
     }
+
+    /** The orders placed first, the first two in partition 0 and the last two in partition 1. */
+    private val ids = orders.flatMap { it.take(2) }
+
+    /** An order of each partition placed later. */
+    private val more = orders.map { it.last() }
 
     @AfterEach
     fun stop(): Unit = runBlocking { nodes.forEach { it.stop() } }
@@ -159,69 +173,127 @@ class SinkHistoryTest {
     }
 
     @Test
-    fun `a log that holds every named commit starts, one that names none is not known`(): Unit = runBlocking {
-        val whole = filled().restored(2, 2)
-        node(whole).also { it.start() }.stop()
-        destination.clear()
-        LoggedEvents.of<SinkSubscription>().use { logged ->
-            node(whole).start()
-            logged.messages.single { "names no commit" in it }.assert().contains("marking.order", "[0, 1]", "not known")
+    fun `a log that holds every named commit starts, and only a destination that names none at all is not known`(): Unit =
+        runBlocking {
+            val whole = filled().restored(2, 2)
+            fun started(): List<String> = LoggedEvents.of<SinkSubscription>().use { logged ->
+                runBlocking { node(whole).also { it.start() }.stop() }
+                logged.messages.filter { "names no commit" in it }
+            }
+            started().assert().isEmpty()
+            destination.marks.remove(1)
+            started().assert().isEmpty()
+            destination.clear()
+            started().single().assert().contains("marking.order", "not known")
         }
+
+    @Test
+    fun `a history lost where no commit follows is found once the destination can be read, and holds that partition`():
+        Unit = runBlocking {
+        // The log and the sink's checkpoints restored together: the sink has nothing to write again.
+        val restored = filled().restored(2, 1)
+        listOf(2L, 1L).forEachIndexed { partition, at ->
+            restored.backends(SHOP).checkpoints.save(GROUP, SINK, partition, at)
+        }
+        destination.written.clear()
+        destination.away = setOf(0, 1)
+        val node = LoggedEvents.of<SinkSubscription>().use { logged ->
+            node(restored).also {
+                it.start()
+                logged.messages.single { line -> "cannot be read now" in line }.assert().contains(SINK, "[0, 1]")
+            }
+        }
+        eventually { node.failing().keys == setOf(0, 1) }
+        node.failing().values.forEach {
+            it["failure"].assert().isEqualTo(StorageUnavailableException::class.java.name)
+            it.keys.assert().doesNotContain("remedy")
+        }
+
+        // Read again, with no commit since: the partition of the lost history is found, the other one runs.
+        destination.away = emptySet()
+        eventually { node.failing().values.map { it["failure"] } == listOf(LostHistoryException::class.java.name) }
+        node.failing().getValue(1)["remedy"].assert().isEqualTo(Destination.REMEDY)
+        node.place(more[1])
+        node.place(more[0])
+        eventually { destination.written.map { it.ref.id } == listOf(more[0]) }
+        destination.marks.getValue(1).ref.id.assert().isEqualTo(ids[3])
+        node.pauses.paused().assert().isEmpty()
+
+        // Cleared, the partition goes on by itself.
+        destination.clear()
+        eventually { destination.written.map { it.ref.id } == listOf(more[1]) }
+        eventually { node.failing().isEmpty() }
     }
 
     @Test
-    fun `a destination that cannot be read at the start is checked before the first write in each partition`(): Unit =
+    fun `a partition that cannot be read hides no history lost in another, and is alone checked later`(): Unit =
         runBlocking {
-            val restored = filled().restored(2, 1)
-            destination.written.clear()
-            destination.reachable = false
-            val node = LoggedEvents.of<SinkSubscription>().use { logged ->
-                node(restored).also {
-                    it.start()
-                    logged.messages.single { line -> "cannot be read now" in line }.assert().contains("marking.order")
-                }
-            }
-            destination.reachable = true
-            // The lost history is partition 1's: its writes wait, and say what clears it; the others go on.
-            eventually { destination.written.map { it.ref.id }.toSet() == setOf(ids[0], ids[1]) }
-            eventually { node.pauses.paused().any { it.failure == LostHistoryException::class.java.name } }
-            val paused = node.pauses.paused().single { it.remedy != null }
-            paused.subscription.assert().isEqualTo("marking.order")
-            paused.partition.assert().isEqualTo(1)
-            paused.remedy.assert().isEqualTo(Destination.REMEDY)
-            destination.written.map { it.ref.id }.assert().doesNotContain(ids[2])
-            // Cleared, the partition goes on by itself.
-            destination.clear()
-            eventually { destination.written.any { it.ref.id == ids[2] } }
-            eventually { node.pauses.paused().isEmpty() }
+            val log = filled()
+            destination.away = setOf(0)
+            assertThrows<LostHistoryException> { node(log.restored(2, 1)).start() }.message.assert()
+                .contains("marking.order partition 1").doesNotContain("partition 0")
+            destination.asked.clear()
+            val node = node(log.restored(2, 2)).also { it.start() }
+            eventually { node.failing().keys == setOf(0) }
+            node.place(more[1])
+            eventually { destination.written.any { it.ref.id == more[1] } }
+            destination.asked.count { it == 1 }.assert().isEqualTo(1)
+            destination.away = emptySet()
+            eventually { node.failing().isEmpty() }
         }
 
-    /** A destination in memory that names the commits it was written from, unless it is not [reachable]. */
+    /** A parked entry's retry does not wait for its partition's reads. */
+    @Test
+    fun `nothing is named in a partition that is not checked`(): Unit = runBlocking {
+        val log = filled()
+        val marks = destination.marks.toMap()
+        val history = SinkHistory(SINK, destination, log)
+        val next = log.tail(0).first().let {
+            SubscribedEntry(it.stream.copyWith(version = 2), LogPosition(0, 3), emptyList())
+        }
+        assertThrows<StorageUnavailableException> { runBlocking { history.before(next) } }
+        destination.marks.toMap().assert().isEqualTo(marks)
+        history.check(0)
+        history.before(next)
+        destination.marks.getValue(0).version.assert().isEqualTo(2)
+    }
+
+    /** The partitions the node's health says the sink cannot read, with what it says of each. */
+    @Suppress("UNCHECKED_CAST")
+    private fun ServiceNode.failing(): Map<Int, Map<String, Any?>> =
+        NodeHealth(this, NodeSampler(this), HealthOptions()).health().component(NodeHealth.SUBSCRIPTIONS)!!
+            .component(GROUP.display)!!.component(SINK)!!
+            .details["failing"].let { it as List<Map<String, Any?>>? }.orEmpty().associateBy { it["partition"] as Int }
+
+    /** A destination in memory that names the commits it was written from, except in the partitions [away]. */
     private class Destination : MarkingSink {
         val marks = ConcurrentHashMap<Int, CommitMark>()
         val written = CopyOnWriteArrayList<StateEventRecord>()
         val steps = CopyOnWriteArrayList<String>()
 
+        /** The partitions whose mark was asked for, each time. */
+        val asked = CopyOnWriteArrayList<Int>()
+
         @Volatile
-        var reachable = true
+        var away = emptySet<Int>()
 
         override val remedy: String get() = REMEDY
 
         override suspend fun mark(mark: CommitMark) {
-            requireReachable()
+            requireReachable(mark.position.partition)
             steps += "mark ${mark.ref.id}"
             marks.merge(mark.position.partition, mark) { held, new ->
                 if (new.position.sequence > held.position.sequence) new else held
             }
         }
 
-        override suspend fun marks(partitions: Collection<Int>): Map<Int, CommitMark> {
-            requireReachable()
-            return marks.filterKeys { it in partitions }
+        override suspend fun markIn(partition: Int): CommitMark? {
+            asked += partition
+            requireReachable(partition)
+            return marks[partition]
         }
 
         override suspend fun write(records: List<StateEventRecord>) {
-            requireReachable()
             steps += records.map { "write ${it.ref.id}" }
             written += records
         }
@@ -231,8 +303,8 @@ class SinkHistoryTest {
             written.clear()
         }
 
-        private fun requireReachable() {
-            if (!reachable) throw StorageUnavailableException("The destination is not reachable.")
+        private fun requireReachable(partition: Int) {
+            if (partition in away) throw StorageUnavailableException("The destination is not reachable.")
         }
 
         companion object {
@@ -242,5 +314,7 @@ class SinkHistoryTest {
 
     private companion object {
         const val PARTITIONS = 2
+        const val SINK = "marking.order"
+        val GROUP: CheckpointGroup = CheckpointGroup.of(LeaseGroup.of(SHOP_SERVICE, SHOP))
     }
 }

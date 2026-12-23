@@ -65,7 +65,6 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
                 1_000,
                 "a systemic failure: StorageUnavailableException: jdbc:postgresql://db-1/bank refused alice",
                 "StorageUnavailableException",
-                "Start the store.",
             )
             val options = HealthOptions(storeDownAfter = Duration.ZERO, lagDegradedAt = 1, parkedDegradedAt = 5)
             val health = healthOf(node, options) {
@@ -89,15 +88,8 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             behind.status.assert().isEqualTo(HealthStatus.DEGRADED)
             (behind.details["lag"] as Long).assert().isGreaterThanOrEqualTo(1L)
             behind.details["paused"].assert().isEqualTo(
-                // The failure's class and what ends it, never its message, which here names a host and a user.
-                listOf(
-                    mapOf(
-                        "partition" to 1,
-                        "pausedMillis" to 2_000L,
-                        "failure" to "StorageUnavailableException",
-                        "remedy" to "Start the store.",
-                    ),
-                ),
+                // The failure's class alone, never its message, which here names a host and a user.
+                listOf(mapOf("partition" to 1, "pausedMillis" to 2_000L, "failure" to "StorageUnavailableException")),
             )
             // Subscriptions never take the node out of service.
             health.readiness().status.assert().isEqualTo(HealthStatus.UP)
