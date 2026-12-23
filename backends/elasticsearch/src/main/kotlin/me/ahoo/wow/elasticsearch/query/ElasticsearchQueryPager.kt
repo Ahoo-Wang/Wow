@@ -129,7 +129,7 @@ internal inline fun <T : Any> orTooMuch(size: Int, search: () -> T): T? = try {
     search()
 } catch (
     @Suppress("TooGenericExceptionCaught") // The client's refusal and the cluster's share no closer type.
-    failure: RuntimeException,
+    failure: Exception,
 ) {
     if (size > 1 && ElasticsearchFailures.isTooMuchAtOnce(failure)) null else throw failure
 }

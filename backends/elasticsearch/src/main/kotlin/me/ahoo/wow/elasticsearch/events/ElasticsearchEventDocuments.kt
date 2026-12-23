@@ -91,15 +91,10 @@ internal object ElasticsearchEventDocuments {
         put(SPACE_ID, record.scope.spaceId)
         set(OPERATOR, ElasticsearchOperators.document(record.operator))
         record.access?.let { access ->
-            set(ACCESS, AccessValues.json(access))
-            set(ElasticsearchAccessPresence.FIELD, ElasticsearchAccessPresence.json(access))
-            set(ElasticsearchAccessPresence.NULL_FIELD, ElasticsearchAccessPresence.nullsJson(access))
-            put(
-                ElasticsearchEventIndex.ACCESS_VERSION,
-                checkNotNull(record.accessVersion) {
-                    "${record.id} holds access attributes without the version they are of."
-                },
-            )
+            val version = checkNotNull(record.accessVersion) {
+                "${record.id} holds access attributes without the version they are of."
+            }
+            stamp(this, access, version)
         }
         val events = putArray(EVENTS)
         record.events.forEach { event ->
@@ -108,6 +103,23 @@ internal object ElasticsearchEventDocuments {
                 .put(EventFields.REVISION, event.revision)
                 .set(EventFields.BODY, event.body)
         }
+    }
+
+    /** Writes [access], the attributes as of [version], into [document] in place of those it holds; the rest stays. */
+    fun stamp(document: ObjectNode, access: Map<String, Any?>, version: Int) {
+        document.set(ACCESS, AccessValues.json(access))
+        document.set(ElasticsearchAccessPresence.FIELD, ElasticsearchAccessPresence.json(access))
+        document.set(ElasticsearchAccessPresence.NULL_FIELD, ElasticsearchAccessPresence.nullsJson(access))
+        document.put(ElasticsearchEventIndex.ACCESS_VERSION, version)
+    }
+
+    /**
+     * Whether [document] is still to be stamped with [access] as of [version]: it holds no
+     * [ElasticsearchEventIndex.ACCESS_VERSION], an earlier one, or that one with other attributes (a new model's).
+     */
+    fun owesStamp(document: ObjectNode, access: Map<String, Any?>, version: Int): Boolean {
+        val held = document.get(ElasticsearchEventIndex.ACCESS_VERSION)?.intValue() ?: return true
+        return held < version || (held == version && AccessValues.of(document.get(ACCESS)) != access)
     }
 
     /** The stream record [source] holds: each record field it holds, in the record's order. */

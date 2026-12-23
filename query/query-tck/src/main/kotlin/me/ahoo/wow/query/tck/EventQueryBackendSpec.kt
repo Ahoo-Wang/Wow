@@ -486,6 +486,21 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
     }
 
     @Test
+    fun `a commit's numbers read as committed after its access attributes are stamped again`() = blocking {
+        val body = """{"total":100.00,"weight":12345678901234567890.123456789}"""
+        val before = stream("n2", 1, T0, listOf(event("OrderCreated", body)), access = access("owner" to "owner-1"))
+        val fixture = given(listOf(before))
+        if (stamp(before.ref, access("owner" to "owner-2"), asOf = 2, from = 1, until = 2)) {
+            val record = fixture.list(ListQuery(MatchAllFilter, limit = 1)).single()
+            record.path("access").path("owner").stringValue().assert().isEqualTo("owner-2")
+            val stored = record.path("events").path(0).path("body")
+            listOf(stored.path("total"), stored.path("weight")).map { it.decimalValue() }.assert()
+                .containsExactly(BigDecimal("100.00"), BigDecimal("12345678901234567890.123456789"))
+        }
+        Unit
+    }
+
+    @Test
     fun `a projection inside the events is rejected`() {
         rejected(QueryErrorCodes.STORAGE_UNSUPPORTED) {
             given().list(
