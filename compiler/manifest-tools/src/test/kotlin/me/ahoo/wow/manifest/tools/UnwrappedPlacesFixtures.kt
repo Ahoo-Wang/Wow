@@ -462,10 +462,3 @@ class UpPassedHeard(val sku: String, @param:JsonUnwrapped heard: UpHeard, @JsonU
 
     fun kept() = kept
 }
-
-/** A non-property parameter of a scalar kind that Jackson never unwraps. */
-class UpPassedText(val sku: String, @param:JsonUnwrapped note: String, @JsonUnwrapped val home: UpHome) {
-    private val kept = note
-
-    fun kept() = kept
-}

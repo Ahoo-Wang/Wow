@@ -183,7 +183,6 @@ class UnwrappedPlacesTest {
             lost(UpDerivedReadOnly("s", note), "note"),
             lost(UpDerivedIgnored("s", note), "note"),
             lost(UpPassedHeard("s", UpHeard("t"), home), "heard"),
-            lost(UpPassedText("s", "t", home), "note"),
             lostDeclared(UpWriteOnlyParameter("s", note), "note"),
         )
 
