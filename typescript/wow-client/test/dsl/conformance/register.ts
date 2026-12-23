@@ -30,7 +30,7 @@ import { type AggregationQuery } from '../../../src/dsl';
  * refused for being null, but the message it gives is the scalar one.
  */
 export interface ConformanceRule {
-  /** The message Wow throws, verbatim. */
+  /** The message Wow throws, or the part of it that names the rule, verbatim: wowConformance.test.ts looks it up. */
   wow: string;
   /** Where Wow states it. */
   source: string;

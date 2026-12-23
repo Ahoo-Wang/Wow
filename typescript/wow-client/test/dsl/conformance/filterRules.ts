@@ -99,8 +99,8 @@ export const filterRules: ConformanceRule[] = [
     violate: () => filter.eq('a', {} as never),
   },
   {
-    wow: 'EQ/NE value must be a JSON scalar, scalar array, or runtime POJO.',
-    source: 'wow-api PredicateFilters.kt requireEqualityFilterValue',
+    wow: 'EQ/NE value must be a JSON scalar, scalar array, or runtime value.',
+    source: 'wow-api FilterValues.kt requireEqualityFilterValue',
     violate: () => filter.ne('a', {} as never),
     throws: 'Filter value must be a JSON scalar.',
   },
@@ -130,9 +130,8 @@ export const filterRules: ConformanceRule[] = [
     violate: () => filter.today('a', { timeZone: '  ' }),
   },
   {
-    wow: 'Unknown time-zone ID: $timeZone',
-    source:
-      'java.time ZoneRulesProvider.getProvider, from wow-api RelativeTimeFilters.kt requireTimeZone',
+    wow: 'Unknown time zone [$id].',
+    source: 'wow-api RelativeTimeFilter.kt zoneIdOf',
     serverOnly:
       'Region IDs come from the tz database of the server’s JVM, which changes with its version. This package checks offset IDs (`+08:00`, `UTC+8`) only.',
   },
