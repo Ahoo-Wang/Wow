@@ -14,8 +14,11 @@
 import {
   OwnStateClient,
   StateClient,
+  type TextNumbers,
+  textNumbersFromDescriptor,
   type WowClientOptions,
 } from '@ahoo-wang/wow-client';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
   jsonByteLength,
   toToolJsonValue,
@@ -53,10 +56,12 @@ export function fitSinglePayload(
   data: ToolJsonValue,
   maxBytes: number,
   redacted = false,
+  undescribed = false,
 ): ToolJsonObject {
   const fullWarnings = buildQueryWarnings({
     outputTruncated: false,
     redacted,
+    undescribed,
   });
   const envelope: ToolJsonObject = {
     ok: true,
@@ -71,6 +76,7 @@ export function fitSinglePayload(
   const truncatedWarnings = buildQueryWarnings({
     outputTruncated: true,
     redacted,
+    undescribed,
   });
   return {
     ok: true,
@@ -84,28 +90,38 @@ export function fitSinglePayload(
   };
 }
 
-export async function loadConfidentialPaths(
+/** The descriptor of `model`, or `undefined` where it cannot be read. */
+async function loadDescriptor(
   registry: ServiceRegistry,
   serviceName: string,
   model: ListedModel,
   signal: AbortSignal,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<QueryModelDescriptor | undefined> {
   const cached = registry.peekDescriptor(
     serviceName,
     model.kind,
     model.context,
     model.name,
   );
-  if (cached !== undefined) {
-    return confidentialPathsOf(cached);
-  }
+  if (cached !== undefined) return cached;
   try {
-    const descriptor = await registry.describe(serviceName, model, signal);
-    return confidentialPathsOf(descriptor);
+    return await registry.describe(serviceName, model, signal);
   } catch (error) {
     if (signal.aborted) throw error;
     return undefined;
   }
+}
+
+/** The marks `descriptor` gives the numbers under a member path of its records. */
+function numbersUnder(
+  descriptor: QueryModelDescriptor | undefined,
+  ...path: readonly string[]
+): TextNumbers | undefined {
+  return path.reduce<TextNumbers | undefined>(
+    (marks, member) =>
+      (marks as Readonly<Record<string, TextNumbers>> | undefined)?.[member],
+    descriptor && textNumbersFromDescriptor(descriptor),
+  );
 }
 
 export function buildTraceConfidentialPaths(
@@ -192,13 +208,22 @@ export async function executeDirectStateMode(params: {
     context: target.context,
     name: target.name,
   };
-  const type = { context: model.context, name: model.name };
-  const confidential = await loadConfidentialPaths(
+  const descriptor = await loadDescriptor(
     registry,
     serviceName,
     model,
     ctx.signal,
   );
+  const confidential = descriptor && confidentialPathsOf(descriptor);
+  const type = {
+    context: model.context,
+    name: model.name,
+    // As `list` and `events` read them, so a record shows the same digits.
+    textNumbers: {
+      state: numbersUnder(descriptor, 'state'),
+      access: numbersUnder(descriptor, 'access'),
+    },
+  };
   if (queryMode === 'own_state') {
     const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
     if (!readOpts.ok) {
@@ -222,6 +247,7 @@ export async function executeDirectStateMode(params: {
         redacted,
         maxBytes,
         containsRedactedMarker(redacted, REDACTED_VALUE),
+        snapshot !== undefined && descriptor === undefined,
       ),
       model,
     );
@@ -246,7 +272,6 @@ export async function executeDirectStateMode(params: {
       ),
     );
   }
-  const client = new StateClient(type, clientOpts);
 
   if (queryMode === 'state') {
     const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
@@ -259,6 +284,7 @@ export async function executeDirectStateMode(params: {
         }),
       );
     }
+    const client = new StateClient(type, clientOpts);
     const snapshot = await client.find(aggregateId, readOpts.options);
     const redacted =
       snapshot === undefined
@@ -270,12 +296,13 @@ export async function executeDirectStateMode(params: {
         redacted,
         maxBytes,
         containsRedactedMarker(redacted, REDACTED_VALUE),
+        snapshot !== undefined && descriptor === undefined,
       ),
       model,
     );
   }
 
-  const eventConfidential = await loadConfidentialPaths(
+  const eventsDescriptor = await loadDescriptor(
     registry,
     serviceName,
     { ...model, kind: 'events' },
@@ -283,8 +310,9 @@ export async function executeDirectStateMode(params: {
   );
   const traceConfidential = buildTraceConfidentialPaths(
     confidential,
-    eventConfidential,
+    eventsDescriptor && confidentialPathsOf(eventsDescriptor),
   );
+  const body = numbersUnder(eventsDescriptor, 'events', '*', 'body');
   const includeState =
     typeof args.includeState === 'boolean'
       ? args.includeState
@@ -296,6 +324,13 @@ export async function executeDirectStateMode(params: {
     Math.min(defaultSize, maxTraceCommits),
     maxTraceCommits,
     null,
+  );
+  const client = new StateClient(
+    {
+      ...type,
+      textNumbers: { ...type.textNumbers, events: body && { '*': body } },
+    },
+    clientOpts,
   );
   const trace = await client.trace(aggregateId, {
     signal: ctx.signal,
@@ -319,6 +354,7 @@ export async function executeDirectStateMode(params: {
         outputTruncated,
         traceOmittedState: !includeState && commits.length > 0,
         redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+        undescribed: commits.length > 0 && !(descriptor && eventsDescriptor),
       });
       return {
         ok: true,
