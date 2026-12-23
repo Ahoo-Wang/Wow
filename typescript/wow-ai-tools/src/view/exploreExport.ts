@@ -123,7 +123,13 @@ function buildCsvContent(
         labels: runtime.labels,
         say: words => resolveText(words, resolver),
       },
-      wording: resolver,
+      wording: key =>
+        resolver(key) ??
+        (key === 'label.value.yes'
+          ? resolver('label.boolean.true')
+          : key === 'label.value.no'
+            ? resolver('label.boolean.false')
+            : undefined),
       other: value =>
         typeof value === 'string'
           ? resolveText(value, resolver)
