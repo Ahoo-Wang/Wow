@@ -137,14 +137,15 @@ export class DatasetClient {
     if (answer.response.status === 304) {
       return { notModified: true, version: tag ?? version ?? '' };
     }
+    const list = await readQueryJson<DatasetList>(
+      answer,
+      'dataset list',
+      DATASET_LIST_FIELDS,
+    );
     return {
       notModified: false,
-      ...(tag === undefined ? {} : { version: tag }),
-      list: await readQueryJson<DatasetList>(
-        answer,
-        'dataset list',
-        DATASET_LIST_FIELDS,
-      ),
+      ...(tag === undefined || list.missing?.length ? {} : { version: tag }),
+      list,
     };
   }
 

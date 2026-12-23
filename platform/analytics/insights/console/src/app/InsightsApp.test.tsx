@@ -444,6 +444,7 @@ describe("Wow Insights Portal", () => {
   });
 
   it("says that a read failed after the first, over the datasets it had", async () => {
+    const user = userEvent.setup();
     let reads = 0;
     const { services } = renderPortal({
       initialPath: "/plaza",
@@ -453,6 +454,11 @@ describe("Wow Insights Portal", () => {
     });
 
     try {
+      expect(await screen.findByText("订单销售宽表")).toBeTruthy();
+      expect(reads).toBe(1);
+      await user.click(
+        screen.getByRole("button", { name: "Read the datasets again" }),
+      );
       const said = (await screen.findByRole("alert")).textContent;
       expect(said).toContain("could not be read: ");
       expect(said).not.toContain("{reason}");

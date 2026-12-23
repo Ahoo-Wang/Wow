@@ -9216,6 +9216,10 @@ export interface WowViewAppReady {
     // (undocumented)
     readonly datasets: readonly DatasetResource[];
     // (undocumented)
+    readonly duplicates: readonly DatasetDuplicate[];
+    // (undocumented)
+    readonly missing: readonly DatasetMissing[];
+    // (undocumented)
     readonly storeTier: WowViewStoreTier;
 }
 

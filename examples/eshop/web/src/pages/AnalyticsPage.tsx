@@ -80,8 +80,11 @@ export function AnalyticsPage() {
           try {
             const ready = await app.ready();
             setStoreTier(ready.storeTier);
-            // One service lists them, no BFF: nothing is left out or missing.
-            return { datasets: ready.datasets, duplicates: [], missing: [] };
+            return {
+              datasets: ready.datasets,
+              duplicates: ready.duplicates,
+              missing: ready.missing,
+            };
           } finally {
             initializedRef.current = true;
           }

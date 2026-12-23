@@ -54,7 +54,7 @@ export function datasetCatalogOf(
           path: entry.path,
           ...(entry.title ? { title: entry.title } : {}),
         })),
-        ...(missing ? { missing } : {}),
+        ...(missing?.length ? { missing } : {}),
       };
     },
     source: ({ context, dataset, path }) =>

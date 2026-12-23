@@ -112,9 +112,15 @@ export function InsightsProvider({
           if (!active) return;
           setStoreTier(result.storeTier);
           setReady(true);
-          setState((current) => ({ ...current, datasets: result.datasets }));
+          setState({
+            datasets: result.datasets,
+            duplicates: result.duplicates,
+            missing: result.missing,
+            status: "success",
+            error: null,
+          });
+          return;
         }
-        // Also after `ready`, which does not say what its listing missed.
         const refreshed = await services.app.refreshDatasets();
         if (!active) return;
         setState({ ...refreshed, status: "success", error: null });
