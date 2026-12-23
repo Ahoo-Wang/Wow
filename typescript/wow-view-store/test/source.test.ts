@@ -19,6 +19,7 @@ import {
   SnapshotQueryClient,
 } from '@ahoo-wang/wow-client';
 import {
+  type DataViewDefinition,
   DatasetResources,
   MemoryViewStore,
   ViewEngine,
@@ -121,7 +122,12 @@ function orders(): FakeDataset {
 
 describe('the V10 data sources', () => {
   it('list the datasets as the engine’s directory reads them, each its query client as the source', async () => {
-    const dataset = orders();
+    const told = {
+      description: 'Every order placed',
+      tags: ['sales'],
+      version: 'sha256:1',
+    };
+    const dataset = { ...orders(), ...told };
     const fake = installFake({ datasets: [dataset] });
     const datasets = new DatasetClient({ fetcher: actingAs({}) });
     const catalog = datasetCatalogOf(datasets);
@@ -130,10 +136,12 @@ describe('the V10 data sources', () => {
     expect(listed).toEqual({
       datasets: [
         {
+          name: 'sales.orders',
           context: 'sales',
           dataset: 'orders',
           path: '/wow/dataset/sales/orders/query',
           title: 'Orders',
+          ...told,
         },
       ],
     });
@@ -363,42 +371,50 @@ describe('the V10 data sources', () => {
     });
   });
 
-  it('serve every dataset a V10 directory lists in an engine, end to end', async () => {
-    // The V10 directory names no version; the engine registers every
-    // dataset it lists. Nothing here is stubbed between the store's catalog
-    // and the engine's registry.
-    installFake({
-      datasets: [
-        {
-          ...orders(),
-          source: {
-            ...orders().source,
-            describe: vi.fn(async () => ({
-              notModified: false,
-              descriptor: DATASET_DESCRIPTOR,
-              version: DATASET_DESCRIPTOR.version,
-            })),
-          },
-        },
-      ],
-    });
-    const catalog = datasetCatalogOf(
-      new DatasetClient({ fetcher: actingAs({}) }),
-    );
-    for (const entry of (await catalog.list()).datasets)
-      expect(entry).not.toHaveProperty('version');
+  it('serve every dataset a V10 directory lists in an engine, and its new columns after a new version', async () => {
+    // Nothing here is stubbed between the store's catalog and the engine's
+    // registry.
+    let descriptor: QueryModelDescriptor = DATASET_DESCRIPTOR;
+    const dataset: FakeDataset = {
+      ...orders(),
+      version: descriptor.version,
+      source: {
+        ...orders().source,
+        describe: async () => ({ notModified: false, descriptor }),
+      },
+    };
+    installFake({ datasets: [dataset] });
     const engine = new ViewEngine({
       resources: [],
       store: new MemoryViewStore(),
     });
     const errors: unknown[] = [];
-    const { datasets: served } = await new DatasetResources(engine, {
-      catalogs: catalog,
+    const resources = new DatasetResources(engine, {
+      catalogs: datasetCatalogOf(new DatasetClient({ fetcher: actingAs({}) })),
       onError: (_, error) => errors.push(error),
-    }).refresh();
-    expect(errors).toEqual([]);
+    });
+    const { datasets: served } = await resources.refresh();
     expect(served.map(({ id }) => id)).toEqual(['sales.orders']);
-    expect(engine.definitions.get('sales.orders')?.title).toBe('Orders');
+    const definition = () =>
+      engine.definitions.get('sales.orders') as DataViewDefinition;
+    expect(definition().title).toBe('Orders');
+
+    descriptor = {
+      ...descriptor,
+      version: 'sha256:2',
+      fields: [
+        ...descriptor.fields,
+        { ...descriptor.fields[1]!, path: 'region' },
+      ],
+    };
+    dataset.version = descriptor.version;
+    await resources.refresh();
+    expect(definition().fields.map(({ name }) => name)).toEqual([
+      'order_id',
+      'city',
+      'region',
+    ]);
+    expect(errors).toEqual([]);
   });
 
   it('read a dataset without a title as untitled', async () => {
@@ -408,6 +424,7 @@ describe('the V10 data sources', () => {
     ).list();
     expect(datasets).toEqual([
       {
+        name: 'sales.orders',
         context: 'sales',
         dataset: 'orders',
         path: '/wow/dataset/sales/orders/query',

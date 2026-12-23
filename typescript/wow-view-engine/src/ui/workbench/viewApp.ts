@@ -18,8 +18,6 @@ import {
   DatasetResources,
   type DatasetCatalog,
   type DatasetDirectoryEntry,
-  type DatasetDuplicate,
-  type DatasetMissing,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetResource,
@@ -117,13 +115,10 @@ export interface WowViewAppOptions {
   onIssue?(issue: Issue): void;
 }
 
-/** Result of {@link WowViewApp.ready}. */
-export interface WowViewAppReady {
+/** Result of {@link WowViewApp.ready}: the store in use, and what the first read of the datasets found. */
+export interface WowViewAppReady extends DatasetRefresh {
   readonly storeTier: WowViewStoreTier;
   readonly capabilities: ViewStoreCapabilitiesSnapshot | null;
-  readonly datasets: readonly DatasetResource[];
-  readonly duplicates: readonly DatasetDuplicate[];
-  readonly missing: readonly DatasetMissing[];
 }
 
 /**
@@ -226,14 +221,7 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   // asked again after one that failed (#9946).
   const ready = askedOnce(async (): Promise<WowViewAppReady> => {
     const { tier, capabilities } = await appStore.decide();
-    const refreshed = await refreshDatasets();
-    return {
-      storeTier: tier,
-      capabilities,
-      datasets: refreshed.datasets,
-      duplicates: refreshed.duplicates,
-      missing: refreshed.missing,
-    };
+    return { storeTier: tier, capabilities, ...(await refreshDatasets()) };
   });
 
   return {

@@ -185,7 +185,7 @@ describe('DatasetResources', () => {
     };
   }
 
-  it('registers what the directory lists, again when its version changes, and removes what it drops', async () => {
+  it('registers what the directory lists, again when its entry changes, and removes what it drops', async () => {
     const engine = engineOf();
     const listed = {
       current: [
@@ -207,6 +207,16 @@ describe('DatasetResources', () => {
     // Unchanged, neither is described again: no version is a version too.
     await datasets.refresh();
     expect(sources).toHaveBeenCalledTimes(2);
+
+    // New words over the same columns: a version tells of the columns alone.
+    const reworded = {
+      ...entry('order_wide', 'sha256:1', 'All orders'),
+      tags: ['sales'],
+    };
+    listed.current = [reworded, entry('unversioned')];
+    expect((await datasets.refresh()).datasets[0]?.entry).toEqual(reworded);
+    expect(engine.definitions.get(ID)?.title).toBe('All orders');
+    expect(sources).toHaveBeenCalledTimes(3);
 
     listed.current = [
       entry('order_wide', 'sha256:2', 'Orders'),

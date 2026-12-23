@@ -9217,15 +9217,9 @@ export interface WowViewAppOptions {
 }
 
 // @public
-export interface WowViewAppReady {
+export interface WowViewAppReady extends DatasetRefresh {
     // (undocumented)
     readonly capabilities: ViewStoreCapabilitiesSnapshot | null;
-    // (undocumented)
-    readonly datasets: readonly DatasetResource[];
-    // (undocumented)
-    readonly duplicates: readonly DatasetDuplicate[];
-    // (undocumented)
-    readonly missing: readonly DatasetMissing[];
     // (undocumented)
     readonly storeTier: WowViewStoreTier;
 }

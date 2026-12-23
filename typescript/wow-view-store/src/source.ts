@@ -35,26 +35,23 @@ import {
  * });
  * ```
  *
- * Each dataset is queried on the path the directory lists, and the services a
- * dataset BFF could not list are named (`DatasetDirectoryList.missing`). A
- * V10 directory lists only the datasets it serves; no version of theirs is
- * handed on, so a changed dataset is told by its descriptor's version, which
- * the engine checks on its own schedule.
+ * Each entry is handed on as the directory lists it: a dataset whose version
+ * moved is read again by the next refresh, and each is queried on the path
+ * listed. The services a dataset BFF could not list are named
+ * (`DatasetDirectoryList.missing`).
  */
 export function datasetCatalogOf(
   client: DatasetClient,
 ): Pick<DatasetCatalog, 'list' | 'source'> {
   return {
     async list(options) {
-      const { datasets, missing } = await client.list(options);
+      const listed = await client.list(options);
       return {
-        datasets: datasets.map(entry => ({
-          context: entry.context,
-          dataset: entry.dataset,
-          path: entry.path,
-          ...(entry.title ? { title: entry.title } : {}),
+        ...listed,
+        datasets: listed.datasets.map(({ title, ...entry }) => ({
+          ...entry,
+          ...(title ? { title } : {}),
         })),
-        ...(missing?.length ? { missing } : {}),
       };
     },
     source: ({ context, dataset, path }) =>

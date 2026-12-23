@@ -221,10 +221,10 @@ interface Listed {
 /**
  * Keeps an engine's datasets in step with services' directories: each
  * `refresh` registers a dataset a directory newly lists, registers again
- * one whose version or path changed, and removes one no directory lists any
- * more. A dataset's definition id is its name, `{context}.{dataset}`, and its title the
- * directory's; a definition the host registered in code under that id wins
- * and the dataset is left out.
+ * one whose entry changed (its version, its path, its words), and removes one
+ * no directory lists any more. A dataset's definition id is its name,
+ * `{context}.{dataset}`, and its title the directory's; a definition the host
+ * registered in code under that id wins and the dataset is left out.
  *
  * Given several catalogs — several services' directories, such as the
  * analytics catalog's and a service that serves datasets of its own — it
@@ -481,8 +481,7 @@ export class DatasetResources {
     const held = this.held.get(id);
     if (
       held?.catalog === catalog &&
-      held.entry.version === entry.version &&
-      held.entry.path === entry.path &&
+      JSON.stringify(held.entry) === JSON.stringify(entry) &&
       this.worded.get(id) === wordedAs(this.registeredIn(id, listed))
     )
       return;

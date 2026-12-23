@@ -80,6 +80,9 @@ export interface FakeDataset {
   context: string;
   dataset: string;
   title?: string;
+  description?: string;
+  tags?: readonly string[];
+  version?: string;
   source: {
     paged(query: object): Promise<{
       readonly total: number | null;
@@ -1360,12 +1363,15 @@ export function fakeViewStore(
     if (path === '/wow/dataset' && method === 'GET')
       return json({
         datasets: (options.datasets ?? []).map(
-          ({ context, dataset: name, title }) => ({
+          ({ context, dataset: name, title, description, tags, version }) => ({
             name: `${context}.${name}`,
             context,
             dataset: name,
             title: title ?? null,
             path: `/wow/dataset/${context}/${name}/query`,
+            description,
+            tags,
+            version,
           }),
         ),
       });
