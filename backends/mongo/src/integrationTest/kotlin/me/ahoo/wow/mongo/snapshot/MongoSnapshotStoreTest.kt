@@ -115,6 +115,8 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             val type = AggregateType(context, "aggregate")
             store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
             store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            // A round that found it there spares the next one no look.
+            store.table(type)!!.removed.assert().isFalse()
             removeTable(type)
             // Until the round, an insert recreates the collection, without its index: MongoDB creates one for any write.
             store.save(snapshot("b", 1, aggregate = type)).assert().isTrue()

@@ -185,6 +185,21 @@ class ManifestOpenApiTest {
             listOf("executed", "dispatched", "no-work", "disabled", "in-progress", "failed"),
         )
         assertOpsStatuses(withOps, paths)
+        assertOpsBodiesClosed(paths)
+    }
+
+    /** An operator's route refuses a body member it does not take (#10441), and its request schema says so. */
+    private fun assertOpsBodiesClosed(paths: Map<String, Map<String, Map<String, Any?>>>) {
+        OPS_STATUSES.keys.filter { (_, method) -> method == "post" }.forEach { (path, method) ->
+            val operation = paths.getValue(path).getValue(method)
+
+            @Suppress("UNCHECKED_CAST")
+            val body = operation["requestBody"] as Map<String, Map<String, Map<String, Any?>>>
+
+            @Suppress("UNCHECKED_CAST")
+            val schema = body.getValue("content").getValue("application/json")["schema"] as Map<String, Any?>
+            schema["additionalProperties"].assert().describedAs(path).isEqualTo(false)
+        }
     }
 
     private fun assertOpsStatuses(

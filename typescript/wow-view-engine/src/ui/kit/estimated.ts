@@ -11,27 +11,10 @@
  * limitations under the License.
  */
 
+import { estimatedTitle, isEstimatedTitle } from '../../runtime/columnTitle.js';
 import type { MessageFormatters } from './MessagesProvider.js';
 
-/** The one character that says a number is not exact. */
-const APPROXIMATELY = '≈';
-
-/**
- * The words of an estimated number, marked 「≈」 — once: a derived metric's
- * text already carries the mark on the operand that is estimated.
- */
-export function estimatedTitle(words: string): string {
-  return isEstimatedTitle(words) ? words : `${APPROXIMATELY} ${words}`;
-}
-
-/**
- * Whether a title says its number is estimated. Every title is composed by
- * `columnTitle`, which marks exactly those, so a drawing that holds a title
- * need not be handed the column as well.
- */
-export function isEstimatedTitle(title: string | undefined): boolean {
-  return title?.includes(APPROXIMATELY) === true;
-}
+export { estimatedTitle, isEstimatedTitle };
 
 /**
  * The analyst's own words standing where the titles of what is measured
