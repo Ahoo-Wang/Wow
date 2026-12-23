@@ -51,6 +51,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
@@ -182,6 +183,33 @@ class PublishedSinksTest {
         cart.ref.assert().isEqualTo(CART.ref(TENANT, "alice"))
         cart.state.assert().isNull()
     }
+
+    @Test
+    fun `a sink that asks for the state should get it where the stream leaves it out, and no other`(): Unit =
+        runBlocking {
+            val asking = object : Sink, StateSink {
+                val written = CopyOnWriteArrayList<StateEventRecord>()
+
+                override suspend fun write(records: List<StateEventRecord>) {
+                    written += records
+                }
+            }
+            val others = CopyOnWriteArrayList<StateEventRecord>()
+            val published = PublishedSinks.publishedOf(manifest)
+            val topic = PublishedSinks.topics(manifest, topics, UNMASKED, PARTITIONS, topicPrefix = "dev.")
+            val warehouse = PublishedSinks(published, "warehouse-sink", masks = null) { _, _ -> asking }
+            val search = PublishedSinks(published, "search-sink", masks = null) { _, _ -> Sink { others += it } }
+            val node = node(subscriptions = topic.factory + warehouse.factory + search.factory)
+            node.start()
+            node.fill("alice")
+            eventually {
+                asking.written.size == 1 && others.size == 1 && topics.messages("dev.custom.cart").size == 1
+            }
+            asking.written.single().state?.state.assert()
+                .isEqualTo(WowJson.mapper.readTree("""{"items":["pear"]}"""))
+            others.single().state.assert().isNull()
+            records("dev.custom.cart").single().state.assert().isNull()
+        }
 
     @Test
     fun `the transport sink should publish states and event bodies masked as a read that reveals nothing`(): Unit =
