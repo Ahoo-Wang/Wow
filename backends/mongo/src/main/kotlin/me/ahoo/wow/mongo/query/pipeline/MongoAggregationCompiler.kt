@@ -139,13 +139,12 @@ internal object MongoAggregationCompiler {
                             metric.function == AggregationFunction.MAX
                         val (participation, contributes) =
                             numericParticipation(metric.expression, nullGuarded, admitted)
-                        // A plain field's average is exact: `$avg` of integers alone (a whole decimal is stored as
-                        // one) is a double, of Decimal128s a Decimal128 (#7590). Only an integer is made a decimal:
-                        // a legacy double would keep 15 digits.
-                        val input = if (
-                            metric.function == AggregationFunction.AVG &&
-                            metric.expression is AggregationExpression.Field
-                        ) {
+                        // A plain field's sum and average are exact: of integers alone (a whole decimal is stored as
+                        // one) `$avg` is a double, and `$sum` one past 64 bits (#10641); of Decimal128s each is a
+                        // Decimal128 (#7590). Only an integer is made a decimal: a legacy double would keep 15 digits.
+                        val accumulates = metric.function == AggregationFunction.SUM ||
+                            metric.function == AggregationFunction.AVG
+                        val input = if (accumulates && metric.expression is AggregationExpression.Field) {
                             Document("\$cond", listOf(contributes, integerAsDecimal(participation), null))
                         } else {
                             participation
