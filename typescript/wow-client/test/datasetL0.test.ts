@@ -111,7 +111,7 @@ function sampleDescriptor(
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('cross-layer wire contracts (D623/D624 §6.2)', () => {
+describe('cross-layer wire contracts (D623/D624)', () => {
   it('supports extended DatasetEntry metadata and authoritative BFF routes', () => {
     const entry: DatasetEntry = {
       name: 'eshop.sales_overview',
@@ -122,12 +122,10 @@ describe('cross-layer wire contracts (D623/D624 §6.2)', () => {
       path: '/api/datasets/ordering/wow/dataset/eshop/sales_overview/query',
       version: 'sha256:abc',
       tags: ['retail', 'sales'],
-      actionsPath:
-        '/api/datasets/ordering/wow/dataset/eshop/sales_overview/actions',
     };
     expect(entry.tags).toEqual(['retail', 'sales']);
     expect(entry.version).toBe('sha256:abc');
-    expect(entry.actionsPath).toContain('/api/datasets/ordering/');
+    expect(entry.path).toContain('/api/datasets/ordering/');
   });
 
   it('supports top-level metrics and access on QueryModelDescriptor without colliding with analysis.metrics', () => {

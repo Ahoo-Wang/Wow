@@ -1196,6 +1196,11 @@ export interface DashboardWorkbenchProps {
 }
 
 // @public
+interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
@@ -1267,7 +1272,7 @@ interface DecimalNumeric {
 // @public
 interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -1691,9 +1696,6 @@ const enCatalogue: {
     'label.dataset.access.scoped-and-masked': string;
     'label.dataset.access.masked-column': string;
     'label.dataset.access.join-mask': string;
-    'label.dataset.state-preview': string;
-    'label.dataset.state-loading': string;
-    'label.dataset.state-unavailable': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;
@@ -2318,6 +2320,8 @@ const enCatalogue: {
     'label.chart.gap.shares': string;
     'label.chart.gap.statistic-split': string;
     'label.chart.gap.none-measured': string;
+    'label.chart.gap.none-whole': string;
+    'label.chart.gap.too-few-whole': string;
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.axis.min-ignored': string;
     'label.chart.axis.max-ignored': string;
@@ -2354,8 +2358,14 @@ const enCatalogue: {
     'label.chart.sentence.uncertain': string;
     'label.chart.ongoing': string;
     'label.chart.ongoing.band': string;
+    'label.chart.cut-period': string;
+    'label.chart.cut-period.note': string;
+    'label.chart.cut-period.note-one': string;
     'label.chart.sentence.partial': string;
+    'label.chart.sentence.partial.several': string;
     'label.chart.sentence.unfinished': string;
+    'label.chart.sentence.unfinished.several': string;
+    'label.chart.sentence.whole-one': string;
     'label.chart.sentence.trend-of': string;
     'label.chart.sentence.other-axis': string;
     'label.chart.sentence.scatter': string;
@@ -2584,6 +2594,7 @@ const enCatalogue: {
     'label.chart.statistic.average': string;
     'label.chart.statistic.median': string;
     'label.chart.statistic.caption': string;
+    'label.chart.statistic.basis': string;
     'label.chart.extreme.high': string;
     'label.chart.extreme.low': string;
     'label.chart.donut': string;
@@ -2957,6 +2968,7 @@ const enCatalogue: {
     'analysis.result.mixed-currency': string;
     'analysis.metric.currency-unchecked': string;
     'analysis.split.whole-failed': string;
+    'analysis.sort.direction-invalid': string;
     'analysis.sort.duplicate': string;
     'analysis.sort.root-group-first': string;
     'analysis.sort.metric-unsupported': string;
@@ -4778,7 +4790,8 @@ type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';

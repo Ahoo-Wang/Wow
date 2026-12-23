@@ -55,8 +55,6 @@ data class PublishedDatasetDescriptor(
     val etag: String,
     /** Lifecycle status (`PUBLISHED`, `NEEDS_REVISION`, `RETIRED`). */
     val status: DatasetStatus,
-    /** Serving mode (`CATALOG_HOSTED` or `APP_EMBEDDED`). */
-    val servingMode: DatasetServingMode = DatasetServingMode.CATALOG_HOSTED,
     /** Non-null reason when the dataset is served unavailable (e.g. `"needs revision"`). */
     val unavailable: String? = null,
     /** Tags attached to this dataset's distribution targets. */

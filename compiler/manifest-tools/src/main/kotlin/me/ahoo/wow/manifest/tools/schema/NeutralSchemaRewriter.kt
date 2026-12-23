@@ -13,148 +13,72 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import me.ahoo.wow.api.annotation.Name
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.renamed
 
-/**
- * Pure naming, disambiguation, parameterized-key neutralization, and schema-tree `$ref` rewriting helpers for
- * [NeutralSchemaKeys].
- */
+/** Rewrites the references of a context's members from classes' binary names to [NeutralSchemaKeys]'s keys. */
 internal object NeutralSchemaRewriter {
-    private const val REF = "\$ref"
+    /**
+     * [context] with each state, domain command and event referring to its own definition, which [payload] gives by the
+     * entry's own key (`<context>.<aggregate>`, or that and its name) and its reference, and every other reference to a
+     * class naming its key in [references].
+     */
+    fun rewrite(
+        context: ContextManifest,
+        references: Map<String, String>,
+        payload: (key: String, ref: String) -> String,
+    ): ContextManifest = context.copyWith(
+        aggregates = context.aggregates.map { rewrite(it, "${context.name}.${it.name}", references, payload) },
+        commands = context.commands.map { rewrite(it, references) },
+        subscriptions = context.subscriptions.map { rewrite(it, references) },
+        routes = context.routes.map { it.renamed(references) },
+    )
 
-    fun ownerPrefix(owners: Set<String>, fallback: String): String {
-        if (owners.isEmpty()) return fallback
-        if (owners.size == 1) return owners.single()
-        val split = owners.map { it.split('.') }
-        val common = split.reduce { acc, next -> acc.zip(next).takeWhile { it.first == it.second }.map { it.first } }
-        return if (common.isNotEmpty()) common.joinToString(".") else owners.sorted().first().substringBefore('.')
-    }
+    private fun rewrite(
+        aggregate: AggregateManifest,
+        owner: String,
+        references: Map<String, String>,
+        payload: (key: String, ref: String) -> String,
+    ): AggregateManifest = aggregate.copyWith(
+        state = aggregate.state.copyWith(schema = payload(owner, aggregate.state.schema)),
+        commands = aggregate.commands.map { command ->
+            val own = if (command.system) command.schema else payload("$owner.${command.name}", command.schema)
+            rewrite(command, references).copyWith(schema = own)
+        },
+        events = aggregate.events.map { it.copyWith(schema = payload("$owner.${it.name}", it.schema)) },
+        schedules = rewriteRefs(aggregate.schedules, references),
+    )
 
-    fun disambiguatedCandidate(
-        oldKey: String,
-        base: String,
-        specifics: Set<String>,
-        loadOrNull: (String) -> Class<*>?,
-    ): String {
-        val simple = localName(oldKey, loadOrNull)
-        val owner = base.substringBeforeLast('.')
-        val uniqueRoot = specifics.singleOrNull()
-        if (uniqueRoot != null && uniqueRoot != owner) {
-            return "$uniqueRoot.$simple"
-        }
-        val nestedPart = oldKey.substringAfterLast('.')
-        if ('$' in nestedPart) {
-            val enclosing = nestedPart.substringBeforeLast('$').substringAfterLast('$')
-            if (enclosing.isNotEmpty()) return "$owner.$enclosing.$simple"
-        }
-        return base
-    }
+    private fun rewrite(command: CommandManifest, references: Map<String, String>): CommandManifest =
+        command.copyWith(
+            schema = SchemaWalk.renamedRef(command.schema, references),
+            transformsTo = rewriteRefs(command.transformsTo, references),
+        )
 
-    fun neutralizeParameterized(
-        oldKey: String,
-        owners: Set<String>,
-        fallbackOwner: String,
-        canonical: Map<String, String>,
-        loadOrNull: (String) -> Class<*>?,
-    ): String {
-        val open = oldKey.indexOf('(')
-        val rawClass = oldKey.substring(0, open)
-        val argsText = oldKey.substring(open + 1, oldKey.length - 1)
-        val base = canonical[rawClass] ?: "${ownerPrefix(owners, fallbackOwner)}.${localName(rawClass, loadOrNull)}"
-        val args = splitTypeArguments(argsText).map { arg ->
-            neutralizeTypeArgument(arg, owners, fallbackOwner, canonical, loadOrNull)
-        }
-        return "$base(${args.joinToString(",")})"
-    }
+    private fun rewrite(subscription: SubscriptionManifest, references: Map<String, String>): SubscriptionManifest =
+        subscription.copyWith(
+            source = subscription.source.copyWith(
+                eventSchemas = rewriteRefs(subscription.source.eventSchemas, references).orEmpty(),
+            ),
+            derives = rewriteRefs(subscription.derives, references),
+            calls = rewriteRefs(subscription.calls, references),
+            rejected = rewriteRefs(subscription.rejected, references),
+            committed = rewriteRefs(subscription.committed, references),
+            schedules = rewriteRefs(subscription.schedules, references),
+            handlers = subscription.handlers.map { handler ->
+                handler.copyWith(
+                    derives = rewriteRefs(handler.derives, references),
+                    calls = rewriteRefs(handler.calls, references),
+                    schedules = rewriteRefs(handler.schedules, references),
+                )
+            },
+        )
 
-    private fun neutralizeTypeArgument(
-        arg: String,
-        owners: Set<String>,
-        fallbackOwner: String,
-        canonical: Map<String, String>,
-        loadOrNull: (String) -> Class<*>?,
-    ): String {
-        val nullable = arg.endsWith('?')
-        val bare = if (nullable) arg.dropLast(1) else arg
-        val neutral = when {
-            '(' in bare -> neutralizeParameterized(bare, owners, fallbackOwner, canonical, loadOrNull)
-            bare in canonical -> canonical.getValue(bare)
-            bare in NeutralSchemaKeys.SYSTEM_BY_CLASS -> NeutralSchemaKeys.SYSTEM_BY_CLASS.getValue(bare)
-            else -> localName(bare, loadOrNull)
-        }
-        return if (nullable) "$neutral?" else neutral
-    }
-
-    private fun splitTypeArguments(argsText: String): List<String> {
-        val result = mutableListOf<String>()
-        var depth = 0
-        var start = 0
-        argsText.forEachIndexed { index, ch ->
-            when (ch) {
-                '(' -> depth++
-                ')' -> depth--
-                ',' -> if (depth == 0) {
-                    result += argsText.substring(start, index).trim()
-                    start = index + 1
-                }
-            }
-        }
-        if (start < argsText.length) {
-            result += argsText.substring(start).trim()
-        }
-        return result
-    }
-
-    fun localName(binary: String, loadOrNull: (String) -> Class<*>?): String {
-        val annotated = loadOrNull(binary)?.getAnnotation(Name::class.java)?.value?.trim()?.takeIf { it.isNotEmpty() }
-        return annotated ?: binary.substringAfterLast('.').substringAfterLast('$')
-    }
-
-    fun free(candidate: String, used: MutableSet<String>): String {
-        if (used.add(candidate)) return candidate
-        val open = candidate.indexOf('(')
-        val prefix = if (open >= 0) candidate.substring(0, open) else candidate
-        val tail = if (open >= 0) candidate.substring(open) else ""
-        var suffix = 2
-        while (!used.add("${prefix}_$suffix$tail")) {
-            suffix++
-        }
-        return "${prefix}_$suffix$tail"
-    }
-
-    fun rewriteRefs(refs: List<String>?, keyMap: Map<String, String>): List<String>? = refs?.map { ref ->
-        if (Manifest.isSchemaRef(ref)) {
-            val oldKey = Manifest.schemaKey(ref)
-            Manifest.schemaRef(keyMap[oldKey] ?: oldKey)
-        } else {
-            ref
-        }
-    }
-
-    fun rewriteNode(node: Any?, keyMap: Map<String, String>): Any? = when (node) {
-        is Map<*, *> -> rewriteMap(node, keyMap)
-        is List<*> -> node.map { rewriteNode(it, keyMap) }
-        else -> node
-    }
-
-    private fun rewriteMap(node: Map<*, *>, keyMap: Map<String, String>): Map<String, Any?> =
-        LinkedHashMap<String, Any?>().also { out ->
-            node.forEach { (rawKey, value) ->
-                val keyword = rawKey.toString()
-                out[keyword] = when {
-                    keyword == REF && value is String && Manifest.isSchemaRef(value) -> {
-                        val oldKey = Manifest.schemaKey(value)
-                        Manifest.schemaRef(keyMap[oldKey] ?: oldKey)
-                    }
-                    SensitiveSchemas.holdsValues(keyword) -> value
-                    keyword in SensitiveSchemas.NAMED && value is Map<*, *> ->
-                        LinkedHashMap<String, Any?>().also { named ->
-                            value.forEach { (member, schema) -> named[member.toString()] = rewriteNode(schema, keyMap) }
-                        }
-                    else -> rewriteNode(value, keyMap)
-                }
-            }
-        }
+    private fun rewriteRefs(refs: List<String>?, references: Map<String, String>): List<String>? =
+        refs?.map { SchemaWalk.renamedRef(it, references) }
 }

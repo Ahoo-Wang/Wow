@@ -152,6 +152,27 @@ class SchemaEquivalenceTest {
         }.conflicts.assert().containsExactly("schema sample.Address differs between :a and :b")
     }
 
+    @Test
+    fun `a key two modules give two classes should name both classes and what to do`() {
+        val route = ServiceRouteManifest(
+            name = "quote",
+            route = RouteManifest("GET", "/shop/quote"),
+            response = Manifest.refSchema("shop.Money"),
+        )
+        fun money(type: String) = mapOf("shop.Money" to mapOf("type" to "object", CLASS_KEYWORD to type))
+        val domain = ManifestFragment(":domain", Manifests.fragment("shop", defs = money("a.Money")))
+        val server = ManifestFragment(
+            ":server",
+            Manifest(contexts = listOf(ContextManifest("shop", routes = listOf(route))), defs = money("b.Money")),
+        )
+        assertThrows<ManifestConflictException> { ManifestMerger.merge(listOf(domain, server)) }
+            .conflicts.assert().containsExactly(
+                "schema shop.Money is a.Money in :domain and b.Money in :server, two classes of one name in a " +
+                    "context: $SAME_NAME_ADVICE",
+            )
+        SAME_NAME_ADVICE.assert().contains("@Name")
+    }
+
     private fun peerContract(
         context: String,
         aggregate: String,
@@ -209,6 +230,34 @@ class SchemaEquivalenceTest {
                 listOf(ManifestFragment("a", shop), ManifestFragment("b", differentSales)),
             ) { it.startsWith("sample.") }
         }.message.assert().contains("schema sample.CartState of b differs from that of another contract of :api")
+    }
+
+    @Test
+    fun `a description one module alone gives should merge, kept whichever module defines more`() {
+        val described = addressInlined + ("description" to "Where it goes.")
+        val described2 = addressRef + ("description" to "Where it goes.")
+        val nested = mapOf("sample.Money" to money)
+        fun merged(left: Map<String, Any?>, right: Map<String, Any?>): Any? {
+            val a = ManifestFragment("a", minimalFragment("shop", "sample.Address", left))
+            val b = ManifestFragment("b", minimalFragment("billing", "sample.Address", right))
+            return ManifestMerger.merge(listOf(a, b)).defs["sample.Address"].also {
+                ManifestMerger.merge(listOf(b, a)).defs["sample.Address"].assert().isEqualTo(it)
+            }
+        }
+        merged(mapOf("sample.Address" to described), nested + ("sample.Address" to addressRef)).assert()
+            .isEqualTo(described2)
+        merged(mapOf("sample.Address" to addressInlined), nested + ("sample.Address" to described2)).assert()
+            .isEqualTo(described2)
+        merged(mapOf("sample.Address" to described), mapOf("sample.Address" to addressInlined)).assert()
+            .isEqualTo(described)
+        // Two that differ still do, and so does a title, which a class alone gives.
+        assertThrows<ManifestConflictException> {
+            merged(
+                mapOf("sample.Address" to described),
+                mapOf("sample.Address" to addressInlined + ("description" to "Where it comes from.")),
+            )
+        }.message.assert().contains("schema sample.Address differs between")
+        SchemaEquivalence.equivalent(money, emptyMap(), money + ("title" to "Money"), emptyMap()).assert().isFalse()
     }
 
     @Test

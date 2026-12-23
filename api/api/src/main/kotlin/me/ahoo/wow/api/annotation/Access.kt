@@ -21,7 +21,7 @@ package me.ahoo.wow.api.annotation
  * class DocumentState {
  *     @Access val department: String = ""
  *     @Access val sharedWith: Set<String> = emptySet()
- *     @Access("org") val orgPath: String = "" // A materialized path, such as "/acme/sales/east".
+ *     @Access("org") val orgPath: String = "" // A path, such as "/acme/sales/east/", ending with "/".
  *     var title: String = ""
  * }
  * ```

@@ -11,7 +11,7 @@
   }, {
     "name" : "wow.bff.datasets",
     "type" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
-    "description" : "Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix."
+    "description" : "Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix."
   }, {
     "name" : "wow.clickhouse",
     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
@@ -101,11 +101,6 @@
     "description" : "The client address and `User-Agent` of each command, recorded as request facts.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
-    "name" : "wow.http.direct-ingress",
-    "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$DirectIngress",
-    "description" : "The direct path of the public port's commands, ahead of WebFlux.",
-    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
-  }, {
     "name" : "wow.http.global-errors",
     "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$GlobalErrors",
     "description" : "The problem+json answers of what fails on the application's own routes.",
@@ -133,7 +128,7 @@
   }, {
     "name" : "wow.http.route-hint",
     "type" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
-    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.",
+    "description" : "Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties"
   }, {
     "name" : "wow.internal",
@@ -724,7 +719,7 @@
   }, {
     "name" : "wow.health.subscriptions.lag-degraded-at",
     "type" : "java.lang.Long",
-    "description" : "The entries a subscription may be behind the log's head before it is degraded.",
+    "description" : "The entries a subscription may be behind the head of its log or topic before it is degraded.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthSubscriptionsProperties",
     "defaultValue" : 10000
   }, {
@@ -744,12 +739,6 @@
     "type" : "java.lang.Boolean",
     "description" : "Whether the public port records each command's client address and `User-Agent` as the request facts `remote_ip` and `user_agent`, for audit. They are personal data, and written into the event stream, which is never deleted: once recorded, they cannot be erased. The records the service publishes to other contexts leave both out. On by default; off records neither.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$ClientFacts",
-    "defaultValue" : true
-  }, {
-    "name" : "wow.http.direct-ingress.enabled",
-    "type" : "java.lang.Boolean",
-    "description" : "Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own acts on a command there: no filter, exception handler, handler adapter, result handler or handler mapping in front of the routes that Wow does not know, no handler decorator, router function, CORS mapping, API versioning, observation registry or base path, and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux.",
-    "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$DirectIngress",
     "defaultValue" : true
   }, {
     "name" : "wow.http.errors",
@@ -912,7 +901,7 @@
   }, {
     "name" : "wow.log.partitions",
     "type" : "java.lang.Integer",
-    "description" : "The partitions of each context's log: fixed once the log holds entries, a power of two that divides 4096, refused at start otherwise.",
+    "description" : "The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties",
     "defaultValue" : 64
   }, {
@@ -1710,7 +1699,7 @@
   }, {
     "name" : "wow.subscription.max-in-flight",
     "type" : "java.lang.Integer",
-    "description" : "The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
+    "description" : "The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : 1024
   }, {

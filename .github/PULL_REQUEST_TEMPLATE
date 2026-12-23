@@ -1,24 +1,51 @@
-Closes #ISSUE_ID
+<!-- CONTRIBUTING.md, "Opening a pull request", says what each part is for. Add one `compat:` label by hand. -->
+
+Fixes #ISSUE_ID
+
+<!-- One line for each issue this fixes. For any other issue write "see #N": GitHub closes what stands after "fixes", "closes" or "resolves". -->
 
 ## Goal
 
-Describe the problem and the completion criteria.
+<!-- The problem, and what counts as done. -->
 
 ## Changes
 
-Summarize the behavior and implementation changes.
+<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`. -->
 
 ## Verification
 
-List the commands that were run and their results.
+<!-- What was run and what it answered, with a link to each run CI does not make by itself. A changed line no test can reach, and why. For a new, changed or deleted rule or Skill: how it will show that this was right. -->
 
-## Compatibility and risks
+## REST and stored structures
 
-- [ ] This change preserves public API (Kotlin and the published npm packages), REST behaviour, configuration, storage and wire formats, and generated contracts.
-- [ ] **Breaking**: it does not, and the title has `!`. Add a `## Breaking` section: who is affected and how to migrate; for an approved v9 exception (REST, storage or wire behaviour) also the step before upgrading and what a mixed 9.x cluster does. Ticking this box labels the PR `breaking-change`; release admission keeps it out of patch releases and the next x.Y.0 release notes must name it. A `## Behaviour changes` section is for user-visible changes that are not breaking and adds no label.
-- [ ] Tests cover the changed behavior or the verification alternative is explained.
-- [ ] Documentation is updated when user-visible behavior changes.
-- [ ] Comments and API documentation explain non-obvious constraints and remain accurate after this change.
-- [ ] No credentials, generated build output, or local environment files are included.
+None.
 
-Describe any migration, rollback, performance, concurrency, data, or deployment impact.
+<!-- Or: what changes in the structure of REST or of stored data, and where the owner agreed to it. -->
+
+## Behaviour changes
+
+None.
+
+<!-- Or: what users see change without anything of theirs breaking. It adds no label. -->
+
+## Breaking
+
+None.
+
+<!-- Or: who is affected, which signatures or formats changed, and what to do. The title then has `!`. Anything but "None." here labels the pull request `breaking-change`, and so does the box: it stays out of patch releases, and the next x.Y.0 release notes must name it. The reviewer adds the label when the author did not. From 10.0.0 on, a break waits for the next major, unless what it changes was marked as going to change, or a recompile is all it takes. -->
+
+- [ ] **Breaking**: something a user has must change: code that calls or implements Wow, a REST answer, a configuration key or its default, a metric name, stored or sent data.
+
+## Review
+
+<!-- One line, by the table in CONTRIBUTING.md, "Who reviews":
+Review: deep <commit> <findings of medium or above> <link to the report, or "below" when it stands in this body>
+Review: quick <commit> <findings of medium or above>
+Review: none <why>
+Only a pure move, a rename or comments may go below the table, in these words:
+Review: none only a move
+Review: none only a rename
+Review: none only comments
+-->
+
+Review:

@@ -73,7 +73,8 @@ internal data class RangeCheckpoint(
  * [failed] counts the instances that failed ([orFailed]: a 9.x snapshot that does not read, a V10 state that does not
  * rebuild, or a state that does not compare), which were not compared, and [failedInstances] names them by 9.x
  * aggregate id, a comparison again comparing them again; it is null once more than [StateComparison.MAX_RECORDED]
- * failed, too many to record, and the next comparison then compares in full.
+ * failed, too many to record, or one whose id the target cannot hold ([ImportCheckpoints.withoutNul]), and the next
+ * comparison then compares in full.
  */
 internal data class CompareCheckpoint(
     val since: ComparisonStart,
@@ -102,7 +103,11 @@ internal data class AgainCheckpoint(
     val recompared: Long = 0,
     val differs: Map<String, List<String>> = emptyMap(),
     val failed: List<String> = emptyList(),
-)
+) {
+    /** Whether where it stands can be recorded: few enough differ and fail, and no id among those holds U+0000. */
+    fun recordable(): Boolean = differs.size <= StateComparison.MAX_RECORDED &&
+        failed.size <= StateComparison.MAX_RECORDED && failed.none { NineXBson.NUL in it }
+}
 
 /**
  * Where a comparison started ([CompareCheckpoint.since]): [heads], where the V10 log had settled by partition (its
@@ -120,7 +125,7 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
  *
  * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
  * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to
- * record, and the next run then walks every instance again from the same [heads].
+ * record, or one whose id the target cannot hold ([ImportCheckpoints.withoutNul]), and the next run then walks every instance again from the same [heads].
  */
 internal data class SnapshotCheckpoint(
     val heads: Map<Int, Long>,
@@ -246,6 +251,38 @@ internal data class ImportCheckpoints(
     fun withExport(context: String, checkpoint: ExportCheckpoint): ImportCheckpoints =
         copy(exports = exports + (context to checkpoint))
 
+    /**
+     * These checkpoints with no text holding U+0000, as a PostgreSQL target records them, whose `jsonb` takes none: an
+     * id or a key of 9.x's may hold one, and a walk stands at it whether or not it imported it.
+     *
+     * - A position is cut before the character ([cut]). That is a position no later in every order a walk reads in, so
+     *   a resume skips nothing: it repeats what lies between the two, the ids and keys that begin alike and hold the
+     *   character, and the later tenants of the id it was cut to, and goes on once its run gets past them. The counts
+     *   kept beside the position take in what is repeated, so a run resumed there counts it again.
+     * - Failed instances one of which holds it are recorded as too many are, null, so the next run walks every instance.
+     *   A comparison again records no page with one ([AgainCheckpoint.recordable]).
+     */
+    fun withoutNul(): ImportCheckpoints = copy(
+        aggregates = aggregates.mapValues { (_, at) ->
+            at.copy(ranges = at.ranges?.map { it.copy(after = it.after?.cut()) })
+        },
+        compared = compared.mapValues { (_, at) ->
+            at.copy(
+                after = at.after?.cut(),
+                failedInstances = at.failedInstances?.takeIf { ids -> ids.none { it != it.cut() } },
+                again = at.again?.let { it.copy(after = it.after?.cut()) },
+            )
+        },
+        snapshots = snapshots.mapValues { (_, at) ->
+            at.copy(
+                after = at.after?.cut(),
+                failedInstances = at.failedInstances?.takeIf { ids -> ids.none { it != it.cut() } },
+            )
+        },
+        reservations = reservations.mapValues { (_, at) -> at.copy(after = at.after?.cut()) },
+        compensation = compensation?.let { it.copy(after = it.after?.cut()) },
+    )
+
     companion object {
         const val FORMAT: Int = 1
 
@@ -257,6 +294,11 @@ internal data class ImportCheckpoints(
             MigrationJson.stored(text, ImportCheckpoints::class.java, what)
     }
 }
+
+/** This id or key before its first U+0000; itself when it holds none. */
+internal fun String.cut(): String = substringBefore(NineXBson.NUL)
+
+private fun NineXAggregateId.cut(): NineXAggregateId = NineXAggregateId(id.cut(), tenantId.cut())
 
 /**
  * The stores a migration's checkpoints were made against (#9850): the 9.x [source], the MongoDB UUID of each of its

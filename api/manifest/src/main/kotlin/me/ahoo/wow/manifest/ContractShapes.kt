@@ -54,7 +54,7 @@ object ContractShapes {
         /** The set of properties written: `@JsonIgnore`, `@JsonIgnoreProperties`, `@JsonIncludeProperties`, ... */
         IGNORAL(Verdict.SUPPORTED),
 
-        /** Whether a value is written at all: `@JsonInclude`'s fixed values (a `CUSTOM` filter is refused). */
+        /** Whether a value is written at all: `@JsonInclude`, whose `CUSTOM` filter leaves the property optional. */
         INCLUSION(Verdict.SUPPORTED),
 
         /** A property written only, or read only (`access`). */

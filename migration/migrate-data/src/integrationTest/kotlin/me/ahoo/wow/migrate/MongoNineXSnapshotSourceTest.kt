@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.bson.Document
@@ -42,6 +44,35 @@ class MongoNineXSnapshotSourceTest {
         source.snapshot(order, expected.aggregateId.id).assert().isEqualTo(expected)
         source.snapshot(order, "none").assert().isNull()
         source.snapshot(cart, expected.aggregateId.id).assert().isNull()
+    }
+
+    /** As the old mongo shell leaves a snapshot it saved: every number of it a double (#10300). */
+    @Test
+    fun `a snapshot whose numbers are doubles is compared as any other`() {
+        database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}").updateMany(
+            Document(),
+            Document("\$set", Document("version", 4.0).append("snapshotTime", 1.792004186981E12)),
+        )
+        source.snapshots(order, null, 10).single().assert().isEqualTo(NineXExample.snapshot("order-snapshot.json"))
+
+        val streams = MongoNineXEventSource(database)
+        val log = InMemoryEventLog(4)
+        val checkpoints = InMemoryCheckpointRepository()
+        val printed = mutableListOf<String>()
+        val report = runBlocking {
+            EventStreamImporter(streams, NineXExample.plan, { log }, checkpoints).importAll(order)
+            StateComparison(
+                source,
+                streams,
+                NineXExample.plan,
+                MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel)),
+                { log },
+                checkpoints,
+                report = { printed += it },
+            ).compare(order)
+        }
+        report.passed.assert().describedAs(printed.toString()).isTrue()
+        report.compared.assert().isEqualTo(1)
     }
 
     @Test

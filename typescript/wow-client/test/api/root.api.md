@@ -391,17 +391,6 @@ export class CommandFailedError extends Error {
 }
 
 // @public
-export interface CommandInput {
-    readonly description?: string | null;
-    readonly format?: string | null;
-    readonly name: string;
-    readonly nullable?: boolean;
-    readonly options?: readonly string[] | null;
-    readonly required: boolean;
-    readonly type: 'string' | 'number' | 'integer' | 'boolean' | (string & {});
-}
-
-// @public
 export interface CommandManifest {
     readonly aliases: readonly string[];
     readonly creation: 'none' | 'required' | 'allowed' | (string & {});
@@ -649,38 +638,6 @@ interface DatasetAccessDescriptor {
 }
 
 // @public
-export interface DatasetActionRequest {
-    readonly body?: Readonly<Record<string, unknown>>;
-    readonly target: DatasetActionTarget;
-}
-
-// @public
-export class DatasetActionsClient {
-    constructor(options?: WowClientOptions);
-    list(entryOrPath: DatasetActionsSource, version?: string, options?: RequestOptions): Promise<ReferenceActionsResult>;
-    readState<S = unknown, A = AccessValues>(entryOrPath: DatasetActionsSource, field: string, target: DatasetActionTarget, options?: RequestOptions): Promise<Snapshot<S, A>>;
-    send<R = Record<string, unknown>>(entryOrPath: DatasetActionsSource, field: string, command: string, request: DatasetActionRequest, options?: DatasetActionSendOptions): Promise<CommandResult<R>>;
-}
-
-// @public
-export interface DatasetActionSendOptions extends RequestOptions {
-    readonly expectedVersion?: number;
-    readonly requestId?: string;
-    readonly textNumbers?: TextNumbers;
-    readonly timeout?: number;
-    readonly wait?: WaitPlan;
-}
-
-// @public
-export type DatasetActionsSource = Pick<DatasetEntry, 'actionsPath'> | string;
-
-// @public
-export interface DatasetActionTarget {
-    readonly id: string;
-    readonly tenantId?: string;
-}
-
-// @public
 export class DatasetClient {
     constructor(options?: WowClientOptions);
     dataset<R = Record<string, unknown>, FIELDS extends string = string>(context: string, dataset: string, textNumbers?: TextNumbers): QueryModelClient<R, FIELDS>;
@@ -692,7 +649,6 @@ export class DatasetClient {
 
 // @public
 export interface DatasetEntry {
-    readonly actionsPath?: string;
     // (undocumented)
     readonly context: string;
     // (undocumented)
@@ -1926,40 +1882,6 @@ interface RecordDescriptor {
     rootOperators: (FilterOperator | (string & {}))[];
     search?: SearchDescriptor;
     stream?: StreamDescriptor;
-}
-
-// @public
-export interface ReferenceActions {
-    readonly dataset: string;
-    readonly fields: readonly ReferenceField[];
-}
-
-// @public
-export type ReferenceActionsResult = {
-    readonly notModified: false;
-    readonly version?: string;
-    readonly actions: ReferenceActions;
-} | {
-    readonly notModified: true;
-    readonly version: string;
-};
-
-// @public
-export interface ReferenceCommand {
-    readonly description?: string | null;
-    readonly inputs: readonly CommandInput[];
-    readonly name: string;
-}
-
-// @public
-export interface ReferenceField {
-    readonly aggregate: string;
-    readonly commands: readonly ReferenceCommand[];
-    readonly context: string;
-    readonly field: string;
-    readonly label?: string | null;
-    readonly statePreview?: boolean;
-    readonly tenantField?: string | null;
 }
 
 // @public

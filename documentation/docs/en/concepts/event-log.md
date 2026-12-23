@@ -44,7 +44,7 @@ These two keys, not a single writer, are what make writing correct. See [Writing
 
 A log is split into a fixed number of partitions, 64 by default. An aggregate always lands in the same partition: the aggregate's identity, tenant included, is hashed to one of 4,096 slots, and the slot to a partition. Because the hash is part of the storage format, it is the same on every JVM and every version.
 
-The number of partitions must be a power of two that divides 4,096, and it cannot change once the log holds entries. It is the throughput knob: commits within one partition are numbered one after another, so one partition commits about as fast as one storage round trip allows, and partitions commit in parallel.
+The number of partitions must be a power of two that divides 4,096, and it cannot change once the log is created. It is the throughput knob: commits within one partition are numbered one after another, so one partition commits about as fast as one storage round trip allows, and partitions commit in parallel.
 
 Partitions are also the unit of ownership. Each node of a service owns a share of them through leases kept in storage. The owner of a partition executes the commands for its aggregates and runs the subscriptions over it.
 

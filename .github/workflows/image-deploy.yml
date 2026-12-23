@@ -14,15 +14,16 @@
 # The images of a release (R.1, D205): the ops service
 # (wow-ops-server), the view store service (wow-view-store-server), the
 # analytics catalog service with its data-owner console
-# (wow-analytics-catalog-server) and the data migration tool
-# (wow-migrate-data). package-deploy.yml calls it once its
-# gates passed, and only it: a workflow_call is its one trigger, so the images
-# are admitted once, by package-deploy.yml's admission (#8453). A failed push
-# is finished with "Re-run failed jobs" on the release run. release-plan.mjs
-# gives the tags: a pre-release gets exactly its
-# version, never `latest` and no `X.Y`; a stable release gets its version,
-# `X.Y` when it is the highest stable version of that line, and `latest` when
-# it is the latest line, so a re-run of an older patch moves no floating tag.
+# (wow-analytics-catalog-server), the analytics insights service with its
+# console (wow-analytics-insights-server) and the data migration tool
+# (wow-migrate-data). package-deploy.yml calls it once npm is published, and
+# only it: a workflow_call is its one trigger, so the images are admitted
+# once, by package-deploy.yml's admission (#8453). A failed push is finished
+# with "Re-run failed jobs" on the release run. release-plan.mjs gives the
+# tags: a pre-release gets exactly its version, never `latest` and no `X.Y`; a
+# stable release gets its version, `X.Y` when it is the highest stable version
+# of that line, and `latest` when it is the latest line, so a re-run of an
+# older patch moves no floating tag.
 # Each image is built once and pushed to GHCR, then that index is copied to
 # Docker Hub and Aliyun (docker buildx imagetools create), each copy a step
 # of its own with a step timeout and three attempts. A version, once pushed,
@@ -240,8 +241,8 @@ jobs:
         if: needs.console-registries.outputs.consoles == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The consoles the ops and analytics catalog servers serve from their
-      # distributions' ui/. Built once in one workspace install.
+      # The consoles the ops, analytics catalog and analytics insights servers
+      # serve from their distributions' ui/. Built once in one workspace install.
       - name: Build the consoles
         if: needs.console-registries.outputs.consoles == 'true'
         env:

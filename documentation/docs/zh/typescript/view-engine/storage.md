@@ -156,7 +156,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 个人视图属于读者。共享视图属于保留的所有者 `(shared)`，存储的系统视图属于租户 `(platform)` 的所有者 `(system)`；存储用 `Wow-Scope` 请求头以它们的身份行事。这个请求头授予的仅此而已：它们是服务保留的目标，服务的任何调用方都能指明，它们不能到达别的租户或别的作用域，所以服务的运维路由像对待该租户的任何调用方一样回答这样的调用方。“设为共享”和“设为个人”原地把视图移给另一个所有者，保留它的 id，所以展示它的仪表盘会继续展示它。
 
-偏好和数据集的措辞每个空间一份：身份指明了空间的读者读写那个空间的，未指明空间的读者读写不属于任何空间的，所以读者在一个空间里设置的既不会出现在另一个空间里，也不会挡住另一个空间里的设置。共享偏好属于保留的所有者 `(shared)`，它不指明空间，所以整个租户仍只有一份。
+偏好和数据集的措辞每个空间一份：身份指明了空间的读者读写那个空间的，未指明空间的读者读写不属于任何空间的，所以读者在一个空间里设置的既不会出现在另一个空间里，也不会挡住另一个空间里的设置。指明保留的所有者 `(shared)` 时，读者的空间不变，所以共享视图和共享偏好也按空间分开。
 
 每个读者都能读共享视图和存储的系统视图。写共享视图（包括把个人视图共享出去）、共享偏好和租户的数据集措辞需要角色 `view-store.shared-writer`；写系统视图需要 `view-store.system-writer`，它是平台角色，只对租户 `(platform)` 的调用方有效：别的租户的调用方持有它时，每个请求都被拒绝（[平台角色](../../operate/security#platform-roles)）。服务为每次写入授权；前端的 `permissions` 只决定哪些按钮可用，所以要按同样的角色回答它，否则会有按钮可用、写入却被拒绝。
 
@@ -232,7 +232,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - 实现 `list`、`get`、`create`、`save`、`rename`、`delete`、`getPreferences` 和 `setPreferences`。`changeAudience` 和 `permissions` 是可选的。
 - 守住两条规则：过期的 revision 抛出带当前实例的 `CONFLICT`；重复的请求 ID 返回第一次的结果。
 - `list` 一页一页地答：`{ items, nextCursor }`，第一页不带 `cursor`，之后每页带上一页的 `nextCursor`，最后一页之后为 `null`。顺序跨页不变（系统、共享、个人，各按最早创建的在前）。每个读都收 `{ signal }`，每个写都收 `{ requestId, signal }`；把 signal 交给请求。
-- 绝不签发以 `system:` 开头的 id。
+- 绝不签发以 `system:` 开头的 id，也不把已删除视图的 id 给别的视图：看板和偏好仍引用着它，会在原处显示新的视图。
 - 不是你签发的列表游标或 revision 以 `INVALID` 拒绝：它是格式错误，而不是过期。
 - 把后端的失败映射到引擎认识的错误码：
 

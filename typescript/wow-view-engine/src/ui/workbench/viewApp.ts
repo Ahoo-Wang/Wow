@@ -12,17 +12,11 @@
  */
 
 import {
-  DatasetActionsClient,
   DatasetClient,
   type DatasetEntry,
   type WowClientOptions,
 } from '@ahoo-wang/wow-client';
-import {
-  isMaskedField,
-  type Issue,
-  type RuntimeLimits,
-  type ViewInstance,
-} from '../../model/index.js';
+import type { Issue, RuntimeLimits, ViewInstance } from '../../model/index.js';
 import type { FieldKindRegistry } from '../../filter/index.js';
 import {
   DatasetResources,
@@ -44,10 +38,6 @@ import type { LocalStorageSnapshotOptions } from '../../store/localStorageSnapsh
 import type { ReadOptions } from '../../store/ViewStore.js';
 import { appStoreOf, askedOnce } from './viewAppStore.js';
 import type { ViewBinding } from './bindings.js';
-import {
-  buildAutoStateDetail,
-  type AutoStateTarget,
-} from './AutoStateDetail.js';
 import type { EntityBinding } from './entityBindings.js';
 
 /** Storage tier resolved for a {@link WowViewApp}. */
@@ -106,7 +96,7 @@ export interface WowViewAppDatasetsOptions {
  * `GET /view-store/capabilities` probe/fallback, and entity-level bindings.
  */
 export interface WowViewAppOptions {
-  /** Shared HTTP fetcher for datasets, actions, and optional view-store probing. */
+  /** Shared HTTP fetcher for datasets and optional view-store probing. */
   readonly fetcher: NonNullable<WowClientOptions['fetcher']>;
   /** Optional gateway / BFF base path prefix. */
   readonly basePath?: string;
@@ -116,7 +106,7 @@ export interface WowViewAppOptions {
   readonly datasets?: boolean | WowViewAppDatasetsOptions;
   /** View persistence tier or store instance; defaults to `'local'`. */
   readonly store?: WowViewAppStoreOption;
-  /** Entity-level bindings (`bindEntity`) shared across all datasets and dashboards. */
+  /** Entity-level bindings (`bindEntity`), for every data workbench of the app. */
   readonly entities?: readonly EntityBinding[];
   /** Per-definition bindings (`bind`) merged alongside dataset auto-bindings. */
   readonly bindings?: readonly ViewBinding[];
@@ -143,15 +133,14 @@ export interface WowViewAppReady {
 export interface WowViewApp {
   readonly engine: ViewEngine;
   readonly datasetClient: DatasetClient;
-  readonly actionsClient: DatasetActionsClient;
   readonly datasets: DatasetResources | null;
   readonly entities: readonly EntityBinding[];
   readonly bindings: readonly ViewBinding[];
   /**
    * Tells `listener` each time `bindings` changes — a refresh of the
    * datasets, by `ready`, `refreshDatasets` or the dataset switcher, derived
-   * a route or a detail for one — so a host that drew them earlier reads
-   * them again (`ViewHost`). Answers the way to stop.
+   * a route for one — so a host that drew them earlier reads them again
+   * (`ViewHost`). Answers the way to stop.
    */
   subscribeBindings?(listener: () => void): () => void;
   readonly callerKey?: string;
@@ -165,8 +154,8 @@ export interface WowViewApp {
 
 /**
  * One-stop L2 application factory: replaces manual
- * `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` +
- * `DatasetActionsClient` glue with a single declarative call.
+ * `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` glue with
+ * a single declarative call.
  */
 export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   const clientOptions: WowClientOptions = {
@@ -174,7 +163,6 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
     ...(options.basePath === undefined ? {} : { basePath: options.basePath }),
   };
   const datasetClient = new DatasetClient(clientOptions);
-  const actionsClient = new DatasetActionsClient(clientOptions);
   const entities = Object.freeze([...(options.entities ?? [])]);
   const explicitBindings = [...(options.bindings ?? [])];
   const entriesById = new Map<string, DatasetEntry>();
@@ -214,46 +202,16 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   let dynamicBindings: ViewBinding[] = [...explicitBindings];
 
   const rebuildBindings = (served: readonly DatasetResource[]) => {
-    const entityMap = new Map(
-      entities.map(entity => [entity.entityKey, entity]),
-    );
     const explicitIds = new Set(explicitBindings.map(b => b.definitionId));
-    const derived: ViewBinding[] = [];
-    for (const resource of served) {
-      if (explicitIds.has(resource.id)) continue;
-      const entry = entriesById.get(resource.id);
-      const definition = engine.definitions.get(resource.id);
-      const autoTargets: AutoStateTarget[] = [];
-      if (entry?.actionsPath && definition?.kind === 'data') {
-        for (const field of definition.fields) {
-          // Asked here as registered, and again as the open view runs on it.
-          if (!field.reference || isMaskedField(field, definition.access))
-            continue;
-          const entityKey = `${field.reference.contextName}.${field.reference.aggregateName}`;
-          const bound = entityMap.get(entityKey);
-          if (bound?.detail === 'auto-state') {
-            autoTargets.push({
-              entryOrPath: entry,
-              field: field.name,
-              label: field.label,
-              ...(field.reference.tenantField
-                ? { tenantField: field.reference.tenantField }
-                : {}),
-            });
-          }
-        }
-      }
-      const route = datasetConfig?.route;
-      if (route || autoTargets.length > 0) {
-        derived.push({
-          definitionId: resource.id,
-          ...(route ? { route: id => route(resource, id) } : {}),
-          ...(autoTargets.length > 0
-            ? { detail: buildAutoStateDetail(actionsClient, autoTargets) }
-            : {}),
-        });
-      }
-    }
+    const route = datasetConfig?.route;
+    const derived: ViewBinding[] = route
+      ? served
+          .filter(resource => !explicitIds.has(resource.id))
+          .map(resource => ({
+            definitionId: resource.id,
+            route: id => route(resource, id),
+          }))
+      : [];
     dynamicBindings = [...derived, ...explicitBindings];
     for (const listener of [...bindingListeners]) listener();
   };
@@ -276,7 +234,6 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   return {
     engine,
     datasetClient,
-    actionsClient,
     datasets,
     entities,
     get bindings() {

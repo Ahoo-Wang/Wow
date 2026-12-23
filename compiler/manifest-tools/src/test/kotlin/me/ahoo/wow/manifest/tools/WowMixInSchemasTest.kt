@@ -185,7 +185,7 @@ class WowMixInSchemasTest {
         val optional = props["optional"] as Map<*, *>
         (optional["anyOf"] as List<*>).assert().containsExactlyInAnyOrder(
             mapOf("type" to "null"),
-            mapOf("\$ref" to schemaRef("shop.plan.ScheduleRule")),
+            mapOf("\$ref" to schemaRef("wow.schedule.ScheduleRule")),
         )
 
         // Required, list items, and map values all resolve to ScheduleRule with all 3 discriminators

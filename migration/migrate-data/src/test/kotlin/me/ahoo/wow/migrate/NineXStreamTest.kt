@@ -186,16 +186,20 @@ class NineXStreamTest {
         }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has no createTime.")
         assertThrows<MigrationException> {
             NineXStream.parse(base.replace("\"version\":1", "\"version\":1.5"))
-        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version 1.5, not a whole number.")
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version 1.5, not a whole number an Int holds.")
         assertThrows<MigrationException> {
             NineXStream.parse(base.replace("\"createTime\":1792004186903", "\"createTime\":1.5"))
-        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has createTime 1.5, not a whole number.")
+        }.message!!.assert().isEqualTo(
+            "9.x stream 0VY3Gwb94OmV00H has createTime 1.5, not a whole number a Long holds."
+        )
         assertThrows<MigrationException> {
             NineXStream.parse(base.replace("\"version\":1", "\"version\":\"1\""))
-        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version \"1\", not a whole number.")
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version \"1\", not a whole number an Int holds.")
         assertThrows<MigrationException> {
             NineXStream.parse(base.replace("\"version\":1", "\"version\":3000000000"))
-        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version 3000000000, not a whole number.")
+        }.message!!.assert().isEqualTo(
+            "9.x stream 0VY3Gwb94OmV00H has version 3000000000, not a whole number an Int holds."
+        )
         assertThrows<MigrationException> {
             NineXStream.parse(base.replace("\"createTime\":1792004186903", "\"createTime\":1e30"))
         }.message!!.assert().contains("has createTime").contains("not a whole number")
@@ -211,10 +215,10 @@ class NineXStreamTest {
             .append("body", listOf(Document("name", "e")))
         assertThrows<MigrationException> {
             NineXStream.parse(NineXBson.toNode(nonFinite))
-        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "NaN", not a whole number.""")
+        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "NaN", not a whole number an Int holds.""")
         assertThrows<MigrationException> {
             NineXStream.parse(NineXBson.toNode(Document(nonFinite).append("version", Double.POSITIVE_INFINITY)))
-        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "Infinity", not a whole number.""")
+        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "Infinity", not a whole number an Int holds.""")
     }
 
     @Test
@@ -281,13 +285,14 @@ class NineXStreamTest {
 
     @Test
     fun `the tail's index is told by its key, however its numbers were written`() {
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1).append("_id", 1)).assert().isTrue()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1.0).append("_id", 1L)).assert().isTrue()
-        MongoNineXEventSource.isCommitTimeKey(Document("_id", 1).append("createTime", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", -1).append("_id", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", "hashed").append("_id", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(null).assert().isFalse()
+        fun isTails(key: Document?): Boolean = MongoNineXIndexes.isAscending(key, "createTime", "_id")
+        isTails(Document("createTime", 1).append("_id", 1)).assert().isTrue()
+        isTails(Document("createTime", 1.0).append("_id", 1L)).assert().isTrue()
+        isTails(Document("_id", 1).append("createTime", 1)).assert().isFalse()
+        isTails(Document("createTime", -1).append("_id", 1)).assert().isFalse()
+        isTails(Document("createTime", "hashed").append("_id", 1)).assert().isFalse()
+        isTails(Document("createTime", 1)).assert().isFalse()
+        isTails(null).assert().isFalse()
     }
 
     @Test

@@ -57,30 +57,24 @@ class AlikeWithoutCredentialsTest {
             mapOf("X-Version" to "9"),
             mapOf("X-Version" to "1"),
         )
-        listOf(
-            SignedIn::class.java to true,
-            SignedInWithCors::class.java to false,
-            SignedInVersioned::class.java to false
-        )
-            .forEach { (config, direct) ->
-                startHost(NO_DEVELOPMENT, "wow.backend" to "memory", sources = listOf(HostTestApp::class.java, config))
-                    .use { host ->
-                        (host.context.getBean(FastCommandHolder::class.java).active != null).assert().isEqualTo(direct)
-                        rows.forEach { headers ->
-                            val json = headers + ("Content-Type" to "application/json")
-                            host.send(HttpMethod.POST, "/bank/account/a-1/deposit", json).told().assert()
-                                .describedAs("${config.simpleName} $headers")
-                                .isEqualTo(host.send(HttpMethod.POST, "/bank/account/a-1/no-such", json).told())
-                            host.send(HttpMethod.GET, "/bank/account/a-1/state", headers).told().assert()
-                                .describedAs("${config.simpleName} $headers")
-                                .isEqualTo(host.send(HttpMethod.GET, "/bank/account/a-1/no-such", headers).told())
-                        }
-                        val preflight = origin + ("Access-Control-Request-Method" to "POST")
-                        host.send(HttpMethod.OPTIONS, "/bank/account/a-1/deposit", preflight).told().assert()
-                            .describedAs(config.simpleName)
-                            .isEqualTo(host.send(HttpMethod.OPTIONS, "/bank/account/a-1/no-such", preflight).told())
+        listOf(SignedIn::class.java, SignedInWithCors::class.java, SignedInVersioned::class.java).forEach { config ->
+            startHost(NO_DEVELOPMENT, "wow.backend" to "memory", sources = listOf(HostTestApp::class.java, config))
+                .use { host ->
+                    rows.forEach { headers ->
+                        val json = headers + ("Content-Type" to "application/json")
+                        host.send(HttpMethod.POST, "/bank/account/a-1/deposit", json).told().assert()
+                            .describedAs("${config.simpleName} $headers")
+                            .isEqualTo(host.send(HttpMethod.POST, "/bank/account/a-1/no-such", json).told())
+                        host.send(HttpMethod.GET, "/bank/account/a-1/state", headers).told().assert()
+                            .describedAs("${config.simpleName} $headers")
+                            .isEqualTo(host.send(HttpMethod.GET, "/bank/account/a-1/no-such", headers).told())
                     }
-            }
+                    val preflight = origin + ("Access-Control-Request-Method" to "POST")
+                    host.send(HttpMethod.OPTIONS, "/bank/account/a-1/deposit", preflight).told().assert()
+                        .describedAs(config.simpleName)
+                        .isEqualTo(host.send(HttpMethod.OPTIONS, "/bank/account/a-1/no-such", preflight).told())
+                }
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

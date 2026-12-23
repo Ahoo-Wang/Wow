@@ -17,7 +17,8 @@ package me.ahoo.wow.api.annotation
  * A saga: a processor whose [OnEvent] functions derive commands from committed events. It
  * replaces 9.x's `@StatelessSaga`, and compensation that 9.x wrote with `@OnError` is written as a saga.
  *
- * Each handler is compiled into its own subscription, named `processor.function` (or its [Name]). A handler takes the
+ * Each handler is compiled into its own subscription, named `processor.function` (or its [Name]), unless it joins a
+ * shared one ([OnEvent.subscription]). A handler takes the
  * committed stream, or each of its events of a type, with the state after it, and optionally the
  * [me.ahoo.wow.api.subscribe.SagaContext], and returns the commands it derives as requests: one
  * [me.ahoo.wow.api.client.CommandRequest], or several (an `Iterable`, a `Sequence`, a `Flow`; empty or null for none),
@@ -35,12 +36,12 @@ package me.ahoo.wow.api.annotation
  * }
  * ```
  *
- * Each subscription keeps its own checkpoint, so nothing orders two handlers of one saga, for one aggregate either:
+ * Each subscription keeps its own checkpoint, so nothing orders handlers of two of them, for one aggregate either:
  * after a backlog (a restart, a deployment, a handler that retries or has parked the aggregate) the command one
  * handler derives from a later event can reach its target before the command another handler derives from an earlier
- * event. Steps at one target that depend on each other are derived by one handler: its subscription handles an
- * aggregate's commits in version order and takes the next one only once the commands derived from the one before are
- * committed (or, across contexts, durably accepted).
+ * event. Steps at one target that depend on each other are derived by one handler, or by handlers that share a
+ * subscription: it handles an aggregate's commits in version order and takes the next one only once the commands
+ * derived from the one before are committed (or, across contexts, durably accepted).
  *
  * A handler may be `suspend` or return a Reactor `Mono` or `Flux`. Derived commands have deterministic request ids,
  * so handling a commit again derives the same requests. The saga is done when its commands are committed (or, across

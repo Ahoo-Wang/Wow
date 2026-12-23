@@ -50,21 +50,17 @@ fun interface CallerResolver {
 suspend fun CallerResolver.resolve(exchange: ServerWebExchange): Caller? =
     resolve(ServerRequest.create(exchange, emptyList()))
 
-internal class AnonymousCallerResolver : CallerResolver {
+private class AnonymousCallerResolver : CallerResolver {
     private val warned = AtomicBoolean()
 
     override suspend fun resolve(request: ServerRequest): Caller {
-        warnOnce()
-        return Caller.ANONYMOUS
-    }
-
-    internal fun warnOnce() {
         if (warned.compareAndSet(false, true)) {
             logger.warn {
                 "No CallerResolver is configured: every request is served as the anonymous caller " +
                     "(tenant ${Caller.DEFAULT_TENANT}, no scope)."
             }
         }
+        return Caller.ANONYMOUS
     }
 
     override fun toString(): String = "CallerResolver.ANONYMOUS"

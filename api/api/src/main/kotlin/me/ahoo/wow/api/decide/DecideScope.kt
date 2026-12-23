@@ -124,9 +124,6 @@ interface DecideScope {
      * [key] itself is stored nowhere: the log and the reservations hold a digest of it alone, as it is often an e-mail
      * address or a user name and the log is never erased. A key that is empty, or no well-formed text (half of a
      * surrogate pair), fails the command.
-     *
-     * It is a `suspend` function, so a Java decide function cannot call it (a blocking bridge is
-     * planned for 10.x): a decide function that reserves keys is written in Kotlin.
      */
     suspend fun reserve(
         namespace: String,

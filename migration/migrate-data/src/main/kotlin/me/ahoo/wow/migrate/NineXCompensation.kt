@@ -84,6 +84,11 @@ internal data class NineXExecutionFailed(
      */
     val unresolved: Boolean get() = !deleted && status != SUCCEEDED
 
+    /** Why a target that keeps no U+0000 ([MigrationPlan.keepsNul]) cannot park it: a text of its entry holds one; null when none does. */
+    fun holdingNul(): String? = listOf(id, errorCode, aggregateId.id, aggregateId.tenantId)
+        .firstOrNull { NineXBson.NUL in it }
+        ?.let { "its text \"${RefusedIds.shown(it)}\" holds \\u0000, which PostgreSQL keeps in no text" }
+
     override fun toString(): String = "$id ($function on $aggregate/$aggregateId v$version)"
 
     companion object {
@@ -93,16 +98,16 @@ internal data class NineXExecutionFailed(
 
         /**
          * Reads an execution from its snapshot [node] (a document of `execution_failed_snapshot`, `_id` its id); a
-         * field it needs and lacks fails with a [MigrationException] naming it.
+         * field it needs and lacks fails with a [MigrationException] naming it, and so does a number that is not whole
+         * ([requiredInt]).
          */
         fun parse(node: JsonNode): NineXExecutionFailed {
             val id = node.text("_id") ?: node.text("aggregateId")
                 ?: throw MigrationException("A 9.x execution has no _id.")
-            val state = node.at(id, "state")
-            fun text(path: String): String = state.at(id, path).takeIf { it.isString }?.stringValue()
-                ?: throw MigrationException("9.x execution $id has no text at $path.")
-            fun number(path: String): Long = state.at(id, path).takeIf { it.isIntegralNumber }?.asLong()
-                ?: throw MigrationException("9.x execution $id has no number at $path.")
+            val subject = "9.x execution $id"
+            val state = node.requiredField("state", subject)
+            fun text(path: String): String = state.requiredField(path, subject).takeIf { it.isString }?.stringValue()
+                ?: throw MigrationException("$subject has no text at $path.")
             return NineXExecutionFailed(
                 id = id,
                 function = NineXFunction(
@@ -119,24 +124,19 @@ internal data class NineXExecutionFailed(
                     text("eventId.aggregateId.aggregateId"),
                     text("eventId.aggregateId.tenantId")
                 ),
-                version = number("eventId.version").toInt(),
+                version = state.requiredInt("eventId.version", subject),
                 errorCode = text("error.errorCode"),
-                executeAt = number("executeAt"),
-                retries = number("retryState.retries").toInt(),
-                retryAt = number("retryState.retryAt"),
-                maxRetries = number("retrySpec.maxRetries").toInt(),
-                minBackoff = number("retrySpec.minBackoff").toInt(),
-                executionTimeout = number("retrySpec.executionTimeout").toInt(),
+                executeAt = state.requiredLong("executeAt", subject),
+                retries = state.requiredInt("retryState.retries", subject),
+                retryAt = state.requiredLong("retryState.retryAt", subject),
+                maxRetries = state.requiredInt("retrySpec.maxRetries", subject),
+                minBackoff = state.requiredInt("retrySpec.minBackoff", subject),
+                executionTimeout = state.requiredInt("retrySpec.executionTimeout", subject),
                 recoverable = state.text("recoverable") ?: UNKNOWN,
                 status = text("status"),
                 deleted = node.get("deleted")?.asBoolean() ?: false,
             )
         }
-
-        /** The value at the dotted [path] in this node; a [MigrationException] naming it when there is none. */
-        private fun JsonNode.at(id: String, path: String): JsonNode =
-            path.split('.').fold<String, JsonNode?>(this) { node, name -> node?.get(name) }?.takeIf { !it.isNull }
-                ?: throw MigrationException("9.x execution $id has no $path.")
 
         private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()
     }

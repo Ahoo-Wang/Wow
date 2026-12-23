@@ -14,6 +14,7 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { GaugeData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
+import { estimatedTitle } from '../kit/estimated.js';
 import { formatShare, formatValue } from './axis.js';
 import type { ValueLabel } from './family.js';
 import { colorOf } from './palette.js';
@@ -27,6 +28,8 @@ interface GaugeContext {
   animate: boolean;
   /** 「达成目标的 {share}」, already worded, or nothing without a target. */
   reached?: string;
+  /** The dial names no metric, so an estimated number wears 「≈」 itself. */
+  estimated?: boolean;
 }
 
 /** How strong the dial's unfilled track is against the ground. */
@@ -144,7 +147,11 @@ export function gaugeOption(
           fontSize: theme.text.size * FIGURE,
           fontWeight: 600,
           formatter: () =>
-            data.value === null ? '—' : gaugeText(data.value, context),
+            data.value === null
+              ? '—'
+              : context.estimated
+                ? estimatedTitle(gaugeText(data.value, context))
+                : gaugeText(data.value, context),
         },
         data: [{ value, name: reached ?? '' }],
       },

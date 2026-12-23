@@ -44,7 +44,6 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -380,16 +379,10 @@ internal class PostgresDatasetQueryBackend(
         private val positionAliases: List<String> = sort.indices.map { effectiveTable.ownName("__pos$it") }
         private val placeholder: String? = if (columns.isEmpty()) effectiveTable.ownName("__rec") else null
 
-        fun records(limit: Int?, offset: Long): SqlStatement =
-            statement(plan.where, limit, offset, positions = false, order = sort + tieBreaker())
-
-        private fun tieBreaker(): List<Pair<PostgresDatasetColumn, Sort.Direction>> {
-            val identity = dataset.identity?.let { effectiveTable.column(it.path) } ?: return emptyList()
-            return if (sort.any { (column, _) -> column.name == identity.name }) {
-                emptyList()
-            } else {
-                listOf(identity to query.sort.tieBreakerDirection())
-            }
+        /** A list or an offset page, its order made total by the record's key ([AdmittedQuery.tieBreakers]). */
+        fun records(limit: Int?, offset: Long): SqlStatement {
+            val ties = admitted.tieBreakers.map { effectiveTable.column(it.field.path) to it.direction }
+            return statement(plan.where, limit, offset, positions = false, order = sort + ties)
         }
 
         fun keyset(window: PageWindow.Keyset): SqlStatement {

@@ -18,7 +18,7 @@ import me.ahoo.wow.spring.boot.http.ForwardHeadersEnvironmentPostProcessor
 import org.junit.jupiter.api.Test
 
 /**
- * The default request facts of the public port (09 §17 G-10) as a host serves them: `remote_ip` is the connection's
+ * The default request facts of the public port as a host serves them: `remote_ip` is the connection's
  * peer address by default, since the host makes `server.request.header.forwarded.strategy` `none` unless the
  * application opts in to `web-server` behind a trusted gateway (not `framework`, under which CoSec does not start) or
  * sets the deprecated `server.forward-headers-strategy`; each fact is capped (review S-10).

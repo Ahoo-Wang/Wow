@@ -39,7 +39,11 @@ export interface AggregateType {
 export interface AggregateTextNumbers {
   /** Those of its state. */
   readonly state?: TextNumbers;
-  /** Those of each event's body, by the event's name as the server sends it. */
+  /**
+   * Those of each event's body, by the event's name as the server sends it,
+   * or under `'*'` alone those of every event's, whatever its name, as an
+   * events descriptor marks them (`events.body`).
+   */
   readonly events?: Readonly<Record<string, TextNumbers>>;
   /** Those of each command's body, by the command's full name, as a request names it. */
   readonly commands?: Readonly<Record<string, TextNumbers>>;
@@ -504,9 +508,8 @@ export type EventStreamField =
 /**
  * One dataset of `GET /wow/dataset`.
  *
- * `path` and `actionsPath` are authoritative routes (supporting federated BFF
- * rewritten prefixes); clients must not probe actions when `actionsPath` is
- * absent.
+ * `path` is the authoritative route to query it by, a federated BFF's
+ * rewritten prefix included.
  */
 export interface DatasetEntry {
   /** `{context}.{dataset}`. */
@@ -522,11 +525,6 @@ export interface DatasetEntry {
   readonly version?: string;
   /** Discovery tags for grouping and filtering datasets. */
   readonly tags?: readonly string[];
-  /**
-   * Authoritative path of its reference row-actions route; absent when the
-   * dataset exposes no reference actions.
-   */
-  readonly actionsPath?: string;
 }
 
 /**

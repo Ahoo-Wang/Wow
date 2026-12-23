@@ -319,6 +319,11 @@ export function summary(verdict) {
       '',
       ...verdict.uncovered.map(line => `- \`${line}\``),
     );
+  if (verdict.state === 'fail' && verdict.uncovered.length)
+    lines.push(
+      '',
+      'Tested code the tool cannot see, such as an inline function: exclude its file in codecov.yml (.github/AGENTS.md, "Coverage").',
+    );
   if (verdict.noData.length)
     lines.push(
       '',

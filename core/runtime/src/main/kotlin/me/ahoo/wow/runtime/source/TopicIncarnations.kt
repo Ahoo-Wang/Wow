@@ -212,7 +212,9 @@ internal class TopicIncarnations(
 
     /**
      * What a join of [incarnation] tells of the checkpoints kept under the topic's other incarnations
-     * ([earlier]), which nothing reads any more, [left] being the one read until now; null when none is kept.
+     * ([earlier]), which nothing reads any more, [left] being the one read until now; null when none is kept. They
+     * are harmless, and left alone: no read is placed from one, and that a subscription has them is what tells a
+     * `JOIN` one that it read the topic before ([earlierReaders]), so without them it could start at the end.
      */
     suspend fun earlierReport(incarnation: String?, left: String?): String? {
         val earlier = earlier(incarnation).takeIf { it.isNotEmpty() } ?: return null
@@ -224,7 +226,7 @@ internal class TopicIncarnations(
         return (left?.let { "Topic $topic was created again: its subscriptions leave its incarnation $it and " } ?: "") +
             "${if (left == null) "Its subscriptions read topic $topic" else "read"} at its incarnation " +
             "$incarnation, each from where its start says. $count checkpoints of its earlier incarnations are " +
-            "kept and no longer read, by incarnation: $kept."
+            "kept and no longer read, by incarnation: $kept. They are harmless: leave them."
     }
 
     private class Guarded(
@@ -263,6 +265,11 @@ internal class TopicIncarnations(
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
             check(topic)
             return source.offsets(topic, partition)
+        }
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            check(topic)
+            return source.offsets(topic, partitions)
         }
     }
 
@@ -343,8 +350,9 @@ class UnadoptedCheckpointsException(
         "of the service and of the topic's publishers stopped cleanly after the subscriptions caught up (backlog 0, " +
         "parked 0): the stamp moves them to the incarnation named, and each subscription goes on from its own; " +
         "2. read from each subscription's start: delete them with the page's statement, and each subscription " +
-        "reads the topic from where it starts, its beginning for a saga " +
-        "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. start at the " +
+        "reads the topic from where it starts: for a saga of another service's stream its beginning, but the end " +
+        "of a partition another subscription has a checkpoint of under the topic's id, and for an intake " +
+        "(wow.commands) the commands the topic retains; 3. start at the " +
         "end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
         "topic's end."
 

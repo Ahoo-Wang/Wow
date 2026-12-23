@@ -19,7 +19,7 @@ package me.ahoo.wow.api.decide
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 enum class ReservationTenancy {
-    /** Unique within the aggregate's tenant: two tenants may each hold the key (axiom A6). The default. */
+    /** Unique within the aggregate's tenant: two tenants may each hold the key. The default. */
     TENANT,
 
     /** Unique across the tenants of the aggregate type, such as a global login name: say so explicitly. */

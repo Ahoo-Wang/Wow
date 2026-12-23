@@ -17,7 +17,7 @@ outline: deep
 | 用其他语言写的应用 | 由服务的 OpenAPI 文档生成的客户端，经网关 | 终端用户，或网关认证的服务账号 |
 | 对发生的事做出反应的应用 | 上下文在 Kafka 上发布的事件流 | 无身份：它以自己的消费组读取，不发送命令 |
 
-公开端口只有网关能访问，内部端口只有平台自己的服务能访问（[保护部署](../operate/security)）。内部端口对调用方声明的服务名照单全收，因此只有平台的应用（像平台的服务一样部署和审查）才以 service 模式调用。其他所有应用都经网关，以它代为行事的终端用户的身份调用。
+公开端口只有网关能访问，除非由服务自己的 CoSec 做决定；内部端口只有平台自己的服务能访问（[保护部署](../operate/security)）。内部端口对调用方声明的服务名照单全收，因此只有平台的应用（像平台的服务一样部署和审查）才以 service 模式调用。其他所有应用都经网关，以它代为行事的终端用户的身份调用。
 
 ## 在 JVM 中 {#from-the-jvm}
 
@@ -46,7 +46,7 @@ val asService = WowClient.service(
 
 `client.commands` 与 Wow 服务里的 `CommandClient` 是同一个，`client.queries` 与 `QueryApi` 是同一个。service 模式下，名字放在每个请求的 `Wow-Service` 请求头里，被调用的服务可以列出这个名字能调用什么（`wow.callers.<service>`）。
 
-在 Spring Cloud 注册中心上，客户端可以把服务写作 `lb://<服务>`，经 Spring Cloud LoadBalancer 找到它的实例（[解析 `lb://`](../operate/spring-cloud#load-balancer)）。自己编写的 `EndpointResolver` 如果去查找实例（在注册中心、DNS 或 sidecar 里），还要重写 `reaches`，说明它服务哪些上下文：这样查找其中某个上下文时一个实例都没找到，调用会以 `wow.peer.unavailable` 失败，客户端会重试；而不是被当作没有 URL 的上下文，那是代码的错误，不会重试。Java 代码把客户端包进 `JavaCommandClient`（[在 Java 中](./calling-services#from-java)）。
+在 Spring Cloud 注册中心上，客户端可以把服务写作 `lb://<服务>`，经 Spring Cloud LoadBalancer 找到它的实例（[解析 `lb://`](../operate/spring-cloud#load-balancer)）。自己编写的 `EndpointResolver` 如果去查找实例（在注册中心、DNS 或 sidecar 里），还要重写 `reaches`，说明它服务哪些上下文：这样查找其中某个上下文时一个实例都没找到，调用会以 `wow.peer.unavailable` 失败，客户端会重试；而不是被当作没有 URL 的上下文，那是代码的错误，不会重试。
 
 ## 在其他语言中 {#from-other-languages}
 
@@ -109,6 +109,6 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
 
 要改变上下文中的东西，调用它的 HTTP API，而不是写它的命令主题 `wow.<context>.commands`：
 
-- 命令主题上的记录不经准入就执行：服务不认证它，所以谁能写它，谁就能冒充任何操作者、租户与范围。这个主题只对平台自己的服务开放（[限制命令主题](../operate/security#restrict-the-command-topics)）。
+- 服务不认证命令主题上的记录，所以谁能写它，谁就能冒充任何操作者、租户与范围。这个主题只对平台自己的服务开放（[限制命令主题](../operate/security#restrict-the-command-topics)）。
 - 记录得不到答复：没有结果、没有拒绝的错误码，也没有等待。
 - 命令主题是平台自己的服务访问上下文的途径，不是给其他任何人的契约。

@@ -31,7 +31,7 @@ description: 用 wow-migrate Skill 把 9.x 服务的 Kotlin 源码改写为 V10�
 | 领域代码中的 `wow-query` | `wow-query-api`：查询类型、Kotlin DSL 和字段注解 |
 | `ISingleQuery`、`IListQuery`、`IPagedQuery`、`ICursorQuery`、`ICountQuery`、`IPagedList` | 类 `SingleQuery`、`ListQuery`、`PagedQuery`、`CursorQuery`、`CountQuery`、`PagedList`，用它们的 `of` 工厂或 DSL 构建；对查询泛型的代码接收 `Queryable<Q>` 或 `FilterCapable<Q>` |
 | 用 DSL 类的构造器构建查询，`ListQueryDsl().apply { … }.build()` | 用入口函数 `listQuery { … }`（以及 `pagedQuery`、`singleQuery`、`cursorQuery`、`countQuery`、`aggregation`、`filter`、`projection`、`sort`、`pagination`）：DSL 类的构造器和 `build()` 是 internal 的。写在 DSL 类上的扩展函数 `fun ListQueryDsl.mine()` 仍然可用 |
-| `ListQuery(limit = 0)`，在查询网关上返回全部匹配 | 不写 `limit` 取入口的默认列表大小，`0` 会被拒绝；要读全部匹配，用 `queryApi.trusted().unbounded()` 或 `stream` |
+| `ListQuery(limit = 0)`，在查询网关上返回全部匹配 | 不写 `limit` 取入口的默认列表大小，匹配更多的列表随之被拒绝，`0` 也会被拒绝；要读全部匹配，用 `queryApi.trusted().unbounded()` 或 `stream` |
 | 不写 `size` 的 `CursorQuery`，一页 `CursorQuery.DEFAULT_SIZE`（10）条 | 不写 `size` 取入口的默认列表大小（`default-list-size`，100），至多 `max-page-size`（100）；`DEFAULT_SIZE` 已删除，要保持每页 10 条就写 `size = 10` |
 | 自定义的 `MaskStrategy`，`mask(value: String)` | `mask(value: SensitiveValue)`：原始字符串是 `value.value`，旁边是字段声明的 `level`；lambda 写法读 `it.value` |
 | 用 `limit(Int.MAX_VALUE)` 读全部匹配 | 会被拒绝：进程内的列表至多返回 `max-list-size`（1,000）行，更大的 limit 失败（`size-out-of-range`）。页也有上限，`max-page-size`（100）：9.x 里读「前 200 行一页」的任务第一次运行就失败（`In-process page size[200] must be between 1 and 100.`），重试之后停放，所以要改为每页 100 行翻页，或用 `unbounded()` 读取（[查询](../guide/queries#bounds)）。必须看到全部匹配的代码，例如任务、回填或迁移步骤，用 `NodeQueryApi.trusted().unbounded()` 读取或以流读取；代表调用方的读取应改为分页 |
@@ -79,7 +79,7 @@ Error resolving plugin [id: 'com.google.devtools.ksp', version: '2.3.6']
 | `@StaticTenantId` | 宿主配置：`wow.aggregates.[<context>.<aggregate>].tenant`；数据检查时在 `migrate-data.json` 的 `tenants` 里写同样的租户（[检查映射文件](./data#_2-check-the-map)） |
 | `@StaticAggregateId` | 已移除：没有固定的聚合 ID（[V10 中的 9.x 能力](./capabilities)） |
 | `@AggregateRoute`、`@CommandRoute` | 已移除：路由来自 Manifest |
-| `@CommandRoute(enabled = false)` | 取决于谁发送这条命令。只由平台发送（Saga、定时器、进程内网关，以及经内部端口调用的其他服务）：在命令类上标注 `@InternalCommand`，公开端口不挂它的路由；内部端口上在 `wow.callers` 下没有条目的服务仍可发送它，因为这份列表只收窄它点名的服务（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。由 9.x 服务手写的用户路由发送：命令保持公开，走生成的路由（[路由、租户与所有权](#routes-tenancy-and-ownership)） |
+| `@CommandRoute(enabled = false)` | 取决于谁发送这条命令。只由平台发送（Saga、定时器、进程内网关，以及经内部端口调用的其他服务）：在命令类上标注 `@InternalCommand`，公开端口不挂它的路由；内部端口上的服务仍可发送它，除非 `wow.callers.<service>.commands` 为那个服务点名了领域命令而没有这一条（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。由 9.x 服务手写的用户路由发送：命令保持公开，走生成的路由（[路由、租户与所有权](#routes-tenancy-and-ownership)） |
 | `@AggregateOwner(OwnerPolicy.*)`、`@Spaced` | `@AggregateRoot(ownership = Ownership.OWNER \| TENANT)`；所有者和空间来自调用方。`OwnerPolicy.AGGREGATE_ID` 是 `@AggregateRoot(idSource = AggregateIdSource.OWNER)`；9.x 的 saga 或服务代码建的实例没有记所有者，数据导入只在映射这样写时才补上它（[检查映射文件](./data#_2-check-the-map)）。`TENANT` 聚合没有所有者可转，所以它的默认生命周期里没有 `wow.lifecycle.TransferOwner`，`idSource = OWNER` 的聚合也没有（[生命周期命令](../guide/aggregates#lifecycle-commands)） |
 | `@VoidCommand`、`@Order`、`@EntityObject`、`@ValueObject` | 已移除 |
 | 无 | 拒绝码上的 `@ErrorCode`、用于之后重命名的 `@Alias`、`@QueryIndex`、`@Access` |
@@ -196,7 +196,7 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 
 ## 处理器 {#processors}
 
-Saga、投影或反应器恰好带有 `@Saga`、`@Projection`、`@Reactor` 之一；每个处理函数都是一个独立的订阅，名为 `processor.function`。处理函数接收提交的 `StateEvent`（或其中的一个事件，`StateTypedEvent<S, E>`），Saga 以 `CommandRequest` 的形式返回它推导出的命令，运行时把它们转成 ID 确定的命令：
+Saga、投影或反应器恰好带有 `@Saga`、`@Projection`、`@Reactor` 之一；每个处理函数默认是一个独立的订阅，名为 `processor.function`。处理函数接收提交的 `StateEvent`（或其中的一个事件，`StateTypedEvent<S, E>`），Saga 以 `CommandRequest` 的形式返回它推导出的命令，运行时把它们转成 ID 确定的命令：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderProcessSaga.kt#derive -->
 
@@ -207,7 +207,7 @@ fun onOrderSubmitted(
 ): CommandRequest<AwaitStockValidation> = AwaitStockValidation.toCommandRequest(event.ref.id)
 ```
 
-**移植会失去 Saga 各函数之间的顺序。** 9.x 服务（9.0 到 9.9）把它所有无状态 Saga 的函数放在一个分发器里运行，即 `<context>.StatelessSagaDispatcher`（见它的 `AggregateDispatcher`、`AbstractAggregateEventDispatcher` 和 `StatelessSagaFunction`）。它一次处理一个聚合的一个事件流，按顺序进行，把每个事件交给接收它的每个函数之后才处理下一个事件，并按这个顺序发出各函数返回的命令。在 V10 里，每个处理函数是一个有自己检查点的订阅，它们中任意两个之间都没有顺序，对同一个聚合也是如此：积压之后，一个处理函数从较晚事件派生的命令，可能先于另一个从较早事件派生的命令到达目标（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。只有在 Saga 的各函数彼此不依赖时，一对一的移植才保持它的行为。所以移植一个 Saga 之前，先列出它读取同一个聚合、向同一种目标聚合类型发命令，或向步骤彼此依赖的目标发命令的函数，并把每组这样的步骤放在一个处理函数里派生。
+**移植会失去 Saga 各函数之间的顺序。** 9.x 服务（9.0 到 9.9）把它所有无状态 Saga 的函数放在一个分发器里运行，即 `<context>.StatelessSagaDispatcher`（见它的 `AggregateDispatcher`、`AbstractAggregateEventDispatcher` 和 `StatelessSagaFunction`）。它一次处理一个聚合的一个事件流，按顺序进行，把每个事件交给接收它的每个函数之后才处理下一个事件，并按这个顺序发出各函数返回的命令。在 V10 里，每个处理函数默认是一个有自己检查点的订阅，它们中任意两个之间都没有顺序，对同一个聚合也是如此：积压之后，一个处理函数从较晚事件派生的命令，可能先于另一个从较早事件派生的命令到达目标（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。只有在 Saga 的各函数彼此不依赖时，一对一的移植才保持它的行为。所以移植一个 Saga 之前，先列出它读取同一个聚合、向同一种目标聚合类型发命令，或向步骤彼此依赖的目标发命令的函数，并把每组这样的步骤放在一个处理函数里派生。
 
 处理过 9.x `onError` 的 Saga，要为被拒绝的推导命令加上 `@OnRejected` 处理函数。没有处理它的 Saga（9.x 只记录派生命令的失败并继续）有两种移植方式，按命令逐一决定。返回 `Unit`、接受这次拒绝的 `@OnRejected` 处理函数接受所有错误码，就像 9.x 在任何派生命令失败后照常继续。只有对各函数彼此不依赖的 Saga，这才是 9.x 的行为：这个处理函数也会接受一个先于它所依赖的步骤到达目标的步骤被拒绝（见上文），这个步骤就丢失了，只记一行 INFO 日志。点名所预期错误码的处理函数（`rejected.accept(code, …)`）只接受这些错误码，遇到其他错误码就立即停放 Saga 的聚合，让没人预料到的拒绝被看见（[处理拒绝](../guide/sagas#handle-a-rejection)）。两种写法下，每个被接受的拒绝都记在 `wow.saga.rejection` 之下，取代 9.x 对派生命令失败的日志。不写处理函数是 V10 的默认：无论命令发往哪个上下文，它被拒绝都会停放 Saga 的源聚合，直到它被恢复（[处理拒绝](../guide/sagas#handle-a-rejection)）。补偿不会再被补偿：`@OnRejected` 或 `@OnCommitted` 处理函数派生的命令如果又被拒绝，同样会停放聚合，也不会交给任何处理函数，所以多步交接里每一条需要补偿的命令，都要从 `@OnEvent` 处理函数派生。9.x Saga 为去重而在派生命令上设置的字面请求 ID，不会成为命令的请求 ID：派生命令的请求 ID 来自这次执行、它的目标和类型，而请求的 `requestId` 只在这次执行内作为业务键（[构建命令](../guide/sagas#build-the-commands)）。读取 9.x 只读状态聚合标签的 Saga，改读 `event.state` 的访问属性，即提交之后的状态，而不是快照里的。处理其他上下文事件的处理器，通过那个上下文的 `*-api` jar 读取它发布的事件流（[发布与消费事件流](../guide/published-streams)）。
 
@@ -284,7 +284,7 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 
 - 没有 `abac.*` 属性的调用方能读取每个聚合。与调用方没有的声明作比较，结果是拒绝：给这样的调用方单独一条规则（`allowIf(caller.hasRole("auditor"))`）。
 - 没有某个键的聚合，对这个键的规则是公开的。没有该属性值的聚合不匹配任何比较：在策略里写明什么是公开的（在 `anyOf` 中写 `OrderStateAccess.REGION.isNull()`，或者 `allowAll()`）。
-- 9.x 开始记录标签之前写入的流，每个调用方都能读取。尚未盖上访问属性的流，在访问策略下对任何调用方都不显示；每条导入的流在访问遍历完成之前都是这样（[迁移数据](./data#_7-the-access-attributes)）。
+- 9.x 开始记录标签之前写入的流，每个调用方都能读取。尚未盖上访问属性的流，在访问策略下对任何调用方都不显示；每条导入的流在 `snapshot`（没有运行它时是访问遍历）为它盖章之前都是这样（[迁移数据](./data#_7-the-access-attributes)）。
 
 迁移映射以 `"tags": true` 把 9.x 的标签事件映射到这个领域事件，并把每个标签键映射到它的属性（[映射文件](../reference/migrate-data#tags)）。
 
@@ -356,7 +356,7 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 | 事件的 `aggregateId`、`version`、`commandId`、`requestId`、`header` | `expectEventEnvelope<E> { ref.id; version; commandId; requestId; headers }` |
 | 事件的操作者和创建时间 | `expectEventEnvelope<E> { operator; commitTime }`，用于提交了一个事件的命令 |
 | `expectState { … }`、`expectState(Consumer)` | `expectState { … }` 或 `expectState(expected)` |
-| 所有 `Consumer` 与 `Class` 重载 | 已去掉：测试 DSL 只支持 Kotlin，Java 领域代码也用它测试（[用 Java 编写领域](../guide/java#test-it)）。在每个 lambda 旁加一个 `Consumer` 重载，会让 Kotlin 的调用产生歧义 |
+| 所有 `Consumer` 与 `Class` 重载 | 已去掉：测试 DSL 只支持 Kotlin。在每个 lambda 旁加一个 `Consumer` 重载，会让 Kotlin 的调用产生歧义 |
 | `expectStateAggregate { aggregateId }` | spec 的 `id` |
 | `expectStateAggregate { version }` | `expectVersion(n)`：提交后的版本，或命令什么都没追加时聚合停留的版本 |
 | `expectStateAggregate { deleted }` | `expectDeleted()` |
@@ -399,7 +399,7 @@ V10 新增、9.x 没有对应的：
 - 自定义路由、方法以及路径或请求头变量：客户端和网关规则要随之改变；
 - `bindingErrors`、`@VoidCommand`、`@Order`，以及 swagger 注解，只有一个例外：`@Schema` 的 `title` 与 `description` 会被读作它所在的类或属性的摘要与描述（[为字段写文档](../guide/aggregates#document-its-fields)），这些文字无需改写；`@Schema` 的其他内容以及其他所有 swagger 注解都没有 V10 的形式；
 - 9.x 的 Redis 事件存储：数据工具只读取 MongoDB；
-- 基于 `AggregateVerifier` 的 Java 测试，以及对 `suspend` API（`DecideScope.reserve`、`SagaContext.call`）的 Java 调用：只支持 Kotlin；
+- 用 Java 写的领域，包括它基于 `AggregateVerifier` 的测试：不支持，要改写为 Kotlin；
 - 在类路径上发现的 Jackson 模块，以及没有公共 getter 的字段：`WowJson` 两者都不应用；
 - 宿主的 Jackson 设置：Wow 的 JSON 是它自己的映射器，所以 `spring.jackson.*`、Jackson 定制器 bean，以及 `ObjectMapper` 或 `JsonMapper` bean，都影响不到 Wow 读写的任何内容，包括命令体。通过 Spring 配置不区分大小写地读取枚举值的 9.x 服务，会拒绝把 `"paid"` 读作 `PAID`；应当接受任意大小写的属性要自己声明，`@field:JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_VALUES])`（标在枚举类上不起作用）；
 - 发送了 JSON 种类与属性不同的值的客户端，比如数字写成 `"7"`、`String` 写成 `1`、整数写成 `1.5`：9.x 的 JSON 会强制转换它，Wow 的 JSON 以 `wow.command.malformed` 拒绝它，并指出属性（[JSON 中的值](../reference/json-values)）。客户端发送 Manifest 的 schema 给出的形式；

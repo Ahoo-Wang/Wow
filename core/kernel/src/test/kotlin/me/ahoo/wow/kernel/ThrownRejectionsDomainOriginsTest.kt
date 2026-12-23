@@ -117,16 +117,16 @@ class ThrownRejectionsDomainOriginsTest {
     @Test
     fun `private org roots, hosting namespaces, and two-label TLDs should widen safely`() {
         ThrownRejections.matchesDomainOrigins(
-            "com.linyikj.infra.core.DeliveryTime",
-            handlerPkg = "com.linyikj.finance.domain.settlement",
-            statePkg = "com.linyikj.finance.domain.settlement",
-            commandPkg = "com.linyikj.finance.api.settlement",
+            "com.example.infra.core.DeliveryTime",
+            handlerPkg = "com.example.finance.domain.settlement",
+            statePkg = "com.example.finance.domain.settlement",
+            commandPkg = "com.example.finance.api.settlement",
         ).assert().isTrue()
         ThrownRejections.matchesDomainOrigins(
-            "com.linyikj2.other.EvilGuard",
-            handlerPkg = "com.linyikj.finance.domain.settlement",
-            statePkg = "com.linyikj.finance.domain.settlement",
-            commandPkg = "com.linyikj.finance.api.settlement",
+            "com.example2.other.EvilGuard",
+            handlerPkg = "com.example.finance.domain.settlement",
+            statePkg = "com.example.finance.domain.settlement",
+            commandPkg = "com.example.finance.api.settlement",
         ).assert().isFalse()
         ThrownRejections.matchesDomainOrigins(
             "com.jd.infra.core.DeliveryTime",
@@ -219,14 +219,14 @@ class ThrownRejectionsDomainOriginsTest {
     fun `external commands, short packages, and third-party libraries should never leak as domain origins`() {
         ThrownRejections.matchesDomainOrigins(
             "com.external.webhook.WebhookPayload",
-            handlerPkg = "com.linyikj.payment.domain.payment",
-            statePkg = "com.linyikj.payment.domain.payment",
+            handlerPkg = "com.example.payment.domain.payment",
+            statePkg = "com.example.payment.domain.payment",
             commandPkg = "com.external.webhook",
         ).assert().isTrue()
         ThrownRejections.matchesDomainOrigins(
             "com.external.sdk.Client",
-            handlerPkg = "com.linyikj.payment.domain.payment",
-            statePkg = "com.linyikj.payment.domain.payment",
+            handlerPkg = "com.example.payment.domain.payment",
+            statePkg = "com.example.payment.domain.payment",
             commandPkg = "com.external.webhook",
         ).assert().isFalse()
 
@@ -254,9 +254,9 @@ class ThrownRejectionsDomainOriginsTest {
         ).forEach { frame ->
             ThrownRejections.matchesDomainOrigins(
                 frame,
-                handlerPkg = "com.linyikj.catalog.domain.sku",
-                statePkg = "com.linyikj.catalog.domain.sku",
-                commandPkg = "com.linyikj.catalog.api.sku",
+                handlerPkg = "com.example.catalog.domain.sku",
+                statePkg = "com.example.catalog.domain.sku",
+                commandPkg = "com.example.catalog.api.sku",
             ).assert().describedAs(frame).isFalse()
         }
     }

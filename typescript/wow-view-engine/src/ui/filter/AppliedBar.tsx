@@ -62,6 +62,9 @@ export interface AppliedBarProps {
  * until that query answers the draft has already moved on. A bar that
  * followed the draft would describe rows that are not on screen yet, which is
  * worse than describing none.
+ *
+ * For a record or an analysis view only. A dashboard draws none: its filters
+ * run as they are changed, so its filter bar already says what is in force.
  */
 export function AppliedBar({
   filter,

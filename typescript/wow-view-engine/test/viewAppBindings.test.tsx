@@ -14,7 +14,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ViewHost, createWowViewApp } from '../src/ui/index.js';
+import { ViewHost, bind, createWowViewApp } from '../src/ui/index.js';
 import { useBindings } from '../src/ui/workbench/ViewEngineProvider.js';
 import { QueryModels } from '@ahoo-wang/wow-client/dsl';
 import { ordersDescriptor } from './fixtures/descriptor.js';
@@ -92,5 +92,26 @@ describe("a WowViewApp's bindings under a ViewHost drawn before they exist", () 
     ]);
     expect(told).toHaveBeenCalledTimes(1);
     app.dispose();
+  });
+
+  it('route each dataset by its resource, and leave one the host bound itself as the host bound it', async () => {
+    const options = {
+      fetcher: service(),
+      datasets: {
+        route: (dataset: { id: string }, id: string | null) =>
+          `/${dataset.id}/${id}`,
+      },
+    };
+    const derived = createWowViewApp(options);
+    await derived.ready();
+    expect(derived.bindings).toHaveLength(1);
+    expect(derived.bindings[0]?.route?.('v-1')).toBe('/retail.sales/v-1');
+    derived.dispose();
+
+    const own = bind('retail.sales', { route: id => `/own/${id}` });
+    const bound = createWowViewApp({ ...options, bindings: [own] });
+    await bound.ready();
+    expect(bound.bindings).toEqual([own]);
+    bound.dispose();
   });
 });

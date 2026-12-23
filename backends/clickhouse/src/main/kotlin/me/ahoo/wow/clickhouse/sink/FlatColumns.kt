@@ -14,20 +14,32 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.manifest.SchemaProperties
+import me.ahoo.wow.manifest.SchemaProperty
 import java.util.Currency
 
 /**
  * A flat column of the state: its [name], its ClickHouse [type] as `system.columns` reads it, the [expression] it is
- * computed by on `_state` ([ComputedColumn]), and the state's [property] it is read from.
+ * computed by on `_state` ([ComputedColumn]), the state's [property] it is read from, and whether the state marks that
+ * property write-only ([writeOnly]): no read answers it.
  */
 @InternalWowApi
-data class FlatColumn(val name: String, val type: String, val expression: String, val property: String = name)
+data class FlatColumn(
+    val name: String,
+    val type: String,
+    val expression: String,
+    val property: String = name,
+    val writeOnly: Boolean = false,
+)
 
 /**
  * The flat columns of the state, computed on `<ctx>__<agg>__state` and selected by `<ctx>__<agg>__state_flat`: one per
- * top-level scalar property of the state
- * schema, a JSON Schema of the Manifest's `$defs`, in the schema's order. A property that is an object, an array, a
- * reference or a composition is left out: nested expansion is deferred.
+ * top-level scalar property of the state schema, a JSON Schema of the Manifest's `$defs`, in the schema's order. A
+ * column follows its property alone:
+ *
+ * **Its type** is the property's, however the schema spells it ([SchemaProperties]): in place, by a `$ref`, by a
+ * nullable one, or in a part of the state (an unwrapped member's). An object, an array, a value of several types and a
+ * union, its alternatives of one type or not, are left out: `state` holds them.
  *
  * | Schema | Column | Read from |
  * | --- | --- | --- |
@@ -37,45 +49,51 @@ data class FlatColumn(val name: String, val type: String, val expression: String
  * | other `number` | `Float64` | `JSONExtract(state, …, 'Float64')` |
  * | `boolean` | `Bool` | `JSONExtract(state, …, 'Bool')` |
  *
- * A type that admits `null` (`["string", "null"]`) makes the column `Nullable`. A decimal's scale is the keyword's
- * `scale`, else the currency's default digits for a money, else [DEFAULT_SCALE].
+ * A type that admits `null` makes the column `Nullable`; in any other, a property the state's JSON leaves out reads as
+ * the type's empty value. A decimal's scale is the keyword's `scale`, else the currency's default digits for a money,
+ * else [DEFAULT_SCALE].
  *
  * Decimals are read from the record's `state_numbers`, the exact text of each top-level number:
  * ClickHouse's JSON functions parse numbers as `Float64` (`12.30` becomes `12.3`, 27 digits become `1.23e26`).
  *
- * A property named as a column `_state` already has, a stored one or an access column ([reserved]), gets the prefix
- * `state_`, again while the name is still taken, by those, by a column named before it, or by another property's own
- * name: `version` is `state_version`, and `id` beside a property named `state_id` is `state_state_id`. So no two
- * columns share a name, whatever the properties' order.
+ * **Its name** is the property's, with the prefix `state_` exactly when the name is Wow's ([isWows]) or would be without
+ * the `state_` it starts with: `version` is `state_version`, `state_version` is `state_state_version`, and `state_note`
+ * keeps its name. No other property and no access attribute of the aggregate changes it, so adding one renames no
+ * column, and two properties never share a name.
  */
 internal object FlatColumns {
     /** The scale of a decimal that declares none and whose currency, if it is a money, is another field. */
     const val DEFAULT_SCALE: Int = 18
     private const val DECIMAL_PRECISION = 38
+    private const val PREFIX = "state_"
+    private const val DECIMAL = "x-wow-decimal"
+    private const val MONEY = "x-wow-money"
 
-    fun of(schema: Map<String, Any?>?, reserved: Set<String>): List<FlatColumn> {
-        val properties = schema?.get("properties") as? Map<*, *> ?: return emptyList()
-        val columns = properties.mapNotNull { (name, property) ->
-            if (name !is String || property !is Map<*, *>) null else columnOf(name, property)
-        }
-        val own = columns.mapTo(HashSet()) { it.property }
-        val taken = HashSet(reserved)
-        return columns.map { column ->
-            var name = column.property
-            while (name in taken || name != column.property && name in own) {
-                name = "state_$name"
-            }
-            taken += name
-            column.copy(name = name)
-        }
+    /** What every column Wow adds to `_state` from now on starts with, so that none takes a property's name. */
+    private const val WOW_PREFIX = "wow_"
+
+    /** The columns `_state` has besides the access columns and the flat ones. */
+    private val STATE_COLUMNS: Set<String> =
+        ClickHouseSinkSchema.STATE_COLUMNS.mapTo(HashSet()) { it.name } + ReplacingOrder.NAME
+
+    /** The flat columns of the state [schema] describes, its references into [defs]. */
+    fun of(schema: Map<String, Any?>?, defs: Map<String, Any?>): List<FlatColumn> =
+        schema?.let { SchemaProperties.of(it, defs) }.orEmpty().mapNotNull(::columnOf)
+
+    /** The name of the column of [property]. */
+    private fun nameOf(property: String): String {
+        val bare = generateSequence(property) { name -> name.removePrefix(PREFIX).takeIf { it != name } }
+        return if (bare.any(::isWows)) PREFIX + property else property
     }
 
-    private fun columnOf(name: String, property: Map<*, *>): FlatColumn? {
-        val types = typesOf(property["type"]) ?: return null
-        val nullable = "null" in types
-        val scalar = (types - "null").singleOrNull() ?: return null
-        val key = ClickHouseSql.literal(name)
-        val (base, expression) = when (scalar) {
+    /** Whether [name] is one `_state` has of its own or may have: a column's, an access attribute's, a later one's. */
+    private fun isWows(name: String): Boolean =
+        name in STATE_COLUMNS || name.startsWith(AccessColumns.PREFIX) || name.startsWith(WOW_PREFIX)
+
+    private fun columnOf(property: SchemaProperty): FlatColumn? {
+        val key = ClickHouseSql.literal(property.name)
+        val nullable = property.nullable
+        val (base, expression) = when (property.scalar) {
             "number" -> scaleOf(property)?.let { scale -> decimalOf(key, scale, nullable) }
                 ?: extracted(key, "Float64", nullable)
 
@@ -84,13 +102,13 @@ internal object FlatColumns {
             "boolean" -> extracted(key, "Bool", nullable)
             else -> return null
         }
-        return FlatColumn(name, nullableOf(base, nullable), expression, name)
-    }
-
-    private fun typesOf(type: Any?): List<String>? = when (type) {
-        is String -> listOf(type)
-        is List<*> -> type.filterIsInstance<String>()
-        else -> null
+        return FlatColumn(
+            nameOf(property.name),
+            nullableOf(base, nullable),
+            expression,
+            property.name,
+            property.writeOnly,
+        )
     }
 
     private fun decimalOf(key: String, scale: Int, nullable: Boolean): Pair<String, String> {
@@ -103,11 +121,13 @@ internal object FlatColumns {
 
     private fun nullableOf(type: String, nullable: Boolean): String = if (nullable) "Nullable($type)" else type
 
-    private fun scaleOf(property: Map<*, *>): Int? {
-        (property["x-wow-decimal"] as? Map<*, *>)?.let { decimal ->
+    /** The scale of the decimal or the money [property] is, as the first of its schemas that says either says it. */
+    private fun scaleOf(property: SchemaProperty): Int? {
+        val semantic = property.saying(DECIMAL, MONEY) ?: return null
+        (semantic[DECIMAL] as? Map<*, *>)?.let { decimal ->
             return (decimal["scale"] as? Number)?.toInt() ?: DEFAULT_SCALE
         }
-        val money = property["x-wow-money"] as? Map<*, *> ?: return null
+        val money = semantic[MONEY] as? Map<*, *> ?: return null
         (money["scale"] as? Number)?.let { return it.toInt() }
         val currency = money["currency"] as? String ?: return DEFAULT_SCALE
         return Currency.getInstance(currency).defaultFractionDigits.takeIf { it >= 0 } ?: DEFAULT_SCALE

@@ -43,7 +43,7 @@
  *
  * Its tests: `node --test scripts/patch-coverage-local.test.mjs`.
  *
- * Testcontainers needs Docker for `integrationTest`; on OrbStack, set `DOCKER_HOST` as AGENTS.md says.
+ * Testcontainers needs Docker for `integrationTest`; set `DOCKER_HOST` when its socket is not at the default path.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';

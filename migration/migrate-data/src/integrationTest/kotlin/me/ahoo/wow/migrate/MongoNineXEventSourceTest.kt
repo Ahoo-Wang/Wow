@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class MongoNineXEventSourceTest {
     private val order = NineXAggregate("example-service", "order")
@@ -121,6 +122,30 @@ class MongoNineXEventSourceTest {
             source.streams(order, NineXAggregateId("$id-order", "(0)"), 1, 1).single().commandName.assert()
                 .isEqualTo("create_order")
         }
+    }
+
+    @Test
+    fun `the check should warn of the headers the import drops, each with its streams, by the inventory's count`() {
+        val text = NineXExample.resource("order-stream-v1.json")
+        val streams = listOf(
+            """"app_id":"web","app.id":"w","trace.id":"t","command.wait.stage":"s",""",
+            """"remote_ip":"10.0.0.1","app_id":"web",""",
+            """"app_id":"web","remote_ip":"10.0.0.1","local_first":"true",""",
+        ).mapIndexed { index, headers ->
+            text.replace("\"header\":{", "\"header\":{$headers").replace("0VY3GwaK4OmV00E", "order-$index")
+                .replace("0VY3Gwb94OmV00H", "stream-$index")
+        } + text.replace(Regex("\"header\":\\{[^}]*}"), "\"header\":null").replace("0VY3GwaK4OmV00E", "headless")
+            .replace("0VY3Gwb94OmV00H", "headless-stream")
+        streams.forEach { NineXMongoStore.insert(database, it) }
+        val inventory = source.inventory().first { it.aggregate == order }
+        val map = NineXExample.map.copy(headers = mapOf("remote_ip" to "ip"))
+        MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(listOf(inventory)).warnings
+            .single { "drops these headers" in it }.assert()
+            .contains("example-service.order: ", "keep: \"app.id\" (1 streams), \"app_id\" (3 streams); to keep one")
+        // The streams of a command are one count, whatever headers they record.
+        inventory.commands.assert().containsEntry("create_order", 4L)
+        inventory.streamsWithoutCommand.assert().isEqualTo(1)
+        inventory.streams.assert().isEqualTo(8)
     }
 
     @Test
@@ -233,6 +258,28 @@ class MongoNineXEventSourceTest {
     }
 
     @Test
+    fun `the latest commit time is read as a stream's, and one that is no whole number is named, not cut`() {
+        val latest = checkNotNull(source.lastCommitted(order))
+        val streams = database.getCollection("order_event_stream")
+        fun stored(createTime: Any) = streams.updateOne(
+            Document("_id", latest.streamId),
+            Document("\$set", Document("createTime", createTime)),
+        )
+        stored(latest.createTime.toDouble())
+        source.lastCommitted(order).assert().isEqualTo(latest)
+        // Cut to a whole one, it would bound a tail's pass before the very stream it came from.
+        stored(latest.createTime + 0.5)
+        val refusal = "9.x stream ${latest.streamId} has createTime"
+        assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
+            .isEqualTo("$refusal ${latest.createTime + 0.5}, not a whole number a Long holds.")
+        // A text bounds nothing: it is no commit time, and is refused as a stream in no range.
+        stored("now")
+        checkNotNull(source.lastCommitted(order)).createTime.assert().isLessThan(latest.createTime)
+        assertThrows<MigrationException> { source.unplaced(order, 10, emptySet()) }.message.assert()
+            .isEqualTo("$refusal \"now\", not a whole number a Long holds.")
+    }
+
+    @Test
     fun `the tail's index is missing until created, once`() {
         source.missingCommitTimeIndexes(listOf(order, cart)).assert().isEqualTo(
             mapOf(
@@ -244,7 +291,7 @@ class MongoNineXEventSourceTest {
         source.ensureCommitTimeIndex(order)
         source.missingCommitTimeIndexes(listOf(order, cart)).keys.assert().containsExactly("cart_event_stream")
         database.getCollection("order_event_stream").listIndexes()
-            .count { MongoNineXEventSource.isCommitTimeKey(it.get("key", org.bson.Document::class.java)) }
+            .count { MongoNineXIndexes.isAscending(it.get("key", org.bson.Document::class.java), "createTime", "_id") }
             .assert().isEqualTo(1)
     }
 

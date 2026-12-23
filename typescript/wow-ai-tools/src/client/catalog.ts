@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { DatasetActionsClient, type Manifest } from '@ahoo-wang/wow-client';
+import type { Manifest } from '@ahoo-wang/wow-client';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   jsonByteLength,
@@ -19,7 +19,6 @@ import {
 } from '../core/budget.js';
 import type {
   ToolJsonObject,
-  ToolJsonValue,
   WowCatalogListInput,
   WowCatalogProvider,
   WowCatalogScope,
@@ -310,11 +309,6 @@ export function buildWowCatalogProvider(
               tag: input.tag,
               signal: input.signal,
             });
-            const actionsClient = options.includeDatasetActions
-              ? new DatasetActionsClient(
-                  registry.clientOptionsOf(registry.endpointOf(serviceName)),
-                )
-              : undefined;
             for (const entry of entries) {
               if (input.context && entry.context !== input.context) continue;
               if (
@@ -339,39 +333,6 @@ export function buildWowCatalogProvider(
               ) {
                 continue;
               }
-              let referenceActions: ToolJsonValue | undefined;
-              if (actionsClient && entry.actionsPath) {
-                try {
-                  const res = await actionsClient.list(entry, undefined, {
-                    signal: input.signal,
-                  });
-                  if (!res.notModified) {
-                    referenceActions = toToolJsonValue(
-                      res.actions.fields.map(field => ({
-                        field: field.field,
-                        context: field.context,
-                        aggregate: field.aggregate,
-                        statePreview: field.statePreview === true,
-                        commands: field.commands.map(c => c.name),
-                      })),
-                    );
-                  }
-                } catch (err) {
-                  if (input.signal?.aborted) {
-                    throw err;
-                  }
-                  const item = buildDegradedItem(
-                    serviceName,
-                    'dataset_actions',
-                    err,
-                    entry.name,
-                  );
-                  degraded.push(item);
-                  warnings.push(
-                    `${serviceName} dataset actions (${entry.name}): ${item.message}`,
-                  );
-                }
-              }
               datasets.push(
                 toToolJsonValue({
                   service: serviceName,
@@ -381,10 +342,6 @@ export function buildWowCatalogProvider(
                   title: entry.title,
                   description: entry.description,
                   tags: entry.tags ?? [],
-                  hasActions: Boolean(entry.actionsPath),
-                  ...(referenceActions === undefined
-                    ? {}
-                    : { referenceActions }),
                 }) as ToolJsonObject,
               );
             }

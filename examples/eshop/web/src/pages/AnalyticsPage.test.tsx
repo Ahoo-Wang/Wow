@@ -52,7 +52,6 @@ const SALES_ENTRY = {
   dataset: "sales",
   title: "Sales Overview",
   path: "/wow/dataset/eshop-ordering/sales/query",
-  actionsPath: "/wow/dataset/eshop-ordering/sales/actions",
   version: "sha256:eshop-sales-1",
 };
 
@@ -369,7 +368,7 @@ describe("eShop analytics view-engine integration", () => {
     expect(document.documentElement.getAttribute("data-fve-preset")).toBeNull();
   });
 
-  it("wires bindEntity routes, auto-state detail, and role-gated shipOrder action", async () => {
+  it("wires bindEntity routes and the role-gated shipOrder action", async () => {
     const services = salesServices("missing");
     const employeeClients = shopClients(ERIN, services.transport);
     const employeeApp = createEshopAnalyticsApp(ERIN, employeeClients);
@@ -383,9 +382,7 @@ describe("eShop analytics view-engine integration", () => {
       (entity) => entity.entityKey === "eshop-catalog.product",
     );
     expect(orderEntity?.route?.("ord-101")).toBe("/orders/ord-101");
-    expect(orderEntity?.detail).toBe("auto-state");
     expect(productEntity?.route?.("mug-1")).toBe("/admin?product=mug-1");
-    expect(productEntity?.detail).toBe("auto-state");
 
     const shipForEmployee = orderEntity?.actions?.find(
       (action) => action.id === "shipOrder",

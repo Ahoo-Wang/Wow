@@ -66,7 +66,7 @@ const val DEFAULT_ACCESS_RESOLVE_TTL_SECONDS: Int = 20
 private const val MAX_BATCH_SIZE: Int = 64
 
 /**
- * Internal partial-evaluation route `POST /wow/internal/access/resolve` (Scheme D Layer 2): evaluates this service's
+ * Internal partial-evaluation route `POST /wow/internal/access/resolve` (Layer 2 of a dataset's policy): evaluates this service's
  * native [AccessPolicies] (including arbitrary Kotlin closures) and [ReadAuthorizer]s in a batch for a full
  * authenticated caller, returning `{ results: [{ aggregate, authorized, denyCode?, predicate?, policyVersion,
  * ttlSeconds }] }`.

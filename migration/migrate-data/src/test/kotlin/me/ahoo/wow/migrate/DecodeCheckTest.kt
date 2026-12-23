@@ -19,8 +19,11 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
 import java.time.Duration
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 
 class DecodeCheckTest {
     private data class PinEvent(val pin: Int)
@@ -31,7 +34,13 @@ class DecodeCheckTest {
     private val reported = mutableListOf<DecodeFailure>()
 
     private fun decoding(source: NineXEventSource, plan: MigrationPlan = NineXExample.plan) =
-        DecodeCheck(source, plan, models, ImportOptions(pageSize = 1, streamBatch = 2), { reported += it })
+        DecodeCheck(
+            source,
+            plan,
+            models,
+            ImportOptions(pageSize = 1, streamBatch = 2, readParallelism = 1),
+            { reported += it }
+        )
 
     @Test
     fun `every 9x event of the example should read with the V10 models`() = runTest {
@@ -44,6 +53,48 @@ class DecodeCheckTest {
         }
         decoding.check(cart).passed.assert().isTrue()
         reported.assert().isEmpty()
+    }
+
+    @Test
+    fun `ranges of ids walked at once should read every instance once`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams() + (1..9).flatMap { NineXExample.cartRemoving("cart-$it", "[null]") },
+        )
+        val options = ImportOptions(pageSize = 2, readParallelism = 4)
+        val report = DecodeCheck(source, NineXExample.plan, models, options, { reported += it }).check(cart)
+        report.streams.assert().isEqualTo(40)
+        report.failed.values.assert().containsExactly(9L)
+        reported.map { it.stream }.distinct().assert().hasSize(9)
+    }
+
+    @Test
+    fun `the ranges are walked at once, and a stop in one ends the others`() = runTest {
+        val inMemory = InMemoryNineXEventSource((1..8).flatMap { NineXExample.cartRemoving("cart-$it", "[]") })
+        val walked = mutableListOf<IdRange>()
+        // A read not yet begun when the other range stops never runs: each range's first waits for the other's.
+        val bothStarted = CyclicBarrier(2)
+        val source = object : NineXEventSource by inMemory {
+            override fun instances(
+                aggregate: NineXAggregate,
+                range: IdRange,
+                after: NineXAggregateId?,
+                limit: Int,
+                maxStreams: Int,
+            ): List<NineXInstance> {
+                val first = synchronized(walked) { (range !in walked).also { walked += range } }
+                if (first) {
+                    bothStarted.await(10, TimeUnit.SECONDS)
+                }
+                return inMemory.instances(aggregate, range, after, limit, maxStreams)
+            }
+        }
+        val options = ImportOptions(pageSize = 1, readParallelism = 2)
+        var pages = 0
+        val stopping = DecodeCheck(source, NineXExample.plan, null, options, running = { ++pages < 2 })
+        assertThrows<RunStopped> { stopping.check(cart) }.message.assert()
+            .startsWith("example-service.cart's 9.x streams checked up to ")
+        walked.distinct().assert().hasSize(2)
+        walked.size.assert().isLessThan(8)
     }
 
     @Test
@@ -98,6 +149,18 @@ class DecodeCheckTest {
     }
 
     @Test
+    fun `an integer a payload stores as a double should be reported, its stream's version read all the same`() = runTest {
+        // As the old mongo shell leaves a stream it saved: every number of it a double.
+        val saved = NineXExample.resource("cart-stream-v1.json").replace("\"version\":1", "\"version\":1.0")
+            .replace(Regex("\"quantity\":(\\d+)"), "\"quantity\":$1.0")
+        saved.assert().contains("\"quantity\":")
+        val report = decoding(InMemoryNineXEventSource(listOf(NineXStream.parse(saved)))).check(cart)
+        report.streams.assert().isEqualTo(1)
+        report.failed.values.assert().containsExactly(1L)
+        reported.single().reason.assert().contains("quantity")
+    }
+
+    @Test
     fun `a stream that does not convert should be reported, and the walk go on`() = runTest {
         val unmapped = NineXExample.cartRemoving("cart-unmapped", "[]").map { stream ->
             if (stream.version == 4) {
@@ -112,9 +175,8 @@ class DecodeCheckTest {
         report.passed.assert().isFalse()
         report.render().assert().endsWith(", 0 events do not read; 1 streams do not convert")
         reported.single().render().assert().isEqualTo(
-            "PROBLEM decode: 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped v4) " +
-                "does not convert: 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped " +
-                "v4): the 9.x event cart_cleared@0.0.1 has no mapping.",
+            "PROBLEM 9.x stream 0VY3GwaC4OmV00C-cart-unmapped (example-service.cart/(0)/cart-unmapped v4) " +
+                "does not convert: the 9.x event cart_cleared@0.0.1 has no mapping.",
         )
     }
 
@@ -137,7 +199,7 @@ class DecodeCheckTest {
         report.unconverted.assert().isEqualTo(1)
         report.streams.assert().isEqualTo(4)
         reported.single().render().assert().isEqualTo(
-            "PROBLEM decode: the 9.x streams of example-service.cart/(0)/cart-broken from v1 does not convert: " +
+            "PROBLEM the 9.x streams of example-service.cart/(0)/cart-broken from v1 does not convert: " +
                 "9.x stream s-broken has no commandId.",
         )
     }

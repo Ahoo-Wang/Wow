@@ -22,6 +22,7 @@ import {
   useViewMessages,
   type MessageFormatters,
 } from '../kit/MessagesProvider.js';
+import { estimatedTitle, isEstimatedTitle } from '../kit/estimated.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { ChangeBadge, type ChangeBadgeProps } from '../kit/variants.js';
 import { formatChange, formatValue } from './axis.js';
@@ -443,7 +444,12 @@ export function MetricCard({
     : data.whole
       ? messages.label('label.chart.period.whole')
       : undefined;
-  const figure = data.value === null ? '—' : show(data.value);
+  // The card writes no title of its metric, so an estimated headline wears
+  // the 「≈」 itself.
+  const written = data.value === null ? '—' : show(data.value);
+  const estimated =
+    data.value !== null && isEstimatedTitle(column(card?.metric));
+  const figure = estimated ? estimatedTitle(written) : written;
   // The bar is drawn at the number the headline is measured by: its double
   // where it is shown as a number's exact text (#9149).
   const aimed = typeof data.value === 'number' ? data.value : data.measured;
@@ -539,7 +545,9 @@ export function MetricCard({
       {data.target !== undefined && aimed !== undefined && (
         <TargetBar
           value={aimed}
-          shown={typeof data.value === 'string' ? figure : undefined}
+          shown={
+            typeof data.value === 'string' || estimated ? figure : undefined
+          }
           target={data.target}
           show={show}
         />

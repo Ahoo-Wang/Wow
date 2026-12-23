@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 488 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 475 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -108,19 +108,11 @@ type  DashboardWidth
 type  DataViewConfig
 type  DataViewConfigBase
 type  DataViewDefinition
-type  DatasetActionsSender
-type  DatasetActionsSourceLike
 type  DatasetCatalog
-type  DatasetCommandInput
 type  DatasetDirectoryEntry
 type  DatasetDuplicate
-type  DatasetEntityActionGroup
+type  DatasetFieldSpec
 type  DatasetOverrides
-type  DatasetReferenceActions
-type  DatasetReferenceActionsOptions
-type  DatasetReferenceActionsResult
-type  DatasetReferenceCommand
-type  DatasetReferenceField
 type  DatasetRefresh
 type  DatasetRegistrar
 type  DatasetResource
@@ -154,7 +146,6 @@ type  EditStep
 type  EditorDescriptor
 type  EditorInput
 type  ElementTitleView
-type  EntityActionsOverride
 type  EnumLabelExtractor
 type  EnumOptionsFromDescriptorOptions
 type  EphemeralViewStoreOptions
@@ -225,9 +216,7 @@ type  IssuePath
 type  IssueSeverity
 type  JsonValue
 type  LiteralEnums
-type  LocalSourceOptions
 type  LocalStorageSnapshotOptions
-type  LocalViewSource
 type  LocalViewStore
 type  LocalViewStoreOptions
 value MAX_VIEW_CONFIG_BYTES
@@ -441,7 +430,6 @@ value compileFilter
 value compileRecord
 value createFieldKindRegistry
 value crossDatasetDrillConditions
-value datasetReferenceActions
 value defaultAnalysisConfig
 value defaultRecordConfig
 value defaultRuntimeEnvironment
@@ -465,7 +453,6 @@ value isViewStoreError
 value isViewWriteError
 value issue
 value listDatasetsCached
-value localSource
 value localStorageSnapshot
 value localViewStore
 value permissionsForRolePreset

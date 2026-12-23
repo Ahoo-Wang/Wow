@@ -213,7 +213,7 @@ export interface WowCatalogDegradedItem {
     readonly message: string;
     readonly reason: 'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
     readonly service: string;
-    readonly source: 'manifest' | 'datasets' | 'dataset_actions' | 'model_descriptor' | 'routes';
+    readonly source: 'manifest' | 'datasets' | 'model_descriptor' | 'routes';
     readonly status?: number;
     readonly target?: string;
 }
@@ -269,7 +269,6 @@ export interface WowCatalogProviderOptions {
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
     readonly commandPolicy?: WowCommandPolicy;
     readonly defaultService?: string;
-    readonly includeDatasetActions?: boolean;
     readonly maxOutputBytes?: number;
     readonly routePolicy?: WowRoutePolicy;
     readonly services: Readonly<Record<string, WowServiceEndpoint>>;
@@ -400,7 +399,7 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
 type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
 
 // @public
-type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
+type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | 'outcome_unknown' | (string & {});
 
 // @public
 export interface WowToolErrorOutput {

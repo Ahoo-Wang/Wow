@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 
 class NineXCompensationTest {
     @Test
@@ -80,7 +81,7 @@ class NineXCompensationTest {
         NineXExecutionFailed.parse(node).recoverable.assert().isEqualTo("UNKNOWN")
         (state.get("retryState") as ObjectNode).put("retries", "one")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
-            .isEqualTo("9.x execution 0VYC0mp1nA0001 has no number at retryState.retries.")
+            .isEqualTo("9.x execution 0VYC0mp1nA0001 has retryState.retries \"one\", not a whole number an Int holds.")
         state.remove("function")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("9.x execution 0VYC0mp1nA0001 has no function.contextName.")
@@ -90,6 +91,30 @@ class NineXCompensationTest {
         node.remove("aggregateId")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("A 9.x execution has no _id.")
+    }
+
+    @Test
+    fun `an execution's numbers stored as whole doubles read as those numbers, and no other is rounded (#10300)`() {
+        val node = WowJson.mapper.readTree(NineXCompensationExample.resource(1)) as ObjectNode
+        val whole = NineXExecutionFailed.parse(node)
+        val state = node.get("state") as ObjectNode
+        state.put("executeAt", whole.executeAt.toDouble())
+        (state.at("/eventId") as ObjectNode).put("version", whole.version.toDouble())
+        (state.at("/retryState") as ObjectNode).put("retries", whole.retries.toDouble())
+            .put("retryAt", whole.retryAt.toDouble())
+        val spec = (state.at("/retrySpec") as ObjectNode).put("maxRetries", whole.maxRetries.toDouble())
+            .put("minBackoff", whole.minBackoff.toDouble())
+            .put("executionTimeout", BigDecimal("${whole.executionTimeout}.00"))
+        NineXExecutionFailed.parse(node).assert().isEqualTo(whole)
+
+        // One past an Int was wrapped into another number, and a fraction said to be missing.
+        mapOf(4294967297L.toBigDecimal() to "4294967297", BigDecimal("1.5") to "1.5").forEach { (value, printed) ->
+            spec.put("maxRetries", value)
+            assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
+                .isEqualTo(
+                    "9.x execution 0VYC0mp1nA0001 has retrySpec.maxRetries $printed, not a whole number an Int holds."
+                )
+        }
     }
 
     @Test

@@ -80,8 +80,9 @@ const ALLOWED: Record<Location, readonly Layer[]> = {
     'runtime',
     'store',
   ],
-  // Everything but the router adapter, whose peer `/ui` must never load.
-  ui: LAYERS.filter(layer => layer !== 'react-router'),
+  // Everything but the router adapter, whose peer `/ui` must never load, and
+  // `testing`, which is for a host's tests and would ship in `/ui`.
+  ui: LAYERS.filter(layer => layer !== 'react-router' && layer !== 'testing'),
   // The in-memory source a host tests against (`/testing`, D65): it answers
   // the contracts the engine reads, and nothing depends on it.
   testing: ['model', 'runtime'],
@@ -704,6 +705,32 @@ describe('architecture', () => {
   );
 
   /**
+   * How one value reads (`runtime/reading`) is shared by `/ui` and by what
+   * writes a file with no surface, so it brings neither the runtime nor the
+   * kernels along: the model, the filter kernel's reading of a time, and the
+   * port a reference's name is read through, as a type.
+   */
+  it('keeps the readings of a value off the runtime around them', () => {
+    const folder = join(src, 'runtime', 'reading');
+    const readings = files.filter(file => dirname(file.path) === folder);
+    expect(readings).not.toEqual([]);
+    const violations = readings.flatMap(file =>
+      file.imports
+        .filter(({ specifier }) => specifier.startsWith('.'))
+        .filter(({ specifier, typeOnly }) => {
+          const path = sourceOf(file.path, specifier);
+          return !(
+            dirname(path) === folder ||
+            ['model', 'filter'].includes(locationOf(path)) ||
+            (typeOnly && path === join(src, 'runtime', 'referenceLabels.ts'))
+          );
+        })
+        .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  /**
    * 文件夹内无值环 (R2-94): the files of one folder import each other by
    * value one way only. A circle of value imports inside a folder works
    * until the evaluation order turns on it — a binding read during module
@@ -1032,19 +1059,16 @@ describe('architecture', () => {
   describe('Wow protocol', () => {
     it('imports Wow only from its DSL entry', () => {
       // The engine speaks the query language alone except for the explicitly
-      // named integration modules below (D623/D624 §6.3–§6.4):
+      // named integration modules below (D623/D624):
       // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
-      // - Dataset directory cache, dataset actions bridge, view-store
-      //   capabilities probe, auto-state detail, `createWowViewApp`, and
-      //   `QuickAnalysis` / `useQuickDataset`: use the L0 `DatasetClient` /
-      //   `DatasetActionsClient` contracts from `@ahoo-wang/wow-client`.
+      // - Dataset directory cache, view-store capabilities probe,
+      //   `createWowViewApp`, and `QuickAnalysis` / `useQuickDataset`: use the
+      //   L0 `DatasetClient` contract from `@ahoo-wang/wow-client`.
       const allowedRootFiles = new Set([
-        join('runtime', 'datasetActions.ts'),
         join('runtime', 'datasetCatalogCache.ts'),
         join('runtime', 'viewStoreCapabilities.ts'),
         join('ui', 'QuickAnalysis.tsx'),
         join('ui', 'embed', 'useQuickDataset.ts'),
-        join('ui', 'workbench', 'AutoStateDetail.tsx'),
         join('ui', 'workbench', 'viewApp.ts'),
       ]);
       const requestIds = (file: SourceFile, entry: Import) =>

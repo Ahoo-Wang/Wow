@@ -442,7 +442,8 @@ test('Kotlin, Gradle, console and prose changes skip the TypeScript workflow job
     'gradlew.bat',
     'docs/superpowers/specs/a.md',
     'skills/wow-develop/SKILL.md',
-    '.claude/skills/shadcn/SKILL.md',
+    '.agents/skills/shadcn/SKILL.md',
+    '.claude/skills/shadcn',
     'README.md',
     'AGENTS.md',
   ])
@@ -473,7 +474,6 @@ test('Wow modules skip the TypeScript workflow jobs', () => {
     'examples/eshop/e2e/src/integrationTest/kotlin/A.kt',
     'examples/eshop/README.md',
     'examples/quickstart/src/main/kotlin/A.kt',
-    'examples/java-smoke/src/main/java/A.java',
     'build-logic/wow-gradle-plugin/build.gradle.kts',
     'test/publication-consumer/catalog-api/build.gradle.kts',
   ])
@@ -513,7 +513,6 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'examples/eshop/e2e/build.gradle.kts',
     'examples/eshop/DX-GAPS.md',
     'examples/quickstart/build.gradle.kts',
-    'examples/java-smoke/build.gradle.kts',
     // The end-to-end benchmark against 9.x (D224): its 10.x side is in :check.
     'test/benchmarks/server/build.gradle.kts',
     'test/benchmarks/load/src/main/kotlin/A.kt',
@@ -538,7 +537,7 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     assert.ok(scopes([path]).jvm, path);
   for (const path of [
     'typescript/wow-client/src/index.ts',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/docs/en/guide/aggregates.md',
     // Its samples are held by docs-samples.mjs, in the docs-layout job of every pull request.
     'documentation/docs/en/start/quickstart.md',
@@ -601,7 +600,7 @@ test('the view store client, what its suites import, the service and its modules
     'extensions/cosid/src/main/kotlin/A.kt',
     'test/architecture/src/test/kotlin/A.kt',
     'examples/eshop/e2e/build.gradle.kts',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     '.github/workflows/package-deploy.yml',
   ])
     assert.ok(!scopes([path]).viewStoreContract, path);
@@ -1153,6 +1152,13 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([errorTable]), ['wow-client']);
   assert.deepEqual(on([errorTable]), ['sdk']);
   assert.ok(scopes([errorTable]).jvm);
+  // The sources of :query-api, a directory wow-client's wowConformance.test.ts
+  // reads whole, rerun wow-client and run the JVM jobs.
+  const queryRule =
+    'api/query-api/src/main/kotlin/me/ahoo/wow/api/query/AggregationQuery.kt';
+  assert.deepEqual(unitPackages([queryRule]), ['wow-client']);
+  assert.deepEqual(on([queryRule]), ['sdk']);
+  assert.ok(scopes([queryRule]).jvm);
   // The view store service's Manifest baseline, which wow-view-store's
   // generated clients are held to, reruns wow-view-store and the JVM jobs.
   const viewStoreBaseline =
@@ -1270,7 +1276,7 @@ test('a change the design-ID rule reads runs the architecture rules, unless the 
   for (const path of [
     'typescript/wow-view-engine/src/runtime/referenceLabels.ts',
     'typescript/wow-view-engine/README.zh-CN.md',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/designs/README.md',
     'documentation/docs/public/logo.svg',
     'typescript/wow-view-engine/docs/design/README.md',
@@ -1311,7 +1317,7 @@ test('a query example DocumentedQueriesTest reads runs it, unless the JVM jobs d
     'README.md',
     'deploy/eshop/README.md',
     'test/benchmarks/README.md',
-    'documentation/designs/decisions.md',
+    'documentation/designs/00-architecture.md',
     'documentation/docs/public/logo.svg',
     'skills/plugins.json',
   ])
@@ -1695,7 +1701,8 @@ test('skills and validator changes turn on the skills scope, gated by ci-gate (#
   for (const path of [
     'README.md',
     'scripts/eval-skills.mjs',
-    '.claude/skills/shadcn/SKILL.md',
+    '.agents/skills/shadcn/SKILL.md',
+    '.claude/skills/shadcn',
     'documentation/docs/en/guide/query.md',
     'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt',
   ]) {

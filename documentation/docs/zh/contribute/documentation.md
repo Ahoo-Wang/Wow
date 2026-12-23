@@ -12,7 +12,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 1. **一份文档只有一类读者、一项职责。** 位置由读者决定：用户读文档站，模块维护者读模块旁边的文档，Agent 读 `AGENTS.md`。
 2. **一个事实只有一个归属。** 每个当前事实只有一个权威页面；其他文档用一句话概括并链接过去。
-3. **现状原地维护，历史交给 Git。** 直接更新归属页面，不新增带日期的后继文件。计划、评审记录和被取代的草稿不保留：Pull Request 与 Git 历史就是归档。
+3. **现状原地维护，历史交给 Git。** 直接更新归属页面，不新增带日期的后继文件。计划、评审记录和被取代的草稿不保留：issue、Pull Request 与 Git 历史就是归档。
 4. **结论要有别人能重跑的证据。** 测量结果只有附带 commit、命令、环境与原始结果时才保留。
 5. **生成的合同不是文档正文。** ABI 转储、API 报告、公开面清单和生成的客户端是受检查的产物，只能重新生成，不能手改。
 
@@ -22,16 +22,16 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 | --- | --- | --- |
 | 项目入口 | 评估者 | `README.md`、`README.zh-CN.md` |
 | 仓库政策 | 贡献者 | `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` |
-| Agent 指令 | 编码 Agent | 根目录 `AGENTS.md`，以及需要独立规则的子树中的 `AGENTS.md`（`typescript/` 与各 TypeScript 包）；`CLAUDE.md` 只指向 `AGENTS.md` |
+| 工作规则 | 贡献者与编码 Agent | 根目录 `AGENTS.md`（谁来定、构建与测试、先读哪一页），以及需要独立规则的子树中的 `AGENTS.md`（`.github/`、`typescript/` 与各 TypeScript 包）；`.github/RULES.md`（这些规则怎么改）；`CLAUDE.md` 只指向 `AGENTS.md` |
 | 产品、架构、迁移、运维与参考文档 | 用户 | `documentation/docs/{en,zh}/`，唯一长期文档站；公开页面保持双语结构对称 |
 | 文档静态资产 | 用户 | `documentation/docs/public/` |
 | Mermaid 无法表达的图源 | 维护者 | `documentation/diagrams/`（随第一个文件创建） |
-| 跨 JVM 模块或全仓的设计记录 | 维护者 | `documentation/designs/` |
+| 跨 JVM 模块或全仓的设计 | 维护者 | `documentation/designs/`；一页怎么写、一条决定怎么写，见其中的 `README.md` |
 | 单个 TypeScript 包或应用的设计 | 该包的维护者 | `<package>/docs/design/` |
-| 已决定待完成事项的台账 | 维护者 | GitHub 的 issue 与里程碑（JVM）、`typescript/TODO.md`（wow-client、wow-react、wow-generator）、`typescript/wow-view-engine/docs/design/todo.md`（视图引擎与视图存储）、`examples/eshop/DX-GAPS.md`（eShop 发现的 V10 开发体验缺口，M7 前补齐） |
-| 发布手册 | 发布维护者 | `AGENTS.md`（版本、兼容性、CI）、`typescript/RELEASING.md`、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
+| 待办与评审发现 | 维护者 | GitHub 的 issue 与里程碑。`typescript/TODO.md`、`typescript/wow-view-engine/docs/design/todo.md` 与 `examples/eshop/DX-GAPS.md` 是旧清单，不再加新条目，条目都转成 issue 后删除 |
+| 发布手册 | 发布维护者 | `RELEASING.md`（版本与发布）、`typescript/RELEASING.md`（npm）、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
 | 可复现性能证据 | 维护者 | `test/benchmarks/results/` |
-| Agent 能力 | 编码 Agent | `skills/`；第三方 Skill 副本放在 `.claude/skills/` |
+| Agent 能力 | 编码 Agent | `skills/`，给 Wow 的用户；`.agents/skills/`，给在本仓库干活的会话，第三方 Skill 的副本也在这里。每个 Skill 在 `.claude/skills/` 里有一个相对链接，各种 Agent 读的都是同一份 |
 | 已发布模块用法 | 模块使用者 | `<module>/README.md` 与 `README.zh-CN.md` |
 | Storybook 的场景目录 | Storybook 维护者 | `typescript/storybook/docs/scenarios.md` |
 | 第三方声明 | 包的使用者 | `typescript/<package>/THIRD_PARTY_NOTICES.md` |
@@ -44,7 +44,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 长期文档
 
-长期文档定义当前合同、架构边界、受支持迁移、运维过程或精确参考。在改变行为的同一个 Pull Request 中直接更新它的规范页面。公开文档变更必须保持中英文结构和技术语义对齐。
+长期文档定义当前合同、架构边界、受支持迁移、运维过程或精确参考。在改变行为的同一个 Pull Request 中直接更新它的规范页面；修复改正因此变假的每一句，以及途中发现本来就错的句子。公开文档变更必须保持中英文结构和技术语义对齐。
 
 ### 就近文档
 
@@ -52,16 +52,11 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 设计记录
 
-设计记录解释代码为什么是现在的形状：问题、约束、兼容边界、决定以及被否决的方案。跨 JVM 模块的记录放在 `documentation/designs/`，命名为 `YYYY-MM-DD-<topic>-design.md`；单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。整体重新设计的主版本把它的记录集中在 `documentation/designs/`：索引 `README.md`、架构总览与各专题记录，以及记录待决与已决事项的台账 `decisions.md`。该目录不再分子目录。
+`documentation/designs/` 的一页怎么写、一条决定怎么写，只写在它的 [README](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/README.md) 里。单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。每个用户可见的合同都在对应的文档站页面上：文档站可以链接设计页说明缘由，但合同本身不依赖设计页。
 
-- 开头写明日期、源码基线和状态：提议、已确认、实施中、已实施或已取代。
-- 实现合并时更新状态，并把每个用户可见的合同移到对应的文档站页面。文档站可以链接设计记录说明缘由，但合同本身不依赖设计记录。
-- 新记录取代旧记录时，在旧记录开头标明已取代并链接后继；没有入站链接、且后继已涵盖其缘由时删除旧记录。
-- 分步实施计划与评审记录属于工作材料（见下文）。只有当测试或源码注释把某份计划当作它所编码的规格引用时，计划才暂时保留。
+### 待办
 
-### 台账
-
-台账列出已决定但未完成的事项，每条写明原因、完成判据和落点。做完就删除该条，不打勾、不归档。评审中尚未处理的发现应写进对应台账，而不是留在评审记录里。JVM 模块的台账就是 GitHub：一事一 issue，每次发布的范围是一个里程碑，做完即关闭 issue。
+已决定但未完成的事项与尚未处理的评审发现都是 GitHub 的 issue，一事一条，做完即关闭。不要提交记录进度、路线图或评审发现的页面。issue 怎么写见 [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md)。
 
 ### 可复现实验证据
 
@@ -77,7 +72,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 临时工作材料
 
-确认前的 Spec、实施计划、评审记录、临时 QA 对比和已完成的 rewrite plan 都是工作材料。工作期间放在 ignored 的本地工作区或 Pull Request 中；长期结论合并进规范页面或设计记录后删除这些材料。
+实施计划、评审记录、临时 QA 对比和已完成的 rewrite plan 都是工作材料。工作期间放在 ignored 的本地工作区或 Pull Request 中。还没有代码的设计写在它的 issue 里，细节随第一个用到它的代码写进设计页。长期结论合并进它的页面后，删除这些材料。
 
 ## 何时判定为过期
 
@@ -124,22 +119,28 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - `document/` 或 `docs/superpowers/` 下有受跟踪的文件；
 - Markdown 出现在[规范目录](#规范目录)之外；
 - PlantUML 出现在 `documentation/diagrams/` 之外；
-- SVG 与同名的 `.mmd` 或 PlantUML 图源放在一起。
+- SVG 与同名的 `.mmd` 或 PlantUML 图源放在一起；
+- 规则文件（`AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`、`RULES.md`）或设计页里的相对链接或锚点指不到地方；
+- 它们在反引号里点名的测试、脚本或工作流已经不在，或源码点名的设计页已经不在；设计页里写“没取”的那一行除外；
+- 根 `AGENTS.md` 的“Read this first”写了不存在的目录或页；
+- 设计页里的一条决定超过 1,000 字节。
 
 同一个作业还运行 `.github/scripts/docs-samples.mjs`（`pnpm check:docs-samples`）。`<!-- sample: <路径>[#<区域>] -->` 之后的代码块必须与仓库里的那个文件（去掉许可证头）或其中那个 `// region` 逐字相同；文件由所属模块编译与测试。带 `package` 或 `import` 行的 Kotlin 或 Java 代码块必须是这样的样例，或者标明 `<!-- sample: fragment -->`。展示 9.x 代码的块（迁移时会用到）改为标明 `<!-- sample: 9.x -->`。不是样例的 Kotlin 或 Java 代码块里，每个 `import me.ahoo.wow.…` 都必须是某个已发布模块 ABI 转储（`<模块>/api/*.api`）里的声明。它读取文档站的页面、根目录的 README 与 Skills。
 
-`.github/scripts/docs-consistency.mjs`（`pnpm check:docs-consistency`）也在这个作业里运行。每个英文页面都有对应的中文页面，反之亦然；生成的页面可以只有英文。两者的标题层级序列与代码块的语言序列必须一致。YAML 或 properties 代码块里设置的每个 `wow.*` 键，都必须是 Spring Boot 配置元数据里的键，按 Spring 的宽松绑定规则比较。
+`.github/scripts/docs-consistency.mjs`（`pnpm check:docs-consistency`）也在这个作业里运行。每个英文页面都有对应的中文页面，反之亦然；生成的页面可以只有英文。两者的标题层级序列与代码块的语言序列必须一致。YAML 或 properties 代码块里设置的每个 `wow.*` 键，都必须是 Spring Boot 配置元数据里的键，按 Spring 的宽松绑定规则比较。页面和代码打印的消息都不给出往 Wow 的表或集合里写数据、或从中删数据的语句：没有人绕过 Wow 改它的数据。`docs-hand-writes.mjs` 查出这类语句的常见写法，允许保留的少数几条连同理由列在它的 `ALLOWED` 里；页面只用文字说的，由审核来读。
 
 配置项、平台模块的配置项、错误码、注解、Manifest 格式、已发布模块与 API 级别的参考页（`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`）由 `.github/scripts/docs-reference.mjs` 从源码生成，`typescript/compatibility.md` 里 TypeScript 各包的 `@experimental` 声明列表也是；与查询 API 中某个 `@ExperimentalWowApi` 声明同名的 TypeScript 声明没有标 `@experimental` 时，它同样失败；提交的页面与源码给出的不一致时，同一个作业失败。改动源码时，在同一个改动里用 `pnpm docs:reference` 重新生成。
 
 同一工作流的 Documentation 作业在文档站或其示例变化时，用锁定的依赖构建 VitePress 站点。该检查只看结构：文档是否仍然有效、是否只有一个归属、是否是改头换面的工作材料，仍由 review 判断。
+
+`scripts/pre-push.sh` 在推送前跑 `docs-layout` 作业的检查与格式检查，只要几秒。安装命令写在它的开头；`git push --no-verify` 可以跳过。
 
 ## Review 清单
 
 - 当前主题是否只有一个权威页面，并且与行为变更在同一个 Pull Request 中更新？
 - 中英文公开页面是否结构对齐？
 - 模块 README、包内设计与 Skill 是否通过链接复用，而不是复制广泛指南？
-- 新增或修改的设计记录是否写明状态，用户可见的合同是否都已进入文档站？
+- 设计变了的，是否在同一个 Pull Request 里改了它的页面，用户可见的合同是否都已进入文档站？
 - 每个保留实验是否可复现并归属 `test/benchmarks`？
 - 被删除路径是否已无入站链接？
 - Pull Request 是否避免提交 Plan、评审记录、生成构建输出和本地 Agent 状态？

@@ -33,7 +33,7 @@ spec:
               mountPath: /rehearsal
               readOnly: true
       volumes:
-        # seed-compensation.js, which rehearse.sh runs here (kind.sh).
+        # seed-compensation.js and seed-hostile.js, which rehearse.sh runs here (kind.sh).
         - name: scripts
           configMap:
             name: rehearsal-scripts

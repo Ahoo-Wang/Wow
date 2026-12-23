@@ -19,15 +19,15 @@
     },
     "./ui/embed": {
       "gzip": 695000,
-      "reason": "Set 2026-12-15 with L1 direct-embed sub-entry (D623/D624 §6.3: QuickAnalysis, QuickTable, EmbeddedView, charts, tables, cards, filters without react-grid-layout), about 17% over the 592,354 B measured (unminified library output per #9475)."
+      "reason": "Set 2026-12-15 with L1 direct-embed sub-entry (D623/D624: QuickAnalysis, QuickTable, EmbeddedView, charts, tables, cards, filters without react-grid-layout), about 17% over the 592,354 B measured (unminified library output per #9475)."
     },
     "./ui/workbench": {
       "gzip": 895000,
-      "reason": "Set 2026-12-15 with L2 workbench sub-entry (D623/D624 §6.3: ViewHost, createWowViewApp, DataWorkbench, DatasetWorkbench, ViewManager, bind/bindEntity), about 18% over the 760,726 B measured (unminified library output per #9475)."
+      "reason": "Set 2026-12-15 with L2 workbench sub-entry (D623/D624: ViewHost, createWowViewApp, DataWorkbench, DatasetWorkbench, ViewManager, bind/bindEntity), about 18% over the 760,726 B measured (unminified library output per #9475)."
     },
     "./ui/dashboard": {
       "gzip": 950000,
-      "reason": "Set 2026-12-15 with dashboard sub-entry (D623/D624 §6.3: DashboardWorkbench, EmbeddedDashboard, DashboardGrid, content panels, authoring extensions), about 17% over the 810,835 B measured (unminified library output per #9475)."
+      "reason": "Set 2026-12-15 with dashboard sub-entry (D623/D624: DashboardWorkbench, EmbeddedDashboard, DashboardGrid, content panels, authoring extensions), about 17% over the 810,835 B measured (unminified library output per #9475)."
     },
     "./testing": {
       "gzip": 149000,
@@ -47,7 +47,7 @@
     },
     "./embed.css": {
       "gzip": 37500,
-      "reason": "Set 2026-12-15 with standalone embed stylesheet paired with ./ui/embed (D623/D624 §6.3: scoped styles.css without react-grid-layout rules), about 17% over the 32,096 B measured."
+      "reason": "Set 2026-12-15 with standalone embed stylesheet paired with ./ui/embed (D623/D624: scoped styles.css without react-grid-layout rules), about 17% over the 32,096 B measured."
     },
     "./themes.css": {
       "gzip": 3400,

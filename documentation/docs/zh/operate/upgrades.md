@@ -40,7 +40,7 @@ outline: deep
 - 新增一个带默认值的可选字段，什么都不需要。
 - 其他任何改变都要提高事件的修订号，并提供一个从旧修订号开始的升级函数（[演进事件](../guide/event-evolution)）。先部署读取的一方：每个节点都能读修订号 `n + 1` 之后，再部署写入它的代码。否则旧节点可能读到一条它没有升级函数的记录。
 - 让事件退役需要分两个发布：先部署一个停止产生该事件的版本（保留其类和演化函数），等这次滚动升级完成后，再在之后的发布中把它列入 `@AggregateRoot(retiredEvents = [...])`（[让事件退役](../guide/event-evolution#retire-an-event)）。如果在一个发布里退役了上一个版本仍在产生的事件，滚动期间旧节点提交的该事件会被新节点从发布的事件流中略去，也会在新节点加载聚合状态时被跳过，既不报错也不记日志。
-- 另一个服务中的消费者，在它的 api 升级之前，会把新修订号读成 `PublishedEvent`，也不会为它调用接收这个事件类的处理函数（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。所以先升级消费者：换上新 api 的类型化处理函数也能读较早的修订号，靠的是写在事件类上的升级函数，你的节点滚动升级期间什么都不挂起。要让升级函数到达它们，就把它写在那里，即事件的伴生对象里（[随类而行的升级函数](../guide/event-evolution#an-upgrade-that-travels)）。
+- 另一个服务中的消费者，在它的 api 升级之前，接收整个事件流的处理函数把新修订号读成 `PublishedEvent`，接收这个事件类的处理函数则在它上面失败，并停放聚合（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。所以先升级消费者：换上新 api 的类型化处理函数也能读较早的修订号，靠的是写在事件类上的升级函数，你的节点滚动升级期间什么都不挂起。要让升级函数到达它们，就把它写在那里，即事件的伴生对象里（[随类而行的升级函数](../guide/event-evolution#an-upgrade-that-travels)）。
 
 ### 把升级函数移到事件的类上 {#move-an-upgrade-to-the-event-s-class}
 
@@ -110,11 +110,11 @@ outline: deep
 
 ## 跨上下文 Saga 拒绝的停放归属 {#cross-context-saga-rejections}
 
-来自另一个上下文、没有 `@OnRejected` 处理函数接收或处理函数未接受其错误码（`rejected.accept(...)`）的拒绝回执，现在会将源聚合停放在派生处理函数的订阅下（从那次执行的版本起），而不再停放在 `wow.receipts.<context>` 下。它的自动重试会再次运行派生处理函数（并以相同的 ID 重跑该聚合之后的提交），与 Saga 自身上下文内的拒绝一致（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。仍然停放在 `wow.receipts.<context>` 下的条目——补偿命令被拒绝以及派生处理函数已移除的回执——现在会标记为 `UNRECOVERABLE`，不再自动重试，由运维跳过或新版本结束。此前只监控 `wow.receipts.<context>` 来发现未处理跨上下文拒绝的告警、看板或运维手册，请改为关注对应的派生 Saga 订阅。
+来自另一个上下文、没有 `@OnRejected` 处理函数接收或处理函数未接受其错误码（`rejected.accept(...)`）的拒绝回执，现在会将源聚合停放在派生处理函数的订阅下（从那次执行的版本起），而不再停放在 `wow.receipts.<context>` 下。它的自动重试会再次运行派生处理函数（并以相同的 ID 重跑该聚合之后的提交），与 Saga 自身上下文内的拒绝一致（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。仍然停放在 `wow.receipts.<context>` 下的拒绝——补偿命令的拒绝，以及派生处理函数已移除、不再接收源聚合、所读来源不能按版本重读的拒绝——现在会标记为 `UNRECOVERABLE`，不再自动重试，由运维跳过或新版本结束。此前只监控 `wow.receipts.<context>` 来发现未处理跨上下文拒绝的告警、看板或运维手册，请改为关注对应的派生 Saga 订阅。
 
 ## 不能改变的设置 {#settings-that-must-not-change}
 
-`wow.log.partitions` 在日志有了条目之后就固定了，一个服务的节点共用它们的存储布局（[配置服务](./configuration#what-must-match-across-nodes)）。
+`wow.log.partitions` 在日志建成之后就固定了，一个服务的节点共用它们的存储布局（[配置服务](./configuration#what-must-match-across-nodes)）。
 
 ## Jackson {#jackson}
 
@@ -188,7 +188,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 - **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
-- **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin、Java 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
+- **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 
 ### 分析目录 {#the-analytics-catalog}
 

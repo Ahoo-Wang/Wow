@@ -156,7 +156,7 @@ Hand `store` to `new ViewEngine({ store, resources })`.
 
 A personal view belongs to the reader. A shared view belongs to the reserved owner `(shared)`, and a stored system view to the owner `(system)` of the tenant `(platform)`; the store acts as them with the `Wow-Scope` header. Naming them is all the header grants: they are the service's reserved targets, which any of its callers names, and they reach no other tenant and no other scope, so the service's operator routes answer such a caller as any caller of its tenant. "Make shared" and "Make personal" move a view to the other owner in place, keeping its id, so a board that shows it keeps showing it.
 
-Preferences and a dataset's wording are one per space: a reader whose identity names a space reads and writes those of that space, and one that names none those of no space, so what a reader sets in one space neither shows nor blocks what it sets in another. The shared preferences belong to the reserved owner `(shared)`, which names no space, so they stay one for the tenant.
+Preferences and a dataset's wording are one per space: a reader whose identity names a space reads and writes those of that space, and one that names none those of no space, so what a reader sets in one space neither shows nor blocks what it sets in another. Naming the reserved owner `(shared)` keeps the reader's space, so shared views and the shared preferences are kept apart by space too.
 
 Every reader reads shared and stored system views. Writing shared views (sharing a personal one among them), the shared preferences and the tenant's dataset wording takes the role `view-store.shared-writer`; writing system views takes `view-store.system-writer`, a platform role, which counts only for a caller of the tenant `(platform)`: one of another tenant that holds it is refused on every request ([Platform roles](../../operate/security#platform-roles)). The service authorizes every write; `permissions` in the front end only decides which buttons are enabled, so answer it by the same roles, or a button is enabled whose write is then refused.
 
@@ -232,7 +232,7 @@ Not for a Wow backend: `WowViewStore` already handles replays, audience moves, s
 - Implement `list`, `get`, `create`, `save`, `rename`, `delete`, `getPreferences` and `setPreferences`. `changeAudience` and `permissions` are optional.
 - Keep the two rules: a stale revision throws `CONFLICT` with the current instance; a repeated request id answers the first outcome.
 - Answer `list` a page at a time: `{ items, nextCursor }`, the first page without a `cursor` and each next one with the `nextCursor` before it, `null` after the last. Keep the order across pages (system, shared, personal, each oldest first). Every read takes `{ signal }` and every write `{ requestId, signal }`; hand the signal on to the request.
-- Never issue an id starting with `system:`.
+- Never issue an id starting with `system:`, nor the id of a deleted view: boards and preferences keep naming it, and would show the new view in its place.
 - Refuse a list cursor or a revision you did not issue as `INVALID`: it is malformed, not stale.
 - Map the backend's failures onto the codes the engine knows:
 

@@ -52,6 +52,7 @@ class PartitionKey(
         return result
     }
 
+    /** Leaves [keyValue] out: a client sends it, so it goes into no log and no metric's label. */
     override fun toString(): String =
         "PartitionKey(context=$context, aggregate=$aggregate, isRequestKey=$isRequestKey, fromHeader=$fromHeader)"
 }

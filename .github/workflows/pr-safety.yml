@@ -11,9 +11,12 @@
 # limitations under the License.
 #
 
+# GitHub takes this file from the default branch, and the scripts from the pull request's base commit, which is as old as
+# its last push or on a release branch: a change to how this file calls them has to work with both.
 name: PR Safety
 on:
   pull_request_target:
+    # `edited`, since the review line is in the body; the labels, since one lifts a rule.
     types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 # No concurrency group: every event's run finishes. With one group a pull request and cancel-in-progress, two label
@@ -37,7 +40,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
-      - name: Reject destructive pull requests
+      - name: Judge the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

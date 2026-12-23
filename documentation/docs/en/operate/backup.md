@@ -67,7 +67,9 @@ A node refuses to start on that state: it logs an `ERROR` naming the subscriptio
 To recover, with every node of the service stopped:
 
 1. **Prefer a consistent restore**: restore the log and its checkpoints together from one consistent backup of the database, clear the service's state view caches in Redis, then start the nodes, rebuild external read models and clear readers' local L2 caches.
-2. **If no matching checkpoint backup exists**: delete the stale checkpoints for the affected group so subscriptions start against the restored log, clear the service's state view caches in Redis, start the nodes, and rebuild derived read models (including clearing local L2 caches) that may still reflect commits the restored log no longer holds.
+2. **If no matching checkpoint backup exists**: export the checkpoints first, then delete each one the error lists, and no other ([how, and how to see that it worked](./kafka#move-or-drop-a-checkpoint-by-hand)). Its subscription then starts in that partition as a new one does: a projection reads it from the beginning, and a saga or a reactor of the service's own log goes on from its end, having handled all the restored log holds. Clear the service's state view caches in Redis, start the nodes, and rebuild derived read models (including clearing local L2 caches) that may still reflect commits the restored log no longer holds. `<group>` is the group the error names, without the service before its `/`:
+   - **PostgreSQL:** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`.
+   - **MongoDB:** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`.
 
 ## Test the restore
 

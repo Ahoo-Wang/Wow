@@ -32,3 +32,16 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-autoconfigure")
     testImplementation("org.springframework.boot:spring-boot-test")
 }
+
+// The gateway the end-to-end benchmark puts before its nodes (test/benchmarks/harness/bench.sh --gateway): the test
+// sources' BenchGateway with its classpath, so the plugin itself gains no dependency.
+tasks.register<Sync>("installBenchGateway") {
+    into(layout.buildDirectory.dir("install/bench-gateway"))
+    into("classes") {
+        from(sourceSets.main.map { it.output }, sourceSets.test.map { it.output })
+    }
+    into("lib") {
+        from(configurations.testRuntimeClasspath)
+    }
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}

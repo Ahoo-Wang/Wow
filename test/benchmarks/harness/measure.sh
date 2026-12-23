@@ -209,7 +209,7 @@ insert_state() {
   echo "concat('{', $parts, '}')"
 }
 
-# D412's insert experiment (d412-d413-design.md §2), on ClickHouse alone: what N computed columns cost an insert per
+# D412's insert experiment, on ClickHouse alone: what N computed columns cost an insert per
 # row, each column's own JSONExtract against one extraction into a tuple, inserted into the table itself and through a
 # materialized view into its TO table, as the Sink's _state is filled; and whether a skip index is used under FINAL, and
 # reads the right rows. Each insert takes --rows (200,000) rows of a state of N scalars from a table that holds them, in

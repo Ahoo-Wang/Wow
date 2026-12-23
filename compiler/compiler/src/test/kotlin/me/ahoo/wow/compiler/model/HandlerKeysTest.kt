@@ -210,13 +210,13 @@ class HandlerKeysTest {
 
     private fun openCommandProblem(function: String, type: String, simple: String) =
         "$function takes $type, an open (non-final) class: the kernel finds a command function by its command's " +
-            "class, so a subclass of $simple would not be handled under it. Make it final (or a Java record), or " +
+            "class, so a subclass of $simple would not be handled under it. Make it final, or " +
             "make it sealed and take each command class in a function of its own"
 
     private fun openEventProblem(function: String, type: String, simple: String) =
         "sourcing function $function takes $type, an open (non-final) class: the kernel finds a sourcing function " +
-            "by its event's class, so a subclass of $simple would not be handled under it. Make it final (or a Java " +
-            "record), or make it sealed and take each event class"
+            "by its event's class, so a subclass of $simple would not be handled under it. Make it final, or " +
+            "make it sealed and take each event class"
 
     private fun openSealedSubEventProblem(function: String, parent: String, sub: String, simple: String) =
         "sourcing function $function takes $parent, whose subclass $sub is an open (non-final) class: the kernel " +

@@ -14,13 +14,14 @@ follows its lineage. Each version compiles to one ClickHouse view, `ds_<context>
 the exact id telling apart ids that read the same once made safe (`DatasetCompiler`, a
 pure function: a source whose engine merges rows read through `FINAL`, by the columns the dataset reads of it, a left join's empty side `NULL`, a value inside
 JSON text through `JSONExtractString`, every name quoted and every text escaped). Publishing creates the version's view
-in `wow_datasets` (the only DDL the catalog runs); every node serving queries reads the publications from the datasets'
+in `wow_datasets` (the only DDL the catalog runs); every node of the service reads the publications from the datasets'
 snapshots (`DatasetPublicationWatcher`: what changed every 5 seconds, everything every 5 minutes) and serves the current
 version under `/wow/dataset/<context>/<name>/query`, each value masked as its sources say. Those queries are the data
 plane's: they need no catalog role, only the node's query policies (each caller reads its own tenant's, owner's and
-space's rows), and run under the dataset bulkhead (`wow.query.dataset.max-concurrent`, 8). No dataset reads a Wow table
-whose aggregate has an access policy, or whose `wow_catalog` row does not say it has none: only the service that owns
-the aggregate can evaluate its policy, so such a definition is refused and a published one stops serving. So does one
+space's rows), and run under the dataset bulkhead (`wow.query.dataset.max-concurrent`, 8). A Wow table whose aggregate
+has an access policy is read under that policy, by its access columns, which the view carries hidden. A definition that
+reads one whose `wow_catalog` row lists no access attributes, whose columns lack them, or whose row does not say whether
+a policy decides its rows, is refused and a published one stops serving. So does one
 whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it, or,
 once no trusted row describes the table, does not say. A column whose source
 declares it a reference (or a Wow table's `aggregate_id`) is declared `REFERENCE` to that aggregate, so a row's action

@@ -77,7 +77,10 @@ sealed interface CommandOutcome {
     @InternalWowApi
     data class Contended(val attempts: Int) : CommandOutcome
 
-    /** Whether the command committed could not be established. */
+    /**
+     * Whether the command committed could not be established, or its request did commit and whether its caller may be
+     * told so could not be decided ([cause] says what failed): never "it committed nothing".
+     */
     @InternalWowApi
     data class Unknown(val cause: Throwable) : CommandOutcome
 }

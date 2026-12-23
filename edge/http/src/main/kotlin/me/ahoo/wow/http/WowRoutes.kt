@@ -34,7 +34,6 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.answering
-import me.ahoo.wow.http.query.DatasetActionsHandler
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.http.query.QueryTarget
@@ -159,10 +158,7 @@ fun wowRoutes(
             document(WowPaths.OPENAPI, HttpJson.write(openApi), problems, authenticator)
         }
         if (queries.datasets !== DatasetQueryGateways.NONE) {
-            val actionsHandler = queries.datasetActions?.let {
-                DatasetActionsHandler(queries, it, authenticator, headers, statuses, targets, problems)
-            }
-            datasetRoutes(queryHandler, actionsHandler, parameters)
+            datasetRoutes(queryHandler, parameters)
         }
         aggregateRoutes(manifest) { context, aggregate ->
             val type = AggregateType(context, aggregate.name)
@@ -563,11 +559,7 @@ private fun WowRouterDsl.queryRoutes(
  * The dataset routes: the list, and each dataset's query and descriptor by its path variables; none reads a query
  * parameter ([parameters]).
  */
-private fun WowRouterDsl.datasetRoutes(
-    handler: QueryHandler,
-    actions: DatasetActionsHandler?,
-    parameters: RouteParameters,
-) {
+private fun WowRouterDsl.datasetRoutes(handler: QueryHandler, parameters: RouteParameters) {
     get(WowPaths.DATASETS) { request -> handler.listDatasets(request) }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
     parameters.own(WowPaths.DATASETS)
@@ -578,33 +570,10 @@ private fun WowRouterDsl.datasetRoutes(
     get(path) { request ->
         datasetOf(request)?.let { handler.describeDataset(request, it) } ?: handler.noDataset(request)
     }
-    if (actions != null) {
-        val actionsPath = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/$DATASET_ACTIONS"
-        val statePath = "$actionsPath/{$DATASET_FIELD}/${WowPaths.STATE}"
-        val commandPath = "$actionsPath/{$DATASET_FIELD}/{$DATASET_COMMAND}"
-        parameters.read(actionsPath)
-        parameters.own(statePath)
-        parameters.read(commandPath)
-        get(actionsPath) { request ->
-            datasetOf(request)?.let { actions.actions(request, it) } ?: handler.noDataset(request)
-        }
-        get(statePath) { request ->
-            datasetOf(request)?.let { actions.readState(request, it, request.pathVariable(DATASET_FIELD)) }
-                ?: handler.noDataset(request)
-        }
-        post(commandPath) { request ->
-            datasetOf(request)?.let {
-                actions.send(request, it, request.pathVariable(DATASET_FIELD), request.pathVariable(DATASET_COMMAND))
-            } ?: handler.noDataset(request)
-        }
-    }
 }
 
 private const val DATASET_CONTEXT = "context"
 private const val DATASET_NAME = "dataset"
-private const val DATASET_ACTIONS = "actions"
-private const val DATASET_FIELD = "field"
-private const val DATASET_COMMAND = "command"
 
 /** The dataset name of [request]'s path, or null when its segments cannot name one. */
 private fun datasetOf(request: ServerRequest): AggregateType? = try {

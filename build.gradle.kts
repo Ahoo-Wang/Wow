@@ -72,9 +72,8 @@ val eshopProjects = listOf("catalog", "basket", "ordering", "inventory", "paymen
     listOf("api", "domain", "server").map { "eshop-$context-$it" }
 } + "eshop-e2e"
 // The quickstart (D217): the sample of documentation/docs/{en,zh}/start/quickstart.md, one module that is its
-// domain and its server, built and tested like the eShop, never published. The Java smoke test (D229 G-8): a domain
-// written in Java, built by the compiler and tested with the test DSL, never published.
-val exampleNames = eshopProjects + "quickstart" + "java-smoke"
+// domain and its server, built and tested like the eShop, never published.
+val exampleNames = eshopProjects + "quickstart"
 val exampleProjects = includedProjects(*exampleNames.map { ":$it" }.toTypedArray())
 
 val codeCoverageReportProject = project(":code-coverage-report")
@@ -90,7 +89,7 @@ val e2eBenchmarkProjects = includedProjects(
 )
 // The modules (documentation/designs/06-modules.md). Every module builds on JDK 21 (decision D29); these stay
 // incubating until their API settles; :architecture (Wow's dependency rules), :routing-spike (spike H2), :lease-spike
-// (spike H6) and the examples (:eshop-*, :quickstart, :java-smoke) are never published.
+// (spike H6) and the examples (:eshop-*, :quickstart) are never published.
 val moduleProjects = listOf(
     "annotations", "api", "manifest", "query-api", "spi", "kernel", "runtime", "reactor", "query", "query-tck",
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
@@ -105,9 +104,10 @@ val moduleProjects = listOf(
     "migration-rehearsal", "spi-consumer",
 ).plus(exampleNames).let { names -> includedProjects(*names.map { ":$it" }.toTypedArray()) }
 
-// The contract modules without a third-party runtime dependency of their own (R5.C-4, G8): they import no platform
-// but the coroutines BOM :api's coroutines dependency takes its version from, and leave out the SLF4J every other
-// module logs with, so an application's domain module that depends on them keeps its own versions of everything.
+// The contract modules, whose only third-party runtime dependencies are :api's coroutines and Jackson (R5.C-4, G8):
+// they import no platform but the coroutines BOM :api's coroutines dependency takes its version from, and leave out the
+// SLF4J every other module logs with, so an application's domain module that depends on them keeps its own versions of
+// everything.
 // wow-cocache-api, the cache of the state views a domain injects (D364), is one too.
 val coreContractProjects = includedProjects(":annotations", ":api", ":query-api", ":manifest", ":cocache-api")
 
@@ -227,7 +227,7 @@ val checkShards = mapOf(
         ":console-relay", ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
         ":analytics-insights-server",
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
-        ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
+        ":eshop-payment-server", ":quickstart", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",
     ),
     "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud", ":gateway-affinity"),
@@ -1052,8 +1052,8 @@ configure(publishProjects) {
 }
 
 // A module's test fixtures (`:runtime`'s, say) are for Wow's own modules and stay unpublished: the published TCKs are
-// `:tck`, `:query-tck` and `:tck-containers` (09-capability-parity.md §11, review R3.3-2). `java-test-fixtures` would add
-// them to the `java` component, so the release would build and ship a `-test-fixtures` jar.
+// `:tck`, `:query-tck` and `:tck-containers`. `java-test-fixtures` would add them to the `java` component, so the release
+// would build and ship a `-test-fixtures` jar.
 configure(releaseProjects) {
     pluginManager.withPlugin("java-test-fixtures") {
         val java = components["java"] as AdhocComponentWithVariants
@@ -1393,9 +1393,9 @@ tasks.register("publicationConsumerCheck") {
 
 // The JVM ABI of every published library but :migrate-data and :manifest-tools (`abiProjects`) is kept in its
 // `api/<module>.api`; `check` and `:check` run `checkKotlinAbi` against it, so a public signature cannot change
-// unnoticed. AGENTS.md ("Binary Compatibility") says when a dump may change. The dumps date from the
-// API freeze (D216); `./gradlew updateKotlinAbi` rewrites their dumps, and between the M7 exit and
-// 10.0.0 GA a removed or changed line there takes the `breaking-change` label.
+// unnoticed (D216). `./gradlew updateKotlinAbi` rewrites the dumps; read what it changed before committing it. A
+// removed or changed line takes the `breaking-change` label (`.github/scripts/breaking-label.mjs`), and what each API
+// level promises from 10.0.0 on is in `documentation/docs/en/reference/api-levels.md`.
 configure(abiProjects) {
     configure<KotlinJvmProjectExtension> {
         @OptIn(ExperimentalAbiValidation::class)

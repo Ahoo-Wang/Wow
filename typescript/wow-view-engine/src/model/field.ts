@@ -416,8 +416,8 @@ export function aggregationFunctionsOf<F extends string>(
 
 /**
  * Aggregate reference metadata carried from a descriptor's `ReferenceSemantic`,
- * enabling cross-dataset entity linking, row actions, live state preview, and
- * cross-entity dashboard wiring.
+ * enabling cross-dataset entity linking, drilling, and cross-entity dashboard
+ * wiring.
  */
 export interface FieldReference {
   readonly contextName: string;

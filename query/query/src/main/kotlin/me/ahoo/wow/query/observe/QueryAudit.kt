@@ -52,13 +52,15 @@ import java.time.Duration
  * @property policies the [QueryPolicy] classes that restricted the query (those that returned anything but match-all).
  * @property rows the records or aggregation rows delivered; a count delivers one.
  * @property maskedFields the fields of the model the response carries masked, read from the admitted (canonical)
- * projection so an alias cannot hide one. A state read's are its state's (`state.<path>`), and a trace's those of its
- * states and of every event's body of its aggregate (`events.body.<path>`, as the `events` model names them), each
- * named from the schema the read masked it by: the type's snapshot query or policy gateway's when it has one, else
- * the Manifest's. An `events` query's and a trace's also name the fields of each scheduled command they return
- * (`events.body.command.<path>`), from the schema of the command type its schedule names. Empty for a count, an
- * aggregation or a query rejected before admission. A query that reveals
- * `DISPLAY` values ([QueryCaller.revealsDisplay]) masks its `CONFIDENTIAL` fields alone.
+ * projection so an alias cannot hide one. A dataset query's also name the columns the dataset's policy
+ * ([DatasetPolicyResolver][me.ahoo.wow.query.policy.DatasetPolicyResolver]) keeps from the caller: those it masks or
+ * redacts, and those it denies, which the response leaves out. A state read's are its state's (`state.<path>`), and
+ * a trace's those of its states and of every event's body of its aggregate (`events.body.<path>`, as the `events` model
+ * names them), each named from the schema the read masked it by: the type's snapshot query or policy gateway's when it
+ * has one, else the Manifest's. An `events` query's and a trace's also name the fields of each scheduled command they
+ * return (`events.body.command.<path>`), from the schema of the command type its schedule names. Empty for a count, an
+ * aggregation or a query rejected before admission. A query that reveals `DISPLAY` values
+ * ([QueryCaller.revealsDisplay]) masks its `CONFIDENTIAL` fields alone.
  * @property revealedFields the `DISPLAY` fields the response carries raw: those of [maskedFields]' kind that a query
  * revealing them returns as they are; empty for any other query. A non-empty list is the record of a revealing read,
  * with [caller] for who read it (no caller for trusted code, the service itself).
@@ -144,6 +146,10 @@ internal class QueryAuditTrail(
     @Volatile
     private var projection: Projection? = null
 
+    /** The masked fields of the response, whatever the projection: a query's once it is admitted, a state read's. */
+    @Volatile
+    private var fields: MaskedPaths = MaskedPaths.NONE
+
     @Volatile
     private var error: Throwable? = null
 
@@ -156,11 +162,8 @@ internal class QueryAuditTrail(
      * and revealed fields, while [QueryAudit.model] stays null, as for every state read. A state of the aggregate's
      * history is masked as its latest state is for the same caller, so it reveals what the latest state does.
      */
-    @Volatile
-    private var read: MaskedPaths? = null
-
     fun read(fields: MaskedPaths) {
-        this.read = fields
+        this.fields = fields
     }
 
     /**
@@ -178,9 +181,13 @@ internal class QueryAuditTrail(
         synchronized(policies) { policies += policy::class.java.name }
     }
 
-    /** Records the query admission produced, whose projection names canonical fields only. */
-    fun admitted(query: Any) {
+    /**
+     * Records the query admission produced, whose projection names canonical fields only, and the masked [fields] of a
+     * response to its caller.
+     */
+    fun admitted(query: Any, fields: MaskedPaths) {
         projection = (query as? ProjectionCapable<*>)?.projection
+        this.fields = fields
     }
 
     fun rows(count: Long) {
@@ -193,11 +200,10 @@ internal class QueryAuditTrail(
 
     fun audit(outcome: QueryAudit.Outcome): QueryAudit {
         val schema = schema
-        val fields = schema?.let(MaskedPaths::of) ?: read
         val met = synchronized(this) { met }
-        val masked = (fields?.let { fieldsOf(it.masked) }.orEmpty() + met.masked).distinct()
+        val masked = (fieldsOf(fields.masked) + met.masked).distinct()
         val revealed = if (caller.revealsDisplay) {
-            (fields?.let { fieldsOf(it.display) }.orEmpty() + met.display).distinct()
+            (fieldsOf(fields.display) + met.display).distinct()
         } else {
             emptyList()
         }
@@ -221,8 +227,8 @@ internal class QueryAuditTrail(
     }
 
     /**
-     * Those of [paths], masked paths of the query's schema, the response carries: all of a state read's or a trace's,
-     * which has no query schema, its fields named from [read].
+     * Those of [paths], masked paths of the response, it carries: all of a state read's or a trace's, which has no
+     * query schema and no projection.
      */
     private fun fieldsOf(paths: List<String>): List<String> {
         if (schema == null) return paths

@@ -27,7 +27,7 @@ export interface BasketCheckedOut {
  */
 export type BasketCleared = Record<string, unknown>;
 
-/** - key: `eshop-basket.basket.BasketItem` */
+/** - key: `eshop-basket.BasketItem` */
 export interface BasketItem {
   productId: string;
   quantity: number;

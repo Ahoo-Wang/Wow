@@ -17,9 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.NumericNode
 import tools.jackson.databind.node.ObjectNode
-import java.math.BigDecimal
 
 /** A 9.x aggregate as its streams name it: `contextName.aggregateName`. */
 internal data class NineXAggregate(val context: String, val name: String) {
@@ -155,10 +153,10 @@ internal data class NineXStream(
                 spaceId = node.textOf("spaceId").orEmpty(),
                 commandId = node.requiredText("commandId"),
                 requestId = node.textOf("requestId").orEmpty(),
-                version = node.requiredInt("version", id),
+                version = node.requiredInt("version", "9.x stream $id"),
                 header = NineXHeaders.canonical(headerOf(node)),
                 events = eventsOf(node, id),
-                createTime = node.requiredLong("createTime", id),
+                createTime = node.requiredLong("createTime", "9.x stream $id"),
             )
         }
 
@@ -185,38 +183,6 @@ internal data class NineXStream(
 
         private fun JsonNode.requiredText(field: String): String = textOf(field)?.takeIf { it.isNotBlank() }
             ?: throw MigrationException("9.x stream ${textOf("_id") ?: textOf("id")} has no $field.")
-
-        private fun JsonNode.requiredInt(field: String, id: String): Int {
-            val value = requiredField(field, id)
-            if (value.isInt) return value.intValue()
-            return exactWholeNumber(value, field, id, BigDecimal::intValueExact)
-        }
-
-        private fun JsonNode.requiredLong(field: String, id: String): Long {
-            val value = requiredField(field, id)
-            if (value.isInt || value.isLong) return value.longValue()
-            return exactWholeNumber(value, field, id, BigDecimal::longValueExact)
-        }
-
-        private fun JsonNode.requiredField(field: String, id: String): JsonNode =
-            get(field)?.takeUnless { it.isNull }
-                ?: throw MigrationException("9.x stream $id has no $field.")
-
-        private fun <T> exactWholeNumber(
-            value: JsonNode,
-            field: String,
-            id: String,
-            exact: (BigDecimal) -> T,
-        ): T {
-            if (value.isNumber && !(value as NumericNode).isNaN()) {
-                try {
-                    return exact(value.decimalValue())
-                } catch (_: ArithmeticException) {
-                    // Not a whole number, or outside the target integer range.
-                }
-            }
-            throw MigrationException("9.x stream $id has $field $value, not a whole number.")
-        }
     }
 }
 

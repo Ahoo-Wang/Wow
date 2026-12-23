@@ -4,12 +4,23 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import { workflowJobs } from './test-support/workflow-jobs.mjs';
 import {
+  admit,
+  checksWanted,
   fetchBreakingPullRequests,
   fetchJson,
   fetchPages,
@@ -19,6 +30,11 @@ import {
   isTransientServerError,
   JOBS_PER_PAGE,
   jvmTestJobs,
+  LONG_RUNS,
+  longRunsFor,
+  PATROL,
+  readExceptions,
+  releaseKind,
   TEST_JDKS,
   missingFromNotes,
   pullRequestOf,
@@ -29,11 +45,13 @@ import {
   requireBreakingChangesInMinor,
   requireBreakingChangesInNotes,
   requireCompletedRun,
+  requireNightly,
+  requirePatrol,
   requireReleaseBranch,
   requireStableReleaseNotes,
   requireSuccessfulJob,
 } from './release-admission.mjs';
-import { NEW_BASELINES_RUN } from './ci-run.mjs';
+import { NEW_BASELINES_RUN, OWN_INPUTS_RUN } from './ci-run.mjs';
 
 const run = {
   id: 1,
@@ -96,8 +114,10 @@ test('the release commit needs a completed full (dispatch) run whose gate and re
     [{ ...run, event: 'push' }],
     [{ ...run, event: 'pull_request' }],
     [run, { ...run, id: 2, status: 'in_progress', conclusion: null }],
-    // One that took new screenshot baselines compared no picture.
+    // One that took new screenshot baselines compared no picture, and one with
+    // inputs of its own may have left a case out.
     [{ ...run, display_title: NEW_BASELINES_RUN }],
+    [{ ...run, display_title: OWN_INPUTS_RUN }],
   ])
     assert.throws(() =>
       requireCompletedRun(latestRun(runs, 'target'), 'target'),
@@ -268,15 +288,6 @@ test('a JVM test job a run skipped, or failed, fails admission whatever ci-gate 
       ),
     /Check \(apps\): must pass/,
   );
-  // The script requires them of ci.yml's run, read from the release commit.
-  const script = readFileSync(
-    join(ROOT, '.github/scripts/release-admission.mjs'),
-    'utf8',
-  );
-  assert.match(
-    script,
-    /jvmTestJobs\(\s*readFileSync\('\.github\/workflows\/ci\.yml'/,
-  );
 });
 
 test('a release commit comes from main or a release-x.y branch', () => {
@@ -292,17 +303,9 @@ test('a release commit comes from main or a release-x.y branch', () => {
     ['origin/main-copy'],
     ['origin/release-9'],
     ['fork/main'],
+    // 9.x releases from v9, with its own copy of this script.
+    ['origin/v9'],
   ])
-    assert.throws(
-      () => requireReleaseBranch(branches, 'target'),
-      /target is on neither main nor a release-x.y branch/,
-    );
-});
-
-test('a development line other than main is no release branch', () => {
-  // The 10.x pre-releases came from v10 until it became main; 9.x releases
-  // from v9, with its own copy of this script.
-  for (const branches of [['origin/v10'], ['origin/v9'], ['origin/v11']])
     assert.throws(
       () => requireReleaseBranch(branches, 'target'),
       /target is on neither main nor a release-x.y branch/,
@@ -416,7 +419,7 @@ test('an x.Y.0 release names every breaking pull request in its notes', () => {
   );
   assert.throws(
     () => requireBreakingChangesInNotes('9.2.0', [marked], undefined),
-    /no GitHub release with notes/,
+    /do not name these breaking changes[\s\S]*aaaaaaaaa refactor/,
   );
   assert.throws(
     () =>
@@ -429,18 +432,7 @@ test('an x.Y.0 release names every breaking pull request in its notes', () => {
   );
 });
 
-test('admission reads the breaking-change label via the uncapped REST issues endpoint and admits GA notes from published or draft releases (#8814)', () => {
-  const script = readFileSync(
-    join(ROOT, '.github/scripts/release-admission.mjs'),
-    'utf8',
-  );
-  assert.match(script, /labels=breaking-change/);
-  assert.doesNotMatch(script, /search\/issues/);
-  assert.match(script, /fetchReleaseNotes\(/);
-  assert.match(script, /firstParent: true/);
-  // package-deploy.yml grants admission contents: write so it can read draft
-  // releases, and release-notes publishes the draft (--draft=false) after all
-  // checks pass.
+test('admission may read a draft release, and release-notes publishes it once all checks pass (#8814)', () => {
   const deployJobs = workflowJobs('package-deploy.yml');
   assert.match(deployJobs.admission.body, /^ {6}contents: write$/m);
   assert.match(
@@ -622,12 +614,6 @@ test('fetchJson retries transient HTTP 5xx and stops immediately on HTTP 404', a
 
 test('actions/runs/<id>/jobs uses a smaller page size to avoid GitHub 502 gateway timeouts (#8296)', () => {
   assert.equal(JOBS_PER_PAGE, 30);
-  const script = readFileSync(
-    join(ROOT, '.github/scripts/release-admission.mjs'),
-    'utf8',
-  );
-  assert.match(script, /\/jobs\?per_page=\$\{JOBS_PER_PAGE\}/);
-  assert.doesNotMatch(script, /\/jobs\?per_page=100/);
 });
 
 test('fetchPages retries transient HTTP 5xx with exponential backoff and stops on non-5xx or exhaustion (#8296)', async () => {
@@ -765,7 +751,7 @@ test('ci.yml gates a pull request into, and a push to, every branch a release is
   }
 });
 
-test('stable releases require non-empty, non-placeholder GitHub release notes even without a previous stable tag', () => {
+test('stable releases require non-empty, non-placeholder GitHub release notes', () => {
   assert.throws(
     () => requireStableReleaseNotes('10.0.0', undefined),
     /stable releases require a GitHub release/,
@@ -795,4 +781,879 @@ test('stable releases require non-empty, non-placeholder GitHub release notes ev
       '## Where it is\n\n...\n\n## What is in it\n\n- Event sourcing kernel\n',
     ),
   );
+});
+
+const repositoryFile = path => readFileSync(join(ROOT, path), 'utf8');
+const DAY = 24 * 3_600_000;
+const NOW = Date.parse('2027-03-01T12:00:00Z');
+const daysAgo = days => new Date(NOW - days * DAY).toISOString();
+const FOUR = Object.keys(LONG_RUNS);
+
+test('what a version is decides which rules bind it', () => {
+  for (const [version, kind] of [
+    ['10.0.0', 'x.Y.0'],
+    ['10.1.0', 'x.Y.0'],
+    ['10.12.30', 'patch'],
+    ['10.1.0-alpha.1', 'pre-release'],
+    ['10.1.0-beta.2', 'pre-release'],
+    ['10.1.0-rc.32', 'candidate'],
+    // npm's `next` takes these as it takes an -rc.n.
+    ['10.1.0-rc1', 'candidate'],
+    ['10.1.0-RC.1', 'candidate'],
+    ['10.1.0-beta', 'candidate'],
+  ])
+    assert.equal(releaseKind(version), kind, version);
+  assert.throws(() => releaseKind('10.1'), /not a version: 10\.1/);
+});
+
+test('an exception holds until the version it ends with, and excuses the issues its heading names', () => {
+  for (const [heading, version, ended, issues = []] of [
+    ['## 1. x #12（到 10.1.0）', '10.0.0', false, [12]],
+    ['## 1. x #12 #13（到 10.1.0）', '10.1.0', true, [12, 13]],
+    ['## 1. x（到 10.1.0）', '10.2.0', true],
+    ['## 1. x（到 10.10.0）', '10.2.0', false],
+    // One that ends with an event is for a reader.
+    ['## 1. x（到它转为正式能力为止）', '10.2.0', false],
+    // What does not say when it ends has ended.
+    ['## 1. x', '10.0.0', true],
+    ['## 1. x（到 10.1）', '10.0.0', true],
+  ])
+    assert.deepEqual(
+      readExceptions(`# E\n\n${heading}\n\nsee #99\n`, version),
+      [{ number: '1', issues, ended }],
+      `${heading} ${version}`,
+    );
+  // The file as it is can be read.
+  const real = readExceptions(
+    repositoryFile('documentation/designs/exceptions.md'),
+    '0.1.0',
+  );
+  assert.ok(real.every(({ number, ended }) => /^\d+$/.test(number) && !ended));
+});
+
+test('the checks marked ▲ are wanted by 10.0.0, the others by 10.1.0', () => {
+  const text = '- **缺**：待建。标 ▲ 的先补。\n- a。缺▲ b。\n- c。缺 d。\n';
+  assert.equal(checksWanted(text, '10.0.0'), 1);
+  assert.equal(checksWanted(text, '10.1.0'), 2);
+  assert.equal(checksWanted('- **缺**：待建。', '10.1.0'), 0);
+});
+
+test('the principles name a test for every article of the constitution', () => {
+  const articles = [
+    ...repositoryFile('documentation/designs/constitution.md').matchAll(
+      /^\*\*(第.+?条\u3000)/gm,
+    ),
+  ].map(([, article]) => article);
+  assert.ok(articles.length >= 10);
+  const sections = repositoryFile('documentation/designs/principles.md').split(
+    /^## /m,
+  );
+  for (const article of articles)
+    assert.match(
+      sections.find(section => section.startsWith(article)) ?? '',
+      /守 `[^`\n]+`/,
+      `name a test (守) in principles.md for ${article}`,
+    );
+});
+
+/** An issue closed as completed. */
+const record = (days, extra) => ({
+  title: 'x',
+  state_reason: 'completed',
+  closed_at: daysAgo(days),
+  ...extra,
+});
+
+const ANSWERED = PATROL.questions.map(q => `## ${q}\n\nYes.\n`).join('\n');
+const patrolled = (days, extra) =>
+  record(days, {
+    title: 'Patrol since x',
+    body: ANSWERED,
+    created_at: daysAgo(days),
+    ...extra,
+  });
+
+test('the patrol refuses a week after 7 days and 100 merged fixes, whichever came last, or after 28 days', () => {
+  const merged = (count, days, subject = 'fix(runtime): x (#1)') =>
+    Array.from({ length: count }, () => ({ date: daysAgo(days), subject }));
+  for (const [name, patrols, commits, overdue] of [
+    ['closed 13 days ago', [patrolled(13)], merged(500, 12), false],
+    ['closed 14 days ago', [patrolled(14)], merged(500, 13), true],
+    [
+      'the newest counts',
+      [patrolled(3), patrolled(40)],
+      merged(500, 39),
+      false,
+    ],
+    ['99 fixes', [patrolled(34)], merged(99, 33), false],
+    ['no fix at all, for 35 days', [patrolled(35)], [], true],
+    [
+      'the 100th merged 6 days ago',
+      [patrolled(34)],
+      [...merged(1, 6), ...merged(99, 33)],
+      false,
+    ],
+    [
+      'one that left a question open is no patrol',
+      [
+        patrolled(2, { body: `${ANSWERED}\n${PATROL.unanswered}` }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    [
+      'only fixes count, and no update of a dependency',
+      [patrolled(34)],
+      [
+        ...merged(300, 31, 'refactor(fix): x'),
+        ...merged(300, 32, 'fix(deps): update spring'),
+        ...merged(99, 33, 'fix(runtime)!: x'),
+      ],
+      false,
+    ],
+    [
+      'nor is an empty one, or another issue with its label',
+      [
+        patrolled(2, { body: null }),
+        patrolled(2, { title: 'Rule: x' }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    ['fixes before it do not count', [patrolled(30)], merged(500, 31), false],
+    [
+      'one given up is no patrol',
+      [patrolled(2, { state_reason: 'not_planned' }), patrolled(20)],
+      merged(500, 19),
+      true,
+    ],
+    ['none yet: counted from the rule', [], merged(500, 60), true],
+    [
+      'what merged while the last one was done counts',
+      [patrolled(14, { created_at: daysAgo(20) })],
+      merged(100, 18),
+      true,
+    ],
+    [
+      'an answer may name the mark',
+      [
+        patrolled(3, {
+          body: `${ANSWERED}\nNone was left \`${PATROL.unanswered}\`.`,
+        }),
+      ],
+      merged(500, 19),
+      false,
+    ],
+  ]) {
+    const asked = () => requirePatrol(patrols, commits, NOW);
+    if (overdue)
+      assert.throws(asked, /the patrol is overdue by 7 days: .* Do it/, name);
+    else assert.doesNotThrow(asked, name);
+  }
+  const start = Date.parse(PATROL.since);
+  const fixes = Array(100).fill({
+    date: new Date(start + 1000).toISOString(),
+    subject: 'fix: x',
+  });
+  assert.doesNotThrow(() => requirePatrol([], fixes, start + 13.9 * DAY));
+  assert.throws(() => requirePatrol([], fixes, start + 14 * DAY));
+});
+
+test('the nightly refuses when a commit of main has waited two days for one to finish', () => {
+  const commits = [1.5, 3, 9].map(days => ({
+    sha: `${days}`,
+    date: daysAgo(days),
+  }));
+  const ran = (days, conclusion = 'failure') => ({
+    head_sha: `${days}`,
+    conclusion,
+    created_at: daysAgo(days),
+  });
+  for (const [name, runs, stale] of [
+    ['on the head', [ran(1.5)], false],
+    ['one commit of 1.5 days waits', [ran(3)], false],
+    ['one of 3 days waits', [ran(9)], true],
+    ['a cancelled one has not finished', [ran(3, 'cancelled'), ran(9)], true],
+    ['on no commit of main', [ran(5)], true],
+    ['none', [], true],
+  ]) {
+    const asked = () => requireNightly(runs, commits, NOW);
+    if (stale) assert.throws(asked, /no nightly run .* nightly\.yml/, name);
+    else assert.doesNotThrow(asked, name);
+  }
+  // main stood still: the run of nine days ago is on its head.
+  requireNightly([ran(9)], commits.slice(2), NOW);
+});
+
+test('a long run is one with the default inputs: any other says so in its name, and no job of it is skipped', () => {
+  for (const workflow of FOUR) {
+    const text = repositoryFile(`.github/workflows/${workflow}`);
+    for (const { body } of Object.values(workflowJobs(workflow)))
+      assert.deepEqual(
+        (body.match(/^ {4}(?:if|continue-on-error): .*$/gm) ?? []).filter(
+          line => line !== "    if: github.repository == 'Ahoo-Wang/Wow'",
+        ),
+        [],
+        `${workflow}: a run that skips a job, or lets it fail, ends green`,
+      );
+    const declared = /\n {4}inputs:\n((?: {6}.*\n)+)/.exec(text)?.[1] ?? '';
+    const names = declared.match(/^ {6}[\w-]+(?=:$)/gm) ?? [];
+    const defaults = Object.fromEntries(
+      [
+        ...declared.matchAll(
+          /^ {6}([\w-]+):\n(?: {8}(?!default:).*\n)* {8}default: '?([^'\n]*)'?$/gm,
+        ),
+      ].map(([, name, value]) => [name, value]),
+    );
+    assert.equal(Object.keys(defaults).length, names.length, workflow);
+    // GitHub's `||`, `&&` and `!=` answer for texts as JavaScript's do.
+    const runName = /^run-name: \$\{\{ (.*) \}\}$/m.exec(text)?.[1] ?? "''";
+    const nameOf = new Function(
+      'inputs',
+      `return ${runName.replace(/inputs\.([\w-]+)/g, "inputs['$1']")}`,
+    );
+    assert.equal(nameOf(defaults), '', `${workflow}: the defaults`);
+    for (const name of Object.keys(defaults))
+      assert.equal(
+        nameOf({ ...defaults, [name]: 'other' }),
+        OWN_INPUTS_RUN,
+        `${workflow}: ${name}`,
+      );
+  }
+});
+
+test('a patch needs the long runs that run what it changed', () => {
+  const [soak, mongo, ga, migration] = FOUR;
+  for (const [path, runs] of [
+    ['core/kernel/src/main/kotlin/X.kt', FOUR],
+    ['gradle/libs.versions.toml', FOUR],
+    ['build.gradle.kts', FOUR],
+    ['examples/eshop/ordering/src/main/kotlin/X.kt', [soak, ga]],
+    ['test/mongo-cluster/cluster.sh', [mongo]],
+    ['deploy/helm/wow-service/templates/deployment.yaml', [ga]],
+    ['.github/ga-e2e/gateway/gateway.yaml', [ga]],
+    ['platform/view-store/view-store-domain/src/main/X.kt', [ga, migration]],
+    ['migration/migrate-data/src/main/kotlin/X.kt', [migration]],
+    ['core/kernel/src/test/kotlin/XTest.kt', []],
+    ['backends/mongo/src/integrationTest/kotlin/XTest.kt', []],
+    ['deploy/helm/wow-service/README.md', []],
+    ['typescript/wow-client/src/index.ts', []],
+    ['.github/workflows/ci.yml', []],
+  ])
+    assert.deepEqual(longRunsFor(['documentation/x.md', path]), runs, path);
+  // A module that comes in is not forgotten here.
+  const modules = [
+    ...repositoryFile('settings.gradle.kts').matchAll(/ = file\("([^"]+)"\)/g),
+  ].map(([, directory]) => directory);
+  assert.ok(modules.length > 50);
+  for (const directory of modules)
+    if (!/^(?:examples|test)\//.test(directory))
+      assert.notDeepEqual(
+        longRunsFor([`${directory}/src/main/kotlin/X.kt`]),
+        [],
+        directory,
+      );
+});
+
+// The script starts only under its real path.
+const TEMP = realpathSync(mkdtempSync(join(tmpdir(), 'admission-')));
+after(() => rmSync(TEMP, { recursive: true, force: true }));
+
+/**
+ * A repository whose main holds `commits`, the oldest first: `subject`, how
+ * many `days` ago, `files` (null deletes one), and the `tag` it has.
+ */
+function repository(commits) {
+  const dir = mkdtempSync(join(TEMP, 'repository-'));
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
+  const data = text => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  git('init', '--quiet', '--initial-branch=main');
+  execFileSync('git', ['fast-import', '--quiet'], {
+    cwd: dir,
+    input: commits
+      .flatMap(({ subject, days, files = {}, tag }) => [
+        'commit refs/heads/main\n',
+        `committer T <t@t> ${(NOW - days * DAY) / 1000} +0000\n${data(subject)}`,
+        ...Object.entries(files).map(([path, text]) =>
+          text === null
+            ? `D ${JSON.stringify(path)}\n`
+            : `M 100644 inline ${JSON.stringify(path)}\n${data(text)}`,
+        ),
+        tag ? `reset refs/tags/${tag}\nfrom refs/heads/main\n` : '',
+      ])
+      .join(''),
+  });
+  git('update-ref', 'refs/remotes/origin/main', 'main');
+  return { dir, git, sha: git('rev-parse', 'main').trim() };
+}
+
+const repositories = {};
+const VERSION_FILES = {
+  'gradle.properties': 'version=10.0.0\ngroup=me.ahoo.wow\n',
+  'deploy/helm/wow-service/Chart.yaml':
+    'name: wow\nversion: 10.0.0\nappVersion: 10.0.0\n',
+};
+const EXCEPTIONS = 'documentation/designs/exceptions.md';
+const PRINCIPLES = 'documentation/designs/principles.md';
+const VIOLATIONS = 'issues?state=all&labels=violates-principles&per_page=100';
+const PATROLS = 'issues?state=closed&labels=patrol&per_page=100';
+const READ_THROUGHS = 'issues?state=closed&labels=read-through&per_page=100';
+const MILESTONES = 'milestones?state=all&per_page=100';
+const IN_MILESTONE = 'issues?state=open&milestone=4&per_page=100';
+const BREAKING =
+  'issues?state=closed&labels=breaking-change&since=2027-01-01T00%3A00%3A00Z&per_page=100';
+const NIGHTLY =
+  'actions/runs?branch=main&event=workflow_dispatch&status=completed&actor=github-actions%5Bbot%5D&per_page=20';
+const JOBS = `actions/runs/100/jobs?per_page=${JOBS_PER_PAGE}`;
+const ciJobs = (red, conclusion = 'failure') => ({
+  jobs: [
+    'ci-gate',
+    ...jvmTestJobs(repositoryFile('.github/workflows/ci.yml')),
+  ].map((name, id) => ({
+    id,
+    name,
+    status: 'completed',
+    conclusion: name === red ? conclusion : 'success',
+  })),
+});
+
+/**
+ * A release of `version` that nothing refuses, on a real repository and a
+ * GitHub that answers from a table, each entry of which a test may replace, by
+ * an Error too. A run ends `ends` minutes after the start, at once by default.
+ */
+function release(
+  version,
+  { commits = [], answers = {}, files = {}, ends = {}, ...options } = {},
+) {
+  const before = Object.assign({}, ...commits.map(commit => commit.files));
+  const history = [
+    {
+      subject: 'feat: ten (#1)',
+      days: 59,
+      tag: 'v10.0.0',
+      files: { ...VERSION_FILES, 'core/X.kt': 'x\n' },
+    },
+    ...commits,
+    // The last commit of a release moves its version and nothing else.
+    {
+      subject: 'chore: prepare',
+      days: 1,
+      files: Object.fromEntries(
+        Object.entries(VERSION_FILES).map(([path, text]) => [
+          path,
+          (before[path] ?? text).replaceAll('10.0.0', version),
+        ]),
+      ),
+    },
+  ];
+  // Building one takes a tenth of a second: the same history, one repository.
+  const { dir, git, sha } = (repositories[JSON.stringify(history)] ??=
+    repository(history));
+  let now = NOW;
+  const asked = [];
+  const started = [];
+  const logged = [];
+  const runs = [];
+  const add = (workflow, extra) =>
+    runs.push({
+      id: workflow === 'ci.yml' ? 100 : 101 + runs.length,
+      workflow,
+      path: `.github/workflows/${workflow}@refs/tags/x`,
+      head_sha: sha,
+      event: 'workflow_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      ...extra,
+    });
+  const github = {
+    [`releases/tags/v${version}`]: { body: '## Breaking\n\nNone.' },
+    [BREAKING]: [],
+    [PATROLS]: [patrolled(3)],
+    [NIGHTLY]: { workflow_runs: [{ head_sha: sha, conclusion: 'failure' }] },
+    [READ_THROUGHS]: [record(3, { title: `Read-through: ${version}` })],
+    [VIOLATIONS]: [{ number: 3, state: 'closed' }],
+    'issues/9899': { number: 9899, state: 'closed' },
+    [MILESTONES]: [{ number: 4, title: version }],
+    [IN_MILESTONE]: [],
+    [`actions/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`]:
+      () => ({ workflow_runs: runs }),
+    [JOBS]: ciJobs(),
+    ...answers,
+  };
+  const answer = path => {
+    const value = github[path];
+    if (typeof value === 'function') return value();
+    if (value === undefined) throw new Error(`asked an unexpected ${path}`);
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  return {
+    dir,
+    git,
+    sha,
+    github,
+    asked,
+    started,
+    logged,
+    add,
+    admit: () =>
+      admit({
+        version,
+        sha,
+        ref: `refs/tags/v${version}`,
+        repo: 'o/r',
+        git,
+        gh: (...args) => {
+          const path = args.find(arg => arg.startsWith('repos/')).slice(10);
+          const workflow = /([\w-]+\.yml)\/dispatches$/.exec(path)?.[1];
+          if (workflow) {
+            assert.deepEqual(args.slice(-2), [
+              '-f',
+              `ref=refs/tags/v${version}`,
+            ]);
+            if (github[path]) answer(path);
+            started.push(workflow);
+            add(workflow, { status: 'in_progress', conclusion: null });
+            return '';
+          }
+          asked.push(path);
+          const value = answer(path);
+          return JSON.stringify(args.includes('--slurp') ? [value] : value);
+        },
+        read: path =>
+          files[path] ?? (path.endsWith('.md') ? '' : repositoryFile(path)),
+        now: () => now,
+        sleep: async ms => {
+          now += ms;
+          for (const run of runs)
+            if (now - NOW >= (ends[run.workflow] ?? 0) * 60_000)
+              Object.assign(run, {
+                status: 'completed',
+                conclusion: 'success',
+              });
+        },
+        log: message => logged.push(message),
+        ...options,
+      }),
+  };
+}
+
+/** The refusal of a release that is to be refused. */
+const refusalOf = async of => {
+  const { message } = await of.admit().then(
+    () => assert.fail('admitted'),
+    error => error,
+  );
+  assert.match(message, / is not admitted at [a-f0-9]{40}:\n- /);
+  return message;
+};
+
+test('each kind of version needs its own runs on the commit, started on the tag when it has none', async () => {
+  const all = ['ci.yml', ...FOUR];
+  const patch = files => [{ subject: 'fix: x (#7)', days: 2, files }];
+  const properties = 'version=10.0.0\ngroup=other\n';
+  for (const [version, commits, needed] of [
+    ['10.1.0-beta.1', [], ['ci.yml']],
+    ['10.1.0-rc.1', [], ['ci.yml']],
+    ['10.1.0', [], all],
+    // Every release moves the version, which changes nothing that runs.
+    ['10.0.1', [], ['ci.yml']],
+    ['10.0.1', patch({ 'gradle.properties': properties }), all],
+    ['10.0.1', patch({ 'core/"新".kt': 'x\n' }), all],
+    ['10.0.1', patch({ 'core/X.kt': null, 'documentation/X.kt': 'x\n' }), all],
+    ['10.0.1', patch({ 'deploy/x.yaml': 'x\n' }), ['ci.yml', 'ga-e2e.yml']],
+  ]) {
+    const missing = release(version, { commits });
+    await missing.admit();
+    assert.deepEqual(missing.started, needed, version);
+    assert.equal(missing.logged.at(-1), `Release admitted for ${missing.sha}`);
+  }
+});
+
+test('each rule refuses the versions it binds and no other, before any run is started', async () => {
+  const MINOR = '10.1.0';
+  const others = ['10.1.0-beta.1', '10.1.0-rc.1', '10.0.1'];
+  const fixes = Array(100).fill({ subject: 'fix: x', days: 29 });
+  const labelled = {
+    commits: [{ subject: 'fix: x (#7)', days: 2 }],
+    answers: {
+      [BREAKING]: [{ number: 7, pull_request: { merged_at: daysAgo(2) } }],
+    },
+  };
+  const exception = text => ({ [EXCEPTIONS]: `# E\n\n## 1. x ${text}\n` });
+  const violation = { [VIOLATIONS]: [{ number: 12, state: 'open' }] };
+  for (const [name, world, refused, admitted, reason] of [
+    [
+      'an overdue patrol',
+      { commits: fixes, answers: { [PATROLS]: [patrolled(30)] } },
+      [MINOR, '10.1.0-rc.2'],
+      ['10.1.0-beta.1', '10.0.1'],
+      /the patrol is overdue/,
+    ],
+    ['a break', labelled, ['10.0.1'], [], /ship only in x\.Y\.0/],
+    [
+      'a break the notes do not name',
+      labelled,
+      [MINOR],
+      ['10.1.0-rc.1'],
+      /do not name these breaking changes[^]*RELEASE_NOTES_TEMPLATE\.md[^]*fix: x \(#7\)/,
+    ],
+    [
+      'a break, and no release yet whose notes could name it',
+      {
+        ...labelled,
+        answers: {
+          ...labelled.answers,
+          [`releases/tags/v${MINOR}`]: new Error('HTTP 404'),
+          'releases?per_page=100': [],
+        },
+      },
+      [MINOR],
+      ['10.1.0-rc.1'],
+      /require a GitHub release[^]*do not name these breaking changes[^]*fix: x \(#7\)/,
+    ],
+    [
+      'empty notes',
+      {
+        answers: {
+          [`releases/tags/v${MINOR}`]: { body: ' ' },
+          'releases/tags/v10.0.1': { body: ' ' },
+        },
+      },
+      [MINOR, '10.0.1'],
+      ['10.1.0-beta.1', '10.1.0-rc.1'],
+      /release notes are empty/,
+    ],
+    [
+      'no nightly',
+      { answers: { [NIGHTLY]: { workflow_runs: [] } } },
+      [MINOR],
+      others,
+      /no nightly run has finished/,
+    ],
+    [
+      'the read-through of another version, and one given up',
+      {
+        answers: {
+          [READ_THROUGHS]: [
+            record(1, { title: 'Read-through: 10.0.0' }),
+            { title: 'Read-through: 10.1.0', state_reason: 'not_planned' },
+          ],
+        },
+      },
+      [MINOR],
+      others,
+      /titled "Read-through: 10\.1\.0" with the label/,
+    ],
+    [
+      'an exception that has ended, whose issue counts again',
+      { answers: violation, files: exception('#12（到 10.1.0）') },
+      [MINOR],
+      others,
+      /exception 1 of .* ended by 10\.1\.0[^]*are open: #12\. Fix each/,
+    ],
+    [
+      'an exception that has not',
+      { answers: violation, files: exception('#12（到 10.2.0）') },
+      [],
+      [MINOR],
+    ],
+    [
+      'an exception for another violation',
+      { answers: violation, files: exception('#1（到 10.2.0）') },
+      [MINOR],
+      [],
+      /are open: #12\. Fix each/,
+    ],
+    [
+      'the private violations',
+      { answers: { 'issues/9899': { number: 9899, state: 'open' } } },
+      [MINOR],
+      others,
+      /are open: #9899\./,
+    ],
+    [
+      'the label of the violations gone',
+      { answers: { [VIOLATIONS]: [] } },
+      [MINOR],
+      others,
+      /no issue carries the label/,
+    ],
+    [
+      'an open issue in its milestone',
+      { answers: { [IN_MILESTONE]: [{ number: 12 }, { number: 13 }] } },
+      [MINOR, '10.0.1'],
+      ['10.1.0-beta.1', '10.1.0-rc.1'],
+      /the milestone 10\.[01]\.[01] has 2 open issue\(s\): #12, #13\. Close each/,
+    ],
+    [
+      // As the milestone of 10.1.0 is called.
+      'one in the milestone of the minor',
+      {
+        answers: {
+          [MILESTONES]: [{ number: 4, title: '10.1' }],
+          [IN_MILESTONE]: [{ number: 12 }],
+        },
+      },
+      [MINOR],
+      ['10.0.1'],
+      /the milestone 10\.1 has 1 open issue/,
+    ],
+    [
+      'no milestone of its name',
+      {
+        answers: { [MILESTONES]: [{ number: 4, title: 'v10.1.0' }] },
+      },
+      [MINOR],
+      others,
+      /no milestone is titled 10\.1\.0 or 10\.1, so nothing says/,
+    ],
+    [
+      'an open pull request in its milestone, and an issue in that of another version',
+      {
+        answers: {
+          [MILESTONES]: [
+            { number: 4, title: MINOR },
+            { number: 5, title: '10.2.0' },
+          ],
+          [IN_MILESTONE]: [{ number: 12, pull_request: {} }],
+        },
+      },
+      [],
+      [MINOR, '10.0.1'],
+    ],
+    [
+      'a check that is wanted',
+      { files: { [PRINCIPLES]: '- a。缺 b。' } },
+      [MINOR],
+      others,
+      /wants 1 check\(s\) by 10\.1\.0/,
+    ],
+  ]) {
+    for (const version of refused) {
+      const of = release(version, world);
+      assert.match(await refusalOf(of), reason, `${name}: ${version}`);
+      assert.deepEqual(of.started, [], name);
+    }
+    for (const version of admitted) await release(version, world).admit();
+  }
+  // A commit that is only on a branch of its own.
+  const stray = release('10.0.1', { commits: [{ subject: 'x', days: 2 }] });
+  stray.git('update-ref', 'refs/remotes/origin/main', 'v10.0.0');
+  stray.git('update-ref', 'refs/remotes/origin/topic', 'main');
+  assert.match(
+    await refusalOf(stray),
+    /on neither main nor .* origin\/topic\)/,
+  );
+  // A patch without a milestone is told so.
+  const patch = release('10.0.1', { answers: { [MILESTONES]: [] } });
+  await patch.admit();
+  assert.match(patch.logged.join('\n'), /^no milestone is titled 10\.0\.1: /m);
+  // One refusal names every reason.
+  const all = release(MINOR, {
+    answers: {
+      [READ_THROUGHS]: [],
+      [VIOLATIONS]: [],
+      [NIGHTLY]: { workflow_runs: [] },
+    },
+  });
+  assert.equal((await refusalOf(all)).match(/^- /gm).length, 3);
+});
+
+test('whatever GitHub does not answer refuses the release', async () => {
+  const passing = release('10.1.0');
+  await passing.admit();
+  const questions = new Set(passing.asked);
+  assert.equal(questions.size, 11);
+  for (const question of questions) {
+    const silent = release('10.1.0', {
+      answers: {
+        [question]: Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Bad Gateway (HTTP 502)',
+        }),
+      },
+    });
+    const refusal = await refusalOf(silent);
+    // The runs are asked for again and again until the time is up.
+    assert.match(
+      refusal,
+      question.startsWith('actions/runs?head_sha')
+        ? /ci\.yml: .* must complete \(none is known\)/
+        : /no answer about .* \(gh: Bad Gateway \(HTTP 502\)\); re-run this job/,
+      question,
+    );
+  }
+});
+
+test('a run counts when it is whole and green: one that is not whole is no run, a red one refuses at once', async () => {
+  const short = release('10.1.0');
+  short.add('soak.yml', { display_title: OWN_INPUTS_RUN });
+  await short.admit();
+  assert.ok(short.started.includes('soak.yml'));
+  // Nothing is started beside a red one.
+  const long = release('10.1.0');
+  long.add('soak.yml', { conclusion: 'failure' });
+  assert.match(await refusalOf(long), /^- soak\.yml: every job must pass/m);
+  assert.deepEqual(long.started, []);
+  // ci-gate passes a job that was skipped; admission does not.
+  const skipped = 'Integration Test (eshop) / JDK 21';
+  const ci = release('10.1.0', {
+    answers: { [JOBS]: ciJobs(skipped, 'skipped') },
+  });
+  ci.add('ci.yml');
+  assert.ok((await refusalOf(ci)).includes(`\n- ${skipped}: must pass`));
+  assert.deepEqual(ci.started, []);
+});
+
+test('the runs are waited for side by side, as long as the job has time', async () => {
+  const waits = release('10.1.0', { ends: { 'ci.yml': 25, 'soak.yml': 65 } });
+  await waits.admit();
+  assert.equal(waits.started.length, 5);
+
+  // At the limit a run that is not done refuses, and says how to go on.
+  const late = await refusalOf(release('10.1.0', { ends: { 'soak.yml': 91 } }));
+  assert.match(
+    late,
+    /:\n- soak\.yml: .* \(run \d+ is in_progress\); once it has, re-run this job, which takes that run$/,
+  );
+  const { body } = workflowJobs('package-deploy.yml').admission;
+  assert.ok(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(body)[1]) >= 100);
+});
+
+test('a question or a start that fails once does not end the wait', async () => {
+  let polls = 0;
+  const lost = release('10.1.0', { ends: { 'soak.yml': 65 } });
+  const [runs] = Object.keys(lost.github).filter(path => /head_sha/.test(path));
+  const answer = lost.github[runs];
+  lost.github[runs] = () => {
+    if (++polls === 100) throw new Error('read ECONNRESET');
+    // GitHub lists a run some time after its start.
+    return polls < 5 ? { workflow_runs: [] } : answer();
+  };
+  // Nor does it always list the newest at once.
+  const nightly = lost.github[NIGHTLY];
+  lost.github[NIGHTLY] = () => {
+    lost.github[NIGHTLY] = nightly;
+    return { workflow_runs: [] };
+  };
+  await lost.admit();
+  assert.ok(polls > 100);
+  assert.equal(lost.started.length, 5);
+
+  let starts = 0;
+  const start = (error, times) => () => {
+    if (++starts <= times) throw new Error(error);
+  };
+  const dispatches = 'actions/workflows/soak.yml/dispatches';
+  await release('10.1.0', {
+    answers: { [dispatches]: start('HTTP 500', 1) },
+  }).admit();
+  // One that does not start at all is the only reason given.
+  const never = release('10.1.0', {
+    answers: { [dispatches]: start('HTTP 403', Infinity) },
+  });
+  assert.match(
+    await refusalOf(never),
+    /:\n- no answer about the start of soak\.yml \(HTTP 403\); re-run this job.*$/,
+  );
+  assert.equal(never.started.length, 4);
+});
+
+test('a dry run says what the release would lack, and starts and waits for nothing', async () => {
+  const dry = answers =>
+    release('10.1.0', {
+      answers,
+      dryRun: true,
+      sleep: () => assert.fail('waited'),
+    });
+  const of = dry({ [READ_THROUGHS]: [] });
+  of.add('ci.yml');
+  const refusal = await refusalOf(of);
+  assert.match(refusal, /no read-through/);
+  for (const workflow of FOUR)
+    assert.ok(refusal.includes(`gh workflow run ${workflow} --ref`), workflow);
+  assert.doesNotMatch(refusal, /ci\.yml/);
+  const ready = dry({});
+  ['ci.yml', ...FOUR].forEach(workflow => ready.add(workflow));
+  await ready.admit();
+  assert.match(ready.logged.at(-1), /^Nothing refuses 10\.1\.0/);
+  assert.match(
+    ready.logged.join('\n'),
+    /^Left to you: .* lost the label `violates-principles` or was closed as not planned/m,
+  );
+  assert.ok(
+    ready.logged.includes('10.1.0: 0 breaking commit(s) since v10.0.0'),
+  );
+  assert.deepEqual([...of.started, ...ready.started], []);
+});
+
+test('a clone that lacks the history since the previous release gets no answer', async () => {
+  const { dir } = release('10.1.0');
+  const shallow = join(dir, 'shallow');
+  execFileSync(
+    'git',
+    ['clone', '--quiet', '--depth=1', `file://${dir}`, shallow],
+    { stdio: 'pipe' },
+  );
+  const of = release('10.1.0', {
+    dryRun: true,
+    git: (...args) =>
+      execFileSync('git', args, { cwd: shallow, encoding: 'utf8' }),
+  });
+  ['ci.yml', ...FOUR].forEach(workflow => of.add(workflow));
+  await assert.rejects(
+    of.admit(),
+    /no v\* tag below 10\.1\.0 .* whole history/,
+  );
+});
+
+test('the release workflow stops at a refusal, and goes on without one', () => {
+  const { body } = workflowJobs('package-deploy.yml').admission;
+  // No step of the job is left out, and none may fail.
+  assert.doesNotMatch(body, /^[ -]+(?:if|continue-on-error):/m);
+  const [, command] =
+    /^ {8}run: (.*release-admission\.mjs.*)$/m.exec(body) ?? [];
+  for (const [red, code, said] of [
+    [undefined, 0, /^Release admitted for [a-f0-9]{40}$/m],
+    ['ci-gate', 1, /^- ci-gate: must pass in that run/m],
+  ]) {
+    const { dir, github, add } = release('10.0.1', {
+      answers: { [JOBS]: ciJobs(red) },
+    });
+    add('ci.yml');
+    cpSync(join(ROOT, '.github'), join(dir, '.github'), { recursive: true });
+    writeFileSync(join(dir, 'gradle.properties'), 'version=10.0.1\n');
+    // A gh that answers from the same table.
+    const table = Object.entries(github).map(([path, value]) => [
+      `repos/o/r/${path}`,
+      typeof value === 'function' ? value() : value,
+    ]);
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/usr/bin/env node
+const value = ${JSON.stringify(Object.fromEntries(table))}[process.argv.at(-1)];
+console.log(JSON.stringify(process.argv.includes('--slurp') ? [value] : value));
+`,
+      { mode: 0o755 },
+    );
+    const { status, stdout, stderr } = spawnSync(
+      'bash',
+      ['-e', '-c', command],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: 'o/r',
+          ADMISSION_REF: 'refs/tags/v10.0.1',
+        },
+      },
+    );
+    assert.equal(status, code, stdout + stderr);
+    assert.match(stdout + stderr, said);
+  }
 });

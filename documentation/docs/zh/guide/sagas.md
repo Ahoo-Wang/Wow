@@ -37,7 +37,7 @@ fun onOrderSubmitted(
 | `body.toCommandRequest(to = ref)` | 一条发往 `ref` 所指聚合的命令，可以是任何类型和租户 |
 | `body.toCommandRequest { type(type) }` | 一条发往 `type` 类型新聚合的创建命令，由目标为它分配 ID |
 
-`toCommandRequest` 是每个命令都有的函数，从客户端的包导入：`import me.ahoo.wow.api.client.toCommandRequest`。它的块按 Java 调用方在 `CommandRequest.builder(body)` 上链式调用的名字设置请求的其他字段：`to(ref)`、`type`、`targetTenant`、`targetScope`、`requestId`、`expectedVersion`。`CommandRequest.of`、`CommandRequest.to` 与 builder 造出的是同一个请求。
+`toCommandRequest` 是每个命令都有的函数，从客户端的包导入：`import me.ahoo.wow.api.client.toCommandRequest`。它的块按 `CommandRequest.Builder` 的名字设置请求的其他字段：`to(ref)`、`type`、`targetTenant`、`targetScope`、`requestId`、`expectedVersion`。`CommandRequest.of`、`CommandRequest.to` 与 builder 造出的是同一个请求。
 
 命令体指明了聚合的命令（[在命令体中指明聚合](./aggregates#name-the-aggregate-in-the-body)）不需要 ID，无论发往本上下文还是另一个上下文：在命令体之外又给出 ID 的请求必须指明同一个聚合，指明另一个聚合，或命令体里的 ID 为空白时，处理函数失败。没有类型的请求从各上下文声明的命令中找出目标的类型：本服务自己的 Manifest，以及每个对端 api jar 携带的契约。类路径上没有任何上下文决定这个类，或者有多个聚合决定它时，处理函数失败；这时给请求指定类型。`targetScope`（`TargetScope.of(tenant, scope)`）或只写 `targetTenant`，把命令发往另一个租户或作用域：不写作用域则保留提交的作用域，ref 的租户（`to(ref)`）也是如此。`expectedVersion` 要求目标处于那个版本。
 
@@ -220,7 +220,7 @@ fun onReserveRejected(rejected: CommandReceipt.Rejected<ReserveStock>): CommandR
 
 `CommandReceipt.Rejected` 写明了命令（`commandId`、`commandType`、`ref`）、它的 `error`（错误码、消息、violations、扩展）Saga 的 `executionId`，以及 `source`，即派生出命令的提交所属的聚合；它不带命令体。来自另一个上下文的拒绝以回执的形式返回。运行时把每个拒绝只交出一次。
 
-每条派生命令各自结算：一条命令被拒绝不会阻止其他命令，每个拒绝都交给它的处理函数。发往同一个聚合的命令按 Saga 派生的顺序执行；发往不同聚合的命令并发执行，所以依赖另一条命令结果的工作不要与它一起派生：从第一条命令提交的事件中派生它。Saga 自己上下文中的命令被拒绝而 Saga 没有处理函数时，会像失败一样在 Saga 的订阅中停放这个聚合，只停放一次，并列出每条被拒绝的命令。发往另一个上下文的命令总会请求拒绝的回执，只有 `@OnCommitted` 处理函数接收它时才请求提交的回执。没有处理函数接收的拒绝，在回执返回时立即把源聚合停放在派生处理函数的订阅下（从那次执行的版本起），停放原因写明命令、错误码和消息；它的停放重试会再次运行派生处理函数，重新派生同一条命令，让目标重新决策（[停放的聚合](./failures#parked-aggregates)），该聚合之后的提交也会以相同的 ID 重跑。当派生处理函数已经移除（或读取的是不能按版本重读的源）时，回执会停放在上下文的回执订阅 `wow.receipts.<context>` 下并标记为不可恢复：不会自动重试，由运维跳过或新版本结束它。所以只要上下文的某个 Saga 可能向另一个上下文发送命令，这个上下文就需要自己的回执主题：生命周期命令和定时命令也算，因为每个聚合都决策它们（[Kafka](../operate/kafka#creating-topics)）。如果上下文没有回执主题，它的 Saga 却把本上下文聚合也决策的命令类发往另一个上下文的聚合，这条命令请求的回执就没有人读：这次处理立即失败，不可恢复，不执行任何命令，停放原因写明应为哪个命令类声明 `@OnRejected` 处理函数。不需要补偿的拒绝，通过点名它的错误码来接受：`rejected.accept(code, …)` 对它点名的错误码直接返回，处理函数不派生任何命令。其他错误码是处理函数没有预料到的，所以它不接收：Saga 的源聚合立即停放在派生处理函数的订阅下，与没有处理函数接收的拒绝一样，停放原因写明处理函数、命令和错误码，等待在 Saga 的跳点以拒绝结束。来自另一个上下文、由处理函数接收其回执的拒绝也是如此：
+每条派生命令各自结算：一条命令被拒绝不会阻止其他命令，每个拒绝都交给它的处理函数。发往同一个聚合的命令按 Saga 派生的顺序执行；发往不同聚合的命令并发执行，所以依赖另一条命令结果的工作不要与它一起派生：从第一条命令提交的事件中派生它。Saga 自己上下文中的命令被拒绝而 Saga 没有处理函数时，会像失败一样在 Saga 的订阅中停放这个聚合，只停放一次，并列出每条被拒绝的命令。发往另一个上下文的命令总会请求拒绝的回执，只有 `@OnCommitted` 处理函数接收它时才请求提交的回执。没有处理函数接收的拒绝，在回执返回时立即把源聚合停放在派生处理函数的订阅下（从那次执行的版本起），停放原因写明命令、错误码和消息；它的停放重试会再次运行派生处理函数，重新派生同一条命令，让目标重新决策（[停放的聚合](./failures#parked-aggregates)），该聚合之后的提交也会以相同的 ID 重跑。当派生处理函数已经移除、不再接收源聚合，或读取的是不能按版本重读的源时，回执会停放在上下文的回执订阅 `wow.receipts.<context>` 下并标记为不可恢复：不会自动重试，由运维跳过或新版本结束它。所以只要上下文的某个 Saga 可能向另一个上下文发送命令，这个上下文就需要自己的回执主题：生命周期命令和定时命令也算，因为每个聚合都决策它们（[Kafka](../operate/kafka#creating-topics)）。如果上下文没有回执主题，它的 Saga 却把本上下文聚合也决策的命令类发往另一个上下文的聚合，这条命令请求的回执就没有人读：这次处理立即失败，不可恢复，不执行任何命令，停放原因写明应为哪个命令类声明 `@OnRejected` 处理函数。不需要补偿的拒绝，通过点名它的错误码来接受：`rejected.accept(code, …)` 对它点名的错误码直接返回，处理函数不派生任何命令。其他错误码是处理函数没有预料到的，所以它不接收：Saga 的源聚合立即停放在派生处理函数的订阅下，与没有处理函数接收的拒绝一样，停放原因写明处理函数、命令和错误码，等待在 Saga 的跳点以拒绝结束。来自另一个上下文、由处理函数接收其回执的拒绝也是如此：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderProcessSaga.kt#release-rejected -->
 
@@ -261,7 +261,6 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 - 创建命令可以不带 ID，就像结账的 `SubmitOrder`：由目标给聚合分配 ID（ordering 为订单编号，`SO-261031-42`），结果里写明它。重试或重放是同一个请求，得到同一个聚合，不会再取别的 ID。
 - 拒绝会抛出 `CommandRejectedException`，这是业务结果，不会重试。处理函数放过它时，它像派生命令的拒绝一样交给 Saga 处理被调用命令的 `@OnRejected` 处理函数；没有这样的处理函数时，聚合立即停放。失败或没有得到结果的调用抛出 `WowProblemException`，可以用同一个请求 ID 重试：处理函数失败并重试，之后停放这个聚合。它们就是 `CommandClient` 抛出的异常。
 - 节点通过目标的内部端口访问它：按目标契约声明的服务经 DNS 找到它的节点，或者使用 `wow.peers.<context>.url`（[配置对端](./calling-services#configure-a-peer-over-http)）。处理函数调用的上下文无法到达时，节点不会启动。服务自己各上下文的命令和系统命令总是派生，从不调用：构建会拒绝这样的调用，就像拒绝调用服务的上下文与类路径上的对端契约都不决策的命令一样，并指明处理函数和命令。
-- `call` 是一个 `suspend` 函数，所以用 Java 写的 Saga 改为派生它的命令。
 
 ## 定时命令 {#schedule-a-command}
 

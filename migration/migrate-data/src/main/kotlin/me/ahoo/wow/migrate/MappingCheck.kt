@@ -30,9 +30,9 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  * - no stream holds only dropped events, which would leave its version empty (map them with `retire` instead);
  * - every 9.x command name the store records maps to a V10 command of the aggregate, and streams that record none
  *   have a default command;
- * - no instance the map imports has an id V10 refuses ([RefusedIds]), streams that record no tenant, or streams but
- *   none at version 1, where a V10 log starts: the problems list each, by the name the map excludes it by
- *   ([Exclusion.stream]);
+ * - no instance the map imports has an id V10 refuses ([RefusedIds]), streams that record no tenant, or streams that
+ *   are not every version from 1 to their last, as a V10 log holds them: the problems list each, by the name the map
+ *   excludes it by ([Exclusion.stream]);
  * - no instance of an aggregate whose id is its owner's in V10 has streams that record another owner than their id,
  *   or none, which V10 records as no caller's own ([AggregatePlan.ownedAsRecorded], the kernel's rule): the problems
  *   list each, with the owners found, from [check]'s `ownersOf`. A stream that records none the map may fill with its
@@ -47,7 +47,8 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  *   whose instances are all in one tenant other than the default one (`(0)`) is a warning: 9.x may have fixed it
  *   (`@StaticTenantId`), and V10 then serves them to that tenant's callers only;
  * - every mapping target is in the Manifest, whether or not the store uses it;
- * - every 9.x `PrepareKey` the store holds ([prepareKeys], keys by name) is mapped to a V10 reservation namespace, once;
+ * - every 9.x `PrepareKey` the store holds ([prepareKeys], keys by name) is mapped to a V10 reservation namespace, once,
+ *   and no key of a mapped one has a `ttlAt` that is no date, which the import refuses ([check]'s `undated`);
  * - every 9.x processor function with unresolved executions in the 9.x compensation service ([compensation]), of a
  *   context this map migrates, maps to a V10 subscription of the Manifest, each processor once (.4); an
  *   execution whose subscription cannot park its aggregate (not imported by this map, or not read from the log) is a
@@ -82,10 +83,12 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         ownersOf: (NineXAggregate) -> Map<NineXInstanceOwner, Long> = { emptyMap() },
         idOwned: (NineXAggregate) -> Set<NineXAggregateId> = { emptySet() },
         outsideTenant: (NineXAggregate, String) -> Map<NineXAggregateId, Long> = { _, _ -> emptyMap() },
+        undated: (String) -> Map<String, String> = { emptyMap() },
     ): MappingReport {
         val problems = mapProblems().toMutableList()
         val warnings = mutableListOf<String>()
-        val held = inventories.associateBy { it.aggregate }
+        val (own, strays) = inventories.partition { it.strayIn == null }
+        val held = own.associateBy { it.aggregate }
         val excluded = plan.map.excluded.associateBy { it.subject() }
         inventories.filter { it.aggregate !in plan.aggregates }.forEach {
             val subject = "9.x aggregate ${it.aggregate}"
@@ -93,13 +96,18 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 warnings += "the $subject (${it.streams} streams) is excluded: ${exclusion.reason}"
             } ?: run { problems += "the $subject (${it.streams} streams) is not mapped" }
         }
-        exclusionWarnings(held, prepareKeys.keys, tenantsOf, warnings)
+        strays.forEach { store.strayFindings(it, problems, warnings) }
+        exclusionWarnings(held, strays.map { it.aggregate }, prepareKeys.keys, tenantsOf, warnings)
         plan.aggregates.values.forEach { aggregate ->
             val inventory = held[aggregate.source]
             if (inventory == null) {
                 warnings += "the 9.x store holds no stream of ${aggregate.source}"
             } else {
                 store.storeProblems(aggregate, inventory, problems, warnings)
+                if (inventory.unseenIds.isNotEmpty()) {
+                    // The rest reads the store by instance, whose id is a text.
+                    return@forEach
+                }
                 ownerFindings(aggregate, ownersOf, idOwned, problems, warnings)
                 problems += listOfNotNull(tenantProblem(aggregate, outsideTenant))
                 warnings += listOfNotNull(tenantWarning(aggregate, inventory))
@@ -108,6 +116,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             }
         }
         reservationProblems(prepareKeys, problems, warnings)
+        problems += plan.reservations.keys.mapNotNull { store.undatedProblem(it, undated(it)) }
         compensationProblems(compensation, problems, warnings)
         plan.map.exceptions.forEach { warnings += "the draft's exception, for a person to resolve and delete: $it" }
         commitTimeIndexes.forEach { (collection, create) ->
@@ -116,8 +125,9 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 "\"source\": { \"createCommitTimeIndex\": true } to let the tail create it, a write to the 9.x store"
         }
         walkIndexes.forEach { (collection, create) ->
-            problems += "the 9.x collection $collection has no (aggregateId, version) index, which 9.x creates and " +
-                "the import walks it in: create it on the 9.x side, $create"
+            problems += "the 9.x collection $collection has no (aggregateId, version) index that holds every stream " +
+                "in the collection's own collation and is not hidden, which 9.x creates and the import walks it in: " +
+                "on the 9.x side, run $create"
         }
         return MappingReport(problems, warnings, inventories, prepareKeys, compensation)
     }
@@ -347,6 +357,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
      */
     private fun exclusionWarnings(
         held: Map<NineXAggregate, NineXInventory>,
+        strays: List<NineXAggregate>,
         prepareKeys: Set<String>,
         tenantsOf: (NineXAggregate, String) -> List<String>,
         warnings: MutableList<String>,
@@ -358,7 +369,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 return@forEach
             }
             val aggregate = exclusion.source()
-            val holds = if (aggregate != null) aggregate in held.keys else exclusion.prepareKey in prepareKeys
+            val holds = if (aggregate != null) aggregate in held.keys + strays else exclusion.prepareKey in prepareKeys
             if (!holds) {
                 warnings += "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
             }
@@ -368,7 +379,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     /**
      * The warning of [exclusion], the streams of [aggregate]'s instance [id]: excluded with its reason, with the
      * tenants that hold it; or why it leaves nothing out, the store holding no such instance or the map not importing
-     * [aggregate]. The instances whose id V10 refuses, and those with no version-1 stream, are the inventory's; whether
+     * [aggregate]. The instances whose id V10 refuses, and those that lack a version, are the inventory's; whether
      * the store holds another is [tenantsOf]'s.
      */
     private fun streamWarning(
@@ -385,7 +396,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             held[aggregate]?.refusedIds.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
         } else {
             tenantsOf(aggregate, id)
-        } + held[aggregate]?.headless.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
+        } + held[aggregate]?.broken.orEmpty().keys.filter { it.id == id }.map { it.tenantId }
         return if (tenants.isEmpty()) {
             "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
         } else {
@@ -578,8 +589,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             "tenant is fixed: if 9.x fixed it (@StaticTenantId), fix it in the host " +
             "(wow.aggregates.[$target].tenant: $tenant) and in migrate-data.json (tenants)"
     }
-    private companion object {
-        /** The instances a problem lists by name at most; it counts the others. */
+    companion object {
+        /** The instances, or keys, a problem lists by name at most; it counts the others. */
         const val LISTED = 20
     }
 }

@@ -18,9 +18,8 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * The entry points a service's contract jar links to keep their ABI lines (AGENTS.md, Binary Compatibility; D483 ⑯):
- * a `-` line on one of them would pass `checkKotlinAbi` with a label like any binary break, though no minor may
- * change it.
+ * The entry points a service's contract jar links to keep their ABI lines (D48, D483 ⑯): a `-` line on one of them
+ * would pass `checkKotlinAbi` with a label like any binary break, though no minor may change it.
  */
 class ContractEntryPointsTest {
     private val repositoryRoot: File =

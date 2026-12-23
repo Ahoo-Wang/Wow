@@ -54,6 +54,7 @@ import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveFirst
+import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.http.revealedFor
 import me.ahoo.wow.http.vouchedFor
 import me.ahoo.wow.manifest.QueryRoutes
@@ -94,8 +95,8 @@ import kotlin.time.TimeSource
 internal data class QueryTarget(val type: AggregateType, val model: String)
 
 /**
- * One dataset of `GET /wow/dataset`: its name (`{context}.{dataset}`), title, optional description/version/tags,
- * authoritative query route [path], and optional [actionsPath] (omitted when no row actions are configured).
+ * One dataset of `GET /wow/dataset`: its name (`{context}.{dataset}`), title, optional description/version/tags, and
+ * authoritative query route [path].
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 internal data class DatasetEntry(
@@ -107,7 +108,6 @@ internal data class DatasetEntry(
     val description: String? = null,
     val version: String? = null,
     val tags: List<String>? = null,
-    val actionsPath: String? = null,
 )
 
 /** What `GET /wow/dataset` answers: the datasets the caller sees. */
@@ -205,7 +205,6 @@ internal class QueryHandler(
         val tagFilter = datasetTagParameter(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
-        val actions = queries.datasetActions
         val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
             val dataset = gateway.dataset
             if (tagFilter != null && tagFilter !in dataset.tags) return@mapNotNull null
@@ -227,7 +226,6 @@ internal class QueryHandler(
                 description = dataset.description,
                 version = version,
                 tags = dataset.tags.takeIf { it.isNotEmpty() },
-                actionsPath = if (actions?.hasActions(dataset) == true) datasetActionsPath(dataset.name) else null,
             )
         }
         val bytes = QueryJson.mapper.writeValueAsBytes(DatasetList(listed))
@@ -424,7 +422,7 @@ internal class QueryHandler(
         context: String,
         rebuilding: Boolean,
     ): ServerResponse {
-        val rows = scope.produce { records.collect { send(it) } }
+        val rows = scope.produce(requestContext()) { records.collect { send(it) } }
         val first = rows.receiveFirst()
         val held = TimeSource.Monotonic.markNow()
         val events = flow {
@@ -565,7 +563,6 @@ internal class QueryHandler(
 
         private const val NOT_MODIFIED = 304
         private const val TAG_PARAMETER = "tag"
-        private const val ACTIONS_SEGMENT = "actions"
         private const val MAX_REDACTED_CAUSES = 16
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
@@ -588,11 +585,7 @@ internal class QueryHandler(
         fun datasetPath(name: AggregateType): String =
             "${WowPaths.DATASETS}/${name.context}/${name.name}/${QueryRoutes.SEGMENT}"
 
-        /** The path of the row-actions route of the dataset [name]: `/wow/dataset/{context}/{dataset}/actions`. */
-        fun datasetActionsPath(name: AggregateType): String =
-            "${WowPaths.DATASETS}/${name.context}/${name.name}/$ACTIONS_SEGMENT"
-
-        internal fun matches(ifNoneMatch: String, tag: String): Boolean =
+        private fun matches(ifNoneMatch: String, tag: String): Boolean =
             ifNoneMatch.split(',').map { it.trim().removePrefix("W/") }.any { it == "*" || it == tag }
     }
 }

@@ -53,37 +53,6 @@ export function readPath(row: unknown, path: string): unknown {
 }
 
 /**
- * Writes `value` at a dot path inside `target`, creating plain objects for
- * intermediate segments while ignoring prototype-pollution keys.
- */
-export function assignPath(
-  target: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const parts = path.split('.').filter(Boolean);
-  if (
-    parts.length === 0 ||
-    parts.some(part => FORBIDDEN_PATH_SEGMENTS.has(part))
-  ) {
-    return;
-  }
-  let cursor = target;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const key = parts[i];
-    const next = Object.prototype.hasOwnProperty.call(cursor, key)
-      ? cursor[key]
-      : undefined;
-    if (typeof next !== 'object' || next === null || Array.isArray(next)) {
-      cursor[key] = {};
-    }
-    cursor = cursor[key] as Record<string, unknown>;
-  }
-  const leaf = parts[parts.length - 1];
-  if (leaf !== undefined) cursor[leaf] = value;
-}
-
-/**
  * What a reader calls a row (`RecordCapability.rowName`): the value of
  * `field` where it is a string or a number with something in it, else the
  * row's key.

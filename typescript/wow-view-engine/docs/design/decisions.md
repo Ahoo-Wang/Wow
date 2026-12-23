@@ -111,7 +111,7 @@
 ## D16 站在 shadcn／Base UI 肩膀上：审计后的八条裁定
 
 - **日期**：2026-09-21
-- **决定**：本包 UI 一律先找 shadcn 组件与 Base UI 原语再动手（原则见 [AGENTS.md](../../AGENTS.md) Code Style），**但复用是尽量不是必须**——每一次复用都要回答「换了解决什么」，组件不符合场景就不用，不为复用而复用。两路审计（按规则 42 条、逐文件 73 条）合并后由用户逐条裁定：
+- **决定**：本包 UI 一律先找 shadcn 组件与 Base UI 原语再动手（原则见 [AGENTS.md](../../AGENTS.md)「User interface」），**但复用是尽量不是必须**——每一次复用都要回答「换了解决什么」，组件不符合场景就不用，不为复用而复用。两路审计（按规则 42 条、逐文件 73 条）合并后由用户逐条裁定：
   1. **记录表不接 `@tanstack/react-table`**（[ui/record.md](ui/record.md) 有完整理由）：只换来一份与视图配置重复的列状态，行模型一样都用不上。
   2. **侧栏不接 `@shadcn/sidebar`**：能顶替手写当前项／悬停色的 `SidebarMenuButton` 依赖 `SidebarProvider`，而 provider 写 cookie、注册全局 ⌘B、fixed 定位，是整页假设，对嵌入式表面是错的；只修两处真实缺陷（视图项图标 tooltip 触发器在 `pointer-events-none` 的 svg 上；当前项色用 className 覆盖 Button）。
   3. **引入 `@shadcn/item`，五处「行」一次统一**：视图管理行、列设置行、排序条目、卡片正文、链接面板；`w-21` 对齐槽随之删除。
@@ -220,7 +220,7 @@
 - **Q14 补出的 0 不写数值标签**：按日补齐与拆分组合里补出的 0 仍是标记（线落到 0、柱高为 0），但不写数值标签——它不是量出来的值，满屏「0」盖住真正有值的柱；提示框写「0（这一天没有记录）」，按粒度说「这一周」「这个月」。落点：图表 P2 那一批。
 - **Q15 切换表格｜图表仍算「已修改」**：作者的图型是视图的一部分（D20），随视图保存；但「已修改」的提示分开说——只有展示成员（布局、图）与保存的不同时，说「只改了展示」；「还原」一步回到保存的样子。
 - **Q16 批 C 之前的整板条件**：能拆成「每个全局字段一个条件、彼此 AND」的，读取时迁成对应筛选的默认值——第二处存量数据迁移，照 AGENTS.md 的例外由配置自己标记；拆不开的保留为只读的「固定范围」，在筛选条旁注明，编辑模式里可以整体删掉。
-- **Q17 点一组去另一块仪表盘，显式映射**：在「点击时…」里逐个列出目的板的筛选，作者为每个选「这一组的哪一维」或「不带」，存进 `click.values`；不按名字猜。**扩展（用户 2026-09-23 按推荐批准）**：一行也可以选「这块板的〈筛选〉」（Metabase 的「仪表盘筛选」来源）——带这块板上同类型筛选此刻的值（读者设的，没设就是它的默认值；空着的不带，目的板用它自己的默认值）；那个筛选不在了就是 warning，点一组退回追问菜单。
+- **Q17 点一组去另一块仪表盘，显式映射**：在「点击时…」里逐个列出目的板的筛选，作者为每个选「这一组的哪一维」或「不带」，存进 `click.values`；不按名字猜。**扩展（用户 2026-09-23 按推荐批准）**：一行也可以选「这块板的〈筛选〉」（Metabase 的「仪表盘筛选」来源）——带这块板上同类型筛选此刻的值（读者设的，没设就是它的默认值；空着的不带，目的板用它自己的默认值）；那个筛选不在了就是 warning，点一组退回追问菜单。**改（用户 2026-12-22，#10238）**：页面持有的筛选（锁定、隐藏）有值却没映射过去时，点一组不打开那块板，说缺的是哪个筛选，与去另一个视图一样（#9891）；其余没映射的照旧从默认值开始。没取「按同名带过去」：两块板上同名的筛选说的可能不是一回事。
 - **Q18 被点的面板不筛自己**：保持批 D 的做法——保留所有组、点中的那一组标出、其余画淡；从筛选条改值后来处消失，那块面板也按它筛。能看见自己点的是哪一组、再点撤销，是交叉筛选能被读懂的前提。
 - **图表第一档蓝色调深**（同日，图表 P2 提出，用户按推荐拍板）：柱内、段内、热力格上的数取页面两种墨色里对比更高的那个（`inkOn`），旧的第一档蓝（`oklch(0.5753 …)`）上两种都不到 4.5:1（深字 4.48、白字 4.41）；调深到 `0.565` 后白字 4.61，颜色的变化不到两个 sRGB 单位。其余十五档（两种主题）本来就有一种墨色过 4.5。由 test/paletteInk.test.ts 从 `styles.css` 读出每一档来守。
 - **落点**：Q14 随图表 P2；Q15、Q16、Q17 记进 [todo.md](todo.md)；Q13、Q18 已是现状。
@@ -753,7 +753,7 @@
   - **描述符的事实**（2026-09-28 追加，#3738 已合并）：只补三项——时长（`DURATION`）、引用（`REFERENCE`，含 `AggregateId` 的推断）、时间角色（`EVENT_TIME`／`FIRST_EVENT_TIME`）；比率不加（没有真实字段，零售的 `discountShare` 是金额）。
   - **H2b 的落地裁定**（2026-09-28，[host-integration.md](host-integration.md) 4.1–4.3）：**ViewEngineProvider** 不留别名（未发布，仓库里的调用处同一个 PR 改完）；路由端口是两个成员的 **ViewRouter**（`location`、`go`），地址的参数名固定为 `view` 与 `id`（引擎读不回宿主 `route` 拼的路径）；`route` 的 `target` 可缺——为导航要链接时不给；**useViewNavigation** 只列绑了 `route` 的资源与它们的系统视图，存储里的共享视图不列；暗色不收「`.dark` 下重写 `--fve-*`」的写法（与钉模式冲突），仍写 `--fve-dark-*`；宿主自己的弹层挂 `fve-tokens`（控制台的 lint 放行这一个类名）。
   - **H3 的落地裁定**（2026-09-28，[host-integration.md](host-integration.md) 5.1）：规则都带 `{ now, input? }`，钟由引擎（或测试）给；只有一个带选项字段的 `form` 是「选择」，在菜单里直接列选项，其余 `form` 在确认框里用条件编辑器的值控件画；多选一律先问，单条只在声明了 `confirm` 时问（`ask: 'bulk'` 表示只在多选时问）；部分可用时照样确认，被拒的不发送、作失败报告并留在选中里，另给「只选能做的」；**useBulkCommand** 收进引擎成为每个记录面自己的执行器，`bind` 的 `bulk`、`/ui` 的 `BulkStatus`、`/react` 的 **useBulkCommand** 删去，插槽改名 `slots` 并从上下文拿 `run`；`/ui` 公开 **useEngine**，宿主自己的读法不必再把引擎一层层传下去；嵌入视图的声明式操作与 **runMany** 不做。
-  - **结果未知的命令**（2026-10-01，第二轮复审 R2-05，用户选 A；修订上一条「被拒的作失败报告」）：发出之后没有回音的命令——超时、中止、断网、网关超时、过了动作的 `timeout`、读者第二次按停止——结局是「结果未知 · 先刷新核对」，那几行取消选择（不留着诱导重跑：退款、取消可能做两次），宿主的命令要幂等（请求 id／幂等键，README 与 `wow-view-host` 写明）；`RecordAction.timeout` 给单条一个可选截止时间，「停止」再按一次就不再等待，挂起的 `run` 不能让面永远「正在停止」。动作轮到时拒绝的记为「未执行」（`refused`），不算「失败」，多选条写「{action} {able}/{count} 条」、一条都不能做时停用并说理由。理由：这是破坏性操作的安全问题，改动集中在执行器与几个消息键；首发后再改会变更结果的语义。
+  - **结果未知的命令**（2026-10-01，第二轮复审 R2-05，用户选 A；修订上一条「被拒的作失败报告」）：发出之后没有回音的命令——超时、中止、断网、网关超时、过了动作的 `timeout`、读者第二次按停止——结局是「结果未知 · 先刷新核对」，那几行取消选择（不留着诱导重跑：退款、取消可能做两次），宿主的命令要幂等（请求 id／幂等键，README 与 `wow-view-host` 写明）；`RecordAction.timeout` 给单条一个可选截止时间，「停止」再按一次就不再等待，挂起的 `run` 不能让面永远「正在停止」。动作轮到时拒绝的记为「未执行」（`refused`），不算「失败」，多选条写「{action} {able}/{count} 条」、一条都不能做时停用并说理由。理由：这是破坏性操作的安全问题，改动集中在执行器与几个消息键；首发后再改会变更结果的语义。**2026-12-23 修订**（#10452）：上面只点了网关超时；答复没说命令结果的 5xx 也算结果未知——不带 Wow 码的，或服务转述对端的 `http.<状态>`。它有自己的理由：答的不是执行命令的服务，命令可能已经提交，记成失败、留在选中，就是请读者再跑一遍。服务自己带码的 5xx 仍是失败。
 - **没选**：生成器生成定义初稿（宿主代码与生成文件分叉，且大部分内容是判断）；缺省列出全部字段（描述符一加字段界面就悄悄多一列）；启动时先 `describe` 再生成定义（页面要等，测试不可复现）。
 - **落点**：[host-integration.md](host-integration.md)；`src/model/`、`src/runtime/viewEngine.ts`、`src/runtime/actions.ts`、`src/react/`、`src/ui/actions/`、`src/testing/`；Skill `wow-view-definition` 与新增的 `wow-view-host`。
 
@@ -852,7 +852,7 @@
   - **阶段 6 移到首发前**，方案 [view-store-backend.md](view-store-backend.md)。
   - **放在 Wow 仓的一组新模块**：api、domain、**wow-view-store-starter**（Spring Boot 自动配置，业务服务引入即获得视图能力）与 **wow-view-store-server**（引入 starter 的独立宿主服务），加随后端合同发布的 TS 客户端。
   - **第一版范围**：端口的 8 个方法，加就地改受众（D18 第 10 条）；订阅、版本历史、注释在首发后。
-  - **隔离沿用 Wow 与 CoSec 的约定**：租户与所有者在路径里（fetcher-cosec 从令牌自动填），所有者段就是受众（共享为 `(shared)`），应用取自 `CoSec-App-Id`，聚合 id 由服务端生成，鉴权由 CoSec 网关负责；视图与偏好不按 space 隔离，前置修复框架：没有开启 `spaced` 的聚合不写入、不过滤 spaceId（用户：原契约是错的）。
+  - **隔离沿用 Wow 与 CoSec 的约定**：租户与所有者在路径里（fetcher-cosec 从令牌自动填），所有者段就是受众（共享为 `(shared)`），应用取自 `CoSec-App-Id`，聚合 id 由服务端生成，鉴权由 CoSec 网关负责；视图与偏好不按 space 隔离（V10 起按空间隔离，见 [view-store-backend.md](view-store-backend.md) 10.3），前置修复框架：没有开启 `spaced` 的聚合不写入、不过滤 spaceId（用户：原契约是错的）。
   - **验证宿主**：`typescript/integration-test` 连示例服务端，外加内存实现与 Wow 实现共用的端口一致性测试；**补偿控制台也迁移**——补偿服务引入 starter，控制台不登录，由自己插入的 fetcher 拦截器注入缺省的租户、所有者、应用。
 - **落点**：[view-store-backend.md](view-store-backend.md)、[todo.md](todo.md)「首发前」、[management.md](management.md)。
 
@@ -884,9 +884,9 @@
 ## D78 视图存储随 9.2.0 一起发布：npm 的 wow-view-store 与 Maven 的 api、domain、starter（2026-10-01）
 
 - **来由**：第二轮审查 R2-43（FUNC-2、API-5）。按当时的配置，9.2.0 会发出引擎、`wow-view-store-server` 镜像（`view-store-deploy.yml` 随 `v*` tag 推送）和内嵌 starter 的补偿服务端，却不发 `@ahoo-wang/wow-view-store`（`HELD_BACK`）和三个 Maven 模块（`incubatingProjects`）：照 `wow-view-host` skill 写 `import { WowViewStore }` 得到 `E404`，业务服务也引入不了 starter，而镜像的路由与聚合已经是公开的线上合同。
-- **裁定**（用户 2026-10-01，选项 a）：视图存储随 9.2.0 发布。`@ahoo-wang/wow-view-engine` 与 `@ahoo-wang/wow-view-store` 都进 `publish-npm.mjs` 的 `PUBLISHED`，`HELD_BACK` 清空；`wow-view-store-api`、`-domain`、`-starter` 移出 `incubatingProjects`，发到 Maven Central；`wow-bom` 只约束发布的模块（R2-47）；镜像照旧随 `v*` tag 发布。从 9.2.0 起这五个 npm 包与三个模块按项目的兼容规则走：补丁版本不破坏，次版本的破坏逐条写进发布说明，不加兼容层（README、AGENTS.md「Status」）。
+- **裁定**（用户 2026-10-01，选项 a）：视图存储随 9.2.0 发布。`@ahoo-wang/wow-view-engine` 与 `@ahoo-wang/wow-view-store` 都进 `publish-npm.mjs` 的 `PUBLISHED`，`HELD_BACK` 清空；`wow-view-store-api`、`-domain`、`-starter` 移出 `incubatingProjects`，发到 Maven Central；`wow-bom` 只约束发布的模块（R2-47）；镜像照旧随 `v*` tag 发布。从 9.2.0 起这五个 npm 包与三个模块按项目的兼容规则走：补丁版本不破坏，次版本的破坏逐条写进发布说明，不加兼容层（README、`typescript/AGENTS.md`「What users build on」）。
 - **没选**：都留到首发之后（选项 b：镜像只在分支与每日构建发布，文档写「Wow 后端以后再说」）。
-- **落点**：`.github/scripts/publish-npm.mjs`、`build.gradle.kts`、`wow-bom`、[RELEASING.md](../../../RELEASING.md)「首发清单」（A 对五个包逐项、C′ 试用加视图存储、D 五个包各配 Trusted Publisher）、`package-check.mjs` 的引擎与存储冒烟。
+- **落点**：`.github/scripts/publish-npm.mjs`、`build.gradle.kts`、`wow-bom`、`v9` 分支 `typescript/RELEASING.md` 的「首发清单」（A 对五个包逐项、C′ 试用加视图存储、D 五个包各配 Trusted Publisher）、`package-check.mjs` 的引擎与存储冒烟。
 
 ## D79 工作台的主列可以不是 `main`（2026-09-25，原 Q64）
 
@@ -967,15 +967,16 @@
 
 - **来由**：派生的数据集定义只有描述符给的口径（字段的 `description`，否则列名），分析师的列名常常不是读者的词；有的列读者不需要看。
 - **裁定**（用户 2026-10-11 授权按推荐推进）：
-  - **覆盖写在派生的输入上**：`DefineDatasetSpec.fields` 每项是口径（字符串）、**defineView** 的 `FieldSpec`（收窄）或 `false`（隐藏）；写到的字段按写的次序在前，其余按描述符的次序在后。不能增加描述符没有的字段或能力：没有的路径被忽略（不是错误，数据集删了列，覆盖不该让定义坏掉）。
+  - **覆盖写在派生的输入上**：`DefineDatasetSpec.fields` 每项是口径（字符串）、**defineView** 的 `FieldSpec`（收窄）或 `false`（隐藏）；写到的字段在前，先按各项的 `position`，没写它的照写的次序跟着；其余按描述符的次序在后。不能增加描述符没有的字段或能力：没有的路径被忽略（不是错误，数据集删了列，覆盖不该让定义坏掉）。
+  - **存着的措辞每项带 `position`**（用户 2026-12-22 裁定，#10474）：对象里键的次序，存储可以不保——PostgreSQL 的 `jsonb` 把短的键排在前，存下的字段次序再读就没了。从前存下的没有这一项，照键的次序读，和从前一样。没取：在 `fields` 旁边另存一份字段名的列表，它要改事件、状态与 `set-dataset-wording` 的请求体。
   - **`DatasetCatalog.overrides(entry)`** 把标题、名词与字段覆盖交给 `DatasetResources`；覆盖变了（按 JSON 比较）即使版本没变也重新登记。
   - **存在哪里不在这一批**：宿主可以写在代码或配置里；存进视图存储、由管理员编辑，留在 todo。
-  - **存储（2026-10-11 用户确认）**：存在视图存储，按租户一份（`dataset_wording` 聚合，`owner/(shared)` 下，id 按「租户 × 应用 × 数据集」算出），`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings` 读写，宿主把它交给 `DatasetCatalog.wordings`；编辑界面放进视图管理器（D91）。设计见 Wow 仓 `documentation/designs/2026-10-11-dataset-wording-storage-design.md`（在 `main` 分支）。
+  - **存储（2026-10-11 用户确认）**：存在视图存储，按租户一份（`dataset_wording` 聚合，`owner/(shared)` 下，id 按「租户 × 应用 × 数据集」算出），`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings` 读写，宿主把它交给 `DatasetCatalog.wordings`；编辑界面放进视图管理器（D91）。设计见 Wow 仓 `documentation/designs/2026-10-11-dataset-wording-storage-design.md`（已删，见 git 历史）。
 - **落点**：`src/runtime/define/defineDataset.ts`、`src/runtime/datasetResources.ts`；[host-integration.md 3.2](host-integration.md)。
 
 ## D87 数据源声明了窗口时，累计、累计占比与移动平均由 Wow 在全部分组上算（2026-10-11，修订 Q53）
 
-- **来由**：Q53 让算出的线在行不完整时置灰：Wow 没有窗口计算，内核只能对拿回来的行算，截断、「只保留」、时间轴上的洞都会悄悄算错。数据集平台的 R4（Wow 仓 `documentation/designs/2026-10-11-aggregation-window-design.md`（在 `main` 分支））给 Wow 的派生指标加了 `TOTAL`、`RUNNING`、`PREVIOUS`、`RANK` 四种窗口节点，在 `having`、`sort`、`limit` 之前对 filter 选出的**全部分组**计算；能力描述的 `analysis.windows` 列出存储支持的函数（ClickHouse 原生，其余由查询服务算，结果一致）。
+- **来由**：Q53 让算出的线在行不完整时置灰：Wow 没有窗口计算，内核只能对拿回来的行算，截断、「只保留」、时间轴上的洞都会悄悄算错。数据集平台的 R4（Wow 仓 `documentation/designs/2026-10-11-aggregation-window-design.md`（已删，见 git 历史））给 Wow 的派生指标加了 `TOTAL`、`RUNNING`、`PREVIOUS`、`RANK` 四种窗口节点，在 `having`、`sort`、`limit` 之前对 filter 选出的**全部分组**计算；能力描述的 `analysis.windows` 列出存储支持的函数（ClickHouse 原生，其余由查询服务算，结果一致）。
 - **裁定**（用户 2026-10-11 确认 R4 设计 §5「view-engine 的衔接」，授权按推荐推进）：
   - **能力**：分析能力多一项 `windows`，读自描述符的 `analysis.windows`；9.9 之前的服务端不发这一项，读作空表，行为与今天完全相同。
   - **查询**：图上要画 `cumulative`、`cumulative-share` 或 `moving-average`，而能力列出它要的函数（两种累计与移动平均要 `RUNNING`，累计占比还要 `TOTAL`）时，编译出的查询为每条线带一个**隐藏的派生指标**，别名与币种的伴随指标同一种写法——`<指标>__cumulative`、`<指标>__share`、`<指标>__moving<窗口>`：
@@ -1042,12 +1043,12 @@
   - **存储由目录带来**：`DatasetCatalog.wordings?: DatasetWordingStore`（`list`、`set`），`WowDatasetWordings` 就是一个。`DatasetResources` 每次 `refresh` 前读一遍（读不到经 `onWordingError` 说，沿用上次读到的），按定义 id（`{context}.{dataset}`）取存着的措辞，**整份**取代宿主的 `overrides`。
   - **编辑器随定义登记**：给了 `wordings` 时，每个数据集登记时带一个 `DatasetWordingEditor`——描述符派生的字段（名字与派生的口径，未加措辞时的样子）、派生标题、在用的措辞与版本、`save`。`save` 按版本整份写入，再用登记时的描述符**重新派生并登记**这一个数据集，不再 `describe`；之后打开的视图读新词，已经打开的照旧，与 D84 的再登记同一条规则。`engine.wordingOf(id)` 取它。
   - **许可**：`ViewPermissions.editDatasetWording?`，**缺省为 false**（与 `editSystem` 同理：措辞对本租户所有读者生效）。给了、且数据集带编辑器时，`useViewManager` 的控制器多一个 `wording`，管理器即使没有别的可管也可打开（`can.anything`）。
-  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时字段按屏上的次序**整份**写：改了名的写字符串，没改的写 `{}`（只占次序），隐藏的写 `false`，原有的收窄（`FieldSpec`）保留、改名并入它的 `label`；名称清空时去掉它的 `label`、其余成员照旧，与字符串清空写 `{}` 同一条规则：空着就是派生的口径（#7920）。
+  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时**整份**写，字段每项一个对象，带它在屏上的位置 `position`（D86）：改了名的写 `label`，没改的只有位置，隐藏的写 `hidden: true`，原有的收窄（`FieldSpec`）保留；名称清空时去掉它的 `label`、其余成员照旧：空着就是派生的口径（#7920）。
 - **落点**：`src/runtime/datasetResources.ts`、`src/runtime/resources.ts`（`wordingOf`）、`src/react/manager/wording.ts`、`src/ui/manage/DatasetWordingForm.tsx`；`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings`；[host-integration.md 3.2](host-integration.md)、[management.md](management.md)。
 
 ## D92 展开元素时按根字段分组：描述符给出 `rootGroups` 才放开，根维度排在前（2026-10-11，落实 H）
 
-- **来由**：展开元素后，计数单位是最内层元素，维度只能用元素里的字段；补偿控制台「补偿活动」想看「每天各种结局」，天在事件流（根）上，事件名在元素里，只能拆成四张图。Wow 9.9 给聚合分组加了 `scope: ROOT`（设计 `documentation/designs/2026-10-11-element-root-groups-design.md`（在 `main` 分支），#4207、#4213），描述符用 `analysis.rootGroups` 说明能不能用。
+- **来由**：展开元素后，计数单位是最内层元素，维度只能用元素里的字段；补偿控制台「补偿活动」想看「每天各种结局」，天在事件流（根）上，事件名在元素里，只能拆成四张图。Wow 9.9 给聚合分组加了 `scope: ROOT`（设计 `documentation/designs/2026-10-11-element-root-groups-design.md`（已删，见 git 历史），#4207、#4213），描述符用 `analysis.rootGroups` 说明能不能用。
 - **裁定**：
   - **能力随描述符**：`AnalysisCapability.rootGroups?` 与 `AnalysisSpec.rootGroups?`，与 `windows` 同样由描述符给出；宿主写 `false` 可以关掉；9.9 之前的服务端不给，照旧报 `analysis.field.outside-scope`。
   - **只放开维度**：作用域多一份 `rootAggregations`（根字段的聚合能力，仅在展开元素且能力给出时非空）。维度名不在最内层元素里、却在它里面时，按根字段的能力校验，编译时带 `scope: 'ROOT'`，字段写绝对路径。指标、表达式、指标条件仍只读最内层元素：根上的值会随它的元素被数多次。

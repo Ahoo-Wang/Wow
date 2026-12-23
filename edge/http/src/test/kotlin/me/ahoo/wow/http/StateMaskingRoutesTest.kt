@@ -30,7 +30,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 
 /**
- * The state reads and the `events` model mask what the snapshot queries mask (09 §17 G-2, the 9.x
+ * The state reads and the `events` model mask what the snapshot queries mask (the 9.x
  * `PointReadAdmission`): the cart's `note` is sensitive in its state schema (`DISPLAY`, two code points kept) and in
  * its `CartOpened` event (`CONFIDENTIAL`, all masked). As a snapshot query, a read masks for every caller alike; a
  * caller the query policies hide the cart from does not read it at all.
@@ -121,7 +121,7 @@ class StateMaskingRoutesTest {
             node.read("/shop/cart/c-1/state", "alice").status.assert().describedAs("$range").isEqualTo(200)
             node.read("/shop/cart/c-1/state/trace?from=2", "alice").status.assert().describedAs("$range").isEqualTo(200)
             // The cart was opened empty at version 1, which the policy would hide: its history is read as the cart is
-            // now, which the policy admits (D390 §4.5).
+            // now, which the policy admits (D390).
             node.read("/shop/cart/c-1/state/trace", "alice").status.assert().describedAs("$range").isEqualTo(200)
             node.read("/shop/cart/c-1/state?version=1", "alice").status.assert().describedAs("$range").isEqualTo(200)
         }

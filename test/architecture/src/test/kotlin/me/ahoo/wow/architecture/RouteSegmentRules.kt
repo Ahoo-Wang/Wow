@@ -36,8 +36,6 @@ object RouteSegmentRules {
         "COMMAND" to "a command's name, matched against the Manifest",
         "DATASET_CONTEXT" to "a dataset's context, a name matched against the Manifest",
         "DATASET_NAME" to "a dataset's name, matched against the Manifest",
-        "DATASET_FIELD" to "a dataset's reference field name, matched against the dataset's schema",
-        "DATASET_COMMAND" to "a row action's command name, matched against the owning aggregate's Manifest",
     )
 
     /** The braces in a string of `wow-http` that are no path variable, by file and name: what each is. */

@@ -78,7 +78,7 @@ class AccessPolicy<S : Any> @InternalWowApi constructor(
  *         anyOf(
  *             DocumentStateAccess.DEPARTMENT isIn caller.claims("departments"),
  *             DocumentStateAccess.SHARED_WITH contains caller.subject,
- *             DocumentStateAccess.ORG startsWith caller.claim("org"),
+ *             DocumentStateAccess.ORG startsWith caller.claim("org"), // Such as "/acme/sales/".
  *             allowIf(caller.hasRole("auditor")),
  *         )
  *     }
@@ -197,11 +197,17 @@ class AccessPolicyBuilder<S : Any> internal constructor(
     infix fun <V : Any> AccessAttribute.Single<S, V>.isIn(values: Collection<V>): AccessRule =
         compareRule(this, AccessOperator.IN, AccessValue.Literals(values.map(::toRuleScalar).distinct()))
 
-    /** The attribute's string value starts with [prefix] (a caller value). */
+    /**
+     * The attribute's string value starts with [prefix] (a caller value): a level of a materialized path, say. Text is
+     * compared, so end both the path and the claim with the separator (`/acme/sales/`).
+     */
     infix fun AccessAttribute.Single<S, String>.startsWith(prefix: AccessValue.Single): AccessRule =
         compareRule(this, AccessOperator.STARTS_WITH, prefix)
 
-    /** The attribute's string value starts with the literal [prefix]. */
+    /**
+     * The attribute's string value starts with the literal [prefix]. Text is compared, so end both a path and its
+     * prefix with the separator (`/acme/sales/`).
+     */
     infix fun AccessAttribute.Single<S, String>.startsWith(prefix: String): AccessRule =
         compareRule(this, AccessOperator.STARTS_WITH, AccessValue.Literal(prefix))
 
@@ -296,7 +302,10 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
     infix fun <V : Any> AccessAttribute.Single<S, V>.isIn(values: Collection<V>): AccessPredicate =
         compare(this, AccessOperator.IN, values.distinct())
 
-    /** The attribute's value, a string, starts with [prefix]: a level of a materialized path, say. */
+    /**
+     * The attribute's value, a string, starts with [prefix]: a level of a materialized path, say. Text is compared, so
+     * end both the path and the claim with the separator (`/acme/sales/`).
+     */
     infix fun AccessAttribute.Single<S, String>.startsWith(prefix: String?): AccessPredicate =
         compare(this, AccessOperator.STARTS_WITH, listOfNotNull(prefix))
 

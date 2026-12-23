@@ -141,6 +141,7 @@ class DefaultDatasetQueryGateway private constructor(
             } else {
                 DatasetPolicyEnforcement.after(authorizer)
             },
+            maskedPaths = DatasetPolicyEnforcement::maskedPaths,
         ),
         policyResolver = policyResolver,
     ) {

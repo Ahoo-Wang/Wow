@@ -36,7 +36,7 @@ wow:
 
 对于与它所提供的任何东西都不匹配的名字，宿主不会忽略，而是拒绝启动：`wow.subscriptions` 下没有对应处理函数的订阅、`wow.aggregates` 下节点不提供的聚合类型、`wow.contexts` 下不在任何类路径上的上下文、没有任何东西提供的 ID 生成器。
 
-会启动却什么也不做的设置同样拒绝启动：`wow.http.errors` 中框架不会回答的 `wow.` 下的错误码，`wow.http.request-facts` 中的标准请求事实（`app_id`、`user_agent`、`remote_ip`），不是上下文名称的 `wow.ops.publish.context` 或 `wow.ops.topology.context`，非正数的 `wow.ops.topology.timeout` 或 `wow.ops.topology.initial-backoff`，短于 `wow.ops.topology.initial-backoff` 的 `wow.ops.topology.max-backoff`，没有任何已配置或可发现 ops 端点却设为 `wow.ops.topology.enabled: true`，高于 `ceiling` 的自适应查询 `floor`，高于主题创建时 `replication-factor` 的 Kafka `min-insync-replicas`。`wow.http.errors` 中应用自己的错误码，若服务的 Manifest 和类路径上的对等方契约都没有声明它，则以一条警告启动：它仍可能是对的，比如没有 `@ErrorCode` 声明的领域拒绝错误码、`ProblemMapper` 的错误码，或契约不在类路径上的对等方的错误码。
+会启动却什么也不做的设置同样拒绝启动：`wow.http.errors` 中框架不会回答的 `wow.` 下的错误码，`wow.http.request-facts` 中的标准请求事实（`app_id`、`user_agent`、`remote_ip`），不是上下文名称的 `wow.ops.publish.context` 或 `wow.ops.topology.context`，非正数的 `wow.ops.topology.timeout` 或 `wow.ops.topology.initial-backoff`，短于 `wow.ops.topology.initial-backoff` 的 `wow.ops.topology.max-backoff`，没有任何已配置或可发现 ops 端点却设为 `wow.ops.topology.enabled: true`，对只有 `TENANT` 任务使用的名字设置的 `wow.schedules.<name>.enabled: false`，高于 `ceiling` 的自适应查询 `floor`，高于主题创建时 `replication-factor` 的 Kafka `min-insync-replicas`。`wow.http.errors` 中应用自己的错误码，若服务的 Manifest 和类路径上的对等方契约都没有声明它，则以一条警告启动：它仍可能是对的，比如没有 `@ErrorCode` 声明的领域拒绝错误码、`ProblemMapper` 的错误码，或契约不在类路径上的对等方的错误码。
 
 这类失败，以及宿主无法据以启动的其他取值，都是 `WowConfigurationException`。Spring Boot 在日志末尾把它报告为一份失败分析，而不是一堆 Bean 创建错误：哪里不对、哪个键及其取值、该怎么改。
 
@@ -46,7 +46,7 @@ Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地�
 
 - 未知的键会阻止启动，并指明它；它所属的模块不在类路径上时给出那个模块；消息还指向迁移指南的配置页，那里列出更早版本的键对应的现在的键。
 - 一个按单值读取的键之下的键是未知的。`wow.kafka.bootstrap-servers` 是一个逗号分隔的字符串，所以 `wow.kafka.bootstrap-servers[0]` 会被拒绝，而不是让 Kafka 处于未配置状态。
-- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条命令。store 的设置只在有 `type` 的 store 之下才会被读取。
+- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条领域命令。store 的设置只在有 `type` 的 store 之下才会被读取。
 - 留空的键（文件里的 `wow.cluster.forward-timeout:`、`WOW_WAIT_MAXTIMEOUT=`、`wow.ddl: ${DDL:}`）算作已读取，使用它的默认值。
 - 设置映射中被写成空值的一项（`wow.callers` 之下的 `basket: {}`，或冒号后什么也没写的 `basket:`）会按默认设置绑定，Spring 随后不再从任何来源读取这一项之下的键：与它并存的 `WOW_CALLERS_BASKET_COMMANDS_0` 会被丢掉。这样的键会在 `Wow configuration keys under an entry given an empty value` 下阻止启动，指明这一项以及给它空值的属性源；这一项读取它之后，才会检查它的拼写。键能写出这一项的名字时，删除这个空值：其他来源在这一项之下给出的键随后会设置它。变量写不出含连字符、点或大写字母的名字（`ordering-service`）：删除空值后，`WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` 会生成另一项 `orderingservice`，而 `ordering-service` 没有它的列表。这样的项要保留，在应用的文件里给它一个自己的键来代替空值（`commands: []`），变量再以旧形式（`WOW_CALLERS_ORDERING_SERVICE_COMMANDS_0`）覆盖它。
 - 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`）会在 `Wow configuration groups given an empty value` 下阻止启动，并指明属性源。没有任何东西读取这样的值，而它可能让所有来源中这个分组的键都不被读取：Spring 把被写成空值的设置绑定为默认设置，与它并存的 `WOW_CLUSTER_FORWARDTIMEOUT` 因此被丢掉。删除它。
@@ -74,7 +74,7 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 一个服务的节点组成一个集群，所以有些设置必须在每个节点上相同，并且只能按参考所说的方式改变：
 
 - 服务的名字：`spring.application.name`，设置了 `wow.service` 时则是 `wow.service`。它就是服务的构建给它的名字（`wow { service }`）：用 Wow 的 Gradle 插件构建的节点以别的名字运行时拒绝启动，并指明要改的键。不用这个插件构建的节点不带构建的名字，它的名字也不受检查（[在已有服务中引入 Wow](../start/existing-project)）。
-- `wow.log.partitions`：能整除 4,096 的 2 的幂（默认 64），日志有了条目之后就固定不变。在首次部署之前选定。
+- `wow.log.partitions`：能整除 4,096 的 2 的幂（默认 64），日志在服务首次启动建成之后就固定不变，哪怕还没有条目。在首次部署之前选定。
 - 存储以及每个聚合类型的放置：`wow.backend`、`wow.stores`、`wow.log.store`、`wow.snapshot.*`、`wow.aggregates.*.log`。
 
 ## Wow 推导出的值 {#what-wow-derives}
@@ -108,4 +108,4 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 
 ## 查看节点采用了什么 {#see-what-the-node-took}
 
-应用暴露了 Spring Boot Actuator 的 `configprops` 和 `env` 端点时，它们会显示每个键绑定的值。只在管理端口上暴露它们：它们展示的是节点的配置。
+应用暴露了 Spring Boot Actuator 的 `configprops` 和 `env` 端点时，它们会显示每个键绑定的值。只在管理端口上暴露它们：它们展示的是节点的配置。没有设置的键，[Wow 推导](#what-wow-derives)出的值大多不在其中。

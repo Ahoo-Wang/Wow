@@ -5,7 +5,7 @@ description: How the Wow repository is laid out, which module may depend on whic
 
 # Codebase Tour
 
-The Wow repository holds the framework's JVM modules, its TypeScript packages, the platform services, the eShop example, the documentation site and the agent Skills. `main` holds Wow 10 only: the 9.x line lives on the `v9` branch. This page is the map; [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) says how to build and propose a change.
+The Wow repository holds the framework's JVM modules, its TypeScript packages, the platform services, the eShop example, the documentation site and the agent Skills. `main` holds Wow 10 only: the 9.x line lives on the `v9` branch. This page is the map; [AGENTS.md](https://github.com/Ahoo-Wang/Wow/blob/main/AGENTS.md) says how to build and test and which design page to read before a change, and [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) how a change gets in.
 
 ## Layout
 
@@ -23,7 +23,7 @@ The Wow repository holds the framework's JVM modules, its TypeScript packages, t
 | `test/` | `:test-dsl` (artifact `wow-test`), `:test-query`, `:test-spring-boot`, `:tck` and `:tck-containers`, `:test-matrix` (the frame every matrix suite shares), `:simulation` (several writers over one log), `:architecture`, the benchmarks, the coverage report |
 | `bom/` | `:bom` (`wow-bom`) and `:wow-dependencies` |
 | `platform/` | The ops service and console, the view store, the analytics catalog, Wow Insights |
-| `examples/` | The eShop's five contexts and their e2e tests, the quickstart, the Java smoke test |
+| `examples/` | The eShop's five contexts and their e2e tests, the quickstart |
 | `typescript/` | The npm packages and their Storybook, with rules of their own in `typescript/AGENTS.md` |
 | `documentation/` | The site (`docs/`) and the design records (`designs/`) |
 | `skills/` | The seven agent Skills |
@@ -42,7 +42,7 @@ flowchart BT
     SPI[spi] --> API & QAPI
     KER[kernel] --> SPI
     RT[runtime] --> KER & MAN
-    RX[reactor] --> KER
+    RX[reactor] --> SPI
     Q[query] --> QAPI & SPI & MAN
     BE[backends] --> SPI
     BE -. a query backend .-> Q
@@ -58,8 +58,8 @@ The authoritative list is `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES` in `:
 - `:query-api` depends on `:annotations` alone, which depends on nothing, and imports no JSON library; `:manifest` builds on `:api` and imports no JSON library and no coroutines. `:api` adds two libraries, each for one reason: the coroutines' `Flow`, which its `QueryApi` streams rows with, and Jackson's tree types (`tools.jackson.databind.node`), the one shape of free-form content. A read that names no class, a state read by its aggregate type or an event no class of the model has, is an `ObjectNode`, in process and over HTTP alike. `:api` imports no other part of Jackson and no framework.
 - The kernel knows nothing of the cluster, subscriptions, waits or drivers; the runtime depends on coroutines and Jackson only, not on Spring, Reactor or a driver.
 - A backend depends on `:spi`, and on `:query` when it serves queries; backends never depend on each other.
-- Reactor appears only in `:reactor` and the WebFlux edge, and only `:spring-boot` depends on Spring Boot.
-- The eShop's domain and API modules never reach the runtime, and every application compiles against the public API: none opts into `@InternalWowApi`.
+- The contracts, the kernel, the runtime, the query engine and the client import no Reactor, and only `:spring-boot` and `:test-spring-boot` import Spring Boot.
+- The eShop's domain and API modules never reach the runtime, and every application compiles against the public API: only the declarations `InternalOptInTest` lists, each with its reason, opt into `@InternalWowApi`.
 - No production source carries compatibility code: no `@Deprecated` declaration, no `compat(...)` marker, no 9.x type or deleted 9.x project.
 - Wow's own routes hold no data in their paths but an aggregate's id: a path variable of `:http`'s routes, and one `:http` or `:spring-boot` reads, is the aggregate id or a name the Manifest declares (an aggregate, a command, a dataset), so a tenant, an owner or any other value of the data's length travels in the body (`RouteSegmentRules`). The path variables an application declares on its own service routes are the application's.
 

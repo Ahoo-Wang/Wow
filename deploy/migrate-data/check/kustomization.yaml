@@ -1,4 +1,4 @@
-# migrate-data check, the mapping check, which writes nothing: kubectl create -k deploy/migrate-data/check
+# migrate-data check, the checks before the import, which write nothing: kubectl create -k deploy/migrate-data/check
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

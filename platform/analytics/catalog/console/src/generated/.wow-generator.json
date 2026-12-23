@@ -3,19 +3,19 @@
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
     "analytics-catalog/contract.ts": "c92f5310b6b5d1bfaf5f64e32f8e6fcee2737b2befb8e27fb1618322d8cec330",
-    "analytics-catalog/dataset/aggregate.ts": "2a6ec59d149dee996d9b380d0712440ab98d0e6d629e82298823bf649cbcb7e6",
+    "analytics-catalog/dataset/aggregate.ts": "e5938409a3819fcc832c2e052824acbd697b32a127f26209f1cba6ec5567c54d",
     "analytics-catalog/dataset/commandClient.ts": "df8d7894bb505287c8835beaf49d14ea3933f40da45e790ff873ae5ace54d6b0",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
-    "analytics-catalog/enums.ts": "4a397fc52abbd4d17e1c48e9a100bba62b0063e9c73305937a59d799f5a86f75",
+    "analytics-catalog/enums.ts": "7f24ba1fd7eec5c2751fed0b6988695d4124332cbc2a30bcb211274cf5b3ca22",
     "analytics-catalog/index.ts": "56d341ecd040265db434cc088428d58ba3f69cd12b6bc0d8c1521588bb4738d2",
     "analytics-catalog/manifest.ts": "a67f532943d225b538c3eb580123806ab7270785dd3648d8ad5962812869d402",
-    "analytics-catalog/routes.ts": "e04965d4d6a2ab75b06e8137f0484a079ee4770b03d66de4660f7f79895be79b",
+    "analytics-catalog/routes.ts": "ee039211e23a7774b114b68d851b25ddde90ffebe6f6e05ca261af8d66abd50b",
     "analytics-catalog/source/aggregate.ts": "a47495b5bcc85e7d4d663c1b9f84e538c811b205653411a0bae06a2b854d7057",
     "analytics-catalog/source/commandClient.ts": "540ca71500f8971f329fe5842a7755b4ceedfe05dbdb67974753ce6ba639d74a",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "168522aaaef8c321325354ad61f648cbf5f4fa7155103fa983c5ed1c4daca693",
+    "analytics-catalog/types.ts": "f6faa7c3c30ccc764281b3eb8cb2c5a38e02f0a1a7d0c9b01d5e3e7fd250b0fc",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

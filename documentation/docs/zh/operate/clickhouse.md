@@ -243,12 +243,12 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `command_id`、`request_id`、`command_type` | 产生这次提交的命令：它的 id、幂等键和类型 |
 | `commit_time` | 提交的时间，UTC，精确到毫秒 |
 | `owner_id`、`space_id` | 提交之后聚合的作用域，没有则为空 |
-| `deleted`、`access` | 聚合是否已删除，以及提交时的访问属性（JSON 文本，含内置的 `owner` 与 `space`）：只作信息，不用于读取的授权 |
+| `deleted`、`access` | 聚合是否已删除，以及提交时的访问属性（JSON 文本，含内置的 `owner` 与 `space`）：在 `_state_events` 中只作信息；`_state` 下文的访问列由它计算 |
 | `correlation_id`、`causation_id` | 根命令的 id 和直接原因；调用方直接发出的命令则为空 |
 | `headers` | 命令携带的请求事实，默认不含 `remote_ip` 与 `user_agent`（审计需要时设置 `wow.clickhouse.sink.include-client-facts: true` 保留）；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
-| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和它的 schema 的指纹；不发布状态的聚合为空 |
+| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹；不发布状态的聚合为空 |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
@@ -259,7 +259,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 
 - **`replacing_order`**，由 `version`、`access_as_of` 和 `access_is_stamp` 计算：ClickHouse 合并时保留一个聚合的哪一行。先取最新的提交；同一提交的多行中，取访问属性所属版本最新的；再相同时，取盖章写入的，而不是提交自己的；同一版本的两次盖章，取后插入的。所以无论插入以什么顺序到达，较早版本的属性都不会替换更新的属性。
 - **每个访问属性一列**，`access_<name>`，从 `access` 读取：先是内置的 `owner` 与 `space`，`Nullable(String)`，再是聚合声明的每一个，按属性的类型是 `Nullable(String)`、`Nullable(Int64)` 或 `Nullable(Bool)`，多值属性是 `Array(String)`、`Array(Int64)` 或 `Array(Bool)`。没有该属性的行是 `NULL` 或空数组。声明的属性不会叫 `owner` 或 `space`，所以不会有两列同名。绑定到该聚合的数据集按这些列读取其访问策略的限制（[数据集](../guide/datasets)）。
-- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（小数从 `state_numbers` 读取）。
+- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（小数从 `state_numbers` 读取），列名与类型见下文。
 
 **`_state_flat`** 是 `_state FINAL` 的视图：`id`、`tenant_id`、`aggregate_id`、`version`、`commit_time`、`owner_id`、`space_id`、`deleted` 和 `access`，随后是展平列：
 
@@ -271,7 +271,15 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | 其他 `number` | `Float64` |
 | `boolean` | `Bool` |
 
-允许 `null` 的属性是 `Nullable`。对象、数组、引用和组合不生成列；用 ClickHouse 的 JSON 函数从 `state` 读取。与 `_state` 已有的列（存储列或访问列）重名的属性加前缀 `state_`，加后仍重名就再加，示例中的 `version` 就是如此。
+允许 `null` 的属性是 `Nullable`。在其他列中，状态 JSON 里没有的属性读作该类型的空值（`''`、`0`、`false`）；例如展开成员为 `null` 时，Jackson 不写出它的任何属性。列取决于属性的类型，与 schema 的写法无关：就地写出的类型、指向共享定义的 `$ref`（例如模块里用到两次的枚举）、可空的引用，以及展开成员（`@JsonUnwrapped`）的属性，得到的列都相同。对象、数组和有多种类型的值不生成列；联合（`anyOf` 或 `oneOf` 中除 `null` 外不止一个 schema）也不生成列，即使其中每个 schema 的类型都相同；用 ClickHouse 的 JSON 函数从 `state` 读取。
+
+**列名**就是属性名。属性名属于 Wow，或者去掉开头的 `state_` 之后属于 Wow 时，加前缀 `state_`：
+
+- `_state` 在展平列之外已有的列名：上面列出的各列，以及 `replacing_order`；
+- 以 `access_` 开头的名字，访问属性的列就是这样命名的；
+- 以 `wow_` 开头的名字，Wow 以后的版本给 `_state` 增加的列都这样命名。
+
+所以 `version` 的列是 `state_version`（见示例），`state_version` 的列是 `state_state_version`，`access_region` 的列是 `state_access_region`，而 `state_note` 保持原名。此外没有别的因素影响列名：新增属性或访问属性不会让任何列改名。
 
 ## 投递一次，读取一次 {#delivered-once-read-once}
 
@@ -538,20 +546,17 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 
 ## wow_catalog {#wow-catalog}
 
-Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；分析目录的数据集不读取聚合有策略的表，也不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败。
+Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；聚合有策略的表，分析目录的数据集按该策略读取（[数据集](../data/datasets#define-a-dataset)）；它们不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败。
 
 **其 Sink 为分析目录供数的节点要运行查询引擎。** 只有带查询引擎的节点才知道服务的访问策略：没有它的节点，其 Sink 会让 `access` 留空，读作受策略约束，因此只由这类节点写入的表，分析目录的任何数据集都不读取。有了查询引擎，这一行就会写明 `default` 或 `policy`。
 
 `writer` 是插入该行的账号。约束 `writer_is_the_account` 拒绝声明其他账号的插入，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。**只把 `wow_catalog` 的 `INSERT` 授予各 Sink 的账号。** 这项授权才是边界：表并不保证写入者，持有它的账号与分析目录所信任的每个写入者同样可信。分析目录在能读取授权时，会对持有它的其他账号发出警告（[分析目录与控制台](./analytics-catalog-console)）。
 
-10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次，直到把它复制到带有该键的表中：
+10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次。写入者进入键之前，其他账号插入的行可能替换某个服务的行，因此只有上面的授权在守住它。预发布版存下的数据不带过来：要有这个键，请给这些服务一个新的数据库，由各个 Sink 在其中建表并写入自己的行，再[从日志填充其中的表](#rebuild-the-warehouse)。
 
-1. 升级其 Sink 写入该数据库的每个服务的每个节点，并查看是谁写入了这些行：`SELECT writer, count() FROM <db>.wow_catalog GROUP BY writer`。
-2. 按上面的语句创建 `<db>.wow_catalog_new`，去掉 `CONSTRAINT` 一行，引擎与现有的表相同，并带上你自己添加的列。
-3. 连同写入者复制各行：`INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1`，不加 `FINAL`，否则两个账户写入相同内容时会漏掉其中一个账户的行；其中的列是全部列，包括 `written_at` 与 `writer`。不要复制你不信任的写入者的行。
-4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`，然后重启这些服务：每个 Sink 加上约束并追加自己的行，包括复制期间写入的行。最后删除 `wow_catalog_new`。
+不要为了让它重新创建而删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。
 
-不要改为直接删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。在集群上，请保留一张 Sink 与分析目录都能访问到的 `ReplacingMergeTree` 或 `ReplicatedReplacingMergeTree`：分析目录不读取 `Distributed` 表。
+在集群上，请保留一张 Sink 与分析目录都能访问到的 `ReplacingMergeTree` 或 `ReplicatedReplacingMergeTree`：分析目录不读取 `Distributed` 表。
 
 ## 数据集 {#datasets}
 

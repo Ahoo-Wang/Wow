@@ -68,9 +68,10 @@ interface ReceiptHandler {
  *   aggregate under the deriving handler's subscription at that execution's version ([parkDeriving], #7456), so its
  *   parked retry runs the deriving handler again; the receipt is not remembered as handled, so a later rejection of
  *   the retried command parks it again, on whichever node reads it (#8834); the park tells a copy by the receipt's
- *   position. What still parks under `wow.receipts.<context>` — a compensation's rejection,
- *   or a receipt whose deriving handler cannot be parked (gone, or reading a source that cannot be re-read by version)
- *   — parks at once marked unrecoverable, with no automatic retries: an operator's skip or a release ends it.
+ *   position. A rejection that still parks under `wow.receipts.<context>` — a compensation's, or one whose deriving
+ *   handler cannot be parked (gone, its filter no longer covering the source aggregate, or reading a source that cannot
+ *   be re-read by version) — parks at once marked unrecoverable, with no automatic retries: an operator's skip or a
+ *   release ends it.
  * - A commit's receipt no handler takes is logged and passed over: the saga's hop was complete when the command was
  *   accepted.
  * - A command type the contracts do not know, a class that cannot be loaded, a handler that throws, or a command it
@@ -204,7 +205,7 @@ internal class Receipts internal constructor(
 /**
  * Another context rejected a command a saga of [context] derived, and the saga has no `@OnRejected` handler for it:
  * parks the saga's source aggregate under its deriving subscription at that execution's version, or under the receipts
- * subscription as unrecoverable when the deriving handler is gone, its reason naming the rejection's code and message.
+ * subscription as unrecoverable when that handler cannot be parked, its reason naming the rejection's code and message.
  */
 internal class UnhandledReceiptRejectionException(val context: String, val rejected: CommandReceipt.Rejected<*>) :
     HandlingRejectedException(

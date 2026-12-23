@@ -40,7 +40,7 @@ outline: deep
 - 等待较后的阶段（`HANDLED`、Saga 的那一跳、`SNAPSHOT`）也就是在等待订阅。链上有被停放或落后的订阅时，等待就会超时（[等待结果](../concepts/waits)）。
 
 `wow.command.decide-timeout`（504）是另一种应答：命令的决策运行超过了 `wow.executor.decide-timeout`（2 分钟），或存储停止了它的某条语句，或它发出的查询用完了时间，或它用 `withTimeout` 限定的调用没有按时应答。**什么都没有提交**；节点记一行 WARN，写明命令和原因。找出决策函数在等待的调用；决策本就需要运行更久的聚合类型调高自己的 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
-- `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它，或者存储没有给出追加的结果；用同一个请求 ID 重试是安全的。
+- `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它，或者存储没有给出追加的结果；用同一个请求 ID 重试是安全的。在访问策略之下移交过聚合的命令，如果移交之前的状态重放不出来（超过 10,000 次提交，或其中有一次读不出来），它的重试每次都这样回答：命令确实已提交，但无法判定能不能告诉这个调用方。节点日志会写明原因。这样的命令从命令主题上再次读到时，会把它的聚合停放在 `wow.commands` 之下，重试该条目只会再次停放：先在事件日志中确认这个请求已提交，再跳过该条目，不会丢掉任何东西。
 
 ## 命令被拒绝 {#commands-are-refused}
 
@@ -65,9 +65,9 @@ outline: deep
 
 - 先修复原因：部署修正后的处理函数，或者让它调用的外部系统恢复。
 - 然后重试这些聚合：订阅从每个聚合停下的地方重新读取它的流（[ops 服务与控制台](./ops-console)）。
-- Saga 派生的命令被拒绝，只要 Saga 没有对应的 `@OnRejected` 处理函数，或者处理函数不接受这个错误码，无论命令属于哪个上下文，都会把 Saga 的源聚合停放在派生处理函数的订阅下，使重试能够重新派生这条命令。仍然停放在回执订阅 `wow.receipts.<context>` 下的条目（补偿命令被拒绝，或派生处理函数已移除的回执）会标记为不可恢复，等待运维跳过或新版本处理。Saga 调用的命令被拒绝时，只要 Saga 没有对应的处理函数，无论命令属于哪个上下文，都会停放聚合（[失败与重试](../guide/failures)）。
+- Saga 派生的命令被拒绝，只要 Saga 没有对应的 `@OnRejected` 处理函数，或者处理函数不接受这个错误码，无论命令属于哪个上下文，都会把 Saga 的源聚合停放在派生处理函数的订阅下，使重试能够重新派生这条命令。仍然停放在回执订阅 `wow.receipts.<context>` 下的拒绝（补偿命令的拒绝，或派生处理函数已移除、不再接收源聚合、所读来源不能按版本重读的拒绝）会标记为不可恢复，等待运维跳过或新版本处理。Saga 调用的命令被拒绝时，只要 Saga 没有对应的处理函数，无论命令属于哪个上下文，都会停放聚合（[失败与重试](../guide/failures)）。
 - 另一个上下文事件的类型化处理函数，会停放它读不了的修订号的记录；原因写明记录的修订号、契约的修订号，以及事件的类能读的最早修订号。更新的修订号，在消费者换上生产者的新契约并重试这个条目后读取。低于类能读范围的较早修订号，在消费者换上其事件类带着从那个修订号起的升级函数的契约并重试后读取；否则跳过这个条目，或者用接收整个事件流的处理函数读取这个事件（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。类上的升级函数抛出异常也会停放这条记录，原因写明类和修订号：在生产者的 api 中修好升级函数，换上它，然后重试。
-- 命令接收处 `wow.commands`（只接收台账操作的节点是 `wow.ledger.commands`）停放代理仍在应答、节点却写不了回执的命令。原因写明该回执主题，以及节点的管理端对它的说法：`receipts topic '…' is missing while the broker answers`，那就创建它；或 `does not take writes of this node while the broker answers`，那就授予节点的主体在其上的 `Write` 权限，或等它的分区重新接受写入（没有 leader 或同步副本太少的分区在节点看来是一样的）。然后重试这条命令，或交给它的自动重试。重试会重新处理这条命令。被拒绝的命令会重新决策：在它的后续命令被挡住时的状态上再次被拒绝，并发出回执；除非其间有提交经别的途径到达该聚合，那时它按所见的状态决策，可能提交，而只有记录要求了提交回执时才会发出回执。已提交的命令按重复请求应答，并发出回执。跳过它就丢掉了回执，发送方上下文的 Saga 永远得不到这条命令的消息（[Kafka](./kafka#topics)）。
+- 命令接收处 `wow.commands`（只接收台账操作的节点是 `wow.ledger.commands`）停放代理仍在应答、节点却写不了回执的命令。原因写明该回执主题，以及节点的管理端对它的说法：`receipts topic '…' is missing while the broker answers`，那就创建它；或 `does not take writes of this node while the broker answers`，那就授予节点的主体在其上的 `Write` 权限，或等它的分区重新接受写入（没有 leader 或同步副本太少的分区在节点看来是一样的）。然后重试这条命令，或交给它的自动重试。重试会重新处理这条命令。被拒绝的命令会重新决策：在它的后续命令被挡住时的状态上再次被拒绝，并发出回执；除非其间有提交经别的途径到达该聚合，那时它按所见的状态决策，可能提交，而只有记录要求了提交回执时才会发出回执。已提交的命令按重复请求应答，并发出回执。跳过它就丢掉了回执，发送方上下文的 Saga 永远得不到这条命令的消息（[Kafka](./kafka#topics)）。另一个服务转发来的调用方请求，如果本服务的授权器一直对它出错，也会在这里停放（`AuthorizerFailedException`，后面是它的原因）：修好授权器，或让它返回拒绝而不是抛出异常，然后重试这条命令，它会再次被询问（[安全](./security)）。
 
 ## 部署之后订阅重新开始了 {#a-subscription-starts-over-after-a-deploy}
 
@@ -152,6 +152,8 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 `wow.query.busy`（429）表示达到了存储的查询上限；存储的追加处于压力之下时，这个上限会自适应地降低。`wow.query.timeout`（504）表示查询运行的时间超出了它的预算：收窄它，而不是再运行一次。给查询一个单独的连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
 
 按版本或时刻读取状态、或读取轨迹时，返回 `wow.query.invalid`（400）且 violation 为 `replay-too-long`，表示要读的状态离得比 `wow.query.state.max-replay`（10,000）允许的提交数更远：较旧的状态要从第一个版本开始重放。改经事件查询读取聚合的事件，它没有这个上限；或者，如果部署需要读到那么早的状态，就调高上限（[读取状态](../guide/reading-state#replaying-is-bounded)）。
+
+状态读取或轨迹返回 `500`，而节点日志里有 `NonContiguousHistoryException`、`The history of … is not contiguous: expected version 2, got 3.`，说明事件日志丢了这个聚合的某个版本，或同一版本有两条。命令和需要该聚合状态的订阅，只要得重放缺失的版本，也同样失败，订阅会把该聚合停放。用不到缺失历史的照常，例如从缺口之后的快照读取或执行命令。事件只会追加，所以要查清是什么删除或还原了事件日志的行，停下所有节点，恢复一份完整的备份（[恢复数据库](./backup#restore-a-database)）；在此之前，不会越过缺口读取。
 
 ## CoSec 网关偶尔拒绝有效的令牌 {#a-cosec-gateway-refuses-a-valid-token-now-and-then}
 

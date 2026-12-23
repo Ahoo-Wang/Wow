@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 
 /**
- * The default request facts of the public port (09 §17 G-10): each command records its request's `User-Agent` as
+ * The default request facts of the public port: each command records its request's `User-Agent` as
  * `user_agent` and the server's remote address as `remote_ip`, as 9.x's header appenders did; no request sets either.
  */
 class RequestFactsRoutesTest {

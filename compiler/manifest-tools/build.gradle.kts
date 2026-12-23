@@ -86,6 +86,9 @@ tasks.named<Test>("test") {
     // TypeScript generator's refusal reads too.
     inputs.file(root.resolve("typescript/wow-generator/test/fixtures/name-rules.json"))
         .withPropertyName("typeScriptNameRules").withPathSensitivity(PathSensitivity.RELATIVE)
+    // TypeScriptManifestDefinitionsTest holds the definitions wow-ai-tools' tests read to what the writer writes.
+    inputs.file(root.resolve("typescript/wow-ai-tools/test/fixtures/manifest-definitions.json"))
+        .withPropertyName("typeScriptManifestDefinitions").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("wow-test.repository.root", root.path)
 }
 

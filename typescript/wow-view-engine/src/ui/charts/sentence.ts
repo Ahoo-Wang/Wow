@@ -33,7 +33,8 @@ import {
   said,
   scatterSentence,
   standing,
-  partialClause,
+  oneWhole,
+  partialClauses,
   unfinishedClause,
   type Named,
 } from './sentenceParts.js';
@@ -482,12 +483,26 @@ export function cartesianSentence(
           currency: cartesianCurrencyAt(data, entry.key, index),
         })),
     );
+  // The periods are the dated buckets: the records with no date stand last
+  // on the axis as 「（空）」, and are no period for 「从…到…」 to end at
+  // (second review R2-P1-4: 「从 2024年 Q3 到 ，」).
+  const periods =
+    data.timeline === true
+      ? read
+          .map(({ point }) => point)
+          .filter(point => point.x !== null && point.x !== undefined)
+      : read.map(({ point }) => point);
+  const count = periods.length;
+  const skipped = partialClauses(ctx, data, cartesian?.x);
+  if (skipped !== '' && count === 1)
+    return (
+      oneWhole(ctx, data, cartesian?.x, periods[0].x, seriesName) + skipped
+    ).trimStart();
   const bounds = highLow(itemsOn(false));
-  if (!bounds) return undefined;
+  // Points are drawn, and none of them a whole period: that is what there
+  // is to say.
+  if (!bounds) return skipped === '' ? undefined : skipped.trimStart();
   const other = highLow(itemsOn(true));
-  const skipped =
-    partialClause(ctx, data, cartesian?.x) +
-    unfinishedClause(ctx, data, cartesian?.x);
   const otherClause = other
     ? ctx.messages.label('label.chart.sentence.other-axis', {
         measures: [
@@ -500,20 +515,10 @@ export function cartesianSentence(
         ...said(ctx, other),
       })
     : '';
-  // The periods are the dated buckets: the records with no date stand last
-  // on the axis as 「（空）」, and are no period for 「从…到…」 to end at
-  // (second review R2-P1-4: 「从 2024年 Q3 到 ，」).
-  const periods =
-    data.timeline === true
-      ? read
-          .map(({ point }) => point)
-          .filter(point => point.x !== null && point.x !== undefined)
-      : read.map(({ point }) => point);
-  const count = periods.length;
   if (data.timeline !== true || count < 2)
     return (
       ctx.messages.label('label.chart.sentence', {
-        count: data.points.length,
+        count: read.length,
         ...said(ctx, bounds),
       }) +
       otherClause +

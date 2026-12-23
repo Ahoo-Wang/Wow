@@ -279,7 +279,7 @@ export interface RecordProjection {
   card: RecordCardView;
   /** Every row on screen; under a kanban, the lanes' rows in lane order. */
   rows: RecordRow[];
-  /** Under a kanban, the first lane's: the lanes page on their own. */
+  /** Under a kanban, only whether any lane has more: each counts its own. */
   paging: RecordPaging;
   /** The lanes, when the result is a kanban's (`projectKanban`). */
   lanes?: RecordLaneView[];

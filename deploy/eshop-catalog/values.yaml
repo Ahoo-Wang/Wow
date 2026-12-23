@@ -23,7 +23,7 @@ config:
   # database of its own; the cosec profile takes the
   # callers from the CoSec gateway in front of the service.
   SPRING_PROFILES_ACTIVE: mongo,cosec
-  # Fixed once the context's log holds entries.
+  # Fixed once the context's log is created.
   WOW_LOG_PARTITIONS: "64"
   # Traces and metrics: the node's spans and Micrometer meters go through the OpenTelemetry Java agent, which the
   # OpenTelemetry Operator injects (podAnnotations, with an Instrumentation resource in the namespace). Without the

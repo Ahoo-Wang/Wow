@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 
-/** The error catalog (design §5.9), entry by entry: its stable code, its text, its kind and where it points. */
+/** The error catalog, entry by entry: its stable code, its text, its kind and where it points. */
 class QueryViolationTest {
     private val field = QueryField("state.name")
     private val other = QueryField("state.tags")

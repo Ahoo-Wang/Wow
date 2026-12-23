@@ -64,7 +64,7 @@ import kotlin.time.toJavaDuration
 
 /**
  * The one admission pipeline of an aggregate type's queries: it turns what a caller submitted into the
- * [AdmittedQuery] a [QueryBackend] may execute, in the fixed order of the design (§5.4):
+ * [AdmittedQuery] a [QueryBackend] may execute, in this fixed order:
  *
  * 0. the caller is refused when it is no service and carries a subject the framework reserves
  *    ([QueryTargets.checkSubject]), before anything runs with it; the entry is accepted by the

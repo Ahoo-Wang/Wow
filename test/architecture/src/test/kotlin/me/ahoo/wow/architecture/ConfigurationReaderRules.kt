@@ -15,10 +15,10 @@ package me.ahoo.wow.architecture
 
 import java.io.File
 
-/** Design rule K1: each `wow.*` key has one reader, the properties bean that binds it ([ConfigurationReadersTest]). */
+/** Each `wow.*` key has one reader, the properties bean that binds it ([ConfigurationReadersTest]). */
 object ConfigurationReaderRules {
     /**
-     * The production lines that read a `wow.*` key past its properties bean (design rule K1, one reader per key): an
+     * The production lines that read a `wow.*` key past its properties bean: an
      * `Environment` or `Binder` read (`getProperty`, `getRequiredProperty`, `containsProperty`, `bind`,
      * `bindOrCreate`) of a `"wow.` literal, of a constant whose value is one, or of a `String` parameter of a function of
      * the file (a key its callers give, which the rule cannot see), and any `${'$'}{wow.` placeholder, such as an

@@ -101,7 +101,7 @@ class ClickHouseSinks internal constructor(
 
     @InternalWowApi
     companion object {
-        /** The processor name of the ClickHouse Sink's subscriptions: `wow.clickhouse-sink.<aggregate>`. */
+        /** The processor name of the first generation's subscriptions, `wow.clickhouse-sink.<aggregate>`. */
         const val PROCESSOR: String = "wow.clickhouse-sink"
 
         /**
@@ -136,6 +136,10 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
         policy: GovernedAccessPolicy? = null,
     ): List<CatalogEntry> = CatalogEntries.of(manifest, aggregateOf(schema.type), schema, access, policy)
 
+    /** The paths in [type]'s state of what protects the `state_numbers` of its tables; empty when nothing does. */
+    fun protectedNumbersOf(type: AggregateType): List<String> =
+        CatalogEntries.protectedNumbersOf(manifest, aggregateOf(type), type.context)
+
     fun aggregateOf(type: AggregateType): AggregateManifest {
         val aggregate = manifest.contexts.firstOrNull { it.name == type.context }
             ?.aggregates?.firstOrNull { it.name == type.name }
@@ -148,20 +152,13 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
 
         @Suppress("UNCHECKED_CAST")
         val schema = manifest.defs[Manifest.schemaKey(aggregate.state.schema)] as? Map<String, Any?>
-        val access = AccessColumns.of(aggregate.access)
-        // A flat column takes no name `_state` has already: a stored column's or an access column's.
-        val reserved = STORED_NAMES + ReplacingOrder.NAME + access.map { it.name }
         return ClickHouseSinkSchema(
             type = type,
             database = options.database,
             aggregate = options.aggregate(type),
-            flatColumns = FlatColumns.of(schema, reserved),
+            flatColumns = FlatColumns.of(schema, manifest.defs),
             deduplicationWindow = options.deduplicationWindow,
-            accessColumns = access,
+            accessColumns = AccessColumns.of(aggregate.access),
         )
-    }
-
-    private companion object {
-        val STORED_NAMES: Set<String> = ClickHouseSinkSchema.STATE_COLUMNS.mapTo(HashSet()) { it.name }
     }
 }

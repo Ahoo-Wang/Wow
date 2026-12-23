@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-react exports, generated from its TSDoc.
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-react test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-react` exports — 35 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-react/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-react` exports — 32 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-react/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -26,8 +26,6 @@ Every name `@ahoo-wang/wow-react` exports — 35 — with its kind and the first
 | `UseCountQueryReturn` | interface | What `useCountQuery` returns: the count as `result`. | — |
 | `UseCursorQueryOptions` | interface | Options of `useCursorQuery`: a cursor query without its `cursor`, which the hook owns, and an `execute` that reads one page, as a query client's `cursor` does. | — |
 | `UseCursorQueryReturn` | interface | What `useCursorQuery` returns: the rows of every page read so far, and how to read the next one. | — |
-| `UseDatasetActionsOptions` | interface | Options for `useDatasetActions`. | — |
-| `UseDatasetActionsReturn` | interface | Return value of `useDatasetActions`. | — |
 | `UseDatasetsOptions` | interface | Options for `useDatasets`. | — |
 | `UseDatasetsReturn` | interface | Return value of `useDatasets`. | — |
 | `UseListQueryOptions` | interface | Options of `useListQuery`: a list query and an `execute` that resolves to its `ListResult`. | — |
@@ -43,7 +41,6 @@ Every name `@ahoo-wang/wow-react` exports — 35 — with its kind and the first
 | `useAggregateQuery` | function | Runs an aggregation through your own `execute` function and keeps its rows as state: typically a query client's `aggregate`, one row per group. | — |
 | `useCountQuery` | function | Counts what a filter matches through your own `execute` function and keeps the count as state: typically a query client's `count`. | — |
 | `useCursorQuery` | function | Reads a forward-only cursor query page by page and keeps the rows as state: typically a query client's `cursor`, for a list that grows as the reader scrolls. | — |
-| `useDatasetActions` | function | Headless hook for dataset reference row actions and live state preview. | — |
 | `useDatasets` | function | Headless hook that discovers datasets from `GET /wow/dataset` via a `DatasetClient`, supporting optional `tag` filtering and `ETag`/304 reloads. | — |
 | `useListQuery` | function | Runs a list query through your own `execute` function and keeps the rows as state: typically a query client's `list` or `listState`. | — |
 | `usePagedQuery` | function | Runs a paged query through your own `execute` function and keeps the page as state: typically a query client's `paged` or `pagedState`. | — |

@@ -1,44 +1,14 @@
 ---
 title: Design Records
-description: Where Wow's design records live, how the decision ledger is kept, where open work and review findings are tracked, and when a change needs a record of its own.
+description: Where the design of Wow 10 is written down, what stands above it, and where its rules and its open work are.
 ---
 
 # Design Records
 
-A design record explains why the code is shaped the way it is: the problem, the constraints, the compatibility boundary, the decision and the alternatives rejected. The site says how to use Wow; the records say why it works that way, for the people who change it.
+The site says how to use Wow. How Wow 10 is designed now, why, and what was turned down is in [`documentation/designs/`](https://github.com/Ahoo-Wang/Wow/tree/main/documentation/designs), in Chinese. Its [README](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/README.md) lists the pages, and is the one place that says how a page and a decision are written.
 
-## Wow 10
-
-Wow 10 was redesigned as a whole, and its records live together in [`documentation/designs/`](https://github.com/Ahoo-Wang/Wow/tree/main/documentation/designs), in Chinese:
-
-| Record | Holds |
-| --- | --- |
-| `README.md` | The index and the conventions |
-| `00-architecture.md` | The stance, the value, the principles and the overall architecture: read it first |
-| `01`–`08` | One topic each: the programming model, the write path, the log and snapshots, subscriptions and waits, the read side and the contract, modules, migration, the wire formats |
-| `09-capability-parity.md` | Where every 9.x capability went |
-| `decisions.md` | The decision ledger |
-| `YYYY-MM-DD-<topic>-design.md` | A dated record of one decision's design, implementation or review, such as data permissions or contract shapes |
-
-`00` keeps to conclusions and reasons; detail lives in the topic records, and where they disagree the topic record wins and `00` is fixed in the same change. Each record states its date, baseline and status: draft, adopted, in progress, implemented or superseded.
-
-## The decision ledger
-
-Every Wow 10 decision is recorded once, in `decisions.md`, under a number, `D6` say, that code comments, records and pull requests cite instead of repeating the argument. A decision is **settled** (with its date and who decided), **open** (with a recommendation), **awaiting evidence** (waiting on a spike's result) or **revoked** (naming what replaced it). Work that depends on an assumption awaiting evidence does not start before the evidence is in. When a decision is settled, the ledger is updated first, then the records it affects.
-
-## Open work and review findings
-
-The records say why; they do not track work. Where the work stands and what is open is on GitHub:
-
-- A **milestone** holds the scope of a release: what closes before it, and what follows it. An open issue with no milestone is unscheduled.
-- An **issue** holds each review finding and each decided but unscheduled item, one item an issue, with its area and severity labels: its place in the code, what happens and when, and what is left to do. A finding is filed before it is assigned, a fix's pull request names its issue, and the issue is closed when it is dealt with.
-
-The directory therefore keeps no progress page, roadmap or review ledger.
-
-## When a change needs a record
-
-- A decision that spans JVM modules or the repository, or changes a public contract, a wire or storage format, or a module boundary, is recorded: a decision in the ledger, its reasoning in the topic record it belongs to.
-- A design for a single TypeScript package or application stays beside it, in its `docs/design/`.
-- A plan, review notes or scratch evidence for one change stays out of the repository: the pull request holds it.
+- Read the [constitution](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/constitution.md) first: the goal, the values and ten articles, above every other document and the code. The [principles](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/principles.md) say what each article asks of code, and the [exceptions](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/exceptions.md) what does not hold yet.
+- The design of a single TypeScript package or application stays beside it, in its `docs/design/`.
+- Open work and review findings are [issues](https://github.com/Ahoo-Wang/Wow/issues), not design pages. [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) says how one is written, and where a design goes before there is code.
 
 [Documentation Governance](./documentation) gives the home of every other kind of document.

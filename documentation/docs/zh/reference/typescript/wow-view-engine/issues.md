@@ -30,7 +30,7 @@ export type IssuePath = (string | number)[];
 
 ## code 是公开面
 
-下面的表就是 `test/surface/issues.txt`——引擎能报的每个 code——连同简体中文目录给它的缺省措辞。改名或删掉一个 code，和删掉一个导出一样是破坏性变更，只出现在次版本里，并写进发布说明；新增一个 code 随时可以。
+下面的表就是 `test/surface/issues.txt`——引擎能报的每个 code——连同简体中文目录给它的缺省措辞。改名或删掉一个 code，和删掉一个导出一样是破坏性变更，从 10.0.0 起只出现在主版本里，并写进发布说明；新增一个 code 随时可以。
 
 这份清单包括 `issue('…')` 直接报出的 code，也包括经辅助函数报出的：`defineView` 的准入发现（`definition.field.undescribed`、`definition.field.unlabelled`、`definition.field.*-wider` 等）、仪表盘点击的警告、失败命令的基码（`view.open.failed` 等）。
 
@@ -120,6 +120,7 @@ export type IssuePath = (string | number)[];
 | `analysis.result.at-limit` | 只显示了前 {limit} 组，可能还有更多未列出。 |
 | `analysis.result.mixed-currency` | {metric}：有的组的记录分属几种货币，这些组的金额加不到一起，不显示；按「{field}」分组可以分开看。 |
 | `analysis.result.more-groups` | 只显示了前 {limit} 组，还有更多未列出。 |
+| `analysis.sort.direction-invalid` | 「{alias}」的排序方向既不是升序也不是降序。 |
 | `analysis.sort.duplicate` | 排序已经按「{alias}」排过了。 |
 | `analysis.sort.metric-unsupported` | 数据源只按维度给分组排序，不能按「{alias}」。 |
 | `analysis.sort.requires-group` | 排序至少需要一个维度。 |
@@ -282,7 +283,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.filter-unknown` | 这个面板点击时要设置的筛选已经不在仪表盘上，点一组会打开追问菜单。 |
 | `dashboard.click.filter-unwired` | 「{filter}」没有接到这个面板，点一组设置不了它，会打开追问菜单。 |
 | `dashboard.click.invalid` | 这个面板的「点击时」设置读不出来，点一组会打开追问菜单。 |
-| `dashboard.click.scope-not-carried` | 点击时要去的视图无法像这块仪表盘这样按 {fields} 限定，打开会看到比仪表盘更多的数据，所以不打开。 |
+| `dashboard.click.scope-not-carried` | 点击时要打开的内容无法像这块仪表盘这样按 {fields} 限定，可能看到比仪表盘更多的数据，所以不打开。 |
 | `dashboard.click.unpressable` | 这个面板没有可点的组（记录视图，或展开了明细项的分析），「点击时」的设置不生效。 |
 | `dashboard.click.url-unknown-field` | 点击时去的地址用到了 {field}，这个面板不按它分组，点一组会打开追问菜单。 |
 | `dashboard.click.url-unsafe` | 点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。 |

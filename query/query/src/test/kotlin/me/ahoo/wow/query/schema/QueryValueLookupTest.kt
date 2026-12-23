@@ -177,6 +177,43 @@ class QueryValueLookupTest {
     }
 
     @Test
+    fun `a response may hold what its schema describes and whatever an open or unknown value holds`() {
+        val closed = objectValue(properties = mapOf("city" to scalar()), declaredNames = setOf("city", "名字"))
+        val open = QueryValueSchema(
+            QueryValueKind.OBJECT,
+            properties = mapOf("city" to scalar(), "closed" to closed),
+            removedNames = setOf("pin"),
+        )
+        val root = objectValue(
+            properties = mapOf(
+                "open" to open,
+                "opens" to array(open),
+                "either" to union(closed, open),
+                "free" to objectValue(),
+                "opaque" to QueryValueSchema(QueryValueKind.UNKNOWN),
+                "map" to objectValue(additionalProperties = closed),
+            ),
+        )
+        fun held(vararg names: String) = root.mayHold(names.toList())
+        // Described, or below what describes nothing of it.
+        held().assert().isTrue()
+        held("open", "city").assert().isTrue()
+        held("open", "door").assert().isTrue()
+        held("opens", "door", "colour").assert().isTrue()
+        held("either", "door").assert().isTrue()
+        held("free", "secret").assert().isTrue()
+        held("opaque", "secret").assert().isTrue()
+        held("map", "home", "city").assert().isTrue()
+        held("open", "closed", "名字").assert().isTrue()
+        // Below a scalar, undeclared in a closed object, or write-only: a read answers none of them.
+        held("open", "city", "name").assert().isFalse()
+        held("open", "closed", "door").assert().isFalse()
+        held("map", "home", "door").assert().isFalse()
+        held("open", "pin").assert().isFalse()
+        held("opens", "pin", "digit").assert().isFalse()
+    }
+
+    @Test
     fun `enumeration visits real nodes with explicit items and map slots`() {
         val leaf = scalar()
         val root = objectValue(

@@ -4,1101 +4,869 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { NEW_BASELINES_RUN, OWN_INPUTS_RUN } from './ci-run.mjs';
 import {
-  ADVISORY_JOBS,
-  apply,
-  details,
-  failedJobs,
-  findIssue,
-  githubClient,
-  isAdvisoryOnlyFailure,
-  issueTitle,
-  JOBS_PER_PAGE,
+  ADVISORY,
+  failedTests,
+  FIRST_NIGHT,
+  GATE,
   LABEL,
-  nextPage,
-  plan,
-  report,
-  reportedRuns,
+  lastNight,
+  LATEST_START,
   sweep,
-  SWEEP_HOURS,
   WORKFLOWS,
 } from './nightly-issues.mjs';
-import { NEW_BASELINES_RUN } from './ci-run.mjs';
 
-const REPOSITORY = 'Ahoo-Wang/Wow';
+/** The sweep of a Tuesday morning. */
+const NOW = Date.parse('2026-12-29T06:30:00Z');
+const NIGHT = '2026-12-28T18:34:00Z';
 const SHA = 'ddb557db7bf0077ca3e5466624eb06909474b7ba';
+const NAMES = {
+  'soak.yml': 'Soak',
+  'ci.yml': 'CI',
+  'migration-rehearsal.yml': 'Migration rehearsal',
+};
 
-const run = (overrides = {}) => ({
-  id: 40969321145,
-  name: 'Soak',
-  event: 'workflow_dispatch',
-  head_branch: 'main',
-  head_sha: SHA,
-  status: 'completed',
-  conclusion: 'failure',
-  run_number: 9,
-  run_attempt: 1,
-  run_started_at: '2026-10-29T22:54:10Z',
-  html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/40969321145',
-  triggering_actor: { login: 'github-actions[bot]' },
+const url = id => `https://github.com/o/r/actions/runs/${id}`;
+const run = (overrides = {}) => {
+  const it = {
+    id: 1,
+    workflow: 'soak.yml',
+    event: 'workflow_dispatch',
+    head_branch: 'main',
+    head_sha: SHA,
+    status: 'completed',
+    conclusion: 'failure',
+    run_number: 9,
+    run_attempt: 1,
+    created_at: NIGHT,
+    ...overrides,
+  };
+  return {
+    name: NAMES[it.workflow] ?? it.workflow,
+    html_url: url(it.id),
+    ...it,
+  };
+};
+const job = (name, conclusion, overrides = {}) => ({
+  id: name,
+  name,
+  conclusion,
+  html_url: `https://job/${name}`,
   ...overrides,
 });
-
-const JOBS = [
-  {
-    name: 'eShop Soak',
-    conclusion: 'failure',
-    html_url:
-      'https://github.com/Ahoo-Wang/Wow/actions/runs/40969321145/job/123781778636',
-  },
-  { name: 'Lint', conclusion: 'success', html_url: 'https://example/lint' },
-  { name: 'Shard 2', conclusion: 'timed_out', html_url: 'https://example/2' },
-  { name: 'Shard 3', conclusion: 'cancelled', html_url: 'https://example/3' },
-  { name: 'Skipped', conclusion: 'skipped', html_url: 'https://example/4' },
-];
-
 const issue = (overrides = {}) => ({
-  number: 5300,
+  number: 5,
   title: 'Nightly: Soak failed',
   state: 'open',
-  labels: [{ name: LABEL }],
+  body: 'It failed.',
+  comments: 1,
   ...overrides,
 });
-
-test('the label and the title are fixed', () => {
-  assert.equal(LABEL, 'nightly-failure');
-  assert.equal(issueTitle('Soak'), 'Nightly: Soak failed');
-  assert.equal(issueTitle('GA end-to-end'), 'Nightly: GA end-to-end failed');
+const comment = (body, overrides = {}) => ({
+  body,
+  author_association: 'OWNER',
+  user: { login: 'someone' },
+  html_url: 'https://comment',
+  ...overrides,
 });
-
-test("a workflow's issue is the open one with the label and its title", () => {
-  const found = issue();
-  assert.equal(findIssue([found], 'Soak'), found);
-  assert.equal(
-    findIssue([issue({ labels: [LABEL] })], 'Soak').number,
-    5300,
-    'a label given by name',
-  );
-  // The oldest when two are open.
-  assert.equal(
-    findIssue([issue({ number: 5301 }), issue({ number: 5300 })], 'Soak')
-      .number,
-    5300,
-  );
-  for (const other of [
-    issue({ state: 'closed' }),
-    issue({ labels: [] }),
-    issue({ labels: [{ name: 'bug' }] }),
-    issue({ title: 'Nightly: CI failed' }),
-    issue({ title: 'Nightly: Soak failed again' }),
-    issue({ pull_request: { url: 'https://example' } }),
-  ])
-    assert.equal(findIssue([other], 'Soak'), null, JSON.stringify(other));
-  assert.equal(findIssue([], 'Soak'), null);
-});
-
-test('failure, timed_out and startup_failure are failed jobs; cancelled and skipped are not', () => {
-  assert.deepEqual(
-    failedJobs([
-      ...JOBS,
-      { name: 'Setup', conclusion: 'startup_failure', html_url: 'x' },
-    ]).map(job => job.name),
-    ['eShop Soak', 'Shard 2', 'Setup'],
-  );
-});
-
-test('a failed run with no open issue opens one with the run, the commit and the failed jobs', () => {
-  const step = plan({
-    run: run(),
-    jobs: JOBS,
-    issues: [],
-    repository: REPOSITORY,
+const report = body =>
+  comment(body, {
+    author_association: 'NONE',
+    user: { login: 'github-actions[bot]' },
   });
-  assert.equal(step.action, 'open');
-  assert.equal(step.title, 'Nightly: Soak failed');
-  assert.match(
-    step.body,
-    /^The nightly run of \*\*Soak\*\* on `main` failed\./,
-  );
-  assert.ok(
-    step.body.includes(
-      '- Run: [Soak #9](https://github.com/Ahoo-Wang/Wow/actions/runs/40969321145) ' +
-        '(attempt 1, 2026-10-29, dispatched by `github-actions[bot]`): `failure`',
-    ),
-    step.body,
-  );
-  assert.ok(
-    step.body.includes(
-      `- Commit: [\`ddb557db7b\`](https://github.com/Ahoo-Wang/Wow/commit/${SHA})`,
-    ),
-  );
-  assert.ok(
-    step.body.includes(
-      '- Failed jobs:\n' +
-        '  - [eShop Soak](https://github.com/Ahoo-Wang/Wow/actions/runs/40969321145/job/123781778636): `failure`\n' +
-        '  - [Shard 2](https://example/2): `timed_out`',
-    ),
-    step.body,
-  );
-  assert.doesNotMatch(step.body, /Lint|Shard 3|Skipped/);
-  assert.match(step.body, /closes this issue/);
-});
+const CAUSE = comment('Cause: the pool closed first.');
 
-test('a failed run comments on the open issue instead of opening another', () => {
-  const step = plan({
-    run: run({ conclusion: 'timed_out', run_attempt: 2 }),
-    jobs: JOBS,
-    issues: [issue(), issue({ number: 5299, title: 'Nightly: CI failed' })],
-    repository: REPOSITORY,
-  });
-  assert.equal(step.action, 'comment');
-  assert.equal(step.number, 5300);
-  assert.match(step.body, /^Failed again\./);
-  assert.match(step.body, /\(attempt 2, .*\): `timed_out`/);
-  assert.match(step.body, /\[eShop Soak\]/);
-});
-
-test('a failed run without failed jobs says so', () => {
-  const text = details({
-    run: run({ conclusion: 'startup_failure' }),
-    jobs: [],
-    repository: REPOSITORY,
-  });
-  assert.match(
-    text,
-    /- Failed jobs: none reported; the run shows why it failed$/,
-  );
-});
-
-test('a green run comments on the open issue and closes it, and does nothing without one', () => {
-  const step = plan({
-    run: run({ conclusion: 'success', run_number: 10 }),
-    jobs: [],
-    issues: [issue()],
-    repository: REPOSITORY,
-  });
-  assert.equal(step.action, 'close');
-  assert.equal(step.number, 5300);
-  assert.match(step.body, /^Passed again; closing\./);
-  assert.match(step.body, /\[Soak #10\]/);
-  assert.doesNotMatch(step.body, /Failed jobs/);
-  assert.equal(
-    plan({
-      run: run({ conclusion: 'success' }),
-      jobs: [],
-      issues: [issue({ title: 'Nightly: CI failed' })],
-      repository: REPOSITORY,
-    }).action,
-    'none',
-  );
-});
-
-test('a cancelled, skipped or otherwise inconclusive run changes nothing', () => {
-  for (const conclusion of [
-    'cancelled',
-    'skipped',
-    'neutral',
-    'action_required',
-    'stale',
-  ]) {
-    const step = plan({
-      run: run({ conclusion }),
-      jobs: JOBS,
-      issues: [issue()],
-      repository: REPOSITORY,
-    });
-    assert.equal(step.action, 'none', conclusion);
-    assert.match(step.reason, new RegExp(`is ${conclusion}$`));
-  }
-  assert.equal(
-    plan({
-      run: run({ status: 'in_progress', conclusion: null }),
-      jobs: [],
-      issues: [issue()],
-      repository: REPOSITORY,
-    }).action,
-    'none',
-  );
-});
-
-test('only a dispatch run on main reports: not a push, a pull request or a release tag', () => {
-  for (const [event, branch] of [
-    ['push', 'main'],
-    ['pull_request', 'main'],
-    ['schedule', 'main'],
-    ['workflow_dispatch', 'v10.0.0-alpha.3'],
-    ['workflow_dispatch', 'claude/feature'],
-  ]) {
-    const step = plan({
-      run: run({ event, head_branch: branch }),
-      jobs: JOBS,
-      issues: [],
-      repository: REPOSITORY,
-    });
-    assert.equal(step.action, 'none', `${event} on ${branch}`);
-    assert.match(step.reason, /not a dispatch on main/);
-  }
-});
-
-/** A client that records its writes. */
-function fakeClient({
-  theRun = run(),
-  jobs = JOBS,
+/**
+ * GitHub as far as a sweep asks it. Each workflow that `runs` leaves out was
+ * green last night. `jobs` holds a run's attempts, by its id, and `logs` those
+ * of the jobs whose runner was not lost.
+ */
+function world({
+  runs = [],
+  jobs = {},
+  logs = {},
+  hung = [],
   issues = [],
-  comments = {},
-  latest = {},
-  label = true,
-  created,
-} = {}) {
-  const calls = [];
-  return {
-    calls,
-    run: async (id, attempt) => {
-      calls.push(['run', id, attempt]);
-      return theRun;
-    },
-    comments: async number => {
-      calls.push(['comments', number]);
-      return comments[number] ?? [];
-    },
-    latestDispatchRun: async (workflow, since) => {
-      calls.push(['latest', workflow, since]);
-      return latest[workflow] ?? null;
-    },
-    jobs: async (id, attempt) => {
-      calls.push(['jobs', id, attempt]);
-      return jobs;
-    },
-    issues: async () => issues,
-    labelExists: async () => label,
-    createLabel: async () => calls.push(['createLabel']),
-    createIssue: async body => {
-      calls.push(['createIssue', body]);
-      return created ?? { number: 5301, labels: [{ name: LABEL }] };
-    },
-    comment: async (number, body) => calls.push(['comment', number, body]),
-    close: async number => calls.push(['close', number]),
-  };
-}
-
-const writes = client =>
-  client.calls.filter(
-    ([name]) => !['run', 'jobs', 'comments', 'latest'].includes(name),
+  comments = [],
+  tip = SHA,
+}) {
+  const given = new Set(
+    runs
+      .filter(({ event }) => event === 'workflow_dispatch')
+      .map(({ workflow }) => workflow),
   );
-
-test('a report opens the issue with the label, creating the label once', async () => {
-  const client = fakeClient({ label: false });
-  const lines = [];
-  const step = await report({
-    client,
-    repository: REPOSITORY,
-    runId: '40969321145',
-    attempt: '1',
-    log: line => lines.push(line),
-  });
-  assert.equal(step.action, 'open');
-  assert.deepEqual(client.calls[0], ['run', '40969321145', '1']);
-  assert.deepEqual(client.calls[1], ['jobs', 40969321145, 1]);
-  assert.deepEqual(
-    writes(client).map(([name]) => name),
-    ['createLabel', 'createIssue'],
-  );
-  const [, created] = writes(client)[1];
-  assert.equal(created.title, 'Nightly: Soak failed');
-  assert.deepEqual(created.labels, [LABEL]);
-  assert.equal(lines.at(-1), 'https://github.com/Ahoo-Wang/Wow/issues/5301');
-
-  const labelled = fakeClient();
-  await report({ client: labelled, repository: REPOSITORY, runId: '1' });
-  assert.deepEqual(
-    writes(labelled).map(([name]) => name),
-    ['createIssue'],
-  );
-});
-
-test('a report comments on the open issue, and a green one comments and closes it', async () => {
-  const failed = fakeClient({ issues: [issue()] });
-  await report({ client: failed, repository: REPOSITORY, runId: '1' });
-  assert.deepEqual(
-    writes(failed).map(([name, number]) => [name, number]),
-    [['comment', 5300]],
-  );
-
-  const green = fakeClient({
-    theRun: run({ conclusion: 'success' }),
-    issues: [issue()],
-  });
-  await report({ client: green, repository: REPOSITORY, runId: '1' });
-  assert.deepEqual(
-    green.calls.map(([name, number]) => [name, number]),
-    [
-      ['run', '1'],
-      ['comment', 5300],
-      ['close', 5300],
-    ],
-    'reads no jobs for a green run',
-  );
-});
-
-test('a cancelled run writes nothing', async () => {
-  const client = fakeClient({
-    theRun: run({ conclusion: 'cancelled' }),
-    issues: [issue()],
-  });
-  const step = await report({ client, repository: REPOSITORY, runId: '1' });
-  assert.equal(step.action, 'none');
-  assert.deepEqual(writes(client), []);
-  assert.ok(!client.calls.some(([name]) => name === 'jobs'));
-});
-
-test('a dry run prints the issue it would open and writes nothing', async () => {
-  const client = fakeClient({ label: false });
-  const lines = [];
-  const step = await report({
-    client,
-    repository: REPOSITORY,
-    runId: '40969321145',
-    dryRun: true,
-    log: line => lines.push(line),
-  });
-  assert.equal(step.action, 'open');
-  assert.deepEqual(writes(client), []);
-  assert.deepEqual(lines.slice(0, 3), [
-    'Soak run 40969321145 failed; opening an issue',
-    'would create the label nightly-failure',
-    'title: Nightly: Soak failed',
-  ]);
-  assert.match(lines[3], /^body:\nThe nightly run of \*\*Soak\*\*/);
-});
-
-test('an issue opened without the label fails the report', async () => {
-  const step = plan({
-    run: run(),
-    jobs: JOBS,
-    issues: [],
-    repository: REPOSITORY,
-  });
-  await assert.rejects(
-    apply(step, fakeClient({ created: { number: 5301, labels: [] } })),
-    /#5301 was opened without nightly-failure/,
-  );
-});
-
-/** A `fetch` that answers from `routes` (`'METHOD path'` → response) and records requests. */
-function fakeFetch(routes) {
-  const requests = [];
-  const request = async (url, init) => {
-    requests.push({ url, ...init });
-    const key = `${init.method} ${url.replace('https://api.github.com/repos/Ahoo-Wang/Wow', '')}`;
-    const { status = 200, body = {}, link } = routes[key] ?? { status: 404 };
+  const every = [
+    ...runs,
+    ...WORKFLOWS.filter(workflow => !given.has(workflow)).map(workflow =>
+      run({ workflow, conclusion: 'success' }),
+    ),
+  ];
+  const answer = path => {
+    const { pathname, searchParams: query } = new URL(path, 'https://api/');
+    const [, second, id, , attempt] = pathname.split('/').slice(4);
+    if (pathname.endsWith('/comments')) return comments;
+    if (pathname.endsWith('/issues'))
+      return query.get('labels') === LABEL && query.get('state') === 'all'
+        ? issues
+        : [];
+    if (pathname.endsWith('/annotations'))
+      return hung.includes(decodeURIComponent(second))
+        ? [{ message: 'The job has exceeded the maximum execution time of 1m' }]
+        : [{ message: 'The operation was canceled.' }];
+    if (pathname.endsWith('/commits'))
+      return Date.parse(query.get('until')) <= NOW ? [{ sha: tip }] : [];
+    if (pathname.endsWith('/jobs')) return { jobs: jobs[id][attempt - 1] };
+    const from = Date.parse(query.get('created')?.replace('>=', '') ?? 0);
     return {
-      ok: status >= 200 && status < 300,
-      status,
-      headers: { get: name => (name === 'link' ? (link ?? null) : null) },
-      json: async () => body,
-      text: async () => JSON.stringify(body),
+      workflow_runs: every.filter(
+        it =>
+          it.workflow === id &&
+          it.event === query.get('event') &&
+          it.head_branch === (query.get('branch') ?? it.head_branch) &&
+          it.status === (query.get('status') ?? it.status) &&
+          Date.parse(it.created_at) >= from,
+      ),
     };
   };
-  return { request, requests };
+  const writes = [];
+  const asked = [];
+  const gh = (...args) => {
+    if (args[0] === 'run') {
+      const [attempt, id] = ['--attempt', '--job'].map(
+        name => args[args.indexOf(name) + 1],
+      );
+      const failed = Object.values(jobs).map(attempts => attempts[attempt - 1]);
+      if (
+        !failed.flat().some(it => it?.id === id && it.conclusion === 'failure')
+      )
+        return 'the log of another attempt';
+      if (logs[id] === undefined)
+        throw new Error(`Command failed: gh\nlog not found: ${id}`);
+      return logs[id];
+    }
+    if (args[0] === 'issue') {
+      writes.push(args.slice(1));
+      return '';
+    }
+    asked.push(args.at(-1));
+    const found = answer(args.at(-1));
+    return JSON.stringify(args.includes('--slurp') ? [found] : found);
+  };
+  return { gh, writes, asked };
 }
 
-test('the client follows the pages, authenticates and reads the label', async () => {
-  const page2 = `https://api.github.com/repositories/1/actions/runs/7/attempts/2/jobs?per_page=${JOBS_PER_PAGE}&page=2`;
-  const { request, requests } = fakeFetch({
-    [`GET /actions/runs/7/attempts/2/jobs?per_page=${JOBS_PER_PAGE}`]: {
-      body: { jobs: [{ name: 'a' }] },
-      link: `<${page2}>; rel="next", <${page2}>; rel="last"`,
-    },
-    [`GET ${page2}`]: { body: { jobs: [{ name: 'b' }] } },
-    'GET /issues?labels=nightly-failure&state=open&per_page=100': {
-      body: [issue()],
-    },
-    'GET /actions/runs/7': { body: run({ id: 7 }) },
-    'GET /actions/runs/7/attempts/2': { body: run({ id: 7, run_attempt: 2 }) },
-    'POST /labels': { status: 422 },
-    'POST /issues/5300/comments': { status: 201, body: { id: 1 } },
-    'PATCH /issues/5300': { body: { state: 'closed' } },
-  });
-  const client = githubClient({ repository: REPOSITORY, token: 't', request });
-  assert.deepEqual(
-    (await client.jobs(7, 2)).map(job => job.name),
-    ['a', 'b'],
-  );
-  assert.equal(requests[0].headers.authorization, 'Bearer t');
-  assert.equal((await client.issues()).length, 1);
-  assert.equal((await client.run(7)).run_attempt, 1);
-  assert.equal((await client.run(7, 2)).run_attempt, 2);
-  assert.equal(await client.labelExists(), false, '404: no label yet');
-  await client.createLabel();
-  await client.comment(5300, 'Passed again; closing.');
-  await client.close(5300);
-  const patch = requests.at(-1);
-  assert.equal(patch.method, 'PATCH');
-  assert.deepEqual(JSON.parse(patch.body), {
-    state: 'closed',
-    state_reason: 'completed',
-  });
-  const label = requests.find(
-    r => r.method === 'POST' && r.url.endsWith('/labels'),
-  );
-  assert.equal(JSON.parse(label.body).name, LABEL);
-  await assert.rejects(
-    client.createIssue({ title: 'x' }),
-    /POST \/issues: 404/,
-  );
-  const anonymous = githubClient({ repository: REPOSITORY, request });
-  await anonymous.run(7);
-  assert.equal(requests.at(-1).headers.authorization, undefined);
-});
-
-test('the client uses a smaller jobs page size and retries transient 5xx on GET only (#8296)', async () => {
-  assert.equal(JOBS_PER_PAGE, 30);
-  const script = readFileSync(
-    new URL('./nightly-issues.mjs', import.meta.url),
-    'utf8',
-  );
-  assert.match(script, /\/jobs\?per_page=\$\{JOBS_PER_PAGE\}/);
-  assert.doesNotMatch(script, /\/jobs\?per_page=100/);
-
-  // Recovers after two transient 502s on GET with exponential backoff.
-  let getAttempts = 0;
-  const delays = [];
-  const logs = [];
-  const retryingClient = githubClient({
-    repository: REPOSITORY,
-    token: 't',
-    request: async () => {
-      getAttempts++;
-      if (getAttempts <= 2) {
-        return {
-          ok: false,
-          status: 502,
-          headers: { get: () => null },
-          json: async () => ({}),
-          text: async () => 'Bad Gateway',
-        };
-      }
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: () => null },
-        json: async () => ({ jobs: [{ name: 'Check (host)' }] }),
-        text: async () => '',
-      };
-    },
-    sleep: async ms => {
-      delays.push(ms);
-    },
-    log: message => logs.push(message),
-    maxAttempts: 4,
-    baseDelayMs: 500,
-  });
-  assert.deepEqual(
-    (await retryingClient.jobs(7, 1)).map(job => job.name),
-    ['Check (host)'],
-  );
-  assert.equal(getAttempts, 3);
-  assert.deepEqual(delays, [500, 1000]);
-  assert.equal(logs.length, 2);
-
-  // Exhausting maxAttempts throws the last 5xx error.
-  let exhausted = 0;
-  const exhaustedDelays = [];
-  const failingClient = githubClient({
-    repository: REPOSITORY,
-    request: async () => {
-      exhausted++;
-      return {
-        ok: false,
-        status: 503,
-        headers: { get: () => null },
-        json: async () => ({}),
-        text: async () => 'Service Unavailable',
-      };
-    },
-    sleep: async ms => {
-      exhaustedDelays.push(ms);
-    },
-    log: () => {},
-    maxAttempts: 3,
-    baseDelayMs: 200,
-  });
-  await assert.rejects(failingClient.run(7), /GET \/actions\/runs\/7: 503/);
-  assert.equal(exhausted, 3);
-  assert.deepEqual(exhaustedDelays, [200, 400]);
-
-  // Non-GET writes (POST) are never retried on 5xx to avoid duplicate issues/comments.
-  let postAttempts = 0;
-  const writeClient = githubClient({
-    repository: REPOSITORY,
-    request: async () => {
-      postAttempts++;
-      return {
-        ok: false,
-        status: 502,
-        headers: { get: () => null },
-        json: async () => ({}),
-        text: async () => 'Bad Gateway',
-      };
-    },
-    sleep: async () => {
-      throw new Error('POST must not sleep');
-    },
-    log: () => {},
-  });
-  await assert.rejects(
-    writeClient.createIssue({ title: 'x' }),
-    /POST \/issues: 502/,
-  );
-  assert.equal(postAttempts, 1);
-});
-
-test('the next page comes from the Link header', () => {
-  assert.equal(nextPage(null), null);
-  assert.equal(nextPage('<https://a?page=5>; rel="last"'), null);
-  assert.equal(
-    nextPage('<https://a?page=1>; rel="prev", <https://a?page=3>; rel="next"'),
-    'https://a?page=3',
-  );
-});
-
-test('the workflow reports every workflow nightly.yml dispatches, with the write permission on its one job', () => {
-  const read = name =>
-    readFileSync(new URL(`../workflows/${name}`, import.meta.url), 'utf8');
-  const nightly = read('nightly.yml');
-  const dispatched = [
-    ...nightly.matchAll(/gh workflow run (\S+\.yml) --ref main/g),
-  ].map(([, file]) => /^name: (.+)$/m.exec(read(file))[1].trim());
-  assert.deepEqual(dispatched, [
-    'Soak',
-    'MongoDB cluster',
-    'GA end-to-end',
-    'TypeScript Storybook Browsers',
-    'CI',
-  ]);
-  // A workflow the nightly dispatches runs on no schedule of its own, which
-  // the sweep would not see (it reads dispatch runs only).
-  for (const [, file] of nightly.matchAll(
-    /gh workflow run (\S+\.yml) --ref main/g,
-  ))
-    assert.ok(
-      !/^ {2}schedule:/m.test(read(file)),
-      `${file} runs on a schedule of its own`,
-    );
-
-  assert.deepEqual(
-    [...nightly.matchAll(/gh workflow run (\S+\.yml) --ref main/g)].map(
-      ([, file]) => file,
-    ),
-    WORKFLOWS,
-    'the sweep watches the workflows nightly.yml dispatches',
+/** What a sweep of that world writes. */
+async function written(about, now = NOW) {
+  const github = world(about);
+  await sweep({ ...github, now, log: () => {} });
+  return github.writes;
+}
+/** The same in short: what it does to which issue. */
+const done = async (about, now) =>
+  (await written(about, now)).map(([verb, ...rest]) =>
+    verb === 'create' ? `create ${rest[3]}` : `${verb} ${rest[0]}`,
   );
 
-  const workflow = read('nightly-issues.yml');
-  const on = /^on:\n {2}workflow_run:\n((?: {4}.+\n)+)/m.exec(workflow)?.[1];
-  assert.ok(on, 'triggered by workflow_run first');
-  const listed = /workflows: \[(.+)\]/
-    .exec(on)[1]
-    .split(',')
-    .map(name => name.trim());
-  assert.deepEqual([...listed].sort(), [...dispatched].sort());
-  assert.match(on, /types: \[completed\]/);
-  assert.match(on, /branches: \[main\]/);
-  // The sweep: on a schedule after the nightly window, and by hand.
-  assert.match(
-    workflow,
-    /^ {2}schedule:\n(?: {4}#.*\n)*(?: {4}- cron: '\d+ \d+ \* \* \*'\n)+/m,
-  );
-  assert.match(workflow, /^ {2}workflow_dispatch:$/m);
-  assert.match(
-    workflow,
-    /if: github\.repository == 'Ahoo-Wang\/Wow' && \(github\.event_name != 'workflow_run' \|\| github\.event\.workflow_run\.event == 'workflow_dispatch'\)/,
-  );
-  assert.match(
-    workflow,
-    /SWEEP: \$\{\{ github\.event_name != 'workflow_run' \}\}/,
-  );
-  assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m);
-  assert.equal(workflow.match(/issues: write/g).length, 1);
-  assert.equal(workflow.match(/actions: read/g).length, 1);
-  assert.match(workflow, /run: node \.github\/scripts\/nightly-issues\.mjs$/m);
-});
+const SOAK = { runs: [run()], jobs: { 1: [[job('eShop Soak', 'failure')]] } };
 
-test('the runs an issue names come from the run links in its body and comments', () => {
-  assert.deepEqual(
-    [
-      ...reportedRuns([
-        '- Run: [Soak #9](https://github.com/Ahoo-Wang/Wow/actions/runs/40969321145) (attempt 1)',
-        'Failed again.\n\n- [Shard](https://github.com/Ahoo-Wang/Wow/actions/runs/41/job/5)',
-        undefined,
-      ]),
-    ],
-    [40969321145, 41],
-  );
-});
-
-test('a failed run the open issue already names, in its body or a comment, changes nothing', () => {
-  const failed = run();
-  const reported = new Set([failed.id]);
-  const step = plan({
-    run: failed,
-    jobs: JOBS,
-    issues: [issue()],
-    repository: REPOSITORY,
-    reported,
-  });
-  assert.equal(step.action, 'none');
-  assert.equal(
-    step.reason,
-    'Soak run 40969321145 failed; already reported on #5300',
-  );
-  // A green run still closes the issue that named its failure.
-  assert.equal(
-    plan({
-      run: run({ conclusion: 'success' }),
-      jobs: [],
-      issues: [issue()],
-      repository: REPOSITORY,
-      reported,
-    }).action,
-    'close',
-  );
-});
-
-const SINCE = '2026-11-01T14:00:00Z';
-const GA = run({
-  id: 41356177755,
-  name: 'GA end-to-end',
-  run_number: 56,
-  html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/41356177755',
-});
-const green = name => run({ id: 1, name, conclusion: 'success' });
-const gaIssue = (overrides = {}) =>
-  issue({ title: 'Nightly: GA end-to-end failed', number: 5310, ...overrides });
-
-test('the sweep opens an issue for a new failure and leaves the green workflows alone', async () => {
-  const client = fakeClient({
-    label: false,
-    latest: {
-      'soak.yml': green('Soak'),
-      'mongo-cluster.yml': green('MongoDB cluster'),
-      'ga-e2e.yml': GA,
-      'typescript-storybook-browsers.yml': green(
-        'TypeScript Storybook Browsers',
-      ),
-      'ci.yml': green('CI'),
-    },
-  });
-  const lines = [];
-  const steps = await sweep({
-    client,
-    repository: REPOSITORY,
-    since: SINCE,
-    log: line => lines.push(line),
-  });
-  assert.deepEqual(
-    client.calls.filter(([name]) => name === 'latest'),
-    WORKFLOWS.map(workflow => ['latest', workflow, SINCE]),
-  );
-  assert.equal(steps['ga-e2e.yml'].action, 'open');
-  assert.equal(steps['ga-e2e.yml'].title, 'Nightly: GA end-to-end failed');
-  assert.deepEqual(
-    [
-      'soak.yml',
-      'mongo-cluster.yml',
-      'typescript-storybook-browsers.yml',
-      'ci.yml',
-    ].map(file => steps[file].action),
-    ['none', 'none', 'none', 'none'],
-  );
-  assert.deepEqual(
-    writes(client).map(([name]) => name),
-    ['createLabel', 'createIssue'],
-  );
-  assert.ok(
-    lines.includes('GA end-to-end run 41356177755 failed; opening an issue'),
-  );
-});
-
-test('the sweep opens the Storybook browsers issue for a failed night of it, dispatched by nightly.yml', async () => {
-  // Dispatched with the GITHUB_TOKEN, as the nightly's every run is: no
-  // workflow_run event, so the sweep is what reports it.
-  const browsers = run({
-    id: 46174131057,
-    name: 'TypeScript Storybook Browsers',
-    run_number: 80,
-    html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/46174131057',
-  });
-  const client = fakeClient({
-    latest: {
-      'soak.yml': green('Soak'),
-      'mongo-cluster.yml': green('MongoDB cluster'),
-      'ga-e2e.yml': green('GA end-to-end'),
-      'typescript-storybook-browsers.yml': browsers,
-      'ci.yml': green('CI'),
-    },
-    jobs: [
-      {
-        name: 'Storybook interactions (firefox, 2/2)',
-        conclusion: 'failure',
-        html_url:
-          'https://github.com/Ahoo-Wang/Wow/actions/runs/46174131057/job/141068884492',
-      },
-      {
-        name: 'Storybook interactions (webkit, 2/4)',
-        conclusion: 'success',
-        html_url: 'https://example/webkit-2',
-      },
-    ],
-  });
-  const lines = [];
-  const steps = await sweep({
-    client,
-    repository: REPOSITORY,
-    since: SINCE,
-    log: line => lines.push(line),
-  });
-  const step = steps['typescript-storybook-browsers.yml'];
-  assert.equal(step.action, 'open');
-  assert.equal(step.title, 'Nightly: TypeScript Storybook Browsers failed');
-  const [, created] = writes(client).find(([name]) => name === 'createIssue');
-  assert.match(created.body, /Storybook interactions \(firefox, 2\/2\)/);
-  assert.doesNotMatch(created.body, /webkit, 2\/4/);
-  assert.ok(
-    lines.includes(
-      'TypeScript Storybook Browsers run 46174131057 failed; opening an issue',
-    ),
-  );
-});
-
-test('the sweep does not report a failure twice: not one it reported, nor one workflow_run reported', async () => {
-  // The issue's body names the run: workflow_run (or an earlier sweep) opened it.
-  const opened = fakeClient({
-    latest: { 'ga-e2e.yml': GA },
-    issues: [
-      gaIssue({
-        body: `The nightly run of **GA end-to-end** on \`main\` failed.\n\n- Run: [GA end-to-end #56](${GA.html_url})`,
-      }),
-    ],
-  });
-  const steps = await sweep({
-    client: opened,
-    repository: REPOSITORY,
-    workflows: ['ga-e2e.yml'],
-    since: SINCE,
-  });
-  assert.equal(steps['ga-e2e.yml'].action, 'none');
-  assert.deepEqual(writes(opened), []);
-
-  // A comment names it: a later failure the issue already took.
-  const commented = fakeClient({
-    latest: { 'ga-e2e.yml': GA },
-    issues: [
-      gaIssue({
-        body: 'The nightly run failed.\n\n- Run: [#55](https://github.com/Ahoo-Wang/Wow/actions/runs/41245180813)',
-      }),
-    ],
-    comments: {
-      5310: [
-        { body: `Failed again.\n\n- Run: [GA end-to-end #56](${GA.html_url})` },
+test('a failed nightly opens an issue that names the run and the jobs that failed', async () => {
+  const [[verb, ...args], ...others] = await written({
+    runs: [run()],
+    jobs: {
+      1: [
+        [
+          job('eShop Soak', 'failure'),
+          job('@me](x) Shard', 'timed_out', { html_url: 'https://job/2' }),
+          job('Lint', 'success'),
+          job('Skipped', 'skipped'),
+        ],
       ],
     },
   });
-  await sweep({
-    client: commented,
-    repository: REPOSITORY,
-    workflows: ['ga-e2e.yml'],
-    since: SINCE,
-  });
-  assert.deepEqual(writes(commented), []);
-  assert.deepEqual(
-    commented.calls.find(([name]) => name === 'comments'),
-    ['comments', 5310],
-  );
-
-  // A failure the issue does not name yet is commented once.
-  const later = fakeClient({
-    latest: { 'ga-e2e.yml': GA },
-    issues: [
-      gaIssue({
-        body: '- Run: [#55](https://github.com/Ahoo-Wang/Wow/actions/runs/41245180813)',
-      }),
-    ],
-  });
-  await sweep({
-    client: later,
-    repository: REPOSITORY,
-    workflows: ['ga-e2e.yml'],
-    since: SINCE,
-  });
-  assert.deepEqual(
-    writes(later).map(([name, number]) => [name, number]),
-    [['comment', 5310]],
-  );
+  assert.equal(verb, 'create');
+  assert.deepEqual(others, []);
+  assert.deepEqual(args.slice(0, 5), [
+    ...['--label', 'nightly-failure'],
+    ...['--title', 'Nightly: Soak failed', '--body'],
+  ]);
+  assert.deepEqual(args[5].split('\n').slice(0, 3), [
+    `- [eShop Soak](https://job/eShop Soak), attempt 1 of [Soak #9](${url(1)}), 2026-12-28, ${SHA}`,
+    `- [me(x) Shard](https://job/2), attempt 1 of [Soak #9](${url(1)}), 2026-12-28, ${SHA}`,
+    '',
+  ]);
+  assert.match(args[5], /in a comment that starts with `Cause:`/);
 });
 
-test('a manual dispatch reported by workflow_run and then seen by the sweep stays one report', async () => {
-  const issues = [];
-  const client = fakeClient({ theRun: GA, latest: { 'ga-e2e.yml': GA } });
-  client.createIssue = async body => {
-    client.calls.push(['createIssue', body]);
-    const opened = {
-      number: 5310,
-      state: 'open',
-      labels: [{ name: LABEL }],
-      ...body,
-    };
-    issues.push(opened);
-    return opened;
-  };
-  client.issues = async () => issues;
-  await report({ client, repository: REPOSITORY, runId: String(GA.id) });
-  await sweep({
-    client,
-    repository: REPOSITORY,
-    workflows: ['ga-e2e.yml'],
-    since: SINCE,
-  });
-  assert.deepEqual(
-    writes(client).map(([name]) => name),
-    ['createIssue'],
-  );
-});
-
-test('the sweep closes the open issue on a pass, and does nothing on a pass without one', async () => {
-  const closing = fakeClient({
-    latest: {
-      'ga-e2e.yml': run({ ...GA, id: 41400000000, conclusion: 'success' }),
-    },
-    issues: [gaIssue()],
-  });
-  const steps = await sweep({
-    client: closing,
-    repository: REPOSITORY,
-    workflows: ['ga-e2e.yml'],
-    since: SINCE,
-  });
-  assert.equal(steps['ga-e2e.yml'].action, 'close');
-  assert.deepEqual(
-    writes(closing).map(([name, number]) => [name, number]),
+test('a failure comments on the issue, or opens it again, and is reported once', async () => {
+  const named = `Failed again.\n\n- [x](y) of [Soak #9](${url(1)}), and so on`;
+  const closed = closed_at => issue({ state: 'closed', closed_at });
+  for (const [what, about, expected] of [
+    ['new to the open issue', { issues: [issue()] }, ['comment 5']],
+    ['named in its body', { issues: [issue({ body: named })] }, []],
     [
-      ['comment', 5310],
-      ['close', 5310],
+      'named in a report',
+      { issues: [issue()], comments: [report(named), CAUSE] },
+      [],
     ],
-  );
-
-  const quiet = fakeClient({ latest: { 'ci.yml': green('CI') } });
-  const quietSteps = await sweep({
-    client: quiet,
-    repository: REPOSITORY,
-    workflows: ['ci.yml'],
-    since: SINCE,
-  });
-  assert.equal(quietSteps['ci.yml'].action, 'none');
-  assert.deepEqual(writes(quiet), []);
+    [
+      'named by someone else',
+      { issues: [issue()], comments: [comment(named)] },
+      ['comment 5'],
+    ],
+    [
+      'after it was closed',
+      { issues: [closed('2026-12-28T18:00:00Z')] },
+      ['reopen 5', 'comment 5'],
+    ],
+    [
+      'begun before it was closed',
+      { issues: [closed('2026-12-28T19:00:00Z')] },
+      [],
+    ],
+    [
+      'the open issue before a closed one',
+      { issues: [closed('2026-12-01T00:00:00Z'), issue({ number: 6 })] },
+      ['comment 6'],
+    ],
+    [
+      'another workflow has an issue',
+      { issues: [issue({ title: 'Nightly: CI failed' })] },
+      ['create Nightly: Soak failed'],
+    ],
+  ])
+    assert.deepEqual(await done({ ...SOAK, ...about }), expected, what);
 });
 
-test('the sweep logs a workflow without a run in the window and goes on', async () => {
-  const client = fakeClient({ latest: { 'ci.yml': green('CI') } });
-  const lines = [];
-  const steps = await sweep({
-    client,
-    repository: REPOSITORY,
-    workflows: ['soak.yml', 'ci.yml'],
-    since: SINCE,
-    log: line => lines.push(line),
-  });
-  assert.equal(steps['soak.yml'], null);
-  assert.equal(steps['ci.yml'].action, 'none');
-  assert.equal(
-    lines[0],
-    `soak.yml: no completed dispatch run on main since ${SINCE}`,
-  );
-  assert.deepEqual(writes(client), []);
-  assert.equal(SWEEP_HOURS, 36);
-});
-
-test("the client reads an issue's comments and a workflow's latest completed dispatch run on main", async () => {
-  const runs = `GET /actions/workflows/ga-e2e.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${encodeURIComponent(`>=${SINCE}`)}&per_page=30`;
-  const { request, requests } = fakeFetch({
-    'GET /issues/5310/comments?per_page=100': { body: [{ body: 'a' }] },
-    [runs]: { body: { workflow_runs: [GA] } },
-    'GET /actions/workflows/soak.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=%3E%3D2026-11-01T14%3A00%3A00Z&per_page=30':
-      { body: { workflow_runs: [] } },
-  });
-  const client = githubClient({ repository: REPOSITORY, token: 't', request });
-  assert.deepEqual(
-    (await client.comments(5310)).map(comment => comment.body),
-    ['a'],
-  );
-  assert.equal((await client.latestDispatchRun('ga-e2e.yml', SINCE)).id, GA.id);
-  assert.equal(await client.latestDispatchRun('soak.yml', SINCE), null);
-  assert.equal(requests.length, 3);
-});
-
-test('a run that took new screenshot baselines is no nightly: the sweep passes over it, and it closes nothing', async () => {
-  const baselines = {
-    ...green('CI'),
-    id: GA.id + 1,
-    display_title: NEW_BASELINES_RUN,
-  };
-  const { request } = fakeFetch({
-    [`GET /actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&created=${encodeURIComponent(`>=${SINCE}`)}&per_page=30`]:
-      { body: { workflow_runs: [baselines, green('CI')] } },
-  });
-  const client = githubClient({ repository: REPOSITORY, token: 't', request });
-  assert.equal(
-    (await client.latestDispatchRun('ci.yml', SINCE)).id,
-    green('CI').id,
-  );
-  const step = plan({
-    run: baselines,
-    jobs: [],
-    issues: [issue({ number: 9682, title: 'Nightly: CI failed' })],
-    repository: REPOSITORY,
-  });
-  assert.equal(step.action, 'none');
-  assert.match(step.reason, /took new screenshot baselines/);
-});
-
-test('CI runs failing only in advisory Coverage trend with ci-gate passing count as green (#8814)', async () => {
-  const ciRun = run({
-    id: 50069578621,
-    name: 'CI',
-    run_number: 200,
-    conclusion: 'failure',
-    html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/50069578621',
-  });
-  const ciIssue = issue({ number: 9682, title: 'Nightly: CI failed' });
-  const advisoryOnlyJobs = [
-    {
-      name: 'Check (runtime)',
-      conclusion: 'success',
-      html_url: 'https://example/1',
-    },
-    {
-      name: 'ci-gate',
-      conclusion: 'success',
-      html_url: 'https://example/gate',
-    },
-    {
-      name: 'Coverage trend',
-      conclusion: 'failure',
-      html_url: 'https://example/trend',
-    },
-  ];
-  assert.equal(isAdvisoryOnlyFailure(ciRun, advisoryOnlyJobs), true);
-
-  // Without an open issue, advisory-only failure opens nothing.
-  const quiet = plan({
-    run: ciRun,
-    jobs: advisoryOnlyJobs,
-    issues: [],
-    repository: REPOSITORY,
-  });
-  assert.equal(quiet.action, 'none');
+test('green closes an issue only when someone who may write named the cause after the last failure', async () => {
+  const again = report('Failed again.');
+  for (const [comments, closes] of [
+    [[CAUSE], true],
+    [[again, comment('Looked at it.\n\n**Root cause:** #8793')], true],
+    [[comment('Cause: a 429', { author_association: 'COLLABORATOR' })], true],
+    [[comment('Cause：连接池先关了')], true],
+    [[comment('Failed again on my machine.\nCause: the clock')], true],
+    // Not a report: anyone could keep the issue open that way.
+    [[CAUSE, comment('Failed again', { author_association: 'NONE' })], true],
+    [[CAUSE, again], false],
+    [[comment('Cause: x', { author_association: 'NONE' })], false],
+    [[comment('Cause: x', { author_association: 'CONTRIBUTOR' })], false],
+    ...[
+      'Cause: unknown',
+      '**Cause:** not sure',
+      'Cause: n/a',
+      'cause: flaky test',
+      'Cause: ?',
+      'Cause: <what>',
+      'Cause:',
+      'I will look for the cause: tomorrow.',
+    ].map(body => [[comment(body)], false]),
+  ])
+    assert.deepEqual(
+      await done({ issues: [issue({ comments: 9 })], comments }),
+      closes ? ['close 5'] : [],
+      comments.at(-1).body,
+    );
+  const [close] = await written({ issues: [issue()], comments: [CAUSE] });
   assert.match(
-    quiet.reason,
-    /passed \(Coverage trend advisory only\); no open issue/,
+    close[3],
+    /^Passed again, and https:\/\/comment names the cause/,
   );
+  // An issue without a comment names none, and is not read.
+  const quiet = world({ issues: [issue({ comments: 0 })] });
+  await sweep({ ...quiet, now: NOW, log: () => {} });
+  assert.ok(!quiet.asked.some(path => path.includes('/comments')));
+});
 
-  // With an open issue, advisory-only failure closes it.
-  const closing = plan({
-    run: ciRun,
-    jobs: advisoryOnlyJobs,
-    issues: [ciIssue],
-    repository: REPOSITORY,
-  });
-  assert.equal(closing.action, 'close');
-  assert.equal(closing.number, 9682);
-  assert.match(
-    closing.body,
-    /^Passed again \(Coverage trend advisory only\); closing\./,
-  );
-
-  // End-to-end through sweep(): reads jobs for the failed run and closes the open CI issue.
-  const client = fakeClient({
-    latest: { 'ci.yml': ciRun },
-    jobs: advisoryOnlyJobs,
-    issues: [ciIssue],
-  });
-  const steps = await sweep({
-    client,
-    repository: REPOSITORY,
-    workflows: ['ci.yml'],
-    since: SINCE,
-  });
-  assert.equal(steps['ci.yml'].action, 'close');
+test('a nightly that passed only on a re-run was red', async () => {
+  const about = {
+    // GitHub's list keeps the time of the first attempt.
+    runs: [run({ conclusion: 'success', run_attempt: 2 })],
+    jobs: {
+      1: [[job('eShop Soak', 'failure')], [job('eShop Soak', 'success')]],
+    },
+  };
+  assert.deepEqual(await done(about), ['create Nightly: Soak failed']);
+  const named = issue({ body: `[Soak #9](${url(1)})` });
   assert.deepEqual(
-    writes(client).map(([name, number]) => [name, number]),
-    [
-      ['comment', 9682],
-      ['close', 9682],
-    ],
-  );
-
-  // Real failures alongside Coverage trend, missing/skipped ci-gate, or empty jobs still fail.
-  for (const failingJobs of [
-    [
-      {
-        name: 'Check (runtime) / JDK 21',
-        conclusion: 'failure',
-        html_url: 'https://example/rt',
-      },
-      {
-        name: 'ci-gate',
-        conclusion: 'failure',
-        html_url: 'https://example/gate',
-      },
-      {
-        name: 'Coverage trend',
-        conclusion: 'failure',
-        html_url: 'https://example/trend',
-      },
-    ],
-    [
-      {
-        name: 'ci-gate',
-        conclusion: 'skipped',
-        html_url: 'https://example/gate',
-      },
-      {
-        name: 'Coverage trend',
-        conclusion: 'failure',
-        html_url: 'https://example/trend',
-      },
-    ],
+    await done({ ...about, issues: [named], comments: [CAUSE] }),
     [],
-  ]) {
-    assert.equal(isAdvisoryOnlyFailure(ciRun, failingJobs), false);
-    assert.equal(
-      plan({
-        run: ciRun,
-        jobs: failingJobs,
-        issues: [],
-        repository: REPOSITORY,
-      }).action,
-      'open',
+  );
+});
+
+test('a failure that a green run followed before the sweep is reported', async () => {
+  const about = {
+    ...SOAK,
+    runs: [run({ id: 2, conclusion: 'success', run_number: 10 }), run()],
+  };
+  assert.deepEqual(await done(about), ['create Nightly: Soak failed']);
+  const named = issue({ body: `[Soak #9](${url(1)})` });
+  assert.deepEqual(
+    await done({ ...about, issues: [named], comments: [CAUSE] }),
+    ['close 5'],
+  );
+});
+
+test('a nightly that was stopped at its time limit was red, whether or not main had moved', async () => {
+  const stopped = [job('Lint', 'success'), job('eShop Soak', 'cancelled')];
+  const about = {
+    runs: [
+      run({ conclusion: 'cancelled' }),
+      run({ id: 7, conclusion: 'success', created_at: '2026-12-27T18:34:00Z' }),
+    ],
+    jobs: { 1: [stopped] },
+    hung: ['eShop Soak'],
+  };
+  for (const tip of [SHA, 'newer']) {
+    const [[, ...create], ...others] = await written({ ...about, tip });
+    assert.deepEqual(others, []);
+    assert.equal(create[3], 'Nightly: Soak failed');
+    assert.match(
+      create[5],
+      /^- \[eShop Soak\].*, stopped at its time limit, 2026-12-28, \w+\n\n/,
     );
   }
-
-  // Non-CI workflows have no advisory job exemption.
-  assert.equal(
-    isAdvisoryOnlyFailure(run({ name: 'Soak' }), advisoryOnlyJobs),
-    false,
+  const named = issue({ body: `[Soak #9](${url(1)})` });
+  assert.deepEqual(
+    await done({ ...about, issues: [named], comments: [CAUSE] }),
+    [],
+    'the green run before it closes nothing',
   );
+  assert.deepEqual(await done({ ...about, hung: [] }), [], 'stopped by hand');
+});
 
-  // Guardrail: ADVISORY_JOBS.CI names the real gate and advisory job in ci.yml.
-  const ciWorkflow = readFileSync(
-    new URL('../workflows/ci.yml', import.meta.url),
-    'utf8',
-  );
+test('a full run of CI is green without its advisory job, and red without a job to blame (#8814)', async () => {
+  for (const [jobs, red] of [
+    [[job(ADVISORY, 'failure'), job(GATE, 'success')], false],
+    [
+      [
+        job(ADVISORY, 'failure'),
+        job('Check (host)', 'failure'),
+        job(GATE, 'failure'),
+      ],
+      true,
+    ],
+    [[job(GATE, 'failure')], true],
+    [[], true],
+  ]) {
+    const [first] = await written({
+      runs: [run({ workflow: 'ci.yml' })],
+      jobs: { 1: [jobs] },
+    });
+    assert.equal(first?.[4], red ? 'Nightly: CI failed' : undefined);
+    if (red) assert.doesNotMatch(first[6], /ci-gate|Coverage/);
+  }
+  const ci = workflowFile('ci.yml');
+  for (const name of [ADVISORY, GATE])
+    assert.match(ci, new RegExp(`^ {4}name: ${name}$`, 'm'));
+});
+
+test('a night is judged eleven hours after it began, a weekly one from Saturday to Saturday', () => {
+  for (const [now, workflow, night] of [
+    ['2026-12-29T01:30:00Z', 'soak.yml', '2026-12-27T18:30:00Z'],
+    ['2026-12-29T06:30:00Z', 'soak.yml', '2026-12-28T18:30:00Z'],
+    ['2026-12-29T06:30:00Z', 'migration-rehearsal.yml', '2026-12-26T18:30:00Z'],
+    ['2027-01-03T05:29:00Z', 'migration-rehearsal.yml', '2026-12-26T18:30:00Z'],
+    ['2027-01-03T06:30:00Z', 'migration-rehearsal.yml', '2027-01-02T18:30:00Z'],
+  ])
+    assert.equal(
+      new Date(lastNight(Date.parse(now), workflow)).toISOString(),
+      night.replace('Z', '.000Z'),
+      `${workflow} at ${now}`,
+    );
+});
+
+test('a night that left no finished run though main had moved was red', async () => {
+  const before = run({
+    id: 7,
+    conclusion: 'success',
+    created_at: '2026-12-27T18:34:00Z',
+  });
+  const missed = { runs: [before], tip: 'newer' };
+  const [create] = await written(missed);
+  assert.equal(create[4], 'Nightly: Soak failed');
   assert.match(
-    ciWorkflow,
-    new RegExp(`^ {4}name: ${ADVISORY_JOBS.CI.gate}$`, 'm'),
+    create[6],
+    /^- No run finished in the night of 2026-12-28, .*`gh workflow run soak\.yml --ref main`$/m,
   );
-  for (const name of ADVISORY_JOBS.CI.advisory)
-    assert.match(ciWorkflow, new RegExp(`^ {4}name: ${name}$`, 'm'));
+  const body = 'No run finished in the night of 2026-12-28';
+  const opened = ['create Nightly: Soak failed'];
+  for (const [what, about, expected, now] of [
+    [
+      'cancelled',
+      {
+        runs: [run({ conclusion: 'cancelled' }), before],
+        jobs: { 1: [[job('eShop Soak', 'cancelled')]] },
+        tip: 'newer',
+      },
+      opened,
+    ],
+    [
+      'still under way',
+      { runs: [run({ status: 'in_progress' }), before], tip: 'newer' },
+      opened,
+    ],
+    ...[NEW_BASELINES_RUN, OWN_INPUTS_RUN].map(display_title => [
+      `only a "${display_title}"`,
+      {
+        runs: [run({ conclusion: 'success', display_title }), before],
+        tip: 'newer',
+      },
+      opened,
+    ]),
+    ['main did not move', { runs: [before] }, []],
+    ['at 01:30 it may still come', missed, [], NOW - 5 * 3_600_000],
+    ['reported', { ...missed, issues: [issue({ body })] }, []],
+    [
+      'the issue was closed that morning',
+      {
+        ...missed,
+        issues: [issue({ state: 'closed', closed_at: '2026-12-29T01:31:00Z' })],
+      },
+      ['reopen 5', 'comment 5'],
+    ],
+    [
+      'the green run before it closes nothing',
+      { ...missed, issues: [issue({ body })], comments: [CAUSE] },
+      [],
+    ],
+    [
+      'the weekly one',
+      {
+        runs: [
+          run({
+            workflow: 'migration-rehearsal.yml',
+            conclusion: 'success',
+            created_at: '2026-12-22T09:00:00Z',
+          }),
+        ],
+        tip: 'newer',
+      },
+      ['create Nightly: Migration rehearsal failed'],
+    ],
+    [
+      'no night is judged before the first one',
+      {
+        runs: [
+          run({ conclusion: 'success', created_at: '2026-12-20T18:34:00Z' }),
+        ],
+        tip: 'newer',
+      },
+      [],
+      Date.parse('2026-12-26T06:30:00Z'),
+    ],
+  ])
+    assert.deepEqual(await done(about, now), expected, what);
+});
+
+/** A log as gh hands it out: before each line the job, the step and the time. */
+const logged = (...lines) =>
+  lines
+    .map(line => `Check (host)\tTest\t2026-12-21T10:04:45.1234567Z ${line}\r\n`)
+    .join('');
+
+test('a failed test has the name that stays the same from run to run', () => {
+  // The lines are those of ci.yml's jobs, from 2026-12-12 to 2026-12-22.
+  for (const [line, name] of [
+    [
+      'ManualRunDueSlotTickTest > a due-slot manual run ticks cleanly (#9026)() FAILED',
+      'ManualRunDueSlotTickTest > a due-slot manual run ticks cleanly (#9026)',
+    ],
+    [
+      'DnsLookupFailureTest > a lookup that fails should keep the targets(Row) > a failure without a message is named by its type FAILED',
+      'DnsLookupFailureTest > a lookup that fails should keep the targets',
+    ],
+    [
+      'OrderTest > when paid > ships it() FAILED',
+      'OrderTest > when paid > ships it',
+    ],
+    [
+      'EshopOrderFlowTest > initializationError FAILED',
+      'EshopOrderFlowTest > initializationError',
+    ],
+    [
+      ' \u001b[31mFAIL\u001b[39m  src/pages/ShopPage.test.tsx > the shop (#9107) > offers the add',
+      'src/pages/ShopPage.test.tsx > the shop (#9107) > offers the add',
+    ],
+    [
+      ' ^[[31mFAIL^[[39m  src/a.test.ts > as newer versions of gh print a colour',
+      'src/a.test.ts > as newer versions of gh print a colour',
+    ],
+    [
+      ' FAIL   storybook (chromium)  stories/view-engine/RecordWorkbenchTable.test.stories.tsx > Cell Family',
+      'stories/view-engine/RecordWorkbenchTable.test.stories.tsx > Cell Family',
+    ],
+    [
+      'typescript/wow-generator test:  FAIL  test/probes/manifestTypes.test.ts > Manifest clients > types every kind of schema',
+      'test/probes/manifestTypes.test.ts > Manifest clients > types every kind of schema',
+    ],
+    [
+      ' FAIL  test/dsl/descriptor.test.ts [ test/dsl/descriptor.test.ts ]',
+      'test/dsl/descriptor.test.ts',
+    ],
+    [
+      '  1) e2e/shop.spec.ts:67:1 › the shop end to end › a declined payment ends the chain ─────────',
+      'e2e/shop.spec.ts > the shop end to end > a declined payment ends the chain',
+    ],
+    [
+      '  2) [chromium] › e2e/ops.spec.ts:9:3 › parks',
+      'e2e/ops.spec.ts > parks',
+    ],
+  ])
+    // Gradle runs a failed test again and prints it each time.
+    assert.deepEqual(failedTests(logged(line, '', line)), [name]);
+  assert.deepEqual(
+    failedTests(
+      logged(
+        '✖ the repository holds (512.233414ms)',
+        '✖ failing tests:',
+        '',
+        'test at .github/scripts/repo-hygiene.test.mjs:251:1',
+        '✖ the repository holds (512.233414ms)',
+      ),
+    ),
+    ['.github/scripts/repo-hygiene.test.mjs > the repository holds'],
+  );
+  assert.deepEqual(
+    failedTests(
+      logged(
+        '> Task :runtime:test FAILED',
+        "Execution failed for task ':runtime:test'.",
+        'BUILD FAILED in 6m 20s',
+        '3466 tests completed, 1 failed, 1 skipped',
+        'OrderTest > ships it() SKIPPED',
+        ' ❯ src/pages/ShopPage.test.tsx (18 tests | 1 failed) 2248ms',
+        ' Test Files  1 failed | 14 passed (15)',
+        '     × offers the add once the stock is read 1045ms',
+        '    Error: expect(locator).toBeVisible() failed',
+        'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ahoo-wang/wow-client@10.0.0 test: `vitest run`',
+        'src/a.ts(113,5): error TS2345: Argument of type',
+      ),
+    ),
+    [],
+  );
+});
+
+const ci = overrides =>
+  run({ workflow: 'ci.yml', event: 'push', ...overrides });
+const pull = overrides =>
+  ci({
+    event: 'pull_request',
+    head_branch: 'fix/x',
+    conclusion: 'success',
+    run_attempt: 2,
+    ...overrides,
+  });
+const HOST = job('Check (host)', 'failure');
+const PASSED = job('Check (host)', 'success');
+const A = logged('ATest > a() FAILED');
+
+test('a test opens an issue when it was red on main, or passed only on a re-run', async () => {
+  const opened = ['create Failing test: ATest > a'];
+  for (const [what, runs, jobs, expected] of [
+    ['a push to main', [ci()], [[HOST]], opened],
+    [
+      'one the next push cancelled',
+      [ci({ conclusion: 'cancelled' })],
+      [[HOST, job('Lint', 'cancelled')]],
+      opened,
+    ],
+    [
+      'the nightly',
+      [ci({ event: 'workflow_dispatch' })],
+      [[HOST]],
+      ['create Nightly: CI failed', ...opened],
+    ],
+    ['another branch', [ci({ head_branch: 'release-10.0' })], [[HOST]], []],
+    ['a pull request, re-run', [pull()], [[HOST], [PASSED]], opened],
+    [
+      'one that never passed',
+      [pull({ conclusion: 'failure' })],
+      [[HOST], [HOST]],
+      [],
+    ],
+    [
+      'one where only another job passed later',
+      [pull()],
+      [[HOST], [job('Lint', 'success')]],
+      [],
+    ],
+    ['one still under way', [pull({ status: 'in_progress' })], [[HOST]], []],
+    [
+      'one 35 hours ago',
+      [pull({ created_at: '2026-12-27T19:31:00Z' })],
+      [[HOST], [PASSED]],
+      opened,
+    ],
+    [
+      'one a day and a half ago',
+      [pull({ created_at: '2026-12-27T18:00:00Z' })],
+      [[HOST], [PASSED]],
+      [],
+    ],
+  ])
+    assert.deepEqual(
+      await done({ runs, jobs: { 1: jobs }, logs: { [HOST.id]: A } }),
+      expected,
+      what,
+    );
+});
+
+test('a test has one issue, however many runs it failed in', async () => {
+  const about = {
+    runs: [ci(), pull({ id: 2, run_number: 10 })],
+    jobs: { 1: [[HOST]], 2: [[HOST], [PASSED]] },
+    logs: { [HOST.id]: A },
+  };
+  const [create, ...others] = await written(about);
+  assert.deepEqual(others, []);
+  assert.deepEqual(create[6].match(/runs\/\d+/g), ['runs/1', 'runs/2']);
+  assert.match(create[6], /\[CI #10\].*, passed on a re-run, 2026-12-28/);
+  const known = issue({
+    title: 'Failing test: ATest > a',
+    body: `[CI #9](${url(1)})`,
+  });
+  const [added] = await written({
+    ...about,
+    issues: [known],
+    comments: [CAUSE],
+  });
+  assert.deepEqual(added.slice(0, 2), ['comment', '5']);
+  assert.deepEqual(added[3].match(/runs\/\d+/g), ['runs/2']);
+  // A failure of yesterday's is no green, reported or not.
+  const both = { ...known, body: `${known.body} [CI #10](${url(2)})` };
+  assert.deepEqual(
+    await done({ ...about, issues: [both], comments: [CAUSE] }),
+    [],
+  );
+  // Not met again, it closes once the cause is named.
+  assert.deepEqual(await done({ issues: [known], comments: [CAUSE] }), [
+    'close 5',
+  ]);
+});
+
+test('the sweep finds the issue that CONTRIBUTING.md has a person file', async () => {
+  const [, title, label] =
+    /as `([^`]+)`, in the log's words and labelled `([^`]+)`/.exec(
+      readFileSync(new URL('../../CONTRIBUTING.md', import.meta.url), 'utf8'),
+    );
+  assert.equal(label, LABEL);
+  const filed = issue({
+    title: title.replace('<class or file>', 'ATest').replace('<test>', 'a'),
+    state: 'closed',
+    closed_at: '2026-12-28T20:00:00Z',
+  });
+  const about = {
+    runs: [pull()],
+    jobs: { 1: [[HOST], [PASSED]] },
+    logs: { [HOST.id]: A },
+    issues: [filed],
+  };
+  assert.deepEqual(await done(about), []);
+  about.runs = [pull({ created_at: '2026-12-28T21:00:00Z' })];
+  assert.deepEqual(await done(about), ['reopen 5', 'comment 5']);
+});
+
+test('a push to main is asked for a job that hung, but not for those the next push cancelled', async () => {
+  const at = time => ({ completed_at: `2026-12-28T${time}Z` });
+  const hung = job('Check (host)', 'cancelled', at('18:55:00'));
+  const github = world({
+    runs: [
+      ci({ id: 2, status: 'in_progress', created_at: '2026-12-28T18:55:01Z' }),
+      ci({ conclusion: 'cancelled' }),
+    ],
+    jobs: {
+      1: [
+        [hung, job('Lint', 'cancelled', at('18:55:03')), job(GATE, 'failure')],
+      ],
+    },
+    hung: ['Check (host)', 'Lint'],
+  });
+  await sweep({ ...github, now: NOW, log: () => {} });
+  assert.deepEqual(
+    github.writes.map(([verb, , , , title]) => [verb, title]),
+    [['create', 'Failing test: the job Check (host)']],
+  );
+  assert.equal(
+    github.asked.filter(path => path.endsWith('/annotations')).length,
+    1,
+  );
+});
+
+test('a job that hung, or that names many tests, has one issue, and one that names none has none', async () => {
+  const stopped = job('Check (host)', 'cancelled');
+  const many = count =>
+    logged(...Array.from({ length: count }, (_, n) => `T > t${n}() FAILED`));
+  for (const [what, about, expected] of [
+    [
+      'stopped at its time limit',
+      { jobs: { 1: [[stopped], [PASSED]] }, hung: ['Check (host)'] },
+      ['create Failing test: the job Check (host)'],
+    ],
+    ['stopped by hand', { jobs: { 1: [[stopped], [PASSED]] } }, []],
+    [
+      'a store that did not start',
+      { logs: { [HOST.id]: many(400) } },
+      ['create Failing test: the job Check (host)'],
+    ],
+    ['a lost runner', {}, []],
+    ['a compiler', { logs: { [HOST.id]: logged('BUILD FAILED') } }, []],
+  ])
+    assert.deepEqual(
+      await done({ runs: [pull()], jobs: { 1: [[HOST], [PASSED]] }, ...about }),
+      expected,
+      what,
+    );
+  const [hung] = await written({
+    runs: [pull()],
+    jobs: { 1: [[stopped], [PASSED]] },
+    hung: ['Check (host)'],
+  });
+  assert.match(hung[6], /, stopped at its time limit, passed on a re-run, /);
+});
+
+test('a title fits GitHub, and nothing a pull request names is a command to the runner', async () => {
+  const github = world({
+    runs: [pull({ name: 'CI](https://x) @me [##[error]' })],
+    jobs: { 1: [[HOST], [PASSED]] },
+    logs: {
+      [HOST.id]: logged(
+        '1) ::warning::x.ts:1:1 › foo',
+        'ATest > a ###[error]b() FAILED',
+        `Ts > ${'very '.repeat(80)}() FAILED`,
+      ),
+    },
+  });
+  const lines = [];
+  await sweep({ ...github, now: NOW, log: line => lines.push(line) });
+  assert.equal(github.writes.length, 3);
+  // GitHub would trim the space at its end, and the next sweep not find it.
+  assert.deepEqual(
+    github.writes.map(([, , , , title]) => title.length),
+    [
+      'Failing test: ATest > a ### [error]b'.length,
+      253,
+      'Failing test: ::warning::x.ts > foo'.length,
+    ],
+  );
+  // The older form of a command counts wherever it stands in a line.
+  assert.ok(lines.every(line => !/^\s*::|##\[/m.test(line)));
+  assert.match(github.writes[0][6], / of \[CI\(https\/\/x\) me error #9\]\(/);
+});
+
+test('a dry run says what it would write, and writes nothing', async () => {
+  const github = world(SOAK);
+  const lines = [];
+  await sweep({
+    ...github,
+    now: NOW,
+    dryRun: true,
+    log: line => lines.push(line),
+  });
+  assert.deepEqual(github.writes, []);
+  assert.match(lines.join('\n'), /^\["issue","create",.*Nightly: Soak failed/m);
+});
+
+test('the script sweeps all of it, and writes', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'nightly-'));
+  const asked = join(bin, 'asked');
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh
+echo "$*" >> '${asked}'
+case "$*" in
+  *soak.yml*) echo '${JSON.stringify({ workflow_runs: [run()] })}' ;;
+  *attempts*) echo '${JSON.stringify([{ jobs: SOAK.jobs[1][0] }])}' ;;
+  *--slurp*) echo '[]' ;;
+  *commits*) echo '[{ "sha": "x" }]' ;;
+  *) echo '{ "workflow_runs": [] }' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  try {
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL('./nightly-issues.mjs', import.meta.url))],
+      { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+    );
+    const questions = readFileSync(asked, 'utf8');
+    for (const path of [
+      ...WORKFLOWS.map(workflow => `${workflow}/runs?branch=main`),
+      'ci.yml/runs?event=pull_request',
+      'issue create --label nightly-failure --title Nightly: Soak failed',
+    ])
+      assert.ok(questions.includes(path), path);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+const workflowFile = name =>
+  readFileSync(new URL(`../workflows/${name}`, import.meta.url), 'utf8');
+
+test('nightly.yml dispatches the workflows the sweep watches, at the time it knows', () => {
+  const nightly = workflowFile('nightly.yml');
+  const dispatched = text =>
+    [...text.matchAll(/gh workflow run (\S+\.yml) --ref main/g)].map(
+      ([, file]) => file,
+    );
+  assert.deepEqual(dispatched(nightly), WORKFLOWS);
+  // A workflow with a schedule of its own would run where no sweep looks.
+  for (const file of WORKFLOWS)
+    assert.doesNotMatch(workflowFile(file), /^ {2}schedule:/m, file);
+
+  const night = new Date(FIRST_NIGHT);
+  const crons = [...nightly.matchAll(/- cron: '(\d+) (\d+) \* \* (\S)'/g)];
+  assert.deepEqual(
+    crons.map(([, minute, hour, day]) => [Number(hour), minute >= 30, day]),
+    [
+      [night.getUTCHours(), true, '*'],
+      [night.getUTCHours(), true, String(night.getUTCDay())],
+    ],
+  );
+  assert.equal(night.getUTCMinutes(), 30);
+  const [, , weekly] = nightly.split(/^ {6}- name: /m);
+  assert.deepEqual(dispatched(weekly), [WORKFLOWS.at(-1)]);
+  const [, minute, hour, day] = crons[1];
+  assert.equal(
+    nightly.split(`'${minute} ${hour} * * ${day}'`).length,
+    4,
+    'the weekly schedule, and the condition of each step',
+  );
+  const [, hours] = /date -d '(\d+) hours ago'/.exec(nightly);
+  assert.ok(
+    hours * 3_600_000 >= 24 * 3_600_000 + LATEST_START,
+    'a night that began late still sees what merged after the one before',
+  );
+});
+
+test('nightly-issues.yml runs both scripts, with what each may read and write', () => {
+  const workflow = workflowFile('nightly-issues.yml');
+  assert.match(workflow, /^ {4}- cron: '30 6 \* \* \*'$/m);
+  assert.deepEqual(
+    [...workflow.matchAll(/^ {8}run: (.+)$/gm)].map(([, command]) => command),
+    [
+      'node .github/scripts/nightly-issues.mjs',
+      'node .github/scripts/patrol.mjs',
+    ],
+  );
+  assert.deepEqual(
+    [...workflow.matchAll(/^ {6}([\w-]+: (?:read|write))$/gm)].map(
+      ([, permission]) => permission,
+    ),
+    [
+      'actions: read',
+      'checks: read',
+      'contents: read',
+      'issues: write',
+      'pull-requests: read',
+    ],
+  );
 });

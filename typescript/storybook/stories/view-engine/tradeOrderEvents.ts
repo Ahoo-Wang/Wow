@@ -12,6 +12,7 @@
  */
 
 import type { Fetcher } from '@ahoo-wang/fetcher';
+import { EVENT_PACKAGE } from './eventPackage.js';
 import { queryRoute, routeSource } from './recordedWowService.js';
 import {
   AggregationDateUnit,
@@ -41,7 +42,7 @@ const { TERMS, HISTOGRAM, DATE_HISTOGRAM } = AggregationGroupType;
 const { AVG, MIN, MAX } = AggregationFunction;
 const { HOUR, DAY, WEEK, MONTH } = AggregationDateUnit;
 
-const API = 'com.linyikj.trading.api.order';
+const API = `${EVENT_PACKAGE}.trading.api.order`;
 
 /**
  * The event types of a `TradeOrder` stream — the schema's `enumValues` for

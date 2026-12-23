@@ -194,11 +194,8 @@ val NO_DEVELOPMENT: Pair<String, Any> = "spring.profiles.default" to "default"
 fun startHost(
     vararg properties: Pair<String, Any>,
     sources: List<Class<*>> = listOf(HostTestApp::class.java),
-    /** The configuration of a parent context of the host's, when it has one. */
-    parent: Class<*>? = null,
 ): Host {
     val context = SpringApplicationBuilder(*sources.toTypedArray())
-        .apply { parent?.let { parent(it) } }
         .properties(hostProperties + properties.toMap())
         .run()
     return Host(context)

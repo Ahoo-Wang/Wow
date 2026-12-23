@@ -33,6 +33,7 @@ import {
   type RecordViewConfig,
 } from '@ahoo-wang/wow-view-engine';
 import { CUSTOMER_CONTEXT, CUSTOMER_AGGREGATE } from './customer.js';
+import { EVENT_PACKAGE } from './eventPackage.js';
 
 export const CUSTOMER_EVENTS = 'customer-events';
 
@@ -42,7 +43,7 @@ const { AVG, MIN, MAX } = AggregationFunction;
 const { HOUR, DAY, WEEK, MONTH } = AggregationDateUnit;
 
 /** The package the CRM's customer events are declared in. */
-const API = 'com.linyikj.crm.api.customer';
+const API = `${EVENT_PACKAGE}.crm.api.customer`;
 
 /**
  * The event types of a `Customer` stream — the schema's `enumValues` for

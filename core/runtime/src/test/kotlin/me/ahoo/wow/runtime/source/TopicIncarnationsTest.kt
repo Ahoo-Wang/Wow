@@ -94,6 +94,7 @@ class TopicIncarnationsTest {
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
+            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
         }
 
     @Test
@@ -142,6 +143,7 @@ class TopicIncarnationsTest {
         // The topic is another incarnation now: a read of another topic of the source is not its concern.
         told.incarnation = B
         guarded.offsets(OTHER, 0).end.assert().isEqualTo(1L)
+        guarded.offsets(OTHER, listOf(0)).getValue(0).end.assert().isEqualTo(1L)
         guarded.read(OTHER, 0, 0, 1).toList().map { it.offset }.assert().containsExactly(0L)
     }
 
@@ -217,7 +219,9 @@ class TopicIncarnationsTest {
                 mapOf("" to listOf(Checkpoint.of(READER, 1, 2)), A to listOf(Checkpoint.of(READER, 0, 7))),
             )
             intake.earlierReport(B, left = null).assert().isNotNull().doesNotContain("Board.onOrder")
-                .doesNotContain("wow.snapshot").endsWith("by incarnation: none named: 1 ($READER); $A: 1 ($READER).")
+                .doesNotContain("wow.snapshot").endsWith(
+                    "by incarnation: none named: 1 ($READER); $A: 1 ($READER). They are harmless: leave them.",
+                )
         }
 
     @Test

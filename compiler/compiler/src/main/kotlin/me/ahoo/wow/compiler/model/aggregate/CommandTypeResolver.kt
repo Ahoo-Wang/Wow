@@ -95,7 +95,7 @@ internal object CommandTypeResolver {
             Modifier.ABSTRACT in command.modifiers -> "an abstract class"
             command.isOpenConcrete() -> return "$name takes ${commandType.render()}, an open (non-final) class: the " +
                 "kernel finds a command function by its command's class, so a subclass of " +
-                "${command.simpleName.asString()} would not be handled under it. Make it final (or a Java record), " +
+                "${command.simpleName.asString()} would not be handled under it. Make it final, " +
                 "or make it sealed and take each command class in a function of its own"
 
             else -> return null

@@ -403,6 +403,7 @@ export {
   defineView,
 } from './runtime/define/defineView.js';
 export {
+  type DatasetFieldSpec,
   type DefineDatasetSpec,
   defineDataset,
 } from './runtime/define/defineDataset.js';
@@ -415,19 +416,6 @@ export {
   type EnumOptionsFromDescriptorOptions,
   enumOptionsFromDescriptor,
 } from './runtime/define/enumOptions.js';
-export {
-  type DatasetActionsSender,
-  type DatasetActionsSourceLike,
-  type DatasetCommandInput,
-  type DatasetEntityActionGroup,
-  type DatasetReferenceActions,
-  type DatasetReferenceActionsOptions,
-  type DatasetReferenceActionsResult,
-  type DatasetReferenceCommand,
-  type DatasetReferenceField,
-  type EntityActionsOverride,
-  datasetReferenceActions,
-} from './runtime/datasetActions.js';
 export {
   type CachedDatasetEntry,
   invalidateDatasetDirectoryCache,
@@ -587,11 +575,8 @@ export type {
   ViewSource,
 } from './runtime/source.js';
 export {
-  type LocalSourceOptions,
-  type LocalViewSource,
   type SnapshotSourceOptions,
   type SourceScope,
-  localSource,
   scopedSource,
   snapshotSource,
 } from './runtime/sources.js';

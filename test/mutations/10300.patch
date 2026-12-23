@@ -1,0 +1,20 @@
+Suite: test/migration-rehearsal/rehearsal/hostile.sh
+Invariant: P1, a 9.x value is imported unchanged or refused by name
+Output: 9.x snapshot hostile-double-version has no version.
+
+#10300: a snapshot's version stored as a double was read as missing, and compare failed an instance whose streams were
+imported.
+
+diff --git a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXSnapshot.kt b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXSnapshot.kt
+index e7711b7dcf..d037ef8de8 100644
+--- a/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXSnapshot.kt
++++ b/migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/NineXSnapshot.kt
+@@ -60,7 +60,7 @@ internal data class NineXSnapshot(
+             return NineXSnapshot(
+                 aggregate = NineXAggregate(text("contextName"), text("aggregateName")),
+                 aggregateId = NineXAggregateId(required("aggregateId", id), node.text("tenantId").orEmpty()),
+-                version = node.requiredInt("version", subject),
++                version = required("version", node.get("version")?.takeIf { it.isIntegralNumber }?.asInt()),
+                 ownerId = node.text("ownerId").orEmpty(),
+                 spaceId = node.text("spaceId").orEmpty(),
+                 deleted = node.get("deleted")?.asBoolean() ?: false,

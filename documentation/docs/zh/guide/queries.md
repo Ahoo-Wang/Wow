@@ -48,7 +48,7 @@ rows.map { it.state.price }.assert().containsExactly(BigDecimal("5.00"), BigDeci
 | `countQuery { }` | 有多少个匹配项，以及计数是否精确 |
 | `aggregationQuery { }` | 分组和指标：terms、直方图、日期；计数、求和、平均值等 |
 
-Kotlin 用 DSL 构建查询；Java 没有 DSL，用同样类型的工厂方法构建，例如 `ListQuery.of(filter)` 和 `Sort.of(field, Sort.Direction.ASC)`。查询类型是普通的值：可以比较，但要改动时重新构建一个，而不是复制。
+DSL 构建的查询类型是普通的值：可以比较，但要改动时重新构建一个，而不是复制。
 
 整体读取的列表受它的 limit 限制。要读取一个很大的结果的每一行，就流式读取：`stream(query)` 按键集分块读取，每块都是一次独立的查询，并给每一行一个位置，同一个查询可以从这个位置继续，在本节点或另一个节点上都可以。
 
@@ -92,7 +92,7 @@ streamed.assert().containsExactlyInAnyOrderElementsOf(filed)
 
 ## 上限 {#bounds}
 
-每个查询都在一个预算下运行：HTTP 用 `wow.query.budgets.http.*`，Kotlin 中用 `wow.query.budgets.in-process.*`。列表至多返回 `max-list-size`（1,000）行，不指明 limit 时为 100；一页至多 `max-page-size`（100）行；计数在 `count-limit` 处停止，并说明是否精确；查询至多运行 `timeout`（30 秒）。超出上限的查询会被拒绝，而不是不声不响地截断。进程内的一页同样有上限，`trusted()` 也不例外：多于 `max-page-size` 行的分页查询会失败，报 `In-process page size[200] must be between 1 and 100.`，9.x 里读「前 200 行一页」的任务第一次运行就失败。它和处理函数的任何异常一样，在处理函数的预算内重试，然后停放它的条目（[失败与重试](./failures)）。每页至多读 `max-page-size` 行，任务的页必须更大时调高 `wow.query.budgets.in-process.max-page-size`，或者用 `unbounded()` 或流读取。9.x 的 `limit(Int.MAX_VALUE)` 同样会被拒绝：必须读全部匹配的代码（任务或迁移步骤，而不是代表调用方的读取）用 `NodeQueryApi.trusted().unbounded()`，它不受进程内预算限制、改用自己的超时（`wow.query.unbounded-timeout`），并读取所有租户；或者以流读取。超时的查询返回 `504 wow.query.timeout`：收窄它，而不是再运行一次。存储上运行的查询已达到允许的数量时，返回 `429 wow.query.busy` 并带上 `Retry-After`。
+每个查询都在一个预算下运行：HTTP 用 `wow.query.budgets.http.*`，Kotlin 中用 `wow.query.budgets.in-process.*`。列表至多返回 `max-list-size`（1,000）行，不指明 limit 时为 100；一页至多 `max-page-size`（100）行；计数在 `count-limit` 处停止，并说明是否精确；查询至多运行 `timeout`（30 秒）。超出上限的查询会被拒绝，而不是不声不响地截断。在 Kotlin 中，无论进程内还是通过客户端，不指明 limit 而匹配超过这 100 行的列表会在给出第一行之前以 `wow.query.invalid`（`size-out-of-range`）失败：只读一部分就指明 limit，要读全部匹配就用 `stream`；HTTP 的应答则写明 `"limited": true`。进程内的一页同样有上限，`trusted()` 也不例外：多于 `max-page-size` 行的分页查询会失败，报 `In-process page size[200] must be between 1 and 100.`，9.x 里读「前 200 行一页」的任务第一次运行就失败。它和处理函数的任何异常一样，在处理函数的预算内重试，然后停放它的条目（[失败与重试](./failures)）。每页至多读 `max-page-size` 行，任务的页必须更大时调高 `wow.query.budgets.in-process.max-page-size`，或者用 `unbounded()` 或流读取。9.x 的 `limit(Int.MAX_VALUE)` 同样会被拒绝：必须读全部匹配的代码（任务或迁移步骤，而不是代表调用方的读取）用 `NodeQueryApi.trusted().unbounded()`，它不受进程内预算限制、改用自己的超时（`wow.query.unbounded-timeout`），并读取所有租户；或者以流读取。超时的查询返回 `504 wow.query.timeout`：收窄它，而不是再运行一次。存储上运行的查询已达到允许的数量时，返回 `429 wow.query.busy` 并带上 `Retry-After`。
 
 ## 声明索引 {#declare-indexes}
 
@@ -186,7 +186,7 @@ sms.send(customer.state.phone, text)
 - **对端。** 处理函数的 `revealed()` 查询也会向对端要 `DISPLAY` 值（`Wow-Reveal`，在对端的内部端口上）。对端返回原值，除非它关掉了 `wow.query.sensitivity.display-shared`，那时它以 403 拒绝，而不是返回脱敏值；以用户模式访问的对端是为终端用户读取，会拒绝。Wow 不在内部端口上认证服务，所以能访问它的任何工作负载都能这样要（[内部端口上的 `DISPLAY` 值](../operate/security#display-values-on-the-internal-port)）。
 - **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出，字段取自遮蔽它们的 schema：该类型快照查询的 schema，快照不被查询的类型则是 Manifest 的。状态读取列出状态的字段（`state.<path>`），轨迹列出其状态的字段和事件体的字段（`events.body.<path>`，与事件模型的命名一致）。事件查询和轨迹还会列出它们返回的每个定时命令的字段（`events.body.command.<path>`），字段取自定时所指命令类型的 schema。
 
-遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件和排序不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后才允许比较（此时范围条件可逐步逼近原值）；`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。Java 代码写作 `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`。
+遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件和排序不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后才允许比较（此时范围条件可逐步逼近原值）；`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。
 
 ### 服务需要读回的密钥 {#a-secret-a-service-reads-back}
 

@@ -453,10 +453,11 @@ export type FormSubmitResult = {
     readonly data?: ToolJsonValue;
 } | {
     readonly ok: false;
-    readonly code: 'validation_failed' | 'conflict' | 'forbidden' | 'not_found' | 'rejected' | 'aborted' | 'failed';
+    readonly code: 'validation_failed' | 'conflict' | 'forbidden' | 'not_found' | 'rejected' | 'aborted' | 'failed' | 'outcome_unknown';
     readonly message: string;
     readonly fieldErrors?: Readonly<Record<string, string>>;
     readonly formErrors?: readonly string[];
+    readonly data?: ToolJsonValue;
 };
 
 // @public
@@ -1050,6 +1051,10 @@ export type WorkbenchActionRunResult = {
         readonly key: RecordKey;
         readonly reason: string;
     }[];
+    readonly unknown?: readonly {
+        readonly key: RecordKey;
+        readonly reason: string;
+    }[];
 } | {
     readonly ok: true;
     readonly kind: 'opened_form';
@@ -1058,7 +1063,7 @@ export type WorkbenchActionRunResult = {
     readonly message?: string;
 } | {
     readonly ok: false;
-    readonly code: 'not_found' | 'disabled' | 'refused' | 'failed';
+    readonly code: 'not_found' | 'disabled' | 'refused' | 'failed' | 'outcome_unknown';
     readonly message: string;
 };
 
@@ -1160,7 +1165,6 @@ interface WowCatalogProviderOptions {
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
     readonly commandPolicy?: WowCommandPolicy;
     readonly defaultService?: string;
-    readonly includeDatasetActions?: boolean;
     readonly maxOutputBytes?: number;
     readonly routePolicy?: WowRoutePolicy;
     readonly services: Readonly<Record<string, WowServiceEndpoint>>;

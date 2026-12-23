@@ -27,13 +27,11 @@ import {
 import { inCurrency } from '../../model/currency.js';
 import type { PickAnchor } from '../kit/anchor.js';
 import { bandText } from '../kit/band.js';
-import {
-  columnTitle,
-  displayValue,
-  missingText,
-  valueText,
-} from '../kit/display.js';
-import { compactFormat, formatNumber, formatPoints } from '../kit/numbers.js';
+import { columnTitle, missingText, valueText } from '../kit/display.js';
+import { displayValue } from '../../runtime/reading/display.js';
+import { typedOr } from '../kit/estimated.js';
+import { compactFormat, formatPoints } from '../kit/numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import {
   useViewMessages,
   type MessageFormatters,
@@ -376,7 +374,7 @@ export function stageName(
 ): string {
   if (stages?.from === 'group') return label(stages.category, projected);
   const item = stages?.items[index];
-  return item?.label ?? column(item?.metric) ?? projected;
+  return typedOr(item?.label, column(item?.metric)) ?? projected;
 }
 
 /** The tone a column's option gives a value; `undefined` when none does. */

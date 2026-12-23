@@ -90,7 +90,7 @@ internal class PostgresCheckpointTable(
     ): Boolean = dataSource.connection.use { connection ->
         connection.prepareStatement(if (version == 0L) INSERT else UPDATE).use { write ->
             write.setLong(1, version + 1)
-            write.setString(2, WowJson.mapper.writeValueAsString(checkpoints))
+            write.setString(2, WowJson.mapper.writeValueAsString(checkpoints.withoutNul()))
             write.setString(3, WowJson.mapper.writeValueAsString(fences))
             write.setLong(4, clock())
             write.setString(5, name)

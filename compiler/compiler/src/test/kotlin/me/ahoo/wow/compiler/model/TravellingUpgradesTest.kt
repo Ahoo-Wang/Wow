@@ -409,7 +409,7 @@ class TravellingUpgradesTest {
         )
         failed(compile(api, domain()).second).assert().contains(
             "upgrade ledger.api.Entered.Companion.misplaced upgrades ledger.api.Noted but is declared in Entered: " +
-                "put it on ledger.api.Noted itself, in its companion object (a static method of a Java class)",
+                "put it on ledger.api.Noted itself, in its companion object",
         )
     }
 
@@ -488,7 +488,7 @@ class TravellingUpgradesTest {
         failed(compile(api(revision = 2, body = ""), domain()).second).assert().contains(
             "event Entered is at revision 2 but has no @Upgrade: declare one from revision 1, as " +
                 "@Upgrade(event = Entered::class, from = 1) on a function from JsonNode to JsonNode, in Entered's " +
-                "companion object (a static method of a Java class), where it travels with the event to the " +
+                "companion object, where it travels with the event to the " +
                 "modules that read it, or in this module",
         )
     }

@@ -60,7 +60,7 @@ import java.util.Collections
 import java.util.Enumeration
 
 /**
- * `wow.transport` (design K9, CQ3): `auto` takes a configured provider's transport, else the topics in the JVM in
+ * `wow.transport`: `auto` takes a configured provider's transport, else the topics in the JVM in
  * development, else none; a node without one whose Manifest needs topics refuses to start; `memory` is for
  * development alone.
  */

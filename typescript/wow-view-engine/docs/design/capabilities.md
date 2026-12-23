@@ -3,7 +3,7 @@
 **状态**：Q1～Q3 已定（第 9 节，2026-09-25 按推荐）；C1～C6 已落地（C6：补偿控制台 #3541），裁定写进 [D47](decisions.md#d47-采用服务端的能力描述n5修订-d422026-09-25)，修订 [D42](decisions.md#d42-引擎的缺省预算不超过缺省配置的-wow-服务端2026-09-25)。C1 已合并（#3482）；C2 的两部分都已落地（第 12 节，余项 2026-09-25 第二次合并）。批次见第 10 节；首发之后的 C7 见第 10 节表末。
 **依据**：
 
-- 查询模块的目标架构 `documentation/designs/2026-09-24-query-target-architecture-design.md`（在 `main` 分支） §7（能力描述）与 §8.2（定义的构成与校验）；
+- 查询模块的目标架构 `documentation/designs/2026-09-24-query-target-architecture-design.md`（已删，见 git 历史） §7（能力描述）与 §8.2（定义的构成与校验）；
 - 服务端 #3467（`GET …/schema` 答能力描述）、#3473（schema 定期重新校验，refresh 路由移除）、#3477（`dynamic[].excludedKeys`）；
 - wow-client 的 `QueryModelClient.describe`（#3482；原 9.x 的描述客户端）。
 
@@ -241,7 +241,7 @@ export interface ViewSource {
 | C6  | 补偿控制台采用：`describe` 接入 `engine.ts`；删掉 `executionFailed.ts` 里手写的 `maxWindow`、`maxLimit` 和只给 `IS_NULL`／`IS_NOT_NULL` 的算子表；G15 关闭                                                                    | C2（C4 之后更完整）；与控制台批 2 协调 | MongoDB 上检索框不出现，ES 上按短语检索可用；控制台不再有替服务端声明的上限                                                                   |
 | C7  | 首发之后：`validateDefinition` 的 `options.descriptor`、对照已提交的描述文件校验、`wow-view-definition` Skill                                                                                                                 | C2                                     | 按目标架构 §8.2、§8.3                                                                                                                         |
 
-C2～C6 是首发前的门，都已完成（[RELEASING.md](../../../RELEASING.md)「首发清单」的「N5 能力描述符已接上」）。C2 分两次合并，每次都能单独发布：第一部分见第 12 节，余项（要给定义加成员的那几行）排在它之后。
+C2～C6 是首发前的门，都已完成。C2 分两次合并，每次都能单独发布：第一部分见第 12 节，余项（要给定义加成员的那几行）排在它之后。
 
 ## 11. 服务端的缺口（已报协调会话）
 

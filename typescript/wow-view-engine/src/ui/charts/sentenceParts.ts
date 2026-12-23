@@ -11,9 +11,13 @@
  * limitations under the License.
  */
 
-import { scatterCurrencyAt } from '../../analysis/chartCurrencies.js';
-import type { ChartData } from '../../analysis/index.js';
+import {
+  cartesianCurrencyAt,
+  scatterCurrencyAt,
+} from '../../analysis/chartCurrencies.js';
+import type { CartesianData, ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
+import { partialPeriods } from './partialPeriods.js';
 import type { ReadingContext } from './reading.js';
 
 /*
@@ -124,30 +128,84 @@ export function unfinishedClause(
   alias: string | undefined,
 ): string {
   return data.unfinished
-    ? ctx.messages.label('label.chart.sentence.unfinished', {
-        period: ctx.label(alias, data.unfinished.at),
-      })
+    ? notCounted(ctx, 'unfinished', [data.unfinished.at], alias)
     : '';
 }
 
 /**
- * 「2026年9月只取了其中一段，未计入。」: the periods the question's dates
- * cut short (`CartesianData.partial`, #9905), the one under way said apart
- * (`unfinishedClause`).
+ * 「2026年7月只取了其中一段，未计入。2026年9月还没结束，未计入。」: the
+ * periods a cartesian chart is read without, by why (`partialPeriods`).
  */
-export function partialClause(
+export function partialClauses(
   ctx: ReadingContext,
-  data: { unfinished?: { at: unknown }; partial?: unknown[] },
+  data: CartesianData,
   alias: string | undefined,
 ): string {
-  const cut = (data.partial ?? []).filter(at => at !== data.unfinished?.at);
-  return cut.length > 0
-    ? ctx.messages.label('label.chart.sentence.partial', {
-        periods: cut
-          .map(at => ctx.label(alias, at))
-          .join(ctx.messages.label('label.filter.join')),
-      })
-    : '';
+  const { cut, open } = partialPeriods(data);
+  return (
+    notCounted(ctx, 'partial', cut, alias) +
+    notCounted(ctx, 'unfinished', open, alias)
+  );
+}
+
+/** The periods left out for one reason, in a sentence; nothing for none. */
+function notCounted(
+  ctx: ReadingContext,
+  why: 'partial' | 'unfinished',
+  periods: readonly unknown[],
+  alias: string | undefined,
+): string {
+  if (periods.length === 0) return '';
+  const names = periods.map(at => ctx.label(alias, at));
+  if (names.length === 1)
+    return ctx.messages.label(`label.chart.sentence.${why}`, {
+      [why === 'partial' ? 'periods' : 'period']: names[0],
+    });
+  return ctx.messages.label(`label.chart.sentence.${why}.several`, {
+    // They run on one after another: a month of days ahead is a span, not
+    // thirty names.
+    periods:
+      names.length > 3
+        ? ctx.messages.label('label.chart.period.range', {
+            from: names[0],
+            to: names[names.length - 1],
+          })
+        : names.join(ctx.messages.label('label.filter.join')),
+  });
+}
+
+/**
+ * One whole period beside others that are not (#10247), each series' number
+ * in it: it is no 「组」, and no number is its own highest and lowest.
+ * Nothing where none was measured in it.
+ */
+export function oneWhole(
+  ctx: ReadingContext,
+  data: CartesianData,
+  alias: string | undefined,
+  at: unknown,
+  seriesName: (entry: CartesianData['series'][number]) => string,
+): string {
+  const index = data.points.findIndex(point => point.x === at);
+  const point = data.points[index];
+  const readings = data.series.flatMap(entry => {
+    const value = point?.values[entry.key];
+    if (typeof value !== 'number' || point.filled?.includes(entry.key))
+      return [];
+    const text = ctx.label(
+      entry.metric,
+      value,
+      undefined,
+      cartesianCurrencyAt(data, entry.key, index),
+    );
+    return [data.series.length > 1 ? `${seriesName(entry)} ${text}` : text];
+  });
+  return readings.length === 0
+    ? ''
+    : ctx.messages.label('label.chart.sentence.whole-one', {
+        period: ctx.label(alias, at),
+        readings: readings.join(ctx.messages.label('label.filter.join')),
+      });
 }
 
 /**

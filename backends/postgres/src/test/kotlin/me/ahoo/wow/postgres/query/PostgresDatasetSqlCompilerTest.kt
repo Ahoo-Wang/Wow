@@ -519,11 +519,14 @@ class PostgresDatasetSqlCompilerTest {
         )
         val admitted = QueryAdmission.Trusted.aggregate(query, schema)
         val sql = PostgresDatasetAggregationCompiler(dataset, table).compile(admitted, GroupWindow.First(10)).sql
+        // The record's key: the identity, then the tenant it is unique in.
+        val id = "(t.\"id\"::text COLLATE \"C\")"
+        val tenant = "(t.\"tenant_id\" COLLATE \"C\")"
         sql.assert()
             .contains(
-                "ORDER BY (t.\"id\"::text COLLATE \"C\") ASC NULLS FIRST)",
-                "ORDER BY t.\"qty\" ASC NULLS FIRST, (t.\"id\"::text COLLATE \"C\") ASC NULLS FIRST)",
-                "ORDER BY t.\"qty\" DESC NULLS LAST, (t.\"id\"::text COLLATE \"C\") DESC NULLS LAST)",
+                "ORDER BY $id ASC NULLS FIRST, $tenant ASC NULLS FIRST)",
+                "ORDER BY t.\"qty\" ASC NULLS FIRST, $id ASC NULLS FIRST, $tenant ASC NULLS FIRST)",
+                "ORDER BY t.\"qty\" DESC NULLS LAST, $id DESC NULLS LAST, $tenant DESC NULLS LAST)",
             )
     }
 }

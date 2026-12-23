@@ -58,7 +58,7 @@ internal fun descriptorJson(
         append("$scopeJson,")
         append("$storageJson,")
         append("$metaJson,")
-        append(""""status":"$status","servingMode":"APP_EMBEDDED",$unavailableField""")
+        append(""""status":"$status",$unavailableField""")
         append(""""tags":["retail"],"updatedAt":${version * 1000L}}""")
     }
 }

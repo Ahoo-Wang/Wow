@@ -502,7 +502,6 @@ export const TEST_DATASETS: DatasetList = {
       description: 'Analytics wide table for CRM orders',
       path: '/bff/crm/wow/dataset/crm/orders_wide/query',
       tags: ['crm', 'finance'],
-      actionsPath: '/bff/crm/wow/dataset/crm/orders_wide/actions',
     },
     {
       name: 'ops.audit_log',

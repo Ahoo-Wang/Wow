@@ -200,6 +200,7 @@ export const chartZhCN = {
   'label.chart.statistic.average': '平均',
   'label.chart.statistic.median': '中位数',
   'label.chart.statistic.caption': '{statistic} {value}',
+  'label.chart.statistic.basis': '平均、中位数和最高最低只按显示的组计算',
   'label.chart.extreme.high': '最高',
   'label.chart.extreme.low': '最低',
   'label.chart.donut': '环形',

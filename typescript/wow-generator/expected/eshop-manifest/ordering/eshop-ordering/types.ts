@@ -40,7 +40,7 @@ export interface OrderCancelled {
 }
 
 
-/** - key: `eshop-ordering.order.OrderItem` */
+/** - key: `eshop-ordering.OrderItem` */
 export interface OrderItem {
   productId: string;
   quantity: number;

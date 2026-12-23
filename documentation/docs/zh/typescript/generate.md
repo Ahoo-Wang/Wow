@@ -89,7 +89,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 | `manifest.ts` | `<Context>Manifest`：上下文列出的每条命令的路由（按名字与曾用名，包括系统命令与作业的命令，内部命令除外）与它的服务路由，以及命令体指明了聚合的命令里承载 ID 的属性（`idProperty`），与 Manifest 列出的一致，不含 schema。命令客户端按它发送，因此不必获取 Manifest |
 | `client.ts` | `<Context>Client`：上下文的 `CommandClient`（`commands`），它像聚合的命令客户端一样把每条命令的精确数字不加引号写出，以及每个聚合的命令、快照、事件和状态客户端；有服务路由时还有它们（`routes`） |
 | `routes.ts` | `<Context>Routes`：上下文每个服务路由一个方法，基于 `@ahoo-wang/wow-client/routes` 的 `ServiceRoutes`，返回路由的应答类型；Manifest 标为 `responseOptional` 的路由（`null` 以 `204 No Content` 应答）再加上 `undefined`，没有应答的路由返回 `void`；只在 Manifest 列出服务路由时写出 |
-| `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名。两个类共用的名字，或生成的模块已经占用的名字（它们用到的 TypeScript 全局类型，如 `Promise`、`Record`；它们从 `@ahoo-wang/wow-client` 导入的名字，如 `CommandClient`；生成器自己声明的名字，如 `<Aggregate>Event`），会以类的包名限定：`shop.Record` 生成为 `ShopRecord`。参数化类型在使用处原地写出，但引用自身的参数化类型（子节点也是 `Node<String>` 的 `Node<String>`）只声明一次，名字是类名、`Of` 与各类型参数的简单名，多个参数以 `And` 连接，嵌套的参数在其位置展开：`a.Node(java.lang.String)` 是 `NodeOfString`，`java.util.Map(java.lang.String,java.util.List(a.Item))` 是 `MapOfStringAndListOfItem`；重名时以类的包名限定 |
+| `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名。简单名相同且内容相同的定义是一个类型：两个聚合共用的命令是 `Close`，而不是 `CartClose` 与 `OrderClose`。内容不同的两个定义共用的名字，或生成的模块已经占用的名字（它们用到的 TypeScript 全局类型，如 `Promise`、`Record`；它们从 `@ahoo-wang/wow-client` 导入的名字，如 `CommandClient`；生成器自己声明的名字，如 `<Aggregate>Event`），会以它在[其 schema 的键](../guide/manifest#names-codes-and-schema-keys)中前面的部分限定（包着它的类、它的聚合、它的上下文）：`shop.Record` 生成为 `ShopRecord`；Wow 自己的类以 `Wow` 限定：`wow.result.CommandResult` 是 `WowCommandResult`。参数化类型在使用处原地写出，但引用自身的参数化类型（子节点也是 `Node<String>` 的 `Node<String>`）只声明一次，名字是类名、`Of` 与各类型参数的简单名，多个参数以 `And` 连接，嵌套的参数在其位置展开：`shop.Node(String)` 是 `NodeOfString`，`shop.Tree(String,List(shop.Item))` 是 `TreeOfStringAndListOfItem`；重名时照样限定 |
 | `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出，即尚未升级的服务端回答它的名字 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个 `…Stream` 孪生方法，以及聚合列出的生命周期命令。内部命令（`"internal": true`，[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）没有方法，`manifest.ts` 里也没有它的条目，只有它用到的类型也不生成：公开端口不提供它 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
@@ -258,7 +258,7 @@ git diff --exit-code -- src/generated
 如果你将生成的客户端发布为供多个前端应用复用的共享 npm 包，应把 `@ahoo-wang/wow-client`（连同它导入的 Fetcher peer 依赖）声明在 `peerDependencies` 而非 `dependencies` 中，并使用次版本兼容范围而非固定精确版本：
 
 - **预发布期间：** `>=10.0.0-rc.32 <10.1.0` —— 接受后续的候选版本、`10.0.0` 以及 `10.0.x` 补丁，不会跨入 `10.1.0`。
-- **10.0.0 GA 之后：** `~10.0.0` —— 只接受同一个次版本线内的 `10.0.x` 补丁。避免使用插入符范围（`^10.0.0`），因为 Wow 的 TypeScript 包只保证同一小版本内补丁兼容（[版本范围](./compatibility#version-ranges)）。
+- **10.0.0 GA 之后：** `~10.0.0` —— 只接受同一个次版本线内的 `10.0.x` 补丁。避免使用插入符范围（`^10.0.0`），因为它会接受与生成你的客户端时不同的次版本（[版本范围](./compatibility#version-ranges)）。
 - **仅在 `devDependencies` 中：** 固定 `@ahoo-wang/wow-generator` 与 `@ahoo-wang/wow-client` 的精确版本，确保 CI 中的重新生成、类型检查和打包可复现。
 
 ```json
@@ -275,7 +275,7 @@ git diff --exit-code -- src/generated
 }
 ```
 
-在 `peerDependencies` 中固定精确版本，会让每个消费它的前端应用在客户端库尚未重新发布前升级 `@ahoo-wang/wow-client` 到更新的预发布或补丁版本时，都收到 unmet peer 依赖警告。使用次版本兼容的 peer 范围既能避免这类警告，又能防止应用在不知情的情况下跨入可能包含破坏性改动的下一个次版本。
+在 `peerDependencies` 中固定精确版本，会让每个消费它的前端应用在客户端库尚未重新发布前升级 `@ahoo-wang/wow-client` 到更新的预发布或补丁版本时，都收到 unmet peer 依赖警告。使用次版本兼容的 peer 范围既能避免这类警告，又能让应用停在生成你的客户端时的那个次版本上。
 
 ## 基于任何 OpenAPI 文档 {#from-any-openapi-document}
 

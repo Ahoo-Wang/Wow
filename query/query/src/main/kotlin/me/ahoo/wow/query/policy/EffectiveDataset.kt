@@ -39,8 +39,11 @@ import me.ahoo.wow.query.descriptor.SearchDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySemanticType
+import me.ahoo.wow.query.schema.mayHold
 import me.ahoo.wow.query.schema.versionOf
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
@@ -50,8 +53,8 @@ import tools.jackson.databind.node.ObjectNode
  * Caller-scoped projection of a governed [QueryDataset] under one Layer 3 [DatasetPolicyDecision].
  *
  * Precomputes the caller's canonical aliases, [denied] columns, non-comparable columns, unique-key [protectsPosition]
- * guard, and compiled [rowFilter] once per operation so query validation, row masking, `DESCRIBE`, and row-action
- * routes enforce one consistent caller view.
+ * guard, and compiled [rowFilter] once per operation so query validation, row masking and `DESCRIBE` enforce one
+ * consistent caller view.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -157,6 +160,20 @@ class EffectiveDataset private constructor(
             }
         }
         return record
+    }
+
+    /**
+     * The masked fields of a response to this caller, as its audit names them: [schema]'s own, and each column whose
+     * value [applyRecord] keeps back, masked, redacted or denied. One that no query can name, below an object that does
+     * not declare it, is named too, since the response may hold it ([mayHold]). One the dataset declares nothing at or
+     * above is no column of it.
+     */
+    internal fun maskedPaths(schema: QueryModelSchema): MaskedPaths {
+        val kept = nonComparable.filter {
+            val path = it.split('.')
+            schema.root.properties[path.first()]?.mayHold(path.drop(1)) == true
+        }
+        return MaskedPaths.of(schema) + MaskedPaths(kept, emptyList())
     }
 
     /** Applies [decision]'s `columnActions` to every response row in [records]. */

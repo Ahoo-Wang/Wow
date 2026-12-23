@@ -493,7 +493,6 @@ class ArchitectureTest {
             "eshop-catalog-domain",
             "eshop-payment-api",
             "eshop-payment-domain",
-            "java-smoke"
         ).forEach {
             ArchitectureRules.isExampleDomain(it).assert().describedAs(it).isTrue()
         }

@@ -26,7 +26,8 @@ import java.time.Instant
 /**
  * How [ImportCoverage] runs: [pageSize] streams read at once, [concurrency] instances looked up in the log at a time;
  * [lookbackMillis] is the tail's, read again before where the last check ended; [marginMillis] is how far before the
- * tail's checkpoint the check ends (the final pass's look-back); [restart] checks again from the full import's start.
+ * tail's checkpoint the check ends (the final pass's look-back); [restart] checks again from the full import's start;
+ * [maxTailAgeMillis] is how recent the tail's last pass must be for it to follow 9.x still, as the final pass asks.
  */
 internal data class CoverageOptions(
     val pageSize: Int = 500,
@@ -34,6 +35,7 @@ internal data class CoverageOptions(
     val lookbackMillis: Long = 300_000,
     val marginMillis: Long = 60_000,
     val restart: Boolean = false,
+    val maxTailAgeMillis: Long = 600_000,
 ) {
     init {
         require(pageSize >= 1) { "A page holds at least one stream." }
@@ -84,7 +86,9 @@ internal data class CoverageReport(
  * Its position is kept in its own checkpoint ([CoverageCheckpoint]) when nothing is missing, so the
  * next check reads only what 9.x committed since, less the look-back: the cut-over's `compare` costs what the dual
  * run's writes cost since the last one. A check that finds a stream missing reads the same streams again next time.
- * An aggregate the tail never followed is not checked: its full import, the final pass then, walked every stream.
+ * An aggregate no tail follows, as none ran or its last pass ended more than [CoverageOptions.maxTailAgeMillis] ago, is
+ * checked up to the last stream 9.x holds, in one read of the store that needs no index, and keeps no position: 9.x may
+ * have served on or again since (#10402).
  */
 internal class ImportCoverage(
     private val source: NineXEventSource,
@@ -93,15 +97,19 @@ internal class ImportCoverage(
     private val checkpoints: CheckpointRepository,
     private val options: CoverageOptions = CoverageOptions(),
     private val report: (String) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
     private val running: () -> Boolean = { true },
 ) {
     /** Checks that the log holds the streams 9.x committed to [aggregate] since its full import started. */
     suspend fun check(aggregate: NineXAggregate): CoverageReport {
-        val checkpoint = checkpoints.load().of(aggregate)
-        val tailedTo = checkpoint?.tailedTo
-            ?: return CoverageReport(aggregate, unchecked = "the tail never followed it").also { report(it.render()) }
-        val checked = checkpoints.load().coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
+        val saved = checkpoints.load()
+        val checkpoint = checkNotNull(saved.of(aggregate)) { "compare needs the import first" }
+        val checked = saved.coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
         val from = (checked ?: checkpoint.startedAt) - options.lookbackMillis
+        val tailedTo = checkpoint.tailedTo
+        if (tailedTo == null || clock() - (checkpoint.tailedAt ?: 0) > options.maxTailAgeMillis) {
+            return checkToEnd(aggregate, from)
+        }
         val to = tailedTo - options.marginMillis
         if (to < from) {
             val unchecked = "the tail's checkpoint is within ${options.marginMillis} ms of where the check starts"
@@ -123,6 +131,21 @@ internal class ImportCoverage(
         ).also { report(it.render()) }
     }
 
+    /** Checks that the log holds every stream 9.x committed to [aggregate] since [from]. */
+    private suspend fun checkToEnd(aggregate: NineXAggregate, from: Long): CoverageReport {
+        val changed = blocking { source.changedSince(aggregate, from, plan.excludedIds(aggregate)) }.values
+        val latest = changed.map { it.latest }
+        val missing = checkLatest(aggregate, logOf(plan.of(aggregate).target.context), from, latest)
+        return CoverageReport(
+            aggregate,
+            from,
+            maxOf(from, latest.maxOfOrNull { it.createTime } ?: from),
+            changed.sumOf { it.streams },
+            latest.size.toLong(),
+            missing.size.toLong(),
+        ).also { report(it.render()) }
+    }
+
     /**
      * Collects the latest stream of each non-excluded instance across every page in `[from, to]`, by its keys
      * ([LatestStream]): a page's streams, their events' bodies with them, are let go once it is read (#9851).
@@ -132,23 +155,31 @@ internal class ImportCoverage(
         from: Long,
         to: Long,
     ): Pair<Long, Map<NineXAggregateId, LatestStream>> {
+        val excluded = plan.excludedIds(aggregate)
         val latest = LinkedHashMap<NineXAggregateId, LatestStream>()
-        var streams = 0L
+        fun keep(stream: NineXStream) {
+            val held = latest[stream.aggregateId]
+            if (held == null || stream.version >= held.version) {
+                latest[stream.aggregateId] = LatestStream(stream)
+            }
+        }
+        val unplaced = blocking { source.unplaced(aggregate, options.pageSize, excluded) }
+            .filter { it.createTime <= to }.associateBy { it.id }
+        unplaced.values.forEach(::keep)
+        var streams = unplaced.size.toLong()
         var after: NineXPosition? = null
         while (true) {
-            val read = blocking { source.committedSince(aggregate, from, after, options.pageSize) }
+            val read = blocking { source.committedSince(aggregate, from, after, options.pageSize, null, excluded) }
             val page = read.takeWhile { it.createTime <= to }
-            streams += page.size
-            page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.forEach { stream ->
-                val held = latest[stream.aggregateId]
-                if (held == null || stream.version >= held.version) {
-                    latest[stream.aggregateId] = LatestStream(stream)
-                }
-            }
-            if (lastPage(read, page)) {
+            if (page.isEmpty()) {
                 break
             }
-            after = page.last().let { NineXPosition(it.createTime, it.id) }
+            streams += page.count { it.id !in unplaced }
+            page.forEach(::keep)
+            if (page.size < read.size || read.size < options.pageSize) {
+                break
+            }
+            after = page.last().position
             stopIfAsked(running) {
                 "the check of $aggregate's imported streams at ${Instant.ofEpochMilli(after.createTime)}: it records " +
                     "where it read only once it completes, so the next compare checks them again from " +
@@ -181,10 +212,6 @@ internal class ImportCoverage(
         }
         return missing
     }
-
-    /** Whether [page], what of [read] is before the check's end, is the window's last. */
-    private fun lastPage(read: List<NineXStream>, page: List<NineXStream>): Boolean =
-        page.isEmpty() || page.size < read.size || read.size < options.pageSize
 
     /**
      * The `MISSING` line of each of [latest] the log does not hold, by its instance, [ImportCoverage]'s concurrency at

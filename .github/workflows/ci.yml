@@ -548,7 +548,8 @@ jobs:
         run: npm run --silent test:ci-scripts
 
   # Every pull request: tracked files follow the canonical locations of the
-  # documentation governance page, the documentation's code samples equal the
+  # documentation governance page, the rule files and the design pages name and
+  # link to nothing that is gone, the documentation's code samples equal the
   # sources they show and import only published names, the English and Chinese
   # pages share one structure, configuration samples set only known keys, the
   # generated reference pages are what their sources give, and nothing is left
@@ -1624,6 +1625,9 @@ jobs:
         run: pnpm install --frozen-lockfile --filter wow-ops-console...
       - name: Build the workspace packages the console uses
         run: pnpm --filter 'wow-ops-console^...' build
+      # The kit the three consoles share: the build above is its type check.
+      - name: Lint the console kit
+        run: pnpm --filter @ahoo-wang/wow-console-kit lint
       - name: Lint
         working-directory: platform/ops/console
         run: pnpm lint

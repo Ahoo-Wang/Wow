@@ -55,13 +55,19 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
     }
 
     @Test
-    fun `a rerun skips what the log holds and a completed import does nothing`(): Unit = runTest {
+    fun `a rerun skips what the log holds, and one of a completed import reads no more than what is new`(): Unit = runTest {
         val source = InMemoryNineXEventSource(NineXExample.streams())
         importer(source).importAll(order)
         importer(source, ImportOptions(restart = true)).importAll(order).also {
             it.imported.assert().isEqualTo(0)
             it.skipped.assert().isEqualTo(4)
         }
+        // Every stream was committed since it started, by the 9.x store's clock.
+        importer(source).importAll(order).also {
+            it.imported.assert().isEqualTo(0)
+            it.skipped.assert().isEqualTo(4)
+        }
+        checkpoints.update { it.with(order, it.of(order)!!.copy(startedAt = Long.MAX_VALUE)) }
         importer(source).importAll(order).instances.assert().isEqualTo(0)
     }
 
@@ -74,7 +80,7 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
             ImportCheckpoints.EMPTY.with(
                 order,
                 AggregateCheckpoint(
-                    startedAt = 1,
+                    startedAt = first.createTime + 3_600_000,
                     ranges = listOf(RangeCheckpoint(after = NineXAggregateId("order-2", "(0)"))),
                 ),
             ),
@@ -85,6 +91,29 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
         }
         log.read(NineXExample.orderModel.type.ref("(0)", "order-1")).toList().assert().isEmpty()
         reports.count { !it.done }.assert().isEqualTo(2)
+    }
+
+    /** #10402: 9.x served again between the two runs, and committed to an instance the first went past. */
+    @Test
+    fun `a resumed import and one run again bring in what 9x committed since the first started`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource((1..3).map { copyOf(first, "order-$it") })
+        importer(source).importAll(order)
+        val started = first.createTime + 3_600_000
+        val behind = AggregateCheckpoint(
+            startedAt = started,
+            ranges = listOf(RangeCheckpoint(after = NineXAggregateId("order-2", "(0)"))),
+        )
+        listOf(behind, behind.copy(completed = true)).forEachIndexed { run, checkpoint ->
+            val version = run + 2
+            val next = copyOf(first, "order-1", version, started + run)
+            source.add(next.copy(id = "next-$run", commandId = "next-$run", requestId = "next-$run"))
+            source.add(copyOf(first, "new-$run", createTime = started + run))
+            checkpoints.save(ImportCheckpoints.EMPTY.with(order, checkpoint))
+            importer(source).importAll(order).imported.assert().isEqualTo(2)
+            log.read(NineXExample.orderModel.type.ref("(0)", "order-1")).toList().map { it.version }.assert()
+                .isEqualTo((1..version).toList())
+        }
     }
 
     @Test

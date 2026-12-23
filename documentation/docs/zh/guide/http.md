@@ -39,7 +39,7 @@ curl localhost:8083/eshop-ordering/order/order-1/state "${BUYER[@]}"
 
 有 `wow-cosec` 时，CoSec 的解析器从已认证的主体及其角色完成这件事（[保护部署](../operate/security#authenticate-callers)）。eShop 的服务在 CoSec 网关之后就是这样运行的：它们的 `cosec` profile 读取网关转发的身份（`wow.cosec.mode: gateway`），上面的开发请求头让开，员工是带 `employee` 角色的主体（`wow.cosec.tenant-level.roles`）。租户、所有者和空间来自调用方，从不来自路径或请求体（在 CoSec 宿主上，空间是 CoSec 从 `CoSec-Space-Id` 接受的那个），但 ID 就是所有者的聚合例外：没有所有者的调用方，由路径里的 ID 指明它的所有者（[谁指明 ID](./ownership#who-names-the-id)）；被允许跨作用域行事的调用方，在 `Wow-Scope` 中指明另一个作用域。
 
-自定义的 Spring WebFlux `@RestController` 方法可以直接声明 `Caller` 参数（`caller: Caller`、`caller: Caller?` 或 `Optional<Caller>`）：宿主会通过同一个 `CallerResolver` Bean 解析调用方，并执行与公开端口一致的身份守卫规则；必需的 `Caller` 缺失时返回 `401 wow.auth.unauthenticated`，可选参数则传入 `null`（或 `Optional.empty()`）。自定义 `WebFilter` 与 WebFlux 集成也可以直接调用 `callerResolver.resolve(exchange)`，无需手动将 `ServerWebExchange` 包装成 `ServerRequest`。
+自定义的 Spring WebFlux `@RestController` 方法可以直接声明 `Caller` 参数（`caller: Caller`、`caller: Caller?` 或 `Optional<Caller>`）：宿主会通过同一个 `CallerResolver` Bean 解析调用方，并执行与公开端口一致的身份守卫规则；必需的 `Caller` 缺失时返回 `401 wow.auth.unauthenticated`，可选参数则传入 `null`（或 `Optional.empty()`）。公开端口的其他检查不作用于控制器：它的 `POST` 不带 JSON 类型也会被接受，内部端口的请求头也不会被拒绝（[跨站请求](../operate/security#cross-site-requests)）。自定义 `WebFilter` 与 WebFlux 集成也可以直接调用 `callerResolver.resolve(exchange)`，无需手动将 `ServerWebExchange` 包装成 `ServerRequest`。
 
 ## 发送命令 {#send-a-command}
 
@@ -73,7 +73,7 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
 - `504 wow.command.decide-timeout`：命令的决策没有按时完成，命令**什么都没有提交**。用同一个请求 ID 重试；Wow 的 Kotlin 客户端把它留给调用方，因为挂起的决策会再次挂起。
 - `503 wow.command.unknown`、`wow.storage.unavailable`、`wow.node.closing`：用同一个请求 ID 重试。
 - `429 wow.command.busy`：在 `Retry-After` 之后重试。
-- 网关自己的 502 或 504，其正文不是 Wow 的问题（Ingress 或负载均衡器的页面）：网关并不说明它背后的节点是否收下了命令，所以命令的结果未知。用同一个 `Wow-Request-Id` 再次发送是安全的，已经提交的命令会被当作重复请求来回答。Wow 的客户端把这一次重试留给调用方，和 `wow.wait.timeout` 一样。
+- 网关自己的 5xx，其正文不是 Wow 的问题（Ingress、负载均衡器或 CDN 的页面），例如 500、502、504 或 524：网关并不说明它背后的节点是否收下了命令，所以命令的结果未知。用同一个 `Wow-Request-Id` 再次发送是安全的，已经提交的命令会被当作重复请求来回答。Wow 的客户端把这一次重试留给调用方，和 `wow.wait.timeout` 一样；只有 503，Kotlin 客户端会自己再次发送。
 - 拒绝（带领域错误码的 `4xx`）：不要重试；同一个请求会再次被拒绝。
 
 请求 ID 标识的是这次请求：修改后的命令请使用新的请求 ID 发送。服务端只按命令类型识别复用的请求 ID，不比较命令体，因此同一命令类型沿用同一请求 ID 重试时，无论命令体是什么，都以第一次的结果回答；同一请求 ID 用于另一种命令类型或同类型的另一个聚合时会被拒绝（`409 wow.command.request-id-reused`；MongoDB 上限于同一分区）。

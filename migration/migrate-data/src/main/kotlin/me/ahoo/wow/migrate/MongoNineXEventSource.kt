@@ -57,8 +57,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
     private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     override val store: String get() = "the MongoDB database ${database.name}"
 
-    /** The collections found to hold the walk's index ([missingWalkIndexOf]). */
-    private val walkable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** The name of the walk's index on each collection found to hold it ([walkIndexOf]). */
+    private val walkIndexes = ConcurrentHashMap<String, String>()
 
     private val inventories = MongoNineXInventory(this.database)
 
@@ -235,8 +235,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         val name = aggregate.name + SUFFIX
         missingWalkIndexOf(name)?.let { create ->
             throw MigrationException(
-                "The 9.x collection $name has no ($AGGREGATE_ID, $VERSION) index, which 9.x creates and the import " +
-                    "walks it in: create it, $create.",
+                "The 9.x collection $name has no ($AGGREGATE_ID, $VERSION) index that holds every stream in the " +
+                    "collection's own collation and is not hidden, which 9.x creates and the import walks it in: run $create.",
             )
         }
         // A page after [after] is within its range, whose ids it starts from otherwise.
@@ -246,7 +246,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             range.until?.let { Filters.lt(AGGREGATE_ID, it) },
             filter,
         )
-        val find = collectionOf(aggregate).find(Filters.and(filters)).sort(WALK_KEY).hint(WALK_KEY)
+        // By its name: another index may have its key and hold a part of the streams.
+        val find = collectionOf(aggregate).find(Filters.and(filters)).sort(WALK_KEY).hintString(walkIndexOf(name))
         return (projection?.let { find.projection(it) } ?: find).cursor()
     }
 
@@ -370,30 +371,21 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             .toMap()
 
     /**
-     * The command that creates the walk's index on the collection [name], when it holds streams and lacks the index;
-     * null otherwise. A collection found indexed is not asked again.
+     * The command that gives the collection [name] the walk's index, when it holds streams and lacks one; null
+     * otherwise.
      */
     private fun missingWalkIndexOf(name: String): String? {
-        if (name in walkable) {
-            return null
-        }
         val collection = database.getCollection(name)
-        if (collection.listIndexes().any {
-                isAscendingKey(
-                    it.get("key", Document::class.java),
-                    AGGREGATE_ID,
-                    VERSION
-                )
-            }
-        ) {
-            walkable += name
-            return null
+        return if (walkIndexOf(name) != null || collection.find().projection(Document(ID, 1)).first() == null) {
+            null
+        } else {
+            MongoNineXIndexes.createCommand(collection, AGGREGATE_ID, VERSION)
         }
-        if (collection.find().projection(Document(ID, 1)).limit(1).first() == null) {
-            return null
-        }
-        return "db.getCollection(\"$name\").createIndex({ $AGGREGATE_ID: 1, $VERSION: 1 })"
     }
+
+    /** The name of the walk's index on the collection [name], which is not asked again once found; null for none. */
+    private fun walkIndexOf(name: String): String? = walkIndexes[name]
+        ?: MongoNineXIndexes.nameOf(database.getCollection(name), AGGREGATE_ID, VERSION)?.also { walkIndexes[name] = it }
 
     override fun streams(
         aggregate: NineXAggregate,
@@ -407,7 +399,9 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             // A stream that records no tenant is the empty tenant's, as the walk reads it.
             if (id.tenantId.isEmpty()) Filters.`in`(TENANT_ID, "", null) else Filters.eq(TENANT_ID, id.tenantId),
             Filters.eq(CONTEXT_NAME, aggregate.context),
-            Filters.gte(VERSION, fromVersion),
+            // Not `$gte`, which matches numbers alone: a version that is none, or a fraction the walk stopped at, would
+            // be left out without a word. The parse refuses it by name, and from the first one every stream is read.
+            if (fromVersion > 1) Filters.not(Filters.lte(VERSION, fromVersion - 1)) else Filters.empty(),
         ),
         Sorts.ascending(VERSION),
         limit,
@@ -419,36 +413,38 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition?,
-    ): List<NineXStream> {
-        val since = if (after == null) {
-            Filters.gte(CREATE_TIME, from)
-        } else {
-            Filters.or(
-                Filters.gt(CREATE_TIME, after.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, after.createTime), Filters.gt(ID, after.streamId)),
+        excluded: Set<String>,
+    ): List<NineXStream> = read(
+        aggregate,
+        Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), commitRange(from, after, until), butOf(excluded)),
+        Sorts.ascending(CREATE_TIME, ID),
+        limit,
+    )
+
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> {
+        val filter = Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), UNPLACED, butOf(excluded))
+        // In no order: with one, the store would read the whole of an index for it.
+        val streams = read(aggregate, filter, Filters.empty(), limit + 1)
+        if (streams.size > limit) {
+            throw MigrationException(
+                "More than $limit 9.x streams of $aggregate, 9.x stream ${streams.minOf { it.id }} among them, record a " +
+                    "$CREATE_TIME that is no number or an $ID that is no text, as 9.x writes them: correct them in the " +
+                    "9.x store, or read them all with a pageSize above their number.",
             )
         }
-        val upTo = until?.let {
-            Filters.or(
-                Filters.lt(CREATE_TIME, it.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.lte(ID, it.streamId)),
-            )
-        }
-        return read(
-            aggregate,
-            Filters.and(listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), since, upTo)),
-            Sorts.ascending(CREATE_TIME, ID),
-            limit,
-        )
+        return streams
     }
 
-    override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? = collectionOf(aggregate)
-        .find(Filters.eq(CONTEXT_NAME, aggregate.context))
+    override fun changedSince(aggregate: NineXAggregate, from: Long, excluded: Set<String>) =
+        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excluded)
+
+    override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>) = collectionOf(aggregate)
+        .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), PLACED, butOf(excluded)))
         .sort(Sorts.descending(CREATE_TIME, ID))
         .projection(Projections.include(CREATE_TIME))
         .limit(1)
         .firstOrNull()
-        ?.let { NineXPosition((it.get(CREATE_TIME) as Number).toLong(), it.get(ID).toString()) }
+        ?.let { NineXPosition(toNode(it).requiredLong(CREATE_TIME, "9.x stream ${it.get(ID)}"), it.get(ID).toString()) }
 
     override fun tenantsOf(aggregate: NineXAggregate, id: String): List<String> = collectionOf(aggregate)
         .find(
@@ -568,19 +564,17 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         }
 
     override fun missingCommitTimeIndexes(aggregates: Collection<NineXAggregate>): Map<String, String> =
-        aggregates.map { it.name + SUFFIX }.distinct().filterNot { name ->
-            database.getCollection(name).listIndexes().any { isCommitTimeKey(it.get("key", Document::class.java)) }
-        }.associateWith { name ->
-            "db.getCollection(\"$name\").createIndex({ $CREATE_TIME: 1, $ID: 1 })"
-        }
+        aggregates.map { database.getCollection(it.name + SUFFIX) }.associateBy { it.namespace.collectionName }
+            .filterValues { MongoNineXIndexes.nameOf(it, CREATE_TIME, ID) == null }
+            .mapValues { (_, collection) -> MongoNineXIndexes.createCommand(collection, CREATE_TIME, ID) }
 
     /** Adds the `(createTime, _id)` index the tail reads [aggregate]'s collection by, when it is missing. */
     override fun ensureCommitTimeIndex(aggregate: NineXAggregate) {
-        collectionOf(aggregate).createIndex(Indexes.ascending(CREATE_TIME, ID))
+        MongoNineXIndexes.create(database, collectionOf(aggregate), CREATE_TIME, ID)
     }
 
     private fun read(aggregate: NineXAggregate, filter: Bson, sort: Bson, limit: Int): List<NineXStream> =
-        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { NineXStream.parse(toNode(it)) }.toList()
+        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { NineXStream.parse(nodeOf(it)) }.toList()
 
     private fun collectionOf(aggregate: NineXAggregate): MongoCollection<Document> =
         database.getCollection(aggregate.name + SUFFIX)
@@ -588,16 +582,6 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
     companion object {
         /** The suffix of a 9.x event stream collection. */
         const val SUFFIX: String = "_event_stream"
-
-        /**
-         * Whether an index [key] is `{createTime: 1, _id: 1}`, however its numbers were written (the shell writes
-         * doubles, the driver integers).
-         */
-        fun isCommitTimeKey(key: Document?): Boolean = isAscendingKey(key, CREATE_TIME, ID)
-
-        /** Whether an index [key] is ascending on [fields], in their order, however its numbers were written. */
-        private fun isAscendingKey(key: Document?, vararg fields: String): Boolean =
-            key != null && key.keys.toList() == fields.toList() && key.values.all { (it as? Number)?.toDouble() == 1.0 }
 
         /** The walk's order and the 9.x index it reads: `{aggregateId: 1, version: 1}`. */
         private val WALK_KEY: Bson = Indexes.ascending(AGGREGATE_ID, VERSION)

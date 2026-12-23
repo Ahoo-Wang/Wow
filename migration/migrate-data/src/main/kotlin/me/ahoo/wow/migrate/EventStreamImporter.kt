@@ -25,13 +25,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.spi.log.EventLog
+import java.time.Instant
 
 /**
  * Imports the streams of 9.x aggregates into the V10 log (steps 2 and 3), with the [plan] whose check
  * passed; [logOf] gives the log of a V10 context.
  *
  * **Full import** ([importAll]): every instance of the aggregate in id order, each instance's streams in version
- * order from version 1; a checkpoint after every page of instances, so a stopped run resumes where it stopped.
+ * order from version 1; a checkpoint after every page of instances, so a stopped run resumes where it stopped. A run
+ * over an earlier one's checkpoint then brings in what 9.x committed since that one started ([catchUp]).
  *
  * **Tail** ([tailOnce]): the streams committed since the full import started, by commit time, again and again until
  * cut-over, each pass up to the latest stream committed when it starts; each new stream's instance is brought up to
@@ -53,16 +55,33 @@ internal class EventStreamImporter(
     private val cutover: CutoverRecorder? = null,
     private val running: () -> Boolean = { true },
 ) {
-    private val appends = InstanceAppends(source, logOf, StreamConverter(plan, clock), options, cutover)
+    private val converter = StreamConverter(plan, clock)
+    private val appends = InstanceAppends(source, logOf, converter, options, cutover)
 
-    /** Imports every instance of [aggregate] not yet imported, and marks its full import complete. */
+    /**
+     * Imports every instance of [aggregate] not yet imported, marks its full import complete, and brings in what 9.x
+     * committed since to those an earlier run went past.
+     */
     suspend fun importAll(aggregate: NineXAggregate): ImportProgress {
         val aggregatePlan = plan.of(aggregate)
         val stats = ImportStats(aggregate, clock(), clock)
         val loaded = checkpoints.load().of(aggregate)
-        if (loaded?.completed == true && !options.restart) {
-            return stats.report(done = true).also(progress)
+        if (loaded?.completed != true || options.restart) {
+            walk(aggregate, aggregatePlan, loaded, stats)
         }
+        if (loaded != null && !options.restart) {
+            catchUp(aggregate, aggregatePlan, loaded, stats)
+        }
+        return stats.report(done = true).also(progress)
+    }
+
+    /** Walks the ranges of [aggregate] from where [loaded] left them, or from the first, to the end. */
+    private suspend fun walk(
+        aggregate: NineXAggregate,
+        aggregatePlan: AggregatePlan,
+        loaded: AggregateCheckpoint?,
+        stats: ImportStats,
+    ) {
         val ranges = loaded?.ranges?.takeUnless { options.restart } ?: rangesOf(aggregate, stats)
         val checkpoint = (loaded ?: AggregateCheckpoint(startedAt = clock())).copy(completed = false, ranges = ranges)
         save(aggregate, checkpoint)
@@ -75,15 +94,53 @@ internal class EventStreamImporter(
             }
         }
         stats.timed(stats.checkpoint) { update(aggregate) { it.copy(completed = true) } }
-        return stats.report(done = true).also(progress)
     }
 
-    /** The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. */
+    /**
+     * Imports what 9.x committed to [aggregate] since the import that left [checkpoint] started, or since its tail last
+     * read, less the look-back: 9.x may have served again since, after a cut-over that was put off or rolled back, and
+     * no walk reads an instance again that it went past (#10402). It keeps no position: a run after it reads the same
+     * streams again, and passes over those the log holds.
+     */
+    private suspend fun catchUp(
+        aggregate: NineXAggregate,
+        aggregatePlan: AggregatePlan,
+        checkpoint: AggregateCheckpoint,
+        stats: ImportStats,
+    ) {
+        val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
+        val changed = stats.timed(stats.read) {
+            blocking { source.changedSince(aggregate, from, plan.excludedIds(aggregate)) }
+        }
+        val permits = Semaphore(options.concurrency)
+        changed.entries.chunked(options.pageSize).forEach { page ->
+            stopIfAsked(running) {
+                "the import of what 9.x committed to $aggregate since ${Instant.ofEpochMilli(from)}, which the next " +
+                    "import reads again"
+            }
+            coroutineScope {
+                page.forEach { (id, change) ->
+                    launch {
+                        permits.withPermit {
+                            stats.instances.incrementAndGet()
+                            appends.importInstance(aggregatePlan, id, change.fromVersion, stats)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The ranges [aggregate]'s walk is split into, from ids sampled from the 9.x store, each where it starts. A bound
+     * is only where the ids are split, so one holding U+0000 is cut before it, as not every target records it.
+     */
     private suspend fun rangesOf(aggregate: NineXAggregate, stats: ImportStats): List<RangeCheckpoint> {
         val boundaries = stats.timed(stats.read) {
             blocking { source.idBoundaries(aggregate, options.readParallelism) }
         }
-        return IdRange.split(boundaries).map { RangeCheckpoint(it.from, it.until) }
+        val bounds = boundaries.map { it.cut() }.filter { it.isNotEmpty() }.distinct()
+        return IdRange.split(bounds).map { RangeCheckpoint(it.from, it.until) }
     }
 
     /**
@@ -133,13 +190,7 @@ internal class EventStreamImporter(
                 var last = after
                 while (true) {
                     val page = stats.timed(stats.read) {
-                        blocking {
-                            if (range == IdRange.ALL) {
-                                source.instances(aggregate, last, options.pageSize, options.pageStreams)
-                            } else {
-                                source.instances(aggregate, range, last, options.pageSize, options.pageStreams)
-                            }
-                        }
+                        blocking { source.page(aggregate, range, last, options) }
                     }
                     if (page.isEmpty()) {
                         break
@@ -218,7 +269,8 @@ internal class EventStreamImporter(
      * which starts a look-back before this pass's latest commit time, so a pass longer than the look-back would lose
      * it. Bounded, each pass starts no later than a look-back before the latest stream visible when the last one
      * started, so a stream that becomes visible within the look-back of its commit time is read by a later pass; the
-     * streams a pass reads again are skipped with one read of the log ([tailPage]).
+     * streams a pass reads again are skipped with one read of the log ([tailPage]), as are the ones in no range, which
+     * each pass reads ([NineXEventSource.unplaced]).
      */
     suspend fun tailOnce(aggregate: NineXAggregate): ImportProgress {
         val aggregatePlan = plan.of(aggregate)
@@ -230,20 +282,23 @@ internal class EventStreamImporter(
         val reached = HashMap<NineXAggregateId, Int>()
         val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
         var latest = checkpoint.tailedTo ?: checkpoint.startedAt
-        val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate) } }
+        val excluded = plan.excludedIds(aggregate)
+        val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate, excluded) } }
+        val unplaced = blocking { source.unplaced(aggregate, options.pageSize, excluded) }
+        tailPage(aggregatePlan, unplaced, reached, stats)
         var after: NineXPosition? = null
         while (until != null) {
             val page = stats.timed(stats.read) {
-                blocking { source.committedSince(aggregate, from, after, options.pageSize, until) }
+                blocking { source.committedSince(aggregate, from, after, options.pageSize, until, excluded) }
             }
             if (page.isEmpty()) {
                 break
             }
-            tailPage(aggregatePlan, page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }, reached, stats)
+            tailPage(aggregatePlan, page, reached, stats)
             // A page is in commit-time order: its last stream is its latest.
             val last = page.last()
             latest = maxOf(latest, last.createTime)
-            after = NineXPosition(last.createTime, last.id)
+            after = last.position
         }
         stats.timed(stats.checkpoint) {
             cutover?.record()
@@ -289,7 +344,7 @@ internal class EventStreamImporter(
     ): Int {
         val last = streams.maxBy { it.version }
         val held = logOf(plan.target.context)
-            .readEntries(plan.target.ref(id.tenantId, id.id), last.version, last.version)
+            .readEntries(converter.refOf(last), last.version, last.version)
             .firstOrNull()
         if (held?.stream?.commandId == last.commandId) {
             stats.skipped.addAndGet(streams.size.toLong())

@@ -41,9 +41,11 @@ import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.handingOver
+import me.ahoo.wow.http.inRequestContext
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.query.PeerDatasetListing
+import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import org.reactivestreams.Subscription
@@ -163,7 +165,6 @@ class BffDatasetEntry(
     val description: String? = null,
     val version: String? = null,
     val tags: List<String> = emptyList(),
-    val actionsPath: String? = null,
 )
 
 /** Fetches one upstream's `GET /wow/dataset` directory for a BFF request. */
@@ -175,12 +176,12 @@ fun interface DatasetDirectoryFetcher {
 /**
  * Single-entry Federated Dataset BFF WebFlux router:
  * - `GET /wow/dataset?tag=<tag>` concurrently queries all configured [FederatedDatasetBffOptions.upstreams] forwarding
- *   caller identity headers, deduplicates first-win by dataset `name`, rewrites `path` and optional `actionsPath`
- *   under `{prefix}/{upstream}`, gracefully degrades when an individual upstream fails, and returns `ETag` / `304` +
+ *   caller identity headers, deduplicates first-win by dataset `name`, rewrites `path` under `{prefix}/{upstream}`,
+ *   gracefully degrades when an individual upstream fails, and returns `ETag` / `304` +
  *   `Cache-Control: private, no-cache`.
- * - `{prefix}/{upstream}/wow/dataset/...` transparently proxies query, descriptor, SSE, row-action, and relative
- *   `{field}/state` live-preview requests to the named upstream with zero response-body rewriting, returning `404` for
- *   unknown upstreams.
+ * - `{prefix}/{upstream}/wow/dataset` and every path below it are transparently proxied to the named upstream, whatever
+ *   the method and whether or not the route is one of a dataset's own (query, descriptor, SSE), with zero response-body
+ *   rewriting; an unknown upstream answers `404`.
  *
  * Both are routes of the public port: a request with a header of the internal port (`Wow-Call`, `Wow-Reveal`,
  * `Wow-Service`) is refused with 403 `wow.auth.forbidden` before any upstream is called. Every other header is forwarded,
@@ -295,7 +296,7 @@ private class FederatedDatasetBffHandler(
             capacity = STREAM_BUFFER_CHUNKS,
             onUndeliveredElement = DataBufferUtils::release
         )
-        val job = scope.launch {
+        val job = scope.launch(requestContext()) {
             try {
                 spec.exchangeToFlux { response ->
                     head.complete(ProxyHead(response.statusCode(), response.headers().asHttpHeaders()))
@@ -340,8 +341,8 @@ private class FederatedDatasetBffHandler(
 
     /**
      * Sends each buffer this publishes into [chunks], one requested at a time, so the read holds no more than the buffer
-     * it hands over: however the read ends, a buffer it holds or that arrives after it is released (#9801). kotlinx's
-     * `asFlow` prefetches into a channel of its own, whose buffers a cancel drops unreleased.
+     * it hands over: however the read ends, a buffer it holds or that arrives after it is released (#9801). It keeps
+     * the request's Reactor context, as kotlinx's `asFlow` does, whose own channel's buffers a cancel drops unreleased.
      */
     private suspend fun Flux<DataBuffer>.sendEachTo(chunks: SendChannel<DataBuffer>) {
         val next = Channel<DataBuffer>(capacity = 1, onUndeliveredElement = DataBufferUtils::release)
@@ -361,7 +362,7 @@ private class FederatedDatasetBffHandler(
                 next.close(throwable)
             }
         }
-        subscribe(subscriber)
+        inRequestContext().subscribe(subscriber)
         try {
             for (buffer in next) {
                 chunks.send(buffer)
@@ -395,7 +396,6 @@ private class FederatedDatasetBffHandler(
         entry.version?.let { put("version", it) }
         if (entry.tags.isNotEmpty()) put("tags", entry.tags)
         put("path", rewritePath(upstream, entry.path))
-        entry.actionsPath?.let { put("actionsPath", rewritePath(upstream, it)) }
     }
 
     private fun rewritePath(upstream: String, path: String): String {
@@ -571,12 +571,11 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
         val title = obj["title"]?.takeIf { it.isString }?.stringValue()
         val description = obj["description"]?.takeIf { it.isString }?.stringValue()
         val version = obj["version"]?.takeIf { it.isString }?.stringValue()
-        val actionsPath = obj["actionsPath"]?.takeIf { it.isString }?.stringValue()
         val tags = (obj["tags"] as? ArrayNode)?.iterator()?.asSequence()
             ?.mapNotNull { it.takeIf(JsonNode::isString)?.stringValue() }
             ?.toList()
             .orEmpty()
-        return BffDatasetEntry(name, context, dataset, title, path, description, version, tags, actionsPath)
+        return BffDatasetEntry(name, context, dataset, title, path, description, version, tags)
     }
 
     private fun encodeTagQuery(tag: String): String {

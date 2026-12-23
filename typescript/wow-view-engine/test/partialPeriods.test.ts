@@ -32,6 +32,9 @@ import type {
 } from '../src/index.js';
 import { bucketChange } from '../src/analysis/bucketChange.js';
 import { shapeChart } from '../src/analysis/chart.js';
+import { cartesianOption } from '../src/ui/charts/cartesianOption.js';
+import { markWords } from '../src/ui/charts/markWords.js';
+import { CHART_FALLBACK } from '../src/ui/charts/theme.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { formatMessage } from '../src/ui/kit/messages.js';
 import { zhCN } from '../src/ui/messages/zh-CN.js';
@@ -106,6 +109,45 @@ describe('a period that is not whole (#9905)', () => {
       delta: 20,
       ratio: 20 / 300,
     });
+  });
+
+  it('is so named in the tooltip, each by why it is not whole (#10247)', () => {
+    const label = (key: string, params?: Record<string, string | number>) =>
+      formatMessage(zhCN, key as never, params);
+    const option = cartesianOption(
+      shaped(),
+      {
+        spec: config.chart,
+        label: (alias, value) =>
+          alias === 'month'
+            ? `${new Date(value as number).getUTCMonth() + 1}月`
+            : String(value),
+        column: alias => alias,
+        locale: 'zh-CN',
+        animate: false,
+        pickable: false,
+        words: markWords({
+          label,
+          say: value => value,
+          issue: () => '',
+          issues: () => '',
+        }),
+      },
+      { ...CHART_FALLBACK, key: 'test', resolve: color => color },
+    ) as {
+      tooltip: { formatter(at: { dataIndex: number }[]): string };
+    };
+    const titled = (dataIndex: number) =>
+      /\d+月(?:（[^）]*）)?/.exec(
+        option.tooltip.formatter([{ dataIndex }]),
+      )?.[0];
+    expect([0, 1, 2, 3, 4].map(titled)).toEqual([
+      '7月（只含一段）',
+      '8月',
+      '9月',
+      '10月',
+      '11月（进行中）',
+    ]);
   });
 
   it('is averaged into no reference line', () => {

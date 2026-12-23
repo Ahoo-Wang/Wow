@@ -67,7 +67,7 @@ outline: deep
 
 `wow.http.request-facts` 列出的请求头会复制进命令，并写进它的事件流。
 
-前缀 `Wow-` 属于 Wow。除了上面这些请求头，公开端口还接收开发身份请求头（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，只在开发 profile 下读取）。内部端口的请求头 `Wow-Service`、`Wow-Call` 和 `Wow-Reveal`，在每条公开路由上（包括运维路由）都返回 `403 wow.auth.forbidden`，无论请求带什么凭据。先升级节点，再升级客户端：客户端发送更新版本 Wow 的 `Wow-` 请求头时，旧节点会拒绝它。经公开端口以用户模式调用另一个服务的服务就是它的客户端，所以被调用的服务的节点先升级。内部端口仍然读取下一个次版本的对端发送的内容。
+前缀 `Wow-` 属于 Wow。除了上面这些请求头，公开端口还接收开发身份请求头（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，只在开发 profile 下读取）。内部端口的请求头 `Wow-Service`、`Wow-Call` 和 `Wow-Reveal`，在 Wow 的每条公开路由上（包括运维路由和服务路由，但不包括应用自己的 `@RestController`）都返回 `403 wow.auth.forbidden`，无论请求带什么凭据。先升级节点，再升级客户端：客户端发送更新版本 Wow 的 `Wow-` 请求头时，旧节点会拒绝它。经公开端口以用户模式调用另一个服务的服务就是它的客户端，所以被调用的服务的节点先升级。内部端口仍然读取下一个次版本的对端发送的内容。
 
 ### Wow-Scope {#wow-scope}
 
@@ -142,10 +142,6 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 在请求体大小符合上限之后，JSON 读取器还会执行 Jackson 默认的 `StreamReadConstraints` 限制：单个数字字面量至多 1,000 位，JSON 嵌套深度至多 500 层，属性名长度至多 50,000 个字符。超出其中任一上限的请求体会返回 `400`（带对应路由的 malformed 错误码，如 `wow.command.malformed` 或 `wow.query.malformed`）及违规码 `invalid-json`。
 
 停顿的请求体，即连续 `wow.http.read-timeout`（30 秒）没有任何内容到达，会得到 `408` 回答：只有状态的 Problem，`detail` 指出该超时和它的配置项，连接随之关闭，与上面提前给出的回答一样：服务端关闭自己一侧，读取客户端可能仍在发送的内容，最多 5 秒，因此仍在发送的客户端读到的是 `408` 而不是重置；在 HTTP/2 上，回答之后它的流被重置。这个超时在两个端口上都生效，从请求头到请求体结束，所以它也会结束在提前给出的回答（`401`、`404`）之后仍在到达的请求体，否则服务器会为了在这个连接上接收下一个请求而继续读取它。它既不限制持续到达的请求体（无论多慢），也不限制回答：查询流或等待持续多久都可以，两次请求之间空闲的连接也会保留。它计时的是请求体没有被读取的时间，不论是谁停止了读取：Wow 自己的路由会一次读完请求体，但应用自己的路由如果以流的方式读取请求体、并在同样长的时间里不再请求任何内容（晚订阅，或在两段之间暂停），也会得到 `408`，即使客户端仍在发送。这样的路由应调高这个配置项，或者不停顿地读取请求体。
-
-### 先于 WebFlux 处理的命令 {#direct-ingress}
-
-节点可以先于 WebFlux，直接在 Reactor Netty 上回答公开端口的命令，答案与经过 WebFlux 时相同。只有当应用自己的任何东西都不会在 WebFlux 中作用于命令时它才这样做，并在启动时按实际构建的结果来判断，无论它以哪种方式进入其中（任意作用域的 Bean、`WebHttpHandlerBuilderCustomizer`、父上下文）。存在下列任何一项时，每条命令都经过 WebFlux：Wow 不认识的过滤器、异常处理器、处理器适配器或结果处理器，应用自己的 `HttpHandler` 或 `HttpHandlerDecoratorFactory`，生效的 `ObservationRegistry`，`spring.webflux.base-path`，应用的任何路由函数 Bean，排在服务 Wow 路由的映射之前、Wow 不认识的处理器映射，CORS 映射或 API 版本管理，以及 CoSec 的调用方解析器。节点在启动日志中说明是否使用直接路径，以及不使用的原因。`wow.http.direct-ingress.enabled: false` 关闭它；默认打开。
 
 ### 聚合 ID {#aggregate-ids}
 

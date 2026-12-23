@@ -16,12 +16,16 @@
 # mongo-cluster.yml, the eShop deployed on a kind cluster (decision D317),
 # ga-e2e.yml, the Storybook interactions in Firefox and
 # WebKit, typescript-storybook-browsers.yml, and a full ci.yml run on main,
-# which also runs the Node 22 jobs pull requests leave out. GitHub runs a schedule from the default branch only,
-# which main is.
+# which also runs the Node 22 jobs pull requests leave out. Every Saturday night
+# also the import from 9.x with its default inputs, migration-rehearsal.yml.
+# GitHub runs a schedule from the default branch only, which main is.
+#
+# nightly-issues.mjs takes a night without one of these runs for a failure.
 name: Nightly
 on:
   schedule:
     - cron: '30 18 * * *'
+    - cron: '31 18 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +33,7 @@ permissions:
 
 jobs:
   dispatch:
-    name: Dispatch the soak, the MongoDB clusters, the GA end-to-end, the Storybook browsers and a full CI run on main
+    name: Dispatch the nightly workflows on main
     if: github.repository == 'Ahoo-Wang/Wow'
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -42,9 +46,12 @@ jobs:
       FORCE: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Dispatch
+        if: github.event.schedule != '31 18 * * 6'
+        # 36 hours: GitHub has started a night 9.5 hours late, and what merged
+        # just after the night before is not tested yet.
         run: |
           committed=$(gh api "repos/$GH_REPO/commits/main" --jq .commit.committer.date)
-          if [ "$FORCE" != true ] && [ "$(date -d "$committed" +%s)" -lt "$(date -d '1 day ago' +%s)" ]; then
+          if [ "$FORCE" != true ] && [ "$(date -d "$committed" +%s)" -lt "$(date -d '36 hours ago' +%s)" ]; then
             echo "main has not moved since $committed"
             exit 0
           fi
@@ -53,3 +60,6 @@ jobs:
           gh workflow run ga-e2e.yml --ref main
           gh workflow run typescript-storybook-browsers.yml --ref main
           gh workflow run ci.yml --ref main
+      - name: Dispatch the weekly run
+        if: github.event.schedule == '31 18 * * 6'
+        run: gh workflow run migration-rehearsal.yml --ref main

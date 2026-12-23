@@ -20,7 +20,11 @@
  * refused.
  */
 
-import { DeletionState, FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import {
+  DeletionState,
+  FilterOperator,
+  aggregation,
+} from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
@@ -33,6 +37,7 @@ import type {
   FieldDefinition,
   FilterNode,
   FilterTree,
+  RecordData,
 } from '../src/model/index.js';
 import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import { withDeletionDefault } from '../src/testing/filter.js';
@@ -55,6 +60,10 @@ const failed: FilterNode = {
   operator: FilterOperator.EQ,
   value: 'FAILED',
 };
+const rows = [
+  { id: 'r-live', status: 'FAILED', deleted: false },
+  { id: 'r-deleted', status: 'FAILED', deleted: true },
+];
 const and = (...children: FilterNode[]): FilterTree => ({
   op: 'and',
   children,
@@ -123,6 +132,40 @@ describe('where a deletion condition answers the default (#9923)', () => {
   it.each(ANSWERED)('answers it %s', (_where, tree) => {
     expect(implied(tree)).toBe(false);
     expect(defaulted(tree)).toBe(false);
+  });
+
+  // The source this package answers from memory reads the one rule: what the
+  // server answers a deletion condition under OR or NOR with is its default.
+  describe('memorySource', () => {
+    const answer = async (tree: FilterTree) => {
+      const filter = compileFilter(
+        fields,
+        tree,
+        builtinFieldKindRegistry,
+        context,
+      );
+      const page = await memorySource(rows).paged({ filter });
+      const counted = await memorySource(rows).aggregate({
+        filter,
+        metrics: [aggregation.count('total')],
+      });
+      expect(counted.rows).toEqual([{ total: page.list.length }]);
+      return page.list.map(row => (row as RecordData).id);
+    };
+
+    it.each(NOT_ANSWERED)(
+      'leaves a deleted record out with the condition %s',
+      async (_where, tree) => {
+        expect(await answer(tree)).not.toContain('r-deleted');
+      },
+    );
+
+    it.each(ANSWERED)(
+      'answers a deleted record with the condition %s',
+      async (_where, tree) => {
+        expect(await answer(tree)).toContain('r-deleted');
+      },
+    );
   });
 
   it('preserves collapsed deletion conditions in fetchRecord (#10249)', async () => {

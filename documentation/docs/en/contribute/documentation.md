@@ -12,7 +12,7 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 
 1. **A document has one reader and one job.** Its location follows from the reader: users read the site, maintainers of a module read beside the module, agents read `AGENTS.md`.
 2. **One fact, one owner.** Every current fact has exactly one authoritative page. Other documents summarize it in a sentence and link to it.
-3. **The present lives in place; the past lives in Git.** Update the owning page instead of adding a dated successor. Plans, reviews and superseded drafts are not kept: the pull request and Git history are the archive.
+3. **The present lives in place; the past lives in Git.** Update the owning page instead of adding a dated successor. Plans, reviews and superseded drafts are not kept: the issue, the pull request and Git history are the archive.
 4. **A claim needs evidence someone else can rerun.** Keep measurements only with the commit, command, environment and raw results that reproduce them.
 5. **Generated contracts are not prose.** ABI dumps, API reports, surface lists and generated clients are checked artifacts; they are regenerated, never edited by hand.
 
@@ -22,16 +22,16 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 | --- | --- | --- |
 | Project introduction | Evaluators | `README.md`, `README.zh-CN.md` |
 | Repository policy | Contributors | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` |
-| Agent instructions | Coding agents | Root `AGENTS.md` and a scoped `AGENTS.md` in a subtree that needs its own rules (`typescript/`, each TypeScript package); `CLAUDE.md` only points to `AGENTS.md` |
+| Working rules | Contributors and coding agents | Root `AGENTS.md` (who decides what, build and test, which page to read first) and a scoped `AGENTS.md` in a subtree that needs its own rules (`.github/`, `typescript/`, each TypeScript package); `.github/RULES.md` (how these rules are changed); `CLAUDE.md` only points to `AGENTS.md` |
 | Product, architecture, migration, operations and reference documentation | Users | `documentation/docs/{en,zh}/`, the only long-term documentation site; public pages stay structurally bilingual |
 | Static documentation assets | Users | `documentation/docs/public/` |
 | Diagram sources Mermaid cannot express | Maintainers | `documentation/diagrams/` (created with its first file) |
-| Design records spanning JVM modules or the repository | Maintainers | `documentation/designs/` |
+| Design spanning JVM modules or the repository | Maintainers | `documentation/designs/`; its `README.md` says how a page and a decision are written |
 | Design of one TypeScript package or application | Maintainers of that package | `<package>/docs/design/` |
-| Ledgers of decided work | Maintainers | GitHub issues and milestones (JVM), `typescript/TODO.md` (wow-client, wow-react, wow-generator), `typescript/wow-view-engine/docs/design/todo.md` (view engine and view store), `examples/eshop/DX-GAPS.md` (V10 developer-experience gaps the eShop found, to close before M7) |
-| Release runbooks | Release maintainers | `AGENTS.md` (versioning, compatibility, CI), `typescript/RELEASING.md`, `typescript/RELEASE_NOTES_TEMPLATE.md`; a minor release's notes draft in `typescript/release-notes/v<version>.md`, deleted once the release is published; `.github/release-notes/`, the templates `package-deploy.yml` fills |
+| Open work and review findings | Maintainers | GitHub issues and milestones. `typescript/TODO.md`, `typescript/wow-view-engine/docs/design/todo.md` and `examples/eshop/DX-GAPS.md` are older lists that take no new entry and go once their entries are issues |
+| Release runbooks | Release maintainers | `RELEASING.md` (versions and publishing), `typescript/RELEASING.md` (npm), `typescript/RELEASE_NOTES_TEMPLATE.md`; a minor release's notes draft in `typescript/release-notes/v<version>.md`, deleted once the release is published; `.github/release-notes/`, the templates `package-deploy.yml` fills |
 | Reproducible performance evidence | Maintainers | `test/benchmarks/results/` |
-| Agent capabilities | Coding agents | `skills/`; vendored third-party skills in `.claude/skills/` |
+| Agent capabilities | Coding agents | `skills/`, for users of Wow; `.agents/skills/`, for work in this repository, vendored third-party ones included. Each has a relative link in `.claude/skills/`, so that every agent reads the one copy |
 | Published module usage | Module users | `<module>/README.md` and `README.zh-CN.md` |
 | Storybook's scenario catalog | Storybook maintainers | `typescript/storybook/docs/scenarios.md` |
 | Third-party notices | Package users | `typescript/<package>/THIRD_PARTY_NOTICES.md` |
@@ -44,7 +44,7 @@ Do not track files under `document/` or `docs/superpowers/`. `docs/superpowers/`
 
 ### Durable documentation
 
-Durable documentation defines a current contract, architecture boundary, supported migration, operational procedure, or exact reference. Update its canonical page in place in the same pull request that changes the behavior. Public documentation changes keep the English and Chinese structure and technical meaning aligned.
+Durable documentation defines a current contract, architecture boundary, supported migration, operational procedure, or exact reference. Update its canonical page in place in the same pull request that changes the behavior; a fix corrects each sentence it makes false, and each it finds false on the way. Public documentation changes keep the English and Chinese structure and technical meaning aligned.
 
 ### Co-located documentation
 
@@ -52,16 +52,11 @@ Module READMEs, package design documents and Skill instructions are not competin
 
 ### Design records
 
-A design record explains why the code is shaped the way it is: the problem, constraints, compatibility boundary, decision and rejected alternatives. Records that span JVM modules go to `documentation/designs/` as `YYYY-MM-DD-<topic>-design.md`; the design of a single TypeScript package or application stays in its `docs/design/`. A major version redesigned as a whole keeps its records together in `documentation/designs/`: a `README.md` index, the architecture overview and its topic records, and a `decisions.md` ledger of open and settled decisions. That directory is flat.
+How a page of `documentation/designs/` and a decision in it are written is said in one place, its [README](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/README.md). The design of a single TypeScript package or application stays in its `docs/design/`. Every user-visible contract is on its site page: the site may link a design page for the reason, and never depends on one for the contract itself.
 
-- The header states the date, the source baseline and the status: proposed, accepted, implementing, implemented, or superseded.
-- When the implementation lands, update the status, and move every user-visible contract to its site page. The site may link a record for rationale; it never depends on one for the contract itself.
-- When a newer record replaces an older one, mark the older one superseded at the top and link its successor. Delete it once nothing links to it and it adds no rationale the successor lacks.
-- Step-by-step implementation plans and review notes are working material (see below). A plan stays only while a test or source comment cites it as the specification it encodes.
+### Open work
 
-### Ledgers
-
-A ledger lists decided but unfinished work, each entry with its reason, completion criterion and location. Delete an entry when the work is done; do not tick it off or archive it. Open findings from a review belong in the matching ledger, not in the review. For the JVM modules the ledger is GitHub itself: one issue an item, a milestone for each release's scope, and an issue closed when its work is done.
+Decided but unfinished work and open review findings are GitHub issues, one item each, closed when the work is done. Do not commit a page that keeps progress, a roadmap or a list of findings. [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md) says how an issue is written.
 
 ### Reproducible evidence
 
@@ -77,7 +72,7 @@ Retained performance evidence lives in `test/benchmarks/results/`, next to the b
 
 ### Ephemeral work
 
-Specs before acceptance, implementation plans, review notes, temporary QA comparisons, and completed rewrite plans are working material. Keep them in ignored local workspaces or in the pull request while the work is active. Once the durable conclusion is merged into its canonical page or design record, delete the working material.
+Implementation plans, review notes, temporary QA comparisons, and completed rewrite plans are working material. Keep them in ignored local workspaces or in the pull request while the work is active. A design that has no code yet goes into its issue, and its detail into the design page with the first code that uses it. Once the durable conclusion is merged into its page, delete the working material.
 
 ## When Documentation Is Expired
 
@@ -124,22 +119,28 @@ A cleanup follows the same procedure, one reviewable pull request per batch:
 - a file is tracked under `document/` or `docs/superpowers/`;
 - Markdown is added outside the locations in [Canonical Locations](#canonical-locations);
 - PlantUML is added outside `documentation/diagrams/`;
-- an SVG sits beside a `.mmd` or PlantUML source of the same name.
+- an SVG sits beside a `.mmd` or PlantUML source of the same name;
+- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`, `RULES.md`) or a design page leads nowhere;
+- one of them names in backticks a test, a script or a workflow that is gone, or a source names a design page that is; a line of a design page that says what was not taken may;
+- "Read this first" in the root `AGENTS.md` names a directory or a page that does not exist;
+- a decision in a design page has more than 1,000 bytes.
 
 `.github/scripts/docs-samples.mjs` (`pnpm check:docs-samples`) runs in the same job. A fenced block after `<!-- sample: <path>[#<region>] -->` must equal that file of the repository, without its license header, or that `// region` of it; the module that owns the file compiles and tests it. A Kotlin or Java block with a `package` or `import` line must be such a sample, or say `<!-- sample: fragment -->`. A block that shows 9.x code, as a migration does, says `<!-- sample: 9.x -->` instead. In a Kotlin or Java block that is no sample, each `import me.ahoo.wow.…` must name a declaration of a published module's ABI dump (`<module>/api/*.api`). It reads the site's pages, the root READMEs and the Skills.
 
-`.github/scripts/docs-consistency.mjs` (`pnpm check:docs-consistency`) runs there too. Every English page has a Chinese page and the other way round, except a generated page, which may be English only; the two share their headings by level and their code blocks by language. Every `wow.*` key that a YAML or properties block sets is a key of the Spring Boot configuration metadata, compared as Spring binds it.
+`.github/scripts/docs-consistency.mjs` (`pnpm check:docs-consistency`) runs there too. Every English page has a Chinese page and the other way round, except a generated page, which may be English only; the two share their headings by level and their code blocks by language. Every `wow.*` key that a YAML or properties block sets is a key of the Spring Boot configuration metadata, compared as Spring binds it. No page, and no message the code prints, gives a statement that writes rows to a table or a collection of Wow's, or takes them away: nobody changes Wow's data around Wow. `docs-hand-writes.mjs` finds the usual forms of such statements, and its `ALLOWED` lists the few that may stand, each with its reason; what a page says in words alone is for its review.
 
 The reference pages of the configuration keys, the platform modules' configuration keys, the error codes, the annotations, the Manifest format, the published modules and the API levels (`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`) are generated from their sources by `.github/scripts/docs-reference.mjs`, and so is the list of the TypeScript packages' `@experimental` declarations in `typescript/compatibility.md`, which also fails when a TypeScript declaration named as an `@ExperimentalWowApi` one of the query API is not `@experimental`; the same job fails when a committed page is not what the sources give. Regenerate them with `pnpm docs:reference` in the change that changes a source.
 
 The Documentation job of the same workflow builds the VitePress site with the locked dependency graph whenever the site or its samples change. The check is structural: whether a document is current, has one owner, or is working material in disguise remains a review question.
+
+`scripts/pre-push.sh` runs the checks of the `docs-layout` job and the formatting check before a push, in a few seconds. The command at its head installs it; `git push --no-verify` skips it.
 
 ## Review Checklist
 
 - Is there exactly one authoritative current page for the topic, updated in the same pull request as the behavior?
 - Are English and Chinese public pages structurally aligned?
 - Do local READMEs, package designs and Skills link instead of copying broad guidance?
-- Does a new or changed design record state its status, and has every user-visible contract reached the site?
+- Did a changed design change its page in the same pull request, and has every user-visible contract reached the site?
 - Is every retained experiment reproducible and owned by `test/benchmarks`?
 - Are deleted paths free of inbound links?
 - Does the pull request avoid tracked plans, review notes, generated build output, and local agent state?

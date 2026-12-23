@@ -16,29 +16,22 @@ import {
   AggregationMetricType,
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
-import type {
-  DatasetActionsClient,
-  ReferenceActions,
-} from '@ahoo-wang/wow-client';
 import { describe, expect, it, vi } from 'vitest';
 import {
   actions,
   builtinFieldKindRegistry,
   crossDatasetDrillConditions,
-  datasetReferenceActions,
   invalidateDatasetDirectoryCache,
   listDatasetsCached,
   resolveDatasetEntry,
   type AnalysisViewConfig,
   type DashboardViewConfig,
   type FieldDefinition,
-  type RecordAction,
-  type RecordActions,
 } from '../src/index.js';
 import { autoBindings, bindPanel } from '../src/dashboard/wiring.js';
 import { bindEntity } from '../src/ui/index.js';
 
-describe('bindEntity and datasetReferenceActions (D623/D624)', () => {
+describe('bindEntity (D623/D624)', () => {
   it('parses context.aggregate entity key and exposes route, detail, actions and renderChip', () => {
     const customCancel = actions([
       {
@@ -47,187 +40,19 @@ describe('bindEntity and datasetReferenceActions (D623/D624)', () => {
         run: vi.fn(async () => ({ ok: true })),
       },
     ]);
+    const detail = { sections: () => [] };
     const entity = bindEntity('order.order', {
       route: id => `/orders/${id}`,
-      detail: 'auto-state',
+      detail,
       actions: customCancel,
       renderChip: id => `Order #${id}`,
     });
     expect(entity.entityKey).toBe('order.order');
     expect(entity.contextName).toBe('order');
     expect(entity.aggregateName).toBe('order');
-    expect(entity.detail).toBe('auto-state');
+    expect(entity.detail).toBe(detail);
     expect(entity.route?.('ord-1')).toBe('/orders/ord-1');
     expect(entity.actions).toBe(customCancel);
-  });
-
-  it('groups multi-aggregate row actions by entity, merges typed overrides by command name, and sends with tenantId', async () => {
-    const sendSpy = vi.fn(async () => ({
-      id: 'cmd-1',
-      waitCommandId: 'cmd-1',
-      stage: 'PROCESSED',
-      contextName: 'order',
-      aggregateName: 'order',
-      aggregateId: 'ord-42',
-      tenantId: 't-1',
-      requestId: 'req-1',
-      commandId: 'cmd-1',
-      function: { contextName: 'order', name: 'ship', functionKind: 'COMMAND' },
-      errorCode: 'Ok',
-      errorMsg: '',
-      bindingErrors: [],
-      result: {},
-      signalTime: 0,
-    }));
-    const actionsClient = {
-      send: sendSpy,
-      readState: vi.fn(),
-      list: vi.fn(),
-    } as unknown as DatasetActionsClient;
-
-    const discovered: ReferenceActions = {
-      dataset: 'retail.order_wide',
-      fields: [
-        {
-          field: 'order_id',
-          label: 'Order',
-          context: 'order',
-          aggregate: 'order',
-          tenantField: 'tenant_id',
-          statePreview: true,
-          commands: [
-            {
-              name: 'ship',
-              description: 'Ship order',
-              inputs: [
-                {
-                  name: 'carrier',
-                  type: 'string',
-                  required: true,
-                  options: ['SF', 'JD'],
-                },
-                {
-                  name: 'weight',
-                  type: 'number',
-                  required: false,
-                },
-              ],
-            },
-            {
-              name: 'cancel',
-              description: 'Cancel order',
-              inputs: [{ name: 'reason', type: 'string', required: true }],
-            },
-          ],
-        },
-        {
-          field: 'customer_id',
-          label: 'Customer',
-          context: 'crm',
-          aggregate: 'customer',
-          statePreview: true,
-          commands: [
-            {
-              name: 'tagVip',
-              description: 'Mark VIP',
-              inputs: [{ name: 'vip', type: 'boolean', required: true }],
-            },
-          ],
-        },
-      ],
-    };
-
-    const typedCancelRun = vi.fn(async () => ({ typed: true }));
-    const orderEntity = bindEntity('order.order', {
-      actions: actions([
-        {
-          id: 'cancel',
-          label: 'Typed Cancel Order',
-          tone: 'danger',
-          run: typedCancelRun,
-        },
-        {
-          id: 'inspectAudit',
-          label: 'Inspect Audit Log',
-          run: vi.fn(async () => {}),
-        },
-      ]),
-    });
-
-    const built = datasetReferenceActions({
-      client: actionsClient,
-      entryOrPath: '/api/datasets/retail/wow/dataset/retail/order_wide/actions',
-      referenceActions: discovered,
-      entities: [orderEntity],
-    });
-
-    // Grouped by entity (order.order then crm.customer)
-    expect(built.groups.map(g => g.entityKey)).toEqual([
-      'order.order',
-      'crm.customer',
-    ]);
-    expect(built.actions.map(a => a.id)).toEqual([
-      'order_id:ship',
-      'order_id:cancel',
-      'order_id:inspectAudit',
-      'customer_id:tagVip',
-    ]);
-
-    // 'cancel' was merged with the typed override instead of calling generic send
-    const cancelAction = built.actions.find(a => a.id === 'order_id:cancel')!;
-    expect(cancelAction.label).toBe('Typed Cancel Order');
-    expect(cancelAction.tone).toBe('danger');
-    const row = {
-      key: 'ord-42',
-      data: {
-        order_id: 'ord-42',
-        tenant_id: 't-1',
-        customer_id: 'cust-7',
-      },
-    };
-    const abort = new AbortController();
-    await cancelAction.run(
-      row,
-      { reason: 'duplicate' },
-      { signal: abort.signal },
-    );
-    expect(typedCancelRun).toHaveBeenCalledTimes(1);
-    expect(sendSpy).not.toHaveBeenCalled();
-
-    // Generic 'ship' forwards to DatasetActionsClient.send with tenantId from tenantField
-    const shipAction = built.actions.find(a => a.id === 'order_id:ship')!;
-    expect(shipAction.form?.carrier?.options?.map(o => o.value)).toEqual([
-      'SF',
-      'JD',
-    ]);
-    await shipAction.run(row, { carrier: 'SF' }, { signal: abort.signal });
-    expect(sendSpy).toHaveBeenCalledWith(
-      '/api/datasets/retail/wow/dataset/retail/order_wide/actions',
-      'order_id',
-      'ship',
-      { target: { id: 'ord-42', tenantId: 't-1' }, body: { carrier: 'SF' } },
-      { signal: abort.signal },
-    );
-
-    // Hidden when target reference field is absent on the row
-    expect(
-      shipAction.hidden?.(
-        { key: 'empty', data: { customer_id: 'cust-7' } },
-        { now: new Date() },
-      ),
-    ).toBe(true);
-    expect(shipAction.form?.weight?.input).toBe('number');
-    expect(
-      built.actions
-        .find(a => a.id === 'order_id:inspectAudit')
-        ?.hidden?.({ key: 'empty', data: {} }, { now: new Date() }),
-    ).toBe(true);
-    expect(
-      cancelAction.hidden?.({ key: 'empty', data: {} }, { now: new Date() }),
-    ).toBe(true);
-    await expect(
-      shipAction.run({ key: 'empty', data: {} }, {}, { signal: abort.signal }),
-    ).rejects.toThrow(/Missing target id/);
   });
 });
 
@@ -438,10 +263,8 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
       path: '/gw/direct/query',
       title: 'Direct',
       version: 'v1',
-      actionsPath: '/gw/direct/actions',
     });
     expect(explicit?.path).toBe('/gw/direct/query');
-    expect(explicit?.actionsPath).toBe('/gw/direct/actions');
     expect(calls).toBe(2);
 
     // Invalidate specific key vs entire bucket
@@ -451,79 +274,5 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
     invalidateDatasetDirectoryCache(fetcher);
     await listDatasetsCached(fetcher);
     expect(calls).toBe(4);
-  });
-});
-
-describe('which action answers a command two entities share', () => {
-  const own = (id: string): RecordAction => ({
-    id,
-    label: id,
-    run: () => Promise.resolve(undefined),
-  });
-  const named = (action: RecordAction, label: string) => ({ ...action, label });
-  const field = (name: string, aggregate: string) => ({
-    field: `${name}_id`,
-    context: name,
-    aggregate,
-    commands: [{ name: 'cancel', inputs: [] }],
-  });
-  const chosen = (
-    fields: readonly ReturnType<typeof field>[],
-    overrides: RecordActions,
-    entity?: RecordActions,
-  ) =>
-    Object.fromEntries(
-      datasetReferenceActions({
-        client: { send: () => Promise.resolve(undefined) },
-        entryOrPath: '/actions',
-        referenceActions: { fields } as never,
-        overrides,
-        ...(entity
-          ? { entities: [{ entityKey: 'pay.payment', actions: entity }] }
-          : {}),
-      }).actions.map(action => [action.id, action.label]),
-    );
-  const order = field('order', 'order');
-  const payment = field('pay', 'payment');
-  const bare = [named(own('cancel'), 'of the dataset')];
-  const ofEntity = [named(own('cancel'), 'of the payment')];
-
-  it.each([
-    [
-      'the entity’s own before a bare name of the dataset',
-      [order, payment],
-      bare,
-      ofEntity,
-      {
-        'order_id:cancel': 'of the dataset',
-        'pay_id:cancel': 'of the payment',
-      },
-    ],
-    [
-      'a bare name of the dataset where one entity has the command',
-      [payment],
-      bare,
-      ofEntity,
-      { 'pay_id:cancel': 'of the dataset' },
-    ],
-    [
-      'the dataset’s by the field, for that field alone',
-      [order, payment],
-      [named(own('order_id:cancel'), 'of the dataset')],
-      ofEntity,
-      {
-        'order_id:cancel': 'of the dataset',
-        'pay_id:cancel': 'of the payment',
-      },
-    ],
-    [
-      'the entity’s by the field before the dataset’s by the entity',
-      [payment],
-      [named(own('pay.payment:cancel'), 'of the dataset')],
-      [named(own('pay_id:cancel'), 'of the payment')],
-      { 'pay_id:cancel': 'of the payment' },
-    ],
-  ])('is %s', (_which, fields, overrides, entity, expected) => {
-    expect(chosen(fields, overrides, entity)).toEqual(expected);
   });
 });

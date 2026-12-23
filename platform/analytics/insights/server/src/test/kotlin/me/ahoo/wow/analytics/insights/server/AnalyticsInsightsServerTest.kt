@@ -92,7 +92,6 @@ class AnalyticsInsightsServerTest {
                                         "description" to "Unified orders and customers",
                                         "tags" to listOf("sales"),
                                         "path" to "/wow/dataset/shop/orders/query",
-                                        "actionsPath" to "/wow/dataset/shop/orders/actions",
                                     ),
                                 ),
                             ),
@@ -247,8 +246,6 @@ class AnalyticsInsightsServerTest {
                         entry["name"].asString().assert().isEqualTo("shop.orders")
                         entry["path"].asString().assert()
                             .isEqualTo("/api/datasets/catalog/wow/dataset/shop/orders/query")
-                        entry["actionsPath"].asString().assert()
-                            .isEqualTo("/api/datasets/catalog/wow/dataset/shop/orders/actions")
                     }
 
                 client.get().uri("/api/datasets/catalog/wow/dataset/shop/orders/query")

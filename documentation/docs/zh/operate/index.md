@@ -25,7 +25,7 @@ Wow 服务是一个以一个或多个节点运行的 Spring Boot 应用。它的
 **存储**
 
 - 服务运行在持久的后端上：应用提供 `DataSource` 或 `MongoClient`，并且没有生产节点运行在开发 profile 中。
-- `wow.log.partitions` 在首次部署之前选定；日志有了条目之后就不能再改。
+- `wow.log.partitions` 在首次部署之前选定；日志建成之后就不能再改。
 - 数据库账户与 `wow.ddl` 相符：`auto` 需要能建表的账户，或者事先应用 schema 并使用 `validate`。
 - 日志、检查点、租约、失败台账、预留和定时器一起备份。
 

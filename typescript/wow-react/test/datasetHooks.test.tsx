@@ -15,12 +15,9 @@ import { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CommandResultStatus,
-  DatasetActionsClient,
   DatasetClient,
   FrameworkErrorCodes,
   type DatasetEntry,
-  type ReferenceActions,
 } from '@ahoo-wang/wow-client';
 import {
   filter,
@@ -29,12 +26,7 @@ import {
   QueryValueTypes,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
-import { commandResultOf, snapshotOf } from '@ahoo-wang/wow-client/testing';
-import {
-  useDatasetActions,
-  useDatasets,
-  useQueryDescriptor,
-} from '../src/index.js';
+import { useDatasets, useQueryDescriptor } from '../src/index.js';
 import { deferred, fakeServer, json, problem } from './support/fakeServer.js';
 
 const ORDER_ENTRY: DatasetEntry = {
@@ -45,7 +37,6 @@ const ORDER_ENTRY: DatasetEntry = {
   path: '/api/datasets/ordering/wow/dataset/shop/orders/query',
   version: 'sha256:o1',
   tags: ['sales'],
-  actionsPath: '/api/datasets/ordering/wow/dataset/shop/orders/actions',
 };
 
 const READONLY_ENTRY: DatasetEntry = {
@@ -117,20 +108,6 @@ const ORDER_DESCRIPTOR = {
   constraints: [],
 } as QueryModelDescriptor;
 
-const ORDER_ACTIONS: ReferenceActions = {
-  dataset: 'shop.orders',
-  fields: [
-    {
-      field: 'order_id',
-      label: 'Order',
-      context: 'shop',
-      aggregate: 'order',
-      statePreview: true,
-      commands: [{ name: 'ShipOrder', inputs: [] }],
-    },
-  ],
-};
-
 const lastRequest = (server: {
   requests: { url: string; path: string; headers: Headers }[];
 }) => server.requests[server.requests.length - 1];
@@ -194,6 +171,9 @@ describe('useDatasets', () => {
 
     const nullClient = renderHook(() => useDatasets(null));
     expect(nullClient.result.current.loading).toBe(false);
+    await act(async () => {
+      await nullClient.result.current.reload();
+    });
     expect(server.requests).toHaveLength(0);
 
     const failed = renderHook(() => useDatasets(client));
@@ -419,132 +399,5 @@ describe('useQueryDescriptor', () => {
     const keptReady = noTag.result.current.readyClient;
     noTag.rerender({ enabled: true });
     expect(noTag.result.current.readyClient).toBe(keptReady);
-  });
-});
-
-describe('useDatasetActions', () => {
-  it('skips fetch cleanly with ZERO HTTP requests when entry or actionsPath is absent', async () => {
-    const server = fakeServer(() =>
-      problem(FrameworkErrorCodes.QUERY_DATASET_NOT_FOUND, 'Not Found', 404),
-    );
-    const actionsClient = new DatasetActionsClient({ fetcher: server.fetcher });
-
-    const withoutPath = renderHook(() =>
-      useDatasetActions(actionsClient, READONLY_ENTRY),
-    );
-    expect(withoutPath.result.current.loading).toBe(false);
-    expect(withoutPath.result.current.actions).toBeUndefined();
-    expect(withoutPath.result.current.error).toBeUndefined();
-
-    // reload() is a clean no-op with zero 404 probing.
-    await act(async () => {
-      await withoutPath.result.current.reload();
-    });
-    expect(server.requests).toHaveLength(0);
-
-    await expect(
-      withoutPath.result.current.send('order_id', 'ShipOrder', {
-        target: { id: 'o-1' },
-      }),
-    ).rejects.toThrow(TypeError);
-    await expect(
-      withoutPath.result.current.readState('order_id', { id: 'o-1' }),
-    ).rejects.toThrow(TypeError);
-    expect(server.requests).toHaveLength(0);
-
-    const withoutEntry = renderHook(() =>
-      useDatasetActions(actionsClient, undefined),
-    );
-    expect(withoutEntry.result.current.loading).toBe(false);
-    expect(server.requests).toHaveLength(0);
-  });
-
-  it('discovers actions, sends commands, reads relative state preview, and clears when actionsPath disappears', async () => {
-    const cmdResult = commandResultOf(
-      { type: { context: 'shop', name: 'order' }, tenantId: 't-1', id: 'o-1' },
-      { status: CommandResultStatus.SUCCEEDED, version: 2 },
-    );
-    const snap = snapshotOf(
-      { type: { context: 'shop', name: 'order' }, tenantId: 't-1', id: 'o-1' },
-      { status: 'SHIPPED' },
-      { version: 2 },
-    );
-    const server = fakeServer(request => {
-      if (request.method === 'POST') return json(cmdResult);
-      if (request.path.endsWith('/state')) return json(snap);
-      if (request.headers.get('If-None-Match') === '"act-1"') {
-        return new Response(null, {
-          status: 304,
-          headers: { ETag: '"act-1"' },
-        });
-      }
-      return new Response(JSON.stringify(ORDER_ACTIONS), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', ETag: '"act-1"' },
-      });
-    });
-    const actionsClient = new DatasetActionsClient({ fetcher: server.fetcher });
-
-    const { result, rerender } = renderHook(
-      ({ entry }: { entry: DatasetEntry | undefined }) =>
-        useDatasetActions(actionsClient, entry),
-      { initialProps: { entry: ORDER_ENTRY as DatasetEntry | undefined } },
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.actions).toEqual(ORDER_ACTIONS);
-    expect(result.current.version).toBe('act-1');
-
-    const sent = await result.current.send('order_id', 'ShipOrder', {
-      target: { id: 'o-1', tenantId: 't-1' },
-      body: {},
-    });
-    expect(sent).toEqual(cmdResult);
-    expect(lastRequest(server)?.path).toBe(
-      `${ORDER_ENTRY.actionsPath}/order_id/ShipOrder`,
-    );
-
-    const state = await result.current.readState<{ status: string }>(
-      'order_id',
-      { id: 'o-1', tenantId: 't-1' },
-    );
-    expect(state).toEqual(snap);
-    expect(lastRequest(server)?.url).toContain(
-      `${ORDER_ENTRY.actionsPath}/order_id/state?id=o-1&tenantId=t-1`,
-    );
-
-    await act(async () => {
-      await result.current.reload();
-    });
-    expect(lastRequest(server)?.headers.get('If-None-Match')).toBe('"act-1"');
-
-    // Switching to an entry without actionsPath clears actions with zero fetch.
-    const countBeforeClear = server.requests.length;
-    rerender({ entry: READONLY_ENTRY });
-    expect(result.current.actions).toBeUndefined();
-    expect(result.current.loading).toBe(false);
-    expect(server.requests).toHaveLength(countBeforeClear);
-
-    // Accepts a direct actionsPath string and surfaces discovery errors cleanly.
-    const byString = renderHook(() =>
-      useDatasetActions(actionsClient, ORDER_ENTRY.actionsPath!),
-    );
-    await waitFor(() => expect(byString.result.current.loading).toBe(false));
-    expect(byString.result.current.actions).toEqual(ORDER_ACTIONS);
-
-    server.handle(() =>
-      problem(FrameworkErrorCodes.AUTH_FORBIDDEN, 'Forbidden', 403),
-    );
-    const failed = renderHook(
-      ({ enabled }: { enabled: boolean }) =>
-        useDatasetActions(actionsClient, ORDER_ENTRY, { enabled }),
-      { initialProps: { enabled: true } },
-    );
-    await waitFor(() => expect(failed.result.current.loading).toBe(false));
-    expect(failed.result.current.problem?.code).toBe(
-      FrameworkErrorCodes.AUTH_FORBIDDEN,
-    );
-    failed.rerender({ enabled: false });
-    expect(failed.result.current.loading).toBe(false);
   });
 });

@@ -170,7 +170,7 @@ test('main sources are Kotlin and Java main code and the packages’ sources, no
   for (const path of [
     KT,
     TS,
-    'examples/java-smoke/src/main/java/A.java',
+    'core/kernel/src/main/java/A.java',
     'typescript/wow-react/src/a.tsx',
   ])
     assert.ok(isMainSource(path), path);
@@ -271,6 +271,12 @@ test('the verdict counts the changed lines a report instruments, and names the u
   assert.match(
     summary(verdict),
     new RegExp(`- \`${KT.replace(/[.]/g, '\\.')}:5\``),
+  );
+  // Only who failed is told the way out for code the tool cannot see.
+  assert.match(summary(verdict), /exclude its file in codecov\.yml/);
+  assert.doesNotMatch(
+    summary({ ...verdict, state: 'pass' }),
+    /exclude its file in codecov\.yml/,
   );
 });
 

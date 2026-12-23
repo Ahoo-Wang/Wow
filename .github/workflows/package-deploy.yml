@@ -15,10 +15,10 @@
 # GitHub release, or by hand on a v* tag ("Use workflow from" → Tags); any
 # other ref is refused. Every action is pinned to a commit SHA: these jobs hold
 # the signing key, the Sonatype credentials and npm's OIDC identity.
-# typescript/RELEASING.md is the maintainer's checklist.
+# RELEASING.md is the maintainer's checklist.
 #
-# release-plan.mjs decides what a tag publishes (AGENTS.md "Releasing"): the
-# gates and the Maven publications cover the modules, the BOM and
+# release-plan.mjs decides what a tag publishes (RELEASING.md): the gates
+# and the Maven publications cover the modules, the BOM and
 # wow-dependencies, the only projects the build has (D262). A pre-release
 # (`-alpha.n`, `-beta.n`, `-rc.n`) goes to npm under `alpha`/`beta`/`next`,
 # never `latest` (publish-npm.mjs); image-deploy.yml pushes its server images
@@ -71,7 +71,8 @@ jobs:
       # start workflows with).
       actions: write
       # The breaking-change labels of the pull requests since the previous
-      # release (read through the REST issues endpoint).
+      # release (read through the REST issues endpoint), and the issues that
+      # record the known violations, the patrols and the read-throughs.
       issues: read
       pull-requests: read
     steps:
@@ -115,12 +116,9 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node .github/scripts/project-version.mjs check
 
-      # The commit is on main or release-x.y; a full (dispatch) run of ci.yml
-      # passed on it (dispatched if missing), its ci-gate and every JVM check
-      # and integration shard on JDK 25 and 21 included: the release's tests;
-      # breaking changes since the previous v* tag (a `!` title, a BREAKING
-      # CHANGE footer, or a pull request labelled breaking-change) ship only
-      # in x.Y.0, and the release notes of an x.Y.0 name each of them.
+      # What a version must have passed (RELEASING.md): the rules are at the
+      # head of the script. It starts the full runs this commit lacks, the
+      # release's tests, and waits up to 90 minutes for them.
       - name: Admit release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -603,9 +601,9 @@ jobs:
   # imports every entry point (and requires those CommonJS users get),
   # resolves the view engine's style sheets, runs the bins (the generator's
   # --version, the view engine's theme-check --help) and type-checks
-  # consumers. It needs no build and no secrets. A
-  # failure here means the release is live and broken: follow "出错时" in
-  # typescript/RELEASING.md.
+  # consumers. It needs no build and no secrets. By
+  # now the version is out: what a failure means, and what to do, is in
+  # typescript/RELEASING.md, "When npm-deploy or npm-smoke fails".
   npm-smoke:
     needs: npm-deploy
     name: npm smoke / Node ${{ matrix.node-version }}

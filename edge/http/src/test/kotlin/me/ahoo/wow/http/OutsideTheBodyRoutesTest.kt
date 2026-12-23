@@ -208,6 +208,19 @@ class OutsideTheBodyRoutesTest {
     }
 
     @Test
+    fun `a command path with a trailing slash or an empty segment is no route`() {
+        val paths = listOf(
+            "/shop/cart/c-1/add-item/",
+            "/shop/cart/c-1//add-item",
+            "/shop/cart//add-item",
+            "/shop//cart/c-1/add-item",
+        )
+        paths.forEach { path -> post(path).status.assert().describedAs(path).isEqualTo(404) }
+        node.commands.assert().isEmpty()
+        post("/shop/cart/c-1/add-item").status.assert().isEqualTo(200)
+    }
+
+    @Test
     fun `an aggregate id no store keeps as given or no gateway carries is refused, and matrix parameters are`() {
         mapOf(
             "a%00b" to "control character",

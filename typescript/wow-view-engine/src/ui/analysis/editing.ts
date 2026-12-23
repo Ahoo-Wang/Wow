@@ -24,6 +24,7 @@ import {
   summaryChoices,
   type MetricCondition,
 } from '../../analysis/index.js';
+import { isEstimatedMetric } from '../../analysis/columns.js';
 import { columnTitle } from '../kit/display.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
@@ -33,6 +34,7 @@ import {
   AggregationGroupTypes,
   AggregationMetricTypes,
   AggregationExpressionTypes,
+  DEFAULT_APPROXIMATE_METRICS,
   type AggregationDateUnitName,
   type AnalysisGroup,
   type AnalysisMetric,
@@ -177,6 +179,11 @@ export function metricReference(
     entry => entry.field === fieldOfMetric(metric),
   )?.cell;
   const condition = conditionOf(analysis, metric);
+  const approximate = isEstimatedMetric(
+    metric,
+    new Map(analysis.metrics.map(one => [one.alias, one])),
+    analysis.approximate ?? DEFAULT_APPROXIMATE_METRICS,
+  );
   return columnTitle(
     metric.label === undefined
       ? {
@@ -184,11 +191,9 @@ export function metricReference(
           function: metricFunctionOf(metric),
           ...(cell === undefined ? {} : { cell }),
           ...(condition ? { condition } : {}),
-          ...(analysis.approximate
-            ? { approximate: analysis.approximate.includes(metric.type) }
-            : {}),
+          approximate,
         }
-      : { label: metric.label, named: true },
+      : { label: metric.label, named: true, approximate },
     messages,
     analysis.approximate,
   );

@@ -67,7 +67,9 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 要恢复，请先确保服务的每个节点都已停止：
 
 1. **优先一致恢复**：从同一份一致的数据库备份同时恢复日志与检查点，清空该服务在 Redis 中的状态视图缓存，再启动节点、重建外部读模型并清空读方的本地 L2 缓存。
-2. **如果没有配套的检查点备份**：删除受影响分组中过期的检查点，使订阅按恢复后的日志重新起步，清空该服务在 Redis 中的状态视图缓存，随后启动节点，并重建可能仍包含已丢失提交的派生读模型（含清空本地 L2 缓存）。
+2. **如果没有配套的检查点备份**：先导出检查点，再逐个删除错误列出的那些，别的一个也不删（[怎么做，怎样看出已经生效](./kafka#move-or-drop-a-checkpoint-by-hand)）。它的订阅随后在该分区上按新订阅那样起步：投影从头读；读本服务日志的 Saga 或 Reactor 从末尾继续，恢复后的日志里有的它都处理过了。清空该服务在 Redis 中的状态视图缓存，随后启动节点，并重建可能仍包含已丢失提交的派生读模型（含清空本地 L2 缓存）。`<group>` 是错误所写的分组，去掉 `/` 之前的服务名：
+   - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`。
+   - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`。
 
 ## 测试恢复 {#test-the-restore}
 

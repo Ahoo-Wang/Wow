@@ -515,8 +515,6 @@ export const builtinFieldKindRegistry: FieldKindRegistry;
 // @public
 export interface CachedDatasetEntry {
     // (undocumented)
-    readonly actionsPath?: string | null;
-    // (undocumented)
     readonly context: string;
     // (undocumented)
     readonly dataset: string;
@@ -1158,45 +1156,11 @@ export interface DashboardViewPanelBase extends DashboardPanelBase {
 export type DashboardWidth = 'fixed' | 'full';
 
 // @public
-export interface DatasetActionsSender {
-    // (undocumented)
-    send(entryOrPath: DatasetActionsSourceLike, field: string, command: string, request: {
-        readonly target: {
-            readonly id: string;
-            readonly tenantId?: string;
-        };
-        readonly body?: unknown;
-    }, options?: {
-        readonly signal?: AbortSignal;
-        readonly wait?: unknown;
-    }): Promise<unknown>;
-}
-
-// @public
-export type DatasetActionsSourceLike = string | {
-    readonly actionsPath?: string | null;
-};
-
-// @public
 export interface DatasetCatalog {
     list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
-}
-
-// @public
-export interface DatasetCommandInput {
-    // (undocumented)
-    readonly description?: string | null;
-    // (undocumented)
-    readonly name: string;
-    // (undocumented)
-    readonly options?: readonly string[] | null;
-    // (undocumented)
-    readonly required: boolean;
-    // (undocumented)
-    readonly type: string;
 }
 
 // @public
@@ -1225,70 +1189,12 @@ export interface DatasetDuplicate {
 }
 
 // @public
-export interface DatasetEntityActionGroup {
-    readonly actions: RecordActions;
-    readonly entityKey: string;
-    readonly field: string;
-    readonly label: string;
+export interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
 }
 
 // @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
-
-// @public
-export interface DatasetReferenceActions {
-    // (undocumented)
-    readonly fields: readonly DatasetReferenceField[];
-}
-
-// @public
-export function datasetReferenceActions(options: DatasetReferenceActionsOptions): DatasetReferenceActionsResult;
-
-// @public
-export interface DatasetReferenceActionsOptions {
-    readonly client: DatasetActionsSender;
-    readonly entities?: readonly EntityActionsOverride[];
-    readonly entryOrPath: DatasetActionsSourceLike;
-    readonly overrides?: RecordActions;
-    readonly referenceActions: DatasetReferenceActions;
-    readonly wait?: unknown;
-}
-
-// @public
-export interface DatasetReferenceActionsResult {
-    // (undocumented)
-    readonly actions: RecordActions;
-    // (undocumented)
-    readonly groups: readonly DatasetEntityActionGroup[];
-}
-
-// @public
-export interface DatasetReferenceCommand {
-    // (undocumented)
-    readonly description?: string | null;
-    // (undocumented)
-    readonly inputs: readonly DatasetCommandInput[];
-    // (undocumented)
-    readonly name: string;
-}
-
-// @public
-export interface DatasetReferenceField {
-    // (undocumented)
-    readonly aggregate: string;
-    // (undocumented)
-    readonly commands: readonly DatasetReferenceCommand[];
-    // (undocumented)
-    readonly context: string;
-    // (undocumented)
-    readonly field: string;
-    // (undocumented)
-    readonly label?: string | null;
-    // (undocumented)
-    readonly statePreview?: boolean;
-    // (undocumented)
-    readonly tenantField?: string | null;
-}
 
 // @public
 export interface DatasetRefresh {
@@ -1423,7 +1329,7 @@ export function defineDataset(descriptor: QueryModelDescriptor, spec: DefineData
 // @public
 export interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -1597,12 +1503,6 @@ export function emptyDashboardConfig(): DashboardViewConfig;
 
 // @public
 export function emptyPreferences(): ViewPreferences;
-
-// @public
-export interface EntityActionsOverride {
-    readonly actions?: RecordActions;
-    readonly entityKey: string;
-}
 
 // @public
 export type EnumLabelExtractor = (entry: EnumValueDescriptor, fieldDescription?: string) => string;
@@ -2375,17 +2275,6 @@ export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
 } : T;
 
 // @public
-export function localSource<T extends RecordData = RecordData>(load: readonly T[] | ((options?: SourceOptions) => Promise<readonly T[]> | readonly T[]), options?: LocalSourceOptions): LocalViewSource;
-
-// @public
-export interface LocalSourceOptions {
-    readonly cache?: boolean;
-    readonly descriptor?: QueryModelDescriptor;
-    readonly fullRecords?: boolean;
-    readonly now?: () => Date;
-}
-
-// @public
 export function localStorageSnapshot(key: string, options?: LocalStorageSnapshotOptions): MemorySnapshot;
 
 // @public
@@ -2404,11 +2293,6 @@ export interface LocalStorageSnapshotOptions {
         getItem(key: string): string | null;
         setItem(key: string, value: string): void;
     };
-}
-
-// @public
-export interface LocalViewSource extends ViewSource {
-    invalidate(): void;
 }
 
 // @public
@@ -2768,7 +2652,8 @@ export type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';
@@ -3297,7 +3182,7 @@ export type RelativeDateDirection = 'past' | 'future';
 export type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 // @public
-export function resolveDatasetEntry(fetcher: HttpFetcherLike, dataset: string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>, options?: {
+export function resolveDatasetEntry(fetcher: HttpFetcherLike, dataset: string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'title' | 'version'>, options?: {
     basePath?: string;
     signal?: AbortSignal;
     force?: boolean;

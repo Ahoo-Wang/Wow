@@ -159,7 +159,7 @@ class DatasetPublicationsServerTest {
         node.datasetCommand(
             ordersId,
             "configure-dataset-distribution",
-            """{"distribution":{"targets":{"apps":["eshop-web","pilot-app"],"contexts":["ordering"],"tags":["retail"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2},"servingMode":"APP_EMBEDDED"}}""",
+            """{"distribution":{"targets":{"apps":["eshop-web","pilot-app"],"contexts":["ordering"],"tags":["retail"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2}}}""",
             Who.EDITOR,
         ).assertOk()
         views.created.size.assert().isEqualTo(createdViewsBefore)
@@ -177,7 +177,6 @@ class DatasetPublicationsServerTest {
         desc["catalogVersion"].asInt().assert().isEqualTo(1)
         desc["channel"].asString().assert().isEqualTo("stable")
         desc["status"].asString().assert().isEqualTo("PUBLISHED")
-        desc["servingMode"].asString().assert().isEqualTo("APP_EMBEDDED")
         desc["etag"].asString().assert().startsWith("1-")
         desc["storage"]["backend"].asString().assert().isEqualTo("clickhouse")
         desc["storage"]["table"].asString().assert().contains("ds_shop_dist_orders_").endsWith("_v1")

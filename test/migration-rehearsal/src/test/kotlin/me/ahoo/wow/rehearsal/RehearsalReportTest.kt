@@ -20,15 +20,46 @@ import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
-/** Verifies `rehearsal/report.py` rendering for `MODE=bench` (#9072). */
+/** Verifies what `rehearsal/report.py` renders of a rehearsal's stores and hostile rows, and of `MODE=bench` (#9072). */
 class RehearsalReportTest {
     @TempDir
     lateinit var tempDir: Path
 
-    @Test
-    fun `MODE=bench Image column reports A or B for bench runs and B for sweeps and groups`() {
+    /** What `report.py` renders of [steps], the lines of a run's `steps.jsonl`. */
+    private fun report(steps: List<String>): String {
         val reportScript = File("rehearsal/report.py").absoluteFile
         reportScript.exists().assert().describedAs("report.py at ${reportScript.path}").isTrue()
+        tempDir.resolve("steps.jsonl").toFile().writeText(steps.joinToString("\n", postfix = "\n"))
+        val process = ProcessBuilder("python3", reportScript.absolutePath, tempDir.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        process.waitFor(30, TimeUnit.SECONDS).assert().isTrue()
+        process.exitValue().assert().describedAs(output).isEqualTo(0)
+        return output
+    }
+
+    @Test
+    fun `a rehearsal says which store each cut-over imported into and how the hostile rows came out on it`() {
+        fun step(name: String, data: String) = """{"step":"$name","startMs":0,"millis":10,"exit":0,"data":$data}"""
+        val output = report(
+            listOf(
+                step("stores", """{"offline":"mongo","online":"postgres"}"""),
+                step("offline-refused", """{"refused":0,"named":0}"""),
+                step("offline-hostile", """{"command":"hostile","store":"mongo","rows":9,"refused":0,"broken":0}"""),
+                step("refused", """{"refused":1,"named":0}"""),
+                step("hostile", """{"command":"hostile","store":"postgres","rows":9,"refused":1,"broken":0}"""),
+            ),
+        )
+        output.assert().contains(
+            "- V10 stores: the offline cut-over imports into mongo, the online one into postgres.",
+            "- Offline, on mongo: 0 of 9 rows not as expected; 0 the store cannot hold, 0 of them named by check.",
+            "- Online, on postgres: 0 of 9 rows not as expected; 1 the store cannot hold, 0 of them named by check.",
+        )
+    }
+
+    @Test
+    fun `MODE=bench Image column reports A or B for bench runs and B for sweeps and groups`() {
         val steps = listOf(
             """{"step":"jvms","startMs":0,"millis":10,"exit":0,"data":{"v10":"25"}}""",
             """{"step":"seed","startMs":0,"millis":10,"exit":0,"data":{"orders":100,"carts":50}}""",
@@ -48,14 +79,7 @@ class RehearsalReportTest {
         ).map { name ->
             """{"step":"$name","startMs":0,"millis":61000,"exit":0,"data":{"containerMillis":60000}}"""
         }
-        tempDir.resolve("steps.jsonl").toFile().writeText(steps.joinToString("\n") + "\n")
-
-        val process = ProcessBuilder("python3", reportScript.absolutePath, tempDir.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        process.waitFor(30, TimeUnit.SECONDS).assert().isTrue()
-        process.exitValue().assert().describedAs(output).isEqualTo(0)
+        val output = report(steps)
 
         val expectedRows = listOf(
             "| bench-1-A | A | 61.0 s | 60.0 s |",

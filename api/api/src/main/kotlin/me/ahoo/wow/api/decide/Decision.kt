@@ -27,12 +27,6 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * `E?` for a no-op) and rejects with `reject(code, message)`, which throws: the compiler then knows its events without
  * `@OnCommand(produces)`.
  *
- * From Java: a decide function returns `Decision.events(...)`, `Decision.NoOp.INSTANCE` or
- * `Decision.reject(code, message)`, statics of this interface. A Java decide function is plain, not `suspend`: it
- * cannot call [DecideScope.reserve] (a `suspend` function), and a Java saga cannot call
- * [me.ahoo.wow.api.subscribe.SagaContext.call]; the test DSL (`wow-test`) is Kotlin only, so a Java domain's tests
- * are written in Kotlin. A Java facade and a blocking bridge for them are planned for 10.x.
- *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 sealed interface Decision {

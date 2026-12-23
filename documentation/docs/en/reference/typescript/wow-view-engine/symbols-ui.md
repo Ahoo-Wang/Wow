@@ -62,7 +62,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 169 — with its kind and
 | `EmbeddedViewProps` | interface | — | [Workbenches and Embeds](./components#api-EmbeddedView) |
 | `EmptyWayOut` | type | The one way out of a query that matched nothing, by what was asked. | — |
 | `EntityBinding` | interface | One bound entity (`context.aggregate`) registered with `createWowViewApp` or `ViewHost`. | — |
-| `EntityBindingOptions` | interface | Host-declared entity interaction options for one aggregate (`context.aggregate`), automatically applied across every dataset and dashboard referencing that entity. | — |
+| `EntityBindingOptions` | interface | What a host says once of one aggregate (`context.aggregate`). | — |
 | `EntityChipContext` | interface | Context handed to `EntityBindingOptions.renderChip`. | — |
 | `EntityRouteContext` | interface | Context handed to `EntityBindingOptions.route`. | — |
 | `ExportOffer` | interface | What a surface hands over to offer an export of its result — the run itself, plus the two things only the surface can say about the file. | — |
@@ -165,10 +165,10 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 169 — with its kind and
 | `WowViewAppStoreOption` | type | Declarative store configuration accepted by `createWowViewApp`. | — |
 | `WowViewStoreTier` | type | Storage tier resolved for a `WowViewApp`. | — |
 | `bind` | function | Binds a definition's behaviour in the host (host-integration.md 4). | [Host Wiring](./host#api-bind) |
-| `bindEntity` | function | Declares entity-level navigation, live state detail (`'auto-state'`), typed row action overrides, and chip rendering for a `{context}.{aggregate}` once, shared across all wide tables and dashboards referencing that aggregate. | — |
+| `bindEntity` | function | Says once what a host has for one aggregate (`{context}.{aggregate}`): the chip a `DataWorkbench` draws in every record cell that refers to it, and a route, a detail and row actions, which the engine keeps for the host to read and does not draw. | — |
 | `cellText` | function | One cell as text, for somewhere a React node cannot go — a CSV file, a copied selection, a title attribute. | — |
 | `cellValue` | function | One value as its field reads it. | — |
-| `createWowViewApp` | function | One-stop L2 application factory: replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` + `DatasetActionsClient` glue with a single declarative call. | — |
+| `createWowViewApp` | function | One-stop L2 application factory: replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` glue with a single declarative call. | — |
 | `datasetBindings` | function | A binding of each dataset served: the host spreads them into the ones it hands `ViewHost`, so its navigation lists the datasets and a view of one opens at its route. | — |
 | `displayValue` | function | A value as its field shows it, or `undefined` when the field's kind has nothing to add and the caller's own rendering stands: a number keeps its format, a boolean its wording. | — |
 | `en` | const | English wording for everything this package can report, by key. | — |

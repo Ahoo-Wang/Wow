@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
@@ -30,7 +31,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * One 9.x event the V10 model does not read: its 9.x [type], in [stream], as the V10 [event] it is imported as, and
- * the [reason] the model gives. A stream that does not convert has no [type] or [event].
+ * the [reason] the model gives. A stream the import could not take, as it does not convert, has no [type] or [event].
  */
 internal data class DecodeFailure(
     val type: NineXEventType?,
@@ -39,7 +40,7 @@ internal data class DecodeFailure(
     val reason: String,
 ) {
     fun render(): String = if (type == null) {
-        "PROBLEM decode: $stream does not convert: $reason"
+        "PROBLEM $stream does not convert: $reason"
     } else {
         "PROBLEM decode: the 9.x event $type of $stream, read as $event: $reason"
     }
@@ -47,7 +48,7 @@ internal data class DecodeFailure(
 
 /**
  * The decoding of the events of one 9.x [aggregate] ([DecodeCheck]): the [streams] and [events] it read, and how many
- * events of each 9.x type [failed], with the [unconverted] streams.
+ * events of each 9.x type [failed], with the [unconverted] streams; not [decoded] when it converted them alone.
  */
 internal data class DecodeReport(
     val aggregate: NineXAggregate,
@@ -55,11 +56,19 @@ internal data class DecodeReport(
     val events: Long,
     val failed: Map<NineXEventType, Long>,
     val unconverted: Long,
+    val decoded: Boolean = true,
 ) {
     /** Whether every event read. */
     val passed: Boolean get() = failed.isEmpty() && unconverted == 0L
 
-    fun render(): String = buildString {
+    fun render(): String = if (decoded) {
+        renderDecoded()
+    } else {
+        "$aggregate converted: $streams streams, " +
+            if (passed) "every one converts" else "$unconverted do not convert"
+    }
+
+    private fun renderDecoded(): String = buildString {
         append("$aggregate decoded: $streams streams, $events events")
         if (passed) {
             append(", every one read")
@@ -75,40 +84,66 @@ internal data class DecodeReport(
 
 /**
  * Reads every 9.x event of an aggregate the map imports as its V10 model reads it (`check --decode`): each stream
- * converted as the import converts it ([StreamConverter.eventsOf]), then each of its V10 records decoded by the
+ * converted as the import converts it ([StreamConverter.converted]), then each of its V10 records decoded by the
  * aggregate's model, through its upgrades, as the service decodes it when it loads the aggregate
  * ([EventCodec.decodeUnlessRetired]). It writes nothing.
+ *
+ * Without [models] it converts alone: what `check`, and `import` before an aggregate's first stream, ask of the streams
+ * when the target does not keep every text a 9.x store holds ([MigrationPlan.keepsNul]). No query of MongoDB's finds one
+ * at any depth of a payload, so the check reads them all.
  *
  * Every event that does not read is [report]ed as it is found, by its 9.x type, its stream and the model's reason, as
  * is a stream that does not convert, or the store holds without a field the import needs,
  * and the walk goes on, so one pass lists all of them: the models' Kotlin module refuses some shapes 9.x events
  * stored, such as a null element of a list of non-null strings, and each type that fails needs an `@Upgrade` that
  * cleans its old shape.
- * Instances are walked as the import walks them, [ImportOptions.concurrency] at a time; an instance the map excludes
- * ([MigrationPlan.excludes]) is passed over.
+ * Instances are walked as the import walks them, in [ImportOptions.readParallelism] ranges of ids and
+ * [ImportOptions.concurrency] at a time; an instance the map excludes ([MigrationPlan.excludes]) is passed over. It records no position: once [running] says the stop signal came, it stops
+ * after its page ([stopIfAsked]), and the next check reads them from the first.
  */
 internal class DecodeCheck(
     private val source: NineXEventSource,
     private val plan: MigrationPlan,
-    private val models: MigrationModels,
+    private val models: MigrationModels?,
     private val options: ImportOptions = ImportOptions(),
     private val report: (DecodeFailure) -> Unit = {},
     private val codec: EventCodec = EventCodec(),
+    private val running: () -> Boolean = { true },
 ) {
     private val converter = StreamConverter(plan)
 
     /** Decodes every event of [aggregate]'s instances, reporting each that does not read. */
     suspend fun check(aggregate: NineXAggregate): DecodeReport {
-        val model = models.of(plan.of(aggregate))
+        val model = models?.of(plan.of(aggregate))
         val stats = Stats()
         val permits = Semaphore(options.concurrency)
+        val bounds = blocking { source.idBoundaries(aggregate, options.readParallelism) }
+        coroutineScope {
+            IdRange.split(bounds).forEach { launch { checkRange(aggregate, model, it, permits, stats) } }
+        }
+        return DecodeReport(
+            aggregate,
+            stats.streams.get(),
+            stats.events.get(),
+            stats.failed.toMap(),
+            stats.unconverted.get(),
+            decoded = model != null,
+        )
+    }
+
+    /** Decodes the instances of [range], a page at a time; [permits] bound them with every other range's. */
+    private suspend fun checkRange(
+        aggregate: NineXAggregate,
+        model: AggregateModel<Any>?,
+        range: IdRange,
+        permits: Semaphore,
+        stats: Stats,
+    ) {
         var after: NineXAggregateId? = null
         while (true) {
-            val page = blocking {
-                source.instances(aggregate, after, options.pageSize, options.pageStreams)
-            }
+            val page = blocking { source.page(aggregate, range, after, options) }
             if (page.isEmpty()) {
-                break
+                return
             }
             coroutineScope {
                 page.filterNot { plan.excludes(aggregate, it.id.id) }
@@ -116,20 +151,17 @@ internal class DecodeCheck(
                     .awaitAll()
             }
             after = page.last().id
+            stopIfAsked(running) {
+                "$aggregate's 9.x streams checked up to $after (each range up to its own page): a check records " +
+                    "nothing, so the next one, and the next import that has not begun, checks them again from the first"
+            }
         }
-        return DecodeReport(
-            aggregate,
-            stats.streams.get(),
-            stats.events.get(),
-            stats.failed.toMap(),
-            stats.unconverted.get()
-        )
     }
 
     /** Decodes [instance] as its page read it, then the rest of its streams when the page read it in part. */
     private suspend fun decodeInstance(
         aggregate: NineXAggregate,
-        model: AggregateModel<Any>,
+        model: AggregateModel<Any>?,
         instance: NineXInstance,
         stats: Stats,
     ) {
@@ -141,7 +173,7 @@ internal class DecodeCheck(
 
     private suspend fun decodeInstance(
         aggregate: NineXAggregate,
-        model: AggregateModel<Any>,
+        model: AggregateModel<Any>?,
         id: NineXAggregateId,
         fromVersion: Int,
         stats: Stats,
@@ -164,17 +196,21 @@ internal class DecodeCheck(
         }
     }
 
-    private fun decodeStream(model: AggregateModel<Any>, stream: NineXStream, stats: Stats) {
+    private fun decodeStream(model: AggregateModel<Any>?, stream: NineXStream, stats: Stats) {
         stats.streams.incrementAndGet()
         val events = try {
-            converter.eventsOf(stream)
+            converter.converted(stream).second
         } catch (unconverted: MigrationException) {
             stats.unconverted.incrementAndGet()
-            report(DecodeFailure(null, converter.subjectOf(stream), null, reasonOf(unconverted)))
+            val subject = converter.subjectOf(stream)
+            report(DecodeFailure(null, subject, null, reasonOf(unconverted).removePrefix("$subject: ")))
+            return
+        }
+        stats.events.addAndGet(events.size.toLong())
+        if (model == null) {
             return
         }
         events.forEach { (event, records) ->
-            stats.events.incrementAndGet()
             val type = NineXEventType(event.name, event.revision)
             val unreadable = records.mapNotNull { record -> failureOf(model, record)?.let { record to it } }
             if (unreadable.isNotEmpty()) {

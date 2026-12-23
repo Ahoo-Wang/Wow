@@ -54,3 +54,7 @@ The references hold names, shapes, rules and gotchas; each links the page of htt
 - $wow-client: TypeScript code that sends commands or queries outside the engine.
 - $wow-data-query: answer a business question from a running service's data instead of writing a view.
 - $wow-develop: a query the descriptor admits but the service rejects, a field the model should expose, or a result that contradicts the data.
+
+## When this Skill is wrong
+
+Where it disagrees with the source of the version in use, follow the source and say so. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-view-definition: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.

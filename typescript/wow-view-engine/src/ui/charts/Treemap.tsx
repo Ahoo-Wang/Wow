@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from 'react';
 import type { TreemapData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
+import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -75,6 +76,7 @@ export function Treemap({
   // shares of the tiles drawn, as a cut does; each cause is said apart.
   const unmeasured = data.unmeasured ?? 0;
   const notes = [
+    ...estimateNotes(messages, [column(spec?.treemap?.value)]),
     ...(cutShort || data.omitted > 0
       ? [messages.label('label.chart.share-basis')]
       : []),

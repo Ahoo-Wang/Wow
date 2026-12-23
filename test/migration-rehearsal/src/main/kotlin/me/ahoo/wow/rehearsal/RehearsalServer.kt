@@ -26,8 +26,9 @@ import org.springframework.context.annotation.Bean
 
 /**
  * The V10 side of the blue-green rehearsal (.1): the 9.x example ported, on the Spring Boot host, its log
- * and snapshots on the PostgreSQL database `spring.datasource.*` names, the one migrate-data imported the 9.x data into:
- * the host makes its pool of those properties.
+ * and snapshots on the database migrate-data imported the 9.x data into: the PostgreSQL one `spring.datasource.*`
+ * names in the `postgres` profile, or the MongoDB one of `spring.mongodb.uri` in the `mongo` profile. The host makes its
+ * pool or its client of those properties.
  */
 @SpringBootApplication(proxyBeanMethods = false)
 class RehearsalServer {

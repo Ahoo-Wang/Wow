@@ -86,8 +86,9 @@ internal class ClickHouseAggregationCompiler(
     private val metricNames: List<String> = query.metrics.indices.map { plan.effectiveTable.ownName("__m$it", aliases) }
 
     /**
-     * The columns that order an ANY, FIRST or LAST tie: the dataset's identity, or none without one. Each as its field
-     * orders it ([TypedColumn.compared]): a UUID or an Enum by its text, not by its native order.
+     * The columns that order an ANY, FIRST or LAST tie: the record's key ([AdmittedQuery.aggregationTieKey]), or none
+     * for a dataset without an identity. Each as its field orders it ([TypedColumn.compared]): a UUID or an Enum by its
+     * text, not by its native order.
      */
     private val tieKey: List<String> = admitted.aggregationTieKey.map { plan.effectiveTable.column(it.path).compared }
 
@@ -284,8 +285,8 @@ internal class ClickHouseAggregationCompiler(
     }
 
     /**
-     * ANY: the value on the first record by the dataset's identity (#7899), a FIRST by the record's key, among the
-     * records with a value; the store's own pick for a dataset without an identity, whose records have no stated order.
+     * ANY: the value on the first record by the record's key (#7899), among the records with a value; the store's own
+     * pick for a dataset without an identity, whose records have no stated order.
      */
     private fun any(metric: AggregationMetric.Any, condition: String?): String {
         val value = filters.column(metric.field)
@@ -296,7 +297,7 @@ internal class ClickHouseAggregationCompiler(
 
     /**
      * FIRST/LAST: only records with both a value and an `orderBy` position (admission fills it in) take part; records
-     * tied on the position are ordered by the dataset's identity, in the same direction (#7933).
+     * tied on the position are ordered by the record's key, in the same direction (#7933).
      */
     private fun positional(function: String, metric: AggregationMetric.Edge, condition: String?): String {
         val value = filters.column(metric.field)

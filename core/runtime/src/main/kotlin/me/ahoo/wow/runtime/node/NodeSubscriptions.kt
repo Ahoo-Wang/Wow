@@ -34,7 +34,7 @@ import kotlin.time.Duration
  * - A subscription of a topic ([SubscriptionView.Source.TOPIC]: a context's command intake, another context's published
  *   topic) lists only the partitions this node runs that are paused, throttled, or stalled.
  * - Its parked entries are [sample]'s count ([NodeSampler]), null when the sample has none.
- * - The orphans are each log group's and each joined topic's ([SubscriptionRuntime.orphans]: an application's names,
+ * - The orphans are each log group's and each reading topic's ([SubscriptionRuntime.orphans]: an application's names,
  *   not Wow's own), their parked entries counted up to [maxParked], as the sampler counts. A node registers its
  *   application's subscriptions as it starts, so it tells them only once it runs: before, every name would be one.
  *
@@ -99,7 +99,7 @@ private fun logViews(
                     partition,
                     watermark,
                     runs = true,
-                    head = sample.heads[runtime.shown() to partition],
+                    head = sample.heads[runtime.shown() to partition]?.end,
                     paused = paused[key],
                     throttled = throttled[key],
                     stalledFor = stalled[key]?.stalledFor,

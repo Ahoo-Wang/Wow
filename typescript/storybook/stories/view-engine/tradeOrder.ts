@@ -371,7 +371,7 @@ export const tradeOrderDefinition: DataViewDefinition = {
       ],
     },
     {
-      // Free text the creating client writes (`trade-web`, …): no fixed set.
+      // Free text the creating client writes (`web`, …): no fixed set.
       name: 'state.channel',
       label: '销售渠道',
       kind: 'string',

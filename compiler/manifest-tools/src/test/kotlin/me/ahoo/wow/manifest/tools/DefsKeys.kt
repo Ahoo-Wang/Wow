@@ -15,9 +15,9 @@ package me.ahoo.wow.manifest.tools
 
 /**
  * The grammar of a key of `$defs`, as Guide › The Manifest and Compatibility gives it: a neutral model name
- * (`shop.cart`, `shop.cart.AddItem`, `view-store.view`, `wow.lifecycle.TransferOwner`), and a parameterized type's
+ * (`shop.cart`, `shop.cart.AddItem`, `shop.CartItem`, `wow.lifecycle.TransferOwner`), and a parameterized type's
  * arguments' keys in parentheses, joined by commas, an argument nullable where it is used followed by `?`
- * (`shop.cart.Page(shop.cart.Item?)`). Nothing else: no mark of a nullable variant of a type (#7293, #8552).
+ * (`shop.Page(shop.CartItem?)`). Nothing else: no mark of a nullable variant of a type (#7293, #8552).
  */
 object DefsKeys {
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*")

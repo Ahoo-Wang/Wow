@@ -70,6 +70,7 @@ import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 
 /**
@@ -217,6 +218,68 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         pages(ascending).assert().containsExactly("o3", "o4", "o1", "o2", "o5")
         assumeSupported(orders.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
         walk(descending.single()).assert().containsExactly("o5", "o6", "o2", "o1", "o4", "o3")
+        Unit
+    }
+
+    /**
+     * An identity is unique within its tenant alone, so a record's key is the tenant with the identity: a read across
+     * tenants orders two tenants' records of one identity too, and a page never repeats or skips one of them.
+     */
+    @Test
+    fun `records of two tenants sharing an identity keep one order, in a list, a page and a cursor`() = blocking {
+        val shared = target(SHARED)
+        fun ObjectNode.key() = path(TENANT_COLUMN.path).stringValue() + path(ID).stringValue()
+        fun list(sort: List<Sort>, filter: FilterExpression = MatchAllFilter) =
+            blocking { shared.list(ListQuery(filter, sort = sort, limit = MAX_LIST)).map { it.key() } }
+        fun pages(sort: List<Sort>) = SHARED.rows.indices.flatMap { index ->
+            val page = Pagination(index + 1, 1)
+            val query = PagedQuery(MatchAllFilter, sort = sort, pagination = page, total = TotalMode.NONE)
+            blocking { shared.backend.paged(QueryAdmission.Trusted.paged(query, shared.schema)).list.map { it.key() } }
+        }
+        fun single(sort: List<Sort>) = blocking {
+            val query = SingleQuery(MatchAllFilter, sort = sort)
+            shared.backend.single(QueryAdmission.Trusted.single(query, shared.schema))?.key()
+        }
+        fun by(field: QueryField<*>, direction: Sort.Direction) = listOf(Sort(field, direction))
+        val identity = QueryField(ID)
+        // The tenant before the identity, but for a sort that names the identity: the tenant then orders its ties.
+        val expectations = mapOf(
+            emptyList<Sort>() to listOf("t1a", "t1b", "t2a", "t2b"),
+            by(CITY, Sort.Direction.ASC) to listOf("t1a", "t1b", "t2a", "t2b"),
+            by(CITY, Sort.Direction.DESC) to listOf("t2b", "t2a", "t1b", "t1a"),
+            by(TENANT_COLUMN, Sort.Direction.DESC) to listOf("t2b", "t2a", "t1b", "t1a"),
+            by(identity, Sort.Direction.ASC) to listOf("t1a", "t2a", "t1b", "t2b"),
+            by(identity, Sort.Direction.DESC) to listOf("t2b", "t1b", "t2a", "t1a"),
+        )
+        expectations.forEach { (sort, expected) ->
+            list(sort).assert().describedAs("list $sort").isEqualTo(expected)
+            pages(sort).assert().describedAs("pages $sort").isEqualTo(expected)
+            single(sort).assert().describedAs("single $sort").isEqualTo(expected.first())
+        }
+        // Of one tenant, the identity alone orders the ties.
+        list(by(CITY, Sort.Direction.DESC), TenantIdFilter("t2")).assert().containsExactly("t2b", "t2a")
+        assumeSupported(shared.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        expectations.forEach { (sort, expected) ->
+            val cursor = CursorQuery(MatchAllFilter, sort = sort, size = 1)
+            shared.backend.chunks(QueryAdmission.Trusted.cursor(cursor, shared.schema)).toList()
+                .map { it.record.key() }.assert().describedAs("cursor $sort").isEqualTo(expected)
+        }
+        Unit
+    }
+
+    /** ANY, FIRST and LAST choose among tied records by the same key, the identity before the tenant (#7899, #7933). */
+    @Test
+    fun `any, first and last choose one of two tenants' records sharing an identity`() = blocking {
+        val row = target(SHARED).aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Any(LABEL, "any"),
+                    AggregationMetric.First(LABEL, "first", orderBy = CITY),
+                    AggregationMetric.Last(LABEL, "last", orderBy = CITY),
+                ),
+            ),
+        ).single()
+        listOf("any", "first", "last").map { row.path(it).stringValue() }.assert().containsExactly("t1a", "t1a", "t2b")
         Unit
     }
 
@@ -482,6 +545,18 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
                     "rating" to 5.0
                 ),
             ),
+        )
+
+        val LABEL = QueryField("label")
+
+        /** Two tenants' records of the same two identities, all of one city, stored in no order of their key. */
+        val SHARED = DatasetTable(
+            name = "shared_identities",
+            columns = listOf(ID, TENANT_COLUMN.path, CITY.path, LABEL.path)
+                .map { DatasetColumn(it, DatasetColumn.Type.STRING) },
+            rows = listOf("t2" to "a", "t1" to "b", "t1" to "a", "t2" to "b").map { (tenant, id) ->
+                mapOf(ID to id, TENANT_COLUMN.path to tenant, CITY.path to "Hangzhou", LABEL.path to tenant + id)
+            },
         )
 
         /** Each row's id and its text, in code point order: `Ａ` (U+FF21) before `😀` (U+1F600). */

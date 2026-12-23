@@ -18,7 +18,11 @@ import { ToggleGroup, ToggleGroupItem } from '../components/toggle-group.js';
 import { IconButton, IconTooltip } from '../kit/IconButton.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 
-/** The time grouping (整板 按日｜周｜月): one choice among the units offered. */
+/**
+ * The time grouping (整板 按日｜周｜月): one choice among the units offered.
+ * `idle` when no panel on the tab on screen takes it, which it then says;
+ * `onRemove` only while the board is built.
+ */
 export function GroupingControl({
   units,
   unit,

@@ -19,6 +19,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -42,8 +43,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Version contiguity (`1, 2, 3, ...`, no skipped versions and no duplicate versions) enforced on every fold from the
- * log (#8755): commands refuse before deciding with an [IllegalStateException] naming the aggregate and both versions,
- * while state reads answer null (empty for trace) and log a warning without domain data.
+ * log (#8755): commands refuse before deciding, and state reads fail, with an [IllegalStateException] naming the
+ * aggregate and both versions and nothing of its data. A state read answers null (empty for a trace) only for what was
+ * never committed.
  */
 class BrokenHistoryTest {
     private val codec = EventCodec()
@@ -71,6 +73,14 @@ class BrokenHistoryTest {
             val prior = served.filter { it.version < fromVersion }.takeLast(earlier).map(CommittedRequest::of)
             return AggregateTail.of(tail, prior)
         }
+    }
+
+    /** That [read] fails for the broken history of [ref], as [case], naming the aggregate and none of its data. */
+    private inline fun assertBroken(case: String, read: () -> Unit) {
+        val failure = runCatching(read).exceptionOrNull()
+        failure.assert().describedAs(case).isInstanceOf(NonContiguousHistoryException::class.java)
+        failure!!.message.assert().describedAs(case).contains(ref.toString()).contains("not contiguous")
+            .doesNotContain("pear").doesNotContain("plum").doesNotContain("apple")
     }
 
     private suspend fun warningsOf(block: suspend () -> Unit): List<String> {
@@ -220,7 +230,7 @@ class BrokenHistoryTest {
     }
 
     @Test
-    fun `stateAt version answers null and warns without domain data on duplicate or missing versions`(): Unit = runTest {
+    fun `stateAt version fails on duplicate or missing versions, the one asked for among them`(): Unit = runTest {
         val s = sampleStreams()
         val cases = listOf(
             ReadCase("duplicate v3, no snapshot", listOf(s.v1, s.v2, s.v3, s.v3Dup), 3, null, 100),
@@ -232,22 +242,19 @@ class BrokenHistoryTest {
             ReadCase("missing v2 with stale v2 snapshot", listOf(s.v1, s.v3), 3, s.snapV2, 100),
             ReadCase("missing v3 with matching v2 snapshot", listOf(s.v1, s.v2, s.v4), 4, s.snapV2, 100),
             ReadCase("missing v1", listOf(s.v2, s.v3), 3, null, 100),
+            // The version asked for is the one the log lost: the log goes on past it.
+            ReadCase("missing v2 asked for", listOf(s.v1, s.v3), 2, null, 100),
+            ReadCase("missing v3 asked for, v2 snapshot", listOf(s.v1, s.v2, s.v4), 3, s.snapV2, 1),
+            ReadCase("missing v1 asked for", listOf(s.v2, s.v3), 1, null, 1),
         )
         for (case in cases) {
             val kernel = Kernel(BrokenEventLog(ref, case.streams), codec)
-            val warnings = warningsOf {
-                kernel.stateAt(cartModel, ref, case.version, case.snapshot, case.maxReplay)
-                    .assert().describedAs(case.name).isNull()
-            }
-            warnings.any { ref.toString() in it && "not contiguous" in it }.assert().describedAs(case.name).isTrue()
-            warnings.forEach { message ->
-                message.assert().doesNotContain("pear").doesNotContain("plum").doesNotContain("apple")
-            }
+            assertBroken(case.name) { kernel.stateAt(cartModel, ref, case.version, case.snapshot, case.maxReplay) }
         }
     }
 
     @Test
-    fun `stateAt instant answers null and warns without domain data on duplicate or missing versions`(): Unit = runTest {
+    fun `stateAt instant fails on duplicate or missing versions`(): Unit = runTest {
         val s = sampleStreams()
         assertStateAtInstantRefused(
             listOf(
@@ -303,48 +310,38 @@ class BrokenHistoryTest {
     private suspend fun assertStateAtInstantRefused(cases: List<InstantCase>) {
         for (case in cases) {
             val kernel = Kernel(BrokenEventLog(ref, case.streams), codec)
-            val warnings = warningsOf {
-                kernel.stateAt(cartModel, ref, case.at, case.snapshot)
-                    .assert().describedAs(case.name).isNull()
-            }
-            warnings.any { ref.toString() in it && "not contiguous" in it }.assert().describedAs(case.name).isTrue()
-            warnings.forEach { message ->
-                message.assert().doesNotContain("pear").doesNotContain("plum").doesNotContain("apple")
-            }
+            assertBroken(case.name) { kernel.stateAt(cartModel, ref, case.at, case.snapshot) }
         }
     }
 
     @Test
-    fun `stateAt from base and fromSnapshot answer null and warn on duplicate or missing tail`(): Unit = runTest {
+    fun `stateAt from base and fromSnapshot fail on duplicate or missing tail`(): Unit = runTest {
         val s = sampleStreams()
         val baseV1 = Kernel(BrokenEventLog(ref, listOf(s.v1)), codec).stateAt(cartModel, ref, 1)!!
 
-        // stateAt(version, base): duplicate v3 and missing v2.
-        for (streams in listOf(listOf(s.v1, s.v2, s.v3, s.v3Dup), listOf(s.v1, s.v3))) {
+        // stateAt(version, base): duplicate v3, missing v2 and missing v3 asked for.
+        for (streams in listOf(listOf(s.v1, s.v2, s.v3, s.v3Dup), listOf(s.v1, s.v3), listOf(s.v1, s.v2, s.v4))) {
             val kernel = Kernel(BrokenEventLog(ref, streams), codec)
-            val warnings = warningsOf {
-                kernel.stateAt(cartModel, ref, 3, baseV1.copy()).assert().isNull()
-            }
-            warnings.any { "not contiguous" in it }.assert().isTrue()
+            assertBroken("${streams.map { it.version }}") { kernel.stateAt(cartModel, ref, 3, baseV1.copy()) }
         }
 
-        // Kernel.fromSnapshot: duplicate v3 tail, duplicate v2 at snapshot version, and skipped v3 tail.
+        // Kernel.fromSnapshot: duplicate v3 tail, duplicate v2 at snapshot version, skipped v3, and v3 asked for.
         for ((streams, until) in listOf(
             listOf(s.v1, s.v2, s.v3, s.v3Dup) to 3,
             listOf(s.v1, s.v2, s.v2Dup) to 2,
             listOf(s.v1, s.v2, s.v4) to 4,
+            listOf(s.v1, s.v2, s.v4) to 3,
         )) {
             val kernel = Kernel(BrokenEventLog(ref, streams), codec)
             val decoded = kernel.snapshotState(cartModel, s.snapV2)!!
-            val warnings = warningsOf {
-                kernel.fromSnapshot(cartModel, s.snapV2, decoded, until).assert().isNull()
+            assertBroken("${streams.map { it.version }} until $until") {
+                kernel.fromSnapshot(cartModel, s.snapV2, decoded, until)
             }
-            warnings.any { "not contiguous" in it }.assert().isTrue()
         }
     }
 
     @Test
-    fun `trace answers empty and warns without domain data on duplicate or missing versions`(): Unit = runTest {
+    fun `trace fails on duplicate or missing versions, those asked for among them`(): Unit = runTest {
         val s = sampleStreams()
         val cases = listOf(
             TraceCase("duplicate v3 from 1..3", listOf(s.v1, s.v2, s.v3, s.v3Dup), 1, 3, 10, null),
@@ -354,16 +351,15 @@ class BrokenHistoryTest {
             TraceCase("missing v2 from 1..3", listOf(s.v1, s.v3), 1, 3, 10, null),
             TraceCase("missing v1 from 1..3", listOf(s.v2, s.v3), 1, 3, 10, null),
             TraceCase("missing v3 with matching v2 snapshot", listOf(s.v1, s.v2, s.v4), 3, 4, 10, s.snapV2),
+            TraceCase("missing v2 from 1..2", listOf(s.v1, s.v3), 1, 2, 10, null),
+            TraceCase("missing v2 from 1 limit 2", listOf(s.v1, s.v3), 1, 9, 2, null),
+            TraceCase("missing v3 alone, v2 snapshot", listOf(s.v1, s.v2, s.v4), 3, 3, 10, s.snapV2),
+            TraceCase("missing v3 before from=4", listOf(s.v1, s.v2, s.v4), 4, 4, 10, null),
         )
         for (case in cases) {
             val kernel = Kernel(BrokenEventLog(ref, case.streams), codec)
-            val warnings = warningsOf {
+            assertBroken(case.name) {
                 kernel.trace(cartModel, ref, case.from, case.to, case.limit, case.snapshot)
-                    .assert().describedAs(case.name).isEmpty()
-            }
-            warnings.any { ref.toString() in it && "not contiguous" in it }.assert().describedAs(case.name).isTrue()
-            warnings.forEach { message ->
-                message.assert().doesNotContain("pear").doesNotContain("plum").doesNotContain("apple")
             }
         }
     }
@@ -420,6 +416,37 @@ class BrokenHistoryTest {
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
         warnings.assert().isEmpty()
+    }
+
+    /** What was never committed is no gap: a version, a range or a time outside a whole history, or no history at all. */
+    @Test
+    fun `a read of what was never committed still answers nothing`(): Unit = runTest {
+        val s = sampleStreams()
+        val kernel = Kernel(BrokenEventLog(ref, listOf(s.v1, s.v2, s.v3)), codec)
+        kernel.stateAt(cartModel, ref, 4).assert().isNull()
+        kernel.stateAt(cartModel, ref, 9, s.snapV2).assert().isNull()
+        kernel.stateAt(cartModel, ref, 4, kernel.stateAt(cartModel, ref, 1)!!).assert().isNull()
+        kernel.fromSnapshot(cartModel, s.snapV2, kernel.snapshotState(cartModel, s.snapV2)!!, 4).assert().isNull()
+        kernel.stateAt(cartModel, ref, Instant.ofEpochMilli(999L)).assert().isNull()
+        kernel.trace(cartModel, ref, 5, 9, 10).assert().isEmpty()
+        kernel.trace(cartModel, ref, 2, 9, 10).map { it.version }.assert().containsExactly(2, 3)
+        val none = Kernel(InMemoryEventLog(), codec)
+        none.stateAt(cartModel, ref, 1).assert().isNull()
+        none.stateAt(cartModel, ref, Instant.MAX).assert().isNull()
+        none.trace(cartModel, ref, 1, 9, 10).assert().isEmpty()
+    }
+
+    /** A version committed while a read of it ran is no gap: the read found none, as it was when it began. */
+    @Test
+    fun `a version committed since the read began is no gap`(): Unit = runTest {
+        val s = sampleStreams()
+        val log = BrokenEventLog(ref, listOf(s.v1, s.v2))
+        val committing = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                log.read(ref, fromVersion, toVersion).onCompletion { log.served = listOf(s.v1, s.v2, s.v3) }
+        }
+        Kernel(committing, codec).stateAt(cartModel, ref, 3).assert().isNull()
+        Kernel(committing, codec).stateAt(cartModel, ref, 3)!!.version.assert().isEqualTo(3)
     }
 
     private fun CachedState.copy(): CachedState = CachedState(

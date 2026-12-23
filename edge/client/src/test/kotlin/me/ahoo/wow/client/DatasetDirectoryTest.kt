@@ -59,7 +59,6 @@ class DatasetDirectoryTest {
                 "version" to "v1-etag",
                 "tags" to listOf("retail", "daily"),
                 "path" to "/api/datasets/ordering/wow/dataset/shop/sales/query",
-                "actionsPath" to "/api/datasets/ordering/wow/dataset/shop/sales/actions",
             ),
             mapOf(
                 "name" to "shop.minimal",
@@ -96,12 +95,10 @@ class DatasetDirectoryTest {
                     description = "Daily sales",
                     version = "v1-etag",
                     tags = listOf("retail", "daily"),
-                    actionsPath = "/api/datasets/ordering/wow/dataset/shop/sales/actions",
                 ),
             )
             entries[0].datasetName.assert().isEqualTo(DatasetName.of("shop", "sales"))
             entries[1].tags.assert().isEmpty()
-            entries[1].actionsPath.assert().isNull()
 
             directory.list(tag = "retail & ops").assert().isEmpty()
         }
@@ -120,8 +117,8 @@ class DatasetDirectoryTest {
         runBlocking {
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v2", "fields" to emptyList<Any>())))
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v3", "fields" to emptyList<Any>())))
-            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-1", "amount" to 42)))))
-            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-2")))))
+            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-1", "amount" to 42)), "limited" to false)))
+            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-2")), "limited" to false)))
             peer.reply(Reply.json(mapOf("count" to 7, "exact" to true)))
 
             val endpoints = EndpointResolver.of(emptyMap(), mapOf("ordering" to peer.base))
@@ -209,7 +206,6 @@ class DatasetDirectoryTest {
             description = "desc",
             version = "v1",
             tags = listOf("a"),
-            actionsPath = "/actions",
         )
         full.description.assert().isEqualTo("desc")
         full.version.assert().isEqualTo("v1")

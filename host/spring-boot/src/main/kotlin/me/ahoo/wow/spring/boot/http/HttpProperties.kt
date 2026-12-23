@@ -126,9 +126,6 @@ class HttpProperties {
     /** The problem+json answers of what fails on the application's own routes. */
     var globalErrors: GlobalErrors = GlobalErrors()
 
-    /** The direct path of the public port's commands, ahead of WebFlux. */
-    var directIngress: DirectIngress = DirectIngress()
-
     /** The service's Manifest route. */
     var manifest: Manifest = Manifest()
 
@@ -138,7 +135,10 @@ class HttpProperties {
     /** The operator's routes of the node: its parked entries and its subscriptions. */
     var ops: HttpOps = HttpOps()
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     var routeHint: RouteHint = RouteHint()
 
     @InternalWowApi
@@ -151,7 +151,10 @@ class HttpProperties {
         var enabled: Boolean = false
     }
 
-    /** Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. */
+    /**
+     * Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in
+     * 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
+     */
     @InternalWowApi
     class RouteHint {
         /**
@@ -201,20 +204,6 @@ class HttpProperties {
         /**
          * Whether what fails on the application's own routes is answered as the framework routes' problem+json, so
          * every route answers errors alike: on by default; off leaves those errors to Spring's error handling.
-         */
-        var enabled: Boolean = true
-    }
-
-    /** The direct path of the public port's commands, ahead of WebFlux. */
-    @InternalWowApi
-    class DirectIngress {
-        /**
-         * Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same
-         * answers. On by default, and then used only when nothing of the application's own acts on a command there: no
-         * filter, exception handler, handler adapter, result handler or handler mapping in front of the routes that
-         * Wow does not know, no handler decorator, router function, CORS mapping, API versioning, observation registry
-         * or base path, and no CoSec; the node logs at its start whether it is used, and why not. Off sends every
-         * command through WebFlux.
          */
         var enabled: Boolean = true
     }
@@ -297,7 +286,10 @@ private fun editDistance(a: String, b: String): Int {
  */
 @InternalWowApi
 class CallerPermitsProperties {
-    /** The commands the service may call, names or patterns; the domain commands alone when empty. */
+    /**
+     * The commands the service may call, names or patterns: every domain command until one is named, a system command
+     * (`wow.*`) only when named.
+     */
     var commands: MutableList<String> = ArrayList()
 
     /** The models the service may read on the internal port's read routes, patterns too; every one when empty. */

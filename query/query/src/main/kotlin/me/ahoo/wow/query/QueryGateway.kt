@@ -243,6 +243,11 @@ class DefaultQueryGateway(
      * is admitted, which is then answered `wow.query.dataset-unavailable` ([QueryDatasetUnavailableException]).
      */
     private val unavailable: () -> QueryDatasetUnavailableException? = { null },
+    /**
+     * The masked fields of a response to the caller of the query under way, asked once it is admitted and only for its
+     * audit: the schema's own, and for a dataset under a policy those the policy keeps from the caller too.
+     */
+    private val maskedPaths: suspend (QueryModelSchema) -> MaskedPaths = { MaskedPaths.of(it) },
 ) : QueryGateway {
     private val admission = QueryAdmission(aggregateType, filters, policies, entryPolicy, authorizer, model)
 
@@ -419,7 +424,7 @@ class DefaultQueryGateway(
             val trail = trail(operation.queryType, query, caller)
             try {
                 val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
-                trail?.admitted(admitted.query)
+                trail?.admitted(admitted.query, maskedPaths(admitted.schema))
                 refuseUnavailable()
                 execute(admitted, observation, trail).also { result ->
                     trail?.rows(rows(result))
@@ -449,7 +454,7 @@ class DefaultQueryGateway(
         val trail = trail(operation.queryType, audited, caller)
         try {
             val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
-            trail?.admitted(admitted.query)
+            trail?.admitted(admitted.query, maskedPaths(admitted.schema))
             refuseUnavailable()
             execute(admitted, trail).collect { row ->
                 trail?.rows(1)

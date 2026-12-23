@@ -37,9 +37,9 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Spike H1 (documentation/designs/decisions.md), MongoDB half: can the partition sequence, assigned by a
- * multi-document transaction that bumps the partition's counter, carry the commit rate? Runs only with `-Dwow-test.spike.h1=true`; writes its table to
- * `build/spike-h1-mongo.md`.
+ * Spike H1, MongoDB half (decision D11, whose transaction D271 replaced): can the partition sequence, assigned from a
+ * block the node reserved on the partition's counter, carry the commit rate? Runs only with
+ * `-Dwow-test.spike.h1=true`; writes its table to `build/spike-h1-mongo.md`.
  */
 class PartitionSequenceThroughputSpike {
     private data class Scenario(

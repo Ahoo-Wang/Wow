@@ -15,7 +15,7 @@ import {
   roundOrder,
 } from './bench-common.mjs';
 
-// bench.sh's sink programs, of D412 and D413 (d412-d413-design.md): `clickhouse-insert`, what computed columns cost a
+// bench.sh's sink programs, of D412 and D413: `clickhouse-insert`, what computed columns cost a
 // ClickHouse insert a row, each column's own JSONExtract against one into a tuple, and whether a skip index holds
 // under FINAL; `sink`, the batches a sink makes of E1's commits: the ClickHouse sink's parts and inserts, or the
 // Elasticsearch sink's requests (the search server's, test/benchmarks/search-server).
@@ -25,7 +25,7 @@ export const SINK_PROGRAMS = ['clickhouse-insert', 'sink'];
 
 /**
  * clickhouse-insert's settings: the rows of an insert, its blocks (the sink's batch), the inserts an arm, the column
- * counts, and D412 §2's bound: the tuple form only if per column costs more than `ratio` times the tuple's extra a row
+ * counts, and D412's bound: the tuple form only if per column costs more than `ratio` times the tuple's extra a row
  * at `columns` columns, and more than `micros` µs a row.
  */
 export const INSERT = {
@@ -385,7 +385,7 @@ const micros = value => (Number.isFinite(value) ? `${num(value, 2)} µs` : '-');
 
 /**
  * clickhouse-insert's tables: per column count and target, each mode's CPU (user) µs a row and the two forms' cost
- * above none, with D412 §2's bound read at INSERT.bound.columns; then the skip index under FINAL.
+ * above none, with D412's bound read at INSERT.bound.columns; then the skip index under FINAL.
  */
 export function insertTables(suite) {
   const run = suite.runs.find(it => it.status === 'ok');

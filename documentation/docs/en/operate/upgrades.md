@@ -40,7 +40,7 @@ An event's class may change between two versions of your service, and both versi
 - A new optional field with a default needs nothing.
 - Any other change raises the event's revision, with an upgrade function from the old one ([Evolve Events](../guide/event-evolution)). Deploy the reading side first: once every node can read revision `n + 1`, deploy the code that writes it. Otherwise an old node may read a record it has no upgrade for.
 - Retiring an event takes two releases: first deploy a release that stops producing the event (keeping its class and sourcing function), then list it in `@AggregateRoot(retiredEvents = [...])` in a later release once the rollout has finished ([Retire an event](../guide/event-evolution#retire-an-event)). If a release retires an event the earlier release still produces, a new node leaves any event committed by an earlier node during the rollout out of the published stream and skips it when loading the aggregate's state, with no failure or log.
-- A consumer in another service reads the new revision as a `PublishedEvent` until its api is upgraded, and is not called for it in a handler of the event's class ([Publish and Consume Streams](../guide/published-streams#events-the-subscriber-has-no-class-for)). So upgrade the consumers first: a typed handler on the new api reads the earlier revision too, through the upgrade written on the event's class, and nothing parks while your nodes roll out. Write the upgrade there, in the event's companion object, for it to reach them ([An upgrade that travels](../guide/event-evolution#an-upgrade-that-travels)).
+- Until its api is upgraded, a consumer in another service reads the new revision as a `PublishedEvent` in a handler of the whole stream, while a handler of the event's class fails on it and parks the aggregate ([Publish and Consume Streams](../guide/published-streams#events-the-subscriber-has-no-class-for)). So upgrade the consumers first: a typed handler on the new api reads the earlier revision too, through the upgrade written on the event's class, and nothing parks while your nodes roll out. Write the upgrade there, in the event's companion object, for it to reach them ([An upgrade that travels](../guide/event-evolution#an-upgrade-that-travels)).
 
 ### Move an upgrade to the event's class {#move-an-upgrade-to-the-event-s-class}
 
@@ -110,11 +110,11 @@ A type's fixed tenant (`wow.aggregates.[<context>.<aggregate>].tenant`) is its o
 
 ## Cross-context saga rejections {#cross-context-saga-rejections}
 
-A rejection receipt from another context that no `@OnRejected` handler takes, or whose code the handler does not accept (`rejected.accept(...)`), now parks the source aggregate under the deriving handler's subscription at that execution's version rather than under `wow.receipts.<context>`. Its automatic retry runs the deriving handler again (and any later commits of that aggregate, with the same ids), matching rejections within the saga's own context ([Order between handlers](../guide/sagas#order-between-handlers)). What still parks under `wow.receipts.<context>` — a compensation's rejection and a receipt whose deriving handler is gone — is now marked `UNRECOVERABLE`, so no automatic retries run on it: an operator's skip or a release ends it. Alerts, dashboards or runbooks watching `wow.receipts.<context>` for unhandled cross-context rejections should watch the deriving saga subscriptions instead.
+A rejection receipt from another context that no `@OnRejected` handler takes, or whose code the handler does not accept (`rejected.accept(...)`), now parks the source aggregate under the deriving handler's subscription at that execution's version rather than under `wow.receipts.<context>`. Its automatic retry runs the deriving handler again (and any later commits of that aggregate, with the same ids), matching rejections within the saga's own context ([Order between handlers](../guide/sagas#order-between-handlers)). The rejections that still park under `wow.receipts.<context>` — a compensation's, and one whose deriving handler is gone, no longer takes the source aggregate or reads a source that cannot be re-read by version — are now marked `UNRECOVERABLE`, so no automatic retries run on them: an operator's skip or a release ends them. Alerts, dashboards or runbooks watching `wow.receipts.<context>` for unhandled cross-context rejections should watch the deriving saga subscriptions instead.
 
 ## Settings that must not change
 
-`wow.log.partitions` is fixed once the log holds entries, and the nodes of one service share their store layout ([Configure a Service](./configuration#what-must-match-across-nodes)).
+`wow.log.partitions` is fixed once the log is created, and the nodes of one service share their store layout ([Configure a Service](./configuration#what-must-match-across-nodes)).
 
 ## Jackson {#jackson}
 
@@ -188,7 +188,7 @@ Rebuild every module against 10.0.0 and refresh all generated contract artifacts
 
 - **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
 - **Regenerate clients and OpenAPI.** Regenerate every TypeScript client with the matching `@ahoo-wang/wow-generator` and rebuild peer api modules so contract changes (such as reserved aggregate names or result wrapper shapes) are caught at compile time.
-- **Follow compiler and test feedback.** Resolve any Kotlin, Java or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
+- **Follow compiler and test feedback.** Resolve any Kotlin or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
 
 ### The analytics catalog {#the-analytics-catalog}
 

@@ -230,7 +230,7 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     });
   });
 
-  it('resolves outcome skipped-only as aborted, partial skipped with success as ok, and failed/refused/unknown/fallback reasons', async () => {
+  it('resolves outcome skipped-only as aborted, partly done and then stopped as aborted, and failed/refused/unknown/fallback reasons', async () => {
     const registry = createViewToolRegistry();
     const action = makePending().action;
 
@@ -264,13 +264,15 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     expect(await pSkipped).toEqual({
       ok: false,
       code: 'aborted',
-      message: 'Action run was stopped.',
+      message:
+        'Action run was stopped: done for 0 record(s), not started for 1.',
+      data: { doneCount: 0, doneKeys: [], notStarted: ['o1'] },
     });
 
-    // 2) skipped > 0 && succeeded > 0 (no failures) -> ok
-    let pPartialOk!: ReturnType<NonNullable<FormToolHandle['submit']>>;
+    // 2) skipped > 0 && succeeded > 0 -> aborted, with what was done
+    let pPartial!: ReturnType<NonNullable<FormToolHandle['submit']>>;
     act(() => {
-      pPartialOk = handle.submit!({ signal: new AbortController().signal });
+      pPartial = handle.submit!({ signal: new AbortController().signal });
     });
     rerender({
       ctrl: makeController({
@@ -284,10 +286,12 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
         } as unknown as RecordActionsController['outcome'],
       }),
     });
-    expect(await pPartialOk).toEqual({
-      ok: true,
-      message: 'Completed for 1 record(s).',
-      data: { doneCount: 1, doneKeys: ['o1'] },
+    expect(await pPartial).toEqual({
+      ok: false,
+      code: 'aborted',
+      message:
+        'Action run was stopped: done for 1 record(s), not started for 1.',
+      data: { doneCount: 1, doneKeys: ['o1'], notStarted: ['o2'] },
     });
 
     // 3) failed[0].reason
@@ -311,6 +315,11 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
       ok: false,
       code: 'failed',
       message: 'Network timeout',
+      data: {
+        doneCount: 0,
+        doneKeys: [],
+        failed: [{ key: 'o1', reason: 'Network timeout' }],
+      },
     });
 
     // 4) refused[0].reason
@@ -334,6 +343,11 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
       ok: false,
       code: 'failed',
       message: 'Forbidden state',
+      data: {
+        doneCount: 0,
+        doneKeys: [],
+        refused: [{ key: 'o1', reason: 'Forbidden state' }],
+      },
     });
 
     // 5) unknown[0].reason
@@ -355,8 +369,13 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     });
     expect(await pUnknown).toEqual({
       ok: false,
-      code: 'failed',
+      code: 'outcome_unknown',
       message: 'Status indeterminate',
+      data: {
+        doneCount: 0,
+        doneKeys: [],
+        unknown: [{ key: 'o1', reason: 'Status indeterminate' }],
+      },
     });
 
     // 6) failure without reason -> fallback message
@@ -380,10 +399,15 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
       ok: false,
       code: 'failed',
       message: 'Action execution failed.',
+      data: {
+        doneCount: 0,
+        doneKeys: [],
+        failed: [{ key: 'o1', reason: undefined }],
+      },
     });
   });
 
-  it('resolves rejected when dialog closes before outcome or stops running without outcome, and resolves aborted on unmount', async () => {
+  it('resolves rejected when the dialog closes before it runs, and an unknown outcome when it stops running without one or unmounts', async () => {
     const registry = createViewToolRegistry();
     const initialCtrl = makeController();
 
@@ -417,7 +441,7 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     expect(handle2.snapshot().sessionId).toBe('action-session-2');
 
     // 2) Re-rendering pending while waiter is active (before running starts) must keep waiter pending;
-    //    then running non-null -> null without outcome or returned -> sawRunning triggers rejected
+    //    then running non-null -> null without outcome or returned -> sawRunning triggers an unknown outcome
     let pSawRunning!: ReturnType<NonNullable<FormToolHandle['submit']>>;
     act(() => {
       pSawRunning = handle2.submit!({ signal: new AbortController().signal });
@@ -445,11 +469,12 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     rerender({ ctrl: makeController({ running: null }) });
     expect(await pSawRunning).toEqual({
       ok: false,
-      code: 'rejected',
-      message: 'Action dialog closed before completing.',
+      code: 'outcome_unknown',
+      message:
+        'The run ended without an outcome after the submission was sent: whether it took is unknown.',
     });
 
-    // 3) Unmount while a submit waiter is pending -> aborted
+    // 3) Unmount while a submit waiter is pending -> outcome unknown
     let pUnmount!: ReturnType<NonNullable<FormToolHandle['submit']>>;
     act(() => {
       pUnmount = handle2.submit!({ signal: new AbortController().signal });
@@ -457,8 +482,9 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
     unmount();
     expect(await pUnmount).toEqual({
       ok: false,
-      code: 'aborted',
-      message: 'Action form unmounted before completing.',
+      code: 'outcome_unknown',
+      message:
+        'The form was closed after the submission was sent: whether it took is unknown.',
     });
   });
 });

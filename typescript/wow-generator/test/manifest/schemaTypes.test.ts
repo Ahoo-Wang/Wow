@@ -325,6 +325,25 @@ describe('a parameterized type', () => {
     expect(types.names.get(map)).toBe('MapOfStringAndListOfItem');
   });
 
+  it("qualifies a class of Wow's own by wow, whose packages say nothing of it to a reader", () => {
+    const keys = [
+      'shop.result.Hop',
+      'wow.result.CommandResult',
+      'wow.result.Hop',
+      'wow.schedule.Hop',
+    ];
+    const types = new SchemaTypes(
+      Object.fromEntries(keys.map(key => [key, { type: 'object' }])),
+    );
+    types.name(keys, new Set(['CommandResult']));
+    expect(Object.fromEntries(types.names)).toEqual({
+      'shop.result.Hop': 'ResultHop',
+      'wow.result.CommandResult': 'WowCommandResult',
+      'wow.result.Hop': 'WowResultHop',
+      'wow.schedule.Hop': 'WowScheduleHop',
+    });
+  });
+
   it("qualifies a clash by its class's package, as other names are, and numbers it once that is used up", () => {
     const types = new SchemaTypes({});
     types.name(

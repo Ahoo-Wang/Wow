@@ -27,7 +27,7 @@ config:
   # The topics the service owns are created by the operator; the node only validates them. The kafka profile's auto
   # is for trying the service out.
   WOW_KAFKA_DDL: validate
-  # Fixed once the context's log holds entries; the command topic wow.eshop-basket.commands has as many partitions.
+  # Fixed once the context's log is created; the command topic wow.eshop-basket.commands has as many partitions.
   WOW_LOG_PARTITIONS: "64"
   # Traces and metrics: the node's spans and Micrometer meters go through the OpenTelemetry Java agent, which the
   # OpenTelemetry Operator injects (podAnnotations, with an Instrumentation resource in the namespace). Without the

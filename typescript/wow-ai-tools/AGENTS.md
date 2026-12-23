@@ -1,18 +1,18 @@
-# `@ahoo-wang/wow-ai-tools` — Agent Instructions
+# `@ahoo-wang/wow-ai-tools`
 
-Protocol-neutral AI tools extracted from `@ahoo-wang/wow-client` and `@ahoo-wang/wow-view-engine` (D644).
+Tools over Wow for an assistant, tied to no provider's protocol. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md); why the tools have this shape is in [the design](../../documentation/designs/11-ai-tools.md).
 
-## Entry Boundaries
+## What an entry may not load
 
-- `.` (`src/index.ts`): Zero external runtime imports (`src/core/`). Owns `WowTool` contract, approval runner, result/error formatting, byte-budget helpers, `ConfirmationSnapshotStore`, fingerprinting, sensitive-key redaction, and the one walk that masks the operands of conditions on withheld fields wherever conditions reach the assistant (`maskConditions`).
-- `./client` (`src/client.ts`): Headless protocol tools over `@ahoo-wang/wow-client`. Must never import `react`, `@ahoo-wang/wow-view-engine`, or `mdast-util-from-markdown`.
-- `./registry` (`src/registry.ts`): Lightweight `ViewToolRegistry`, `ToolRegistryProvider` (bridges `ToolRegistryContext` into `@ahoo-wang/wow-view-engine/react`'s `ViewSurfaceHostContext`), `ToolSurfaceScope`, and surface/form/detail bridge hooks. Must never import `./view`, `./client`, or `mdast-util-from-markdown`.
-- `./view` (`src/view.ts`): Headless view-engine tools (`createViewEngineTools`), `composeWowTools`, and the canonical assistant projection boundary (`projectForAssistant`, `ProjectedViewSnapshot`, `WithheldToken`, `withheldSafeError`). Must never import `react` or `@ahoo-wang/wow-view-engine/ui`.
+A host pays only for the entry it imports, so each stays free of what the others need. `test/architecture.test.ts` holds this, except where marked.
 
-## Verification
+| Entry             | Holds                                                                                       | Never loads                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `.` (`src/core/`) | The `WowTool` contract, approval, results and errors, byte budgets, confirmation, redaction | Any other package                                                                                       |
+| `./client`        | Tools over `@ahoo-wang/wow-client`                                                          | `react`, `@ahoo-wang/wow-view-engine`, `mdast-util-from-markdown`                                       |
+| `./registry`      | `ViewToolRegistry` and the hooks that register an open view, form or detail                 | `./view`, `./client`, `@ahoo-wang/wow-client`, `mdast-util-from-markdown`                               |
+| `./view`          | Tools over the view engine, and `composeWowTools`                                           | `react`, `@ahoo-wang/wow-view-engine/ui`; outside `composeWowTools` also `./client`, which no test sees |
 
-```bash
-pnpm --filter @ahoo-wang/wow-ai-tools build
-pnpm --filter @ahoo-wang/wow-ai-tools test
-pnpm --filter @ahoo-wang/wow-ai-tools test:api
-```
+## What an assistant may see
+
+Masking is decided once, where data leaves for the assistant, not again in each tool: `projectForAssistant` for a view, `maskConditions` for the operands of a condition on a withheld field, wherever conditions go out. A view tool that reads the source itself does so inside `withheldSafeError`: the error of the source may repeat a withheld value, and no test sees a bare read. A tool that writes is made with `defineConfirmedTool`, so that what is run is what was confirmed.

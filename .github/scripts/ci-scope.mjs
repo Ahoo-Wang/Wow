@@ -55,8 +55,8 @@ const WORKFLOWS = 'workflows';
 const PACKAGE = 'package';
 // ci.yml's JVM jobs: `:check` and the integration
 // tests. Not a TypeScript scope. Decided apart from RULES, by JVM_PATH: the
-// Wow modules, their tests and spikes, the examples (the eShop, the Java
-// smoke test and the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
+// Wow modules, their tests and spikes, the examples (the eShop and
+// the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
 // reports), the migration rehearsal's host and scripts (test/migration-rehearsal), the platform
 // they import, the coverage reports ci.yml uploads (test/code-coverage-report:
 // coverageReport), and the root build and Gradle configuration every module
@@ -68,7 +68,7 @@ const PACKAGE = 'package';
 // so a change to any of them runs the JVM checks before merge, not in the nightly.
 const JVM = 'jvm';
 const JVM_PATH =
-  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart|java-smoke)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's architecture job: `:architecture:test`, for a change no JVM
 // job runs but the design-ID rule reads (DesignIdRule.designIdScope in
 // test/architecture): every page of the user documentation and every README
@@ -201,7 +201,7 @@ const RULES = [
     [PACKAGE_DOCS, DOCS],
   ],
   // Prose inside a package. No build, story or site reads it; view-engine
-  // tests its own (docs references, AGENTS.md structure, the quickstart).
+  // tests its own (docs references, the quickstart).
   [/^typescript\/wow-view-engine\/.+\.md$/, [PACKAGE_DOCS, VIEW_ENGINE_DOCS]],
   // The migration plan, AGENTS.md and the other packages' READMEs and plans.
   [/^typescript\/.+\.md$/, [PACKAGE_DOCS]],
@@ -294,13 +294,23 @@ const RULES = [
   ],
   // Other sources a package's tests read outside typescript/ (the CI script
   // test "every source a TypeScript test reads selects its job" finds them):
-  // wow-client's query error codes are held to :query-api's QueryErrorCodes.kt,
-  // view-engine's store limits to the view store service's ViewConfigs.kt, and
+  // wow-client's query error codes and its register of query rules are held to
+  // :query-api's sources and to the few beside them that state one, view-engine's
+  // in-memory answers to the query TCK's FilterSemantics.kt and its store limits
+  // to the view store service's ViewConfigs.kt, and
   // wow-view-store's reserved ids to its ViewStoreContext.kt and to :api's
   // Caller.kt, whose platform tenant ViewStoreContext.kt names.
   [
-    /^api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt$/,
+    /^api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt$/,
     [SDK],
+  ],
+  [
+    /^(?:backends\/mongo|core\/spi|edge\/http)\/src\/main\/kotlin\/me\/ahoo\/wow\/(?:mongo\/query\/MongoMatchCompiler|spi\/json\/query\/FilterExpressionJson|http\/query\/QueryBodies)\.kt$/,
+    [SDK],
+  ],
+  [
+    /^query\/query-tck\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/tck\/FilterSemantics\.kt$/,
+    [VIEW_ENGINE],
   ],
   [
     /^platform\/view-store\/view-store-domain\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/domain\/view\/ViewConfigs\.kt$/,
@@ -334,13 +344,14 @@ const RULES = [
   ],
   // Kotlin sources read directly by TypeScript contract tests:
   // - wow-generator's manifestNameRules.test.ts reads ContractSources.kt;
-  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt.
+  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt,
+  //   its wowConformance.test.ts those of schema/ that state a rule.
   [
     /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
     [SDK],
   ],
   [
-    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|schema\/Query(?:SchemaTypes|SemanticType|Violation)|spec\/FilterOperatorSpec)\.kt$/,
     [SDK],
   ],
   // Metrics snapshot and catalog server config read by documentation/test/observability-names.test.mjs.
@@ -418,7 +429,10 @@ const RULES = [
   // the CI scripts' on every pull request, whatever its scope (ci-scripts).
   [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
-  [/^(?:test|config|deploy|docs|skills|scripts|\.claude\/skills)\//, []],
+  [
+    /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,
+    [],
+  ],
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
@@ -458,7 +472,11 @@ const UNIT_RULES = [
     match => [match[1]],
   ],
   [
-    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt)$/,
+    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^(?:backends\/mongo|core\/spi|edge\/http)\/src\/main\/kotlin\/me\/ahoo\/wow\/(?:mongo\/query\/MongoMatchCompiler|spi\/json\/query\/FilterExpressionJson|http\/query\/QueryBodies)\.kt$/,
     () => ['wow-client'],
   ],
   [
@@ -494,7 +512,7 @@ const UNIT_RULES = [
     () => ['wow-ai-tools'],
   ],
   [
-    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|schema\/Query(?:SchemaTypes|SemanticType|Violation)|spec\/FilterOperatorSpec)\.kt$/,
     () => ['wow-client'],
   ],
   [

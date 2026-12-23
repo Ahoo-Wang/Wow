@@ -33,6 +33,8 @@ catalogs:
     lucide-react: '>=0.518.0 <1.0.0 || ^1.0.0'
     # Optional: only the view engine's /testing entry loads it (D65).
     mingo: ^7.2.4
+    # React's and React Router's lower bounds are the lowest versions tried by
+    # hand; no job runs them (typescript/RELEASING.md, "Peer ranges").
     react: ^19.0.0
     react-dom: ^19.0.0
     # Optional: only the view engine's /ui entry loads it (#9490); v6 adds ESM and `error: unknown` semantics.

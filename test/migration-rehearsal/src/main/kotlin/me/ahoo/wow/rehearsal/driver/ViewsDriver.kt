@@ -68,7 +68,7 @@ data class BookedSetting(
  *   `(shared)`) and claimed by another user (a 9.x `ViewAudienceChanged`, an owner transfer), or deleted; each user's
  *   preferences for a definition; each tenant's wording of three datasets, one of them cleared again.
  * - `traffic` renames personal views for S seconds; with `--create`, it creates K views instead (on V10 a
- *   `ViewCreated` at revision 2, which 9.x cannot read), and nothing else.
+ *   `ViewCreated` at revision 2, which 9.x cannot read), and nothing else, and fails unless the host takes all K.
  * - `await` waits until V10 holds every touched view at its version; `states` reads every N-th view that is not
  *   deleted, its version and its state without what one version derives (`id`, V10's `kind`), for `driver compare`.
  *   9.x is read from its snapshots, the only state its view store serves. 9.x saves one after each command and
@@ -204,15 +204,16 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val run = Traffic(endpoints, readViews(bookFile))
         val toCreate = options["create"]?.toInt() ?: 0
         val thrown = if (toCreate > 0) run.create(toCreate) else run.rename(required("seconds").toLong())
+        val created = if (toCreate > 0) run.touched.size else 0
         writeViews(bookFile, run.book.values)
         options["touched"]?.let { writeViews(File(it), run.touched.values) }
         println(
             run.stats.json(
                 "views-traffic",
-                "\"touched\":${run.touched.size},\"created\":${if (toCreate > 0) run.touched.size else 0}",
+                "\"touched\":${run.touched.size},\"created\":$created",
             )
         )
-        return if (thrown == 0L) OK else FAILED
+        return if (thrown == 0L && created == toCreate) OK else FAILED
     }
 
     /** One run of `traffic` over the booked views: it renames personal views, or creates some. */
@@ -510,14 +511,25 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         fun config(kind: String, seed: Int): String {
             val first = "c${seed % 7}"
             val second = "c${(seed + 3) % 7}"
-            val columns = """[{"field":"$first"},{"field":"$second"}]"""
+            // An analysis view's column names an alias, which V10 checks and 9.x did not.
+            val key = if (kind == "analysis") "alias" else "field"
+            val columns = """[{"$key":"$first"},{"$key":"$second"}]"""
             return when (kind) {
                 "analysis" ->
-                    """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{}}"""
+                    """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{},"settings":$SETTINGS}"""
                 else ->
-                    """{"kind":"$kind","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":$columns},"card":{"title":"$first","fields":[]}}"""
+                    """{"kind":"$kind","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":$columns},"card":{"title":"$first","fields":[]},"settings":$SETTINGS}"""
             }
         }
+
+        /**
+         * Members of a config neither view store reads, so each keeps them as its JSON and its store write them:
+         * decimals, a long no double holds, keys with a dot and a dollar, a null, and empty ones. 9.x's own encoding of
+         * them is then in every comparison of a view; what 9.x is never sent is in the hostile rows (HostileRows).
+         */
+        const val SETTINGS =
+            """{"rate":2.50,"small":0.0000001,"long":9007199254740993,"a.b":"dot","${'$'}c":"dollar",""" +
+                """"none":null,"list":[1,null,[]],"empty":{}}"""
 
         /**
          * A preferences body; [after] (the version it is set after) is part of it, so a set is never one the view

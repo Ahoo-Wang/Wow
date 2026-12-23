@@ -1,152 +1,157 @@
-# V10 订阅与等待
+# 04 订阅
 
-日期：2026-10-11（2026-12-06 对齐 `main`，并合入原 `2026-10-29-subscription-side-design.md` 的 D372 结论与 S14 裁定）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A2、A7、A8）。相关决定：D5、D14、D15、D23、D25、D133～D141、D149、D372。
+提交之后的事都由订阅来做：快照、投影、Saga、反应器、Sink。这里写它怎样读日志、失败了怎样、从哪里开始读、怎样抄到别处（§1～§4）；读别的上下文与发命令给它们（§5）、等待（§6）在[上下文之间与等待](04-contexts-and-waits.md)。处理函数怎么写，见文档站的[订阅](../docs/zh/concepts/subscriptions.md)。
 
-## 1. 订阅运行时
+## 1. 怎么跑
 
-```kotlin
-@Projection
-class CartProjection(private val repository: CartViews) {
-    @OnEvent
-    suspend fun on(event: StateEvent<CartState>) = repository.upsert(event.state, ifNewer = event.version)
-}
-```
+订阅是一个名字、一个过滤器和处理函数。应用的只来自编译器编出的处理器，没有在运行时声明的写法。名字连同上下文（`SubscriptionId`）就是它的身份，检查点、停放的条目与配置都记在它下面：改了名就是新订阅，留在旧名下的，启动时告警。内置的都叫 `wow.…`，编译器不许处理器用这个前缀。
 
-订阅只来自 `@Projection`、`@Reactor`、`@Saga` 由编译器编出的处理器绑定；没有运行时的订阅 DSL。
+分区的属主（[02](02-routing-and-leases.md) §3 的租约）跑这个分区上的全部订阅：
 
-订阅的 `context`（6.6）：读别的上下文流的订阅，以**读它的上下文**的名义发等待信号与登记台账，而不是来源上下文。
+- **一个分区只读一次**，分给全部订阅。落后的，或在途已满、收不下的，离开去自己追，追平再并入：慢的不拖住快的，也不多读库。
+- **同一聚合按版本串行，聚合之间并行。** 顺序只有这一条，而且只在一个订阅之内；合并几个聚合的投影，要按各聚合的版本守卫。
+- **检查点**是连续做完的最低位置，每个分区一个，不随聚合数增长。订阅在每个分区的在途条目有上限（`wow.subscription.max-in-flight`）；崩溃后重做的，是在途的，加上最近一次存检查点（`wow.subscription.checkpoint-interval`，默认 1 秒）之后做完的。
+- **重复是常事。** 换属主时，新旧两个可能同时做同一条；不用令牌拦（[00](00-architecture.md)），靠做两次等于做一次：检查点只进不退；同一订阅对同一聚合至多停放一条，留最早的版本；投影按版本守卫；对外的调用拿 `invocationKey` 作幂等键；Saga 派生的请求 ID 由这次执行算出（[01](01-programming-model.md) §1）。
 
-订阅 = 名字 + 过滤器 + **一个**处理函数（React、Saga、Project）。一个处理器类里声明了多个处理函数时，KSP 把每个函数编成一个独立订阅（名字为 `处理器.函数`）。原因来自 KaeX mvp 的 BUG-B：一个检查点覆盖多个函数时，部分成功、部分失败会让重放重复触发已成功的函数，mvp 只好再加一层「每个函数的子水位」。共享尾随让订阅几乎没有额外成本，所以直接让检查点与函数一一对应。运行时负责：
+处理函数拿到事件流和提交后的状态。状态先用提交时序列化好的那一份；没有（重放、换了属主），就从上一版、快照或日志算出来，同一聚合同时只算一次，重放长的先排查询的许可。所以订阅哪个上下文的日志，服务就要带着它的领域模型。
 
-- **分区租约**：单位是（租约组，分区），租约组是（服务，上下文）（D72）：分区按上下文的日志划分，一个服务承载多个上下文时各自有独立的 P 与租约；同一组内命令路由与所有订阅共享分区属主；租约存在存储里，过期按节点时钟计算，部署要求节点间时钟偏差远小于租约 TTL（D53）。
-- **共享尾随**：属主对每个分区只开一个尾随读，进程内扇出给本服务所有订阅，各订阅有自己的检查点。落后的订阅先按位置区间追赶读，追平后并入。存储读压力与订阅数无关。
-- **状态随附**：处理函数拿到 `StateEvent`（事件流加提交后状态）。状态不在日志里：属主节点直接使用提交时序列化的版本视图（[01](01-programming-model.md) §2）；没有视图时（重放、属主切换），由运行时用快照加尾部演化得到，所以订阅所在服务必须带有该上下文的领域模型。视图是多读者的（D133）：凡有状态消费者（快照、Sink、订阅）的聚合类型都记进共享缓存，读不到时退回 `Kernel.stateAt`；解码代码共享（`EntryDecoder.stateEvents`），但每个订阅各自解码（审查 A5-5），且只在处理函数第一次读 `state` 时解码（D269）：只看事件的处理函数不解码状态，状态解码失败也在那次读取时抛出。处理函数拿到的是视图的副本，改动它不影响任何人。
-- **分区内并行**：同一聚合串行，不同聚合并行。检查点 = 已连续完成的最低位置，按分区存储，数量与聚合实例数无关（KaeX mvp 按聚合实例存水位，存储随实例数增长）。每个分区的在途条目数有上限：一个慢聚合会拖住检查点，崩溃后要重放的范围由这个上限封顶（R3-2）。
-- **顺序保证只有一条**（R2-1）：同一聚合的事件按版本顺序到达。不同聚合之间（哪怕在同一分区、哪怕一个是另一个的 Saga 派生结果）不保证顺序；跨聚合的投影必须能容忍乱序，例如按各聚合的版本分别守卫。
-- **不需要 fencing**（D45）：租约交接时，旧属主可能短暂与新属主同时处理同一分区。这不破坏正确性：命令由版本唯一键保证至多一个写者成功；订阅的副作用由确定性 ID 幂等（Saga 的请求 ID、`executionId`、按版本守卫的投影）；检查点写入只前进不后退，台账写入按（订阅，聚合，位置）幂等。所以重复处理是安全的，只是浪费。KaeX mvp 实现过 fencing token 后又整体删除，理由相同：对不幂等的副作用，有租约也只能做到至少一次。
-- **至少一次**：Saga 派生命令有确定的请求 ID，派生命令的完成条件见 [01](01-programming-model.md) §1；投影按版本守卫写入。
-- **注解绑定**（D149）：KSP 为 `@Projection`、`@Reactor`、`@Saga` 生成与运行时无关的 `ProcessorBinding`（在 `:kernel`），经 `ModelProvider.processors(dependencies)` 暴露，`:runtime` 把它们适配成订阅。
+### 每个处理函数自成一个订阅
 
-## 2. 失败：停放，不跳过
+一个检查点管几个函数，其中一个失败后重放，别的也跟着再做一遍。分区只读一次，多一个订阅几乎不花钱。
 
-Saga 派生的命令被拒绝不算失败：不重试、不停放，交给 Saga 的 `@OnRejected`（未声明才停放），等待立即失败（D153）。技术故障重试超过上限，就停放**这个聚合**：台账记一条（订阅，聚合，起始版本，原因），其他聚合照常推进；该聚合后续的条目不复制、不暂存，检查点越过它们。修复后从台账重试或跳过：恢复时按聚合从日志读取起始版本之后的事件流（日志本来就支持按聚合读，[03](03-log-and-snapshot.md) §1），所以台账大小与停放的聚合数有关，与停放期间的写入量无关（R3-1）。9.x 的补偿模块因此变成「失败台账 + 控制台」（wow-ops，D14），重试天然定向，不再广播。
+- 没取：一个处理器类共用一个检查点
+- 守住：`SubscriptionBindingsTest` `SharedTailTest`
 
-台账写在**出错服务自己的存储**里：停放必须与检查点原子地可靠，不能依赖一个远程服务。wow-ops 是汇总与操作面（D141，修订原先「经 Kafka Sink 发布台账变化」的写法）：各服务把台账变化作为跨上下文命令（`RecordParked`、`RecordResolved`，请求 ID 确定）发给 `ops` 上下文的 `parked` 聚合，对账循环按 `FailureLedger.list` 定期重发；重试与跳过是系统命令 `wow.ledger.Retry`、`wow.ledger.Skip`（D372 S8 由原 `Resume` 统一改名为 `Retry`），发到所属服务的命令主题（D33），运行时把它写成台账条目上的请求（`FailureLedger.request`），持有该分区的节点在对账时取走并在本地执行。
+### 要讲先后的 Saga 步骤共用一个订阅；移进已在跑的，算破坏
 
-**订阅身份、长周期恢复与运维（D184、D372 S1～S9）**：
+`@OnEvent(subscription = "…")` 同名的函数共用检查点与停放：一次提交派生的命令都提交了（跨上下文的，broker 收下了），才做下一次。各函数的执行 ID 不变。移进新的共享订阅，它从各成员最低的检查点读起，重做的由请求 ID 去重。移进已有的，它从自己的检查点往下读，成员落在后面的那一段没人处理，所以兼容检查判为破坏；成员停放的聚合照样由它接管。
 
-- **唯一订阅身份与内置订阅名**：订阅身份为 `SubscriptionId(context, name)`（键 `<context>.<name>`），贯穿 `ParkedOps`、按订阅的配置键 `wow.subscriptions.[<context>.<name>]`、台账 `parkedId` 与计量（D372 S5）。内置订阅统一位于 `wow.` 前缀下：`wow.snapshot`（及 `wow.snapshot:<store>`）、`wow.reservation`、`wow.timers`、`wow.timers.sends`、`wow.access`、`wow.transport-sink.<aggregate>`、`wow.elasticsearch-sink.<aggregate>`、`wow.clickhouse-sink`、`wow.cocache-sink.<aggregate>`、`wow.commands`、`wow.ledger.commands`、`wow.snapshot.rebuild`；编译器拒绝以 `wow` 或 `wow.` 开头的用户处理器名（D372 S9）。启动时对无主检查点与停放条目打 WARN（D372 S6）。
-- **到期扫描与过期守卫**：停放条目带 `partition` 与 `nextAttemptAt`，节点只扫自己分区的到期条目（D372 S1），按退避（每次翻倍，自上次重试起算）自动重试，认领租期键为 `parked.claim-ttl`（D372 S8），用尽后标为 exhausted（`ApplyRetrySpec` 可恢复自动重试）；定时器发送条目不自动重试。跳过必须给出 `failedAt`（数据丢失守卫，不符答 409 `wow.ledger.stale`），重试的 `failedAt` 可选（D372 S3）。
-- **运维面**：节点运维路由 `/wow/ops/parked/{subscription}/{context}/{aggregate}/{tenant}/{id}`（列表按租户过滤、单条、`retry`、`skip`、`mark-recoverable`、`apply-retry-spec`）与只读的 `GET /wow/ops/subscriptions` 同由 `wow.http.ops.enabled` 控制（默认关闭，D372 S4/S7）；四个动作经系统命令 `wow.ledger.*` 与 `CommandAuthorizer` 授权；`ParkedNotifier` 推送通用或企业微信 webhook（`wow.ops.webhook.*`）。节点离开待命为 `POST /wow/node/activate`（D372 S8）。
-- **重试与失败分类**：按订阅的重试、超时与 `systemic` 故障分类由 `@Retry`（继承自最近父类，不可标在接口上）或 `wow.subscriptions.[…].retry.*` 声明，预算写进 Manifest；处理器抛出 `UnrecoverableHandlingException` 立即停放，技术专有的 `FailureClassifier` 由所属模块（`:postgres`、`:client` 等）经 `ServiceLoader` 注册（D372 S15/S18）。
+- 没取：运行时替迟到的成员单独补跑。要多存一条记录才知道补到哪里；补出来的命令又排在别的成员较晚的命令之后，正好破坏共享订阅答应的先后
+- 守住：`:runtime SharedSagaSubscriptionTest` `LateSharedMemberTakeoverTest` `SharedSubscriptionCompatibilityTest`
+- 来历：D584、#7453、#8841
 
-**命令失败在哪里看**（用户 2026-10-26 确认）：账本记的是没有调用方在等的异步工作，命令由它的来源登记，命令处理函数本身不另登记。
+### 每个处理函数各自解码一份状态
 
-| 命令来源 | 技术故障用尽重试后 | 在哪里看 |
-| --- | --- | --- |
-| Saga 派生的命令 | 停放触发它的事件所在的聚合 | 该 Saga 订阅名下的账本 |
-| Kafka 命令摄入 | 停放目标聚合，记下命令的位置 | 摄入（`CommandIntake.NAME`）名下的账本 |
-| 定时器发出的命令 | 重试 `wow.timers.max-attempts` 次后停放 | `wow.timers.sends` 名下的账本（D372 S9） |
-| 外部 HTTP、`Wow-Call` 同步调用 | 返回 `5xx`/`429`，由调用方以同一请求 ID 重试 | 指标、日志与追踪，不进账本：调用方已得到错误，停放还会挡住别人对同一聚合的命令；`Wow-Call` 的调用方是对方服务的 Saga，失败停放在对方的账本里 |
+状态类可以可变，处理函数拿到的是副本，怎么改都不影响别人。解码推迟到第一次读 `state`，只看事件的不付这份钱；解不出来，也在那时抛出。
 
-拒绝在任何来源都是业务结果，不重试、不停放（D153、D311）。
+- 没取：几个订阅共用解码好的对象
+- 守住：`SharedStateReaderTest`
+- 来历：D133、D269
 
+### 积压大的分区排队追赶，每个节点默认同时两个
 
-## 3. 重放与回填
+激活时先启动全部分区，再开始读。落后超过 512 条的分区拿到许可（`wow.subscription.max-catch-ups`）才读，追到头、停下或 30 秒没有进展就归还；不超过的立即读，换了属主的分区不用等。各分区共用一个存储，同时追得多并不更快，只会让命令等不到连接。
 
-- 重置检查点即重建读模型；新订阅的起点默认是投影从头、反应器与 Saga 从末尾，可配置为 `beginning`、`end` 或某个时间，只对没有检查点的订阅生效（D154）；读其他上下文事件流的订阅默认从头，注解 `@OnEvent(start = …)` 可声明起点，宿主配置覆盖注解（D194）。
-- 蓝绿重建：新版本投影用新订阅名从头追，追平后切换读流量，删除旧订阅。读模型结构变化不需要迁移脚本。
+- 没取：不限，或调到 8。演练中追赶时每秒发 50 条命令，共 6,000 条：两个许可没有失败，追 35～64 秒；8 个在四次里有一次失败 48 条；不限失败 772～2,495 条，追 58～96 秒。也没取给订阅划出一份连接池：存储得知道是谁在调用，SPI 与各后端都要改
+- 守住：`CatchUpPermitsTest` `BacklogActivationTest`
+- 来历：D399、#6407
 
-## 4. Sinks
+### 租约、成员与预留按节点的时钟过期，不取数据库的时间
 
-| Sink | 用途 | 取代 9.x 的 |
+时间只有一个来源 `StoreConfig.clock`：测试拨动它就能让租约到期，内存实现与各数据库也一样判。节点间有偏差，只会让两个节点短暂地重复处理同一分区；接手过期的预留之前，先作废持有者的请求（[01](01-programming-model.md) §7）。所以只要求部署时偏差远小于租约的时限。
+
+- 没取：以数据库的时间判过期。它消掉了节点间的偏差，但偏差本来就写不坏数据，换来的是测试拨不动时间
+- 守住：`LeaseStoreSpec` `ReservationStoreSpec`
+- 来历：D53
+
+### 处理函数没有拦截器，也不排先后
+
+拦截器能改参数、吞掉失败、跳过调用，检查点与停放就不再只由处理函数的结果决定。横切的事各走固定的口：追踪与指标走 `Observer`，它只看，抛错也不改变结果；命令的检查、授权与改写走 `CommandValidator`、`CommandAuthorizer`、`CommandTransformer`；失败怎么分类走 `FailureClassifier`。订阅彼此独立，要有先后，就写成 Saga 链。
+
+- 没取：9.x 的过滤器链与 `@Order`
+- 守住：`KernelObservationTest` `CompositeObserverTest`（只管观测者抛错）
+- 来历：D188、D186
+
+## 2. 失败了怎样
+
+每次失败先分类（`FailureClass`）。Wow 自己认得的最先，然后是处理函数的 `@Retry`，再问 `FailureClassifier`：应用的，各技术模块的，最后是内置的。
+
+| 类别 | 怎么办 |
+|---|---|
+| 不可恢复 | 立即停放这个聚合，不自动重试 |
+| 可恢复，没人认得的也算 | 原地按预算重试，用尽就停放 |
+| 公共故障：存储、broker、下游连不上 | 停下分区去探测 |
+| 过载 | 放慢分区，退避重试，用尽才停放 |
+
+停下、放慢的只是这个订阅在这个分区上的处理，同一分区的别的订阅照走。
+
+一次处理跑过 `wow.subscription.stalled-after`，健康检查与指标就报这个分区停滞。原地重试今天只限每次的时长（默认 5 分钟：短过 Kafka 发送报出失败的约 3 分钟，broker 一断就会逐个停放），不限总时长：挂住的处理函数默认约 25 分钟才停放，准则要求 5 分钟（#10337、[例外](exceptions.md) 2）。读日志、存检查点失败则一直重试，不放弃：握着租约又不读，这个分区就没人管了。
+
+**停放**是在台账（`FailureLedger`）里记下订阅、聚合、停在哪一版、为什么；检查点越过这个聚合后面的条目，它们等着。“为什么”只写异常的类名与不带数据的说明，以及写给调用方的拒绝理由，因为这一栏会经 ops 与 webhook 离开服务；别的原文只在节点日志里。
+
+条目到期自动重试，间隔翻倍，用尽了等人处理。有三种不自动重试，只等人处理：
+
+- `wow.timers.sends`、`wow.access.walk` 与 `wow.snapshot.rewrite` 名下的。
+- 不可恢复的，`wow.receipts.<上下文>` 名下的拒绝也算（[§5](04-contexts-and-waits.md)）。
+- 主题里已经读不到的（`skipOnly`），人也只能跳过。
+
+是哪一次停放，由 `failedAt` 认出。跳过是丢弃，命令里必须写明它，其间又停放过就拒绝；重试只是再做一遍，可以不写。属主重试完改写或删掉条目时总带着它，所以动不到别的节点其间新停放的。
+
+台账记的是没有调用方在等的工作，由命令的来源登记：
+
+| 命令从哪来 | 技术故障用尽重试后 | 记在谁名下 |
 |---|---|---|
-| Kafka | 发布给其他上下文与外部系统，带版本的信封；事件先升级到当前 revision 再发布，revision 变化是公开语言的变化，记入 Manifest；状态事件的信封由记录直接写成字节，与经 JSON 树写出的逐字节相同（D269） | 事件总线与状态事件总线 |
-| ClickHouse | 数仓与数据集源表，直接写入：Sink 只写 `_state_events` 基表，`_state`、`_events` 由物化视图生成（D164，修订 D142）；历史表用 `ReplacingMergeTree` 合并重放（审查 A2-10） | wow-bi 的 Kafka 引擎同步脚本（D18） |
-| Elasticsearch | 事件全文检索；M6 之后的 6.7（D131） | ES 事件存储 |
+| Saga 派生 | 停放触发它的那个聚合 | 那个 Saga 的订阅 |
+| 命令主题 | 停放目标聚合，带着命令的位置 | `wow.commands` |
+| 定时 | 停放命令的目标聚合 | `wow.timers.sends` |
+| HTTP、同步调用 | 不停放：调用方已经得到错误，再停放，就挡住别人对这个聚合的命令 | 指标与日志；调用的是 Saga，由它自己停放 |
 
-## 5. 跨上下文
+拒绝是业务结果，不重试，也不算失败。Saga 的命令被拒绝，见 [§5](04-contexts-and-waits.md)；经命令主题来的，没到聚合就被拒收（未获授权、读不懂），和别的入口一样，结算时计入 `wow.command.refusals` 一次，有没有人等都算；授权器没给答复的不是拒收，照技术故障重试、停放。
 
-日志是限界上下文私有的（D23）。跨上下文走**发布的事件流**：上游 Kafka Sink 发布 `StateEventRecord`（D81；其 schema 在 Manifest 中，是上下文的公开语言）；下游订阅以该主题为来源，语义完全相同（分区、检查点 = 偏移量连续低水位、停放、信号），处理函数不感知来源。9.x 的补偿收集、跨上下文 Saga 都在这里。跨上下文的**命令**不走这条路，见 [02](02-write-path.md) §2（D33）。
+### 停放只记停在哪一版，不抄走后面的条目
 
-- **声明**（D138）：`@OnEvent(aggregates = ["ctx.agg"])` 指向其他上下文的聚合；主题是 `wow.<ctx>.<agg>.state`（D135）。
-- **分配与偏移量**（D134）：不用 Kafka 消费组。主题分区按 V10 租约分配（对分区做 HRW，租约组 `(服务, "topic:<名字>")`，手动 `assign()`），偏移量存在 `CheckpointStore`；每个（节点，主题）一个消费者，扇出给该主题上的全部订阅，共享尾随因此成立，停放也与检查点同在本服务的存储里。
-- **停放与恢复**：主题不能按聚合读，所以台账记下来源偏移量（`ParkedAggregate.fromPosition`），恢复时从它重扫那个分区、只取 key 为停放引用的记录；保留期已过的条目不可恢复，只能跳过。
-- **上游不带状态**（D140）：处理函数可以声明 `StateEvent<OrderView?>`；启动时按对端 Manifest 的 `published.includeState` 检查，上游不带状态而 `S` 不可空即拒绝启动。
+日志本来就能按聚合读，恢复时从那一版读起，做完再放开。台账的大小只随停放的聚合数，停放期间写了多少都一样；先后也不会乱。
 
-**跨上下文命令被拒绝时，发起方要知道**（对抗验证 F5，D47）：D33 让 Saga 在命令被目标上下文持久接收时就完成，若目标随后拒绝（例如库存不足），原设计只把拒绝记进目标自己的失败台账，发起方的 Saga 无从得知、也就无法补偿。拒绝是业务结果，不是运维故障。所以目标上下文把跨上下文命令的结局发布出去，发起方的 Saga 可声明回执处理函数补偿。落地（D136、D372 S11/S16）：命令线上形式带可选的 `replyTo: {context, subscription}`，回执写入 `wow.<replyTo.context>.receipts`，发起方交给 Saga 的 `@OnRejected` 处理函数（参数为密封类型 `CommandReceipt.Rejected<C>`，或同时标 `@OnRejected` 与 `@OnCommitted` 接收 `CommandReceipt<C>`，与统一的 `SagaContext`），按命令 ID 去重。只有执行时的技术故障才进入目标的失败台账。
+- 没取：把后面的条目也暂存在台账里：停得越久越大；重试时再广播一次，不相干的处理函数也收到（9.x）
+- 守住：`SubscriptionParkingTest` `FailureLedgerSpec`
 
-回执怎样做到至少一次（R7，复审 F5 的修复）：拒绝不改变状态，不能写进日志（A1：日志只记聚合的事实）。它也不需要日志：跨上下文命令来自 Kafka 命令主题，目标先把回执写入发起上下文的回执主题，**再**确认命令消息的偏移量。中途崩溃，命令会被重投、重新决定、再次拒绝、再次发回执；回执带确定性 ID（命令 ID），发起方按它去重。
+### 台账在出错服务自己的存储里，ops 只汇总
 
-**成功回执、同步调用与同上下文回执保留内联**（D192、D193、D372 S10/S12/S14/S16）：
+停放要和检查点一样可靠，不能指望另一个服务在线。各服务把台账的变化当作命令发给 `ops` 上下文，并定期对账重发：还停放着的，漏了补得上；已解决而没送到，节点就重启了的，补不上，在 ops 上留着，等人去点一次。运维的重试、跳过等是系统命令（`wow.ledger.*`），发回所属服务的命令主题；分区不在收到的节点手上，就在条目上留一个请求，由属主取走执行。
 
-- 发起方 Saga 声明 `@OnCommitted`（参数 `CommandReceipt.Committed<C>`：`ref`、聚合 ID、版本、`CommandResult`，不带状态）后，派生命令的 `replyTo` 带成功回执标记，目标提交即按上述同一顺序写回执主题、再推进偏移量；重复请求带原结果重发，单号不变。
-- 需要同步拿到对方结果时，Saga 用 `SagaContext.call` 经对方的 HTTP 命令网关发送，命令类须在 `@Sends(calls = [...])` 里声明（未声明即不可恢复失败；声明写进 Manifest 订阅的 `calls`，D193、D259、D372 S12）：沿用根命令的请求 ID，以服务身份头传根作用域与操作人，带等待链头；未捕获的 `call` 拒绝走同一个 `@OnRejected`（无处理器则停放，中止的处理不发派生命令，D372 S10）；对方不可用按订阅的重试预算处理。默认仍是命令主题加回执。
-- **同上下文回执保留内联的裁定（D372 S14）**：若把同上下文回执也改为经主题单独订阅，每次同上下文拒绝都要多一次持久化写入，连内存与单节点 Saga 也需引入回执主题，还会削弱同一聚合内的顺序（v1 补偿可能在 v2 之后执行），对等待链并无益处。因此同上下文回执在派生它的 `@OnEvent` 处理之内内联执行，受该处理器（或处理器类）的 `@Retry` 预算约束，停放记在该订阅名下，重试由确定性 ID 保证无害；跨上下文回执在 `wow.receipts.<ctx>` 订阅中执行；回执处理器自身不得标 `@Retry`（编译期拒绝），使处理器预算不随命令落点变化。
+- 没取：台账放在 ops；经 Kafka Sink 发布台账：多一种信封，恢复还要路由到别处
+- 守住：`LedgerPublisherTest` `LedgerCommandsTest`
+- 来历：D14、D141、D304
 
-## 6. 等待
+### 公共故障停下订阅的整个分区，不逐个停放聚合
 
-### 6.1 阶段与链
+下游断了，每个聚合都会同样失败，逐个停放只会留下一大批要人恢复的条目。所以这个订阅在整个分区上停下，一次只放一条去试；停下以后的失败不花聚合的重试次数，成功一次就继续。几个不同的聚合短时间内一起失败，也当作公共故障；但处理函数自己的毛病看起来也一样，所以这样推断出来的停顿有上限（`wow.subscription.systemic.max-inferred-pause`），到了就各自停放。处理函数自己超时的，两样都不算，停下时也照花自己的次数；存储语句超时的，只算进推断。
 
-| 阶段 | 含义 | 9.x 对应 |
-|---|---|---|
-| `ACCEPTED` | 通过准入；只有经 Kafka 路由才表示持久 | SENT |
-| `COMMITTED` | 已追加到日志 | PROCESSED |
-| `HANDLED(context.subscription)` | 指定订阅已处理这次提交；订阅可以在任何上下文。`SNAPSHOT` 即 `HANDLED(wow.snapshot)`（`Wow-Wait` 关键字仍为 `snapshot`），**是默认**（D69、D372 S9） | SNAPSHOT、PROJECTED、EVENT_HANDLED、SAGA_HANDLED |
+- 没取：不分故障种类，一律按聚合重试，用尽就停放；存储语句超时也算公共故障：一个总超时的聚合会让分区反复停下，自己却永不停放
+- 守住：`SubscriptionPauseTest` `InferredPauseBoundTest`
+- 来历：D243、D548、#8467
 
-- **阶段只有三个**（D61）：快照由内置订阅 `wow.snapshot` 写入，`SNAPSHOT` 只是它的简写；订阅的种类（投影、React、Saga）由 Manifest 给出，不再各占一个阶段。
-- **默认等待快照**（D69）：快照是默认读模型（A11），命令返回时快照已写到这次提交的版本，调用方紧接着查询就能读到自己的写入。代价：
-  - 延迟多出快照订阅的处理时间（同批同聚合合并写入，[03](03-log-and-snapshot.md) §3）。
-  - 每条条目都要写 `WaitContext`（D25 的「只在超出 `COMMITTED` 时写」因此成为常态，约百余字节的传输段）。
-  - 快照订阅停放或落后时，默认等待会超时；超时结果说明已到 `COMMITTED`，调用方知道事实已提交。
-  - 某个聚合关闭了快照（[03](03-log-and-snapshot.md) §3「按聚合可关闭」）时，它的默认等待退回 `COMMITTED`。
-- **等待目标是一条链**（D62）：每一跳是（上下文，阶段，订阅），链上的命令用根命令 ID（`correlationId`，[08](08-data-protocols.md) §4）关联。例如「订单 `COMMITTED` → 支付上下文的 Saga 已处理 → 它派生的命令在库存上下文 `COMMITTED`」。
-  - 只有 **Saga 跳**之后还能接跳，后面的跳作用于该 Saga 从这次提交派生的命令；投影与 React 跳必须是最后一跳。默认最多 16 跳（`wow.wait.max-hops`），上限 32（D190）。准入按 Manifest 校验链，不合法直接拒绝，不等到超时。
-  - Saga 跳的信号带上派生命令的 ID 列表（`CommandResult.derived`），派生的命令**全部**到达下一跳才算完成；派生 0 条时这一跳直接完成。计划在这一跳之后还有跳时，等待以「链已结束」收尾（D212）：最终结果停在这一跳、状态如实，带 `chainEnded: true` 与未到达的跳 `pending`，不报成计划终点的成功；SSE 以同一个结果收尾。
-  - 链上任何一跳失败（拒绝、停放），等待方立即收到失败与原因，而不是等到超时。
-- **重复请求**（D63）：请求被判为已提交时，后续的 `HANDLED` 可能早已发生、信号已经发过。本上下文的订阅按检查点补查：检查点越过这次提交的位置、且台账里没有停放该聚合，就算已处理。跨上下文的跳无从补查，结果停在 `COMMITTED`、`duplicate = true`，由调用方决定。
-- **超时**（D64）：调用方给出超时，默认 10 秒，服务端有上限（默认 60 秒）。截止时间随 `WaitContext` 下发，过期后下游不再发信号。超时的结果是 `FAILED / wow.wait.timeout`，带上已经到达的最后一跳，调用方知道卡在哪里。
-- **HTTP**：等待计划由请求头声明，例如 `Wow-Wait: handled(order.payment-saga) > committed(inventory)` 与 `Wow-Wait-Timeout: 10s`（语法见 D99：`accepted`、`committed`、`snapshot`、`handled(订阅)`，带上下文写作 `committed(ctx)`、`handled(ctx/订阅)`，用 `>` 连接各跳）；`Accept: text/event-stream` 时每到一跳推送一个 `CommandResult`，否则只返回最后一跳或第一个失败。
+### 过载不算公共故障，不暂停分区
 
-### 6.2 数据形状（[08](08-data-protocols.md)）
+下游只是忙（命令答 `wow.command.busy`、等待超时、查询并发满、带 `Retry-After` 的 429）时，停下整个分区只会让完成的更少。所以它单独一类 `FailureClass.BACKPRESSURE`：这一条按退避加随机抖动重试，至少等到 `Retry-After`；它在这个分区同时处理的条数减半，成功了再放开；次数用完，只停放这个聚合。
 
-```kotlin
-class WaitPlan(val hops: List<Hop>, val timeout: Duration)            // 调用方声明，只留在发起节点
-class Hop(val stage: Stage, val context: String? = null, val subscription: String? = null)
-data class WaitContext(                                               // 传输段，随消息流转（D25）
-    val waitId: String,
-    val origin: Origin,          // 发起节点：内部地址（实例 IP:内部端口）与服务名
-    val remaining: List<Hop>,    // 还没到的跳
-    val deadline: Long,          // 绝对截止时间
-)
-data class WaitSignal(val format: Int, val waitId: String, val result: CommandResult)
-```
+- 没取：派生命令等待超时也当公共故障、暂停分区。压测里负载一越过上限，暂停让完成数进一步塌下去
+- 守住：`SubscriptionBackpressureTest` `PartitionThrottleTest`
+- 来历：D263
 
-（代码块为示意；这些类型在代码里是普通类，构造函数为 `@InternalWowApi`，经 `of(...)` 创建，D216 ⑤、D227 ②、D228 ①；`Scope`、`Causation`、`AggregateRef`、`AggregateType`、`LogPosition` 等封闭的身份值保留为 data class）
+## 3. 从哪里开始读
 
-### 6.3 跨上下文等待
+有检查点就从检查点接着读，没有才看起点；检查点比日志的头还大（日志恢复过），拒绝启动。检查点不能往回拨，要重读就换名字：投影以新名字从头读，追平后把读流量切过去，再删旧的，所以读模型换形状不用迁移脚本。ClickHouse 与 Elasticsearch 的 Sink 靠调高 `sink.generation` 换名：从第 2 代起，名字里带 `@<代>`，ClickHouse 默认就是第 2 代。
 
-跨上下文等待是 Wow 的重要特性（9.x 已支持），V10 保留。
+起点只管第一次读时已有的分区。主题后来加的分区，里面若有记录，都是新写的，从头读：回执会落进去，发布的流不会（[08](08-data-protocols.md) §8）。加的时候节点全停着，没有节点看到的，仍按各自的起点。主题删掉重建的，见 [§5](04-contexts-and-waits.md)。
 
-原理：等待是观察，不是正确性的一部分（命令链路 P12）。信号丢了，等待方得到超时，事实不受影响。所以信号的投递只要求「尽力而为、低延迟」，不需要持久。
+### 没写起点的：投影从头；Saga 与反应器从服务接入那条流的地方
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as 调用方
-    participant A1 as 上下文 A 节点 1（发起）
-    participant B as 上下文 B 的订阅或命令
-    C->>A1: 命令（等待链：A COMMITTED → B HANDLED）
-    A1->>A1: 登记等待；WaitContext = (waitId, origin: 节点 1 的内部地址, 剩余的链, 截止时间)
-    A1-->>B: 发布的 StateEventRecord 或命令主题，携带 WaitContext
-    B->>A1: 信号直接发往节点 1 的信号入口
-    A1-->>C: 链完成
-```
+投影要补齐历史；Saga 与反应器把旧事再做一遍，就是重发命令与通知，所以读自己的日志从末尾开始。读别的上下文：服务里还没有别的订阅读过那个分区，就从头，晚上线的服务也拿得到先前发布的；已经有读过的，就从末尾，后加的处理函数不重做旧事。Manifest 里写作 `JOIN`。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可以另定。
 
-- **WaitContext 随消息走**：它作为传输元数据（D25）出现在三个地方：日志条目、跨上下文的命令消息（D33）、Kafka Sink 发布的信封。只在等待超出 `COMMITTED` 时才写，不属于事实，领域代码看不到。
-- **信号直接发往发起节点**（D65）：`WaitContext.origin` 是发起节点的内部地址，下游一跳送达，不经负载均衡，也不经集群通道中继。部署前提保证同一集群内实例之间可直接调用（D35）；发起节点若已下线，客户端连接也已断开，送不到的信号直接丢弃，不重试。地址只在等待期间有意义，过了截止时间就作废。
-- **信号传输只有 HTTP**（D35）：不提供经 Kafka 的替代传输。
-- **跨上下文的链校验**（D138、D139、D372 S12）：`SubscriptionDirectory` 由基于本地与对端 Manifest 的 `ContractDirectory` 实现；`@Sends(derives = [...])` 收命令类（D259、D372 S12）；未声明时由处理函数的返回类型推出（`CommandRequest<X>`、其列表、密封类型的子类；返回类型无法确定且未标 `@Sends(derives)` 为编译错误），返回 `Unit` 即不派生。准入据此检查它之后的 `committed(ctx)` 在派生的上下文之内，构建期也校验这些类。
-- **信任边界**：信号入口与集群通道都只在同一个集群内使用，内部是受信环境（D298）：不用令牌，调用方在请求头里声明服务名，边界是网络策略（D300，修订 D226）；调用路由按声明的服务身份应用可选的命令白名单，系统命令须显式列出。此外它们必须**到不了集群外**：信号能直接完成等待并把结果交给调用方，若信号入口和公开 REST 在同一端口、经同一个入口网关暴露，外部就能伪造任意命令的结果（对抗验证 F6）。所以信号入口与集群通道只监听独立的内部端口，公开入口不转发它们。同一信号按（`waitId`，跳，来源）去重，这是幂等，不是安全措施。
-- **不阻塞下游**：发信号是下游处理完成后的旁路动作，不进入它的检查点与失败判定；Saga 本身的完成条件不变（跨上下文命令到持久 `ACCEPTED` 即完成，D33），等待方仍能沿链等到目标上下文的 `COMMITTED` 或更后的阶段。
-- **先登记，后发送；早到的信号要缓存**：等待在命令发出之前登记。链上后一跳的信号可能先于前一跳到达（例如 Saga 派生命令的 `COMMITTED` 早于 Saga 自己的 `HANDLED`），等待方按 `waitId` 先缓存，前一跳到达后按链回放（KaeX 检查表 C7）。
+- 没取：读别的上下文一律从头（起初这样定）：给已接入的服务加一个处理函数，就把整段历史再做一遍
+- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest`
+- 来历：D154、D194、D347
+
+## 4. 抄到别处：Sink
+
+Sink 是内置的订阅，读法、重试与停放都与别的一样，它只管写（`Sink`）。写成了，检查点才走；重写的由读者按记录的 ID（`ref@version`）去重。
+
+| Sink | 写什么 |
+|---|---|
+| Kafka，`wow.transport-sink.<聚合>` | 发布的流，给别的上下文与外部系统（§5）：事件先升到当前修订号，敏感值先遮罩（[数据权限与敏感值](10-data-access.md)） |
+| ClickHouse，`wow.clickhouse-sink@2.<聚合>` | 数仓与数据集的源；分成哪几张表，见 [ClickHouse 的表](08-clickhouse-tables.md) |
+| Elasticsearch，`wow.elasticsearch-sink.<聚合>` | 事件流的副本，供全文检索；日志从不放在那里 |
+| CoCache，`wow.cocache-sink.<聚合>` | 最新状态的缓存，供别的服务按 ID 读，写入前遮罩 |
+
+数仓与检索存的是原值，读时才遮罩。第三方的 `Sink` 收到的也是原值，要写到外面去，得自己先遮。

@@ -11,9 +11,9 @@ Manifest — and the view engine's sources over a Wow service's query routes.
 Released with Wow, from the same tag and with the same version, together
 with the view engine.
 
-> **Compatibility.** A patch release never breaks the public surface (the
-> exports of the entry and the error codes); a minor release may, and its
-> release notes list every break with the steps to follow. Keep the Wow
+> **Compatibility.** From 10.0.0 on, only a major release breaks the public
+> surface (the exports of the entry and the error codes), and its release
+> notes list every break with the steps to follow. Keep the Wow
 > packages on one minor, as [version ranges](https://wow.ahoo.me/typescript/compatibility#version-ranges)
 > explains.
 

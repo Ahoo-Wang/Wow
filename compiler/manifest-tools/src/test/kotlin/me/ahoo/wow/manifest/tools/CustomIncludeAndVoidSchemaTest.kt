@@ -205,7 +205,7 @@ class CustomIncludeAndVoidSchemaTest {
         val completed = complete(state = CiOrderState::class.java)
         SchemaReferences.check(completed, "trade.json")
 
-        val roleKey = "trade.order.CiPartnerRole"
+        val roleKey = "trade.CiPartnerRole"
         val roleRef = schemaRef(roleKey)
         completed.defs.containsKey(roleKey).assert().isTrue()
 
@@ -284,7 +284,7 @@ class CustomIncludeAndVoidSchemaTest {
 
     @Test
     fun `property-level schemaOverrides with $ref preserves target in $defs without inlining single remaining use`() {
-        val roleKey = "trade.order.CiPartnerRole"
+        val roleKey = "trade.CiPartnerRole"
         val roleRef = schemaRef(roleKey)
         val rawRoleRef = schemaRef(CiPartnerRole::class.java.name)
         val overrides = mapOf("${CiViewedPartner::class.java.name}#role" to """{"${'$'}ref":"$rawRoleRef"}""")

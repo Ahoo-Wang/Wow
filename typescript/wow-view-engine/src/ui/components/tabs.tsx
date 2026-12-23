@@ -54,6 +54,8 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
   return (
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
+      // Local change, kept across `shadcn add --diff tabs`: `text-quiet-foreground`
+      // for the registry's `text-foreground/60`, whose contrast no preset holds.
       className={cn(
         "fve:relative fve:inline-flex fve:h-[calc(100%-1px)] fve:flex-1 fve:items-center fve:justify-center fve:gap-1.5 fve:rounded-md fve:border fve:border-transparent fve:px-1.5 fve:py-0.5 fve:text-sm fve:font-medium fve:whitespace-nowrap fve:text-quiet-foreground fve:transition-all fve:group-data-vertical/tabs:w-full fve:group-data-vertical/tabs:justify-start fve:hover:text-foreground fve:focus-visible:border-ring fve:focus-visible:ring-[3px] fve:focus-visible:ring-ring/50 fve:focus-visible:outline-1 fve:focus-visible:outline-ring fve:disabled:pointer-events-none fve:disabled:opacity-50 fve:has-data-[icon=inline-end]:pr-1 fve:has-data-[icon=inline-start]:pl-1 fve:aria-disabled:pointer-events-none fve:aria-disabled:opacity-50 fve:dark:text-muted-foreground fve:dark:hover:text-foreground fve:group-data-[variant=default]/tabs-list:data-active:shadow-sm fve:group-data-[variant=line]/tabs-list:data-active:shadow-none fve:[&_svg]:pointer-events-none fve:[&_svg]:shrink-0 fve:[&_svg:not([class*='size-'])]:size-4",
         "fve:group-data-[variant=line]/tabs-list:bg-transparent fve:group-data-[variant=line]/tabs-list:data-active:bg-transparent fve:dark:group-data-[variant=line]/tabs-list:data-active:border-transparent fve:dark:group-data-[variant=line]/tabs-list:data-active:bg-transparent",

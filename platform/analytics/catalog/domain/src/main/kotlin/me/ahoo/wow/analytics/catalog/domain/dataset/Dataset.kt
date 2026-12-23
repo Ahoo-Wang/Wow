@@ -210,8 +210,8 @@ class Dataset(private val state: DatasetState) {
     }
 
     /**
-     * Updates the dataset's distribution policy (targets, channels, app overrides, serving mode) without touching or
-     * recompiling warehouse views. Every referenced channel/override version must be an already-compiled version, and
+     * Updates the dataset's distribution policy (targets, channels, app overrides) without touching or recompiling
+     * warehouse views. Every referenced channel/override version must be an already-compiled version, and
      * one a channel or an application is newly pinned to must be served as a publication of it would be today ([requireHeld]).
      */
     @OnCommand

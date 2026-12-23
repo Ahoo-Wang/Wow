@@ -24,6 +24,7 @@ import {
   type FilterExpression,
   type NowFilter,
 } from '@ahoo-wang/wow-client/dsl';
+import { hasDeletionScope } from '../model/deletionScope.js';
 import type { RecordData } from '../model/record.js';
 import { evaluated } from './expression.js';
 
@@ -81,22 +82,9 @@ export function compares(
  * snapshots that always carry the flag.
  */
 export function withDeletionDefault(filter: FilterExpression): AnyObject {
-  return mentionsDeletion(filter)
+  return hasDeletionScope(filter)
     ? criteria(filter)
     : { $and: [criteria(filter), { deleted: { $ne: true } }] };
-}
-
-function mentionsDeletion(filter: Filter): boolean {
-  switch (filter.op) {
-    case FilterOperator.DELETION:
-      return true;
-    // As Wow reads it: the root and its AND chain; a deletion condition
-    // under OR or NOR leaves the default in force (#9923).
-    case FilterOperator.AND:
-      return filter.operands.some(mentionsDeletion);
-    default:
-      return false;
-  }
 }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

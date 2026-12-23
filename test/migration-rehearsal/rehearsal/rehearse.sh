@@ -14,20 +14,22 @@
 # The blue-green migration rehearsal (design 07 §3, decision D32): one complete 9.x → V10 cut-over of the 9.x
 # example and of the view store it embeds, with both rollbacks, and before it an offline cut-over of the same data, the
 # default way (decision D267 ⑳). Two V10 hosts take over: the rehearsal host (context example) and the V10 view store
-# service (context view-store, platform/view-store), both on one PostgreSQL database. Every step is timed into
-# $WORK/steps.jsonl; report.py renders $WORK/report.md.
+# service (context view-store, platform/view-store), both on one database: on MongoDB at one cut-over and on PostgreSQL
+# at the other (OFFLINE_STORE). Every step is timed into $WORK/steps.jsonl; report.py renders $WORK/report.md.
 #
 #   1. seed      the 9.x example-server (v10-9x-baseline) with ORDERS orders and their carts, half the orders tagged
 #                (9.x's tags command: a region, teams, some tagged again or cleared), VIEWS views (saved, renamed,
-#                shared and claimed, deleted), its users' preferences and its tenants' dataset wordings, and the 9.x
-#                compensation service's database with unresolved CartSaga executions
+#                shared and claimed, deleted), its users' preferences and its tenants' dataset wordings, the 9.x
+#                compensation service's database with unresolved CartSaga executions, and the hostile rows: views
+#                seed-hostile.js writes straight into the 9.x store, holding values 9.x is never sent. Each cut-over
+#                compares them with hostile-expected.json, a file no decoder wrote (driver hostile)
 #   1b. offline  the offline cut-over, into its own database (offline): 9.x stops (the write stop starts), import,
 #                compare and snapshot, and the V10 hosts start and serve (the write stop ends); their
 #                sampled states equal 9.x's before it stopped. The snapshot stamped the imported orders and recorded
 #                their access walk (no order stream without attributes, the host walks nothing), so a caller of one
 #                region reads that region's orders alone, states and events, at once (driver access). They stop
 #                and 9.x starts again for the online cut-over
-#   2. import    migrate-data check and import into the V10 log on PostgreSQL (database example)
+#   2. import    migrate-data check and import into the V10 log of the online cut-over (database example)
 #   3. dual-run  the V10 hosts start on standby (wow.node.standby): they serve reads and refuse commands while 9.x keeps
 #                taking writes (orders, carts, view renames) for DUAL_RUN_SECONDS and migrate-data tail follows them;
 #                the lag is how long V10 takes to read what 9.x last wrote once the writes stop
@@ -54,11 +56,14 @@
 # MODE=bench (kind only) seeds and checks, stops 9.x, then times the import of two migrate-data images, a baseline and
 # a candidate, A B B A (bench_imports), and ends there: the cut-overs and rollbacks do not run. MODE=cutover (kind
 # only) seeds and checks, then times the write stop of an online cut-over by the two images, A B B A, each after its
-# own import and dual run (cutover_bench), and ends there too.
+# own import and dual run (cutover_bench), and ends there too. MODE=hostile runs the hostile rows alone, without 9.x:
+# written, imported into either store, compared, and read from the V10 view store.
 #
-# Environment: NINEX_HOME (the 9.x example-server's installDist), V10_HOME (:migration-rehearsal's installDist),
-# VIEWS_HOME (:view-store-server's installDist), MIGRATE_HOME (:migrate-data's installDist), MANIFEST (the rehearsal
-# host's Manifest), VIEWS_MANIFEST (the view store service's Manifest), WORK (an empty directory); ORDERS (200),
+# Environment: NINEX_HOME (the 9.x example-server's installDist; not with MODE=hostile), WORK (an empty directory); this
+# checkout's own builds unless named otherwise: V10_HOME (:migration-rehearsal's installDist), VIEWS_HOME
+# (:view-store-server's), MIGRATE_HOME (:migrate-data's), MANIFEST (the rehearsal host's Manifest), VIEWS_MANIFEST (the
+# view store service's); OFFLINE_STORE (mongo: the offline cut-over imports into MongoDB and the online one into
+# PostgreSQL; postgres: the other way round; the kind arm imports into PostgreSQL alone), ORDERS (200),
 # VIEWS (ORDERS / 4), DUAL_RUN_SECONDS (20), V10_SECONDS (20), CONCURRENCY (32), EXECUTIONS (ORDERS / 20), SAMPLE
 # (every n-th order and view compared, 1), FINAL_PASS (final: import --final; restart: import --restart), MIGRATE_IN
 # (runner); NINEX_JAVA_HOME, the JDK the 9.x stand-in runs on, and V10_JAVA_HOME, the one the V10 hosts, migrate-data's
@@ -66,9 +71,15 @@
 set -euo pipefail
 
 REHEARSAL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-: "${NINEX_HOME:?the 9.x example-server installation}" "${V10_HOME:?the rehearsal host installation}"
-: "${VIEWS_HOME:?the view store service installation}" "${VIEWS_MANIFEST:?the view store service Manifest}"
-: "${MIGRATE_HOME:?the migrate-data installation}" "${MANIFEST:?the rehearsal host Manifest}" "${WORK:?a work directory}"
+ROOT="$(cd "$REHEARSAL/../../.." && pwd)"
+MODE="${MODE:-rehearsal}"
+[ "$MODE" = hostile ] || : "${NINEX_HOME:?the 9.x example-server installation}"
+: "${WORK:?a work directory}"
+V10_HOME="${V10_HOME:-$ROOT/test/migration-rehearsal/build/install/migration-rehearsal}"
+VIEWS_HOME="${VIEWS_HOME:-$ROOT/platform/view-store/view-store-server/build/install/view-store-server}"
+MIGRATE_HOME="${MIGRATE_HOME:-$ROOT/migration/migrate-data/build/install/migrate-data}"
+MANIFEST="${MANIFEST:-$ROOT/test/migration-rehearsal/build/wow/manifest-fragment/META-INF/wow/manifest/migration-rehearsal.json}"
+VIEWS_MANIFEST="${VIEWS_MANIFEST:-$ROOT/platform/view-store/view-store-server/manifest/baseline.json}"
 ORDERS="${ORDERS:-200}"
 VIEWS="${VIEWS:-$((ORDERS / 4 > 0 ? ORDERS / 4 : 1))}"
 DUAL_RUN_SECONDS="${DUAL_RUN_SECONDS:-20}"
@@ -78,13 +89,23 @@ EXECUTIONS="${EXECUTIONS:-$((ORDERS / 20 > 0 ? ORDERS / 20 : 1))}"
 SAMPLE="${SAMPLE:-1}"
 FINAL_PASS="${FINAL_PASS:-final}"
 MIGRATE_IN="${MIGRATE_IN:-runner}"
-MODE="${MODE:-rehearsal}"
+OFFLINE_STORE="${OFFLINE_STORE:-mongo}"
+case "$OFFLINE_STORE" in
+  mongo) ONLINE_STORE=postgres ;;
+  postgres) ONLINE_STORE=mongo ;;
+  *)
+    echo "OFFLINE_STORE=$OFFLINE_STORE is no V10 store: mongo or postgres" >&2
+    exit 1
+    ;;
+esac
 if { [ "$MODE" = bench ] || [ "$MODE" = cutover ]; } && [ "$MIGRATE_IN" != kind ]; then
   echo "MODE=$MODE runs on the kind arm alone (MIGRATE_IN=kind)" >&2
   exit 1
 fi
 MONGO_PORT="${REHEARSAL_MONGO_PORT:-27017}"
 POSTGRES_PORT="${REHEARSAL_POSTGRES_PORT:-5432}"
+TARGET_MONGO_PORT="${REHEARSAL_TARGET_MONGO_PORT:-27018}"
+TARGET_MONGO_URI="mongodb://localhost:$TARGET_MONGO_PORT/?replicaSet=rs0"
 NINEX_PORT="${NINEX_PORT:-18080}"
 V10_PORT="${V10_PORT:-18090}"
 V10_INTERNAL_PORT="${V10_INTERNAL_PORT:-19090}"
@@ -114,8 +135,12 @@ stores_up() {
   compose up -d --wait
 }
 stores_down() { compose down -v >/dev/null 2>&1 || true; }
-createdb() { docker exec wow-rehearsal-postgres createdb -U postgres "$1"; }
+# store_of DB: the store the V10 database DB is in, mongo or postgres: the offline cut-over's or the online one's.
+store_of() { if [ "$1" = offline ]; then echo "$OFFLINE_STORE"; else echo "$ONLINE_STORE"; fi; }
+# createdb DB: an empty V10 database. MongoDB makes one as it is first written.
+createdb() { [ "$(store_of "$1")" = mongo ] || docker exec wow-rehearsal-postgres createdb -U postgres "$1"; }
 psql_run() { docker exec wow-rehearsal-postgres psql -U postgres -At "$@"; }
+target_mongosh_run() { docker exec wow-rehearsal-target-mongo mongosh --quiet --port "$TARGET_MONGO_PORT" "$@"; }
 
 # record NAME START_MS EXIT [JSON]: one line of steps.jsonl.
 record() {
@@ -154,10 +179,15 @@ step() {
 # - view-store.dataset_wording:@deleted, every difference of a wording 9.x deleted: 9.x's ClearDatasetWording was a
 #   DeleteAggregate, which kept the wording's last values and let it never be set again; V10 clears it
 #   (DatasetWordingCleared, mapped from the 9.x deletion), keeps it, and sets it again. An intended change.
-EXPLAINED_KINDS="${EXPLAINED_KINDS:-example-service.order:\$access.province view-store.dataset_wording:@deleted}"
+# - view-store.view:config.decimals[] and config.doubles[], of the hostile row alone: NaN and the infinities, numbers in
+#   BSON, which JSON has not; V10 keeps their names as text (#8147). An intended change.
+EXPLAINED_KINDS="${EXPLAINED_KINDS:-example-service.order:\$access.province view-store.dataset_wording:@deleted \
+view-store.view:config.decimals[] view-store.view:config.doubles[]}"
 
-# compared NAME CMD…: a comparison that passes, or whose every DIFFERS line differs only in what EXPLAINED_KINDS
-# explains for its aggregate: a field (aggregate:field), or anything of an instance 9.x deleted (aggregate:@deleted).
+# compared NAME CMD…: a comparison that passes, or whose every DIFFERS line is a state that differs only in what
+# EXPLAINED_KINDS explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary
+# writes a kind), or anything of an instance 9.x deleted (aggregate:@deleted). A stream the log lacks (MISSING), and a
+# reserved key or an execution that differs, is never explained.
 compared() {
   local name="$1"
   shift
@@ -166,7 +196,8 @@ compared() {
   code="$(tail -1 "$STEPS" | python3 -c 'import json, sys; print(json.load(sys.stdin)["exit"])')"
   [ "$code" = 0 ] && return 0
   if [ "$code" != 4 ]; then
-    log "$name exited with $code"
+    log "$name exited with $code; its log:"
+    tail -40 "$WORK/$name.log" >&2
     exit 1
   fi
   if ! python3 - "$WORK/$name.log" "$EXPLAINED_KINDS" <<'PY'
@@ -174,17 +205,22 @@ import re, sys
 explained = set(sys.argv[2].split())
 unexplained = set()
 for line in open(sys.argv[1]):
-    match = re.match(r"^DIFFERS (\S+) \S+ v\d+: (.*)$", line.rstrip("\n"))
+    line = line.rstrip("\n")
+    if not line.startswith(("DIFFERS ", "MISSING ")):
+        continue
+    match = re.match(r"^DIFFERS (\S+) \S+ v\d+: (.*)$", line)
     if not match:
+        unexplained.add(line)
         continue
     aggregate, rendered = match.groups()
     if f"{aggregate}:@deleted" in explained and "$deleted: 9.x true" in rendered:
         continue
     for field in re.findall(r"(?:^|; )([^;]+?): 9\.x ", rendered):
-        if f"{aggregate}:{field}" not in explained:
-            unexplained.add(f"{aggregate}:{field}")
+        kind = re.sub(r"\[\d+\]", "[]", field)
+        if f"{aggregate}:{kind}" not in explained:
+            unexplained.add(f"{aggregate}:{kind}")
 if unexplained:
-    print(" ".join(sorted(unexplained)))
+    print("\n".join(sorted(unexplained)[:40]))
     sys.exit(1)
 PY
   then
@@ -249,14 +285,27 @@ start_ninex() {
   await_http "$NINEX_URL" ninex
 }
 
+# on_target PROFILES CMD…: runs CMD, a V10 host, on TARGET_DB: with the profile of its store and PROFILES (",dev", say),
+# and the store's address. It takes the shell's place, so its caller's $! is the host's.
+on_target() {
+  local profiles="$1"
+  shift
+  if [ "$(store_of "$TARGET_DB")" = mongo ]; then
+    exec "$@" --spring.profiles.active="mongo$profiles" --spring.mongodb.uri="$TARGET_MONGO_URI" \
+      --wow.mongo.database="$TARGET_DB"
+  else
+    exec "$@" --spring.profiles.active="postgres$profiles" \
+      --spring.datasource.url="jdbc:postgresql://localhost:$POSTGRES_PORT/$TARGET_DB"
+  fi
+}
+
 # launch_v10 [standby]: the V10 host on TARGET_DB; on standby (wow.node.standby) when asked, until activate_hosts.
 launch_v10() {
   local standby="${1:-}"
   (
     cd "$V10_HOME"
-    env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/migration-rehearsal \
+    on_target "" env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/migration-rehearsal \
       --server.port="$V10_PORT" --wow.internal.port="$V10_INTERNAL_PORT" \
-      --spring.datasource.url="jdbc:postgresql://localhost:$POSTGRES_PORT/$TARGET_DB" \
       --wow.node.standby="$([ "$standby" = standby ] && echo true || echo false)" \
       >>"$WORK/v10.out" 2>&1 &
     echo $! >"$WORK/v10.pid"
@@ -269,10 +318,8 @@ launch_views() {
   local standby="${1:-}"
   (
     cd "$VIEWS_HOME"
-    env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/view-store-server \
-      --spring.profiles.active=postgres,dev --server.port="$VIEWS_PORT" \
-      --wow.internal.port="$VIEWS_INTERNAL_PORT" --wow.internal.host=127.0.0.1 \
-      --spring.datasource.url="jdbc:postgresql://localhost:$POSTGRES_PORT/$TARGET_DB" \
+    on_target ",dev" env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/view-store-server \
+      --server.port="$VIEWS_PORT" --wow.internal.port="$VIEWS_INTERNAL_PORT" --wow.internal.host=127.0.0.1 \
       --wow.node.standby="$([ "$standby" = standby ] && echo true || echo false)" \
       --logging.level.root=warn \
       >>"$WORK/views.out" 2>&1 &
@@ -344,12 +391,25 @@ standby_refuses() {
 # v10_lines: how many lines the rehearsal host has logged, so a wait reads what it logs after.
 v10_lines() { if [ -f "$WORK/v10.out" ]; then wc -l <"$WORK/v10.out" | tr -d ' '; else echo 0; fi; }
 
+# unstamped_count: how many of the order's streams in the V10 log of TARGET_DB carry no access attributes. PostgreSQL
+# refuses a table that is not there; MongoDB counts none in it, so a log without order streams fails.
+unstamped_count() {
+  if [ "$(store_of "$TARGET_DB")" = mongo ]; then
+    target_mongosh_run "$TARGET_DB" --eval '
+      const log = db.getCollection("wow_log__example__order");
+      if (log.countDocuments({ version: { $exists: true } }) === 0) throw new Error("no order streams");
+      print(log.countDocuments({ version: { $exists: true }, access: { $exists: false } }));'
+  else
+    psql_run -d "$TARGET_DB" -c "SELECT count(*) FROM wow_log__example__order WHERE version IS NOT NULL AND access IS NULL"
+  fi
+}
+
 # unstamped NAME: records NAME with how many of the order's streams in the V10 log carry no access attributes, the ones
 # a policy hides, and fails the rehearsal unless none: migrate-data's snapshot stamped them (D390 X-76).
 unstamped() {
   local name="$1" start count
   start="$(now_ms)"
-  count="$(psql_run -d "$TARGET_DB" -c "SELECT count(*) FROM wow_log__example__order WHERE version IS NOT NULL AND access IS NULL")"
+  count="$(unstamped_count)"
   if [ "$count" != 0 ]; then
     record "$name" "$start" 1 "{\"unstamped\":${count:-null}}"
     log "$name: ${count:-?} order streams carry no access attributes"
@@ -413,26 +473,50 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# write_map STORE: the map of an import into STORE, migration-map-STORE.json: migration-map.json, less the hostile rows
+# STORE cannot hold (refusedBy in hostile-expected.json), each excluded by name with its reason, as an operator leaves
+# out an instance V10 cannot take.
+write_map() {
+  python3 - "$REHEARSAL" "$1" >"$WORK/migration-map-$1.json" <<'PY'
+import json, pathlib, sys
+rehearsal, store = pathlib.Path(sys.argv[1]), sys.argv[2]
+migration = json.loads((rehearsal / "migration-map.json").read_text())
+views = json.loads((rehearsal / "hostile-expected.json").read_text())["views"]
+migration["excluded"] = [
+    {"aggregate": "view-store.view", "stream": view, "reason": row["refusedBy"][store]}
+    for view, row in views.items()
+    if store in row.get("refusedBy", {})
+]
+print(json.dumps(migration, indent=2))
+PY
+}
+
+# target_json DB: the target of migrate-data's configuration for the V10 log in database DB, on its store.
+target_json() {
+  if [ "$(store_of "$1")" = mongo ]; then
+    printf '{ "type": "mongo", "uri": "%s", "database": "%s" }' "$TARGET_MONGO_URI" "$1"
+  else
+    printf '{ "type": "postgres", "jdbcUrl": "jdbc:postgresql://localhost:%s/%s", "username": "postgres", "password": "postgres" }' \
+      "$POSTGRES_PORT" "$1"
+  fi
+}
+
 # write_config DB: migrate-data's configuration for the V10 log in database DB, with its own checkpoint. The tail's
 # look-back follows the final pass's sizing rule (twice the larger of the clock skew and the slowest 9.x commit
 # latency): at 5 s, a commit a loaded runner made visible later than that was never read by the tail (run 39577349352).
 write_config() {
-  local db="$1"
-  cp "$REHEARSAL/migration-map.json" "$WORK/migration-map.json"
+  local db="$1" store
+  store="$(store_of "$db")"
+  write_map "$store"
   cp "$MANIFEST" "$WORK/manifest.json"
   cp "$VIEWS_MANIFEST" "$WORK/views-manifest.json"
   cat >"$WORK/migrate-data-$db.json" <<EOF
 {
-  "map": "migration-map.json",
+  "map": "migration-map-$store.json",
   "manifests": ["manifest.json", "views-manifest.json"],
   "checkpoint": "migrate-data-$db.checkpoint.json",
   "source": { "uri": "mongodb://localhost:$MONGO_PORT", "database": "wow_example_db", "createCommitTimeIndex": true },
-  "target": {
-    "type": "postgres",
-    "jdbcUrl": "jdbc:postgresql://localhost:$POSTGRES_PORT/$db",
-    "username": "postgres",
-    "password": "postgres"
-  },
+  "target": $(target_json "$db"),
   "partitions": { "example": 64, "view-store": 64 },
   "classpath": ["$V10_HOME/lib", "$VIEWS_HOME/lib"],
   "compensation": { "database": "compensation_db", "service": "example-service" },
@@ -448,18 +532,89 @@ if [ "$MIGRATE_IN" = kind ]; then
   source "$REHEARSAL/kind/kind.sh"
 fi
 
+# seed_hostile: the hostile rows, straight into the 9.x store.
+seed_hostile() { step seed-hostile 0 mongosh_run --eval "var example = 'wow_example_db'" /rehearsal/seed-hostile.js; }
+
+# refused_by_name NAME: check, with a map that leaves out none of the hostile rows, before anything is imported. It fails
+# with a PROBLEM that names each row TARGET_DB's store cannot hold; where there is none, it passes.
+# Any other outcome ends the rehearsal: a check that never ran, or failed for another reason, has shown nothing. The
+# runner arm's: the kind arm runs one map.
+refused_by_name() {
+  local name="$1" start code=0 data
+  [ "$MIGRATE_IN" = runner ] || return 0
+  cp "$REHEARSAL/migration-map.json" "$WORK/migration-map.json"
+  python3 - "$WORK/migrate-data-$TARGET_DB" <<'PY'
+import json, sys
+with open(f"{sys.argv[1]}.json") as written:
+    config = json.load(written)
+config["map"] = "migration-map.json"
+with open(f"{sys.argv[1]}-whole.json", "w") as whole:
+    json.dump(config, whole, indent=2)
+PY
+  start="$(now_ms)"
+  TARGET_DB="$TARGET_DB-whole" migrate check >"$WORK/$name.log" 2>&1 || code=$?
+  if ! data="$(
+    python3 - "$REHEARSAL/hostile-expected.json" "$(store_of "$TARGET_DB")" "$WORK/$name.log" "$code" <<'PY'
+import json, sys
+expected, store, log, code = sys.argv[1:]
+views = json.load(open(expected))["views"]
+problems = [line for line in open(log) if line.startswith("PROBLEM ")]
+refused = {view for view, row in views.items() if store in row.get("refusedBy", {})}
+named = {view for view in refused if any(view in problem for problem in problems)}
+wanted = "1" if refused else "0"
+broken = [f"P1 {view}: {store} cannot hold it, and check does not name it" for view in sorted(refused - named)]
+if code != wanted:
+    broken.append(f"check exited with {code}, not {wanted}")
+for problem in broken:
+    print(problem, file=sys.stderr)
+print(json.dumps({"refused": len(refused), "named": len(named)}))
+sys.exit(bool(broken))
+PY
+  )"; then
+    record "$name" "$start" 1 "$data"
+    log "$name: check's log:"
+    tail -40 "$WORK/$name.log" >&2
+    exit 1
+  fi
+  record "$name" "$start" 0 "$data"
+}
+
+# hostile NAME: the hostile rows as the V10 view store answers them on TARGET_DB, against the states a person wrote down.
+hostile() {
+  step "$1" 0 driver hostile --base="$VIEWS_URL" --expected="$REHEARSAL/hostile-expected.json" \
+    --store="$(store_of "$TARGET_DB")"
+}
+
 log "stores up ($MIGRATE_IN)"
 record jvms "$(now_ms)" 0 "$(jvms_json)"
+record stores "$(now_ms)" 0 "{\"offline\":\"$OFFLINE_STORE\",\"online\":\"$ONLINE_STORE\"}"
 stores_up
 createdb offline
 write_config example
 write_config offline
+
+if [ "$MODE" = hostile ]; then
+  seed_hostile
+  for TARGET_DB in offline example; do
+    refused_by_name "$TARGET_DB-refused"
+    step "$TARGET_DB-import" 0 migrate import
+    compared "$TARGET_DB-compare" migrate compare
+    step "$TARGET_DB-snapshot" 0 migrate snapshot
+    step "$TARGET_DB-start" 0 start_hosts
+    hostile "$TARGET_DB-hostile"
+    stop_hosts
+  done
+  log "done: $STEPS"
+  exit 0
+fi
 
 # 1. seed
 start_ninex
 step seed 0 driver seed --version=9x --base="$NINEX_URL" --book="$WORK/book.tsv" --orders="$ORDERS"
 step seed-views 0 driver views seed --base="$NINEX_URL" --book="$WORK/views.tsv" --settings="$WORK/settings.tsv" --views="$VIEWS"
 step seed-compensation 0 mongosh_run --eval "var count = $EXECUTIONS, example = 'wow_example_db', compensation = 'compensation_db'" /rehearsal/seed-compensation.js
+# A benchmark's baseline image may be older than what these rows need.
+[ "$MODE" != rehearsal ] || seed_hostile
 step ninex-seeded 0 ninex_streams
 step check 0 migrate check
 if [ "$MODE" = bench ] || [ "$MODE" = cutover ]; then
@@ -479,6 +634,7 @@ fi
 step offline-9x-states 0 driver states --version=9x --base="$NINEX_URL" --book="$WORK/book.tsv" --sample="$SAMPLE" --out="$WORK/9x-offline.json"
 step offline-9x-views-states 0 driver views states --version=9x --base="$NINEX_URL" --book="$WORK/views.tsv" --sample="$SAMPLE" --out="$WORK/9x-views-offline.json"
 TARGET_DB=offline
+refused_by_name offline-refused
 offline_started="$(now_ms)"
 stop_pid ninex
 step offline-import 0 migrate import
@@ -494,6 +650,7 @@ step offline-v10-states 0 driver states --version=v10 --base="$V10_URL" --book="
 step offline-states-compare 0 driver compare "$WORK/v10-offline.json" "$WORK/9x-offline.json"
 step offline-v10-views-states 0 driver views states --version=v10 --base="$VIEWS_URL" --book="$WORK/views.tsv" --sample="$SAMPLE" --out="$WORK/v10-views-offline.json"
 step offline-views-compare 0 driver compare "$WORK/v10-views-offline.json" "$WORK/9x-views-offline.json"
+hostile offline-hostile
 not_walked offline-not-walked "$offline_lines"
 stop_hosts
 TARGET_DB=example
@@ -503,6 +660,7 @@ fi
 start_ninex
 
 # 2. import
+refused_by_name refused
 step import 0 migrate import
 
 # 3. dual-run
@@ -533,6 +691,7 @@ record write-stop "$cutover_started" 0 "{\"writesStoppedMs\":$writes_stopped}"
 step access 0 driver access --base="$V10_URL" --book="$WORK/book.tsv" --sample="$SAMPLE"
 step v10-states 0 driver states --version=v10 --base="$V10_URL" --book="$WORK/book.tsv" --sample="$SAMPLE" --out="$WORK/v10-cutover.json"
 step v10-views-states 0 driver views states --version=v10 --base="$VIEWS_URL" --book="$WORK/views.tsv" --sample="$SAMPLE" --out="$WORK/v10-views-cutover.json"
+hostile hostile
 
 # 5. rollback before V10 writes
 not_walked not-walked "$activated_lines"

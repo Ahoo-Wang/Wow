@@ -53,8 +53,8 @@ class Origin @InternalWowApi constructor(val service: String, val node: String) 
 }
 
 /**
- * What travels with a command's messages and its log entry while its caller waits beyond COMMITTED:
- * transport metadata, never a fact, invisible to domain code.
+ * What travels with a command's message while its caller waits beyond ACCEPTED, and with its log entry while it waits
+ * beyond COMMITTED: transport metadata, never a fact, invisible to domain code.
  *
  * - [waitId] identifies the wait on its [origin].
  * - [remaining] are the hops not reached yet. On a log entry they start after COMMITTED, so the first one, a

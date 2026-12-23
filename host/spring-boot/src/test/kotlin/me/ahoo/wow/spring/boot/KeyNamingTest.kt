@@ -21,8 +21,8 @@ import kotlin.io.path.readText
 
 /**
  * The naming rules of the keys, on the host's metadata and every module's: a feature switch ends with `.enabled` and a policy switch is a
- * verb phrase, `require-*`, `allow-*` or `trust-*` (design rule K4); a retry's settings are named alike everywhere,
- * `max-attempts`, `initial-backoff`, `max-backoff`, `multiplier`, `jitter` (K5); a value a key takes is a word of its
+ * verb phrase, `require-*`, `allow-*` or `trust-*`; a retry's settings are named alike everywhere,
+ * `max-attempts`, `initial-backoff`, `max-backoff`, `multiplier`, `jitter`; a value a key takes is a word of its
  * own, never `on`, `off`, `yes` or `no`, and a switch the node may decide takes `auto`, `true` and `false`. A key that
  * is neither is on an allowlist with its reason, and an allowlisted key that no longer exists fails, so no entry
  * outlives its key.
@@ -100,12 +100,13 @@ class KeyNamingTest {
     }
 
     private companion object {
-        /** The host's metadata, then each module's: ops, analytics catalog, view store, CosId and CoCache. */
+        /** The host's metadata, then each module's: ops, catalog, view store, console relay, CosId and CoCache. */
         val METADATA: List<Path> = listOf(
             ConfigurationMetadata.FILE,
             Path.of("../../platform/ops/ops-server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/analytics/catalog/server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/view-store/view-store-server").resolve(ConfigurationMetadata.FILE),
+            Path.of("../../platform/console-relay").resolve(ConfigurationMetadata.FILE),
             Path.of("../../extensions/cosid").resolve(ConfigurationMetadata.FILE),
             Path.of("../../extensions/cocache").resolve(ConfigurationMetadata.FILE),
         )

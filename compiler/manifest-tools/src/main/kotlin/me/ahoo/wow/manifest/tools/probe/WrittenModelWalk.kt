@@ -47,7 +47,7 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * (the H7 probe's calls, #7812), into a [WrittenModel]. A node is classed by its serializer's class where nothing else
  * tells ([WrittenShapes.SERIALIZERS]): a converter's by what it converts to, a class that serializes itself by whether
  * it is a tree. The shapes no class tells ([WrittenShapes.UNCLASSED]) are read from the writers' and the readers'
- * state. The mappers' contexts are entered through their underscored accessors, public and called here only.
+ * state. The mappers' contexts are entered through their underscored accessors, which are public.
  */
 internal class WrittenModelWalk(private val writer: JsonMapper, private val reader: JsonMapper) {
     private val writing = writer._serializationContext()
@@ -294,6 +294,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
         val property = typed.propertyName ?: typeInfo?.propertyName
         val visible = typeInfo?.idVisible == true
+        // Deduction alone has no id resolver: Jackson's serializer for it writes no type id.
         val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
         val branchSerializer = own ?: if (static) lookups.found(type, owner, content = true) else null
         val branches = branchesOf(

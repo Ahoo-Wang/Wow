@@ -20,6 +20,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.ErrorCode
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.RouteMethod
 import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.caller.Caller
@@ -37,6 +38,7 @@ import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaProperties
 import tools.jackson.databind.node.ObjectNode
 
 /** A command a dataset's row offers on the aggregate a field refers to: its name, what it says it does, its inputs. */
@@ -264,7 +266,6 @@ class DatasetReferenceActions(
 
     companion object {
         private val logger = KotlinLogging.logger {}
-        private val SCALARS = setOf("string", "number", "integer", "boolean")
 
         /**
          * The commands of [reference]'s aggregate in [manifest] a row offers, with their inputs: those that create
@@ -284,32 +285,24 @@ class DatasetReferenceActions(
                 ?.aggregates?.firstOrNull { it.name == reference.aggregate }
 
         /**
-         * The inputs of the body [schema] names, or null when it is not flat. A read-only property, a computed one the
-         * service writes and never reads, is no input: the form offers no field for it, required or not.
+         * The inputs of the body [schema] names, or null when it is not flat: each property a scalar, however the
+         * schema spells it ([SchemaProperties]). A read-only property, a computed one the service writes and never
+         * reads, is no input: the form offers no field for it, required or not.
          */
+        @OptIn(InternalWowApi::class)
         fun inputsOf(manifest: Manifest, schema: String): List<CommandInput>? {
             if (!Manifest.isSchemaRef(schema)) return null
             val definition = manifest.defs[Manifest.schemaKey(schema)] as? Map<*, *> ?: return null
-            if (definition["type"] != "object") return null
-            val required = (definition["required"] as? List<*>).orEmpty().toSet()
-            val properties = definition["properties"] as? Map<*, *> ?: return emptyList()
-            return properties.filterValues { (it as? Map<*, *>)?.get("readOnly") != true }.map { (name, property) ->
-                val spec = property as? Map<*, *> ?: return null
-                val types = when (val type = spec["type"]) {
-                    is String -> listOf(type)
-                    is List<*> -> type.filterIsInstance<String>()
-                    else -> return null
-                }
-                val scalar = types.filter { it != "null" }.singleOrNull()?.takeIf { it in SCALARS } ?: return null
-                val options = (spec["enum"] as? List<*>)?.map { it.toString() }
+            val properties = SchemaProperties.of(definition, manifest.defs) ?: return null
+            return properties.filterNot { it.readOnly }.map { property ->
                 CommandInput(
-                    name = name.toString(),
-                    type = scalar,
-                    required = name in required,
-                    nullable = "null" in types,
-                    options = options,
-                    description = spec["description"] as? String,
-                    format = spec["format"] as? String,
+                    name = property.name,
+                    type = property.scalar ?: return null,
+                    required = property.required,
+                    nullable = property.nullable,
+                    options = property.values?.map { it.toString() },
+                    description = property["description"] as? String,
+                    format = property["format"] as? String,
                 )
             }
         }

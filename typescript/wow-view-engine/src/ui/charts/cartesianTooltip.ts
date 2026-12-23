@@ -17,6 +17,7 @@ import { earlierCurrencyUnverified } from '../../analysis/currency.js';
 import { formatChange, formatShare } from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
 import { missingParts } from './cartesianStacks.js';
+import { partialPeriods } from './partialPeriods.js';
 import type { ChartTheme } from './theme.js';
 import { tooltipFrame, tooltipHtml, type TooltipRow } from './tooltip.js';
 
@@ -39,6 +40,7 @@ export function cartesianTooltip(
   const cartesian = spec?.cartesian;
   const hasBars = series.some(entry => entry.kind === 'bar');
   const missing = missingParts(plan.stacks, data.points);
+  const cutPeriods = new Set(partialPeriods(data).cut);
 
   const rowAt = (entry: DrawnSeries, index: number): TooltipRow => {
     const point = data.points[index];
@@ -148,7 +150,11 @@ export function cartesianTooltip(
       const ongoing =
         data.unfinished !== undefined && data.unfinished.at === point.x;
       return tooltipHtml(
-        ongoing ? (context.words?.ongoingPeriod(name) ?? name) : name,
+        ongoing
+          ? (context.words?.ongoingPeriod(name) ?? name)
+          : cutPeriods.has(point.x)
+            ? (context.words?.cutPeriod(name) ?? name)
+            : name,
         rows,
         // The footnote names what a series' change is against; an earlier
         // period's line names its own (D88).

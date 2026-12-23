@@ -23,8 +23,6 @@ val client = WowClient.service(
 client.commands.of(caller).wait(SubmitOrder(items), to = OrderingContract.Order.ref(tenant, orderId))
 ```
 
-  Java code takes it through `JavaCommandClient.of(client.commands)` and `JavaQueryApi.of(client.queries)` ([Calling Other Services](./calling-services)).
-
 ## What still takes the host
 
 Serving a service, its routes, its node with the subscriptions, the timers and the cluster, and its read side, is a composition of many parts, and in 10.0 the classes that compose it are internal API (`@InternalWowApi`): the service node, the query engine and the read facade that serves state reads and queries. An application cannot build a node from them without opting into internal API, which no release promises to keep ([API Levels](../reference/api-levels)). The HTTP routes, `wow-http`, are built on Spring WebFlux.

@@ -16,7 +16,18 @@ package me.ahoo.wow.runtime.node
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionPauses
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
+
+/**
+ * Every runtime of the node's subscriptions: each context's log groups' and its command intake's, and each topic's once
+ * it reads one.
+ */
+@InternalWowApi
+val ServiceNode.runtimes: List<SubscriptionRuntime>
+    get() = contexts.values.flatMap { context ->
+        context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)
+    } + topicSubscriptions.values.mapNotNull { it.runtime }
 
 /**
  * The partitions the node's subscriptions have paused on a systemic failure, the built-in ones, the

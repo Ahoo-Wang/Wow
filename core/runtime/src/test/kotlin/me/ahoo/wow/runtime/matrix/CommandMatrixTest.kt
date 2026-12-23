@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.ManifestJson
 import me.ahoo.wow.manifest.tools.ManifestTools
+import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.runtime.cluster.Account
 import me.ahoo.wow.test.matrix.Cell
 import me.ahoo.wow.test.matrix.KnownDifference
@@ -72,7 +73,7 @@ class CommandMatrixTest {
 
     @TestFactory
     fun `every command is committed with every value its sender gave, or fails visibly`(): List<DynamicTest> =
-        matrix.cells().map { DynamicTest.dynamicTest(it.name) { it.run() } }
+        matrix.cells().map { boundedTest(it.name) { it.run() } }
 
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()

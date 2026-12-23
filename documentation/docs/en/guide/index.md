@@ -65,4 +65,3 @@ These pages show how to do one thing each, with code from the repository's examp
 | Page | Shows how to |
 | --- | --- |
 | [Host on Spring Boot](./spring-boot) | Run a service: what the host assembles, which backend, which beans |
-| [Write the Domain in Java](./java) | Write the domain in Java, and what Java cannot do yet |

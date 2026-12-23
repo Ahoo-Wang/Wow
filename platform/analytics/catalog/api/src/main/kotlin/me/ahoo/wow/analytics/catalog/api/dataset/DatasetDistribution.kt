@@ -13,15 +13,6 @@
 
 package me.ahoo.wow.analytics.catalog.api.dataset
 
-/** How a distributed dataset is served to consumers. */
-enum class DatasetServingMode {
-    /** Queries are served or proxied by the analytics catalog node itself. */
-    CATALOG_HOSTED,
-
-    /** Distributed to subscribing host nodes that query the warehouse directly via their own `QueryDatasets`. */
-    APP_EMBEDDED,
-}
-
 /**
  * Who receives a dataset's publication under OR matching across [apps], [contexts], and [tags];
  * [catalogHosted] controls whether the analytics catalog node itself serves the dataset.
@@ -54,19 +45,17 @@ data class DatasetDistributionTargets(
 }
 
 /**
- * Distribution policy of a dataset, decoupled from [DatasetDefinition] so changing targets, channels, app overrides or
- * serving mode never recompiles warehouse views.
+ * Distribution policy of a dataset, decoupled from [DatasetDefinition] so changing targets, channels or app overrides
+ * never recompiles warehouse views.
  *
  * - [targets]: OR-matched selectors (`apps`, `contexts`, `tags`) plus `catalogHosted`.
  * - [channels]: named rollout channels (such as `stable` and `canary`) mapped to compiled dataset version numbers.
  * - [appOverrides]: per-application pinned dataset version numbers taking precedence over [channels].
- * - [servingMode]: whether consumers query via the catalog host or directly from embedded host `QueryDatasets`.
  */
 data class DatasetDistribution(
     val targets: DatasetDistributionTargets = DatasetDistributionTargets(),
     val channels: Map<String, Int> = emptyMap(),
     val appOverrides: Map<String, Int> = emptyMap(),
-    val servingMode: DatasetServingMode = DatasetServingMode.CATALOG_HOSTED,
 ) {
     /**
      * Resolves the compiled dataset version for optional [app] on [channel] (defaults to [STABLE_CHANNEL]):

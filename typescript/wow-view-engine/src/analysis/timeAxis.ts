@@ -445,9 +445,10 @@ export function bucketSpan(
 }
 
 /**
- * The period still under way at the end of a time axis: the last of `keys`
- * that names a moment, when its bucket — as much of it as the applied
- * conditions hold (`appliedWindow`) — had not ended at `now`. A chart draws
+ * The period still under way at the end of a time axis: the first of `keys`
+ * whose bucket — as much of it as the applied conditions hold
+ * (`appliedWindow`) — had not ended at `now`; records dated ahead may put
+ * others after it (#10247). A chart draws
  * it and marks it, and reads nothing from it (second review R2-P1-7): the
  * nine days of a month so far are no month, and a line that ends in them
  * reads as a fall. Nothing without `now`, or on an axis that is not time.
@@ -462,11 +463,13 @@ export function unfinishedBucket(
   const group = timeGroup(config, alias);
   if (!group || !now) return undefined;
   const window = appliedWindow(config.filter, group.field, now, timeZone);
-  for (let index = keys.length - 1; index >= 0; index -= 1) {
-    const span = bucketSpan(group, keys[index], timeZone, now, window);
-    if (span) return span.ended ? undefined : { at: keys[index] };
+  let open: { at: unknown; from: number } | undefined;
+  for (const at of keys) {
+    const span = bucketSpan(group, at, timeZone, now, window);
+    if (span && !span.ended && (open === undefined || span.from < open.from))
+      open = { at, from: span.from };
   }
-  return undefined;
+  return open && { at: open.at };
 }
 
 /**

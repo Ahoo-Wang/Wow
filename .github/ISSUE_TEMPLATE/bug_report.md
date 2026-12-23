@@ -31,3 +31,5 @@ Please answer these questions before submitting your issue. Thanks!
 ### Steps to reproduce the behavior
 
 ### Minimal reproduction (for example, a GitHub repository)
+
+Remove credentials, tokens, customer data, and other sensitive information before posting.

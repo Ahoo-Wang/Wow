@@ -26,11 +26,13 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  * other job's, to the handler, retried and parked as any subscription's.
  *
  * @param name the job's name, unique in its context: letters, digits, `_` and `-`. The host configures the job under
- *   `wow.schedules.<name>.*`, and only there: its rule (`cron`, `time-zone`, `misfire`), whether it is `enabled`, and
+ *   `wow.schedules.<name>.*`, and only there: its rule (`cron`, `time-zone`, `misfire`), whether it is `enabled`
+ *   (`false` fails the start for a name only [JobScope.TENANT] jobs have: such a job is each tenant's to disable), and
  *   its subscription's `retry` and `parked` retries.
  * @param cron six fields, as Spring's `CronExpression` reads them (`0 0 3 * * *`: at 03:00 every day).
  * @param timeZone the time zone [cron] is read in, an IANA region such as `Asia/Shanghai` or an offset such as
- *   `+08:00`; UTC by default, never the server's own zone.
+ *   `+08:00`; UTC by default, never the server's own zone. Where the end of daylight saving repeats an hour, a rule that
+ *   repeats within the day pauses for the second one ([ScheduleRule.Cron]): give such a rule UTC.
  * @param scope who the job runs for ([JobScope]): one instance for the service, one per tenant, or one per log
  *   partition.
  * @param misfire what a slot missed while no node ran the job does: by default only the latest runs, and the tick

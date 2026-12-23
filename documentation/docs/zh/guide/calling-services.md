@@ -28,7 +28,7 @@ submitted.ref.assert().isEqualTo(ref)
 | `wait(command, id)` | 命令的等待计划的结果，除非请求指定了计划，否则是服务端的默认计划 |
 | `stream(command, id)` | 等待中每一跳结果的 flow，最后一个就是 `wait` 返回的结果；收集这个 flow 才会发送命令 |
 
-这些调用从客户端的包导入（`import me.ahoo.wow.api.client.wait`）。ref 可以代替 ID 指明聚合，`wait(command, to = ref)`：它的类型、已分配时的 ID 和它的租户。调用接受 ID 或 ref，二者不能同时给出：它们是两个重载，同时写两者编译不过。每个调用都接受一个块，`wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`，按 `CommandRequest.Builder` 的名字设置请求的其余内容，也就是 Java 调用方在 `CommandRequest.builder(command)` 上链式调用的名字：`to(ref)`，以及聚合 `type`（`DeleteAggregate` 这类每个聚合都接受的生命周期命令总要指明它）、`wait` 计划及其 `timeout`、让命令幂等的 `requestId`（不写时生成新的）、聚合的 `expectedVersion`，以及对被允许在另一个作用域行事的调用方，`targetScope`（`TargetScope.of(tenant, scope)`：不写作用域则保留调用方自己的），或者一步只写 `targetTenant`。否则租户和作用域就是调用方自己的：与调用方相同的目标租户不改变任何东西，只写了租户的目标在那个租户里以调用方自己的作用域行事，进程内与经 HTTP 都一样。每个调用也接受事先造好的请求，原样传入：`command.toCommandRequest(id) { … }`（`import me.ahoo.wow.api.client.toCommandRequest`），或者 Java 里的 `CommandRequest.builder(command)`；带着块传入请求会失败，因为请求不是命令。
+这些调用从客户端的包导入（`import me.ahoo.wow.api.client.wait`）。ref 可以代替 ID 指明聚合，`wait(command, to = ref)`：它的类型、已分配时的 ID 和它的租户。调用接受 ID 或 ref，二者不能同时给出：它们是两个重载，同时写两者编译不过。每个调用都接受一个块，`wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`，按 `CommandRequest.Builder` 的名字设置请求的其余内容：`to(ref)`，以及聚合 `type`（`DeleteAggregate` 这类每个聚合都接受的生命周期命令总要指明它）、`wait` 计划及其 `timeout`、让命令幂等的 `requestId`（不写时生成新的）、聚合的 `expectedVersion`，以及对被允许在另一个作用域行事的调用方，`targetScope`（`TargetScope.of(tenant, scope)`：不写作用域则保留调用方自己的），或者一步只写 `targetTenant`。否则租户和作用域就是调用方自己的：与调用方相同的目标租户不改变任何东西，只写了租户的目标在那个租户里以调用方自己的作用域行事，进程内与经 HTTP 都一样。每个调用也接受事先造好的请求，原样传入：`command.toCommandRequest(id) { … }`（`import me.ahoo.wow.api.client.toCommandRequest`），或者 `CommandRequest.builder(command)`；带着块传入请求会失败，因为请求不是命令。
 
 命令总有一个可追责的调用方：在 `of` 给出别的调用方之前，客户端以匿名调用方发送，命令没有受信任模式。系统发送方传入它自己的服务调用方。
 
@@ -43,7 +43,7 @@ submitted.ref.assert().isEqualTo(ref)
 
 要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它，或者沿用第一个结果报告的那个。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
 
-经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，或对端授权器的失败（`wow.storage.unavailable`、`wow.command.failed`），会让命令在那里被丢弃，在对端的日志里留下一行 WARN，且没有什么会重试它：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
+经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
 `stream` 发出每个结果，无论状态如何。按错误码捕获拒绝的例子，见[拒绝与错误码](./rejections#what-the-caller-receives)。
 
@@ -97,7 +97,7 @@ wow:
         eshop-payment-service: payments
 ```
 
-这些键写在 YAML 文件或 `SPRING_APPLICATION_JSON` 中：环境变量会丢掉服务名里的短横线。需要命名空间而无从得知时（例如不在 Kubernetes 上且未设置），调用失败，错误里写明这些键与对端的 `url`。请求依次发往它的各个节点；不接受连接的节点，或回答自己正在关闭、处于待命的节点，会在同一次尝试中跳到下一个。记录每 30 秒重新查询一次，所有节点都不接受连接时立即重查。查询失败，或解析器 5 秒内没有答复时，沿用上次找到的记录；等待它的请求不再等下去，下一次查询等待仍在进行的那次，而不另起一次。解析器对所查找的每个名称都答复没有记录或名称不存在时，查询算作没有找到记录。这些名称依次逐个查询，第一个有记录的名称给出答复；这些名称都没有记录，而解析器在其中某个名称上拒绝、出错或不存在时，查询算作失败。解析器完全没有答复属于上面 5 秒的情形。每种情况分别记录警告：没有找到记录、解析器没有答复，每个对端各一次；查询失败，每次中断一次。只有没有找到记录时的警告写明要设置的键。收下请求却没在时限内答复的节点，会被之后的请求绕开，直到它答复或记录重新读取（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。`wow.peer.discovery: static` 只用 `url`；不在 Kubernetes 上时，`wow.peer.discovery: spring-cloud` 从 Spring Cloud 的注册中心找到节点（[Spring Cloud 服务发现](../operate/spring-cloud)），社区提供的 `PeerDiscovery` 也可以用别的方式找到节点。Saga 的调用同样不必列出：契约在类路径上的上下文都按同样的方式找到。
+这些键写在 YAML 文件或 `SPRING_APPLICATION_JSON` 中：环境变量会丢掉服务名里的短横线。需要命名空间而无从得知时（例如不在 Kubernetes 上且未设置），调用失败，错误里写明这些键与对端的 `url`。请求依次发往它的各个节点；不接受连接的节点，或回答自己正在关闭、正在启动或处于待命的节点，会在同一次尝试中跳到下一个。记录每 30 秒重新查询一次，所有节点都不接受连接时立即重查。查询失败，或解析器 5 秒内没有答复时，沿用上次找到的记录；等待它的请求不再等下去，下一次查询等待仍在进行的那次，而不另起一次。解析器对所查找的每个名称都答复没有记录或名称不存在时，查询算作没有找到记录。这些名称依次逐个查询，第一个有记录的名称给出答复；这些名称都没有记录，而解析器在其中某个名称上拒绝、出错或不存在时，查询算作失败。解析器完全没有答复属于上面 5 秒的情形。每种情况分别记录警告：没有找到记录、解析器没有答复，每个对端各一次；查询失败，每次中断一次。只有没有找到记录时的警告写明要设置的键。收下请求却没在时限内答复的节点，会被之后的请求绕开，直到它答复或记录重新读取（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。`wow.peer.discovery: static` 只用 `url`；不在 Kubernetes 上时，`wow.peer.discovery: spring-cloud` 从 Spring Cloud 的注册中心找到节点（[Spring Cloud 服务发现](../operate/spring-cloud)），社区提供的 `PeerDiscovery` 也可以用别的方式找到节点。Saga 的调用同样不必列出：契约在类路径上的上下文都按同样的方式找到。
 
 `wow.peer.timeout` 限制没有等待的请求（查询、读取）的时间，默认 30 秒；到期需要查询对端记录时，这次查询在请求之前进行，不计入其中。命令或 saga 的调用把自己的等待写进 `Wow-Wait-Timeout`，并等待应答这么久再加一段宽限，因为等待用完时对端回答 504。saga 的调用等待调用节点的 `wow.wait.default-timeout`，若它所延续的等待剩余的时间更长，则等待那么久，至多 `wow.peer.timeout` 或该上下文自己的超时：调用是 saga 自己的工作，上游的等待者可以延长它的等待，却不会缩短它，等待者仍在自己的节点上超时。一个没有关闭连接就消失的节点，让一个请求付出的不会更多。到某个节点的连接在这个时限之内没能建立时，请求最多再多花一秒，才转到下一个节点（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。`wow.peer.retry.*` 重试那些重试能够越过的故障。对端从声明了自己的服务那里接受什么，见[保护部署](../operate/security#close-the-internal-port)。
 
@@ -108,7 +108,3 @@ wow:
 ## 在 Wow 宿主之外 {#outside-a-wow-host}
 
 不是 Wow 服务的应用用 `WowClient.service(name, endpoints, options)`（带上它以哪个服务的名字调用）或 `WowClient.user(credential, endpoints, options)`（带上终端用户的凭据）自己打开客户端，传入每个上下文的服务在哪里（`endpoints`）以及可选的 `WowClientOptions`（超时与重试）。`client.commands` 是同一个 `CommandClient`，对端的契约来自类路径，这样的应用要把每个 api 模块的特性 `contract` 放到类路径上。每种调用方走哪个端口、以什么身份调用、请求带什么，见[从其他服务调用 Wow](./calling-from-other-services)。
-
-## 在 Java 中 {#from-java}
-
-客户端的函数是 `suspend` 函数。Java 代码用 `JavaCommandClient` 包装客户端，它的调用是阻塞的，或者是返回 `CompletableFuture` 的异步调用。在你自己的线程里调用阻塞形式，绝不要在 Netty 或 WebFlux 的事件循环里调用。

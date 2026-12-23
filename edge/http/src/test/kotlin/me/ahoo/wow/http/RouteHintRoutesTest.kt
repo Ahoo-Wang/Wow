@@ -13,16 +13,11 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.CommandResult
@@ -35,7 +30,6 @@ import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.command.CommandHandler
-import me.ahoo.wow.http.command.FastCommandHandler
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.cluster.CommandRouter
@@ -46,18 +40,12 @@ import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
-import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter
 import org.springframework.test.web.reactive.server.WebTestClient
-import org.springframework.web.reactive.function.server.RouterFunctions
-import reactor.netty.http.server.HttpServer
-import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Passive mismatch `Wow-Route-Hint` response header on both WebFlux ([me.ahoo.wow.http.command.CommandHandler]) and
- * direct Reactor Netty ([FastCommandHandler]) command ingress paths.
+ * The passive mismatch `Wow-Route-Hint` response header of the public port's commands ([CommandHandler]).
  */
 class RouteHintRoutesTest {
     private val modulus = 64
@@ -262,13 +250,6 @@ class RouteHintRoutesTest {
         CommandHandler.isNodeUnavailable(resultWith(null)).assert().isFalse()
     }
 
-    @Test
-    fun `FastCommandHandler has full parity with WebFlux for direct and custom caller paths`(): Unit = runBlocking {
-        verifyFastPath(routeHint = true, useDirectCaller = true)
-        verifyFastPath(routeHint = true, useDirectCaller = false)
-        verifyFastPath(routeHint = false, useDirectCaller = true)
-    }
-
     private fun postInternalCall(node: HttpNode): Answer {
         val internalRouter = callRoutes(
             node.manifest,
@@ -292,129 +273,4 @@ class RouteHintRoutesTest {
             .bodyValue("""{"sku":"clip"}""")
             .answer()
     }
-
-    private suspend fun verifyFastPath(routeHint: Boolean, useDirectCaller: Boolean) {
-        val forwarded = AtomicBoolean(true)
-        val options = WowHttpOptions(routeHint = routeHint)
-        val node = HttpNode(
-            options = options,
-            subscriptions = listOf(snapshotSubscription()),
-            router = forwardingRouter(forwarded),
-        )
-        node.startSubscriptions()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val fastHits = AtomicInteger()
-        val server = startFastServer(node, options, scope, useDirectCaller, fastHits)
-        try {
-            val client = WebTestClient.bindToServer()
-                .baseUrl("http://127.0.0.1:${server.port()}")
-                .responseTimeout(Duration.ofSeconds(10))
-                .build()
-            assertFastSuccessAndFallbackCases(client, node, forwarded, routeHint)
-            assertFastUnavailableCases(client, node, routeHint)
-            fastHits.get().assert().isEqualTo(7)
-        } finally {
-            server.disposeNow()
-            scope.cancel()
-            node.stopSubscriptions()
-        }
-    }
-
-    private fun assertFastSuccessAndFallbackCases(
-        client: WebTestClient,
-        node: HttpNode,
-        forwarded: AtomicBoolean,
-        routeHint: Boolean,
-    ) {
-        val committed = postFast(client, "/shop/cart/fc-1/open-cart", """{"note":"fast"}""", wait = "committed")
-        committed.status.assert().isEqualTo(200)
-        committed.headers.getFirst(RoutingHintSlot.HEADER).assert()
-            .isEqualTo(if (routeHint) expectedHint("fc-1") else null)
-
-        val snapshot = postFast(client, "/shop/cart/fc-1/add-item", """{"sku":"cup"}""")
-        snapshot.status.assert().isEqualTo(200)
-        snapshot.body!!["hop"]["stage"].asString().assert().isEqualTo("handled")
-        snapshot.body["hop"]["subscription"].asString().assert().isEqualTo(SystemSubscriptions.SNAPSHOT)
-        snapshot.headers.getFirst(RoutingHintSlot.HEADER).assert()
-            .isEqualTo(if (routeHint) expectedHint("fc-1") else null)
-
-        forwarded.set(false)
-        val local = postFast(client, "/shop/cart/fc-1/add-item", """{"sku":"tea"}""", wait = "committed")
-        local.status.assert().isEqualTo(200)
-        local.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
-
-        forwarded.set(true)
-        val accepted = postFast(client, "/shop/cart/fc-1/add-item", """{"sku":"mug"}""", wait = "accepted")
-        accepted.status.assert().isEqualTo(202)
-        accepted.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
-
-        val failed = postFast(client, "/shop/cart/fc-missing/checkout", "{}", wait = "committed")
-        failed.status.assert().isEqualTo(404)
-        failed.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
-        node.gateway.standby.assert().isFalse()
-    }
-
-    private fun assertFastUnavailableCases(client: WebTestClient, node: HttpNode, routeHint: Boolean) {
-        node.gateway.standby = true
-        val standby = postFast(client, "/shop/cart/fc-standby/open-cart", """{"note":"s"}""", wait = "committed")
-        standby.status.assert().isEqualTo(503)
-        standby.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("1")
-        standby.headers.getFirst(RoutingHintSlot.HEADER).assert()
-            .isEqualTo(if (routeHint) RoutingHintSlot.UNAVAILABLE_VALUE else null)
-
-        node.gateway.standby = false
-        node.unavailable = true
-        val storageDown = postFast(client, "/shop/cart/fc-db/open-cart", """{"note":"db"}""", wait = "committed")
-        storageDown.status.assert().isEqualTo(503)
-        storageDown.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
-        node.unavailable = false
-    }
-
-    private fun postFast(client: WebTestClient, path: String, body: String, wait: String? = null): Answer =
-        client.post()
-            .uri(path)
-            .header("X-User", "alice")
-            .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
-            .apply { if (wait != null) header(WowHeaders.WAIT, wait) }
-            .bodyValue(body)
-            .answer()
-
-    private fun startFastServer(
-        node: HttpNode,
-        options: WowHttpOptions,
-        scope: CoroutineScope,
-        useDirectCaller: Boolean,
-        fastHits: AtomicInteger,
-    ) = HttpServer.create()
-        .host("127.0.0.1")
-        .port(0)
-        .route { routes ->
-            val adapter = ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(node.routes))
-            val fast = FastCommandHandler(
-                manifest = node.manifest,
-                gateway = node.gateway,
-                callerResolver = headerCallers,
-                options = options,
-                scope = scope,
-                directCaller = if (useDirectCaller) {
-                    { headers ->
-                        headers.get("X-User")?.let { user ->
-                            Caller(tenantId = TENANT, scope = Scope(user), subject = user)
-                        }
-                    }
-                } else {
-                    null
-                },
-                fallback = { req, res -> adapter.apply(req, res) },
-            )
-            routes.route(
-                { req -> fast.matches(req) },
-                { req, res ->
-                    fastHits.incrementAndGet()
-                    fast.handle(req, res)
-                },
-            )
-            routes.route({ true }, { req, res -> adapter.apply(req, res) })
-        }
-        .bindNow()
 }

@@ -14,7 +14,7 @@ Each context's log has a fixed number of partitions, `wow.log.partitions`, 64 by
 
 - **More nodes, more throughput**, as long as the database keeps up: with N nodes, each owns about 64 / N partitions.
 - **At most one node per partition does work.** A node beyond the number of partitions owns none and only forwards commands. 64 partitions suit most services; choose a larger power of two, up to 4,096, for a service that may need more nodes than that.
-- **The count is fixed** once the log holds entries, so it is chosen before the first deployment.
+- **The count is fixed** once the log is created, so it is chosen before the first deployment.
 
 When a node joins or leaves, about one partition in N moves, and its subscriptions go on from their checkpoints on the new owner. A node that dies holds its leases until they expire, `wow.cluster.lease-ttl` (10 s): that is how long its partitions wait for a new owner. A command for an aggregate whose partition has no reachable owner runs on the node that received it; the aggregate's version keeps it correct, and the owner drops its cached state of the aggregate as soon as its subscriptions read that commit, so its next command decides on the log instead of conflicting (`wow.state_cache.invalidations`).
 
@@ -42,7 +42,7 @@ A refusal with `Retry-After` is backpressure, not an error: clients retry later,
 
 ## Subscriptions
 
-A partition's subscriptions run on its owner, each at most `wow.subscription.max-in-flight` (1,024) entries ahead of its checkpoint. A subscription that falls behind does not take the node out of service: it shows as degraded health and a growing `wow.subscription.backlog`. Its handler's latency is usually the cause: a slow external call, or writes to a read model's store that need an index. More nodes spread its partitions; a faster handler helps more.
+A partition's subscriptions run on its owner, each holding at most `wow.subscription.max-in-flight` (1,024) entries, counted from the first it has not finished. A subscription that falls behind does not take the node out of service: it shows as degraded health and a growing `wow.subscription.backlog`. Its handler's latency is usually the cause: a slow external call, or writes to a read model's store that need an index. More nodes spread its partitions; a faster handler helps more.
 
 A subscription reads the state after each commit from the states the node keeps as it commits (`wow.shared-states`). One that falls further behind than they reach rebuilds the state from the aggregate's snapshot, or replays its log. The rebuilds of one aggregate run one at a time across the node's subscriptions: the others wait for the first, then go on from the state it rebuilt. A rebuild that replays more than one page of the log (512 commits) runs under the query bound of the log's store; beyond it, the subscription retries the entry later as backpressure. A shorter one is one read of the store, as a command's load of a state on a cache miss is, and runs at once. `wow.shared_state.rebuilds` counts the rebuilds, gated or not and whether they ran or were refused, and `wow.shared_state.rebuild.wait` times a gated one's wait for the bound ([Observability](../reference/observability)).
 

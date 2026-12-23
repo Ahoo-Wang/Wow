@@ -317,6 +317,22 @@ export function numericOf(
 }
 
 /**
+ * Whether the source estimates `metric`: it is of a type it estimates, or —
+ * a derived metric — is computed from one that is. Arithmetic over an
+ * estimate is an estimate.
+ */
+export function isEstimatedMetric(
+  metric: AnalysisMetric,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  approximate: readonly string[],
+): boolean {
+  return derivedOperands(metric, byAlias).some(alias => {
+    const operand = alias === metric.alias ? metric : byAlias.get(alias);
+    return operand !== undefined && approximate.includes(operand.type);
+  });
+}
+
+/**
  * Each metric of money in a currency each record holds, by alias, with the
  * companions telling its currency: its own, or for a derived metric, those
  * of the metrics it is computed from (`derivedOperands`). A derived metric

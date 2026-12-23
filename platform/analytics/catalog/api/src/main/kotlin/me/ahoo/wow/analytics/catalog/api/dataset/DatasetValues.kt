@@ -197,7 +197,8 @@ enum class DatasetJoinKind {
 enum class JoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
-     * while columns sourced from or computed from this joined alias are masked to `NULL` for unauthorized rows.
+     * while columns sourced from or computed from this joined alias are masked for unauthorized rows: to `NULL`, an
+     * array column to an empty array.
      */
     MASK_COLUMNS,
 

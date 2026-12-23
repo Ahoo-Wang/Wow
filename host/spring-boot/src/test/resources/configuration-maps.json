@@ -2,7 +2,7 @@
   "properties" : [ {
     "name" : "wow.callers.<service>.commands",
     "type" : "java.util.List<java.lang.String>",
-    "description" : "The commands the service may call, names or patterns; the domain commands alone when empty.",
+    "description" : "The commands the service may call, names or patterns: every domain command until one is named, a system command (`wow.*`) only when named.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.CallerPermitsProperties"
   }, {
     "name" : "wow.callers.<service>.reads",
@@ -273,7 +273,7 @@
   }, {
     "name" : "wow.schedules.<name>.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions.",
+    "description" : "Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. False for a name only TENANT jobs have fails the start: `wow.schedule.DisableJob` to the job's instance in each tenant turns such a job off.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ScheduleProperties",
     "defaultValue" : true
   }, {

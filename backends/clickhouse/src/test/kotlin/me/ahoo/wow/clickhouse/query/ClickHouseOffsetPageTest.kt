@@ -21,6 +21,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
@@ -28,6 +29,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.DATASET
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.SCHEMA
@@ -193,6 +195,21 @@ internal class ClickHouseOffsetPageTest {
         executed.size.assert().isEqualTo(1)
         page.total.assert().isEqualTo(10L)
         page.exact.assert().isFalse()
+    }
+
+    @Test
+    fun `a page ends with the tenant and the identity, or the identity alone under one tenant`() {
+        fun order(filter: FilterExpression, vararg sort: Sort) = runBlocking {
+            val executed = mutableListOf<String>()
+            val query = PagedQuery(filter, sort = sort.toList(), total = TotalMode.NONE)
+            backend(listOf(""), executed).paged(QueryAdmission.Trusted.paged(query, SCHEMA))
+            executed.single().substringAfter(" ORDER BY ").substringBefore(" LIMIT ")
+        }
+        val descending = Sort(QueryField("city"), Sort.Direction.DESC)
+        order(MatchAllFilter).assert().isEqualTo("`tenant_id` ASC NULLS FIRST, `id` ASC NULLS FIRST")
+        order(MatchAllFilter, descending).assert()
+            .isEqualTo("`city` DESC NULLS LAST, `tenant_id` DESC NULLS LAST, `id` DESC NULLS LAST")
+        order(TenantIdFilter("t1"), descending).assert().isEqualTo("`city` DESC NULLS LAST, `id` DESC NULLS LAST")
     }
 
     @Test

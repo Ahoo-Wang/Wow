@@ -16,10 +16,10 @@ package me.ahoo.wow.spi.subscription
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * Where a context's log ends the history migrate-data imported from 9.x: in each partition, the log's head after
- * the latest import or tail pass, kept as a checkpoint row of the store beside the log (group [groupOf], no
- * incarnation, subscription [SUBSCRIPTION]), which each pass moves forward. A context that was never migrated has
- * none.
+ * Where a context's log ends the history migrate-data imported from 9.x: in each partition, the last stream an import
+ * or a tail pass imported, never the log's head, which may be the service's own commit. It is kept as a checkpoint row
+ * of the store beside the log (group [groupOf], no incarnation, subscription [SUBSCRIPTION]), which a pass that imports
+ * moves forward. A context that was never migrated has none.
  *
  * An entry at or before it is an imported one: 9.x already acted on it. The log's subscriptions see it so
  * (`SubscribedEntry.imported`), and the transport sink publishes it marked

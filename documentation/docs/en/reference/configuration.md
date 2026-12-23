@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, 338 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, 337 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -59,7 +59,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 ## `wow.bff.datasets`
 
-Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix.
+Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ What each service that calls this one may call and read on the internal port, by
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns; the domain commands alone when empty. |
+| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns: every domain command until one is named, a system command (`wow.*`) only when named. |
 | `wow.callers.<service>.reads` | `List<String>` |  | The models the service may read on the internal port's read routes, patterns too; every one when empty. |
 
 ## `wow.clickhouse`
@@ -232,7 +232,7 @@ The node's subscriptions, never a reason to take it out of service.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the log's head before it is degraded. |
+| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the head of its log or topic before it is degraded. |
 | `wow.health.subscriptions.parked-degraded-at` | `Integer` | `100` | The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). |
 
 ## `wow.health.topics`
@@ -260,14 +260,6 @@ The client address and `User-Agent` of each command, recorded as request facts.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.http.client-facts.enabled` | `Boolean` | `true` | Whether the public port records each command's client address and `User-Agent` as the request facts `remote_ip` and `user_agent`, for audit. They are personal data, and written into the event stream, which is never deleted: once recorded, they cannot be erased. The records the service publishes to other contexts leave both out. On by default; off records neither. |
-
-## `wow.http.direct-ingress`
-
-The direct path of the public port's commands, ahead of WebFlux.
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `wow.http.direct-ingress.enabled` | `Boolean` | `true` | Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own acts on a command there: no filter, exception handler, handler adapter, result handler or handler mapping in front of the routes that Wow does not know, no handler decorator, router function, CORS mapping, API versioning, observation registry or base path, and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux. |
 
 ## `wow.http.errors.[<code>]`
 
@@ -321,7 +313,7 @@ The operator's routes of the node: its parked entries and its subscriptions.
 
 ## `wow.http.route-hint`
 
-Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.
+Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -364,7 +356,7 @@ The aggregates' logs: their partitions, their store, and how their appends and t
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.log.max-poll-interval` | `Duration` | `PT1S` | How late an idle tail may see an entry another node appended through a block or reservation the node has not seen: the node probes all its tails' partitions at once every half of it, one call of the log, and a tail named reads the store once idle half of it. An entry appended into a block already seen, by a node that went on writing after the partition moved, is read within the backstop's exact read of the heads, every 10 s (or this interval when longer). This node's own commits reach its tails at once, whatever it is. |
-| `wow.log.partitions` | `Integer` | `64` | The partitions of each context's log: fixed once the log holds entries, a power of two that divides 4096, refused at start otherwise. |
+| `wow.log.partitions` | `Integer` | `64` | The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise. |
 | `wow.log.poll-interval` | `Duration` | `PT0.05S` | How often the tail of a PostgreSQL or MongoDB log polls while it finds entries. |
 | `wow.log.read-timeout` | `Duration` |  | How long an event log read in the command or `/state` path (tail, replay, duplicate lookup) waits before failing as unavailable (`wow.storage.unavailable`): below `wow.wait.default-timeout`, so a slow or hung log store fails within the caller's wait. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is shorter. |
 | `wow.log.store` | `String` |  | The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set. |
@@ -674,7 +666,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.schedules.<name>.cron` | `String` |  | The job's cron, six fields, over its annotation's. |
-| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. |
+| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. False for a name only TENANT jobs have fails the start: `wow.schedule.DisableJob` to the job's instance in each tenant turns such a job off. |
 | `wow.schedules.<name>.misfire` | `Misfire` |  | What a firing missed while no node ran it does, over its annotation's. |
 | `wow.schedules.<name>.parked.claim-ttl` | `Duration` |  | How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.parked.initial-backoff` | `Duration` |  | The wait before the first automatic retry, over `wow.subscription.parked`'s. |
@@ -763,7 +755,7 @@ How the node's subscriptions run, retry their failures and park what keeps faili
 | --- | --- | --- | --- |
 | `wow.subscription.checkpoint-interval` | `Duration` | `PT1S` | How often each subscription saves its checkpoint; a stop saves it too. |
 | `wow.subscription.max-catch-ups` | `Integer` | `2` | The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile. |
-| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
+| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
 | `wow.subscription.stalled-after` | `Duration` | `PT1M` | How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart. |
 | `wow.subscription.stop-timeout` | `Duration` | `PT10S` | How long a stop waits for the handlers in flight before abandoning them; an abandoned entry is handled again after the restart. |
 

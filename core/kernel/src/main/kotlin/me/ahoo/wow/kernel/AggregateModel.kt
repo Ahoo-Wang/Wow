@@ -400,7 +400,7 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
                 (!key.isEnum || key.enumConstants.all { it.javaClass == key })
             require(finalClass) {
                 "$type $declares ${key.name}, an open (non-final) class: $lookup, so a subclass of " +
-                    "${key.simpleName} would not be handled under it. Make it final (or a Java record), or " +
+                    "${key.simpleName} would not be handled under it. Make it final, or " +
                     "declare one for each subclass."
             }
         }

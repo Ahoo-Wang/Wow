@@ -13,11 +13,13 @@
 
 import type { AxisSpec, NumberFormat, ValueFormat } from '../../model/index.js';
 import { writesExactly } from '../kit/band.js';
+import { wordsFor } from '../kit/estimated.js';
+import type { CartesianPlan } from './cartesianPlan.js';
+import { compactFormat } from '../kit/numbers.js';
 import {
-  compactFormat,
   formatNumber,
   numberFormatter,
-} from '../kit/numbers.js';
+} from '../../runtime/reading/numbers.js';
 
 /**
  * A number as the spec asks for it, in the surface's language — through the
@@ -247,6 +249,24 @@ export function measuredTitle(
   return titles.every(title => title !== undefined)
     ? titles.join(join)
     : undefined;
+}
+
+/**
+ * The title the analyst typed for a value axis, marked 「≈」 when what the
+ * axis measures is estimated; none when they typed none.
+ */
+export function typedTitle(
+  plan: Pick<CartesianPlan, 'context' | 'series' | 'derived'>,
+  side: 'left' | 'right',
+): string | undefined {
+  const typed = plan.context.spec?.cartesian?.yAxis?.[side]?.label;
+  if (typed === undefined) return undefined;
+  return wordsFor(
+    typed,
+    [...plan.series, ...plan.derived]
+      .filter(entry => entry.side === side)
+      .map(entry => plan.context.column(entry.metric)),
+  );
 }
 
 /**

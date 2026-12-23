@@ -22,7 +22,6 @@ import {
   QueryValueTypes,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
-import { DatasetActionsClient } from '@ahoo-wang/wow-client';
 import type { Fetcher } from '@ahoo-wang/fetcher';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -45,7 +44,6 @@ import {
   ViewHost,
 } from '../src/ui/index.js';
 import { QuickAnalysis, QuickTable } from '../src/ui/embed.js';
-import { buildAutoStateDetail } from '../src/ui/workbench/AutoStateDetail.js';
 import { DatasetAccessStrip } from '../src/ui/kit/DatasetAccessStrip.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 
@@ -147,54 +145,6 @@ function mockFetcher(
 }
 
 describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
-  it.each([
-    { name: 'a reference', masked: [], sections: 1 },
-    { name: 'a masked reference', masked: ['order_id'], sections: 0 },
-  ])('asks the state of $name: $sections', async ({ masked, sections }) => {
-    const { fetcher } = mockFetcher(url =>
-      url.endsWith('/wow/dataset')
-        ? jsonResponse({
-            datasets: [
-              {
-                name: 'retail.sales',
-                context: 'retail',
-                dataset: 'sales',
-                path: '/wow/dataset/retail/sales/query',
-                actionsPath: '/wow/dataset/retail/sales/actions',
-                version: 'sha256:sales-1',
-              },
-            ],
-          })
-        : jsonResponse(
-            retailDescriptor({
-              access: { scoped: true, maskedColumns: masked },
-            }),
-          ),
-    );
-    const app = createWowViewApp({
-      fetcher,
-      datasets: true,
-      store: 'ephemeral',
-      entities: [bindEntity('order.order', { detail: 'auto-state' })],
-    });
-    await app.ready();
-    const detail = app.bindings.find(
-      binding => binding.definitionId === 'retail.sales',
-    )?.detail;
-    // Left out as registered, whatever the definition an open view still has.
-    expect(detail !== undefined).toBe(sections > 0);
-    expect(
-      detail?.sections?.({
-        row: { key: 'o*', data: { order_id: 'o*' } },
-        complete: true,
-        runtime: {
-          definition: app.engine.definitions.get('retail.sales'),
-        } as never,
-        refresh: () => {},
-      }) ?? [],
-    ).toHaveLength(sections);
-  });
-
   it('asks nothing of a store with no remote, and wires ViewHost app/rolePreset/height/tokenSource/entities/cellRenderers', async () => {
     const descriptor = retailDescriptor({
       access: { scoped: true, maskedColumns: ['channel'] },
@@ -212,8 +162,6 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
               dataset: 'sales',
               title: 'Sales Wide',
               path: '/api/datasets/retail/wow/dataset/retail/sales/query',
-              actionsPath:
-                '/api/datasets/retail/wow/dataset/retail/sales/actions',
               version: 'sha256:sales-1',
             },
           ],
@@ -252,7 +200,6 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       store: 'auto',
       entities: [
         bindEntity('order.order', {
-          detail: 'auto-state',
           renderChip: id => <span data-slot="order-chip">Order {id}</span>,
         }),
       ],
@@ -610,7 +557,6 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
               dataset: 'sales',
               title: 'Sales Wide',
               path: '/api/bff/up1/wow/dataset/retail/sales/query',
-              actionsPath: '/api/bff/up1/wow/dataset/retail/sales/actions',
               version: 'sha256:sales-1',
             },
           ],
@@ -748,97 +694,6 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
     const before = attempts;
     await userEvent.click(retryButton!);
     await waitFor(() => expect(attempts).toBeGreaterThan(before));
-  });
-
-  it('loads AutoStateDetail via relative GET {actionsPath}/{field}/state?id=&tenantId= and renders error fallback', async () => {
-    const ok = mockFetcher(url => {
-      if (
-        url.includes(
-          '/api/bff/up1/wow/dataset/retail/sales/actions/order_id/state',
-        )
-      ) {
-        return jsonResponse({
-          id: 'ord-42',
-          tenantId: 't-7',
-          version: 3,
-          state: {
-            status: 'PAID',
-            total: 980,
-            active: true,
-            note: null,
-            meta: { source: 'web' },
-          },
-        });
-      }
-      return jsonResponse({ title: 'Not Found' }, 404);
-    });
-
-    const client = new DatasetActionsClient({ fetcher: ok.fetcher });
-    const detail = buildAutoStateDetail(client, [
-      {
-        entryOrPath: {
-          actionsPath: '/api/bff/up1/wow/dataset/retail/sales/actions',
-        },
-        field: 'order_id',
-        label: 'Live Order',
-        tenantField: 'tenant_id',
-      },
-      {
-        entryOrPath: '/api/bff/up1/wow/dataset/retail/sales/actions',
-        field: 'missing_field',
-      },
-    ]);
-
-    const sections = detail.sections?.({
-      row: {
-        key: 'ord-42',
-        data: { order_id: 'ord-42', tenant_id: 't-7' },
-      },
-      complete: true,
-      runtime: { definition: { fields: [] } } as never,
-      refresh: () => {},
-    });
-    expect(sections).toHaveLength(1);
-    expect(sections?.[0].title).toBe('Live Order');
-
-    render(<MessagesProvider>{sections?.[0].render()}</MessagesProvider>);
-    expect(await screen.findByText('PAID')).toBeTruthy();
-    expect(screen.getByText('980')).toBeTruthy();
-    expect(screen.getByText('true')).toBeTruthy();
-    expect(screen.getByText('—')).toBeTruthy();
-    expect(screen.getByText('{"source":"web"}')).toBeTruthy();
-
-    expect(
-      ok.fetchFn.mock.calls.some(
-        ([url]) =>
-          String(url) ===
-          '/api/bff/up1/wow/dataset/retail/sales/actions/order_id/state?id=ord-42&tenantId=t-7',
-      ),
-    ).toBe(true);
-
-    cleanup();
-
-    const failed = mockFetcher(() =>
-      jsonResponse({ title: 'Forbidden', status: 403 }, 403),
-    );
-    const failClient = new DatasetActionsClient({ fetcher: failed.fetcher });
-    const failSections = buildAutoStateDetail(failClient, [
-      {
-        entryOrPath: '/wow/dataset/retail/sales/actions',
-        field: 'order_id',
-      },
-    ]).sections?.({
-      row: { key: 'ord-42', data: { order_id: 'ord-42' } },
-      complete: true,
-      runtime: { definition: { fields: [] } } as never,
-      refresh: () => {},
-    });
-    render(<MessagesProvider>{failSections?.[0].render()}</MessagesProvider>);
-    await waitFor(() => {
-      expect(
-        document.querySelector('[data-slot="auto-state-error"]'),
-      ).not.toBeNull();
-    });
   });
 
   it('covers createWowViewApp store tiers (ephemeral, local, remote available/unavailable), DatasetAccessStrip variants, and QuickAnalysis missing dataset', async () => {

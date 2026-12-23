@@ -11,10 +11,10 @@
  * limitations under the License.
  */
 
-/** A dataset entry's paths are sent on the service's own address, or not at all. */
+/** A dataset entry's path is sent on the service's own address, or not at all. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DatasetActionsClient, DatasetClient } from '../src/index.js';
+import { DatasetClient } from '../src/index.js';
 import { jsonResponse, stubFetch, testFetcher } from './fixtures/fetchStub.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,24 +32,17 @@ const REFUSED = [
 ];
 
 describe.each(REFUSED)('a dataset entry at %j', path => {
-  it('is refused, and nothing is sent: fromEntry, open, and the row actions', async () => {
+  it('is refused, and nothing is sent: fromEntry and open', async () => {
     const { requests } = stubFetch(() => jsonResponse({}));
-    const fetcher = testFetcher();
-    const datasets = new DatasetClient({ fetcher });
+    const datasets = new DatasetClient({ fetcher: testFetcher() });
     const entry = {
       name: 'shop.orders',
       context: 'shop',
       dataset: 'orders',
       path,
-      actionsPath: path,
     };
     expect(() => datasets.fromEntry(entry)).toThrow(TypeError);
     await expect(datasets.open(entry)).rejects.toThrow(TypeError);
-    const actions = new DatasetActionsClient({ fetcher });
-    await expect((async () => actions.list(entry))()).rejects.toThrow(
-      TypeError,
-    );
-    await expect((async () => actions.list(path))()).rejects.toThrow(TypeError);
     expect(requests).toEqual([]);
   });
 });
@@ -71,13 +64,6 @@ it.each([
   await client.describe().catch(() => undefined);
   expect(requests).toHaveLength(1);
   expect(new URL(requests[0].url, 'https://own.example').pathname).toBe(path);
-  const actions = path.replace(/query$/, 'actions');
-  await new DatasetActionsClient({ fetcher: testFetcher() })
-    .list(actions)
-    .catch(() => undefined);
-  expect(new URL(requests[1].url, 'https://own.example').pathname).toBe(
-    actions,
-  );
 });
 
 it('keeps a path of the service as it is, a gateway’s prefix included', () => {

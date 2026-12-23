@@ -129,7 +129,7 @@ class SchemaIntrospectorTest {
         )
         // A type referred to more than once is a definition.
         properties["tags"].assert().isEqualTo(
-            mapOf("type" to "array", "items" to mapOf("\$ref" to schemaRef("shop.cart.Tag"))),
+            mapOf("type" to "array", "items" to mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Tag"))),
         )
         defOf(completed, Tag::class.java).assert().isEqualTo(
             mapOf(
@@ -144,9 +144,9 @@ class SchemaIntrospectorTest {
             mapOf("type" to "object", "additionalProperties" to mapOf("type" to "integer", "format" to "int32")),
         )
         completed.defs.keys.assert().containsExactly(
+            "shop.SchemaIntrospectorTest.Tag",
             "shop.cart",
             "shop.cart.AddItem",
-            "shop.cart.Tag",
         )
     }
 
@@ -515,7 +515,7 @@ class SchemaIntrospectorTest {
         }.assert().containsExactly("circle", "square")
         // A property of it refers to its definition, nullable or in a list as any other.
         val properties = defOf(completed, PlanState::class.java)["properties"] as Map<*, *>
-        val ref = mapOf("\$ref" to schemaRef("shop.plan.Shape"))
+        val ref = mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Shape"))
         properties["main"].assert().isEqualTo(ref)
         properties["spare"].assert().isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), ref)))
         properties["shapes"].assert().isEqualTo(mapOf("type" to "array", "items" to ref))

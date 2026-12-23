@@ -142,7 +142,7 @@ data class RegionAliasState(@field:QueryAlias("access.region") val area: String)
  */
 class QueryAliasShapesTest {
     /**
-     * A shape: the [model] that holds it ("state" or "events"), its [roots] by class, whether the build refuses it, the
+     * A shape: the [model] that holds it ("state" or "events"), its [roots]' classes, whether the build refuses it, the
      * [access] attributes its aggregate declares, and whether each root is the one event of an aggregate of its own.
      */
     private class Shape(
@@ -238,8 +238,10 @@ class QueryAliasShapesTest {
         return true
     }
 
+    private fun defsOf(shape: Shape): Map<String, Any?> = written(shape).defs
+
     /** The `$defs` of [shape]'s roots as the build writes them, each written as a context's command, which is not checked. */
-    private fun defsOf(shape: Shape): Map<String, Any?> = introspector().complete(
+    private fun written(shape: Shape): Manifest = introspector().complete(
         Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -248,19 +250,20 @@ class QueryAliasShapesTest {
                 ),
             ),
         ),
-    ).defs
+    )
 
     @Test
     fun `each shape's defs and the build's verdict are the snapshot the query module reads`() {
         val generated = shapes.mapValues { (_, shape) ->
             refuses(shape).assert().describedAs(shape.roots.joinToString()).isEqualTo(shape.refused)
+            val written = written(shape)
             mapOf(
                 "model" to shape.model,
-                "roots" to shape.roots.map { it.name },
+                "roots" to written.contexts.single().commands.map { Manifest.schemaKey(it.schema) },
                 "refused" to shape.refused,
                 "access" to shape.access,
                 "aggregatePerRoot" to shape.aggregatePerRoot,
-                "defs" to defsOf(shape),
+                "defs" to written.defs,
             )
         }
         matchSnapshot(SNAPSHOT, generated)

@@ -78,9 +78,9 @@ export const EventStreamConsole: Story = {
     const table = await canvas.findByRole('table');
     await waitFor(() =>
       expect(readColumn(table, '定价 ID').slice(0, 3)).toEqual([
-        'PP-SK-1000J-40812-10',
-        'PP-SK-1000J-40812-1',
-        'PP-SK-QSH6-20000-10',
+        'PP-SK-2-FORWARD-10',
+        'PP-SK-2-FORWARD-1',
+        'PP-SK-5-PROXY-10',
       ]),
     );
     await expect(readColumn(table, '事件')).toHaveLength(16);
@@ -93,7 +93,7 @@ export const EventStreamConsole: Story = {
       [...table.querySelectorAll<HTMLElement>('tbody tr')].find(row =>
         row.textContent?.includes(id),
       )!;
-    rowOf('0VKveurV00h200V').focus();
+    rowOf('PP-SK-5-PROXY-10-v1').focus();
     await userEvent.keyboard('{Enter}');
     const detail = await within(document.body).findByRole('dialog');
     await waitFor(() => expect(detail).toBeVisible());
@@ -101,7 +101,7 @@ export const EventStreamConsole: Story = {
       '[data-slot="detail-element"]',
     );
     await expect(within(event!).getByText('保存定价')).toBeVisible();
-    await expect(await within(event!).findByText(/108\.90/)).toBeVisible();
+    await expect(await within(event!).findByText(/104\.60/)).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() =>
       expect(within(document.body).queryByRole('dialog')).toBeNull(),
@@ -113,8 +113,8 @@ export const EventStreamConsole: Story = {
       expect(
         readColumn(canvas.getByRole('table'), '定价 ID').slice(0, 10),
       ).toEqual([
-        ...Array.from({ length: 9 }, () => 'PP-SK-10001-10000-1'),
-        'PP-SK-1000J-40812-1',
+        ...Array.from({ length: 9 }, () => 'PP-SK-1-SPOT-1'),
+        'PP-SK-2-FORWARD-1',
       ]),
     );
     await expect(
@@ -141,8 +141,8 @@ export const EventStreamConsole: Story = {
     await userEvent.click(view('改动最多的定价'));
     await waitFor(() =>
       expect(readColumn(canvas.getByRole('table'), '定价 ID')).toEqual([
-        'PP-SK-10001-10000-1',
-        'PP-SK-QSH6-20000-10',
+        'PP-SK-1-SPOT-1',
+        'PP-SK-5-PROXY-10',
       ]),
     );
     const [latest] = readColumn(canvas.getByRole('table'), '最近一次改动');

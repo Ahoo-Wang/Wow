@@ -77,7 +77,7 @@ import kotlin.time.Duration.Companion.seconds
  * sealed (the append takes a new sequence). Every sequence the tail passes is final: an entry, or a placeholder. A
  * sequence allocated and not written gets a placeholder at once (a conflict, a refusal) or as soon as it can (an
  * unknown outcome, written over by the stream if it landed); a block's unused remainder is closed by one range
- * placeholder; and the block of a node that stopped is sealed with a placeholder at each of its sequences left, in
+ * placeholder; and the block of a node that stopped is sealed with a placeholder at each of its sequences, in
  * each collection it may write, so a late write of that node meets a taken position. Placeholders have no aggregate,
  * version or request: the reads by aggregate and the version and request keys never see them. An aggregate's next
  * stream takes a sequence after its previous one, which the log remembers from its reads and appends, so a partition
@@ -105,7 +105,10 @@ import kotlin.time.Duration.Companion.seconds
  * before it replicated, which is then rolled back: its subscriptions would have acted on a fact that never was. The
  * cost is latency: an entry reaches the tail once a majority has it, about one replication round trip after its
  * commit (appends already wait for it, `w: majority`). The backend so needs a replica set whose majority can commit:
- * an arbiter that makes a majority unreachable stalls the tail.
+ * an arbiter that makes a majority unreachable stalls the tail. Three checks of a write read the primary as it stands
+ * (`local`), as what they ask about may not have reached a majority yet: whether a refused append's own stream landed
+ * ([MongoLogLookups.heldOnPrimary]), what refused a void ([MongoLogLookups.voidIn]), and whether a refused
+ * placeholder's position is empty ([MongoLogPlaceholders]).
  *
  * **Request ids.** The request key is `(partition, tenant_id, request_id)`, unique in a partition as sharding needs: a
  * request id reused by another type, or on an aggregate of another partition, is not met and commits (#8545). The

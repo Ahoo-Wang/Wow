@@ -2,7 +2,7 @@
 
 ## Cluster, partitions and scaling
 
-- **Partitions:** `wow.log.partitions` defaults to `64` (power of two up to `4096`) and **cannot change once the log has entries**. With `N` nodes, each owns ~`partitions / N` partitions. Adding nodes beyond `partitions` adds no partition owners (extra nodes only forward commands).
+- **Partitions:** `wow.log.partitions` defaults to `64` (power of two up to `4096`) and **cannot change once the log is created**. With `N` nodes, each owns ~`partitions / N` partitions. Adding nodes beyond `partitions` adds no partition owners (extra nodes only forward commands).
 - **Forwarding & internal port:** Any node can receive a command and forwards it over the internal port to the partition owner. Restrict the internal port strictly to cluster peers via `NetworkPolicy` (never expose publicly); verify `wow.node.address` is reachable between pods (in dev profiles it defaults to `127.0.0.1` unless `wow.internal.host` is set).
 - **Failover & graceful drain:** Graceful shutdown hands off partitions cleanly before closing connections; size Kubernetes `terminationGracePeriodSeconds` to cover drain. An abrupt node crash holds leases until `wow.cluster.lease-ttl` (10 s) expires, then surviving nodes acquire the partitions and resume subscriptions from checkpoints.
 
@@ -15,7 +15,7 @@
 | `wow.cluster.max-in-flight-per-node` | `1024` | `429 wow.command.busy` on forwards to that owner (`wow.command.forward.failures`, `wow.outcome=busy`) |
 | Store concurrent queries (`wow.query.max-concurrent`) | Adaptive: 25%–50% of shared append pool (min 2), 100% of dedicated query pool, or 16 | `429 wow.query.busy`; adaptive bound halves automatically under write pressure |
 | `wow.query.dataset.max-concurrent` | `8` (fixed) | Short queue, then `429 wow.query.busy` |
-| `wow.subscription.max-in-flight` | `1024` | Partition pauses reading ahead until checkpoint advances |
+| `wow.subscription.max-in-flight` | `1024` | That subscription takes no more entries of the partition until its oldest unfinished one is done |
 | `wow.subscription.max-catch-ups` | `2` | Partitions >512 entries behind wait their turn so live commands keep DB connections (set higher only if DB has spare connections) |
 
 `429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle on backpressure and park an aggregate only after `wow.subscription.backpressure.max-attempts` (20) refusals on one entry.

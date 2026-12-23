@@ -104,10 +104,7 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
             return
         }
         val collection = collectionOf(aggregate)
-        val unique = collection.listIndexes().any { index ->
-            index.getBoolean("unique", false) &&
-                index.get("key", Document::class.java)?.keys?.toList() == listOf(AGGREGATE_ID, VERSION)
-        }
+        val unique = collection.listIndexes().any(MongoNineXIndexes::isUniqueVersions)
         if (!unique) {
             throw MigrationException(
                 "The 9.x collection ${collection.namespace.collectionName} has no unique (aggregateId, version) index, " +

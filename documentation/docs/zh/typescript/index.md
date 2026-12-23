@@ -23,7 +23,7 @@ Wow 服务的路由、等待、problem 和查询语言，由 [`typescript/`](htt
 
 ## 版本与 peer 依赖 {#versions-and-peers}
 
-这些包随 Wow 一起发布，来自同一个 tag，版本号相同：`@ahoo-wang/wow-client` 10.0.0 属于 Wow 10.0.0。应用中的每个 Wow 包都使用同一个版本，即它所调用的服务的版本。版本号跟随 Wow 而不是语义化版本：次版本可能改变 TypeScript API，所以用 `~` 范围或确切版本，让这些包停在同一个次版本上。
+这些包随 Wow 一起发布，来自同一个 tag，版本号相同：`@ahoo-wang/wow-client` 10.0.0 属于 Wow 10.0.0。应用中的每个 Wow 包都使用同一个版本，即它所调用的服务的版本。用 `~` 范围或确切版本，让这些包停在同一个次版本上；次版本可能改变什么，见[兼容性与版本](./compatibility#versions)。
 
 | 要求 | 范围 |
 | --- | --- |

@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.health.launchWorker
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -52,6 +53,8 @@ import kotlin.time.TimeSource
  * behind, not catching up: it reads at once, without a permit. That is the gap a hand-over or a fail-over leaves, so
  * a partition that changed owner never waits for another's catch-up (#6407). The backlog is measured once, at the
  * head the partition opened behind: entries committed after it are live and change nothing.
+ *
+ * A read that fails is made again until it succeeds; until then its reader's partition is [failing].
  */
 internal class PartitionRunner(
     private val partition: Int,
@@ -73,6 +76,18 @@ internal class PartitionRunner(
     /** Whether the partition reads: no longer held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = opened.isCompleted
 
+    /** The failing reads of the shared tail, and before it of the head the partition opens at. */
+    private val tailFailures = ReadFailures()
+
+    /** The failing reads of each worker that catches up. */
+    private val catchUpFailures = ConcurrentHashMap<SubscriptionWorker, ReadFailures>()
+
+    /** Each worker whose reads of the partition fail at [now]: the shared tail's are every worker's. */
+    fun failing(now: Long): List<FailingPartition> = workers.mapNotNull { worker ->
+        val name = worker.subscription.name
+        catchUpFailures[worker]?.of(name, partition, now) ?: tailFailures.of(name, partition, now)
+    }
+
     /** The sequence of the last entry the shared tail fanned out, or where it started. Guarded by `lock`. */
     private var head = 0L
 
@@ -86,8 +101,13 @@ internal class PartitionRunner(
         behind.forEach(::catchUp)
         readers.launchWorker("shared tail of partition $partition") {
             opened.await()
-            retryForever(options.readRetry, { "read the shared tail of partition $partition" }) {
-                source.tail(partition, head.takeIf { it > 0 }).collect(::fanOut)
+            retryForever(options.readRetry, { "read the shared tail of partition $partition" }, tailFailures::failed) {
+                tailFailures.began()
+                source.tail(partition, head.takeIf { it > 0 }).collect {
+                    fanOut(it)
+                    // Once taken: an entry the workers refuse fails the read each time it is read again.
+                    tailFailures.succeeded()
+                }
             }
             // The tail ended: the partition's reads end with it.
             false
@@ -132,9 +152,14 @@ internal class PartitionRunner(
             opened.complete(Unit)
             return
         }
-        val target = retryForever(options.readRetry, { "read the head of partition $partition" }) {
+        val target = retryForever(
+            options.readRetry,
+            { "read the head of partition $partition" },
+            tailFailures::failed
+        ) {
             source.headOf(partition)
         }
+        tailFailures.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
             opened.complete(Unit)
             return
@@ -178,22 +203,29 @@ internal class PartitionRunner(
         workers.filterNot { it.subscription.externalSink }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker) {
+        val failures = ReadFailures()
+        catchUpFailures[worker] = failures
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
             opened.await()
             // Joins without reading when the worker is not behind.
             retryForever(
                 options.readRetry,
                 { "read partition $partition for ${worker.subscription.name} to catch up" },
+                failures::failed,
             ) {
                 if (!tryJoin(worker)) {
+                    failures.began()
                     source.tail(partition, worker.cursor.takeIf { it > 0 })
                         .takeWhile { entry ->
                             worker.accept(entry)
+                            failures.succeeded()
                             !tryJoin(worker)
                         }
                         .collect()
                 }
             }
+            // Joined, and perhaps detached again since, catching up anew.
+            catchUpFailures.remove(worker, failures)
             false
         }
     }

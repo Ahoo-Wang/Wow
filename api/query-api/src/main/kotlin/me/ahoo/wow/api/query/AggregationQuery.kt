@@ -107,7 +107,7 @@ class AggregationQuery @InternalWowApi constructor(
         .having(having)
 
     /**
-     * Fluent builder of an [AggregationQuery], for Java and Kotlin callers alike; [build] validates the query as
+     * Fluent builder of an [AggregationQuery]; [build] validates the query as
      * [AggregationQuery.of] does.
      */
     @JvmSuppressWildcards

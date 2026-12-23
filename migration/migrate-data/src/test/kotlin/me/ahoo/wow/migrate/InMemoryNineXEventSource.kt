@@ -54,10 +54,16 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
                 .mapValues { it.value.toLong() },
             instancesByTenant = held.filter { it.version == 1 && it.aggregateId.tenantId.isNotBlank() }
                 .groupingBy { it.aggregateId.tenantId }.eachCount().mapValues { it.value.toLong() },
-            headless = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy { it.aggregateId }
-                .filterValues { streams -> streams.none { it.version == 1 } }.mapValues { it.value.size.toLong() },
+            broken = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy { it.aggregateId }
+                .mapNotNull { (id, streams) -> breakOf(streams)?.let { id to it } }.toMap(),
+            headers = held.flatMap { it.header.keys }.filterNot(NineXHeaders::isFramework).groupingBy { it }.eachCount()
+                .mapValues { it.value.toLong() },
         )
     }
+
+    private fun breakOf(streams: List<NineXStream>): NineXBreak? = NineXHistory().apply {
+        streams.sortedBy { it.version }.forEach { add(it.id, it.version.toLong(), "${it.version}") }
+    }.breakOf(streams.size.toLong())
 
     private fun NineXStream.eventTypes(): Set<NineXEventType> =
         events.map { NineXEventType(it.name, it.revision) }.toSet()
@@ -102,17 +108,30 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition?,
-    ): List<NineXStream> = streams.filter { it.aggregate == aggregate && it.createTime >= from }
+        excluded: Set<String>,
+    ): List<NineXStream> = held(aggregate, excluded).filter { it.createTime >= from }
         .filter { after == null || it.position > after }
         .filter { until == null || it.position <= until }
         .sortedWith(compareBy({ it.createTime }, { it.id }))
         .take(limit)
 
-    override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? =
-        streams.filter { it.aggregate == aggregate }.map { it.position }.maxWithOrNull(BY_COMMIT)
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> = emptyList()
 
-    private val NineXStream.position: NineXPosition
-        get() = NineXPosition(createTime, id)
+    override fun changedSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        excluded: Set<String>,
+    ): Map<NineXAggregateId, NineXChange> = held(aggregate, excluded).filter { it.createTime >= from }
+        .groupBy { it.aggregateId }.mapValues { (_, held) ->
+            val latest = LatestStream(held.maxBy { it.version })
+            NineXChange(held.minOf { it.version }, held.size.toLong(), latest)
+        }
+
+    private fun held(aggregate: NineXAggregate, excluded: Set<String>): List<NineXStream> =
+        streams.filter { it.aggregate == aggregate && it.aggregateId.id !in excluded }
+
+    override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>): NineXPosition? =
+        held(aggregate, excluded).map { it.position }.maxWithOrNull(BY_COMMIT)
 
     private operator fun NineXPosition.compareTo(other: NineXPosition): Int = BY_COMMIT.compare(this, other)
 

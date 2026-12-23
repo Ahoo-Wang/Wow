@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandReferences
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.SchemaDirection
@@ -27,18 +28,19 @@ import me.ahoo.wow.spi.SystemCommandGroups
 /**
  * The commands the baseline Manifest may have persisted in pending timers: every command referenced by any aggregate's
  * `schedules` (`@OnCommand(schedules)`) or any subscription's `schedules` (`@Sends(schedules)`, including `@OnSchedule`
- * jobs), resolved to its wire name where known.
+ * jobs), resolved to its wire name where known, and by its class where it has no one name: a command class several
+ * aggregates take is a definition of each, and the reference names the class's own.
  */
-internal class ScheduledCommands(baseline: Manifest, peers: List<Manifest>) {
+internal class ScheduledCommands(private val baseline: Manifest, peers: List<Manifest>) {
     private val names: Set<String>
-    private val schemas: Set<String>
+    private val classes: Set<String>
 
     init {
         val systemCommands = SystemCommandGroups.SENT_BY_A_SAGA.namesByClass
         val recorded = CommandReferences(listOf(baseline), systemCommands)
         val peerNames = CommandReferences(peers, systemCommands)
         val resolvedNames = hashSetOf<String>()
-        val unresolvedSchemas = hashSetOf<String>()
+        val unnamedClasses = hashSetOf<String>()
         baseline.contexts.forEach { context ->
             val refs = context.aggregates.flatMap { it.schedules.orEmpty() } +
                 context.subscriptions.flatMap { it.schedules.orEmpty() }
@@ -47,18 +49,21 @@ internal class ScheduledCommands(baseline: Manifest, peers: List<Manifest>) {
                 if (name != null) {
                     resolvedNames += name
                 } else if (Manifest.isSchemaRef(ref)) {
-                    unresolvedSchemas += ref
+                    unnamedClasses += classOf(ref)
                 }
             }
         }
         names = resolvedNames
-        schemas = unresolvedSchemas
+        classes = unnamedClasses
     }
+
+    /** The class of the definition [ref] refers to; the reference itself when the definition names none. */
+    private fun classOf(ref: String): String = schemaClassName(ref, baseline.defs) ?: ref
 
     /** Whether pending timers may hold a stored body of [command] of the aggregate [scope] (`context.aggregate`). */
     fun isScheduled(scope: String, command: CommandManifest): Boolean {
         if (command.mounted) return false
-        if (command.schema in schemas) return true
+        if (classOf(command.schema) in classes) return true
         return (listOf(command.name) + command.aliases).any { storedName(scope, it) in names }
     }
 }

@@ -5,7 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -226,6 +232,25 @@ test('allowed problems pass, and an allowance that is no longer a problem fails'
   }
 });
 
+test('a tracked link to a directory is not read as a file', () => {
+  const root = repository({
+    '.agents/skills/release/SKILL.md': `see ${'exam' + 'ple/'}README.md\n`,
+  });
+  try {
+    mkdirSync(join(root, '.claude/skills'), { recursive: true });
+    symlinkSync(
+      '../../.agents/skills/release',
+      join(root, '.claude/skills/release'),
+    );
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    const problems = hygieneProblems(root, new Map());
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^\.agents\/skills\/release\/SKILL\.md: line 1/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a workflow trigger names only main or a pattern', () => {
   assert.deepEqual(
     foreignBranches(`on:
@@ -260,7 +285,7 @@ test('a path under the retired example directory is reported, packages, routes a
     'ci.sh': `docker build local|${retired}eshop/basket\n`,
     'link.md': `https://github.com/Ahoo-Wang/Wow/tree/main/${retired}eshop\n`,
     'Kept.kt': `package path me/ahoo/wow/${retired}eshop; GET /${retired}cart; examples/eshop\n`,
-    'documentation/designs/decisions.md': `${retired}eshop\n`,
+    'documentation/designs/00-architecture.md': `${retired}eshop\n`,
     'skills/wow-migrate/evals/h5-inputs/README.md': `${retired}example-api\n`,
     'logo.png': `${retired}x`,
   };
@@ -269,7 +294,7 @@ test('a path under the retired example directory is reported, packages, routes a
     { file: 'README.md', line: 1 },
     { file: 'ci.sh', line: 1 },
     { file: 'link.md', line: 1 },
-    { file: 'documentation/designs/decisions.md', line: 1 },
+    { file: 'documentation/designs/00-architecture.md', line: 1 },
   ]);
 });
 
@@ -335,7 +360,8 @@ test('Kotlin and Java sources under src/ must open with the Apache 2.0 license h
   const texts = {
     'api/query-api/src/main/kotlin/Ok.kt': header,
     'api/query-api/src/test/kotlin/Missing.kt': 'package me.ahoo.wow\n',
-    'examples/java-smoke/src/main/java/Missing.java': 'package me.ahoo.wow;\n',
+    'compiler/manifest-tools/src/test/java/Missing.java':
+      'package me.ahoo.wow;\n',
     'api/query-api/src/main/kotlin/LateHeader.kt':
       'package me.ahoo.wow\n/* Licensed under the Apache License, Version 2.0 */\n',
     'skills/wow-migrate/evals/h5-inputs/src/main/kotlin/Fixture.kt':
@@ -346,7 +372,7 @@ test('Kotlin and Java sources under src/ must open with the Apache 2.0 license h
     missingLicenseHeaders(Object.keys(texts), file => texts[file]),
     [
       'api/query-api/src/test/kotlin/Missing.kt',
-      'examples/java-smoke/src/main/java/Missing.java',
+      'compiler/manifest-tools/src/test/java/Missing.java',
       'api/query-api/src/main/kotlin/LateHeader.kt',
     ],
   );

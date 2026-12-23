@@ -66,8 +66,8 @@ export interface WowServiceEndpoint {
    * names to: the read tools send the context and name the model gives, each
    * one encoded path segment of this service's routes, and the service
    * decides whether the caller may read that aggregate. A read after a failed
-   * Manifest read says so in its warnings; a Manifest read answered 401, 403,
-   * 404 or 501 is not tried again by the same tools, another failure is.
+   * Manifest read says so in its warnings; a Manifest read answered 404 or 501
+   * is not tried again by the same tools, another failure is.
    */
   readonly allowManifestFetch?: boolean;
   /** Optional exact-number marks for command bodies, keyed by full command name. */
@@ -165,8 +165,8 @@ export interface WowModelTarget {
 /**
  * Identifies a catalog or protocol resource evaluated by
  * {@link WowCatalogProviderOptions.canAccess} so host applications (for example
- * CoSec / `@linyi/saas-ui` `useCan()`) can filter out unauthorized aggregates,
- * commands, datasets, and routes before exposing them to an LLM.
+ * with the CoSec permission check of their own UI) can filter out unauthorized
+ * aggregates, commands, datasets, and routes before exposing them to an LLM.
  *
  * @experimental
  */
@@ -198,8 +198,7 @@ export interface WowCatalogDegradedItem {
   /** Logical service key where degradation occurred. */
   readonly service: string;
   /** Discovery source that degraded. */
-  readonly source:
-    'manifest' | 'datasets' | 'dataset_actions' | 'model_descriptor' | 'routes';
+  readonly source: 'manifest' | 'datasets' | 'model_descriptor' | 'routes';
   /** Machine-readable degradation reason. */
   readonly reason:
     'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
@@ -226,15 +225,14 @@ export interface WowCatalogProviderOptions {
   /** Optional route policy used to annotate allowlist status in catalog output. */
   readonly routePolicy?: WowRoutePolicy;
   /**
-   * Optional host access predicate (for example wired to `@linyi/saas-ui`'s
-   * `useCan()`) evaluated before exposing aggregates, commands, datasets, or
-   * custom routes to the LLM and before executing protocol tools against them.
+   * Optional host access predicate (for example wired to the permission check
+   * of the host's own UI) evaluated before exposing aggregates, commands,
+   * datasets, or custom routes to the LLM and before executing protocol tools
+   * against them.
    */
   readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
   /** Soft UTF-8 byte budget for catalog tool outputs; defaults to `24_576`. */
   readonly maxOutputBytes?: number;
-  /** Whether to fetch dataset reference actions metadata when `actionsPath` is present; defaults to `false`. */
-  readonly includeDatasetActions?: boolean;
 }
 
 /**

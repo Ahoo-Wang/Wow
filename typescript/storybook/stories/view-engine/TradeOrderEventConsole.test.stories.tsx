@@ -16,6 +16,7 @@ import { showViewList } from './recordWorkbenchTest.js';
 import displayMeta, {
   EventStreamConsole as DisplayEventStreamConsole,
 } from './TradeOrderEventConsole.stories.js';
+import { EVENT_PACKAGE } from './eventPackage.js';
 import { readColumn } from './readTable.js';
 import {
   RECORDED_TRADING_HOST,
@@ -94,7 +95,7 @@ export const EventStreamConsole: Story = {
     await expect(events.slice(0, 3)).toEqual(['下单', '订单取消', '订单变更']);
     await expect(events[3]).toContain('下单');
     await expect(events[3]).toContain('订单确认');
-    await expect(events.join('')).not.toContain('com.linyikj');
+    await expect(events.join('')).not.toContain(EVENT_PACKAGE);
 
     // The history template, still unfilled, reads every history in order.
     await userEvent.click(view('订单历史'));

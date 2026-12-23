@@ -28,7 +28,7 @@ Only the layers a module registers in `build.gradle.kts` exist for it.
 
 ## Domain tests
 
-A domain is tested with the test DSL, `:test-dsl` (artifact `wow-test`): `aggregateSpec`, `sagaSpec` and the specs of projections and reactors run the generated models on in-memory stores, given events, a command, then the expected events, rejection or state ([Testing](../guide/testing)). The eShop's domain modules are the reference, and domain modules enforce a coverage minimum with Jacoco.
+A domain is tested with the test DSL, `:test-dsl` (artifact `wow-test`): `aggregateSpec`, `sagaSpec` and the specs of projections and reactors run the generated models on in-memory stores, given events, a command, then the expected events, rejection or state ([Testing](../guide/testing)). The eShop's domain modules are the reference. No module sets a coverage minimum: a merge is held to the coverage of the lines it changes.
 
 ## The contract suites
 

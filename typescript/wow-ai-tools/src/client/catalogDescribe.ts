@@ -31,6 +31,7 @@ import {
   formatBoundedList,
   suggestClosestNames,
 } from './errorHints.js';
+import { resolveManifestSchema } from './manifestSchema.js';
 import type { ListedModel, ResolvedManifestCommand } from './registryErrors.js';
 import {
   buildDegradedItem,
@@ -40,7 +41,6 @@ import {
   isDegradableCatalogError,
   isRouteAllowed,
   modelAccessSubject,
-  resolveManifestSchema,
   type ServiceRegistry,
   summarizeDescriptor,
   toolError,
@@ -369,8 +369,9 @@ export async function describeCatalogCommand(
       }
     }
     const resolvedSchema = resolveManifestSchema(
-      found.command.schema,
+      { $ref: found.command.schema },
       manifest.$defs,
+      'input',
     );
     const exactNumberFields = exactNumberPathsFromSchema(resolvedSchema);
     const base = toToolJsonValue({
@@ -474,11 +475,19 @@ export async function listCatalogRoutes(
               requestSchema:
                 route.request === undefined
                   ? undefined
-                  : resolveManifestSchema(route.request, manifest.$defs),
+                  : resolveManifestSchema(
+                      route.request,
+                      manifest.$defs,
+                      'input',
+                    ),
               responseSchema:
                 route.response === undefined
                   ? undefined
-                  : resolveManifestSchema(route.response, manifest.$defs),
+                  : resolveManifestSchema(
+                      route.response,
+                      manifest.$defs,
+                      'output',
+                    ),
               allowed: isRouteAllowed(ctx.name, route, options.routePolicy),
             }) as ToolJsonObject,
           );

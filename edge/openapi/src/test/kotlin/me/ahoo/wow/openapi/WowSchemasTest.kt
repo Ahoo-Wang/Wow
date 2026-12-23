@@ -46,6 +46,13 @@ class WowSchemasTest {
             .isEmpty()
     }
 
+    /** A Manifest keys one of Wow's classes by its package (`wow.result.CommandResult`), so neither takes the other's name. */
+    @Test
+    fun `a framework schema that is no system command's body should be named by a type, not by a package`() {
+        (WowSchemas.all().keys - WowSchemas.SYSTEM_COMMANDS).filterNot { it.matches(Regex("wow\\.[A-Z].*")) }.assert()
+            .isEmpty()
+    }
+
     /** #7317: a value whose Kotlin type a later minor may add a case to is written open, its known values documented. */
     @Test
     fun `an open value should be a string with its known values, not an enum, and take a value it does not know`() {

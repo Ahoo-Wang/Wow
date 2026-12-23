@@ -24,9 +24,9 @@ import kotlin.coroutines.EmptyCoroutineContext
  * Per-request coroutine-context slot populated exclusively on [PartitionedRouter]'s cross-node forwarding slow path
  * when the authoritative partition owner settles the command.
  *
- * Local partition hits never look up or mutate this element, keeping steady-state hits at zero overhead. The public
- * HTTP edge installs a [RoutingHintSlot] only when `wow.http.route-hint.enabled` is turned on and attaches [value] as
- * [HEADER] only on non-streamed `200 OK` command responses (`COMMITTED`, `SNAPSHOT`, or `HANDLED`).
+ * Local partition hits never look up or mutate this element. The public HTTP edge installs a [RoutingHintSlot] only
+ * when `wow.http.route-hint.enabled` is turned on, then for every command it does not stream, a local hit's too, and
+ * attaches [value] as [HEADER] only on non-streamed `200 OK` command responses (`COMMITTED`, `SNAPSHOT`, or `HANDLED`).
  */
 @InternalWowApi
 class RoutingHintSlot : AbstractCoroutineContextElement(Key) {

@@ -27,6 +27,8 @@ import {
   validateNewPanel,
   validatePanelSpecUrls,
 } from './controlDashboardPanelValidation.js';
+import { dateValueRefusal } from './filterMembers.js';
+import { isDateField } from './normalizeDateValue.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
 import type { DashboardSurfaceBinding } from './types.js';
@@ -318,6 +320,10 @@ function handleFilterDraftEdit(
         `Invalid filterSpec.type "${typeof spec.type === 'string' ? spec.type : typeof spec.type}". Expected one of: ${DASHBOARD_FILTER_TYPES.join(', ')}.`,
       );
     }
+    const unheld =
+      spec.type === 'date' &&
+      dateValueRefusal(spec.defaultValue, 'in filterSpec.defaultValue');
+    if (unheld) return toolError('invalid_arguments', unheld);
     const labelText =
       typeof spec.label === 'string'
         ? spec.label
@@ -367,7 +373,8 @@ function handleFilterDraftEdit(
       `filterSpec.op="${spec.op}" requires filterSpec.name.`,
     );
   }
-  if (!draft.fields.some(field => field?.name === name)) {
+  const field = draft.fields.find(entry => entry?.name === name);
+  if (!field) {
     return toolError(
       'not_found',
       `Dashboard filter "${name}" was not found on dashboard "${binding.targetId}".`,
@@ -399,6 +406,10 @@ function handleFilterDraftEdit(
         'filterSpec.op="update" requires at least one of defaultValue, required, or multiple.',
       );
     }
+    const unheld =
+      isDateField(field) &&
+      dateValueRefusal(spec.defaultValue, 'in filterSpec.defaultValue');
+    if (unheld) return toolError('invalid_arguments', unheld);
     if (hasMultiple) {
       runtime.setFilterMultiple(name, spec.multiple as boolean);
     }

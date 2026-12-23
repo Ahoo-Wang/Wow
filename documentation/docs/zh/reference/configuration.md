@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 338 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 337 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -59,7 +59,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 ## `wow.bff.datasets`
 
-Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix.
+Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ What each service that calls this one may call and read on the internal port, by
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns; the domain commands alone when empty. |
+| `wow.callers.<service>.commands` | `List<String>` |  | The commands the service may call, names or patterns: every domain command until one is named, a system command (`wow.*`) only when named. |
 | `wow.callers.<service>.reads` | `List<String>` |  | The models the service may read on the internal port's read routes, patterns too; every one when empty. |
 
 ## `wow.clickhouse`
@@ -232,7 +232,7 @@ The node's subscriptions, never a reason to take it out of service.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the log's head before it is degraded. |
+| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the head of its log or topic before it is degraded. |
 | `wow.health.subscriptions.parked-degraded-at` | `Integer` | `100` | The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). |
 
 ## `wow.health.topics`
@@ -260,14 +260,6 @@ The client address and `User-Agent` of each command, recorded as request facts.
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `wow.http.client-facts.enabled` | `Boolean` | `true` | Whether the public port records each command's client address and `User-Agent` as the request facts `remote_ip` and `user_agent`, for audit. They are personal data, and written into the event stream, which is never deleted: once recorded, they cannot be erased. The records the service publishes to other contexts leave both out. On by default; off records neither. |
-
-## `wow.http.direct-ingress`
-
-The direct path of the public port's commands, ahead of WebFlux.
-
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.http.direct-ingress.enabled` | `Boolean` | `true` | Whether the public port's commands may be answered on Reactor Netty directly, ahead of WebFlux, with the same answers. On by default, and then used only when nothing of the application's own acts on a command there: no filter, exception handler, handler adapter, result handler or handler mapping in front of the routes that Wow does not know, no handler decorator, router function, CORS mapping, API versioning, observation registry or base path, and no CoSec; the node logs at its start whether it is used, and why not. Off sends every command through WebFlux. |
 
 ## `wow.http.errors.[<code>]`
 
@@ -321,7 +313,7 @@ The operator's routes of the node: its parked entries and its subscriptions.
 
 ## `wow.http.route-hint`
 
-Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway.
+Passive routing mismatch hints emitted on forwarded public commands for an upstream gateway. Experimental in 10.0, as the gateway plugin that reads them is not published: it may change or go within 10.x.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -364,7 +356,7 @@ The aggregates' logs: their partitions, their store, and how their appends and t
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `wow.log.max-poll-interval` | `Duration` | `PT1S` | How late an idle tail may see an entry another node appended through a block or reservation the node has not seen: the node probes all its tails' partitions at once every half of it, one call of the log, and a tail named reads the store once idle half of it. An entry appended into a block already seen, by a node that went on writing after the partition moved, is read within the backstop's exact read of the heads, every 10 s (or this interval when longer). This node's own commits reach its tails at once, whatever it is. |
-| `wow.log.partitions` | `Integer` | `64` | The partitions of each context's log: fixed once the log holds entries, a power of two that divides 4096, refused at start otherwise. |
+| `wow.log.partitions` | `Integer` | `64` | The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise. |
 | `wow.log.poll-interval` | `Duration` | `PT0.05S` | How often the tail of a PostgreSQL or MongoDB log polls while it finds entries. |
 | `wow.log.read-timeout` | `Duration` |  | How long an event log read in the command or `/state` path (tail, replay, duplicate lookup) waits before failing as unavailable (`wow.storage.unavailable`): below `wow.wait.default-timeout`, so a slow or hung log store fails within the caller's wait. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is shorter. |
 | `wow.log.store` | `String` |  | The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set. |
@@ -674,7 +666,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `wow.schedules.<name>.cron` | `String` |  | The job's cron, six fields, over its annotation's. |
-| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. |
+| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. False for a name only TENANT jobs have fails the start: `wow.schedule.DisableJob` to the job's instance in each tenant turns such a job off. |
 | `wow.schedules.<name>.misfire` | `Misfire` |  | What a firing missed while no node ran it does, over its annotation's. |
 | `wow.schedules.<name>.parked.claim-ttl` | `Duration` |  | How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.parked.initial-backoff` | `Duration` |  | The wait before the first automatic retry, over `wow.subscription.parked`'s. |
@@ -763,7 +755,7 @@ How the node's subscriptions run, retry their failures and park what keeps faili
 | --- | --- | --- | --- |
 | `wow.subscription.checkpoint-interval` | `Duration` | `PT1S` | How often each subscription saves its checkpoint; a stop saves it too. |
 | `wow.subscription.max-catch-ups` | `Integer` | `2` | The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile. |
-| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
+| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
 | `wow.subscription.stalled-after` | `Duration` | `PT1M` | How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart. |
 | `wow.subscription.stop-timeout` | `Duration` | `PT10S` | How long a stop waits for the handlers in flight before abandoning them; an abandoned entry is handled again after the restart. |
 

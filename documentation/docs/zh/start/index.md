@@ -14,7 +14,7 @@ description: 阅读 Wow 文档的六条路径，每类读者一条，每条都�
 3. [概念](../concepts/)：日志、写入路径、订阅、读模型和契约。
 4. [教程](./tutorial)：两个上下文协同工作，从购物篮到订单。
 
-## 用 Kotlin 或 Java 构建服务 {#building-a-service-in-kotlin-or-java}
+## 用 Kotlin 构建服务 {#building-a-service-in-kotlin}
 
 1. [快速开始](./quickstart)，或[在已有服务中引入 Wow](./existing-project)。
 2. [开发指南](../guide/)：聚合与拒绝、Saga、投影、读取与查询、调用其他服务、测试，以及 Spring Boot 宿主。

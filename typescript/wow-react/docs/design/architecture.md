@@ -1,18 +1,18 @@
 # wow-react 设计
 
 **状态**：现行设计。2026-09 首发前的重构（B0～B4，#3354～#3383）之后，2026-10 的 D353（V1～V7）去掉了 `useFetcher*` 家族，加入游标与聚合 hook，并把 `requestOptions` 计入请求身份。重构与审查的原文在 git 历史里。
-**范围**：`typescript/wow-react` 的职责、模块与依赖、请求状态机的语义表、请求身份、关键决定和以后的计划。命令与目录的速查在包的 `AGENTS.md`。
+**范围**：`typescript/wow-react` 的职责、模块与依赖、请求状态机的语义表、请求身份、关键决定和以后的计划。改动时要守的规则在包的 `AGENTS.md`。
 
 ## 1. 它是做什么的，什么必须成立
 
-wow-react 把一次 Wow 查询变成 React 组件里的状态：`status`、`result`（流型与游标型是 `items`）、`error`、`problem`，以及 `execute`、`abort`、`reset`、`getQuery`、`setQuery`。查询本身怎么构建、怎么发送，都是 wow-client 的事：每个 hook 运行调用方交来的客户端方法（`execute`），本包不拼路由、不建请求、不建客户端。
+wow-react 把一次 Wow 查询变成 React 组件里的状态：`status`、`result`（流型与游标型是 `items`）、`error`、`problem`，以及 `execute`、`abort`、`reset`、`getQuery`、`setQuery`。查询本身怎么构建、怎么发送，都是 wow-client 的事：每个查询 hook 运行调用方交来的客户端方法（`execute`），`useDatasets` 与 `useQueryDescriptor` 收客户端；本包不拼路由、不建请求、不建客户端。
 
 四条不变量：
 
-1. **状态机归本包。** 请求状态机（`src/internal/useQueryRunner.ts`）是本包自己的，不依赖 `@ahoo-wang/fetcher-react`；它的语义就是第 3 节的表，9.x 内冻结。`verify-package.mjs` 在产物或声明里出现 fetcher-react 时失败。
+1. **状态机归本包。** 请求状态机（`src/internal/useQueryRunner.ts`）是本包自己的，不依赖 `@ahoo-wang/fetcher-react`；它的语义就是第 3 节的表。`verify-package.mjs` 在产物或声明里出现 fetcher-react 时失败。
 2. **最新的查询说了算。** 每次执行取新序号并中止上一个；不再是最新的应答、`abort()` 或 `reset()` 之后到达的应答、卸载之后到达的应答，都不改变任何东西。
-3. **一个状态机。** 七个 hook 都跑在同一个状态机上；流型与游标型在外面各包一层自己的行（`items`）。
-4. **公开面逐名冻结。** 26 个名字列在 `test/surface/root.txt`，每个选项与返回类型的成员由 `test/hookContract.types.test.ts` 钉住。
+3. **查询 hook 只有一个状态机。** 七个查询 hook 都跑在它上面；流型与游标型在外面各包一层自己的行（`items`）。`useDatasets` 与 `useQueryDescriptor` 按 ETag 取资源，另有一个（`src/internal/useTaggedResource.ts`）：改竞态或中止时两处都看。
+4. **公开面逐名冻结。** 名字列在 `test/surface/root.txt`，七个查询 hook 的选项与返回类型的成员由 `test/hookContract.types.test.ts` 钉住，`useDatasets` 与 `useQueryDescriptor` 的只记在 `test/api/root.api.md`。
 
 ## 2. 模块与依赖
 
@@ -23,7 +23,9 @@ src/
   hooks/use{Single,List,Paged,Count,Aggregate}Query.ts   useQueryRunner 的类型特化
   hooks/useCursorQuery.ts      状态机 + 已读各页：游标归 hook，fetchNext() 追加下一页
   hooks/useStreamQuery.ts      状态机 + readStreamRows：items、position、done
-  internal/useQueryRunner.ts   唯一的请求状态机
+  hooks/useDatasets.ts、useQueryDescriptor.ts            useTaggedResource 的类型特化
+  internal/useQueryRunner.ts   七个查询 hook 的请求状态机
+  internal/useTaggedResource.ts 按 ETag 取资源的状态机
   internal/queryTransitions.ts 第 3 节的表，纯函数，无 React
   internal/readStreamRows.ts   读带位置的行，最多每 16 ms 发布一次
 ```
@@ -39,11 +41,11 @@ graph TD
   hooks -. 查询类型 .-> client
 ```
 
-查询类型只来自 wow-client，本包不重新定义。外部依赖：peer `react ^19.0.0`（19.0.0 冒烟过，见 RELEASING「peer 范围」；构建经 React Compiler，产物导入 `react/compiler-runtime`）、`@ahoo-wang/wow-client`（`~x.y.z`，同一个次版本）；依赖 `dequal`。`@ahoo-wang/fetcher-eventstream` 不是本包的 peer（用户 2026-09-25 定，第二轮审查 P1-11）：`src` 从不导入它，它是 wow-client 的 peer。`@ahoo-wang/fetcher` 同理（D353 起）：`src` 不再导入它，它也只是 wow-client 的 peer。TypeScript 下限是 6，包检查在 6.0 和最新的 7.x 上编译使用方代码（P1-15），不声明 `typescript` peer。
+查询类型只来自 wow-client，本包不重新定义。外部依赖：peer `react ^19.0.0`（19.0.0 冒烟过，下限怎么守见 [RELEASING.md](../../../RELEASING.md#peer-ranges)；构建经 React Compiler，产物导入 `react/compiler-runtime`）、`@ahoo-wang/wow-client`（`~x.y.z`，同一个次版本）；依赖 `dequal`。`@ahoo-wang/fetcher-eventstream` 不是本包的 peer（用户 2026-09-25 定，第二轮审查 P1-11）：`src` 从不导入它，它是 wow-client 的 peer。`@ahoo-wang/fetcher` 同理（D353 起）：`src` 不再导入它，它也只是 wow-client 的 peer。TypeScript 下限是 6，包检查在 6.0 和最新的 7.x 上编译使用方代码（P1-15），不声明 `typescript` peer。
 
 ## 3. 状态机的语义
 
-每个 hook 的行为都是这一张表；`internal/queryTransitions.ts` 是它的纯函数实现，`test/queryTransitions.test.ts` 逐格覆盖，`requestStateTable`、`streamStateTable`、`queryIdentity`、`callbacks`、`ssr`、`hydration` 六个测试文件在 React 里钉住。改一格要有意为之，并在 PR 里写明是哪一格。
+每个查询 hook 的行为都是这一张表；`internal/queryTransitions.ts` 是它的纯函数实现，`test/queryTransitions.test.ts` 逐格覆盖，`requestStateTable`、`streamStateTable`、`queryIdentity`、`callbacks`、`ssr`、`hydration` 六个测试文件在 React 里钉住。改一格要有意为之，并在 PR 里写明是哪一格。
 
 | 事件                                               | `status`   | `result` / `items`                                         | `error`    | 在途请求 |
 | -------------------------------------------------- | ---------- | ---------------------------------------------------------- | ---------- | -------- |

@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.netty.util.AsciiString
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.RequestFacts
@@ -37,7 +36,6 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
-import java.net.InetSocketAddress
 import kotlin.time.Duration
 
 /**
@@ -63,19 +61,15 @@ internal class RequestHeaders(
      * The wait plan of `Wow-Wait` and `Wow-Wait-Timeout`; null when neither is given (the default plan, within the
      * node's default timeout). A plan given without a timeout waits [defaultTimeout], the node's.
      */
-    fun wait(request: ServerRequest, defaultTimeout: Duration): WaitPlan? =
-        wait(request.header(WowHeaders.WAIT), request.header(WowHeaders.WAIT_TIMEOUT), defaultTimeout)
-
-    /** Parses [plan] (`Wow-Wait`) and [timeout] (`Wow-Wait-Timeout`) into a [WaitPlan] within [defaultTimeout]. */
-    fun wait(plan: String?, timeout: String?, defaultTimeout: Duration): WaitPlan? {
-        val trimmedPlan = plan?.trim()
-        val trimmedTimeout = timeout?.trim()
-        if (trimmedPlan == null && trimmedTimeout == null) {
+    fun wait(request: ServerRequest, defaultTimeout: Duration): WaitPlan? {
+        val plan = request.header(WowHeaders.WAIT)
+        val timeout = request.header(WowHeaders.WAIT_TIMEOUT)
+        if (plan == null && timeout == null) {
             return null
         }
         return try {
-            val parsed = trimmedPlan?.let(WaitHeader::parse) ?: WaitPlan.DEFAULT
-            parsed.within(trimmedTimeout?.let(WaitHeader::parseTimeout) ?: defaultTimeout)
+            val parsed = plan?.let(WaitHeader::parse) ?: WaitPlan.DEFAULT
+            parsed.within(timeout?.let(WaitHeader::parseTimeout) ?: defaultTimeout)
         } catch (invalid: IllegalArgumentException) {
             throw problem(FrameworkCodes.WAIT_INVALID, invalid.message ?: "The wait does not parse.")
         }
@@ -87,7 +81,7 @@ internal class RequestHeaders(
      * not of its command, query or call. With [targetOf], the target it gives instead.
      */
     fun target(request: ServerRequest): TargetScope? =
-        if (targetOf != null) targetOf(request) else targetFromLines(request.lines(WowHeaders.SCOPE))
+        if (targetOf != null) targetOf(request) else scope(request, ScopeHeader::parse)
 
     /**
      * What `Wow-Scope` names on a query route, or null without it: a target scope, or the tenants of a
@@ -100,27 +94,15 @@ internal class RequestHeaders(
         scope(request, ScopeHeader::parseQuery)
     }
 
-    /** Parses combined `Wow-Scope` lines into a single-tenant [TargetScope], or throws 400 `wow.request.malformed`. */
-    fun targetFromLines(combined: String?): TargetScope? = parseScope(combined, ScopeHeader::parse)
-
-    /**
-     * Parses combined `Wow-Scope` lines with query syntax (including multi-tenant targets), or throws 400
-     * `wow.request.malformed`.
-     */
-    fun queryTargetFromLines(combined: String?): ScopeHeader.QueryTarget? =
-        parseScope(combined, ScopeHeader::parseQuery)
-
     private fun <T> scope(request: ServerRequest, parse: (String) -> T): T? =
-        parseScope(request.lines(WowHeaders.SCOPE), parse)
-
-    private fun <T> parseScope(combined: String?, parse: (String) -> T): T? = combined?.let {
-        try {
-            parse(it)
-        } catch (invalid: IllegalArgumentException) {
-            // ScopeHeader names what does not parse in every refusal of its own.
-            throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!)
+        request.lines(WowHeaders.SCOPE)?.let {
+            try {
+                parse(it)
+            } catch (invalid: IllegalArgumentException) {
+                // ScopeHeader names what does not parse in every refusal of its own.
+                throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!)
+            }
         }
-    }
 
     /**
      * The expected version of `If-Match` ([EntityTags.ifMatch]), null without it, for a command of [context] that
@@ -134,12 +116,8 @@ internal class RequestHeaders(
      *   condition, and a missing aggregate is refused as not found, as without it.
      * - A header that does not parse is [FrameworkCodes.REQUEST_MALFORMED].
      */
-    fun expectedVersion(request: ServerRequest, context: String, creates: Boolean): Int? =
-        expectedVersion(request.lines(WowHeaders.IF_MATCH), context, creates)
-
-    /** Parses combined `If-Match` lines [value] for a command of [context] that [creates] its aggregate or not. */
-    fun expectedVersion(value: String?, context: String, creates: Boolean): Int? {
-        if (value == null) return null
+    fun expectedVersion(request: ServerRequest, context: String, creates: Boolean): Int? {
+        val value = request.lines(WowHeaders.IF_MATCH) ?: return null
         return when (val match = EntityTags.ifMatch(value, creates)) {
             is EntityTags.IfMatch.Version -> match.version
             EntityTags.IfMatch.Unconditional -> null
@@ -200,16 +178,12 @@ internal class RequestHeaders(
      * The request id of `Wow-Request-Id`, or else of the first other header of [names] the request carries, not
      * blank: the ones an integration adds ([me.ahoo.wow.http.WowHttpOptions.requestIdHeaders]); null without any.
      */
-    fun requestId(request: ServerRequest, names: List<String> = listOf(WowHeaders.REQUEST_ID)): String? =
-        requestId(names) { request.header(it) }
-
-    /** Reads the request id from `Wow-Request-Id` first, then the first non-empty header in [names]. */
-    inline fun requestId(names: List<String>, firstHeader: (String) -> String?): String? {
-        firstHeader(WowHeaders.REQUEST_ID)?.let { return it }
+    fun requestId(request: ServerRequest, names: List<String> = listOf(WowHeaders.REQUEST_ID)): String? {
+        request.header(WowHeaders.REQUEST_ID)?.let { return it }
         for (i in names.indices) {
             val name = names[i]
             if (name == WowHeaders.REQUEST_ID) continue
-            val value = firstHeader(name)
+            val value = request.header(name)
             if (!value.isNullOrEmpty()) return value
         }
         return null
@@ -228,7 +202,7 @@ internal class RequestHeaders(
      * `X-Forwarded-For` entry as it came, which any client can forge. Trusting a proxy is the host's decision, made
      * where its server is configured: Spring Boot's `server.request.header.forwarded.strategy` (`web-server` or
      * `framework`) rewrites the remote address from the forwarded headers before the routes see the request; the Wow
-     * host makes it `web-server` unless the application sets it.
+     * host makes it `none`, the connection's peer, unless the application sets it.
      *
      * Each fact is cut to [MAX_FACT_LENGTH] characters: a fact lands in the immutable log, so no client
      * makes an entry grow with a header of its choosing.
@@ -239,37 +213,29 @@ internal class RequestHeaders(
      * neither the address nor the `User-Agent` is recorded. A command forwarded to its owner over the cluster channel
      * keeps the facts the edge recorded.
      */
-    fun facts(request: ServerRequest, names: Set<String>): Map<String, String> =
-        facts(names, request.remoteAddress().orElse(null)) { request.header(it) }
-
-    /** Collects listed [names] and standard client facts from [firstHeader] (already trimmed) and [remoteAddress]. */
-    fun facts(
-        names: Set<String>,
-        remoteAddress: InetSocketAddress?,
-        firstHeader: (String) -> String?,
-    ): Map<String, String> {
+    fun facts(request: ServerRequest, names: Set<String>): Map<String, String> {
         val collectClient = publicPort && clientFacts
         if (names.isEmpty() && !collectClient) {
             return emptyMap()
         }
         var map: MutableMap<String, String>? = null
         if (names.isNotEmpty()) {
-            map = appendListedFacts(names, firstHeader)
+            map = appendListedFacts(request, names)
         }
         if (collectClient) {
-            map = appendClientFacts(remoteAddress, firstHeader, map)
+            map = appendClientFacts(request, map)
         }
         return map ?: emptyMap()
     }
 
     private fun appendListedFacts(
+        request: ServerRequest,
         names: Set<String>,
-        firstHeader: (String) -> String?,
     ): MutableMap<String, String>? {
         var map: MutableMap<String, String>? = null
         for (name in names) {
             if (isStandardFact(name)) continue
-            val value = firstHeader(name) ?: continue
+            val value = request.header(name) ?: continue
             val target = map ?: LinkedHashMap<String, String>(names.size + CLIENT_FACT_SLOTS).also { map = it }
             target[name] = value.truncateUtf16(MAX_FACT_LENGTH)
         }
@@ -277,18 +243,18 @@ internal class RequestHeaders(
     }
 
     private fun appendClientFacts(
-        remoteAddress: InetSocketAddress?,
-        firstHeader: (String) -> String?,
+        request: ServerRequest,
         existing: MutableMap<String, String>?,
     ): MutableMap<String, String>? {
         var map = existing
-        val userAgent = firstHeader(HttpHeaders.USER_AGENT)
+        val userAgent = request.header(HttpHeaders.USER_AGENT)
         if (!userAgent.isNullOrEmpty()) {
             val target = map ?: LinkedHashMap<String, String>(CLIENT_FACT_SLOTS).also { map = it }
             target[RequestFacts.USER_AGENT] = userAgent.truncateUtf16(MAX_FACT_LENGTH)
         }
-        if (remoteAddress != null) {
-            val ip = remoteAddress.address?.hostAddress ?: remoteAddress.hostString
+        val remote = request.remoteAddress().orElse(null)
+        if (remote != null) {
+            val ip = remote.address?.hostAddress ?: remote.hostString
             val target = map ?: LinkedHashMap<String, String>(CLIENT_FACT_SLOTS).also { map = it }
             target[RequestFacts.REMOTE_IP] = ip.truncateUtf16(MAX_FACT_LENGTH)
         }
@@ -402,14 +368,8 @@ internal object Negotiation {
         checkAcceptable(accept(request), alsoEventStream)
     }
 
-    internal fun isPlainJsonOrAny(raw: CharSequence): Boolean =
-        AsciiString.contentEqualsIgnoreCase(raw, MediaType.APPLICATION_JSON_VALUE) ||
-            AsciiString.contentEquals(raw, MediaType.ALL_VALUE)
-
-    internal fun isFastJsonContentType(raw: CharSequence): Boolean =
-        AsciiString.contentEqualsIgnoreCase(raw, MediaType.APPLICATION_JSON_VALUE) ||
-            AsciiString.contentEqualsIgnoreCase(raw, APPLICATION_JSON_UTF8) ||
-            AsciiString.contentEqualsIgnoreCase(raw, APPLICATION_JSON_UTF8_SPACED)
+    private fun isPlainJsonOrAny(raw: String): Boolean =
+        raw.equals(MediaType.APPLICATION_JSON_VALUE, ignoreCase = true) || raw == MediaType.ALL_VALUE
 
     private fun wantsEventStream(accept: List<MediaType>): Boolean {
         if (accept.none { it.equalsTypeAndSubtype(MediaType.TEXT_EVENT_STREAM) }) return false
@@ -444,7 +404,10 @@ internal object Negotiation {
     fun checkJsonBody(request: ServerRequest, what: String = "A command", typeRequired: Boolean = false) {
         val raw = request.headers().firstHeader(HttpHeaders.CONTENT_TYPE)
             ?: return checkUntyped(request, what, typeRequired)
-        if (isFastJsonContentType(raw)) {
+        if (raw.equals(MediaType.APPLICATION_JSON_VALUE, ignoreCase = true) ||
+            raw.equals(APPLICATION_JSON_UTF8, ignoreCase = true) ||
+            raw.equals(APPLICATION_JSON_UTF8_SPACED, ignoreCase = true)
+        ) {
             return
         }
         val type = contentType(request) ?: return checkUntyped(request, what, typeRequired)

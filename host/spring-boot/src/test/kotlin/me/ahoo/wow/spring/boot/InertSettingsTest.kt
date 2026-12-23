@@ -14,22 +14,48 @@
 package me.ahoo.wow.spring.boot
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 
 /**
  * A setting that would start and do nothing refuses the start, naming its key: a code under `wow.` the framework does
  * not answer, a standard request fact listed, a ledger published to a name no context has, an adaptive floor above its
- * ceiling. A code of the application's that no Manifest declares may still be right, and starts with a warning.
+ * ceiling, a job of the tenants' turned off for the service. A code of the application's that no Manifest declares may
+ * still be right, and starts with a warning.
  */
 @ExtendWith(OutputCaptureExtension::class)
 class InertSettingsTest {
-    private fun refusal(vararg properties: Pair<String, Any>): WowConfigurationException {
-        val failure = assertThrows<Exception> { startHost(*properties).close() }
+    /** The bank's jobs: `invoice`, which each tenant enables for itself, and `nightly`, which the host runs. */
+    @Configuration(proxyBeanMethods = false)
+    class BankJobs {
+        @Bean
+        fun jobs(): SubscriptionFactory = SubscriptionBindings(
+            mapOf(
+                BANK to listOf(
+                    ScheduleJob("invoice", ScheduleRule.Cron("0 0 0 1 * *"), JobScope.TENANT),
+                    ScheduleJob("nightly", ScheduleRule.Cron("0 0 3 * * *")),
+                ).map { job -> ProcessorBinding.schedule("Jobs", job.name, job) { _, _ -> emptyList() } },
+            ),
+        )
+    }
+
+    private fun refusal(
+        vararg properties: Pair<String, Any>,
+        sources: List<Class<*>> = listOf(HostTestApp::class.java),
+    ): WowConfigurationException {
+        val failure = assertThrows<Exception> { startHost(*properties, sources = sources).close() }
         return generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<WowConfigurationException>().first()
     }
 
@@ -71,5 +97,17 @@ class InertSettingsTest {
     fun `an adaptive floor above its ceiling should refuse the start`() {
         refusal("wow.query.adaptive.ceiling" to 4, "wow.query.adaptive.floor" to 5).key.assert()
             .isEqualTo("wow.query.adaptive.floor")
+    }
+
+    @Test
+    fun `a TENANT job turned off should refuse the start, a SYSTEM job turned off should start`() {
+        val sources = listOf(HostTestApp::class.java, BankJobs::class.java)
+        refusal("wow.schedules.invoice.enabled" to false, sources = sources).also { refused ->
+            refused.key.assert().isEqualTo("wow.schedules.invoice.enabled")
+            refused.value.assert().isEqualTo(false)
+        }
+        startHost("wow.schedules.nightly.enabled" to false, sources = sources).use { host ->
+            host.node.isReady.assert().isTrue()
+        }
     }
 }

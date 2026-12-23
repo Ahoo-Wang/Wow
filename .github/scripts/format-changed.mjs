@@ -4,7 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 // Checks only the files this change touched; .prettierignore limits Prettier to
@@ -30,7 +30,8 @@ const files = execFileSync(
   { encoding: 'utf8' },
 )
   .split('\0')
-  .filter(path => path && existsSync(path));
+  // A link is not a file to format, and Prettier fails on one it is handed.
+  .filter(path => path && lstatSync(path, { throwIfNoEntry: false })?.isFile());
 for (let index = 0; index < files.length; index += 100)
   execFileSync(
     process.execPath,

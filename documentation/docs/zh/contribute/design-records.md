@@ -1,44 +1,14 @@
 ---
 title: 设计记录
-description: Wow 的设计记录放在哪里，决策台账和评审台账怎样维护，以及什么时候一个改动需要自己的记录。
+description: Wow 10 的设计写在哪里，什么高于它，以及它的写法与未完成的工作各在哪里。
 ---
 
 # 设计记录
 
-设计记录解释代码为什么是现在的样子：问题、约束、兼容性边界、决定以及被否决的备选方案。站点说明怎样使用 Wow；记录则为修改它的人说明它为什么这样工作。
+站点说明怎样使用 Wow。Wow 10 现在怎么设计、为什么、没有采用哪些做法，写在 [`documentation/designs/`](https://github.com/Ahoo-Wang/Wow/tree/main/documentation/designs) 中，以中文撰写。其中的 [README](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/README.md) 列出各页，一页怎么写、一条决定怎么写，也只写在那里。
 
-## Wow 10 {#wow-10}
-
-Wow 10 是整体重新设计的，它的记录集中在 [`documentation/designs/`](https://github.com/Ahoo-Wang/Wow/tree/main/documentation/designs) 中，以中文撰写：
-
-| 记录 | 包含 |
-| --- | --- |
-| `README.md` | 索引和约定 |
-| `00-architecture.md` | 立场、价值、原则和整体架构：先读它 |
-| `01`–`08` | 每篇一个主题：编程模型、写入路径、日志与快照、订阅与等待、读取侧与契约、模块、迁移、线上格式 |
-| `09-capability-parity.md` | 每项 9.x 能力的去向 |
-| `decisions.md` | 决策台账 |
-| `YYYY-MM-DD-<topic>-design.md` | 某个决定的设计、实施或审查的带日期记录，例如数据权限或契约类型的形状 |
-
-`00` 只写结论和理由；细节在各主题记录中，两者不一致时以主题记录为准，并在同一个改动中修正 `00`。每篇记录都注明它的日期、基线和状态：草案、已采纳、进行中、已实现或已被取代。
-
-## 决策台账 {#the-decision-ledger}
-
-Wow 10 的每个决定都只在 `decisions.md` 中记录一次，带一个编号，比如 `D6`，代码注释、记录和拉取请求引用这个编号，而不是重复论证。决定的状态是**已定**（带日期和决定人）、**待定**（带建议）、**待证据**（等待某个 spike 的结果）或**已撤销**（指明取代它的东西）。依赖某个待证据假设的工作，在证据到位之前不开始。决定确定之后，先更新台账，再更新它影响的记录。
-
-## 未完成的工作与评审发现 {#open-work-and-review-findings}
-
-记录解释为什么，不跟踪工作。工作现在在哪、还有什么未完成，都在 GitHub：
-
-- **里程碑**承载一次发布的范围：发布之前要关闭什么，之后接着做什么。没有里程碑的 open issue 是未排期的事项。
-- **issue** 承载每一条评审发现和每一件已决定、未排期的事项，一事一 issue，带领域和严重程度标签：它在代码中的位置、发生什么以及何时发生、还剩什么要做。发现先建 issue，再分派；修复的拉取请求注明它的 issue；处理完就关闭。
-
-因此该目录不放进度页、路线图和评审台账。
-
-## 什么时候需要记录 {#when-a-change-needs-a-record}
-
-- 跨 JVM 模块或跨仓库的决定，或者改变公开契约、线上或存储格式、模块边界的决定，要记录下来：决定写进台账，理由写进它所属的主题记录。
+- 先读[宪法](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/constitution.md)：目标、价值与十条条文，高于其他一切文档与代码。[准则](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/principles.md)说明每一条对代码的要求，[例外](https://github.com/Ahoo-Wang/Wow/blob/main/documentation/designs/exceptions.md)说明现在还守不住的。
 - 只关于单个 TypeScript 包或应用的设计，放在它旁边的 `docs/design/` 中。
-- 某个改动的计划、评审笔记或临时证据不进入仓库：由拉取请求保存。
+- 未完成的工作与评审发现是 [issue](https://github.com/Ahoo-Wang/Wow/issues)，不写进设计页。issue 怎么写、还没有代码的设计放在哪里，见 [CONTRIBUTING.md](https://github.com/Ahoo-Wang/Wow/blob/main/CONTRIBUTING.md)。
 
 [文档治理](./documentation)给出其他每类文档的归属。

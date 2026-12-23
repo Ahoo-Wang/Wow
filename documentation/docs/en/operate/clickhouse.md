@@ -243,12 +243,12 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `command_id`, `request_id`, `command_type` | The command that made the commit: its id, its idempotency key and its type |
 | `commit_time` | When it was committed, in UTC, to the millisecond |
 | `owner_id`, `space_id` | The scope of the aggregate after the commit, empty when none |
-| `deleted`, `access` | Whether the aggregate is deleted, and its access attributes at the commit as JSON text, the built-in `owner` and `space` among them: information only, never what authorizes a read |
+| `deleted`, `access` | Whether the aggregate is deleted, and its access attributes at the commit as JSON text, the built-in `owner` and `space` among them: information only in `_state_events`; in `_state` the access columns below are computed from it |
 | `correlation_id`, `causation_id` | The root command's id and the direct cause, empty for a command a caller sent directly |
 | `headers` | The request facts the command carried, leaving out `remote_ip` and `user_agent` by default (set `wow.clickhouse.sink.include-client-facts: true` to retain them for audit); `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
-| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of its schema; empty for an aggregate that publishes no state |
+| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape; empty for an aggregate that publishes no state |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes, and in one of `_state_events` written before the column was added |
 | `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |
@@ -259,7 +259,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 
 - **`replacing_order`**, read from `version`, `access_as_of` and `access_is_stamp`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, a stamp's over the commit's own; of two stamps as of one version, the one inserted last. So attributes of an earlier version never replace newer ones, whatever order the inserts arrive in.
 - **an access column per access attribute**, `access_<name>`, read from `access`: the built-in `owner` and `space` first, `Nullable(String)`, then each the aggregate declares, `Nullable(String)`, `Nullable(Int64)` or `Nullable(Bool)` by the attribute's type, or `Array(String)`, `Array(Int64)` or `Array(Bool)` for a multiple one. A row without the attribute has `NULL`, or an empty array. A declared attribute is never named `owner` or `space`, so no two columns share a name. A dataset bound to the aggregate reads its access policy's restriction from these columns ([Datasets](../guide/datasets)).
-- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`).
+- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`), named and typed as below.
 
 **`_state_flat`** is a view of `_state FINAL`: `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted` and `access`, then the flat columns:
 
@@ -271,7 +271,15 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | any other `number` | `Float64` |
 | `boolean` | `Bool` |
 
-A property that admits `null` is `Nullable`. Objects, arrays, references and compositions are not columns; read them from `state` with ClickHouse's JSON functions. A property named as a column `_state` has already, a stored one or an access column, takes the prefix `state_`, again while the name is still taken, as the sample's `version` does.
+A property that admits `null` is `Nullable`. In any other column, a property the state's JSON leaves out, as Jackson leaves out those of an unwrapped member that is `null`, reads as its type's empty value (`''`, `0`, `false`). The column follows the property's type, not how the schema spells it: a type written in place, a `$ref` to a shared definition such as an enumeration the module uses twice, a nullable reference and the properties of an unwrapped member (`@JsonUnwrapped`) all give the same columns. Objects, arrays and values of several types are not columns, nor is a union (`anyOf` or `oneOf` of more than one schema besides `null`), even when each of its schemas is of the same type; read them from `state` with ClickHouse's JSON functions.
+
+**A column's name** is its property's. It takes the prefix `state_` when the name is one of Wow's own, or would be without the `state_` it starts with:
+
+- a column `_state` has besides the flat ones: those listed above, and `replacing_order`;
+- a name that starts with `access_`, as an access attribute's column does;
+- a name that starts with `wow_`, as each column a later version of Wow adds to `_state` does.
+
+So `version` is `state_version`, as in the sample, `state_version` is `state_state_version`, `access_region` is `state_access_region`, and `state_note` keeps its name. Nothing else changes a name: adding a property or an access attribute renames no column.
 
 ## Delivered once, read once
 
@@ -538,20 +546,17 @@ Wow 9.x's BI sync also created a table of commands, `<ctx>_<agg>_command`, fille
 
 ## wow_catalog
 
-The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy, and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
+The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read a table whose aggregate has a policy under that policy ([Datasets](../data/datasets#define-a-dataset)), and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
 
 **A node whose sink feeds the analytics catalog runs a query engine.** Only a node with one knows the service's access policies: a sink on a node without it leaves `access` empty, which reads as a policy's, so no dataset of the catalog reads a table only such nodes write. With a query engine the row says `default` or `policy`.
 
 `writer` is the account that inserted a row. The constraint `writer_is_the_account` refuses an insert that states another, and `writer` is part of the table's key, so a row replaces only an earlier one of the same account. **Grant `INSERT` on `wow_catalog` to the sinks' accounts alone.** That grant is the boundary: the table does not guarantee the writer, and an account that holds it is as trusted as every writer the analytics catalog trusts. The catalog warns of other accounts that hold it, when it may read the grants ([The Analytics Catalog and Its Console](./analytics-catalog-console)).
 
-A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The rows the table holds already are not checked. ClickHouse does not change a key in place: the table keeps working, and the sink warns of it once per node, until you copy it into one with the key:
+A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The rows the table holds already are not checked. ClickHouse does not change a key in place: the table keeps working, and the sink warns of it once per node. Until the writer is in the key, a row another account inserts may replace a service's, so the grant above is all that guards it. What a pre-release stored is not carried over: to have the key, give the services a new database, in which each sink creates the table and writes its rows, and [fill its tables from the log](#rebuild-the-warehouse).
 
-1. Upgrade every node of every service whose sink writes to the database, and look at who wrote the rows: `SELECT writer, count() FROM <db>.wow_catalog GROUP BY writer`.
-2. Create `<db>.wow_catalog_new` by the statement above, without its `CONSTRAINT` line, with the engine your table has, and any column of your own.
-3. Copy the rows with their writers: `INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1`, without `FINAL`, which would leave out one account's row where another wrote the same, and where the columns are all of them, `written_at` and `writer` included. Leave out the rows of a writer you do not trust.
-4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`, then restart the services: each sink adds the constraint and appends its rows, those written during the copy among them. Drop `wow_catalog_new`.
+Do not drop the table to have it created again: the rows of tables no running sink keeps, such as a retired service's, are written by nobody again, and with them goes what they say of an access policy.
 
-Do not drop the table instead: the rows of tables no running sink keeps, such as a retired service's, are written by nobody again, and with them goes what they say of an access policy. On a cluster, keep one `ReplacingMergeTree` or `ReplicatedReplacingMergeTree` that the sinks and the analytics catalog both reach: the catalog does not read a `Distributed` one.
+On a cluster, keep one `ReplacingMergeTree` or `ReplicatedReplacingMergeTree` that the sinks and the analytics catalog both reach: the catalog does not read a `Distributed` one.
 
 ## Datasets
 

@@ -40,6 +40,8 @@ export const chartReadingZhCN = {
   'label.chart.gap.statistic-split':
     '拆分后每个值一条线，平均线与中位线只画在不拆分的图上。',
   'label.chart.gap.none-measured': '没有量到的值可算。',
+  'label.chart.gap.none-whole': '有值的几期都不完整。',
+  'label.chart.gap.too-few-whole': '完整的不足两期。',
   'label.chart.gap.statistic-not-additive':
     '这条线要把各点加起来，这些却是不同币种的金额。',
   'label.chart.axis.min-ignored':
@@ -94,8 +96,14 @@ export const chartReadingZhCN = {
   'label.chart.sentence.uncertain': '有的点没有数值',
   'label.chart.ongoing': '{period}（进行中）',
   'label.chart.ongoing.band': '进行中',
+  'label.chart.cut-period': '{period}（只含一段）',
+  'label.chart.cut-period.note': '{periods}只有一段在所选日期内',
+  'label.chart.cut-period.note-one': '{periods}只有一段在所选日期内',
   'label.chart.sentence.partial': '{periods}只取了其中一段，未计入。',
+  'label.chart.sentence.partial.several': '{periods}只取了其中一段，未计入。',
   'label.chart.sentence.unfinished': '{period}还没结束，未计入。',
+  'label.chart.sentence.unfinished.several': '{periods}还没结束，未计入。',
+  'label.chart.sentence.whole-one': '完整的只有{period}一期：{readings}。',
   'label.chart.sentence.trend-of': '{measure} {trend}',
   'label.chart.sentence.other-axis':
     '另一根轴上的 {measures}：最高 {high} {highValue}，最低 {low} {lowValue}。',

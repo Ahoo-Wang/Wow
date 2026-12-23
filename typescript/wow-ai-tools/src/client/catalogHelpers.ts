@@ -21,6 +21,12 @@ import type {
   ToolJsonValue,
   WowCatalogScope,
 } from '../core/contract.js';
+import { isPlainObject } from './descriptorValidation.js';
+import {
+  EXACT_NUMBER_FORMATS,
+  type HeldSchema,
+  heldSchemas,
+} from './manifestSchema.js';
 import type { ServiceRegistry } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject } from './types.js';
 
@@ -80,52 +86,52 @@ export function clampLimit(limit: number | undefined): number {
   return Math.max(1, Math.min(MAX_LIST_LIMIT, Math.trunc(limit)));
 }
 
+/**
+ * Where `schema`, its definitions written out, holds a number a double may
+ * not: `a.b`, `a[]` for each item, `a[1]` for the item at a position and
+ * `a{}` for each value of a map, as the Manifest's tools mark them.
+ */
 export function exactNumberPathsFromSchema(
   schema: ToolJsonValue,
-  prefix = '',
+  path = '',
   seen: Set<string> = new Set(),
 ): string[] {
-  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) {
-    return [];
-  }
-  const obj = schema as ToolJsonObject;
+  if (!isPlainObject(schema)) return [];
   const out: string[] = [];
-  const format = obj.format;
   if (
-    prefix !== '' &&
-    typeof format === 'string' &&
-    (format === 'int64' || format === 'bigint' || format === 'decimal') &&
-    !seen.has(prefix)
+    path !== '' &&
+    typeof schema.format === 'string' &&
+    EXACT_NUMBER_FORMATS.has(schema.format) &&
+    !seen.has(path)
   ) {
-    seen.add(prefix);
-    out.push(prefix);
+    seen.add(path);
+    out.push(path);
   }
-  const props = obj.properties;
-  if (props !== null && typeof props === 'object' && !Array.isArray(props)) {
-    for (const [key, propSchema] of Object.entries(props)) {
-      const next = prefix === '' ? key : `${prefix}.${key}`;
-      out.push(...exactNumberPathsFromSchema(propSchema, next, seen));
-    }
-  }
-  if (obj.items !== undefined) {
-    const itemPrefix = prefix === '' ? '[]' : `${prefix}[]`;
-    if (Array.isArray(obj.items)) {
-      for (const itemSchema of obj.items) {
-        out.push(...exactNumberPathsFromSchema(itemSchema, itemPrefix, seen));
-      }
-    } else {
-      out.push(...exactNumberPathsFromSchema(obj.items, itemPrefix, seen));
-    }
-  }
-  for (const unionKey of ['oneOf', 'anyOf', 'allOf'] as const) {
-    const branches = obj[unionKey];
-    if (Array.isArray(branches)) {
-      for (const branch of branches) {
-        out.push(...exactNumberPathsFromSchema(branch, prefix, seen));
-      }
-    }
+  for (const held of heldSchemas(schema)) {
+    out.push(
+      ...exactNumberPathsFromSchema(
+        held.schema as ToolJsonValue,
+        heldPath(path, held),
+        seen,
+      ),
+    );
   }
   return out;
+}
+
+function heldPath(path: string, { keyword, at }: HeldSchema): string {
+  switch (keyword) {
+    case 'properties':
+      return path === '' ? `${at}` : `${path}.${at}`;
+    case 'items':
+      return `${path}[]`;
+    case 'prefixItems':
+      return `${path}[${at}]`;
+    case 'additionalProperties':
+      return `${path}{}`;
+    default:
+      return path;
+  }
 }
 
 export function fitCommandSchemaPayload(

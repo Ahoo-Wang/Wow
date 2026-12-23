@@ -13,7 +13,7 @@ Requirements: Gradle (there is no Maven build), JDK 21, Kotlin with KSP, Spring 
 | `<svc>-server` | Spring Boot application, service beans | plugin `me.ahoo.wow.service`; domain, `wow-spring-boot`, a backend (`wow-postgres` or `wow-mongo`), optionally `wow-kafka`, `wow-clickhouse`, `wow-cosec` |
 
 - Apply the plugins by role, all of one version, which add `platform("me.ahoo.wow:wow-bom:<that version>")` so Wow dependencies take no version: `id("me.ahoo.wow")` on the domain module (KSP with `wow-compiler` unless `ksp` declares it, `wow-kernel`, the Manifest fragment), `id("me.ahoo.wow.api")` on the api module, which declares `wowContract(project(":<svc>-domain"))` and carries its contract and generated code, and `id("me.ahoo.wow.service")` on the server (the domain role on its own sources, the service's Manifest, the `integrationTest` suite, `checkWowManifest` against `manifest/baseline.json` in `check`, `updateWowManifestBaseline` to rewrite it). A single-module service applies `me.ahoo.wow.service` alone. The domain's `wow { }` block: `context`, `contractPackage` (the package of the generated contract, required once the module has a context), `service` (the service hosting its contexts, named in its contract; the server's Manifest takes the name its contexts' contracts agree on, else the server's project path), `schemaOverrides`; the service's adds `manifestBaseline`.
-- The domain and service plugins fail a module without the Kotlin JVM plugin (a Java domain applies `kotlin("jvm")` too). No plugin configures another project, so the build may use Gradle's isolated projects.
+- The domain and service plugins fail a module without the Kotlin JVM plugin. No plugin configures another project, so the build may use Gradle's isolated projects.
 - A Jackson type that is not written as an object (a custom serializer, `@JsonValue`) needs its schema in `schemaOverrides`, or the build fails rather than guess.
 - Reactor return types in handlers need `wow-reactor` on the class path, or compilation fails.
 
@@ -31,7 +31,7 @@ Requirements: Gradle (there is no Maven build), JDK 21, Kotlin with KSP, Spring 
 - `wow.service` (or `spring.application.name`): the service's name.
 - `wow.backend`: `auto` (the default: PostgreSQL or MongoDB by the application's `DataSource` or `MongoClient` bean, refusing to start without either outside a development profile, whatever address the node binds), `memory`, `postgres`, `mongo`. PostgreSQL needs a `DataSource` bean; MongoDB a sync `MongoClient` bean on a replica set; memory is one node, and its snapshot queries are served while `wow.query.memory.enabled` (on by default).
 - `wow.internal.port` (9090), `wow.internal.host`. The internal port carries no authentication: keep it on the platform's network, behind a NetworkPolicy, where only the service's own nodes and its trusted peers reach it.
-- `wow.log.partitions` (64; a power of two dividing 4096): set once, before the log holds entries.
+- `wow.log.partitions` (64; a power of two dividing 4096): set once, before the log is created.
 - `wow.routing`, `wow.wait.default-timeout`, `wow.subscriptions.[<context>.<name>].start` (a subscription by its context and name), `wow.subscription.retry.*`, `wow.subscription.parked.*`, `wow.aggregates.[<context>.<aggregate>].tenant`.
 - `wow.kafka.bootstrap-servers`, `wow.kafka.command-intake.enabled` (`cross-context.md`); `wow.transport` for local runs without Kafka.
 - `wow.http.ops.enabled`, `wow.ops.webhook.*`, `wow.ops.publish.enabled` (`processes.md`).

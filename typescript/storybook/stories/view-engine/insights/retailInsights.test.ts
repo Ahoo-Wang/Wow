@@ -20,10 +20,8 @@ import {
   ephemeralViewStore,
   validateDefinition,
 } from '@ahoo-wang/wow-view-engine';
-import {
-  FakeInsightsServer,
-  findDeveloperJargon,
-} from './fakeInsightsServer.js';
+import { findDeveloperJargon } from './developerJargon.js';
+import { FakeInsightsServer } from './fakeInsightsServer.js';
 import {
   RETAIL_DATASET_IDS,
   SCOPED_SALES_ACCESS,
@@ -46,7 +44,6 @@ describe('retail insights data and wire server', () => {
         expect(entry.title).toBeTruthy();
         expect(entry.description).toBeTruthy();
         expect(entry.tags?.length).toBeGreaterThan(0);
-        expect(entry.actionsPath).toMatch(/\/actions$/);
       }
     }
 
@@ -57,49 +54,6 @@ describe('retail insights data and wire server', () => {
     expect(refundTag.datasets.map(e => e.name)).toEqual([
       RETAIL_DATASET_IDS.REFUND_ATTRIBUTION,
     ]);
-  });
-
-  it('serves relative action discovery, live state preview (no statePath), and state-mutating commands', async () => {
-    const server = new FakeInsightsServer();
-    const { datasets: entries } = await server.datasetClient.list();
-    const sales = entries.find(
-      e => e.name === RETAIL_DATASET_IDS.SALES_PANORAMA,
-    )!;
-
-    const actionsResult = await server.actionsClient.list(sales);
-    expect(actionsResult.notModified).toBe(false);
-    if (!actionsResult.notModified) {
-      expect(actionsResult.actions.fields.map(f => f.field)).toEqual([
-        'order_no',
-        'customer_id',
-        'product_id',
-      ]);
-      for (const field of actionsResult.actions.fields) {
-        expect(field.statePreview).toBe(true);
-        expect('statePath' in field).toBe(false);
-      }
-    }
-
-    const before = (await server.actionsClient.readState(sales, 'order_no', {
-      id: 'ORD-20260925-01',
-      tenantId: 'qimu-retail',
-    })) as unknown as Record<string, unknown>;
-    expect(before['当前状态']).toBe('待发货');
-
-    await server.actionsClient.send(sales, 'order_no', 'ship', {
-      target: { id: 'ORD-20260925-01', tenantId: 'qimu-retail' },
-      body: { carrier: '顺丰速运' },
-    });
-
-    const after = (await server.actionsClient.readState(sales, 'order_no', {
-      id: 'ORD-20260925-01',
-      tenantId: 'qimu-retail',
-    })) as unknown as Record<string, unknown>;
-    expect(after['当前状态']).toBe('已发货');
-    expect(server.getExecutedActions()).toHaveLength(1);
-    expect(server.getExecutedActions()[0]?.summary).toContain(
-      'ORD-20260925-01',
-    );
   });
 
   it('simulates 403 forbidden, 409 unavailable, scoped access, and version bumps', async () => {

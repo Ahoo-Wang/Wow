@@ -34,10 +34,11 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
-import me.ahoo.wow.runtime.admission.CallerRefusal
+import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
@@ -57,6 +58,8 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.runtime.wait.toError
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
@@ -73,7 +76,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The command intake of one bounded [context]: the subscription [NAME] of its
  * command topic, run by the owners of the context's log partitions, each over the command partition of the same
- * number, so a command is executed where its aggregate's log partition is owned, with no forwarding.
+ * number, so a command is executed where its aggregate's log partition is owned, mostly with no forwarding: a creation
+ * sent without an id, and a command to a type of a fixed tenant, get their aggregate's partition only here and may be
+ * forwarded to its owner.
  *
  * Before a command runs, in this order, the first step that refuses answering it as 2 says below, before any aggregate
  * decides it and with nothing appended:
@@ -120,11 +125,11 @@ import kotlin.time.Duration.Companion.seconds
  *    state it was rejected on. A commit that reaches the aggregate another way is not held: a request at the port for
  *    a type not routed through the topic, a command a saga or a timer of this service derives in process, a forward
  *    from another node; a command read again after one is decided on the state it finds, as a command sent again is.
- *    The next command waits so after one that changed nothing too, and after one refused or failed before any
- *    aggregate decided it.
+ *    The next command waits so after one that changed nothing too, and after one refused before any aggregate
+ *    decided it.
  * 3. **Technical failures** throw: a contended or unknown outcome, an executor that is closing, a store that is down,
- *    a receipt the broker does not acknowledge. The subscription retries them, then parks the aggregate in the
- *    context's failure ledger under [NAME], at the command's offset
+ *    a receipt the broker does not acknowledge, an authorizer that gives no answer. The subscription retries them,
+ *    then parks the aggregate in the context's failure ledger under [NAME], at the command's offset
  *    ([me.ahoo.wow.spi.ledger.ParkedAggregate.fromPosition]); its later commands wait until it is retried or skipped.
  *    The wait of the command it parked, and of each command held behind it, ends FAILED parked ([parked], [held]).
  *    A receipt the broker does not acknowledge is told apart by whether the broker answers the node ([sendReceipt]):
@@ -145,8 +150,10 @@ import kotlin.time.Duration.Companion.seconds
  * (`@InternalCommand`), decided from its command type before anything else (#7676). A marked one is then held to the
  * service's platform roles (#7786), a command that carries a caller admitted by this node's tenant policy and reserved
  * targets, as its port admits that caller, and a marked one authorized by this node's authorizer
- * ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of any is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
- * request alone, FAILED through its wait ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
+ * ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of any is answered the same way, with
+ * its own code and words, before the body is read. An authorizer that fails gives no answer
+ * ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then parked, never settled. A
+ * command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
  * committed without what it gave. So is one whose fields the command or its caller refuse, a negative expected
@@ -195,6 +202,7 @@ class CommandIntake internal constructor(
      * topic: an action sent before it first ran is not run long after, on an entry parked again since.
      */
     private val ledgerOnly: Boolean = false,
+    private val observer: Observer = Observer.NONE,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val producer: TopicProducer = requireNotNull(topics.producer) { "An intake sends receipts." }
@@ -213,7 +221,7 @@ class CommandIntake internal constructor(
     /**
      * Executes [wire] with [wait] and settles its outcome, or throws a technical failure. It answers
      * [HandledEntry.UNRECORDED] when the command ended with nothing in the log that holds its outcome (#7803): a
-     * rejection with no events, a command that changed nothing, a refusal or a failure before any aggregate decided it,
+     * rejection with no events, a command that changed nothing, a refusal before any aggregate decided it,
      * or an outcome this node did not see; its aggregate's next command on the topic then waits until the checkpoint is
      * stored past it, so the command is never decided again behind a later command of the topic. [at] is where the
      * record is in the topic, which a refusal that answers nothing names ([refuse]).
@@ -234,7 +242,7 @@ class CommandIntake internal constructor(
             ?: return unhandled(wire, wait, at, "${wire.ref.type} has no command type ${wire.type}.")
         // A caller's request is admitted as this node's port admits it, by its own policy (#7676), and one a relaying
         // node marked is authorized by this node's authorizer (#7739): before its body is read.
-        admission.callerRefusalOf(model, type, wire)?.let { return answer(wire, wait, at, it) }
+        refusedCaller(model, type, wire, wait, at)?.let { return it }
         val received = when (val read = ClusterCodec.command(type, wire)) {
             is WireCommand.Of -> sanitizeDecidedAt(wire, read.command)
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave. So
@@ -264,13 +272,34 @@ class CommandIntake internal constructor(
         return handledOf(settlement)
     }
 
+    /**
+     * [refuse]s [wire], of [type] of [model], when this node does not admit its caller
+     * ([ServiceCommandAdmission.callerRefusalOf]); null when it does. An authorizer that gives no answer refuses nothing:
+     * its failure is thrown, to be retried and then parked, but of a record with a blank id, which is refused anyway.
+     */
+    private suspend fun refusedCaller(
+        model: AggregateModel<*>,
+        type: CommandType,
+        wire: CommandWire,
+        wait: WaitContext?,
+        at: LogPosition?,
+    ): HandledEntry? {
+        val refusal = try {
+            admission.callerRefusalOf(model, type, wire)
+        } catch (failed: AuthorizerFailedException) {
+            if (wire.id.isNotBlank()) throw failed
+            return refuse(wire, wait, at, ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, "Its id is blank."), failed)
+        }
+        return refusal?.let { refuse(wire, wait, at, it) }
+    }
+
     // A relayed caller request never carries a decision clock override.
     private fun sanitizeDecidedAt(wire: CommandWire, command: Command<*>): Command<*> =
         if (wire.relayed && command.decidedAt != null) command.copyWith(decidedAt = null) else command
 
-    /** Runs the `wow.ledger.*` record [wire]: its refusal is answered, unless its id is blank ([unkeyed], #8133). */
+    /** Runs the `wow.ledger.*` record [wire]: its refusal is settled as any other's ([settleRefused], #8133). */
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
-        ledger.execute(wire)?.let { if (unkeyed(wire, at, it) == null) reply(wire, it, null) }
+        ledger.execute(wire)?.let { settleRefused(wire, at, it) { reply(wire, it, null) } }
     }
 
     /**
@@ -306,77 +335,48 @@ class CommandIntake internal constructor(
 
     /**
      * Refuses [wire] with [error] before any aggregate decides it, as [unhandled] says: the waiting node is signalled
-     * the rejection while the wait lasts, and the receipt goes where [wire] says. Nothing holds the refusal: a handling
-     * of [wire] again decides it again ([HandledEntry.UNRECORDED]). A record with a blank id is [unkeyed]: settled
-     * with nothing answered.
+     * the rejection while the wait lasts, and the receipt goes where [wire] says ([settleRefused]). Nothing holds the
+     * refusal: a handling of [wire] again decides it again ([HandledEntry.UNRECORDED]).
      */
     private suspend fun refuse(
         wire: CommandWire,
         wait: WaitContext?,
         at: LogPosition?,
         error: ErrorInfo,
-    ): HandledEntry {
-        unkeyed(wire, at, error)?.let { return it }
+        cause: Throwable? = null,
+    ): HandledEntry = settleRefused(wire, at, error, cause) {
         logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code} ${error.message}" }
-        wait?.takeUnless {
-            it.expiredAt(
-                clock.millis()
-            )
-        }?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
+        wait?.takeUnless { it.expiredAt(clock.millis()) }
+            ?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
         reply(wire, error, null)
-        return HandledEntry.UNRECORDED
     }
 
     /**
-     * Answers [refusal] of [wire]: a refusal as [refuse] does. A failure of its authorizer ([CallerRefusal.failed],
-     * #7739) fails that request alone, as [ServiceCommandAdmission.callerRefusalOf] says: the entry is settled, so
-     * nothing is retried, paused or parked and the aggregate's later commands go on, once the checkpoint is past it; the waiting node is signalled
-     * FAILED at the command's COMMITTED hop while the wait lasts, with the refusal's code, the cause logged at WARN; no
-     * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers a store's outage
-     * of its authorizer with the same code, and any other failure of it as an unexpected error, a 500 with no Wow code
-     * (or an application mapper's), where this one is `wow.command.failed`; and it answers at admission, before
-     * anything is accepted, so its caller whose plan ends at ACCEPTED sees the failure, where this one's does not.
-     * Nothing holds the failure either ([HandledEntry.UNRECORDED]).
+     * Settles [wire], refused with [error]: [answer]s it, then observes the refusal, found from outside whether or not
+     * anybody waited (#10327): last, as a refusal whose answer fails is not settled but retried, then parked.
+     *
+     * A record with a blank id is not answered (#8089): a result and a receipt name their command, so neither can be
+     * built. One WARN line names where it is ([at]), the blank field and the refusal's code, never a value of it
+     * (#7658), with the authorizer's failure as its [cause] when it gave no answer. A blank request id alone is
+     * answered as any refusal is: neither the result nor the receipt holds it.
      */
-    private suspend fun answer(
-        wire: CommandWire,
-        wait: WaitContext?,
-        at: LogPosition?,
-        refusal: CallerRefusal,
-    ): HandledEntry {
-        val cause = refusal.cause ?: return refuse(wire, wait, at, refusal.error)
-        val error = refusal.error
-        unkeyed(wire, at, error, cause)?.let { return it }
-        logger.warn(cause) {
-            "Command ${wire.id} (${wire.type}) on ${wire.ref} failed before it ran: ${error.code} ${error.message}"
-        }
-        wait?.takeUnless { it.expiredAt(clock.millis()) }?.let {
-            coordinator.signal(it, unhandledResult(wire, it, error).copyWith(status = CommandResult.Status.FAILED))
-        }
-        return HandledEntry.UNRECORDED
-    }
-
-    /**
-     * [HandledEntry.UNRECORDED] for [wire] refused with [error] when its id is blank (#8089), else null: a result and a
-     * receipt name their command, so neither can be built, and nothing is answered; the record is settled, and its
-     * aggregate's later commands go on. One WARN line names where it is ([at]), the blank field and the refusal's code,
-     * never a value of the record (#7658), with the authorizer's failure as its [cause] when that is the refusal. A
-     * blank request id alone is answered as any refusal is: neither the result nor the receipt holds it.
-     */
-    private fun unkeyed(
+    private suspend fun settleRefused(
         wire: CommandWire,
         at: LogPosition?,
         error: ErrorInfo,
         cause: Throwable? = null,
-    ): HandledEntry? {
+        answer: suspend () -> Unit,
+    ): HandledEntry {
         if (wire.id.isNotBlank()) {
-            return null
+            answer()
+        } else {
+            val where = at?.let { "offset ${it.sequence - 1} of partition ${it.partition} of " }.orEmpty() +
+                topics.commandsOf(context)
+            logger.warn(cause) {
+                "Settling the command record at $where with nothing answered: its id is blank, refused as ${error.code}."
+            }
         }
-        val where = at?.let { "offset ${it.sequence - 1} of partition ${it.partition} of " }.orEmpty() +
-            topics.commandsOf(context)
-        logger.warn(cause) {
-            "Settling the command record at $where with nothing answered: its id is blank, refused as ${error.code}."
-        }
+        observer.observed(ObservedEvent.Refused(wire.ref.type, error.code))
         return HandledEntry.UNRECORDED
     }
 
