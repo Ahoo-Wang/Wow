@@ -68,8 +68,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
  * The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix parameters and the
  * internal port's headers are refused as on every public route. No route of these reads a query parameter or
- * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation and a `Wow-Scope` only
- * when it does not parse (#7528).
+ * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation (#7528,
+ * [OperatorRequests]).
  */
 @InternalWowApi
 fun subscriptionRoutes(
@@ -82,11 +82,11 @@ fun subscriptionRoutes(
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
-    val authenticator = Authenticator.public(callerResolver, statuses, options)
+    val requests = OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses)
     return coRouter {
         GET(OpsPaths.SUBSCRIPTIONS) { request ->
             problems.answering {
-                authorize(request, authenticator, authorizer, statuses)
+                authorize(request, requests, authorizer, statuses)
                 val view = sampler.node.subscriptionsView(sampler.latest, sampler.maxParked)
                 ServerResponse.ok().contentType(
                     MediaType.APPLICATION_JSON
@@ -101,11 +101,11 @@ private const val ROUTE = "ops.subscriptions"
 
 private suspend fun authorize(
     request: ServerRequest,
-    authenticator: Authenticator,
+    requests: OperatorRequests,
     authorizer: ServiceRouteAuthorizer,
     statuses: ErrorStatuses,
 ) {
-    val caller = authenticator.authenticate(request)
+    val caller = requests.caller(request)
     statuses.refuseConfined(caller, "read the node's subscriptions")
     val action = RouteAction(
         CommandRoutes.RESERVED_CONTEXT,

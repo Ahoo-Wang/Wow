@@ -29,16 +29,13 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
-import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.problem.answering
-import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -58,7 +55,6 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
-import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import java.util.Base64
 import kotlin.time.Duration
@@ -108,8 +104,8 @@ import kotlin.time.Duration
  * problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
  * The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix parameters and the
  * internal port's headers are refused as on every public route. No route of these reads a query parameter or
- * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation and a `Wow-Scope` only
- * when it does not parse (#7528).
+ * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation (#7528). A member of the
+ * body the route does not take is refused too, 400 `wow.command.malformed`, and nothing changes ([OperatorRequests]).
  */
 @InternalWowApi
 fun parkedRoutes(
@@ -125,7 +121,7 @@ fun parkedRoutes(
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ParkedHandler(
         ops,
-        Authenticator.public(callerResolver, statuses, options),
+        OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
         jobScopeOf,
@@ -227,20 +223,19 @@ private fun refusedWithoutAuthorizer(action: String): String =
 private const val SUBSCRIPTION = "subscription"
 private const val CONTEXT = "context"
 private const val AGGREGATE = "aggregate"
-private const val TENANT = "tenantId"
+private const val TENANT = OperatorRequests.TENANT
 private const val ID = "id"
 private const val FAILED_AT = "failedAt"
 
 private class ParkedHandler(
     private val ops: ParkedOps,
-    private val authenticator: Authenticator,
+    private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
     private val statuses: ErrorStatuses,
     private val jobScopeOf: (context: String, job: String) -> JobScope?,
 ) {
     suspend fun list(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, LIST_MEMBERS)
         val subscription = textOf(body, OpsPaths.SUBSCRIPTION)?.takeIf { it.isNotBlank() }?.let(::subscriptionOf)
         val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }?.let(::cursorOf)
         val limit = body.get(OpsPaths.LIMIT)?.takeUnless { it.isNull }?.let { value ->
@@ -263,8 +258,8 @@ private class ParkedHandler(
     }
 
     suspend fun get(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val (subscription, ref) = authorized(caller, body(request), OpsPaths.READ)
+        val (caller, body) = requests.read(request, ENTRY_MEMBERS)
+        val (subscription, ref) = authorized(caller, body, OpsPaths.READ)
         return ok(viewOf(ops.get(subscription, ref) ?: throw notParked(subscription, ref)))
     }
 
@@ -291,8 +286,7 @@ private class ParkedHandler(
         command: String,
         action: suspend (SubscriptionId, AggregateRef, Long?) -> ParkedOps.Outcome,
     ): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, ACT_MEMBERS)
         val (subscription, ref) = authorized(caller, body, command)
         val failedAt = failedAtOf(body)
         val outcome = action(subscription, ref, failedAt)
@@ -311,8 +305,7 @@ private class ParkedHandler(
     }
 
     suspend fun markRecoverable(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, MARK_MEMBERS)
         val (subscription, ref) = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
         val failedAt = failedAtOf(body)
         val view = ops.markRecoverable(subscription, ref, recoverableOf(body), failedAt)
@@ -347,8 +340,7 @@ private class ParkedHandler(
     }
 
     suspend fun applyRetrySpec(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, SPEC_MEMBERS)
         val (subscription, ref) = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
         val current = ops.get(subscription, ref)?.spec ?: throw notParked(subscription, ref)
         val failedAt = failedAtOf(body)
@@ -372,8 +364,6 @@ private class ParkedHandler(
             throw badRequest(invalid.message ?: "Not a retry spec.")
         }
     }
-
-    private suspend fun authenticate(request: ServerRequest): Caller = authenticator.authenticate(request)
 
     /** The entry [body] names, once [command] on its aggregate is authorized for [caller]. */
     private suspend fun authorized(
@@ -419,20 +409,6 @@ private class ParkedHandler(
 
     /** Whether this caller sees the entry of [ref]: one of a tenant it reaches ([TenantPolicy.reaches]). */
     private fun Caller.sees(ref: AggregateRef): Boolean = TenantPolicy.reaches(this, ref.tenantId)
-
-    private suspend fun body(request: ServerRequest): JsonNode {
-        Negotiation.checkJsonBody(request, "The body", typeRequired = true)
-        val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
-        val node = try {
-            HttpJson.failures.requestReader.readTree(bytes)
-        } catch (malformed: JacksonException) {
-            throw badRequest(malformed.describe("The body", bytes))
-        }
-        if (!node.isObject) {
-            throw badRequest("The body is a JSON object.")
-        }
-        return node
-    }
 
     /** [body]'s member [name], a string; null when it has none. */
     private fun textOf(body: JsonNode, name: String): String? {
@@ -491,7 +467,12 @@ private class ParkedHandler(
         const val MAX_RETRIES = "maxRetries"
         const val INITIAL_BACKOFF = "initialBackoff"
         const val CLAIM_TTL = "claimTtl"
-        val EMPTY: JsonNode = HttpJson.mapper.createObjectNode()
+
+        val LIST_MEMBERS = setOf(OpsPaths.SUBSCRIPTION, OpsPaths.AFTER, OpsPaths.LIMIT)
+        val ENTRY_MEMBERS = setOf(SUBSCRIPTION, CONTEXT, AGGREGATE, TENANT, ID)
+        val ACT_MEMBERS = ENTRY_MEMBERS + FAILED_AT
+        val MARK_MEMBERS = ACT_MEMBERS + RECOVERABLE
+        val SPEC_MEMBERS = ACT_MEMBERS + MAX_RETRIES + INITIAL_BACKOFF + CLAIM_TTL
     }
 }
 

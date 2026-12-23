@@ -174,8 +174,8 @@ class PublicRouteParametersTest {
     }
 
     /**
-     * A target the caller may not name: a route that reads `Wow-Scope` refuses it, and one that answers as without the
-     * header has dropped it, which only a route whose answer is the same in every scope may do.
+     * A target the caller may not name: a route that reads `Wow-Scope` refuses it, and one that answers 200 as without
+     * the header has dropped it, which only a route whose answer is the same in every scope may do.
      */
     @Test
     fun `every public route should read a Wow-Scope that parses, refuse it, or be one the reference names`() {
@@ -183,7 +183,7 @@ class PublicRouteParametersTest {
             .filterNot { (_, route) -> route.second.endsWith("/**") }
             .map { (routes, route) ->
                 val answer = send(routes, route, "", mapOf(WowHeaders.SCOPE to "tenant=\"elsewhere\""))
-                Triple(route, answer, send(routes, route, "").told() == answer.told())
+                Triple(route, answer, answer.status == 200 && send(routes, route, "").told() == answer.told())
             }
         val dropped = answers.filter { (_, _, same) -> same }.map { (route, _, _) -> route }.toSet()
         dropped.assert().containsExactlyInAnyOrder(
