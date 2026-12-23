@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.runtime.source.TopicBeginnings
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.PassedOverMessage
 import me.ahoo.wow.runtime.subscription.SourcedEntry
@@ -59,8 +60,8 @@ import me.ahoo.wow.spi.transport.SourceMessage
  *   is passed over, the checkpoint moving past it.
  * - [repeats] is false: a copy of a command is not decided twice by the kernel (its request id), and a copy of a
  *   receipt is dropped by its command id, so the subscriptions need not drop copies themselves.
- * - A subscription starts at the beginning of the topic, or at its end; a start at an instant cannot be searched
- *   for (the messages carry no commit time) and starts at the beginning.
+ * - A subscription starts at the beginning of the topic, the first offset retained ([TopicBeginnings]), or at its end;
+ *   a start at an instant cannot be searched for (the messages carry no commit time) and starts at the beginning.
  */
 internal class MessageEntries private constructor(
     override val topic: String,
@@ -88,6 +89,8 @@ internal class MessageEntries private constructor(
         val message: Any,
     )
 
+    private val beginnings = TopicBeginnings(topic, source, observer)
+
     override val name: String get() = "topic $topic"
 
     override fun requirePartition(partition: Int) =
@@ -98,7 +101,7 @@ internal class MessageEntries private constructor(
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.End -> source.offsets(topic, partition).end
-        else -> 0L
+        else -> beginnings.checkpointIn(partition)
     }
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end

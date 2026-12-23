@@ -70,7 +70,7 @@ class TopicBeginningsTest {
     private val checkpoints = InMemoryCheckpointStore()
     private val observed = CopyOnWriteArrayList<ObservedEvent>()
 
-    /** The offsets handled, in order. */
+    /** The offsets handled: of different aggregates, so in any order. */
     private val handled = CopyOnWriteArrayList<Long>()
     private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
 
@@ -210,7 +210,7 @@ class TopicBeginningsTest {
         send(read, 1)
         eventually { checkpoint() == 6L }
 
-        handled.assert().containsExactly(3L, 4L, 5L)
+        handled.assert().containsExactlyInAnyOrder(3L, 4L, 5L)
         source.gaps.assert().isEmpty()
         observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
     }
@@ -265,7 +265,7 @@ class TopicBeginningsTest {
             eventually { source.gaps.size >= 3 }
 
             source.gaps.toSet().assert().containsExactly(2L)
-            handled.assert().containsExactly(0L, 1L)
+            handled.assert().containsExactlyInAnyOrder(0L, 1L)
             checkpoint().assert().isEqualTo(2L)
         }
 

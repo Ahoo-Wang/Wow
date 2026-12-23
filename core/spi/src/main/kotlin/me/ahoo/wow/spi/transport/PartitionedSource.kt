@@ -98,8 +98,8 @@ class PartitionOffsets @InternalWowApi constructor(val start: Long, val end: Lon
  * - [partitionOf] is the partition a message keyed `key` lands in, as the [TopicProducer] of the same broker picks it
  *   for a message sent without a partition: a command receipt. A state event names its partition instead
  *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]).
- * - [offsets] are what a partition holds now: where a subscription that starts from the end starts, and whether an
- *   offset is still retained.
+ * - [offsets] are what a partition holds now: where a subscription that starts from the beginning or from the end
+ *   starts, and whether an offset is still retained.
  * - [read] emits the messages of one partition with an offset at or after `from`, in offset order. A message that is
  *   no longer retained is skipped, so the first one emitted may be later than `from`; offsets may also have gaps
  *   within a partition. The flow does not complete: after the messages written so far it waits for new ones, until

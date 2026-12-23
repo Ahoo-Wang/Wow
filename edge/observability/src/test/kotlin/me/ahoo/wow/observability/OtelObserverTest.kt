@@ -328,6 +328,7 @@ class OtelObserverTest {
                 ObservedEvent.TailRead(SALES, 3, ObservedEvent.TailRead.Reason.GAP),
                 ObservedEvent.Undecodable("orders", 0, 7, parked = true),
                 ObservedEvent.OffsetGap("orders", 0),
+                TrimmedStart("orders", 1, 7),
             ).forEach(observer::observed)
             telemetry.meters.find(WowMetrics.OFFSET_GAPS.name).tags(WowMetrics.OFFSET_GAPS.tagsOf("orders")).counter()!!
                 .count().assert().isEqualTo(1.0)
@@ -350,6 +351,7 @@ class OtelObserverTest {
                 "wow.subscription.offset.gaps",
                 "wow.subscription.paused.notices",
                 "wow.subscription.throttled.notices",
+                "wow.subscription.trimmed.starts",
                 "wow.subscription.undecodable.messages",
                 "wow.timer.delay",
                 "wow.wait.signal.drops",

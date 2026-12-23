@@ -485,7 +485,9 @@ class TopicSubscriptions internal constructor(
      * Saves, for every subscription, a first checkpoint at the beginning of each of the [added] partitions where it
      * has none: whichever node then starts one reads it from its beginning, whatever the subscription's start, since it
      * holds nothing of the history the start was about. A checkpoint saved there already, by a node that saw the growth
-     * first and read on, is not moved back ([CheckpointStore.save]). Retried until it is stored, as a join is.
+     * first and read on, is not moved back ([CheckpointStore.save]). It is 0, not the first offset retained as for a
+     * subscription new to the topic ([TopicBeginnings]): these were reading it, so what was deleted from an added
+     * partition meanwhile is lost to them, an offset gap. Retried until it is stored, as a join is.
      */
     private suspend fun startAddedAtBeginning(added: IntRange, incarnation: String?) {
         val first = subscriptions.flatMap { subscription -> added.map { Checkpoint.of(subscription.name, it, 0L) } }

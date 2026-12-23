@@ -276,7 +276,7 @@ class KafkaSourcedSubscriptionTest {
             val first = start("node-1", topic, admin = topicAdmin)
             val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
             eventually { checkpoints.load(group, BOARD, 0) == 5L }
-            handled.map { it.second }.assert().containsExactly(refs[3], refs[4])
+            handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
             started.last().second.offsetGaps.assert().isZero()
             first.stop()
 
