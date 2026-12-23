@@ -12,17 +12,11 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import {
-  rowCurrency,
-  type AnalysisColumnView,
-  type AnalysisProjection,
+import type {
+  AnalysisColumnView,
+  AnalysisProjection,
 } from '../../analysis/index.js';
-import { analysisCellValue } from '../../analysis/chartRows.js';
-import {
-  isExactNumberText,
-  type Issue,
-  type RecordData,
-} from '../../model/index.js';
+import type { Issue, RecordData } from '../../model/index.js';
 import {
   writeCsv,
   type CsvCell,
@@ -31,6 +25,7 @@ import {
 import { toIssue } from '../../runtime/failure/issues.js';
 import { reportViewFailure } from '../../runtime/failure/failures.js';
 import type { ViewRuntime } from '../../runtime/index.js';
+import { fileCells, fileLabels } from '../../runtime/viewFile.js';
 import {
   useFilterEditor,
   useViewRuntime,
@@ -40,7 +35,6 @@ import {
 import { columnTitle } from '../kit/display.js';
 import { type DisplayContext } from '../../runtime/reading/display.js';
 import { isoDay } from '../kit/displayTime.js';
-import { currencyCsvText } from '../../runtime/reading/currency.js';
 import { downloadFile, fileName } from '../kit/download.js';
 import type { ExportWindowOptions } from '../kit/ExportDialog.js';
 import {
@@ -97,34 +91,15 @@ export function analysisFile(
   // written while a label resolved for a numeric id or code is neutralized.
   //
   // Money the source's semantics format (`numeric`) is written as the number
-  // it is, its currency in a column of its own beside it — the one it is
-  // in, or 「多种货币」 where a group's records are in several and there is
-  // no amount (`currencyCsvText`); a spreadsheet can add the one up and
-  // tell the other apart.
+  // it is, its currency in a column of its own beside it (`fileCells`).
   const read = (row: RecordData): CsvCell[] =>
-    columns.flatMap(column => {
-      const value = analysisCellValue(row, column.alias);
-      const currency = rowCurrency(row, column);
-      const cell: CsvCell =
-        column.numeric === undefined
-          ? analysisCsvCell(value, column, messages, display, row)
-          : typeof value === 'number'
-            ? {
-                value,
-                text: Number.isFinite(value) ? String(value) : '',
-                numeric: true,
-              }
-            : // No amount where the records mix currencies: the column
-              // beside it says so, and this one stays a column of numbers.
-              currency?.type === 'mixed'
-              ? { value, text: '', numeric: false }
-              : isExactNumberText(value)
-                ? { value, text: value, numeric: true }
-                : analysisCsvCell(value, column, messages, display, row);
-      if (column.numeric?.type !== 'money') return [cell];
-      const code = currencyCsvText(column.numeric, currency, messages);
-      return [cell, { value: code, text: code, numeric: false }];
-    });
+    columns.flatMap(column =>
+      fileCells(row, column, {
+        words: messages,
+        cell: (value, of, from) =>
+          analysisCsvCell(value, of, messages, display, from),
+      }),
+    );
   const cells = view.rows.map(read);
   if (view.totals) {
     const totals = read(view.totals);
@@ -139,19 +114,11 @@ export function analysisFile(
     }
     cells.push(totals);
   }
-  const header = columns.flatMap(column => {
-    const label = columnTitle(column, messages);
-    return column.numeric?.type === 'money'
-      ? [
-          { label },
-          {
-            label: messages.label('label.export.currency-column', {
-              field: label,
-            }),
-          },
-        ]
-      : [{ label }];
-  });
+  const header = columns.flatMap(column =>
+    fileLabels(columnTitle(column, messages), column, messages).map(label => ({
+      label,
+    })),
+  );
   // Handed over already read, so the writer escapes and never reads: a row
   // is its cells by position, whatever the aliases are called.
   const text = writeCsv(

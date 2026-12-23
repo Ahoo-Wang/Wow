@@ -80,6 +80,120 @@ class ProblemsTest {
         }
     }
 
+    private data class GatewayRow(
+        val name: String,
+        val status: Int,
+        val body: String,
+        val code: String?,
+        val retry: RetryAdvice,
+        val again: Boolean,
+    )
+
+    private val gatewayRows = listOf(
+        GatewayRow(
+            "a gateway's 502 with a code of its own",
+            502,
+            """{"status":502,"code":"BAD_GATEWAY","message":"upstream reset"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "the same without a status",
+            502,
+            """{"code":"BAD_GATEWAY"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "a gateway's 503 with a code of its own",
+            503,
+            """{"status":503,"code":"NO_UPSTREAM"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "a gateway's 429 with a code of its own",
+            429,
+            """{"code":"TOO_MANY"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "a gateway's 403 with a code of its own",
+            403,
+            """{"status":403,"code":"BLOCKED"}""",
+            "BLOCKED",
+            RetryAdvice.NONE,
+            false,
+        ),
+        GatewayRow(
+            "a domain's 503",
+            503,
+            """{"status":503,"code":"shop.cart.busy","retry":"none"}""",
+            "shop.cart.busy",
+            RetryAdvice.NONE,
+            false,
+        ),
+        GatewayRow(
+            "a domain's 503 a retry may get past",
+            503,
+            """{"code":"shop.cart.busy","retry":"same-request"}""",
+            "shop.cart.busy",
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "a domain's 503 with an advice of a later release",
+            503,
+            """{"code":"shop.cart.busy","retry":"elsewhere"}""",
+            "shop.cart.busy",
+            RetryAdvice.NONE,
+            false,
+        ),
+        GatewayRow(
+            "a framework code without an advice",
+            503,
+            """{"code":"wow.node.closing"}""",
+            "wow.node.closing",
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "a code only the type names",
+            503,
+            """{"type":"urn:wow:error:wow.node.closing"}""",
+            "wow.node.closing",
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "a gateway's 502 whose type names nothing of Wow's",
+            502,
+            """{"type":"https://gateway.example/reset"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow("an advice alone", 502, """{"retry":"none"}""", null, RetryAdvice.NONE, false),
+    )
+
+    @Test
+    fun `a code should be the service's only beside what every Wow problem carries (#10541)`() {
+        // Shared rows with TypeScript `problem.test.ts`, by name: the answer's status and body, the code and the advice
+        // both clients read, and whether the client itself sends the command again.
+        gatewayRows.forEach { row ->
+            read(row.status, row.body).apply {
+                code.assert().describedAs(row.name).isEqualTo(row.code)
+                retry.assert().describedAs(row.name).isEqualTo(row.retry)
+                retriesCommand.assert().describedAs(row.name).isEqualTo(row.again)
+            }
+        }
+    }
+
     @Test
     fun `a code the caller has no entry of should take what a retry may do from the problem alone`() {
         // A domain's code, or one whose entry a peer's Manifest was read without (#7260): no Manifest is asked.
@@ -87,7 +201,7 @@ class ProblemsTest {
             retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
             retryAfter.assert().isEqualTo(3.seconds)
         }
-        read(503, """{"code":"shop.cart.busy"}""", "3").apply {
+        read(503, """{"code":"shop.cart.busy","retry":"none"}""", "3").apply {
             retry.assert().isEqualTo(RetryAdvice.NONE)
             retryAfter.assert().isNull()
         }

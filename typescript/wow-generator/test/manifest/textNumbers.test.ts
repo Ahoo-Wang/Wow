@@ -17,9 +17,22 @@
  * reach: what a reader needs, not how it is held.
  */
 
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import {
+  parseJson,
+  stringifyJson,
+  type TextNumbers as ClientNumbers,
+  textNumbersBy,
+  textNumbersMap,
+  textNumbersOr,
+} from '@ahoo-wang/wow-client';
 import { describe, expect, it } from 'vitest';
 import { GeneratorError } from '../../src/api/errors';
-import { TextNumbers } from '../../src/manifest/textNumbers';
+import {
+  TextNumbers,
+  type TextNumbersModel,
+} from '../../src/manifest/textNumbers';
 
 const ref = (key: string) => ({ $ref: `#/$defs/${key}` });
 const long = { type: 'integer', format: 'int64' };
@@ -706,5 +719,49 @@ describe('map values and declared properties beside a map (#9030)', () => {
         },
       ],
     ]);
+  });
+});
+
+/** The table `@ahoo-wang/wow-ai-tools` holds to as well, which reads a value along its schema. */
+const SHARED = JSON.parse(
+  readFileSync(
+    path.join(
+      import.meta.dirname,
+      '../../../wow-client/fixtures/exact-number-cases.json',
+    ),
+    'utf8',
+  ),
+) as {
+  schema: unknown;
+  $defs: Record<string, unknown>;
+  cases: { name: string; value: unknown; json: string }[];
+};
+
+describe('the cases shared with the tools', () => {
+  const derived = numbers(SHARED.$defs);
+  const model = derived.marks(SHARED.schema, 'the cases');
+  const declared = new Map(
+    derived.declarations().map(({ name, marks }) => [name, marks]),
+  );
+
+  /** `marks` as the generated client holds them. */
+  function written(marks: TextNumbersModel): ClientNumbers {
+    const each = (named: Readonly<Record<string, TextNumbersModel>> = {}) =>
+      Object.fromEntries(
+        Object.entries(named).map(([name, own]) => [name, written(own)]),
+      );
+    if (marks === true) return true;
+    if ('lazy' in marks) return () => written(declared.get(marks.lazy.name)!);
+    if ('or' in marks) return textNumbersOr(written(marks.or));
+    if ('by' in marks) return textNumbersBy(marks.by, each(marks.cases));
+    return 'map' in marks
+      ? textNumbersMap(written(marks.map), each(marks.members))
+      : each(marks.members);
+  }
+
+  it.each(SHARED.cases)('marks $name', ({ value, json }) => {
+    const marks = written(model!);
+    expect(stringifyJson(value, marks)).toBe(json);
+    expect(parseJson(json, marks)).toEqual(value);
   });
 });

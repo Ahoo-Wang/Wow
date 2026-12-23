@@ -22,8 +22,10 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
+import me.ahoo.wow.runtime.subscription.ExternalSink
 import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -91,6 +93,8 @@ import kotlin.coroutines.EmptyCoroutineContext
  *   no sooner than [Sink.minWriteInterval] after the previous one started unless [Sink.maxBatch] records wait.
  *   A run answers how many of its entries are done: those whose records are durable,
  *   and those that have none. A sink of [Sink.maxBatch] 1 is handed one record a call, its entries handled one by one.
+ * - **History**: with [history], of a [me.ahoo.wow.spi.sink.MarkingSink], the sink's destination names each commit
+ *   before its record is written ([SinkHistory.before]), and never one the sink writes nothing of.
  */
 internal class SinkSubscription(
     val name: String,
@@ -103,12 +107,10 @@ internal class SinkSubscription(
     private val everyCommit: Boolean = false,
     private val published: Boolean = false,
     private val clock: Clock = Clock.systemUTC(),
+    private val history: SinkHistory? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
-    private val stateFingerprint: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        codec.stateSchemaFingerprint(model)
-    }
     private val stateMask: ((JsonNode) -> JsonNode?)? = masks?.state
     private val stateConforms: Boolean =
         stateMask != null && checkNotNull(masks).stateConforms(model.stateType, codec.mapper)
@@ -121,6 +123,9 @@ internal class SinkSubscription(
         require(!sink.minWriteInterval.isPositive() || sink.maxBatch > 1) {
             "The sink $sink of $name paces its writes (minWriteInterval ${sink.minWriteInterval}) but takes one " +
                 "record a write: only a batching sink (maxBatch above 1) is paced."
+        }
+        require(history == null || sink.maxBatch == 1) {
+            "The sink $sink of $name names the commits it writes, one a call, but takes ${sink.maxBatch} records a write."
         }
     }
 
@@ -141,6 +146,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
+            externalSink = ExternalSink(history),
             handler = ::write,
         )
     } else {
@@ -159,7 +165,9 @@ internal class SinkSubscription(
     }
 
     private suspend fun write(entry: SubscribedEntry) {
-        recordOf(entry)?.let { sink.write(listOf(it)) }
+        val record = recordOf(entry) ?: return
+        history?.before(entry)
+        sink.write(listOf(record))
     }
 
     /**
@@ -232,7 +240,7 @@ internal class SinkSubscription(
             commandType = stream.commandType,
             commitTime = stream.commitTime,
             events = payloadsOf(events, entry.imported, view.hasLocalEvents(stream.events)),
-            state = if (includeState) stateOf(view.version, view.state, view.stateEncodedByCodec) else null,
+            state = if (includeState) stateOf(view) else null,
             scope = stream.scope,
             deleted = view.deleted,
             access = access,
@@ -265,15 +273,18 @@ internal class SinkSubscription(
     }
 
     /**
-     * The published state of [text] at [version]: the view's text is the codec's own, written as it is and parsed only
-     * by a sink that reads the tree, unless the type's states are masked, which parses it to mask it. When [fromCodec]
-     * proves [text] came from this node's [codec] for the model's current state class and [stateConforms] proves the
-     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes.
+     * The published state of [view]: its text is the codec's own, written as it is and parsed only by a sink that reads
+     * the tree, unless the type's states are masked, which parses it to mask it. When [SerializedState.stateEncodedByCodec]
+     * proves the text came from this node's [codec] for the model's current state class and [stateConforms] proves the
+     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes. Its fingerprint
+     * tells the fields the state was computed without, as its snapshot's does.
      */
-    private fun stateOf(version: Int, text: String, fromCodec: Boolean): PublishedState {
-        val fingerprint = stateFingerprint
+    private fun stateOf(view: SerializedState): PublishedState {
+        val version = view.version
+        val text = view.state
+        val fingerprint = codec.stateSchemaFingerprint(model, view.leftOut)
         val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text)
-        if (fromCodec && stateConforms) {
+        if (view.stateEncodedByCodec && stateConforms) {
             return PublishedState.ofText(version, fingerprint, text)
         }
         val masked = mask(TREE_READER.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
@@ -341,17 +352,11 @@ internal class SinkSubscription(
         if (wait == null && trace.isEmpty()) {
             return null
         }
-        if (transport != null && canReuse(transport, wait, trace)) {
+        if (transport != null && wait === transport.wait && trace === transport.trace) {
             return transport
         }
-        return Transport(wait = wait, trace = trace)
+        return Transport(wait, trace)
     }
-
-    private fun canReuse(transport: Transport, wait: WaitContext?, trace: Map<String, String>): Boolean =
-        wait === transport.wait &&
-            trace === transport.trace &&
-            transport.reservations.isEmpty() &&
-            transport.releases.isEmpty()
 
     /**
      * Whether a reader of the published stream may answer [wait], as far as the wait itself and [type]'s context tell:

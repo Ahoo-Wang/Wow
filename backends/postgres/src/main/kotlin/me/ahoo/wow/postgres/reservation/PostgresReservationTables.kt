@@ -18,9 +18,10 @@ import me.ahoo.wow.postgres.PostgresIdentifiers
 /**
  * The reservations' table of one aggregate type, `wow_reservation__<context>__<aggregate>` (the type is
  * the unit of placement, so its reservations follow its log's store), and its statements. The column layout is part of
- * the format, version [FORMAT]: a reservation is keyed by `(tenant_id, namespace, key)`, compared by code point
- * (`COLLATE "C"`) whatever the database's default (the system tenant is the empty string), names its owner by two columns (the owner's type is the table's) and records
- * the holds of its owner's attempts, each as its fields.
+ * the format, version [FORMAT]: a reservation is keyed by `(tenant_id, namespace, key_digest)`, the key by its digest
+ * alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]), compared by code point (`COLLATE "C"`) whatever the
+ * database's default (the system tenant is the empty string), names its owner by two columns (the owner's type is the
+ * table's) and records the holds of its owner's attempts, each as its fields.
  */
 internal class PostgresReservationTables(context: String, aggregate: String) {
     val name: String = PostgresIdentifiers.of(PREFIX, context, aggregate)
@@ -41,13 +42,13 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
         CREATE TABLE IF NOT EXISTS $table (
             tenant_id text COLLATE "C" NOT NULL,
             namespace text COLLATE "C" NOT NULL,
-            key text COLLATE "C" NOT NULL,
+            key_digest text COLLATE "C" NOT NULL,
             aggregate_tenant_id text NOT NULL,
             aggregate_id text NOT NULL,
             expires_at bigint,
             holds jsonb NOT NULL DEFAULT '[]',
             version integer NOT NULL DEFAULT 0,
-            CONSTRAINT "$primaryKey" PRIMARY KEY (tenant_id, namespace, key)
+            CONSTRAINT "$primaryKey" PRIMARY KEY (tenant_id, namespace, key_digest)
         )
         """.trimIndent(),
     )
@@ -68,7 +69,7 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     val reserve = """
         WITH taken AS (
             INSERT INTO $table AS held ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, jsonb_build_array(?::jsonb), 0)
-            ON CONFLICT (tenant_id, namespace, key) DO UPDATE
+            ON CONFLICT (tenant_id, namespace, key_digest) DO UPDATE
             SET expires_at = CASE
                     WHEN held.expires_at IS NULL THEN NULL
                     ELSE greatest(held.expires_at, excluded.expires_at)
@@ -141,11 +142,18 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Removes an attempt's hold from the owner's reservation, pending or confirmed; returns the holds left and whether
-     * it is pending. Parameters: the attempt's id, the key, the owner, the attempt's id.
+     * Removes an attempt's hold from the owner's reservation, pending or confirmed; a pending one then expires when the
+     * latest of the holds left does, and keeps its expiry without any, to be freed ([abandoned]). Returns the holds
+     * left and whether it is pending. Parameters: the attempt's id twice, the key, the owner, the attempt's id.
      */
     val abandon = """
-        UPDATE $table SET holds = jsonb_path_query_array(holds, '$[*] ? (@.attempt != ${'$'}a)', jsonb_build_object('a', ?::text))
+        UPDATE $table
+        SET holds = jsonb_path_query_array(holds, '$[*] ? (@.attempt != ${'$'}a)', jsonb_build_object('a', ?::text)),
+            expires_at = CASE WHEN expires_at IS NOT NULL THEN coalesce(
+                (SELECT max(e::bigint) FROM jsonb_path_query(holds, '$[*] ? (@.attempt != ${'$'}a).expires_at',
+                    jsonb_build_object('a', ?::text)) AS e),
+                expires_at)
+            END
         WHERE $KEY AND $OWNER AND jsonb_path_exists(holds, '$[*] ? (@.attempt == ${'$'}a)', jsonb_build_object('a', ?::text))
         RETURNING jsonb_array_length(holds), expires_at IS NOT NULL
     """.trimIndent()
@@ -163,7 +171,7 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
      */
     val confirm = """
         INSERT INTO $table AS held ($COLUMNS) VALUES (?, ?, ?, ?, ?, NULL, '[]', ?)
-        ON CONFLICT (tenant_id, namespace, key) DO UPDATE
+        ON CONFLICT (tenant_id, namespace, key_digest) DO UPDATE
         SET aggregate_tenant_id = excluded.aggregate_tenant_id, aggregate_id = excluded.aggregate_id, expires_at = NULL,
             holds = CASE
                 WHEN $SAME_OWNER THEN jsonb_path_query_array(held.holds, '$[*] ? (@.version > ${'$'}v)',
@@ -214,9 +222,10 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
 
         /** The prefix of the tables' names, `wow_reservation__<context>__<aggregate>`. */
         const val PREFIX = "wow_reservation"
-        private const val COLUMNS = "tenant_id, namespace, key, aggregate_tenant_id, aggregate_id, expires_at, holds, version"
+        private const val COLUMNS = "tenant_id, namespace, key_digest, aggregate_tenant_id, aggregate_id, expires_at, " +
+            "holds, version"
         private const val OWNER_COLUMNS = "aggregate_tenant_id, aggregate_id, expires_at, holds, version"
-        private const val KEY = "tenant_id = ? AND namespace = ? AND key = ?"
+        private const val KEY = "tenant_id = ? AND namespace = ? AND key_digest = ?"
         private const val OWNER = "aggregate_tenant_id = ? AND aggregate_id = ?"
         private const val SAME_OWNER =
             "(held.aggregate_tenant_id = excluded.aggregate_tenant_id AND held.aggregate_id = excluded.aggregate_id)"

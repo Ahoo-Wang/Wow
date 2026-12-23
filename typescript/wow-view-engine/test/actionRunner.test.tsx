@@ -19,7 +19,16 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readProblem, WowProblemError } from '@ahoo-wang/wow-client';
+import {
+  CommandFailedError,
+  CommandRejectedError,
+  CommandResultStatus,
+  FrameworkErrorCodes,
+  readProblem,
+  type RefusedResult,
+  Stage,
+  WowProblemError,
+} from '@ahoo-wang/wow-client';
 import type { RecordKey } from '../src/index.js';
 import type {
   ActionRunner,
@@ -410,8 +419,23 @@ describe('an outcome nobody knows', () => {
     ],
     [
       'a service’s own code that only begins as a relayed one',
-      new Response('{"status":502,"code":"http.upstream-refused"}', {
+      new Response(
+        '{"status":502,"code":"http.upstream-refused","retry":"none"}',
+        { status: 502 },
+      ),
+      'failed',
+    ],
+    [
+      'a gateway’s 502 with a code of its own (#10541)',
+      new Response('{"status":502,"code":"BAD_GATEWAY","message":"reset"}', {
         status: 502,
+      }),
+      'unknown',
+    ],
+    [
+      'a domain’s own 503 (#10541)',
+      new Response('{"status":503,"code":"shop.cart.busy","retry":"none"}', {
+        status: 503,
       }),
       'failed',
     ],
@@ -430,6 +454,100 @@ describe('an outcome nobody knows', () => {
       expect(picked.select).toHaveBeenCalledWith(
         outcome === 'failed' ? ['a'] : [],
       );
+    },
+  );
+
+  const { FAILED, REJECTED } = CommandResultStatus;
+  it.each<[string, object, string, 'unknown' | 'failed']>([
+    [
+      'its subscription parked after the commit',
+      { status: FAILED, hop: { stage: Stage.HANDLED } },
+      FrameworkErrorCodes.SUBSCRIPTION_PARKED,
+      'unknown',
+    ],
+    [
+      'the intake holds it back',
+      { status: FAILED, hop: { stage: Stage.COMMITTED } },
+      FrameworkErrorCodes.SUBSCRIPTION_PARKED,
+      'unknown',
+    ],
+    [
+      'a handler of its commit rejected it',
+      { status: REJECTED, hop: { stage: Stage.HANDLED } },
+      'billing.no-account',
+      'unknown',
+    ],
+    [
+      'a command a saga derived from it was rejected',
+      { status: REJECTED, commandId: 'cmd-2' },
+      FrameworkErrorCodes.AGGREGATE_EXISTS,
+      'unknown',
+    ],
+    [
+      'it was rejected at the door',
+      { status: REJECTED, hop: { stage: Stage.ACCEPTED } },
+      FrameworkErrorCodes.COMMAND_INVALID,
+      'failed',
+    ],
+    [
+      'its aggregate rejected it',
+      { status: REJECTED },
+      'shop.sold-out',
+      'failed',
+    ],
+    [
+      'its aggregate failed it',
+      { status: FAILED },
+      FrameworkErrorCodes.COMMAND_FAILED,
+      'failed',
+    ],
+  ])(
+    'keeps a record picked only where the command was not carried out (#10464): %s',
+    async (_what, ended, code, outcome) => {
+      const result = {
+        format: 1,
+        commandId: 'cmd-1',
+        requestId: 'req-1',
+        correlationId: 'cmd-1',
+        ref: {
+          type: { context: 'shop', name: 'order' },
+          tenantId: 't',
+          id: 'o-1',
+        },
+        hop: { stage: Stage.COMMITTED },
+        error: { code, message: 'Said by the service' },
+        ...ended,
+      } as unknown as RefusedResult;
+      const problem = await readProblem(
+        new Response(
+          JSON.stringify({ status: 500, code, retry: 'none', result }),
+          { status: 500 },
+        ),
+      );
+      // Both ways the Wow client rejects, by the result's status and as is,
+      // and each thrown on by a host as the cause of its own.
+      const rejected = [
+        new WowProblemError(problem),
+        result.status === REJECTED
+          ? new CommandRejectedError(result)
+          : new CommandFailedError(result),
+      ];
+      for (const error of [
+        ...rejected,
+        ...rejected.map(cause =>
+          Object.assign(new Error('In its words'), { cause }),
+        ),
+      ]) {
+        const { result: runner } = renderHook(() => useActionRunner());
+        const picked = selection(['a']);
+        const run = gated();
+        act(() => runner.current.run(picked, run.command));
+        await run.settle('a', error);
+        expect(runner.current.outcome?.[outcome]).toHaveLength(1);
+        expect(picked.select).toHaveBeenCalledWith(
+          outcome === 'failed' ? ['a'] : [],
+        );
+      }
     },
   );
 

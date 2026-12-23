@@ -47,7 +47,11 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   when it is created;
  * - the transport section an append carries is opaque bytes ([TransportCodec]): a backend stores them as
  *   they are and [tail] and [readEntries] give them back unchanged, so a field a newer version adds needs no backend
- *   change.
+ *   change. Nothing correct depends on it;
+ * - a stream's [EventStreamRecord.keyChanges] are a fact of it: every read that answers a stream gives them back, the
+ *   request lookups ([findByRequestId], [voidRequest], [AppendOutcome.AlreadyCommitted]) included, which the kernel
+ *   tells a committed key by. A backend stores their [KeyChanges.text] as it is and never reads into it
+ *   ([KeyChanges.ofText]), so one this version cannot read stops no read of the partition.
  */
 @WowSpi
 interface EventLog {
@@ -160,7 +164,7 @@ interface EventLog {
     /**
      * The entries of [ref] with versions in [fromVersion]..[toVersion], in version order, each with its position and
      * transport: the read of recovery. A subscription that handles a parked aggregate again reads its streams by
-     * version, and the `reservation` subscription needs the keys their transport carries.
+     * version.
      */
     fun readEntries(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<LogEntry>
 
@@ -194,7 +198,8 @@ interface EventLog {
      * Voids [requestId] where an append of it to [ref] meets its request key, unless a stream of it is committed
      * there: the insert of the void and the lookup of the key are one operation. Answers what then holds the key:
      * [RequestLookup.Voided] when the void does (this call's, or an earlier one's), else the stream committed for the
-     * request, which keeps it.
+     * request, which keeps it. Either is as durable as a commit by then: the caller gives a key away on the answer, so
+     * what a failover may still take back is waited for, or the call fails.
      *
      * Once voided, a request never commits: an append of it, alone or in a group, answers [AppendOutcome.Voided], and
      * [findByRequestId] answers [RequestLookup.Voided]. A void is not a stream: [read], [readTail], [readEntries],

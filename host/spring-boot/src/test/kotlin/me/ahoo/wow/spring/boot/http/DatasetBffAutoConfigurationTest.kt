@@ -17,6 +17,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.isActive
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
@@ -29,6 +30,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.test.web.reactive.server.EntityExchangeResult
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -36,6 +38,8 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 /**
  * Tests [DatasetBffAutoConfiguration] and [DatasetBffProperties]: opt-in activation when
@@ -239,6 +243,89 @@ class DatasetBffAutoConfigurationTest {
             }
         } finally {
             server.stop(0)
+        }
+    }
+
+    /**
+     * [use] of upstreams on one server, each at `/<its name>/wow/dataset`: `live` lists one dataset, `down` answers 500,
+     * `unreadable` lists that dataset beside an entry without a name, and `slow` answers once [use] returned.
+     */
+    private fun upstreams(use: (base: String) -> Unit) {
+        val released = CountDownLatch(1)
+        val entry = """{"name":"shop.orders","context":"shop","dataset":"orders","path":"/wow/dataset/shop/orders/query"}"""
+        val answers = mapOf(
+            "live" to """{"datasets":[$entry]}""",
+            "down" to "",
+            "unreadable" to """{"datasets":[$entry,{"context":"shop","dataset":"x","path":"/p"}]}""",
+            "slow" to """{"datasets":[]}""",
+        )
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = executor
+        answers.forEach { (name, body) ->
+            server.createContext("/$name/wow/dataset") { exchange ->
+                exchange.use {
+                    if (name == "slow") released.await()
+                    it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    it.sendResponseHeaders(if (name == "down") 500 else 200, body.length.toLong())
+                    it.responseBody.write(body.toByteArray())
+                }
+            }
+        }
+        server.start()
+        try {
+            use("http://127.0.0.1:${server.address.port}")
+        } finally {
+            released.countDown()
+            server.stop(0)
+            executor.close()
+        }
+    }
+
+    /** The listing is incomplete, or none, on this host as on the edge's own routes, whose tests hold each case. */
+    @Test
+    fun `an upstream that fails should be named in the listing, which is 503 when none lists (#10374)`() {
+        fun listing(base: String, vararg names: String, ifNoneMatch: String = "*"): EntityExchangeResult<ByteArray> {
+            lateinit var result: EntityExchangeResult<ByteArray>
+            runner.withPropertyValues(
+                "wow.bff.datasets.timeout=500ms",
+                *names.map { "wow.bff.datasets.upstreams.$it=$base/$it" }.toTypedArray(),
+            ).run { context ->
+                @Suppress("UNCHECKED_CAST")
+                val routes = context.getBean(
+                    DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                    RouterFunction::class.java,
+                ) as RouterFunction<ServerResponse>
+                result = WebTestClient.bindToRouterFunction(routes).build()
+                    .mutate().responseTimeout(Duration.ofSeconds(20)).build()
+                    .get().uri("/wow/dataset").header(HttpHeaders.IF_NONE_MATCH, ifNoneMatch)
+                    .exchange().expectBody().returnResult()
+            }
+            return result
+        }
+        upstreams { base ->
+            // Every upstream lists: a tag, and a 304 of it.
+            listing(base, "live", ifNoneMatch = "\"stale\"").let { whole ->
+                whole.status.value().assert().isEqualTo(200)
+                val tag = checkNotNull(whole.responseHeaders.eTag)
+                listing(base, "live", ifNoneMatch = tag).status.value().assert().isEqualTo(304)
+            }
+            // Some fail beside one that lists.
+            listing(base, "down", "live", "unreadable", "slow").let { incomplete ->
+                incomplete.status.value().assert().isEqualTo(200)
+                incomplete.responseHeaders.eTag.assert().isNull()
+                val body = WowJson.mapper.readTree(incomplete.responseBody!!)
+                body["datasets"].toList().map { it["path"].asString() }.assert()
+                    .containsExactly("/api/datasets/live/wow/dataset/shop/orders/query")
+                body["missing"].toList().map { it.asString() }.assert().containsExactly("down", "unreadable", "slow")
+            }
+            // None lists, one or all of several.
+            listOf("down", "unreadable", "slow", "down,unreadable").forEach { names ->
+                val answer = listing(base, *names.split(',').toTypedArray())
+                answer.status.value().assert().describedAs(names).isEqualTo(503)
+                WowJson.mapper.readTree(answer.responseBody!!)["code"].asString()
+                    .assert().describedAs(names).isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+            }
         }
     }
 

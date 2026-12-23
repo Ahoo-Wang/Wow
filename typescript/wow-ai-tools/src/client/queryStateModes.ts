@@ -30,6 +30,7 @@ import { setOwnKey } from '../core/ownKeys.js';
 import { buildQueryWarnings, containsRedactedMarker } from './errorHints.js';
 import { isPlainObject } from './fieldLookup.js';
 import { buildStateReadOptions, clampSize } from './querySchema.js';
+import { readOptions } from './readOptions.js';
 import {
   confidentialPathsOf,
   REDACTED_VALUE,
@@ -56,12 +57,10 @@ export function fitSinglePayload(
   data: ToolJsonValue,
   maxBytes: number,
   redacted = false,
-  descriptorUnread = false,
 ): ToolJsonObject {
   const fullWarnings = buildQueryWarnings({
     outputTruncated: false,
     redacted,
-    descriptorUnread,
   });
   const envelope: ToolJsonObject = {
     ok: true,
@@ -76,7 +75,6 @@ export function fitSinglePayload(
   const truncatedWarnings = buildQueryWarnings({
     outputTruncated: true,
     redacted,
-    descriptorUnread,
   });
   return {
     ok: true,
@@ -92,26 +90,21 @@ export function fitSinglePayload(
 
 /**
  * The descriptor of `model` as the service gives it now, asked for as `list`
- * asks, or `unread` where it gives none: then the one read before, if any. It
- * still names fields to mask, but knows no number the service has added since.
+ * asks, or the one read before where it gives none: that one still names
+ * fields to mask.
  */
 async function loadDescriptor(
   registry: ServiceRegistry,
   serviceName: string,
   model: ListedModel,
   signal: AbortSignal,
-): Promise<{
-  readonly descriptor: QueryModelDescriptor | undefined;
-  readonly unread: boolean;
-}> {
+): Promise<QueryModelDescriptor | undefined> {
   try {
-    const descriptor = await registry.describe(serviceName, model, signal);
-    return { descriptor, unread: false };
+    return await registry.describe(serviceName, model, signal);
   } catch (error) {
     if (signal.aborted) throw error;
     const { kind, context, name } = model;
-    const before = registry.peekDescriptor(serviceName, kind, context, name);
-    return { descriptor: before, unread: true };
+    return registry.peekDescriptor(serviceName, kind, context, name);
   }
 }
 
@@ -211,7 +204,7 @@ export async function executeDirectStateMode(params: {
     context: target.context,
     name: target.name,
   };
-  const { descriptor, unread } = await loadDescriptor(
+  const descriptor = await loadDescriptor(
     registry,
     serviceName,
     model,
@@ -250,7 +243,6 @@ export async function executeDirectStateMode(params: {
         redacted,
         maxBytes,
         containsRedactedMarker(redacted, REDACTED_VALUE),
-        snapshot !== undefined && unread,
       ),
       model,
     );
@@ -299,7 +291,6 @@ export async function executeDirectStateMode(params: {
         redacted,
         maxBytes,
         containsRedactedMarker(redacted, REDACTED_VALUE),
-        snapshot !== undefined && unread,
       ),
       model,
     );
@@ -313,9 +304,9 @@ export async function executeDirectStateMode(params: {
   );
   const traceConfidential = buildTraceConfidentialPaths(
     confidential,
-    events.descriptor && confidentialPathsOf(events.descriptor),
+    events && confidentialPathsOf(events),
   );
-  const body = numbersUnder(events.descriptor, 'events', '*', 'body');
+  const body = numbersUnder(events, 'events', '*', 'body');
   const includeState =
     typeof args.includeState === 'boolean'
       ? args.includeState
@@ -336,7 +327,7 @@ export async function executeDirectStateMode(params: {
     clientOpts,
   );
   const trace = await client.trace(aggregateId, {
-    signal: ctx.signal,
+    ...readOptions(ctx.signal),
     ...(typeof stateOptsRaw?.fromVersion === 'number'
       ? { from: stateOptsRaw.fromVersion }
       : {}),
@@ -357,7 +348,6 @@ export async function executeDirectStateMode(params: {
         outputTruncated,
         traceOmittedState: !includeState && commits.length > 0,
         redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
-        descriptorUnread: commits.length > 0 && (unread || events.unread),
       });
       return {
         ok: true,

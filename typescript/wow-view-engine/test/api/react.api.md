@@ -2221,7 +2221,6 @@ interface FixedMoneyNumeric {
 
 // @public
 export interface FollowUp {
-    // (undocumented)
     actions: readonly FollowUpAction[];
     groups: readonly FollowUpGroup[];
 }

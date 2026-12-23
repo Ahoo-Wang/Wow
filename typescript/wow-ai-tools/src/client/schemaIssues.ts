@@ -30,25 +30,19 @@ import {
  * Why `body` is not what `schema`, a schema over a Manifest's `defs`, takes:
  * one line an issue, none when nothing is wrong that this reader can tell.
  * It judges a type, a constant, an enumeration, a bound, an object's names,
- * an array's items and the alternatives of a value. What it does not judge
+ * the keys of a map, an array's items and the alternatives of a value. What it does not judge
  * (any other keyword, a reference to nothing) is left to the service, which
  * reads the body itself.
- *
- * @param suppliedName - A property the caller gives outside of the body: the
- * command's id, when the path holds it
  */
 export function schemaIssues(
   body: ToolJsonObject,
   schema: unknown,
   defs: ManifestDefinitions,
-  suppliedName?: string,
 ): string[] {
-  return [
-    ...new Set(new SchemaReader(defs, suppliedName).issuesAt(body, schema, '')),
-  ];
+  return [...new Set(new SchemaReader(defs).issuesAt(body, schema, ''))];
 }
 
-class SchemaReader {
+export class SchemaReader {
   /**
    * What each object or array was answered under each schema: a value under
    * alternatives of a recursive type is asked about once a schema, not once
@@ -56,10 +50,37 @@ class SchemaReader {
    */
   private readonly answered = new WeakMap<object, Map<unknown, string[]>>();
 
-  constructor(
-    private readonly defs: ManifestDefinitions,
-    private readonly suppliedName: string | undefined,
-  ) {}
+  constructor(readonly defs: ManifestDefinitions) {}
+
+  /**
+   * What holds of `value` at `path` under `schema`: its own parts, and those
+   * of the alternative it was meant as ({@link meantAs}), whatever else is
+   * wrong with the value.
+   */
+  partsAt(
+    value: ToolJsonValue,
+    schema: unknown,
+    path: string,
+    met: Set<string> = new Set(),
+    beside: readonly SchemaPart[] = [],
+  ): SchemaPart[] {
+    const parts = schemaPartsOf(schema, this.defs, met);
+    const place = [...beside, ...parts];
+    const taken = parts
+      .flatMap(part => [part.anyOf, part.oneOf])
+      .flatMap(branches => {
+        const meant = Array.isArray(branches)
+          ? this.meantAs(value, branches, path, met, place)
+          : undefined;
+        return this.partsAt(value, meant?.branch, path, new Set(met), place);
+      });
+    return [...parts, ...taken];
+  }
+
+  /** Whether the service computes what stands under `schema`, and reads nothing into it. */
+  computes(schema: unknown): boolean {
+    return isComputed(schema, this.defs);
+  }
 
   /** The issues of `value` at `path`, a place of its own under `schema`. */
   issuesAt(value: ToolJsonValue, schema: unknown, path: string): string[] {
@@ -109,8 +130,7 @@ class SchemaReader {
   /**
    * None when `value` may be one of `branches`; that it may be several is
    * the service's to refuse, since a branch may differ in what this reader
-   * does not judge. The issues are those of the branch it was meant as: the
-   * one it does not differ from in kind, or else the closest, `null` aside.
+   * does not judge. The issues are those of the branch it was meant as.
    */
   private alternativeIssues(
     value: ToolJsonValue,
@@ -119,25 +139,43 @@ class SchemaReader {
     met: ReadonlySet<string>,
     beside: readonly SchemaPart[],
   ): string[] {
-    const meant: string[][] = [];
-    const others: string[][] = [];
+    const meant = this.meantAs(value, branches, path, met, beside);
+    if (!meant || meant.of === 1) return meant?.issues ?? [];
+    return [
+      `${named(path)} is none of the ${meant.of} shapes it may be; of the closest: ${meant.issues.join(' ')}`,
+    ];
+  }
+
+  /**
+   * The one of `branches` that `value` was meant as, with its issues: the
+   * first that has none; or else the closest of those it does not differ from
+   * in kind, or of all, `null` aside; `of` is how many it was chosen from.
+   */
+  private meantAs(
+    value: ToolJsonValue,
+    branches: readonly unknown[],
+    path: string,
+    met: ReadonlySet<string>,
+    beside: readonly SchemaPart[],
+  ): { branch: unknown; issues: string[]; of: number } | undefined {
+    const meant: { branch: unknown; issues: string[] }[] = [];
+    const others: typeof meant = [];
     for (const branch of branches) {
       const issues = this.issuesOf(value, branch, path, new Set(met), beside);
-      if (issues.length === 0) return [];
+      if (issues.length === 0) return { branch, issues, of: 1 };
       const parts = schemaPartsOf(branch, this.defs);
       if (parts.some(part => part.type === 'null')) continue;
-      (parts.some(part => isAnother(value, part)) ? others : meant).push(
+      (parts.some(part => isAnother(value, part)) ? others : meant).push({
+        branch,
         issues,
-      );
+      });
     }
     const answers = meant.length > 0 ? meant : others;
-    if (answers.length <= 1) return answers.flat();
-    const closest = answers.reduce((best, issues) =>
-      issues.length < best.length ? issues : best,
+    if (answers.length === 0) return undefined;
+    const closest = answers.reduce((best, each) =>
+      each.issues.length < best.issues.length ? each : best,
     );
-    return [
-      `${named(path)} is none of the ${answers.length} shapes it may be; of the closest: ${closest.join(' ')}`,
-    ];
+    return { ...closest, of: answers.length };
   }
 
   private itemIssues(
@@ -181,7 +219,6 @@ class SchemaReader {
 
     const issues: string[] = [];
     for (const name of required) {
-      if (path === '' && name === this.suppliedName) continue;
       if (ownValue(value, name) === undefined) {
         issues.push(`Missing required property "${at(name)}".`);
       }
@@ -189,6 +226,10 @@ class SchemaReader {
     const namesKnown = parts.every(part => this.saysItsNames(part));
     const others = parts.map(part => part.additionalProperties);
     for (const [name, entry] of Object.entries(value)) {
+      // What a map's key may be: its name, not what it holds.
+      for (const { propertyNames } of parts) {
+        issues.push(...this.issuesAt(name, propertyNames, `${at(name)}{key}`));
+      }
       const schemas = properties.get(name);
       if (schemas) {
         for (const schema of schemas) {
@@ -220,7 +261,7 @@ class SchemaReader {
 }
 
 /** That `value` is another kind of value than `part` takes, or none of its values. */
-function kindIssue(
+export function kindIssue(
   value: ToolJsonValue,
   part: SchemaPart,
   path: string,
@@ -281,18 +322,33 @@ function boundIssues(
   part: SchemaPart,
   path: string,
 ): string[] {
-  const measure = measureOf(value);
+  const measure = measureOf(numberOf(value, part) ?? value);
   if (!measure) return [];
-  const least = part[measure.least];
-  const most = part[measure.most];
+  const [least, most] = [part[measure.least], part[measure.most]].map(bound =>
+    typeof bound === 'number' || typeof bound === 'string' ? bound : undefined,
+  );
   return [
-    ...(typeof least === 'number' && measure.size < least
+    ...(least !== undefined && measure.size < Number(least)
       ? [`${named(path)} ${measure.say('least', least)}.`]
       : []),
-    ...(typeof most === 'number' && measure.size > most
+    ...(most !== undefined && measure.size > Number(most)
       ? [`${named(path)} ${measure.say('most', most)}.`]
       : []),
   ];
+}
+
+/**
+ * The number the digits `value` stand for under `part`, by its double: no
+ * value within a bound is past it so. A bound a double does not hold comes as
+ * its digits from a Manifest the tools read.
+ */
+function numberOf(value: ToolJsonValue, part: SchemaPart): number | undefined {
+  const types = Array.isArray(part.type) ? part.type : [part.type];
+  return typeof value === 'string' &&
+    !types.includes('string') &&
+    types.some(type => isNumberText(value, type))
+    ? Number(value)
+    : undefined;
 }
 
 /** What of `value` the dialect bounds, by which keywords, and how a bound reads. */
@@ -301,7 +357,7 @@ function measureOf(value: ToolJsonValue):
       readonly least: string;
       readonly most: string;
       readonly size: number;
-      readonly say: (end: 'least' | 'most', bound: number) => string;
+      readonly say: (end: 'least' | 'most', bound: number | string) => string;
     }
   | undefined {
   if (typeof value === 'string') {
@@ -343,12 +399,31 @@ function unknownProperty(path: string, allowed: readonly string[]): string {
   return `Unknown property "${path}" is not allowed.${suffix}`;
 }
 
+/**
+ * How the text of a number of each type is spelled: as JSON writes one, with
+ * an exponent as well, which is how a service writes a small decimal
+ * (`1E-7`); for an integer its digits alone, all a service reads as one.
+ */
+const NUMBER_TEXTS: Readonly<Record<string, RegExp>> = {
+  integer: /^-?(?:0|[1-9]\d*)$/,
+  number: /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/,
+};
+
+/** Whether `text` spells a number of `type`; of another type it spells none. */
+export function isNumberText(text: string, type: unknown): boolean {
+  return NUMBER_TEXTS[String(type)]?.test(text) ?? false;
+}
+
 function matchesJsonType(
   value: ToolJsonValue,
   expected: string,
   format: string | undefined,
 ): boolean {
-  const exact = format !== undefined && EXACT_NUMBER_FORMATS.has(format);
+  // Its digits stand for an integer without a format too: nothing bounds it.
+  const digits =
+    format === undefined
+      ? expected === 'integer'
+      : EXACT_NUMBER_FORMATS.has(format);
   switch (expected) {
     case 'null':
       return value === null;
@@ -361,11 +436,11 @@ function matchesJsonType(
       return isPlainObject(value);
     case 'integer':
       return typeof value === 'string'
-        ? exact && /^-?\d+$/.test(value)
+        ? digits && isNumberText(value, expected)
         : Number.isInteger(value);
     case 'number':
       return typeof value === 'string'
-        ? exact && /^-?\d+(?:\.\d+)?$/.test(value)
+        ? digits && isNumberText(value, expected)
         : Number.isFinite(value);
     default:
       return true;

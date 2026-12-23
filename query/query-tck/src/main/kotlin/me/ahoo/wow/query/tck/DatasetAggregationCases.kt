@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
@@ -45,6 +46,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.HISTORY
@@ -54,7 +56,10 @@ import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGR
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.TINY
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -674,6 +679,34 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             .containsExactlyInAnyOrder("tenth", "two")
         Unit
     }
+
+    @TestFactory
+    fun `a float that is not finite fails the aggregation that returns it`(): List<DynamicTest> {
+        val byScore = AggregationGroup.Terms(alias = "group", expression = AggregationExpression.Field(SCORE))
+        return refusesNotFinite(
+            "any" to { table, filter ->
+                val any = target(table).schema.field(SCORE)?.binding(QueryCapability.AGGREGATE_TERMS)
+                assumeBound(any, SCORE.path, QueryCapability.AGGREGATE_TERMS, "any over a float")
+                grouped(table, filter, AggregationMetric.Any(SCORE, "value"))
+            },
+            "first" to { table, filter ->
+                grouped(table, filter, AggregationMetric.First(SCORE, "value", orderBy = CREATED_AT))
+            },
+            "last" to { table, filter ->
+                grouped(table, filter, AggregationMetric.Last(SCORE, "value", orderBy = CREATED_AT))
+            },
+            "a group's key" to { table, filter -> grouped(table, filter, AggregationMetric.Count("count"), byScore) },
+        )
+    }
+
+    /** [metric] of each [group], a record each unless named, so that every row's value is read. */
+    private suspend fun grouped(
+        table: DatasetTable,
+        filter: FilterExpression,
+        metric: AggregationMetric,
+        group: AggregationGroup = AggregationGroup.Terms(QueryField(ID), "group"),
+    ): List<ObjectNode> =
+        target(table).aggregate(AggregationQuery(filter, groupBy = listOf(group), metrics = listOf(metric)))
 
     /** `amount` [operator] [operand], a computed value. */
     private fun computed(operator: AggregationExpressionOperator, operand: Double): AggregationExpression =

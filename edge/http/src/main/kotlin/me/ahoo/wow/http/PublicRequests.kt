@@ -27,8 +27,8 @@ import java.util.TreeSet
 
 /**
  * What the public port refuses of a request outside its body, so that nothing a client sends is read silently as
- * something else, or dropped. What is refused on every path alike comes before anything else, the last two, which the
- * route decides, once the caller is authenticated:
+ * something else, and what the port does not know is not dropped. What is refused on every path alike comes before
+ * anything else, the last two, which the route decides, once the caller is authenticated:
  *
  * - **An unknown `Wow-` header** (400 `wow.request.malformed`, naming it): the prefix is Wow's, so a typo (`Wow-Wiat`)
  *   would wait for the default, or act in the caller's own scope. Known are the request headers of [WowHeaders], the
@@ -46,7 +46,9 @@ import java.util.TreeSet
  *   port's call routes refuse them too ([MatrixParameters]).
  * - **A `Wow-Scope` that does not parse** (400 `wow.request.malformed`), on every route, whether it reads the header or
  *   not ([RouteQuery.scopeRefusal]). This one and the next depend on the route, so they are answered once the caller is
- *   authenticated: without credentials they would tell which paths have a route.
+ *   authenticated: without credentials they would tell which paths have a route. One that parses is the route's to
+ *   read, or to refuse as every operator's route does ([me.ahoo.wow.http.ops.OperatorRequests], #10442); a model's
+ *   descriptor and the documents, whose answer is the same in every scope, do neither.
  * - **A query parameter the route does not read** (#7528), named in a violation: a route of the read side
  *   ([RouteParameters.read]) refuses it as `wow.query.invalid`, any other as `wow.request.malformed`; a route that reads
  *   some checks them itself ([RouteParameters.own]). A route the [parameters] table does not name reads none.

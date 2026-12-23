@@ -20,7 +20,11 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import type { TextNumbers } from './exactJson.js';
+import {
+  pastSafeIntegers,
+  type TextNumbers,
+  textNumbersMap,
+} from './exactJson.js';
 import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import { FrameworkErrorCodes, WowProblemError } from './problem.js';
 import type {
@@ -324,11 +328,22 @@ async function traceState<S, E extends CommittedEvent, A>(
   return answer.json<StateTrace<S, E, A>>();
 }
 
-/** The exact numbers of a state read: its state's and its access attributes'. */
+/**
+ * The integers of a snapshot's schedules, whose shape is the framework's
+ * ({@link ScheduleRule}): their digits where a `number` does not hold them, as
+ * the last instant there is (`Long.MAX_VALUE`) of a rule `at`.
+ */
+const SCHEDULE_NUMBERS = textNumbersMap({
+  epochMillis: pastSafeIntegers(),
+  millis: pastSafeIntegers(),
+});
+
+/** The exact numbers of a state read: its state's, its access attributes' and its schedules'. */
 function stateNumbers(type: AggregateType): TextNumbers | undefined {
   return recordNumbers({
     state: type.textNumbers?.state,
     access: type.textNumbers?.access,
+    schedules: SCHEDULE_NUMBERS,
   });
 }
 

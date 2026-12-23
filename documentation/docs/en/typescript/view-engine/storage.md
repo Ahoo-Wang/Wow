@@ -154,7 +154,7 @@ Hand `store` to `new ViewEngine({ store, resources })`.
 
 ### The owner is the audience
 
-A personal view belongs to the reader. A shared view belongs to the reserved owner `(shared)`, and a stored system view to the owner `(system)` of the tenant `(platform)`; the store acts as them with the `Wow-Scope` header. Naming them is all the header grants: they are the service's reserved targets, which any of its callers names, and they reach no other tenant and no other scope, so the service's operator routes answer such a caller as any caller of its tenant. "Make shared" and "Make personal" move a view to the other owner in place, keeping its id, so a board that shows it keeps showing it.
+A personal view belongs to the reader. A shared view belongs to the reserved owner `(shared)`, and a stored system view to the owner `(system)` of the tenant `(platform)`; the store acts as them with the `Wow-Scope` header. Naming them is all the header grants: they are the service's reserved targets, which any of its callers names, and they reach no other tenant and no other scope. The service's operator routes read no `Wow-Scope`, so they refuse a request that names one (`400 wow.request.malformed`). "Make shared" and "Make personal" move a view to the other owner in place, keeping its id, so a board that shows it keeps showing it.
 
 Preferences and a dataset's wording are one per space: a reader whose identity names a space reads and writes those of that space, and one that names none those of no space, so what a reader sets in one space neither shows nor blocks what it sets in another. Naming the reserved owner `(shared)` keeps the reader's space, so shared views and the shared preferences are kept apart by space too.
 

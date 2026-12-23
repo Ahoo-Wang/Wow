@@ -38,8 +38,9 @@ export {
  * What a command sends, as its confirmation shows it: the endpoint the
  * command client sends it to (the route its id selects, the id in it, under
  * the base path), the aggregate id (the request's, or the one its body names
- * in `idProperty`), and the body whole, as the client writes it (`idProperty`
- * filled; none for a `DELETE`).
+ * in `idProperty`), and the body whole, with `idProperty` as the client fills
+ * it (none for a `DELETE`). Digits passed for an exact number are shown as the
+ * text they came in, and go out as the number they spell.
  */
 export function commandSent(input: {
   readonly fullName: string;

@@ -145,7 +145,12 @@ const reads = (modes: readonly string[]) => [
     what: `wow_query ${mode}`,
     read: (tools: Tools, target: Target, extra: ToolJsonObject = {}) =>
       tools.query.execute(
-        { ...extra, target, mode, aggregateId: '1' },
+        {
+          ...extra,
+          target,
+          mode,
+          ...(['state', 'trace'].includes(mode) ? { aggregateId: '1' } : {}),
+        },
         { signal },
       ),
   })),
