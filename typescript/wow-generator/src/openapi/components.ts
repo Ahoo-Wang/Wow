@@ -58,12 +58,23 @@ export function extractComponentKey(reference: Reference): string {
  * @param reference - The reference
  * @param components - The components of the kind the reference stands for
  * @param prefix - The place of these components in the document
- * @param kind - What the reference stands for, for the message that refuses
- * one to any other place. Left out for a schema: `resolveReferenceModelInfo`
- * refuses that one
- * @returns The component if found, undefined otherwise
+ * @param kind - What the reference stands for: one that leads to no such
+ * component is refused, and the message names it so. Left out for a schema,
+ * which `resolveReferenceModelInfo` refuses
+ * @returns The component; for a schema undefined when there is none
  * @throws GeneratorError for a cyclic reference, or one that is refused
  */
+function resolveComponent<T>(
+  reference: Reference,
+  components: Record<string, T | Reference> | undefined,
+  prefix: string,
+): T | undefined;
+function resolveComponent<T>(
+  reference: Reference,
+  components: Record<string, T | Reference> | undefined,
+  prefix: string,
+  kind: string,
+): T;
 function resolveComponent<T>(
   reference: Reference,
   components: Record<string, T | Reference> | undefined,
@@ -73,24 +84,26 @@ function resolveComponent<T>(
   const visited = new Set<string>();
   let current: T | Reference | undefined = reference;
   while (isReference(current)) {
-    if (!current.$ref.startsWith(prefix)) {
-      if (kind === undefined) return undefined;
-      const remedy = current.$ref.startsWith('#')
+    const { $ref }: Reference = current;
+    if (visited.has($ref)) {
+      throw new GeneratorError(
+        'specification',
+        `Cyclic component reference: ${$ref}`,
+      );
+    }
+    visited.add($ref);
+    current = $ref.startsWith(prefix)
+      ? components?.[$ref.slice(prefix.length)]
+      : undefined;
+    if (!current && kind) {
+      const remedy = $ref.startsWith('#')
         ? `Move the ${kind} to ${prefix}`
         : 'Bundle the document';
       throw new GeneratorError(
         'specification',
-        `Unsupported ${kind} reference: ${current.$ref}. ${remedy} or write the ${kind} in place before generation.`,
+        `Unsupported ${kind} reference: ${$ref}. ${remedy} or write the ${kind} in place before generation.`,
       );
     }
-    if (visited.has(current.$ref)) {
-      throw new GeneratorError(
-        'specification',
-        `Cyclic component reference: ${current.$ref}`,
-      );
-    }
-    visited.add(current.$ref);
-    current = components?.[current.$ref.slice(prefix.length)];
   }
   return current;
 }
@@ -116,13 +129,13 @@ export function extractSchema(
  * Extracts a response from OpenAPI components using a reference.
  * @param reference - The reference to the response
  * @param components - The OpenAPI components object
- * @returns The response if found, undefined otherwise
- * @throws GeneratorError for a reference outside the component responses
+ * @returns The response
+ * @throws GeneratorError for a reference that leads to no component response
  */
 export function extractResponse(
   reference: Reference,
   components: Components,
-): Response | undefined {
+): Response {
   return resolveComponent(
     reference,
     components.responses,
@@ -135,13 +148,14 @@ export function extractResponse(
  * Extracts a request body from OpenAPI components using a reference.
  * @param reference - The reference to the request body
  * @param components - The OpenAPI components object
- * @returns The request body if found, undefined otherwise
- * @throws GeneratorError for a reference outside the component request bodies
+ * @returns The request body
+ * @throws GeneratorError for a reference that leads to no component request
+ * body
  */
 export function extractRequestBody(
   reference: Reference,
   components: Components,
-): RequestBody | undefined {
+): RequestBody {
   return resolveComponent(
     reference,
     components.requestBodies,
@@ -154,13 +168,13 @@ export function extractRequestBody(
  * Extracts a parameter from OpenAPI components using a reference.
  * @param reference - The reference to the parameter
  * @param components - The OpenAPI components object
- * @returns The parameter if found, undefined otherwise
- * @throws GeneratorError for a reference outside the component parameters
+ * @returns The parameter
+ * @throws GeneratorError for a reference that leads to no component parameter
  */
 export function extractParameter(
   reference: Reference,
   components: Components,
-): Parameter | undefined {
+): Parameter {
   return resolveComponent(
     reference,
     components.parameters,

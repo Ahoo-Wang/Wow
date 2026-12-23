@@ -283,17 +283,12 @@ class ApiClientAnalysis {
     if (!operation.requestBody) {
       return undefined;
     }
-    const requestBody: RequestBody | undefined = isReference(
-      operation.requestBody,
-    )
+    const requestBody: RequestBody = isReference(operation.requestBody)
       ? extractRequestBody(
           operation.requestBody,
           this.document.components ?? {},
         )
       : operation.requestBody;
-    if (!requestBody) {
-      return undefined;
-    }
     const required = requestBody.required === true;
     const content = requestBody.content ?? {};
     const json = findMediaType(content, APPLICATION_JSON, isJsonContentType);

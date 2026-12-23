@@ -71,12 +71,9 @@ function mergeParameters(
   const parameters = new Map<string, Parameter | Reference>();
   for (const parameter of [...inherited, ...own]) {
     const resolved = isReference(parameter)
-      ? components && extractParameter(parameter, components)
+      ? extractParameter(parameter, components ?? {})
       : parameter;
-    const key = resolved
-      ? `${resolved.in}:${resolved.name}`
-      : (parameter as Reference).$ref;
-    parameters.set(key, parameter);
+    parameters.set(`${resolved.in}:${resolved.name}`, parameter);
   }
   return [...parameters.values()];
 }
@@ -87,8 +84,9 @@ function mergeParameters(
  * @param paths - The OpenAPI paths object
  * @param components - Optional components used to resolve parameter references
  * @returns The operations, sorted
- * @throws GeneratorError for a path item written as a reference, whose
- * operations are elsewhere, or a parameter's reference that is not followed
+ * @throws GeneratorError for a path item, or all paths, written as a
+ * reference, whose operations are elsewhere, or a parameter's reference that
+ * is not followed
  */
 export function extractOperationEndpoints(
   paths: Paths,
@@ -96,11 +94,13 @@ export function extractOperationEndpoints(
 ): Array<OperationEndpoint> {
   const operationEndpoints: OperationEndpoint[] = [];
   for (const [path, pathItem] of Object.entries(paths)) {
+    // The paths of a split document may be one reference as a whole.
+    const $ref: unknown = path === '$ref' ? pathItem : pathItem.$ref;
     // An `x-` extension among the paths holds whatever it likes.
-    if (typeof pathItem.$ref === 'string' && !path.startsWith('x-')) {
+    if (typeof $ref === 'string' && !path.startsWith('x-')) {
       throw new GeneratorError(
         'specification',
-        `Unsupported path item reference at ${path}: ${pathItem.$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
+        `Unsupported path item reference at ${path}: ${$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
       );
     }
     extractOperations(pathItem).forEach(methodOperation => {
@@ -214,13 +214,11 @@ export function extractParameters(
   operation: Operation,
   components: Components,
 ): Parameter[] {
-  return (operation.parameters ?? [])
-    .map(parameter =>
-      isReference(parameter)
-        ? extractParameter(parameter, components)
-        : parameter,
-    )
-    .filter((parameter): parameter is Parameter => parameter !== undefined);
+  return (operation.parameters ?? []).map(parameter =>
+    isReference(parameter)
+      ? extractParameter(parameter, components)
+      : parameter,
+  );
 }
 
 /**

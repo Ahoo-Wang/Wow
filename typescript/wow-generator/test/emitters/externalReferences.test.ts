@@ -111,27 +111,28 @@ describe.each(parts)(
       ).toThrow(refusal(external));
     });
 
-    it.each(['#/paths/~1items/x-shared/0', '#/components/schemas/Shared'])(
-      'refuses a local one to another place, %s',
-      $ref => {
-        expect(
-          generating({
-            paths: {
-              '/items': { 'x-shared': [namesake] },
-              '/items/{id}': pathItem({ $ref }),
-            },
-            components: {
-              [section]: { Shared: namesake },
-              schemas: { Shared: { type: 'string' } },
-            },
-          }),
-        ).toThrow(
-          refusal(
-            `Unsupported ${kind} reference: ${$ref}. Move the ${kind} to #/components/${section}/ or write it in place before generation.`,
-          ),
-        );
-      },
-    );
+    it.each([
+      '#/paths/~1items/x-shared/0',
+      '#/components/schemas/Shared',
+      `#/components/${section}/Shared/x-shared`,
+    ])('refuses a local one to another place, %s', $ref => {
+      expect(
+        generating({
+          paths: {
+            '/items': { 'x-shared': [namesake] },
+            '/items/{id}': pathItem({ $ref }),
+          },
+          components: {
+            [section]: { Shared: { ...namesake, 'x-shared': namesake } },
+            schemas: { Shared: { type: 'string' } },
+          },
+        }),
+      ).toThrow(
+        refusal(
+          `Unsupported ${kind} reference: ${$ref}. Move the ${kind} to #/components/${section}/ or write the ${kind} in place before generation.`,
+        ),
+      );
+    });
   },
 );
 
@@ -157,6 +158,16 @@ describe('a path item written as a reference', () => {
     );
   });
 
+  it('is refused for all paths at once', () => {
+    expect(
+      generating({ paths: { $ref: 'paths.yaml' } as OpenAPI['paths'] }),
+    ).toThrow(
+      refusal(
+        'Unsupported path item reference at $ref: paths.yaml. Write the path item in place, or bundle the document if it is external, before generation.',
+      ),
+    );
+  });
+
   it('is not what an extension of the paths holds', () => {
     const { method } = generating({
       paths: {
@@ -174,7 +185,11 @@ const foreignEvents = { $ref: 'common.yaml#/components/schemas/Events' };
 
 it.each<[string, Reference, Components | undefined]>([
   ['with no components', foreignEvents, undefined],
-  ['with a namesake', foreignEvents, { schemas: { Events: { type: 'array' } } }],
+  [
+    'with a namesake',
+    foreignEvents,
+    { schemas: { Events: { type: 'array' } } },
+  ],
   [
     'through an alias',
     { $ref: '#/components/schemas/Alias' },

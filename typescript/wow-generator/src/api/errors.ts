@@ -21,9 +21,9 @@
  *   understood.
  * - `specification`: the document was read, but it describes something the
  *   generator cannot turn into code that compiles: a dangling, cyclic or
- *   external reference, one to a place of the document other than the
- *   components of its kind, names that collide after normalisation, malformed
- *   Wow metadata.
+ *   external reference, a part of an operation or a path item referenced where
+ *   the generator does not follow it, names that collide after normalisation,
+ *   malformed Wow metadata.
  * - `output`: the output directory cannot be written as asked: its manifest
  *   (`.wow-generator.json`) is corrupt, a path resolves outside it, or writing
  *   or deleting a file fails.
