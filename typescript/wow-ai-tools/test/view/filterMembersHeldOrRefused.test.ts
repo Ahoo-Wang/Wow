@@ -34,6 +34,7 @@ import {
   type AnalysisViewConfig,
   type AnalysisViewRuntime,
   type DataViewDefinition,
+  type FilterTree,
   type RecordViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
@@ -51,6 +52,22 @@ const LINE = [
   { name: 'sku', label: 'SKU', kind: 'string' },
   { name: 'at', label: 'At', kind: 'datetime' },
 ];
+
+/** A metric computed from another, and the filter a view still holds on it. */
+const SHARE = {
+  alias: 'share',
+  type: 'derived',
+  expression: {
+    type: 'binary',
+    operator: 'divide',
+    left: { type: 'metric-ref', metric: 'orders' },
+    right: { type: 'metric-ref', metric: 'orders' },
+  },
+} as const;
+const SHARE_HELD: FilterTree = {
+  op: 'and',
+  children: [{ field: 'status', operator: 'eq', value: 'NEW' }],
+};
 
 /**
  * Orders with a field for each member a condition may carry: `status`
@@ -80,10 +97,24 @@ function orders(): DataViewDefinition {
         searchFields: ['status', 'warehouse'],
       },
       { name: 'lines', label: 'Lines', kind: 'elementMatch', elements: LINE },
-      { name: 'items', label: 'Items', kind: 'array', elements: LINE },
+      {
+        name: 'items',
+        label: 'Items',
+        kind: 'array',
+        elements: [
+          ...LINE,
+          {
+            name: 'parts',
+            label: 'Parts',
+            kind: 'elementMatch',
+            elements: LINE,
+          },
+        ],
+      },
     ],
     analysis: {
       ...base.analysis!,
+      expressions: true,
       elements: [
         {
           path: 'items',
@@ -101,6 +132,16 @@ function orders(): DataViewDefinition {
     views: [
       ...base.views!,
       { id: 'count', title: 'Count', config: analysisConfig() },
+      {
+        id: 'share',
+        title: 'Share',
+        config: analysisConfig({
+          metrics: [
+            { alias: 'orders', type: 'count' },
+            { ...SHARE, filter: SHARE_HELD },
+          ] as unknown as AnalysisViewConfig['metrics'],
+        }),
+      },
     ],
   };
 }
@@ -200,7 +241,7 @@ async function setup() {
 }
 
 async function viewQuery(
-  view: 'all' | 'count',
+  view: 'all' | 'count' | 'share',
   args: unknown,
 ): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
@@ -228,21 +269,31 @@ async function viewQuery(
   };
 }
 
-async function openAdHoc(place: Place, filter: unknown): Promise<Outcome> {
+/** Members a call gives beside those of the tool, at each level of it. */
+interface Beside {
+  readonly call?: object;
+  readonly spec?: object;
+  readonly owned?: object;
+}
+
+async function openAdHoc(
+  config: object,
+  { call, spec }: Beside = {},
+): Promise<Outcome> {
   const { queries, run } = await setup();
   const out = await run('view_explore', {
     action: 'open_ad_hoc',
     targetDefinitionId: 'orders',
-    adHoc: {
-      kind: 'analysis',
-      config: PLACES[place].config(filter),
-      showInWorkbench: false,
-    },
+    adHoc: { kind: 'analysis', config, showInWorkbench: false, ...spec },
+    ...call,
   });
   return { out, asked: lastOf(queries), changed: false };
 }
 
-async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
+async function addPanel(
+  config: object,
+  { call, spec, owned }: Beside = {},
+): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
   const runtime = await engine.open('system:board:main');
   if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
@@ -261,9 +312,12 @@ async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
       kind: 'view',
       owned: {
         definitionId: 'orders',
-        config: { ...analysisConfig(), ...PLACES[place].config(filter) },
+        config: { ...analysisConfig(), ...config },
+        ...owned,
       },
+      ...spec,
     },
+    ...call,
   });
   const added = lastOf(runtime.getSnapshot().draft.panels) as
     { owned?: { config: AnalysisViewConfig } } | undefined;
@@ -291,8 +345,14 @@ const TOOLS: readonly [
         ? viewQuery('all', { filter })
         : viewQuery('count', { analysis: PLACES[place].config(filter) }),
   ],
-  ['view_explore open_ad_hoc', openAdHoc],
-  ['dashboard_control add_panel', addPanel],
+  [
+    'view_explore open_ad_hoc',
+    (place, filter) => openAdHoc(PLACES[place].config(filter)),
+  ],
+  [
+    'dashboard_control add_panel',
+    (place, filter) => addPanel(PLACES[place].config(filter)),
+  ],
 ];
 
 function expectRefused({ out, asked, changed }: Outcome, member: string) {
@@ -306,6 +366,17 @@ function expectRefused({ out, asked, changed }: Outcome, member: string) {
 }
 
 const PAID = dsl.eq('status', 'PAID');
+/** More than two hours from created to shipped, as a view writes it. */
+const TWO_HOURS = {
+  from: 'createdAt',
+  comparison: 'gt',
+  value: 2,
+  unit: 'hour',
+};
+const tree = (field: string, operator: string, value: unknown) => ({
+  op: 'and',
+  children: [{ field, operator, value }],
+});
 const inLines = (predicate: unknown) => ({
   op: 'element-match',
   field: 'lines',
@@ -530,6 +601,75 @@ const REFUSED: readonly [string, unknown, string][] = [
     },
     'match-all',
   ],
+  [
+    'a condition with no value inside an element match',
+    inLines({
+      op: 'and',
+      operands: [
+        dsl.eq('lines.sku', 'a'),
+        { op: 'gte', field: 'lines.at', value: '' },
+      ],
+    }),
+    'lines.at',
+  ],
+  [
+    'a condition with no value inside the element match of a tree',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'lines',
+          operator: 'element-match',
+          value: {
+            op: 'and',
+            children: [
+              { field: 'lines.sku', operator: 'eq', value: 'a' },
+              { field: 'lines.at', operator: 'gte', value: null },
+            ],
+          },
+        },
+      ],
+    },
+    'lines.at',
+  ],
+  [
+    'a second bound in the value of a duration',
+    tree('shippedAt', 'expression', { ...TWO_HOURS, max: 5 }),
+    'max',
+  ],
+  [
+    'a time zone in the value of a duration',
+    tree('shippedAt', 'expression', { ...TWO_HOURS, timeZone: 'UTC' }),
+    'timeZone',
+  ],
+  [
+    'both ends of a range given to gte',
+    {
+      op: 'gte',
+      field: 'createdAt',
+      value: { from: '2026-09-17', to: '2026-09-20' },
+    },
+    'between',
+  ],
+  [
+    'both ends of a range given to lte in a tree',
+    tree('createdAt', 'lte', ['2026-09-17', '2026-09-20']),
+    'between',
+  ],
+  [
+    'both ends of a range given to gte inside an element match',
+    inLines({
+      op: 'and',
+      children: [
+        {
+          field: 'lines.at',
+          operator: 'gte',
+          value: { type: 'absolute', from: '2026-09-17', to: '2026-09-20' },
+        },
+      ],
+    }),
+    'between',
+  ],
 ];
 
 /** The neighbours: the same operators as a view holds them. */
@@ -551,26 +691,38 @@ const KEPT: readonly [string, unknown, FilterExpression][] = [
   ],
   [
     'a duration between two times',
-    {
-      op: 'and',
-      children: [
-        {
-          field: 'shippedAt',
-          operator: 'expression',
-          value: {
-            from: 'createdAt',
-            comparison: 'gt',
-            value: 2,
-            unit: 'hour',
-          },
-        },
-      ],
-    },
+    tree('shippedAt', 'expression', TWO_HOURS),
     dsl.expression(
       aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
       ComparisonOperator.GT,
       2,
     ),
+  ],
+  [
+    'a duration between two bounds, as two conditions',
+    {
+      op: 'and',
+      children: [
+        { field: 'shippedAt', operator: 'expression', value: TWO_HOURS },
+        {
+          field: 'shippedAt',
+          operator: 'expression',
+          value: { ...TWO_HOURS, comparison: 'lt', value: 5 },
+        },
+      ],
+    },
+    dsl.and([
+      dsl.expression(
+        aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+        ComparisonOperator.GT,
+        2,
+      ),
+      dsl.expression(
+        aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+        ComparisonOperator.LT,
+        5,
+      ),
+    ]),
   ],
   [
     'all of, or any of, one condition',
@@ -735,25 +887,43 @@ describe.each(TOOLS)('%s', (_name, ask) => {
   });
 });
 
+it.each(TOOLS)(
+  '%s refuses a condition with no value inside an element match of an analysis’s element',
+  async (_n, ask) => {
+    const filter = {
+      op: 'element-match',
+      field: 'items.parts',
+      predicate: {
+        op: 'and',
+        operands: [
+          dsl.eq('items.parts.sku', 'a'),
+          { op: 'gte', field: 'items.parts.at', value: '' },
+        ],
+      },
+    };
+    expectRefused(await ask('element', filter), 'items.parts.at');
+  },
+);
+
 describe('what the refusal of a time zone says to write instead', () => {
   const DAY = Date.parse('2026-09-17T00:00:00+08:00');
   const LAST = DAY + 86_400_000 - 1;
+  const IN_ZONE = {
+    type: 'absolute',
+    from: '2026-09-17',
+    timeZone: 'Asia/Shanghai',
+  };
   const by = (operator: string, to?: string) => ({
     conditions: [
       {
         field: 'createdAt',
         operator,
-        value: {
-          type: 'absolute',
-          from: '2026-09-17',
-          ...(to ? { to } : {}),
-          timeZone: 'Asia/Shanghai',
-        },
+        value: { ...IN_ZONE, ...(to ? { to } : {}) },
       },
     ],
   });
 
-  it('names no gt or lt, by which an absolute value takes its whole day in', async () => {
+  it('names a day in a zone for gt and lt too', async () => {
     const { out } = await viewQuery('all', {
       filter: {
         ...dsl.gt('createdAt', '2026-09-17'),
@@ -761,7 +931,7 @@ describe('what the refusal of a time zone says to write instead', () => {
       },
     });
     expect(out.message).toContain(
-      'by between, gte or lte with { type: "absolute", from, to, timeZone }; gt and lt take a plain ISO date',
+      'by gte or lte, or by gt or lt in an expression ({ op, field, value }), with { type: "absolute", from, timeZone }',
     );
   });
 
@@ -772,6 +942,16 @@ describe('what the refusal of a time zone says to write instead', () => {
       'between',
       by('between', '2026-09-17'),
       dsl.between('createdAt', DAY, LAST),
+    ],
+    [
+      'gt and a day in a zone',
+      { op: 'gt', field: 'createdAt', value: IN_ZONE },
+      dsl.gte('createdAt', LAST + 1),
+    ],
+    [
+      'lt and a day in a zone',
+      { op: 'lt', field: 'createdAt', value: IN_ZONE },
+      dsl.lte('createdAt', DAY - 1),
     ],
     [
       'gt and a plain date',
@@ -788,6 +968,290 @@ describe('what the refusal of a time zone says to write instead', () => {
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(asked?.filter).toEqual(expected);
   });
+});
+
+describe('a filter a view holds on a derived metric', () => {
+  const sent = (filter: unknown) =>
+    viewQuery('share', {
+      analysis: {
+        metrics: [
+          { alias: 'orders', type: 'count' },
+          { ...SHARE, filter },
+        ],
+      },
+    });
+
+  it('is sent back as it is held', async () => {
+    const { out, asked } = await sent(SHARE_HELD);
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.metrics?.map(metric => metric.filter)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('is refused when it is another', async () => {
+    expectRefused(await sent(PAID), 'filter');
+  });
+});
+
+describe('a filter given where none is read', () => {
+  const COUNT = { alias: 'orders', type: 'count' };
+  const ANALYSIS_TOOLS: readonly [
+    string,
+    (config: object) => Promise<Outcome>,
+  ][] = [
+    ['view_query', config => viewQuery('count', { analysis: config })],
+    ['view_explore open_ad_hoc', openAdHoc],
+    ['dashboard_control add_panel', addPanel],
+  ];
+
+  describe.each(ANALYSIS_TOOLS)('%s', (_name, ask) => {
+    it.each<[string, object, string, string]>([
+      [
+        'where of a metric',
+        { metrics: [{ ...COUNT, where: PAID }] },
+        'where',
+        'write it as its "filter"',
+      ],
+      [
+        'conditions of a metric',
+        {
+          metrics: [
+            {
+              ...COUNT,
+              conditions: [{ field: 'status', operator: 'eq', value: 'PAID' }],
+            },
+          ],
+        },
+        'conditions',
+        'write it as its "filter"',
+      ],
+      [
+        'filter of a derived metric',
+        { metrics: [COUNT, { ...SHARE, filter: PAID }] },
+        'filter',
+        'leave it out, since a derived metric reads none and it changes nothing',
+      ],
+      [
+        'filter inside the expression of a derived metric',
+        {
+          metrics: [
+            COUNT,
+            {
+              ...SHARE,
+              expression: {
+                ...SHARE.expression,
+                left: { ...SHARE.expression.left, filter: PAID },
+              },
+            },
+          ],
+        },
+        'filter',
+        'compute from that metric',
+      ],
+      [
+        'where in the expression of a numeric metric',
+        {
+          metrics: [
+            {
+              alias: 'orders',
+              type: 'numeric',
+              function: 'sum',
+              expression: { type: 'field', field: 'amount', where: PAID },
+            },
+          ],
+        },
+        'where',
+        'write it as the "filter" of a metric',
+      ],
+      [
+        'filter of a group',
+        {
+          groups: [
+            { alias: 'wh', type: 'terms', field: 'warehouse', filter: PAID },
+          ],
+        },
+        'filter',
+        'give the',
+      ],
+      [
+        'where of an element',
+        {
+          elements: [{ path: 'items', where: dsl.eq('items.sku', 'a') }],
+          groups: [],
+          metrics: [COUNT],
+        },
+        'where',
+        'write it as its "filter"',
+      ],
+      ['where of the view', { where: PAID }, 'where', 'give the'],
+      [
+        'where of a metric that keeps no record',
+        { metrics: [{ ...COUNT, where: dsl.matchNone() }] },
+        'where',
+        'write it as its "filter"',
+      ],
+    ])('refuses the %s', async (_n, config, member, belongs) => {
+      const outcome = await ask(config);
+      expectRefused(outcome, member);
+      expect(outcome.out.message).toContain(belongs);
+    });
+
+    it.each([
+      ['null', null],
+      ['an empty list', []],
+      ['an empty object', {}],
+      ['a group of no conditions', { op: 'and', conditions: [] }],
+    ])('passes over a where that is %s', async (_n, where) => {
+      const { out, asked } = await ask({
+        groups: [],
+        metrics: [{ ...COUNT, where }],
+      });
+      expect(out.ok, JSON.stringify(out)).toBe(true);
+      expect(asked?.metrics?.[0].filter).toBeUndefined();
+    });
+  });
+
+  it.each<[string, () => Promise<Outcome>, string]>([
+    [
+      'record of view_query',
+      () => viewQuery('all', { record: { filter: PAID } }),
+      'filter',
+    ],
+    [
+      'a summary of view_query',
+      () =>
+        viewQuery('all', {
+          record: {
+            summaries: [{ field: 'amount', function: 'sum', filter: PAID }],
+          },
+        }),
+      'filter',
+    ],
+    [
+      'analysis of view_query',
+      () => viewQuery('count', { analysis: { filter: PAID } }),
+      'filter',
+    ],
+    [
+      'the call of view_query, by another name',
+      () => viewQuery('all', { where: PAID }),
+      'where',
+    ],
+    [
+      'the call of open_ad_hoc',
+      () => openAdHoc({}, { call: { filter: PAID } }),
+      'filter',
+    ],
+    ['adHoc', () => openAdHoc({}, { spec: { filter: PAID } }), 'filter'],
+    [
+      'the call of add_panel',
+      () => addPanel({}, { call: { filter: PAID } }),
+      'filter',
+    ],
+    ['panelSpec', () => addPanel({}, { spec: { filter: PAID } }), 'filter'],
+    [
+      'panelSpec.owned',
+      () => addPanel({}, { owned: { filter: PAID } }),
+      'filter',
+    ],
+  ])('refuses one in %s', async (_n, ask, member) => {
+    expectRefused(await ask(), member);
+  });
+});
+
+describe('a group gives its conditions as a list', () => {
+  const VALUE = { field: 'status', operator: 'eq', value: 'PAID' };
+  const KEYS = [
+    ['children', VALUE],
+    ['operands', PAID],
+    ['conditions', VALUE],
+  ] as const;
+
+  for (const [name, ask] of TOOLS)
+    for (const [key, one] of KEYS) {
+      it.each<[string, unknown]>([
+        ['one condition', { [key]: one }],
+        ['one condition under an operator', { op: 'or', [key]: one }],
+        ['a text', { op: 'and', [key]: 'status = PAID' }],
+        [
+          'one condition, in a group inside it',
+          { op: 'and', children: [{ op: 'nor', [key]: one }] },
+        ],
+      ])(`${name} refuses ${key} given as %s`, async (_n, filter) => {
+        expectRefused(await ask('view', filter), key);
+      });
+    }
+
+  it.each([
+    [{ children: null }],
+    [{ operands: null }],
+    [{ children: [] }],
+    [{ op: 'and', operands: [] }],
+    [{ conditions: [] }],
+    [{ op: 'or', conditions: [] }],
+  ])('view_query reads %j as no condition', async filter => {
+    const { out, asked } = await viewQuery('all', { filter });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.filter).toEqual(dsl.matchAll());
+  });
+});
+
+describe('a date bound reads one end', () => {
+  const DAY = '2026-09-17';
+  const SPELLED: readonly [string, (to?: string) => unknown][] = [
+    ['an absolute value', to => ({ type: 'absolute', from: DAY, to })],
+    ['a value with no type', to => ({ from: DAY, to })],
+    ['a pair', to => (to === undefined ? DAY : [DAY, to])],
+  ];
+  const WRITTEN: readonly [
+    string,
+    readonly string[],
+    (operator: string, value: unknown) => unknown,
+  ][] = [
+    [
+      'as conditions',
+      ['gte', 'lte'],
+      (operator, value) => ({
+        conditions: [{ field: 'createdAt', operator, value }],
+      }),
+    ],
+    [
+      'as an expression',
+      ['gt', 'gte', 'lt', 'lte'],
+      (op, value) => ({ op, field: 'createdAt', value }),
+    ],
+  ];
+  const START = Date.parse(`${DAY}T00:00:00Z`);
+  const ASKED: Readonly<Record<string, FilterExpression>> = {
+    gte: dsl.gte('createdAt', START),
+    lte: dsl.lte('createdAt', START + 86_400_000 - 1),
+  };
+
+  for (const [form, operators, write] of WRITTEN)
+    for (const operator of operators)
+      for (const [spelling, value] of SPELLED) {
+        it(`refuses two ends under ${operator}, ${spelling} ${form}`, async () => {
+          const filter = write(operator, value('2026-09-20'));
+          expectRefused(await viewQuery('all', { filter }), 'between');
+        });
+
+        // How gt and lt read a day: `filterKeepsItsMeaning.test.ts`.
+        if (operator in ASKED)
+          it.each([
+            ['one end', undefined],
+            ['the same end twice', DAY],
+          ])(
+            `keeps %s under ${operator}, ${spelling} ${form}`,
+            async (_n, to) => {
+              const filter = write(operator, value(to));
+              const { out, asked } = await viewQuery('all', { filter });
+              expect(out.ok, JSON.stringify(out)).toBe(true);
+              expect(asked?.filter).toEqual(ASKED[operator]);
+            },
+          );
+      }
 });
 
 describe('view_query, a filter written as conditions', () => {
