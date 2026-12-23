@@ -990,7 +990,17 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
       { field: 'amount', direction: SortDirections.DESC },
     ]);
 
-    // Reverting while a loader is held back also settles cleanly to no `?views=`.
+    // Starting from clean `/orders`, apply a filter then revert before the
+    // loader settles: search stays `''`, and once the loader commits the
+    // revert, navigating externally to the aborted filter's URL must restore it.
+    await act(async () => {
+      await router.navigate('/orders');
+    });
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('');
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+    });
+
     gate = deferred<null>();
     const pendingFilter: FilterTree = {
       op: 'and',
@@ -1018,7 +1028,20 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
       expect(screen.getAllByRole('row')).toHaveLength(4);
     });
 
-    // After the revert settles, a subsequent change still syncs to `?views=`.
+    // After the revert settles, navigating externally to the aborted filter's
+    // URL must restore it rather than ignoring it as a still-pending write.
+    const pendingSearch = `?views=${encodeURIComponent(
+      JSON.stringify({ 'orders-1': { filter: pendingFilter } }),
+    )}`;
+    await act(async () => {
+      await router.navigate(`/orders${pendingSearch}`);
+    });
+    await waitFor(() => {
+      expect(rt.getSnapshot().applied.filter).toEqual(pendingFilter);
+      expect(screen.getAllByRole('row')).toHaveLength(2); // 1 header + 1 PENDING row
+    });
+
+    // A subsequent change still syncs to `?views=`.
     act(() => {
       rt.edit({ filter: paidFilter });
       rt.apply();

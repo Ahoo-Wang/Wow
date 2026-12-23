@@ -386,6 +386,7 @@ export function useAddressedViewState({
     state && state.applied.kind !== 'dashboard' ? state.applied : null;
   const viewKey = savedInstance?.id ?? null;
   const search = router?.location.search ?? '';
+  const locationState = router?.location.state;
   const maxParamLength = limits?.maxParamLength;
   const maxSearchLength = limits?.maxSearchLength;
 
@@ -532,6 +533,7 @@ export function useAddressedViewState({
     held,
     handedOver,
     search,
+    locationState,
     maxParamLength,
     maxSearchLength,
   ]);
