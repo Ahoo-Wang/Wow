@@ -20,7 +20,7 @@ import type {
   Response,
   Schema,
 } from '@ahoo-wang/fetcher-openapi';
-import { isReference } from './references';
+import { isReference, pointerKeys } from './references';
 
 /** Prefix for OpenAPI components references */
 export const COMPONENTS_PREFIX = '#/components/';
@@ -46,10 +46,43 @@ export interface KeySchema<T extends Schema | Reference = Schema> {
 /**
  * Extracts the component key from an OpenAPI reference.
  * @param reference - The OpenAPI reference object
- * @returns The component key (last part of the reference path)
+ * @returns The component key (last part of the reference path, unescaped)
  */
 export function extractComponentKey(reference: Reference): string {
-  return reference.$ref.split('/').pop() as string;
+  return pointerKeys(reference.$ref).pop() as string;
+}
+
+/**
+ * Whether a reference names a component, not a place inside one or elsewhere.
+ * @param reference - The reference
+ * @param prefix - The place of the components in the document
+ */
+export function namesComponent(reference: Reference, prefix: string): boolean {
+  // The keys: `components`, the kind of component and its own key.
+  return (
+    reference.$ref.startsWith(prefix) &&
+    pointerKeys(reference.$ref).length === 3
+  );
+}
+
+/**
+ * The refusal of a reference that leads to no component of its kind.
+ * @param reference - The reference
+ * @param kind - What the reference stands for
+ * @param prefix - The place of these components in the document
+ */
+export function unsupportedReference(
+  { $ref }: Reference,
+  kind: string,
+  prefix: string,
+): GeneratorError {
+  const remedy = $ref.startsWith('#')
+    ? `Move the ${kind} to ${prefix}`
+    : 'Bundle the document';
+  return new GeneratorError(
+    'specification',
+    `Unsupported ${kind} reference: ${$ref}. ${remedy} or write the ${kind} in place before generation.`,
+  );
 }
 
 /**
@@ -84,26 +117,18 @@ function resolveComponent<T>(
   const visited = new Set<string>();
   let current: T | Reference | undefined = reference;
   while (isReference(current)) {
-    const { $ref }: Reference = current;
-    if (visited.has($ref)) {
+    const followed: Reference = current;
+    if (visited.has(followed.$ref)) {
       throw new GeneratorError(
         'specification',
-        `Cyclic component reference: ${$ref}`,
+        `Cyclic component reference: ${followed.$ref}`,
       );
     }
-    visited.add($ref);
-    current = $ref.startsWith(prefix)
-      ? components?.[$ref.slice(prefix.length)]
+    visited.add(followed.$ref);
+    current = namesComponent(followed, prefix)
+      ? components?.[extractComponentKey(followed)]
       : undefined;
-    if (!current && kind) {
-      const remedy = $ref.startsWith('#')
-        ? `Move the ${kind} to ${prefix}`
-        : 'Bundle the document';
-      throw new GeneratorError(
-        'specification',
-        `Unsupported ${kind} reference: ${$ref}. ${remedy} or write the ${kind} in place before generation.`,
-      );
-    }
+    if (!current && kind) throw unsupportedReference(followed, kind, prefix);
   }
   return current;
 }

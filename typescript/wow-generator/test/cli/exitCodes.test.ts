@@ -90,7 +90,7 @@ describe('a document the generator cannot turn into code', () => {
 
     expect(result.exitCode).toBe(EXIT_CODES.specification);
     expect(result.errors).toEqual([
-      'Unsupported schema reference: common.yaml#/components/schemas/User. Bundle or inline external schemas before generation.',
+      'Unsupported schema reference: common.yaml#/components/schemas/User. Bundle the document or write the schema in place before generation.',
     ]);
   });
 

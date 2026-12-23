@@ -23,10 +23,9 @@ import type {
   Responses,
   Schema,
 } from '@ahoo-wang/fetcher-openapi';
-import { GeneratorError } from '../api/errors';
 import { compareNames } from '../naming/order';
 import { extractParameter, extractResponse } from './components';
-import { isReference } from './references';
+import { isReference, refuseReference } from './references';
 import { extractResponseJsonSchema } from './responses';
 import { isPrimitive, resolvePrimitiveType } from './schemas';
 
@@ -42,6 +41,8 @@ export interface MethodOperation {
 
 export interface OperationEndpoint extends MethodOperation {
   path: string;
+  /** The parameters its path item holds for every operation of the path. */
+  sharedParameters?: (Parameter | Reference)[];
 }
 
 export function operationEndpointComparator(
@@ -63,62 +64,34 @@ export function operationEndpointComparator(
   return 0;
 }
 
-function mergeParameters(
-  inherited: (Parameter | Reference)[],
-  own: (Parameter | Reference)[],
-  components?: Components,
-): (Parameter | Reference)[] {
-  const parameters = new Map<string, Parameter | Reference>();
-  for (const parameter of [...inherited, ...own]) {
-    const resolved = isReference(parameter)
-      ? extractParameter(parameter, components ?? {})
-      : parameter;
-    parameters.set(`${resolved.in}:${resolved.name}`, parameter);
-  }
-  return [...parameters.values()];
-}
-
 /**
  * Every operation of the paths, with the parameters of its path.
  *
  * @param paths - The OpenAPI paths object
- * @param components - Optional components used to resolve parameter references
  * @returns The operations, sorted
- * @throws GeneratorError for a path item, or all paths, written as a
- * reference, whose operations are elsewhere, or a parameter's reference that
- * is not followed
+ * @throws GeneratorError for the paths, a path item, an operation or its tags
+ * written as a reference: the operations, or the clients that hold them, are
+ * elsewhere
  */
 export function extractOperationEndpoints(
   paths: Paths,
-  components?: Components,
 ): Array<OperationEndpoint> {
+  refuseReference(paths, 'paths');
   const operationEndpoints: OperationEndpoint[] = [];
   for (const [path, pathItem] of Object.entries(paths)) {
-    // The paths of a split document may be one reference as a whole.
-    const $ref: unknown = path === '$ref' ? pathItem : pathItem.$ref;
-    // An `x-` extension among the paths holds whatever it likes.
-    if (typeof $ref === 'string' && !path.startsWith('x-')) {
-      throw new GeneratorError(
-        'specification',
-        `Unsupported path item reference at ${path}: ${$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
-      );
-    }
-    extractOperations(pathItem).forEach(methodOperation => {
+    // An extension among the paths holds whatever it likes.
+    if (path.startsWith('x-')) continue;
+    refuseReference(pathItem, 'path item');
+    for (const { method, operation } of extractOperations(pathItem)) {
+      refuseReference(operation, 'operation');
+      refuseReference(operation.tags, 'tags');
       operationEndpoints.push({
-        method: methodOperation.method,
-        operation: pathItem.parameters?.length
-          ? {
-              ...methodOperation.operation,
-              parameters: mergeParameters(
-                pathItem.parameters,
-                methodOperation.operation.parameters ?? [],
-                components,
-              ),
-            }
-          : methodOperation.operation,
+        method,
+        operation,
         path,
+        sharedParameters: pathItem.parameters,
       });
-    });
+    }
   }
   return operationEndpoints.sort(operationEndpointComparator);
 }
@@ -150,8 +123,10 @@ export function extractOperations(pathItem: PathItem): MethodOperation[] {
  *
  * @param operation - The OpenAPI operation
  * @returns The status code key, or undefined when no 2xx response is declared
+ * @throws GeneratorError for responses written as a reference
  */
 export function okResponseStatus(operation: Operation): string | undefined {
+  refuseReference(operation.responses, 'responses');
   const statuses = Object.keys(operation.responses ?? {});
   if (statuses.includes('200')) return '200';
   const exact = statuses.filter(status => /^2\d\d$/.test(status)).sort();
@@ -205,43 +180,36 @@ export function extractOperationOkResponseJsonSchema(
 
 /**
  * Extracts the parameters of an operation, references resolved, in document
- * order.
- * @param operation - The OpenAPI operation
+ * order: those of its path first, each of which one of its own with the same
+ * name and location replaces.
+ * @param endpoint - The operation
  * @param components - The OpenAPI components object used to resolve references
  * @returns The parameters
+ * @throws GeneratorError for a reference that is not followed
  */
 export function extractParameters(
-  operation: Operation,
+  { operation, sharedParameters }: OperationEndpoint,
   components: Components,
 ): Parameter[] {
-  return (operation.parameters ?? []).map(parameter =>
-    isReference(parameter)
-      ? extractParameter(parameter, components)
-      : parameter,
-  );
-}
-
-/**
- * Extracts path parameters from an operation.
- * @param operation - The OpenAPI operation to extract path parameters from
- * @param components - The OpenAPI components object used to resolve references
- * @returns Array of path parameters
- */
-export function extractPathParameters(
-  operation: Operation,
-  components: Components,
-): Parameter[] {
-  if (!operation.parameters) {
-    return [];
-  }
-  return operation.parameters
-    .map(parameter => {
-      if (isReference(parameter)) {
-        return extractParameter(parameter, components);
-      }
-      return parameter;
-    })
-    .filter((parameter): parameter is Parameter => parameter?.in === 'path');
+  const resolve = (parameters: (Parameter | Reference)[] = []) => {
+    refuseReference(parameters, 'parameters');
+    return parameters.map(parameter =>
+      isReference(parameter)
+        ? extractParameter(parameter, components)
+        : parameter,
+    );
+  };
+  const shared = resolve(sharedParameters);
+  const own = resolve(operation.parameters);
+  if (shared.length === 0) return own;
+  return [
+    ...new Map(
+      [...shared, ...own].map(parameter => [
+        `${parameter.in}:${parameter.name}`,
+        parameter,
+      ]),
+    ).values(),
+  ];
 }
 
 /**

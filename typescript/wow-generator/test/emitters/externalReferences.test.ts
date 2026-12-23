@@ -17,6 +17,7 @@ import type {
   OpenAPI,
   PathItem,
   Reference,
+  Schema,
 } from '@ahoo-wang/fetcher-openapi';
 import { resolveReferenceModelInfo } from '../../src/analysis/modelInfo';
 import { emitDocument, openAPIDocument } from '../support/emission';
@@ -136,57 +137,202 @@ describe.each(parts)(
   },
 );
 
-describe('a path item written as a reference', () => {
+/** A GET, a POST or a 200 response around the part a row is about. */
+const get = (own: object, path: object = {}) => ({
+  paths: { '/items/{id}': { ...path, get: { ...operation, ...own } } },
+});
+const post = (content: object) => ({
+  paths: { '/items': { post: { ...operation, requestBody: { content } } } },
+});
+const ok = (content: object) =>
+  get({ responses: { '200': { description: 'OK', content } } });
+
+/**
+ * The parts the generator reads only where they stand. OpenAPI lets a path
+ * item and, from 3.2 on, a media type be a reference; a document split by hand
+ * writes the others so.
+ */
+describe.each<[string, string, (reference: Reference) => object]>([
+  ['paths', 'all paths', paths => ({ paths })],
+  ['path item', 'a path item', item => ({ paths: { '/items': item } })],
+  [
+    'path item',
+    'a path item beside operations of its own',
+    item => ({ paths: { '/items': { ...item, get: operation } } }),
+  ],
+  [
+    'operation',
+    'an operation',
+    item => ({ paths: { '/items': { get: item } } }),
+  ],
+  ['tags', 'the tags of an operation', tags => get({ tags })],
+  ['tags', 'the tags of the document', tags => ({ ...get({}), tags })],
+  [
+    'parameters',
+    'the parameters of a path',
+    parameters => get({}, { parameters }),
+  ],
+  [
+    'parameters',
+    'the parameters of an operation',
+    parameters => get({ parameters }),
+  ],
+  ['responses', 'the responses', responses => get({ responses })],
+  ['content', 'the content of a request body', post],
+  ['content', 'the content of a response', ok],
+  [
+    'media type',
+    'the JSON of a request body',
+    item => post({ 'application/json': item }),
+  ],
+  [
+    'media type',
+    'the JSON of a response',
+    item => ok({ 'application/hal+json': item }),
+  ],
+  ['media type', 'the wildcard of a response', item => ok({ '*/*': item })],
+  [
+    'media type',
+    'the event stream of a response',
+    item => ok({ 'text/event-stream': item }),
+  ],
+  ['components', 'the components', components => ({ components })],
+  ['schemas', 'the schemas', schemas => ({ components: { schemas } })],
+])('%s written as a reference: %s', (what, _, document) => {
+  it.each(['part.yaml#/item', '#/x-shared/item'])('is refused, %s', $ref => {
+    expect(
+      generating({
+        'x-shared': { item: {} },
+        ...document({ $ref }),
+      } as Partial<OpenAPI>),
+    ).toThrow(
+      refusal(
+        `Unsupported ${what} reference: ${$ref}. Write the ${what} in place, or bundle the document if it is external, before generation.`,
+      ),
+    );
+  });
+});
+
+/** The methods of the only client a document generates, and the warnings. */
+function generated(document: object) {
+  const { model, warnings } = generating(document as Partial<OpenAPI>)();
+  return {
+    methods: model.apiClients.flatMap(client =>
+      client.methods.map(method => method.name),
+    ),
+    warnings,
+  };
+}
+
+const foreign = { $ref: 'common.yaml#/part' };
+
+describe('a reference in a part the generator does not read', () => {
+  it('is ignored below an operation that generates no method', () => {
+    expect(
+      generated({
+        paths: {
+          '/items': { get: operation },
+          '/items/{id}': {
+            parameters: [foreign],
+            get: { responses: { '200': foreign } },
+            put: { tags: ['Items'], responses: {}, parameters: [foreign] },
+          },
+        },
+      }),
+    ).toEqual({
+      methods: ['item'],
+      warnings: [
+        'Skipping GET /items/{id}: it has no tag, and the tag names its API client.',
+        'Skipping PUT /items/{id}: it has no operationId, and the operationId names its method.',
+      ],
+    });
+  });
+
+  it('is ignored in an extension of the paths', () => {
+    expect(
+      generated({
+        paths: {
+          'x-item': foreign,
+          'x-shared': { get: foreign },
+          'x-none': null,
+          '/items': { get: operation },
+        },
+      }),
+    ).toEqual({ methods: ['item'], warnings: [] });
+  });
+
   it.each([
-    ['external', 'items.yaml#/item', {}],
-    ['local', '#/components/pathItems/Item', {}],
-    [
-      'external, beside operations of its own',
-      'items.yaml#/item',
-      { get: operation },
-    ],
-  ])('is refused, %s', (_, $ref, own) => {
-    expect(
-      generating({
-        paths: { '/items/{id}': { $ref, ...own } },
-        components: { pathItems: { Item: { get: operation } } } as Components,
-      }),
-    ).toThrow(
-      refusal(
-        `Unsupported path item reference at /items/{id}: ${$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
-      ),
-    );
+    ['multipart/form-data', 'formData'],
+    ['application/x-www-form-urlencoded', 'urlEncoded'],
+    ['text/plain', 'text'],
+    ['application/octet-stream', 'binary'],
+  ])('is ignored for %s, whose schema types nothing', (type, kind) => {
+    const { model } = generating(
+      post({ [type]: foreign }) as Partial<OpenAPI>,
+    )();
+    expect(model.apiClients[0].methods[0].body?.content).toEqual({ kind });
   });
+});
 
-  it('is refused for all paths at once', () => {
-    expect(
-      generating({
-        paths: { $ref: 'paths.yaml' } as unknown as OpenAPI['paths'],
+describe('a component whose key the reference writes escaped', () => {
+  it.each([
+    ['Item[Id]', 'Item%5BId%5D'],
+    ['item/id', 'item~1id'],
+  ])('is found, %s', (key, written) => {
+    const { method, file } = generating({
+      ...get({
+        parameters: [{ $ref: `#/components/parameters/${written}` }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: { $ref: `#/components/schemas/${written}` },
+              },
+            },
+          },
+        },
       }),
-    ).toThrow(
-      refusal(
-        'Unsupported path item reference at $ref: paths.yaml. Write the path item in place, or bundle the document if it is external, before generation.',
-      ),
-    );
-  });
-
-  it('is not what an extension of the paths holds', () => {
-    const { method } = generating({
-      paths: {
-        'x-shared': { $ref: 'items.yaml#/item' },
-        '/items': { get: operation },
+      components: {
+        parameters: {
+          [key]: { in: 'path', name: 'id', schema: { type: 'integer' } },
+        },
+        schemas: { [key]: { type: 'object', properties: { id: {} } } },
       },
     })();
-    expect(
-      method('itemsApiClient.ts', 'ItemsApiClient', 'item').getName(),
-    ).toBe('item');
+    const item = method('itemsApiClient.ts', 'ItemsApiClient', 'item');
+    expect(item.getParameterOrThrow('id').getText()).toContain('id: number');
+    const [model] = file('types.ts').getInterfaces();
+    expect(item.getReturnTypeNodeOrThrow().getText()).toBe(
+      `Promise<${model.getName()}>`,
+    );
   });
+});
+
+it('refuses a schema reference to a place inside a component, which may share the name of another', () => {
+  const $ref = '#/components/schemas/User/properties/address';
+  expect(
+    generating({
+      ...ok({ 'application/json': { schema: { $ref } } }),
+      components: {
+        schemas: {
+          User: { type: 'object', properties: { address: { type: 'string' } } },
+          Address: { type: 'object', properties: {} },
+        },
+      },
+    }),
+  ).toThrow(
+    refusal(
+      `Unsupported schema reference: ${$ref}. Move the schema to #/components/schemas/ or write the schema in place before generation.`,
+    ),
+  );
 });
 
 const foreignEvents = { $ref: 'common.yaml#/components/schemas/Events' };
 
-it.each<[string, Reference, Components | undefined]>([
+it.each<[string, Schema | Reference, Components | undefined]>([
   ['with no components', foreignEvents, undefined],
+  ['in an array written in place', { type: 'array', items: foreignEvents }, {}],
   [
     'with a namesake',
     foreignEvents,
@@ -213,7 +359,7 @@ it.each<[string, Reference, Components | undefined]>([
       }),
     ).toThrow(
       refusal(
-        `Unsupported schema reference: ${foreignEvents.$ref}. Bundle or inline external schemas before generation.`,
+        `Unsupported schema reference: ${foreignEvents.$ref}. Bundle the document or write the schema in place before generation.`,
       ),
     );
   },
@@ -241,7 +387,7 @@ it.each([false, true])(
         },
       },
     };
-    const message = `Unsupported schema reference: ${reference.$ref}. Bundle or inline external schemas before generation.`;
+    const message = `Unsupported schema reference: ${reference.$ref}. Bundle the document or write the schema in place before generation.`;
     expect(() =>
       resolveReferenceModelInfo(reference, openAPI.components),
     ).toThrow(message);

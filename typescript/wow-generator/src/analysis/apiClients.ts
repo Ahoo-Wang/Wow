@@ -32,12 +32,13 @@ import {
   extractParameters,
   inPathOrder,
 } from '../openapi/operations';
-import { isReference } from '../openapi/references';
+import { isReference, refuseReference } from '../openapi/references';
 import {
   APPLICATION_JSON,
   extractResponseEventStreamSchema,
   extractResponseJsonSchema,
   extractResponseWildcardSchema,
+  findContentSchema,
   findMediaType,
   hasTextResponse,
   isJsonContentType,
@@ -228,7 +229,7 @@ class ApiClientAnalysis {
     used: Set<string>,
   ): { parameter: ParameterModel; description?: string }[] {
     const declared = extractParameters(
-      endpoint.operation,
+      endpoint,
       this.document.components ?? {},
     );
     const parameters: { parameter: ParameterModel; description?: string }[] =
@@ -291,20 +292,21 @@ class ApiClientAnalysis {
       : operation.requestBody;
     const required = requestBody.required === true;
     const content = requestBody.content ?? {};
-    const json = findMediaType(content, APPLICATION_JSON, isJsonContentType);
+    const json = findContentSchema(
+      content,
+      APPLICATION_JSON,
+      isJsonContentType,
+    );
     const name = uniqueParameterName('body', used);
-    if (json?.schema) {
+    if (json) {
       return {
         name,
         required,
         content: {
           kind: 'json',
-          schema: json.schema,
-          optionalFields: resolveOptionalFields(
-            json.schema,
-            this.document.components,
-          ),
-          ...requiredFieldsOf(json.schema, this.document.components),
+          schema: json,
+          optionalFields: resolveOptionalFields(json, this.document.components),
+          ...requiredFieldsOf(json, this.document.components),
         },
       };
     }
@@ -341,22 +343,21 @@ class ApiClientAnalysis {
     }
     const eventStreamSchema = extractResponseEventStreamSchema(okResponse);
     if (eventStreamSchema) {
-      if (isReference(eventStreamSchema)) {
-        // Refuses an external schema; an alias of one is refused as a model.
-        resolveReferenceModelInfo(eventStreamSchema);
-        const schema = extractSchema(
-          eventStreamSchema,
-          this.document.components!,
-        );
-        if (schema && isArray(schema) && isReference(schema.items)) {
-          const modelInfo = resolveReferenceModelInfo(
-            schema.items,
-            this.document.components,
-          );
+      const { components } = this.document;
+      const named = isReference(eventStreamSchema);
+      // Refuses an external schema; an alias of one is refused as a model.
+      if (named) resolveReferenceModelInfo(eventStreamSchema);
+      const schema = named
+        ? extractSchema(eventStreamSchema, components!)
+        : eventStreamSchema;
+      if (schema && isArray(schema) && isReference(schema.items)) {
+        const { name } = resolveReferenceModelInfo(schema.items, components);
+        // An array written in place gives its events no type.
+        if (named) {
           return {
             kind: 'eventStream',
             items: schema.items,
-            serverSentEvent: modelInfo.name.includes('ServerSentEvent'),
+            serverSentEvent: name.includes('ServerSentEvent'),
           };
         }
       }
@@ -414,6 +415,7 @@ class ApiClientAnalysis {
         }
       });
     }
+    refuseReference(this.document.openAPI.tags, 'tags');
     this.document.openAPI.tags?.forEach(tag => tags.set(tag.name, tag));
     return tags;
   }
