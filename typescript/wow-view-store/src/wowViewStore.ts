@@ -108,9 +108,11 @@ export interface WowViewStoreOptions extends WowClientOptions {
    * The shared and the personal views are read by cursor queries of up to
    * `pageSize` views each, so a `pageSize` above the service's cursor page
    * limit (`wow.query.budgets.http.max-page-size`, 100 as shipped) has the
-   * service refuse every list that reaches them (`INVALID`). The limit is
-   * the service's configuration, which the store cannot read: raise both
-   * together.
+   * service refuse every list that reaches them (`INVALID`): for a service
+   * with a limit below 100, set a `pageSize` of at most that limit.
+   * {@link WowViewStore.capabilities} answers the limit as
+   * `limits.maxPageSize`: `null` is no limit where `available` is `true`, and
+   * an unknown one where it is `false`.
    */
   readonly pageSize?: number;
   /**

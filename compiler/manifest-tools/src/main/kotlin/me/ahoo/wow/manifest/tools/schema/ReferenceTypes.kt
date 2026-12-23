@@ -103,7 +103,7 @@ internal object ReferenceTypes {
 
     /**
      * The stop on a reference, [type], unwrapped at [where] (`@JsonUnwrapped`): Wow's JSON writes the properties of what
-     * it refers to in its place, which the build describes only of the referent held itself, `X?`.
+     * it refers to in its place, which the build describes only of the referent held itself, never null.
      */
     fun unwrappedStopOf(type: ResolvedType, where: String, resolve: (Class<*>) -> ResolvedType): String {
         val referent = when (val reading = readReference(type, resolve)) {
@@ -111,8 +111,8 @@ internal object ReferenceTypes {
             is Reading.Undescribed -> reading.referenced.toCanonical()
         }
         return "Wow's JSON unwraps $where, a ${nameOf(type)}, as the properties of what it refers to, and the build " +
-            "describes a reference only as a property or a container's element, not unwrapped: hold $referent? " +
-            "instead, unwrapped."
+            "describes a reference only as a property or a container's element, not unwrapped: hold $referent, " +
+            "never null, instead, or hold the value as a property of its own (no @JsonUnwrapped)."
     }
 
     /** What [type] is as a reference ([referentOf]): null when it is none. */

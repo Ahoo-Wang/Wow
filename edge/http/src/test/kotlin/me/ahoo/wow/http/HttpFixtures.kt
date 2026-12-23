@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -33,6 +34,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
@@ -621,6 +623,16 @@ val NOT_JSON: Map<String, String> = linkedMapOf(
     """{"a":${"9".repeat(DEEP)}}""" to TOO_LARGE,
     """{"secret12a4":1,"secret12a4":2}""" to "gives a property twice (line 1, column 29).",
 )
+
+/** Asserts an operator's route refused a body for [member], which it does not take: as malformed, naming it. */
+fun Answer.assertUnknownMember(member: String) {
+    status.assert().describedAs(member).isEqualTo(400)
+    body!!["code"].asString().assert().describedAs(member).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    body["detail"].asString().assert().contains("'$member'")
+    val violation = body["violations"].toList().single()
+    violation["path"].asString().assert().isEqualTo(member)
+    violation["code"].asString().assert().isEqualTo("unknown-property")
+}
 
 private const val TOO_LARGE = "nests too deep, or holds a number or a name that is too long."
 

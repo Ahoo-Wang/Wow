@@ -47,6 +47,7 @@ import {
   sentText,
 } from './exactNumbers.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
+import { readOptions } from './readOptions.js';
 import { redactToolValue } from './redact.js';
 import {
   failRoute,
@@ -533,7 +534,7 @@ export function createWowServiceRouteTool(
               ...(checked.query === undefined ? {} : { query: checked.query }),
               ...(checked.body === undefined ? {} : { body: checked.body }),
             },
-            { signal: ctx.signal, requestId },
+            { ...readOptions(ctx.signal), requestId },
           );
 
           const redacted =

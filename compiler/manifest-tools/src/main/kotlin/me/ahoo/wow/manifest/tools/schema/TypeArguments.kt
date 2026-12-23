@@ -23,6 +23,7 @@ import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.TypeContext
 import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import tools.jackson.databind.node.ObjectNode
+import java.lang.reflect.AnnotatedElement
 import kotlin.reflect.KType
 
 /**
@@ -198,19 +199,23 @@ internal object TypeArguments {
                         declaredType
                     }
                 }
-                container(member.type, kotlinType, context, ReferenceTypes.Held(ReferenceTypes.where(member), declared))
+                val held = ReferenceTypes.Held(ReferenceTypes.where(member), declared)
+                val authored = MapKeys.hasKeySerializer(annotationsOf(member))
+                container(member.type, kotlinType, context, held, authored)
                     ?.let { CustomPropertyDefinition(it, CustomDefinition.AttributeInclusion.YES) }
             }
 
         /**
          * The schema of [type] when it is a container, an array's element typed by [kotlinType]'s, else null; [held] says
-         * where it is held, as a stop on a reference among its elements or as a map's key names it.
+         * where it is held, as a stop on a reference among its elements or as a map's key names it. A map says what
+         * its key is ([MapKeys.schemaOf]), [authored] when its property gives it a key serializer.
          */
         fun container(
             type: ResolvedType,
             kotlinType: KType?,
             context: SchemaGenerationContext,
             held: ReferenceTypes.Held,
+            authored: Boolean = false,
         ): ObjectNode? {
             val erased = type.erasedType
             val (keyword, element) = when {
@@ -234,8 +239,26 @@ internal object TypeArguments {
                     set(keyword, element(it, elementKotlinType, context, held))
                 }
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
+                putKey(this, type, context, authored)
             }
         }
+
+        /** What the key of [type] is, in its [schema], when it is a map ([MapKeys.schemaOf]). */
+        private fun putKey(
+            schema: ObjectNode,
+            type: ResolvedType,
+            context: SchemaGenerationContext,
+            authored: Boolean,
+        ) {
+            val parameters = type.typeParametersFor(Map::class.java) ?: return
+            val key = nullableValue(parameters[0]) ?: parameters[0]
+            MapKeys.schemaOf(key.erasedType, context, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
+        }
+
+        /** What annotates [member]: itself, its getter and the constructor's parameter it is declared by. */
+        private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> =
+            listOfNotNull(member.rawMember, KotlinMembers.getterOf(member))
+                .flatMap { (it as AnnotatedElement).annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
 
         private fun element(
             type: ResolvedType,

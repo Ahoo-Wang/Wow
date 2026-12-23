@@ -16,7 +16,6 @@ import {
   type ServerSentEvent,
   toServerSentEventStream,
 } from '@ahoo-wang/fetcher-eventstream';
-import { parseJson } from './exactJson.js';
 import { type AnswerBound, unknownOutcome } from './answerBound.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
@@ -101,9 +100,9 @@ export function eventsOf(
         transform(event, controller) {
           let data: unknown;
           try {
-            data = parseJson(
+            data = answer.read(
               event.data,
-              marked(event.event) ? answer.numbers : undefined,
+              marked(event.event) ? answer.numbers : {},
             );
           } catch (error) {
             if (knows(event.event)) throw error;
@@ -284,7 +283,7 @@ function wholeResult<R>(
     async pull(controller) {
       let data: unknown;
       try {
-        data = parseJson(await textOf(body), answer.numbers);
+        data = answer.read(await textOf(body));
       } catch (error) {
         if (bound.abandoned) {
           rememberRequestId(error, requestId);

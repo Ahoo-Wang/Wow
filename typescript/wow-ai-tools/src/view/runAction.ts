@@ -331,7 +331,7 @@ function partlyDone(
     );
   if (unknown > 0)
     warnings.push(
-      `${unknown} row(s) of "unknown" were sent and gave no answer. ${CHECK_UNKNOWN_HINT}`,
+      `${unknown} row(s) of "unknown" were sent, and what came of them is not known. ${CHECK_UNKNOWN_HINT}`,
     );
   return warnings;
 }

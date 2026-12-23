@@ -103,6 +103,8 @@ export interface FakeViewStoreOptions {
   datasets?: readonly FakeDataset[];
   /** The service's clock, for `firstEventTime`; `Date.now` by default. */
   now?: () => number;
+  /** `wow.query.budgets.http.max-page-size`; 100 by default, as shipped. */
+  maxPageSize?: number;
 }
 
 /** One request as the fake saw it. */
@@ -359,6 +361,7 @@ export function fakeViewStore(
   options: FakeViewStoreOptions = {},
 ): FakeViewStore {
   const now = options.now ?? Date.now;
+  const maxPageSize = options.maxPageSize ?? 100;
   const aggregates = new Map<string, Aggregate>();
   const answered = new Map<string, Record<string, unknown>>();
   const requests: SeenRequest[] = [];
@@ -1153,7 +1156,15 @@ export function fakeViewStore(
           fail(400, 'wow.query.invalid', `Not a cursor: ${after}.`);
         start = index + 1;
       }
-      const size = (body.size as number | undefined) ?? 10;
+      // Without a size, the service's default list size, at most its limit.
+      const size =
+        (body.size as number | undefined) ?? Math.min(100, maxPageSize);
+      if (size > maxPageSize)
+        fail(
+          400,
+          'wow.query.invalid',
+          `The page size ${size} is over the limit ${maxPageSize}.`,
+        );
       const page = records.slice(start, start + size);
       return json({
         list: page.map(project),
@@ -1438,7 +1449,7 @@ export function fakeViewStore(
           },
           datasetWording: { edit: sharedWriter },
           limits: {
-            maxPageSize: 100,
+            maxPageSize,
             maxViewConfigBytes: MAX_CONFIG_BYTES,
           },
         },

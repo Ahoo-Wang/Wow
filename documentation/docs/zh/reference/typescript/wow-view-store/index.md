@@ -36,7 +36,7 @@ export interface WowViewStoreOptions extends WowClientOptions {
 - `fetcher` 走的基础 URL 要能提供 `/view-store/…`：视图存储服务前面的网关。它的拦截器携带是谁在请求，即授权信息；服务从主体中取得租户与所有者，从令牌（它的 `aud`）或网关的路由（`cosec-app-id`）取得保存每个视图的应用：CoSec 8 不读取 `CoSec-App-Id`，所以前端需要为它的应用签发的令牌，或者设置应用的路由；视图属于保留所有者时由 store 自己加上 `Wow-Scope`。没有哪条路径写出租户或所有者。
 - `permissions` 决定一份定义的视图哪些按钮可用，从不决定写入能做什么：每次写入都由服务授权。宿主按调用者持有的角色回答：`createShared` 与 `changeAudience` 按能写所有者 `(shared)` 的角色（出厂为 `view-store.shared-writer`），因为新建共享视图、共享个人视图和认领共享视图都需要它；`editSystem` 按能写 `(platform)` 的 `(system)` 的角色（`view-store.system-writer`）。不给时除 `editSystem` 外全部允许，`editSystem` 只有回答为 `true` 才开启。
 - `basePath` 与 `defaultWaitMs` 是 wow-client 的选项，每个 Wow 客户端都这样读：网关在自己的前缀下提供服务时，用 `basePath`，而不是用改写 URL 的 fetcher；部署的服务对没有说明等待的命令等得比一分钟更久时（`wow.wait.default-timeout`），给出这个等待，它限定除共享与认领之外的每次写入，那两者的等待由 store 说明。
-- `pageSize` 是 `list` 一页最多返回的视图数，默认 100，即服务的默认游标页大小。服务整体返回系统视图，store 像对其他视图一样把它们分页，所以没有哪一页会更多。共享与个人视图用每次至多 `pageSize` 个视图的游标查询读取，所以 `pageSize` 高于服务的游标页上限（`wow.query.budgets.http.max-page-size`，出厂为 100）时，服务会拒绝每个读到它们的列表，即 `INVALID`：这个上限是服务的配置，store 读不到，所以两者要一起调高。
+- `pageSize` 是 `list` 一页最多返回的视图数，默认 100，即服务的默认游标页大小。服务整体返回系统视图，store 像对其他视图一样把它们分页，所以没有哪一页会更多。共享与个人视图用每次至多 `pageSize` 个视图的游标查询读取，所以 `pageSize` 高于服务的游标页上限（`wow.query.budgets.http.max-page-size`，出厂为 100）时，服务会拒绝每个读到它们的列表，即 `INVALID`：服务的上限低于 100 时，把 `pageSize` 设为不超过它的数。`store.capabilities()` 以 `limits.maxPageSize` 回答这个上限；`available` 为 `true` 时，`null` 表示没有上限，为 `false` 时（服务没有这条路由）表示上限未知。
 
 ```ts
 export declare class WowViewStore implements ViewStore {

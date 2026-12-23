@@ -63,6 +63,7 @@ class MemoryReferenceCapabilitiesTest {
                 "state.keywords" to byArray,
                 "state.probeMixed" to setOf(QueryCapability.EXACT_MATCH) + byArray,
                 "state.probeTags" to byArray,
+                "state.probeTimes" to byArray,
             ),
         )
         val missing = paths(postgresSchema).associateWith { path ->

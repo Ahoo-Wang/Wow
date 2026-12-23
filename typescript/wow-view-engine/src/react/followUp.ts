@@ -117,6 +117,10 @@ export interface FollowUpGroup {
 export interface FollowUp {
   /** The group, one dimension each, in the order the result is grouped. */
   groups: readonly FollowUpGroup[];
+  /**
+   * Empty where nothing can be asked of the group: a field that takes its
+   * condition in no way. The menu does not open then.
+   */
   actions: readonly FollowUpAction[];
 }
 
@@ -164,22 +168,28 @@ export function followUpOf(
     ? drillSpan(ran, runtime.fields, runtime.kinds, row, through, context)
     : drillGroups(ran, runtime.fields, runtime.kinds, row, context);
   if (!drilled) return null;
-  const conditions =
-    drillRecordConditions(ran, runtime.fields, runtime.kinds, drilled) ?? [];
+  // `null` where no condition says it as the fields take it: what would ask
+  // it is then not offered, and the group is still named — a board's panel
+  // sets its own filters from there.
+  const conditions = drillRecordConditions(
+    ran,
+    runtime.fields,
+    runtime.kinds,
+    drilled,
+  );
   const actions: FollowUpAction[] = [];
   // Each view opened is named by its subject and the group, and called
   // by its subject alone once the reader takes the group off it.
   if (workbench.canDrill) {
     const records = runtime.definition.title;
-    actions.push(
-      gap
-        ? { kind: 'records', subject: records, gap, run: () => {} }
-        : {
-            kind: 'records',
-            subject: records,
-            run: title => workbench.drill(conditions, title, records),
-          },
-    );
+    if (gap)
+      actions.push({ kind: 'records', subject: records, gap, run: () => {} });
+    else if (conditions)
+      actions.push({
+        kind: 'records',
+        subject: records,
+        run: title => workbench.drill(conditions, title, records),
+      });
   }
   // The group named as the menu heads it, by the fields its conditions
   // name: the root's, or the counted element's.
@@ -194,7 +204,8 @@ export function followUpOf(
   // Over elements only the records: 「只显示这一组」 and 「按…拆开」 would
   // narrow the range the elements are counted under, which is the
   // expansion's gate and not the view's conditions — not offered yet.
-  if (expanded) return actions.length > 0 ? { groups: heading, actions } : null;
+  if (expanded && !workbench.canDrill) return null;
+  if (expanded || !conditions) return { groups: heading, actions };
   // Groupable fields the result is not already grouped by — the list the
   // tray adds a dimension from (`groupableFields`) — read off the config
   // that ran, for the reason the conditions are.

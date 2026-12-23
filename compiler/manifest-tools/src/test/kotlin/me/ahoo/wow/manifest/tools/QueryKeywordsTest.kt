@@ -211,7 +211,12 @@ class QueryKeywordsTest {
             // The keyword sits on the map, written where it is used, whose values are the integers it means.
             val (keyword, values) = expected
             properties[name].assert().isEqualTo(
-                mapOf("type" to "object", "additionalProperties" to values, keyword.first to keyword.second),
+                mapOf(
+                    "type" to "object",
+                    "additionalProperties" to values,
+                    "propertyNames" to mapOf("type" to "string"),
+                    keyword.first to keyword.second,
+                ),
             )
         }
     }

@@ -30,6 +30,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.openapi.ManifestOpenApi
+import me.ahoo.wow.openapi.OpenApiOptions
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -60,13 +62,16 @@ import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import reactor.core.publisher.Mono
+import tools.jackson.databind.JsonNode
 import java.net.URI
 import java.util.function.Function
 
 /**
  * Nothing a client sends outside the body is dropped (#7528): every public route, the operator's included, refuses a
- * query parameter it does not read, naming it, and a `Wow-Scope` that does not parse. Each route is found by walking
- * the routers as they are built, so that a route added later is held too.
+ * query parameter it does not read, naming it, and a `Wow-Scope` that does not parse, and one that parses is read,
+ * refused, or on a route the reference names as not reading it (#10442). An operator's route refuses a member of its body
+ * it does not take too (#10441). Each route is found by walking the routers as they are built, so that a route added
+ * later is held too.
  */
 class PublicRouteParametersTest {
     private val dataset = AggregateType(CONTEXT, "sales")
@@ -166,6 +171,70 @@ class PublicRouteParametersTest {
                     .takeUnless { answer.status == 400 && code == FrameworkCodes.REQUEST_MALFORMED }
             }
         passed.assert().isEmpty()
+    }
+
+    /**
+     * A target the caller may not name, one tenant or every one: a route that reads `Wow-Scope` refuses it, and one that
+     * answers 200 as without the header has dropped it, which only a route whose answer is the same in every scope may
+     * do. Several tenants are a query's alone to name: any other route that reads the header refuses them as malformed.
+     */
+    @Test
+    fun `every public route should read a Wow-Scope that parses, refuse it, or be one the reference names`() {
+        listOf("tenant=\"elsewhere\"", "tenant=*").forEach { scope ->
+            val answers = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+                .filterNot { (_, route) -> route.second.endsWith("/**") }
+                .map { (routes, route) ->
+                    val answer = send(routes, route, "", mapOf(WowHeaders.SCOPE to scope))
+                    Triple(route, answer, answer.status == 200 && send(routes, route, "").told() == answer.told())
+                }
+            val dropped = answers.filter { (_, _, same) -> same }.map { (route, _, _) -> route }.toSet()
+            dropped.assert().describedAs(scope).containsExactlyInAnyOrder(
+                HttpMethod.GET to "/$CONTEXT/cart/snapshot/query",
+                HttpMethod.GET to "/$CONTEXT/cart/events/query",
+                HttpMethod.GET to WowPaths.MANIFEST,
+                HttpMethod.GET to WowPaths.OPENAPI,
+            )
+            // Refused as a target its caller may not name, or as malformed: on an operator's route whatever it names.
+            val otherwise = answers.filterNot { (_, _, same) -> same }.mapNotNull { (route, answer, _) ->
+                val (_, path) = route
+                val several = scope == "tenant=*" && !path.startsWith(WowPaths.DATASETS) && !path.endsWith("/query")
+                val expected = when {
+                    // Nobody may send the operational command here, which is told before its headers are read.
+                    path.endsWith("/wow.snapshot.rebuild-snapshot") -> 403 to FrameworkCodes.AUTH_FORBIDDEN
+                    several || path.startsWith("/wow/ops/") -> 400 to FrameworkCodes.REQUEST_MALFORMED
+                    else -> 403 to FrameworkCodes.AUTH_FORBIDDEN
+                }
+                val answered = answer.status to answer.body?.get("code")?.asString()
+                "$scope on ${route.first} $path: $answered".takeUnless { answered == expected }
+            }
+            otherwise.assert().isEmpty()
+        }
+    }
+
+    /** The members a route takes are those its operation lists, and it refuses any other before it does anything. */
+    @Test
+    fun `every operator's route with a body should refuse a member its document does not list, naming it`() {
+        val document = json.valueToTree<JsonNode>(ManifestOpenApi.write(cartManifest(), OpenApiOptions.of(ops = true)))
+        val routes = routesOf(operatorRoutes)
+        val documented = document["paths"].properties().filter { (path, _) -> path.startsWith("/wow/ops/") }
+            .flatMap { (path, item) -> item.propertyNames().map { HttpMethod.valueOf(it.uppercase()) to path } }
+        routes.assert().containsExactlyInAnyOrderElementsOf(documented)
+        val bodies = routes.filter { (method, _) -> method == HttpMethod.POST }
+        bodies.assert().hasSize(9)
+        bodies.forEach { route ->
+            val operation = document["paths"][route.second]["post"]
+            val schema = operation["requestBody"]["content"]["application/json"]["schema"]
+            schema.path("additionalProperties").asString().assert().describedAs(route.second).isEqualTo("false")
+            val refused = send(operatorRoutes, route, "", body = """{"misspelt":null}""")
+            refused.assertUnknownMember("misspelt")
+            val listed = schema["properties"].propertyNames()
+            refused.body!!["detail"].asString().substringAfter("which takes ").removeSuffix(".").split(", ")
+                .assert().describedAs(route.second).containsExactlyInAnyOrderElementsOf(listed)
+            listed.forEach { member ->
+                val taken = send(operatorRoutes, route, "", body = """{"$member":null}""")
+                taken.body!!.path("violations").toList().assert().describedAs("$member of ${route.second}").isEmpty()
+            }
+        }
     }
 
     @Test
@@ -269,6 +338,7 @@ class PublicRouteParametersTest {
         headers: Map<String, String> = emptyMap(),
         matrix: String = "",
         user: String? = "alice",
+        body: String? = null,
     ): Answer {
         val (method, pattern) = route
         val path = pattern
@@ -276,7 +346,7 @@ class PublicRouteParametersTest {
             .replace("{dataset}", dataset.name)
             .replace("{how}", "plain")
             .replace(Regex("\\{[^}]+}"), "c-1")
-        val body = if (path.endsWith("/query")) """{"kind":"list","filter":{"op":"match-all"}}""" else "{}"
+        val sent = body ?: if (path.endsWith("/query")) """{"kind":"list","filter":{"op":"match-all"}}""" else "{}"
         val client = WebTestClient.bindToRouterFunction(routes).build()
         return client.method(method).uri(URI.create(path + matrix + query)).headers { http ->
             if (user != null) {
@@ -285,7 +355,7 @@ class PublicRouteParametersTest {
             }
             if (method != HttpMethod.GET) http.set("Content-Type", "application/json")
             headers.forEach { (name, value) -> http.set(name, value) }
-        }.let { spec -> if (method == HttpMethod.GET) spec else spec.bodyValue(body) }.answer()
+        }.let { spec -> if (method == HttpMethod.GET) spec else spec.bodyValue(sent) }.answer()
     }
 
     /** Each route of [routes], by its method (`GET` for one that names none) and its path pattern. */

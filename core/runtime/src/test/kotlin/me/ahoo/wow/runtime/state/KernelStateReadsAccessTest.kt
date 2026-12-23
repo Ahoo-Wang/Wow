@@ -135,6 +135,7 @@ class KernelStateReadsAccessTest {
             1L,
             1L,
             access = mapOf("department" to "legal"),
+            leftOut = emptySet(),
         )
     }
 
@@ -240,6 +241,7 @@ class KernelStateReadsAccessTest {
             1L,
             2L,
             access = mapOf("department" to "legal"),
+            leftOut = emptySet(),
         )
         // The latest state, the snapshot, the same state caught up with the log (the head a read of the history is
         // checked on, #7645), and the version itself replayed derive their attributes now: each read fails.
@@ -257,7 +259,19 @@ class KernelStateReadsAccessTest {
             val ref = notes.type.ref("t", "n-1")
             kernel.execute(notes, Command("c-n", "r-n", ref, Write("hello"), scope = Scope("alice")))
             val text = """{"id":"n-1","text":"hello"}"""
-            snapshots.save(codec.snapshotOf(notes, ref, text, 1, Scope("alice"), 1L, 1L, access = emptyMap()))
+            snapshots.save(
+                codec.snapshotOf(
+                    notes,
+                    ref,
+                    text,
+                    1,
+                    Scope("alice"),
+                    1L,
+                    1L,
+                    access = emptyMap(),
+                    leftOut = emptySet(),
+                ),
+            )
             built.set(0)
             val latest = reads.latest(ref)!!
             built.get().assert().isEqualTo(0)
