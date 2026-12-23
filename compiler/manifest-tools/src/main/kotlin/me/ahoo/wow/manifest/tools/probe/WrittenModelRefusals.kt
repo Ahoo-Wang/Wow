@@ -37,7 +37,9 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer);
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
  *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator); also checked on read-only service route
- *      requests (#9321), which skip the write-side round-trip rules (1–3).
+ *      requests (#9321), which skip the write-side round-trip rules (1–3);
+ *   5. an unwrapped member that is read back and may be null (#10409): Jackson writes no name of a null one, and reads
+ *      an object without those names as a value given nothing, which fails to read or is a value of nulls.
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
@@ -166,7 +168,9 @@ internal object WrittenModelRefusals {
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
+            "for map keys, give an unwrapped member a type that is never null (not X?, an Optional or a Java class's " +
+            "member) or hold the value as a property of its own (no @JsonUnwrapped), or make an inner class a nested " +
+            "one: Kotlin's without inner, Java's static)."
 
     private class ShapeWalk(
         private val declared: Set<String>,
@@ -368,6 +372,11 @@ internal object WrittenModelRefusals {
             if (owner.open?.anyGetter != null && owner.anySetter == null && owner.readerKind != Node.ReaderKind.CUSTOM) {
                 found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
                     "cannot be read back"
+            }
+            if (owner.readerKind == Node.ReaderKind.CUSTOM) return
+            owner.properties.filter { it.read != null && it.unwrapped?.takesNull == true }.forEach {
+                found += "$path.${it.name} (${(it.declaring ?: raw).name}#${it.internalName}): an unwrapped member that " +
+                    "may be null, of which Jackson writes no name and reads back a value, never null"
             }
         }
     }

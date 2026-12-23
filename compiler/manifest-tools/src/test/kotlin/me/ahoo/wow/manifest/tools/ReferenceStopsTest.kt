@@ -119,14 +119,14 @@ class ReferenceStopsTest {
     fun `a stop on an unwrapped reference subclass says to hold what it refers to`() {
         stop(RsUnwrappedCardRef::class.java).assert()
             .contains("${RsUnwrappedCardRef::class.java.name}#card")
-            .contains("hold ${ExtraCard::class.java.name}?")
+            .contains("hold ${ExtraCard::class.java.name}, never null, instead")
     }
 
     @Test
     fun `a stop on an unwrapped reference names the class and the property and says to hold what it refers to`() {
         stop(RsUnwrappedRef::class.java).assert()
             .contains("${RsUnwrappedRef::class.java.name}#card")
-            .contains("hold ${ExtraCard::class.java.name}?")
+            .contains("hold ${ExtraCard::class.java.name}, never null, instead")
             .doesNotContain("declare it as")
     }
 }

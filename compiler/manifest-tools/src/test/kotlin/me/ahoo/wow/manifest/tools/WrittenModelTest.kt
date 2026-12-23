@@ -382,7 +382,7 @@ class WrittenModelTest {
         ).assert().isEqualTo(mapOf("child" to "written child OTHER [MANAGED_REFERENCE]"))
         val model = WrittenModel.of(CsUnwrapped::class.java)
         val inner = model.objectOf(model.root)!!.property("inner")!!
-        inner.unwrapped.assert().isEqualTo(WrittenNode.Unwrapping("p_", ""))
+        inner.unwrapped.assert().isEqualTo(WrittenNode.Unwrapping("p_", "", takesNull = false))
         // The value's object is the one written in the owner's place, each property read as its class reads it.
         model.objectOf(inner.node)!!.properties.map { "${it.name} ${it.internalName} ${it.read} ${it.shapes}" }.assert()
             .containsExactly("p_a a CREATOR []", "p_b b CREATOR []")

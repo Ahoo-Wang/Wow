@@ -204,8 +204,11 @@ internal sealed interface WrittenNode {
      */
     enum class Suppressed { NEVER, NULL, ABSENT, EMPTY, DEFAULT, CUSTOM }
 
-    /** An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them. */
-    data class Unwrapping(val prefix: String, val suffix: String)
+    /**
+     * An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them, and whether its value may be null
+     * ([takesNull]), of which Jackson writes no name.
+     */
+    data class Unwrapping(val prefix: String, val suffix: String, val takesNull: Boolean)
 
     /**
      * What an object writes beside its properties: its any-getter's entries, which take the place of the property

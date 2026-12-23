@@ -269,7 +269,7 @@ class ReadAndWriteOnlyAccessTest {
     fun `JacksonNames getWriteOnlyCheck ignores non-computed methods and non-field non-method members`() {
         val marks = WriteOnlyMarks()
         val anyGetters = AnyGetterValues(QueryFieldKeywords(emptySet()), SchemaOverrides(emptyMap(), WowJson.mapper))
-        val jacksonNames = JacksonNames(anyGetters, marks)
+        val jacksonNames = JacksonNames(anyGetters, marks, emptySet())
         SchemaGeneratorConfigBuilder(WowJson.mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
             .with(jacksonNames)
             .build()

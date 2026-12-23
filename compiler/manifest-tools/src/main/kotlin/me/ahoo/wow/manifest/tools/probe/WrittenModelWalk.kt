@@ -436,7 +436,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val definition = WrittenModelWalkHelpers.definitionOf(written, writes)
         val internalName = definition?.internalName ?: written.name
         val unwrapping = written.takeIf { it.isUnwrapping }?.getAnnotation(JsonUnwrapped::class.java)
-            ?.let { Node.Unwrapping(it.prefix, it.suffix) }
+            ?.let { Node.Unwrapping(it.prefix, it.suffix, mayBeNull(written.type, member, internalName, reads)) }
         val names = unwrapping?.let {
             NameTransformer.chainedTransformer(this.unwrapping, NameTransformer.simpleTransformer(it.prefix, it.suffix))
         }
@@ -575,7 +575,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             suppressed = Node.Suppressed.NEVER,
             // Read in its owner's place where its reader unwraps it, though no writer writes it there.
             unwrapped = member?.getAnnotation(JsonUnwrapped::class.java)?.takeIf { it.enabled }
-                ?.let { Node.Unwrapping(it.prefix, it.suffix) },
+                ?.let { Node.Unwrapping(it.prefix, it.suffix, mayBeNull(settable.type, member, internalName, reads)) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
             writeOnlyMark = WrittenModelWalkHelpers.writeOnlyMarked(config, introspector, internalName, writes, reads),

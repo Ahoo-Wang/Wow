@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools.probe
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.schema.KotlinCreators
+import me.ahoo.wow.manifest.tools.schema.KotlinMembers
+import me.ahoo.wow.manifest.tools.schema.Requiredness
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -253,6 +255,26 @@ internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {
 internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember> =
     listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
         definition.constructorParameters.asSequence().toList()
+
+/**
+ * Whether the value of [type] that [member] holds, the property [internalName] of those Jackson [reads], may be null, by
+ * the rule of any other property ([Requiredness.takesNull]): a Kotlin property's by its type; a Java member's by the
+ * parameter of the Kotlin creator that takes it, else always, but for a primitive. A reference may be empty.
+ */
+internal fun mayBeNull(
+    type: JavaType,
+    member: AnnotatedMember?,
+    internalName: String,
+    reads: List<BeanPropertyDefinition>,
+): Boolean {
+    if (type.isReferenceType) return true
+    val members = listOfNotNull(member) + reads.filter { it.internalName == internalName }.flatMap(::membersOf)
+    val declared = members.firstNotNullOfOrNull { KotlinMembers.propertyOf(it.member)?.returnType }
+        ?: members.filterIsInstance<AnnotatedParameter>()
+            .firstOrNull { it.declaringClass.isAnnotationPresent(Metadata::class.java) }
+            ?.let { KotlinCreators.parameterOf(it)?.type }
+    return declared?.let(KotlinMembers::takesNull) ?: !type.isPrimitive
+}
 
 /**
  * Whether a property Jackson makes of a member, known by its internal [names] or owning one of its [accessors], is

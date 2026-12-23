@@ -116,7 +116,7 @@ internal class Requiredness(private val models: WrittenModels = WrittenModels())
      * state. A value never `null` is a primitive, or a Kotlin class's non-null property or parameter.
      */
     fun takesNull(member: MemberScope<*, *>): Boolean {
-        KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
+        KotlinMembers.typeOf(member)?.let { return KotlinMembers.takesNull(it) }
         if (member is FieldScope) {
             propertyOf(member).constructorParameter?.let { kotlinParameterOf(member, it) }
                 ?.let { return it.type.isMarkedNullable }

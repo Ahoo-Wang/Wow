@@ -17,16 +17,21 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.schema.NestedUnwrapping
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
 
 data class UnwrappedHome(
     @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
@@ -104,11 +109,19 @@ class UnwrappedMembersTest {
      * unwrapped member with a prefix around one of its type's own stops the generation (#7439, [NestedUnwrapping]),
      * since Jackson writes it otherwise than it reads it, and a request body is described as it is read.
      */
-    private fun requestSchemaOf(type: Class<*>): Map<String, Any?> {
+    private fun requestSchemaOf(type: Class<*>): Map<String, Any?> = routeSchemaOf(type, request = type)
+
+    /** The schema of [type], which a service route of [request] and [response] holds. */
+    private fun routeSchemaOf(
+        type: Class<*>,
+        request: Class<*>? = null,
+        response: Class<*>? = null,
+    ): Map<String, Any?> {
         val route = ServiceRouteManifest(
             name = "move",
             route = RouteManifest("POST", "/shop/moves"),
-            request = mapOf("\$ref" to schemaRef(type.name)),
+            request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
+            response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
         )
         val fragment = stateFragment(PrefixedHome::class.java).let { manifest ->
             manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = listOf(route)) })
@@ -215,5 +228,114 @@ class UnwrappedMembersTest {
                 "UoMixed" to listOf(zulu, alpha, setOf("mikeField")),
             ),
         )
+    }
+
+    private fun refusalOf(fragment: Manifest, declared: Map<String, String> = emptyMap()): String? = runCatching {
+        SchemaIntrospector(javaClass.classLoader, declared).complete(fragment)
+    }.exceptionOrNull()?.message
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("nullable")
+    fun `an unwrapped member that may be null is refused in a state, an event and a command (#10409)`(row: Nullable) {
+        val fragments = listOf(stateFragment(row.type), eventFragment(row.type), commandFragment(row.type))
+        listOf("state", "event", "command").zip(fragments).forEach { (payload, fragment) ->
+            refusalOf(fragment, row.declared).assert().describedAs("${row.type.simpleName} as $payload").isNotNull()
+                .contains("(${row.member}): an unwrapped member that may be null", "a type that is never null")
+                .contains("hold the value as a property of its own")
+        }
+    }
+
+    @Test
+    fun `a command's write-only one is refused, which its body carries to the node that runs it`() {
+        refusalOf(commandFragment(NuWriteOnly::class.java)).assert().isNotNull()
+            .contains("(${NuWriteOnly::class.java.name}#home): an unwrapped member that may be null")
+    }
+
+    @Test
+    fun `an unwrapped member that is null is written as nothing and does not read back as null`() {
+        val required = StateJson.mapper.writeValueAsString(NuGetter("s", null))
+        required.assert().isEqualTo("""{"sku":"s"}""")
+        runCatching { StateJson.mapper.readValue(required, NuGetter::class.java) }.isFailure.assert().isTrue()
+        val optional = StateJson.mapper.writeValueAsString(NuOptional("s", null))
+        optional.assert().isEqualTo("""{"sku":"s"}""")
+        StateJson.mapper.readValue(optional, NuOptional::class.java).assert().isEqualTo(NuOptional("s", NuNote()))
+    }
+
+    @Test
+    fun `what reads back builds - a value never null, a disabled mark, a computed property, a reader of its own`() {
+        required(schemaOf(NuOfJava::class.java)).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        val held = schemaOf(NuOfNonNull::class.java)["properties"] as Map<*, *>
+        required(held["held"] as Map<*, *>).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        required(schemaOf(NuDisabled::class.java)).assert().containsExactly("sku")
+        // Written without its names when it is null, so they are not required.
+        required(schemaOf(NuComputed::class.java)).assert().containsExactly("sku")
+        required(schemaOf(NuOwnRead::class.java)).assert().containsExactly("sku")
+    }
+
+    @Test
+    fun `a response's names of an unwrapped member that may be null are declared and not required`() {
+        val names = mapOf(
+            NuGetter::class.java to (setOf("sku") to setOf("street", "zip")),
+            NuField::class.java to (setOf("sku") to setOf("home_street", "home_zip")),
+            NuInner::class.java to (setOf("id", "sku") to setOf("street", "zip")),
+            JavaUnwrappedHome::class.java to (emptySet<String>() to setOf("sku", "street", "zip")),
+        )
+        names.forEach { (type, expected) ->
+            val (always, maybe) = expected
+            val schema = routeSchemaOf(type, response = type)
+            declared(schema).assert().describedAs(type.simpleName).isEqualTo(always + maybe)
+            required(schema).assert().describedAs(type.simpleName).isEqualTo(always)
+        }
+    }
+
+    @Test
+    fun `a request's names of an unwrapped member that may be null stay required, as Wow's JSON reads them`() {
+        val type = NuGetter::class.java
+        required(requestSchemaOf(type)).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        // One a response holds too is described as it is written.
+        required(routeSchemaOf(type, request = type, response = type)).assert().containsExactly("sku")
+    }
+
+    /** A payload of [type] that holds the [member] named by its class, with the schemas the module [declared]. */
+    class Nullable(val type: Class<*>, val member: String, val declared: Map<String, String> = emptyMap()) {
+        override fun toString(): String = type.simpleName + if (declared.isEmpty()) "" else ", ${declared.keys} declared"
+    }
+
+    private companion object {
+        const val ANY_OBJECT = """{"type":"object"}"""
+
+        @JvmStatic
+        fun nullable(): List<Nullable> {
+            fun row(type: Class<*>, holder: Class<*> = type, name: String = "home", vararg declared: String) =
+                Nullable(type, "${holder.name}#$name", declared.associateWith { ANY_OBJECT })
+
+            val getter = NuGetter::class.java
+            return listOf(
+                row(getter),
+                row(NuField::class.java),
+                row(NuParameter::class.java),
+                row(NuOptional::class.java, name = "note"),
+                row(NuBody::class.java),
+                row(NuBundled::class.java),
+                row(JavaUnwrappedHome::class.java),
+                // Where the payload holds it.
+                row(NuInner::class.java, getter),
+                row(NuElements::class.java, getter),
+                row(NuSubtype::class.java, NuShape.Flat::class.java),
+                // Whatever schema is declared: the payload's, the value's, the member's, its holder's.
+                row(getter, declared = arrayOf(getter.name)),
+                row(getter, declared = arrayOf(NuHome::class.java.name)),
+                row(getter, declared = arrayOf("${getter.name}#home")),
+                row(NuHolder::class.java, getter, declared = arrayOf(NuHolder::class.java.name)),
+                row(NuHolder::class.java, getter, declared = arrayOf("${NuHolder::class.java.name}#held")),
+                // A reference may be empty, and is written as nothing then too.
+                row(
+                    NuReferenceHolder::class.java,
+                    NuReference::class.java,
+                    "note",
+                    "${NuReferenceHolder::class.java.name}#held",
+                ),
+            )
+        }
     }
 }
