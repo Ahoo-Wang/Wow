@@ -499,6 +499,33 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
+    /**
+     * As a double, a 32-bit 0.1 is above 0.1 and a 32-bit 0.7 below 0.7: a position that keeps the short text of either
+     * repeats its rows in one direction and leaves some out in the other (#10638).
+     */
+    @Test
+    fun `a cursor and a stream by a 32-bit float give each record once, in both directions`() = blocking {
+        val singles = target(SINGLES)
+        assumeSupported(singles.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val ascending = listOf("s1", "s2", "s3", "s4")
+        val read = Sort.Direction.entries.associateWith { direction ->
+            val query = QueryAdmission.Trusted.cursor(byScore(MatchAllFilter, direction), singles.schema)
+            // Limited, as a stream that repeats a record never ends.
+            val stream = singles.backend.chunks(query, limit = MAX_LIST).toList()
+            mapOf(
+                "cursor" to walk(Sort(SCORE, direction), singles, size = 1),
+                "stream" to stream.map { it.record.path(ID).stringValue() },
+            )
+        }
+        read.assert().isEqualTo(
+            mapOf(
+                Sort.Direction.ASC to mapOf("cursor" to ascending, "stream" to ascending),
+                Sort.Direction.DESC to mapOf("cursor" to ascending.reversed(), "stream" to ascending.reversed()),
+            ),
+        )
+        Unit
+    }
+
     @TestFactory
     fun `a float that is not finite fails the query that returns it`(): List<DynamicTest> {
         val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
@@ -606,6 +633,19 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
                     "rating" to 5.0
                 ),
             ),
+        )
+
+        /** Two records each of two 32-bit floats whose short text is not the double they compare as. */
+        val SINGLES = DatasetTable(
+            name = "singles",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT32),
+            ),
+            rows = listOf("s1" to 0.1, "s2" to 0.1, "s3" to 0.7, "s4" to 0.7).map { (id, score) ->
+                mapOf(ID to id, TENANT_COLUMN.path to "t1", SCORE.path to score)
+            },
         )
 
         val LABEL = QueryField("label")
