@@ -418,9 +418,8 @@ internal class MongoTailReads(
             logger.warn {
                 "An open block of partition $partition of $context names the log collection $name, which the registry " +
                     "${MongoEventLog.REGISTRY} does not list: no node's tail or head reads its entries but its writer's " +
-                    "until a node records it, as a node of this version does at its first use of the aggregate type. " +
-                    "To record it now, insert {_id: \"$name\", context: \"$context\", aggregate: \"<its aggregate " +
-                    "type's name>\"} into ${MongoEventLog.REGISTRY} (Operate > MongoDB)."
+                    "until a node records it, as a node of this version does at its first use of the aggregate type, " +
+                    "once the store's account may insert into ${MongoEventLog.REGISTRY} (Operate > MongoDB)."
             }
         }
     }

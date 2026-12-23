@@ -352,7 +352,7 @@ const wording = {
 export const ENGINE_WORDS = { ...zhCN, ...wording };
 ```
 
-The message keys are public: a patch release renames and removes none.
+The message keys are public: from 10.0.0 on, only a major release renames or removes one.
 
 ## Test the wiring {#testing}
 

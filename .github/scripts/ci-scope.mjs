@@ -294,13 +294,23 @@ const RULES = [
   ],
   // Other sources a package's tests read outside typescript/ (the CI script
   // test "every source a TypeScript test reads selects its job" finds them):
-  // wow-client's query error codes are held to :query-api's QueryErrorCodes.kt,
-  // view-engine's store limits to the view store service's ViewConfigs.kt, and
+  // wow-client's query error codes and its register of query rules are held to
+  // :query-api's sources and to the few beside them that state one, view-engine's
+  // in-memory answers to the query TCK's FilterSemantics.kt and its store limits
+  // to the view store service's ViewConfigs.kt, and
   // wow-view-store's reserved ids to its ViewStoreContext.kt and to :api's
   // Caller.kt, whose platform tenant ViewStoreContext.kt names.
   [
-    /^api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt$/,
+    /^api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt$/,
     [SDK],
+  ],
+  [
+    /^(?:backends\/mongo|core\/spi|edge\/http)\/src\/main\/kotlin\/me\/ahoo\/wow\/(?:mongo\/query\/MongoMatchCompiler|spi\/json\/query\/FilterExpressionJson|http\/query\/QueryBodies)\.kt$/,
+    [SDK],
+  ],
+  [
+    /^query\/query-tck\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/tck\/FilterSemantics\.kt$/,
+    [VIEW_ENGINE],
   ],
   [
     /^platform\/view-store\/view-store-domain\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/domain\/view\/ViewConfigs\.kt$/,
@@ -334,13 +344,14 @@ const RULES = [
   ],
   // Kotlin sources read directly by TypeScript contract tests:
   // - wow-generator's manifestNameRules.test.ts reads ContractSources.kt;
-  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt.
+  // - wow-client's descriptor.test.ts reads QueryModelDescriptor.kt, UnpinnedEvents.kt, and FilterOperatorSpec.kt,
+  //   its wowConformance.test.ts those of schema/ that state a rule.
   [
     /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
     [SDK],
   ],
   [
-    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|schema\/Query(?:SchemaTypes|SemanticType|Violation)|spec\/FilterOperatorSpec)\.kt$/,
     [SDK],
   ],
   // Metrics snapshot and catalog server config read by documentation/test/observability-names.test.mjs.
@@ -461,7 +472,11 @@ const UNIT_RULES = [
     match => [match[1]],
   ],
   [
-    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt)$/,
+    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^(?:backends\/mongo|core\/spi|edge\/http)\/src\/main\/kotlin\/me\/ahoo\/wow\/(?:mongo\/query\/MongoMatchCompiler|spi\/json\/query\/FilterExpressionJson|http\/query\/QueryBodies)\.kt$/,
     () => ['wow-client'],
   ],
   [
@@ -497,7 +512,7 @@ const UNIT_RULES = [
     () => ['wow-ai-tools'],
   ],
   [
-    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|spec\/FilterOperatorSpec)\.kt$/,
+    /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|schema\/Query(?:SchemaTypes|SemanticType|Violation)|spec\/FilterOperatorSpec)\.kt$/,
     () => ['wow-client'],
   ],
   [

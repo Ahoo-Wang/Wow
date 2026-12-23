@@ -143,6 +143,7 @@ export const RECORD_MEMBERS: MemberPath[] = [
 export const ANALYSIS_MEMBERS: MemberPath[] = [
   ...DATA_MEMBERS,
   ['sort', 0, 'alias'],
+  ['sort', 0, 'direction'],
   ['groups'],
   ['groups', 0],
   ['groups', 0, 'alias'],

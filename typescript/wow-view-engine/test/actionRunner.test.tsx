@@ -408,6 +408,13 @@ describe('an outcome nobody knows', () => {
       }),
       'failed',
     ],
+    [
+      'a service’s own code that only begins as a relayed one',
+      new Response('{"status":502,"code":"http.upstream-refused"}', {
+        status: 502,
+      }),
+      'failed',
+    ],
     ['a proxy’s 403 page', new Response('No', { status: 403 }), 'failed'],
   ])(
     'reads what the Wow client was answered by whether it says what became of the command: %s',

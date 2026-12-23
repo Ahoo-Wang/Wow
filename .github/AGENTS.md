@@ -1,6 +1,6 @@
 # Workflows, CI scripts and runners
 
-For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What only one workflow or script does is in the comment at its head: read it before you change the file, and keep it true. Releasing is in [RELEASING.md](../RELEASING.md); reviews, and what to do when CI is red, in [CONTRIBUTING.md](../CONTRIBUTING.md). A new action, secret, manually dispatched workflow or repository setting, and any change of the machines in `gcp-ci` but Renovate's, needs the [owner](../AGENTS.md#ask-the-owner-first) first.
+For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What only one workflow or script does is in the comment at its head: read it before you change the file, and keep it true. Releasing is in [RELEASING.md](../RELEASING.md); reviews, and what to do when CI is red, in [CONTRIBUTING.md](../CONTRIBUTING.md); what a new check owes, and one that is loosened or deleted, in [RULES.md](RULES.md). A new action, secret, manually dispatched workflow or repository setting, and any change of the machines in `gcp-ci` but Renovate's, needs the [owner](../AGENTS.md#ask-the-owner-first) first.
 
 ## What decides a merge
 
@@ -29,7 +29,7 @@ Codecov, the coverage trend, the dependency graph and the stories in Firefox and
 
 `ci-scope.mjs` decides from the changed paths.
 
-- A path it does not know runs everything. A rule that is too narrow shows only at night, on `main`.
+- A path it does not know runs everything, but not under a top directory it knows: a new app, package or Gradle build there gets its job and its paths by hand (`ci-scope-invariants.test.mjs`). A rule that is too narrow shows only at night, on `main`.
 - A test that reads a file outside its module needs that path in the scope, or the file can change without the test. `ci-scope.test.mjs` finds the TypeScript tests that do this; for a Kotlin test, add the path yourself.
 - A pull request is scoped by its base commit's rules and its own together, so that it cannot turn its own checks off; a rule it narrows takes effect after the merge. The base's copy also reads the pull request's `settings.gradle.kts`, `build.gradle.kts` and `ci.yml`. To write these in another form, or to remove a package the script names, merge a script that reads both first.
 - The scripts of PR Safety and of the labeler run from the base commit as well: a change to them works only once it is on `main`.

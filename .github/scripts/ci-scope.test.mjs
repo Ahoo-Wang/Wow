@@ -1152,6 +1152,13 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([errorTable]), ['wow-client']);
   assert.deepEqual(on([errorTable]), ['sdk']);
   assert.ok(scopes([errorTable]).jvm);
+  // The sources of :query-api, a directory wow-client's wowConformance.test.ts
+  // reads whole, rerun wow-client and run the JVM jobs.
+  const queryRule =
+    'api/query-api/src/main/kotlin/me/ahoo/wow/api/query/AggregationQuery.kt';
+  assert.deepEqual(unitPackages([queryRule]), ['wow-client']);
+  assert.deepEqual(on([queryRule]), ['sdk']);
+  assert.ok(scopes([queryRule]).jvm);
   // The view store service's Manifest baseline, which wow-view-store's
   // generated clients are held to, reruns wow-view-store and the JVM jobs.
   const viewStoreBaseline =

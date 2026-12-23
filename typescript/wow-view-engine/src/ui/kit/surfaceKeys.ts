@@ -22,6 +22,9 @@ import { useEffect, useRef, type RefObject } from 'react';
  * one page answer only for themselves. A dialog or a popup the surface
  * opened is drawn outside it, so a key pressed there is that popup's own.
  * `handle` is read at the press, so a caller hands a fresh one each render.
+ *
+ * A key without a modifier asks `useCharacterKeys` first: a host may turn
+ * those off (WCAG 2.1.4).
  */
 export function useSurfaceKey(
   anchor: RefObject<HTMLElement | null>,

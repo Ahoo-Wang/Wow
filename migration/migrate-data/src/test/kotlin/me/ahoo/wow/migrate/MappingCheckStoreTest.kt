@@ -130,4 +130,30 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         )
         MappingCheck(MigrationPlan(left, NineXExample.manifest)).check(example + other).passed.assert().isTrue()
     }
+
+    @Test
+    fun `the headers the import drops should warn, each with its streams, as the conversion drops them`() {
+        val headers = """"header":{"app_id":"web","App_Id":"w","app.id":"w","trace.id":"t","command.wait.stage":"s","""
+        val created = NineXStream.parse(
+            NineXExample.resource("order-stream-v1.json").replace("\"header\":{", "$headers\"local_first\":\"true\","),
+        )
+        val others = NineXExample.streams().filterNot { it.id == created.id }
+            .map { if (it.aggregate == order) it.copy(header = it.header + ("app_id" to "web")) else it }
+        val inventories = InMemoryNineXEventSource(others + created).inventory()
+        fun dropped(map: MigrationMap): List<String> = check(map, inventories).run {
+            passed.assert().describedAs(render()).isTrue()
+            warnings.filter { "drops these headers" in it }
+        }
+        dropped(NineXExample.map).assert().containsExactly(
+            "example-service.order: the import drops these headers of the 9.x streams, which the map does not keep: " +
+                "\"App_Id\" (1 streams), \"app.id\" (1 streams), \"app_id\" (4 streams); to keep one, list it under " +
+                "the map's headers before the import, since a stream the log holds is not written again",
+        )
+        // A key is kept as the map writes it, its case and its dots included.
+        val keeping = NineXExample.map.copy(headers = mapOf("app_id" to "app"))
+        dropped(keeping).single().assert().contains("keep: \"App_Id\" (1 streams), \"app.id\" (1 streams); to keep")
+        StreamConverter(MigrationPlan(keeping, NineXExample.manifest)) { created.createTime }.convert(created)
+            .headers.assert().isEqualTo(mapOf("app" to "web"))
+        dropped(keeping.copy(headers = listOf("app_id", "App_Id", "app.id").associateWith { it })).assert().isEmpty()
+    }
 }

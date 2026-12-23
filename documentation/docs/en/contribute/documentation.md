@@ -22,7 +22,7 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 | --- | --- | --- |
 | Project introduction | Evaluators | `README.md`, `README.zh-CN.md` |
 | Repository policy | Contributors | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` |
-| Working rules | Contributors and coding agents | Root `AGENTS.md` (who decides what, build and test, which page to read first) and a scoped `AGENTS.md` in a subtree that needs its own rules (`.github/`, `typescript/`, each TypeScript package); `CLAUDE.md` only points to `AGENTS.md` |
+| Working rules | Contributors and coding agents | Root `AGENTS.md` (who decides what, build and test, which page to read first) and a scoped `AGENTS.md` in a subtree that needs its own rules (`.github/`, `typescript/`, each TypeScript package); `.github/RULES.md` (how these rules are changed); `CLAUDE.md` only points to `AGENTS.md` |
 | Product, architecture, migration, operations and reference documentation | Users | `documentation/docs/{en,zh}/`, the only long-term documentation site; public pages stay structurally bilingual |
 | Static documentation assets | Users | `documentation/docs/public/` |
 | Diagram sources Mermaid cannot express | Maintainers | `documentation/diagrams/` (created with its first file) |
@@ -120,14 +120,14 @@ A cleanup follows the same procedure, one reviewable pull request per batch:
 - Markdown is added outside the locations in [Canonical Locations](#canonical-locations);
 - PlantUML is added outside `documentation/diagrams/`;
 - an SVG sits beside a `.mmd` or PlantUML source of the same name;
-- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`) or a design page leads nowhere;
+- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`, `RULES.md`) or a design page leads nowhere;
 - one of them names in backticks a test, a script or a workflow that is gone, or a source names a design page that is; a line of a design page that says what was not taken may;
 - "Read this first" in the root `AGENTS.md` names a directory or a page that does not exist;
 - a decision in a design page has more than 1,000 bytes.
 
 `.github/scripts/docs-samples.mjs` (`pnpm check:docs-samples`) runs in the same job. A fenced block after `<!-- sample: <path>[#<region>] -->` must equal that file of the repository, without its license header, or that `// region` of it; the module that owns the file compiles and tests it. A Kotlin or Java block with a `package` or `import` line must be such a sample, or say `<!-- sample: fragment -->`. A block that shows 9.x code, as a migration does, says `<!-- sample: 9.x -->` instead. In a Kotlin or Java block that is no sample, each `import me.ahoo.wow.…` must name a declaration of a published module's ABI dump (`<module>/api/*.api`). It reads the site's pages, the root READMEs and the Skills.
 
-`.github/scripts/docs-consistency.mjs` (`pnpm check:docs-consistency`) runs there too. Every English page has a Chinese page and the other way round, except a generated page, which may be English only; the two share their headings by level and their code blocks by language. Every `wow.*` key that a YAML or properties block sets is a key of the Spring Boot configuration metadata, compared as Spring binds it.
+`.github/scripts/docs-consistency.mjs` (`pnpm check:docs-consistency`) runs there too. Every English page has a Chinese page and the other way round, except a generated page, which may be English only; the two share their headings by level and their code blocks by language. Every `wow.*` key that a YAML or properties block sets is a key of the Spring Boot configuration metadata, compared as Spring binds it. No page, and no message the code prints, gives a statement that writes rows to a table or a collection of Wow's, or takes them away: nobody changes Wow's data around Wow. `docs-hand-writes.mjs` finds the usual forms of such statements, and its `ALLOWED` lists the few that may stand, each with its reason; what a page says in words alone is for its review.
 
 The reference pages of the configuration keys, the platform modules' configuration keys, the error codes, the annotations, the Manifest format, the published modules and the API levels (`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`) are generated from their sources by `.github/scripts/docs-reference.mjs`, and so is the list of the TypeScript packages' `@experimental` declarations in `typescript/compatibility.md`, which also fails when a TypeScript declaration named as an `@ExperimentalWowApi` one of the query API is not `@experimental`; the same job fails when a committed page is not what the sources give. Regenerate them with `pnpm docs:reference` in the change that changes a source.
 

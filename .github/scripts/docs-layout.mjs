@@ -19,7 +19,7 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const GOVERNANCE = 'documentation/docs/en/contribute/documentation.md';
 const DESIGNS = 'documentation/designs/';
 
-const RULE_FILE = /(?:^|\/)(?:AGENTS|CONTRIBUTING|RELEASING)\.md$/;
+const RULE_FILE = /(?:^|\/)(?:AGENTS|CONTRIBUTING|RELEASING|RULES)\.md$/;
 // The pages of documentation/designs/, as its README.md lists them.
 const DESIGN_PAGE =
   /^documentation\/designs\/(?:README|constitution|principles|exceptions|\d\d-[^/]+)\.md$/;
@@ -30,7 +30,7 @@ export const RETIRED = ['document/', 'docs/superpowers/'];
 /** Where Markdown may live, one entry per row of the governance page. */
 export const MARKDOWN_LOCATIONS = [
   // Project introduction, repository policy and working rules.
-  /^(?:CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$/,
+  /^(?:CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|\.github\/RULES)\.md$/,
   /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/,
   // Project introduction and module or package usage.
   /(?:^|\/)README(?:\.zh-CN)?\.md$/,
