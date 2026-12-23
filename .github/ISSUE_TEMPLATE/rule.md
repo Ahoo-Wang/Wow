@@ -1,6 +1,6 @@
 ---
 name: A rule is wrong, missing or useless
-about: For whoever works in this repository and met it at work (CONTRIBUTING.md, "How the rules correct themselves")
+about: For whoever works in this repository and met it at work (.github/RULES.md)
 title: 'Rule: '
 labels: ''
 assignees: ''

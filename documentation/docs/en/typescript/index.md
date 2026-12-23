@@ -23,7 +23,7 @@ Every package builds on [Fetcher](https://fetcher.ahoo.me/), a general HTTP clie
 
 ## Versions and peers
 
-The packages are released with Wow, from the same tag and with the same version: `@ahoo-wang/wow-client` 10.0.0 belongs to Wow 10.0.0. Use one version for every Wow package of an application, the version of the services it calls. The version follows Wow rather than semver: a minor release may change the TypeScript API, so keep the packages on one minor with a `~` range or exact versions.
+The packages are released with Wow, from the same tag and with the same version: `@ahoo-wang/wow-client` 10.0.0 belongs to Wow 10.0.0. Use one version for every Wow package of an application, the version of the services it calls. Keep the packages on one minor with a `~` range or exact versions; [Compatibility and Versions](./compatibility#versions) says what a minor may change.
 
 | Requirement | Range |
 | --- | --- |

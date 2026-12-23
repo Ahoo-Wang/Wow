@@ -258,7 +258,7 @@ git diff --exit-code -- src/generated
 如果你将生成的客户端发布为供多个前端应用复用的共享 npm 包，应把 `@ahoo-wang/wow-client`（连同它导入的 Fetcher peer 依赖）声明在 `peerDependencies` 而非 `dependencies` 中，并使用次版本兼容范围而非固定精确版本：
 
 - **预发布期间：** `>=10.0.0-rc.32 <10.1.0` —— 接受后续的候选版本、`10.0.0` 以及 `10.0.x` 补丁，不会跨入 `10.1.0`。
-- **10.0.0 GA 之后：** `~10.0.0` —— 只接受同一个次版本线内的 `10.0.x` 补丁。避免使用插入符范围（`^10.0.0`），因为 Wow 的 TypeScript 包只保证同一小版本内补丁兼容（[版本范围](./compatibility#version-ranges)）。
+- **10.0.0 GA 之后：** `~10.0.0` —— 只接受同一个次版本线内的 `10.0.x` 补丁。避免使用插入符范围（`^10.0.0`），因为它会接受与生成你的客户端时不同的次版本（[版本范围](./compatibility#version-ranges)）。
 - **仅在 `devDependencies` 中：** 固定 `@ahoo-wang/wow-generator` 与 `@ahoo-wang/wow-client` 的精确版本，确保 CI 中的重新生成、类型检查和打包可复现。
 
 ```json
@@ -275,7 +275,7 @@ git diff --exit-code -- src/generated
 }
 ```
 
-在 `peerDependencies` 中固定精确版本，会让每个消费它的前端应用在客户端库尚未重新发布前升级 `@ahoo-wang/wow-client` 到更新的预发布或补丁版本时，都收到 unmet peer 依赖警告。使用次版本兼容的 peer 范围既能避免这类警告，又能防止应用在不知情的情况下跨入可能包含破坏性改动的下一个次版本。
+在 `peerDependencies` 中固定精确版本，会让每个消费它的前端应用在客户端库尚未重新发布前升级 `@ahoo-wang/wow-client` 到更新的预发布或补丁版本时，都收到 unmet peer 依赖警告。使用次版本兼容的 peer 范围既能避免这类警告，又能让应用停在生成你的客户端时的那个次版本上。
 
 ## 基于任何 OpenAPI 文档 {#from-any-openapi-document}
 
