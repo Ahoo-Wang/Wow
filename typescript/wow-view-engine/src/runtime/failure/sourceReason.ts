@@ -30,7 +30,7 @@ export interface SourceFailure {
   violation?: QueryViolation;
   /**
    * The problem's Wow `code`, as the service gave it, when it gave one. A
-   * 5xx's is the service's only when it is a framework one (`wow.*`) or stands
+   * 5xx's or a 429's is the service's only when it is a framework one (`wow.*`) or stands
    * beside a `retry`, which every problem of a Wow service carries: any other
    * is a gateway's own word, read as none, as wow-client reads it (#10541).
    */
@@ -190,7 +190,7 @@ function toldFailure(
   const own =
     typeof code === 'string' &&
     code !== '' &&
-    ((status ?? 0) < 500 ||
+    ((status !== 429 && (status ?? 0) < 500) ||
       code.startsWith('wow.') ||
       typeof retry === 'string');
   return {

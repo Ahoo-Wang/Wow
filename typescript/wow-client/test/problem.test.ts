@@ -250,6 +250,11 @@ describe('problems', () => {
       );
       expect(error.status).toBe(status);
       expect(error.code).toBe(code);
+      // A body given as it is, an `error` event's say, by the same rule.
+      const raw = { ...(JSON.parse(body) as Problem), status };
+      expect(retryOf(raw)).toBe(retry);
+      expect(new WowProblemError(raw)).toMatchObject({ retry, status });
+      expect(new WowProblemError(raw).code).toBe(code);
       expect(error.retry).toBe(retry);
       expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
     },

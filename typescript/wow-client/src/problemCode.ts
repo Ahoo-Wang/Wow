@@ -29,7 +29,11 @@ export const PROBLEM_TYPE_PREFIX = 'urn:wow:error:';
  * @param status - The answer's HTTP status
  */
 export function codeOf(
-  body: Readonly<Record<string, unknown>>,
+  body: {
+    readonly code?: unknown;
+    readonly type?: unknown;
+    readonly retry?: unknown;
+  },
   status: number,
 ): string | undefined {
   const { code, type, retry } = body;

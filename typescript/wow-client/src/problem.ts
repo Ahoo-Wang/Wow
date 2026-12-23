@@ -137,7 +137,7 @@ export function retryOf(problem: Problem): RetryAdvice {
   if (isRetryAdvice(problem.retry)) {
     return problem.retry;
   }
-  const code = stringOf(problem.code);
+  const code = codeOf(problem, problem.status);
   const known = code === undefined ? undefined : FRAMEWORK_RETRIES.get(code);
   if (known) return known.retry;
   return code === undefined && (problem.status >= 500 || problem.status === 429)
@@ -152,7 +152,7 @@ export function retryOf(problem: Problem): RetryAdvice {
  */
 export function fromGateway(problem: Problem): boolean {
   return (
-    stringOf(problem.code) === undefined &&
+    codeOf(problem, problem.status) === undefined &&
     problem.status >= 500 &&
     problem.status !== 503
   );
@@ -203,7 +203,7 @@ export class WowProblemError extends Error {
     problem: Problem,
     options: { retryAfterMs?: number; cause?: unknown } = {},
   ) {
-    const code = stringOf(problem.code);
+    const code = codeOf(problem, problem.status);
     const detail = stringOf(problem.detail);
     const title = stringOf(problem.title);
     super(

@@ -108,6 +108,7 @@ describe('sourceReason', () => {
   // Of an exchange read without wow-client, by the same rule (#10541).
   it.each<[string, number, object, string | undefined]>([
     ['a gateway’s own', 502, { code: 'BAD_GATEWAY' }, undefined],
+    ['a gateway’s own on a 429', 429, { code: 'TOO_MANY' }, undefined],
     [
       'a domain’s, beside its retry',
       503,
@@ -117,7 +118,7 @@ describe('sourceReason', () => {
     ['a framework one', 503, { code: 'wow.node.closing' }, 'wow.node.closing'],
     ['a refusal’s', 422, { code: 'shop.sold-out' }, 'shop.sold-out'],
   ])(
-    'takes a 5xx’s code for the service’s only beside what every Wow problem carries: %s',
+    'takes a 5xx’s or a 429’s code for the service’s only beside what every Wow problem carries: %s',
     async (_whose, status, body, code) => {
       const failure = await sourceFailure(exchangeError(body, status));
       expect(failure.code).toBe(code);
