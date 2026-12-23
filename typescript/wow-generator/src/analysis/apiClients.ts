@@ -68,7 +68,8 @@ const RESERVED_PARAMETER_NAMES = ['httpRequest', 'attributes'];
  * @param warnings - Receives a line for every operation left out and every
  * client renamed
  * @throws GeneratorError when two operations of a client name the same
- * method, or a configured or extension method name is not one
+ * method, a configured or extension method name is not one, or a part of an
+ * operation is a reference that is not followed
  */
 export function analyzeApiClients(
   document: OpenApiDocument,
@@ -285,7 +286,10 @@ class ApiClientAnalysis {
     const requestBody: RequestBody | undefined = isReference(
       operation.requestBody,
     )
-      ? extractRequestBody(operation.requestBody, this.document.components!)
+      ? extractRequestBody(
+          operation.requestBody,
+          this.document.components ?? {},
+        )
       : operation.requestBody;
     if (!requestBody) {
       return undefined;

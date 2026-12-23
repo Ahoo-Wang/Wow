@@ -23,6 +23,7 @@ import type {
   Responses,
   Schema,
 } from '@ahoo-wang/fetcher-openapi';
+import { GeneratorError } from '../api/errors';
 import { compareNames } from '../naming/order';
 import { extractParameter, extractResponse } from './components';
 import { isReference } from './references';
@@ -70,7 +71,7 @@ function mergeParameters(
   const parameters = new Map<string, Parameter | Reference>();
   for (const parameter of [...inherited, ...own]) {
     const resolved = isReference(parameter)
-      ? components && extractParameter(parameter, components)
+      ? extractParameter(parameter, components ?? {})
       : parameter;
     const key = resolved
       ? `${resolved.in}:${resolved.name}`
@@ -80,12 +81,28 @@ function mergeParameters(
   return [...parameters.values()];
 }
 
+/**
+ * Every operation of the paths, with the parameters of its path.
+ *
+ * @param paths - The OpenAPI paths object
+ * @param components - Optional components used to resolve parameter references
+ * @returns The operations, sorted
+ * @throws GeneratorError for a path item written as a reference, whose
+ * operations are elsewhere, or a parameter's reference that is not followed
+ */
 export function extractOperationEndpoints(
   paths: Paths,
   components?: Components,
 ): Array<OperationEndpoint> {
   const operationEndpoints: OperationEndpoint[] = [];
   for (const [path, pathItem] of Object.entries(paths)) {
+    // An `x-` extension among the paths holds whatever it likes.
+    if (typeof pathItem.$ref === 'string' && !path.startsWith('x-')) {
+      throw new GeneratorError(
+        'specification',
+        `Unsupported path item reference at ${path}: ${pathItem.$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
+      );
+    }
     extractOperations(pathItem).forEach(methodOperation => {
       operationEndpoints.push({
         method: methodOperation.method,
@@ -156,18 +173,19 @@ type ResponseKey = Extract<Exclude<keyof Responses, `x-${string}`>, string>;
  * @param operation - The OpenAPI operation
  * @param components - Optional components used to resolve response references
  * @returns The success response or undefined if not found
+ * @throws GeneratorError for a reference that is not followed
  */
 export function extractOkResponse(
   operation: Operation,
   components?: Components,
-): Response | Reference | undefined {
+): Response | undefined {
   const status = okResponseStatus(operation);
   // Every status `okResponseStatus` picks is a 2xx code, so a response key.
   const response = status
     ? operation.responses[status as ResponseKey]
     : undefined;
-  return components && isReference(response)
-    ? extractResponse(response, components)
+  return isReference(response)
+    ? extractResponse(response, components ?? {})
     : response;
 }
 

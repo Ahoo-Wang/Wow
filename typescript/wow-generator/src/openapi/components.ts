@@ -53,21 +53,36 @@ export function extractComponentKey(reference: Reference): string {
 }
 
 /**
- * Extracts a schema from OpenAPI components using a reference.
- * @param reference - The reference to the schema
- * @param components - The OpenAPI components object
- * @returns The schema if found, undefined otherwise
+ * Follows a reference, and every one it leads to, to a component.
+ *
+ * @param reference - The reference
+ * @param components - The components of the kind the reference stands for
+ * @param prefix - The place of these components in the document
+ * @param kind - What the reference stands for, for the message that refuses
+ * one to any other place. Left out for a schema: `resolveReferenceModelInfo`
+ * refuses that one
+ * @returns The component if found, undefined otherwise
+ * @throws GeneratorError for a cyclic reference, or one that is refused
  */
 function resolveComponent<T>(
   reference: Reference,
   components: Record<string, T | Reference> | undefined,
   prefix: string,
+  kind?: string,
 ): T | undefined {
   const visited = new Set<string>();
   let current: T | Reference | undefined = reference;
   while (isReference(current)) {
-    // ponytail: local components only; bundle external references before generation.
-    if (!current.$ref.startsWith(prefix)) return undefined;
+    if (!current.$ref.startsWith(prefix)) {
+      if (kind === undefined) return undefined;
+      const remedy = current.$ref.startsWith('#')
+        ? `Move the ${kind} to ${prefix}`
+        : 'Bundle the document';
+      throw new GeneratorError(
+        'specification',
+        `Unsupported ${kind} reference: ${current.$ref}. ${remedy} or write the ${kind} in place before generation.`,
+      );
+    }
     if (visited.has(current.$ref)) {
       throw new GeneratorError(
         'specification',
@@ -80,6 +95,12 @@ function resolveComponent<T>(
   return current;
 }
 
+/**
+ * Extracts a schema from OpenAPI components using a reference.
+ * @param reference - The reference to the schema
+ * @param components - The OpenAPI components object
+ * @returns The schema if found, undefined otherwise
+ */
 export function extractSchema(
   reference: Reference,
   components: Components,
@@ -96,6 +117,7 @@ export function extractSchema(
  * @param reference - The reference to the response
  * @param components - The OpenAPI components object
  * @returns The response if found, undefined otherwise
+ * @throws GeneratorError for a reference outside the component responses
  */
 export function extractResponse(
   reference: Reference,
@@ -105,6 +127,7 @@ export function extractResponse(
     reference,
     components.responses,
     COMPONENTS_RESPONSES_REF,
+    'response',
   );
 }
 
@@ -113,6 +136,7 @@ export function extractResponse(
  * @param reference - The reference to the request body
  * @param components - The OpenAPI components object
  * @returns The request body if found, undefined otherwise
+ * @throws GeneratorError for a reference outside the component request bodies
  */
 export function extractRequestBody(
   reference: Reference,
@@ -122,6 +146,7 @@ export function extractRequestBody(
     reference,
     components.requestBodies,
     COMPONENTS_REQUEST_BODIES_REF,
+    'request body',
   );
 }
 
@@ -130,6 +155,7 @@ export function extractRequestBody(
  * @param reference - The reference to the parameter
  * @param components - The OpenAPI components object
  * @returns The parameter if found, undefined otherwise
+ * @throws GeneratorError for a reference outside the component parameters
  */
 export function extractParameter(
   reference: Reference,
@@ -139,6 +165,7 @@ export function extractParameter(
     reference,
     components.parameters,
     COMPONENTS_PARAMETERS_REF,
+    'parameter',
   );
 }
 
