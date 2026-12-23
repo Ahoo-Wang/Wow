@@ -19,7 +19,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 | Symptom | First suspects | Evidence to collect |
 | --- | --- | --- |
 | 504 `wow.wait.timeout` | The command may have committed: the wait ran out at a later stage. The problem carries the last stage reached. A slow or parked subscription on a `handled(...)` plan; a snapshot subscription behind | The last stage in the problem; the aggregate's state read (`GET …/{id}/state`); subscription lag and parked entries (`/wow/ops/parked`, health `/actuator/health/wow`) |
-| 500 `wow.subscription.parked` | A subscription on the wait chain parked the aggregate | The parked entry: subscription, version, reason; the handler's log at that time |
+| 500 `wow.subscription.parked` | A subscription on the wait chain parked the aggregate. The command has committed, or is held and may still run: never send it again as a new request | The parked entry: subscription, version, reason; the handler's log at that time |
 | 409 `wow.aggregate.version-mismatch` (412 with `If-Match`) | The caller's expected version is stale | The request's `If-Match` and the current version |
 | 409 `wow.command.contended` | Writers keep winning the version | Retrying with the same `Wow-Request-Id` is safe; look for a hot aggregate |
 | 409 `wow.command.request-id-reused` | A request id reused for another command | The client's id generation |

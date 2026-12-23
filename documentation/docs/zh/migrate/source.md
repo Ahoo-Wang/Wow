@@ -211,7 +211,9 @@ fun onOrderSubmitted(
 
 处理过 9.x `onError` 的 Saga，要为被拒绝的推导命令加上 `@OnRejected` 处理函数。没有处理它的 Saga（9.x 只记录派生命令的失败并继续）有两种移植方式，按命令逐一决定。返回 `Unit`、接受这次拒绝的 `@OnRejected` 处理函数接受所有错误码，就像 9.x 在任何派生命令失败后照常继续。只有对各函数彼此不依赖的 Saga，这才是 9.x 的行为：这个处理函数也会接受一个先于它所依赖的步骤到达目标的步骤被拒绝（见上文），这个步骤就丢失了，只记一行 INFO 日志。点名所预期错误码的处理函数（`rejected.accept(code, …)`）只接受这些错误码，遇到其他错误码就立即停放 Saga 的聚合，让没人预料到的拒绝被看见（[处理拒绝](../guide/sagas#handle-a-rejection)）。两种写法下，每个被接受的拒绝都记在 `wow.saga.rejection` 之下，取代 9.x 对派生命令失败的日志。不写处理函数是 V10 的默认：无论命令发往哪个上下文，它被拒绝都会停放 Saga 的源聚合，直到它被恢复（[处理拒绝](../guide/sagas#handle-a-rejection)）。补偿不会再被补偿：`@OnRejected` 或 `@OnCommitted` 处理函数派生的命令如果又被拒绝，同样会停放聚合，也不会交给任何处理函数，所以多步交接里每一条需要补偿的命令，都要从 `@OnEvent` 处理函数派生。9.x Saga 为去重而在派生命令上设置的字面请求 ID，不会成为命令的请求 ID：派生命令的请求 ID 来自这次执行、它的目标和类型，而请求的 `requestId` 只在这次执行内作为业务键（[构建命令](../guide/sagas#build-the-commands)）。读取 9.x 只读状态聚合标签的 Saga，改读 `event.state` 的访问属性，即提交之后的状态，而不是快照里的。处理其他上下文事件的处理器，通过那个上下文的 `*-api` jar 读取它发布的事件流（[发布与消费事件流](../guide/published-streams)）。
 
-9.x 服务在 Simba 或 `@Scheduled` 里运行的周期作业，如果是从到期的内容推导命令，就是 Saga 的一个 `@OnSchedule` 处理函数，按 cron 规则运行；要等每条命令的结果再发下一条的作业，留在 Wow 之外，通过 `CommandClient` 发送（[定时命令](../guide/scheduling)）。9.x 把已存储事件重新投递给某个处理函数的回填，在 V10 中是一个新名字的处理函数，带 `@OnEvent(start = OnEvent.Start.BEGINNING)`，从事件流的开头读一遍（[重建与重放](../operate/replay)）。
+9.x 服务在 Simba 或 `@Scheduled` 里运行的周期作业，如果是从到期的内容推导命令，就是 Saga 的一个 `@OnSchedule` 处理函数，按 cron 规则运行；要等每条命令的结果再发下一条的作业，留在 Wow 之外，通过 `CommandClient` 发送（[定时命令](../guide/scheduling)）。
+
+9.x 把已存储事件重新投递给某个处理函数的回填（`DomainEventCompensator`），不能移植成一个新名字的处理函数：Saga 或反应器无论声明怎样的 `start`，都会跳过从 9.x 导入的历史，而且没有任何提示（[启动 V10 并切换流量](./data#_8-start-v10-and-switch-traffic)）。把它移植成 Saga 的一个 `@OnSchedule` 作业，由它返回这些命令，再按需运行。作业通过 `context.queries.trusted().unbounded()` 读取快照或事件，因为其他列表和页都有上限；怎样覆盖每个租户、怎样运行，见[定时作业](#scheduled-jobs)。每次运行都用新的 ID 把命令再发一遍，作业自己的 cron 到期时也一样：所以要让目标对已经生效过的命令不做任何改变，给作业一个很少到期的 cron（`cron = "@yearly"`），并在之后的版本里移除这个作业。填充读模型的回填就是投影，不需要这些：新的投影从开头读取导入的历史（[重建与重放](../operate/replay)）。
 
 ### 定时作业 {#scheduled-jobs}
 

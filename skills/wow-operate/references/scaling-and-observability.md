@@ -56,7 +56,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.reservation.losses` | `> 0` | Inspect ERROR log naming key scope and both owners; reconcile duplicate reservation owners |
 | `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |
 | `wow.command.refusals` (`error.type=wow.command.busy`) | Sustained | Check `wow.command.duration` and store append latency; scale nodes or store, or split hot aggregate |
-| `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica, or indexes |
+| `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica (its answers may lag: `backends-triage.md`), or indexes |
 
 ### Command timeouts & structured logs
 

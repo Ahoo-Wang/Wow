@@ -1,6 +1,6 @@
 # Choices
 
-In depth: [Define views](https://wow.ahoo.me/typescript/view-engine/definitions) (facts, capabilities and choices, words, narrowing, `rowFields`, system views, boards, `admit`) and the [definitions reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/definitions.html). Confirm members against the installed typings (`DefineViewSpec`, `FieldSpec`): a patch release never breaks the public surface, a minor release may. This page is about deciding what to write.
+In depth: [Define views](https://wow.ahoo.me/typescript/view-engine/definitions) (facts, capabilities and choices, words, narrowing, `rowFields`, system views, boards, `admit`) and the [definitions reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/definitions.html). Confirm members against the installed typings (`DefineViewSpec`, `FieldSpec`): a release candidate may change any of them; from 10.0.0 on a release may add some, and only a major one breaks the public surface. This page is about deciding what to write.
 
 ## A definition, choice by choice
 

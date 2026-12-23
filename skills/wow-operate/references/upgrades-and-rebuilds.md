@@ -77,4 +77,4 @@ Adding/removing `@Access` attributes or raising `@AggregateRoot(accessRevision =
 ## Projection replay and backups
 
 - **Rebuild a projection side-by-side:** Deploy the projection under a new subscription name targeting a new table/index -> wait for `wow.subscription.backlog == 0` and `wow.subscription.progress == 1` -> switch reads -> remove old projection and drop old table. Never replay sagas or reactors blindly unless all effects are verified idempotent.
-- **Backups:** Always back up the event log, checkpoints, leases, failure ledger, reservations and timers **together** at a consistent point. Snapshots and warehouse/search copies can be rebuilt from the log if lost; restoring a stale snapshot table alongside a newer log requires raising `generation`.
+- **Backups:** Always back up the event log, checkpoints, leases, failure ledger, reservations and timers **together** at a consistent point. Snapshots and warehouse/search copies can be rebuilt from the log if lost, by raising the generation that fills them (a sink has a key and a default of its own: `backends-triage.md`); restoring a stale snapshot table alongside a newer log requires raising `generation`.
