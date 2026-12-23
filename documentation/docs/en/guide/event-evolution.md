@@ -14,6 +14,8 @@ Adding an optional field with a default is not a new revision: an older record w
 
 But for a `@Sensitive` value added to an event of an aggregate that publishes a stream: during a rolling upgrade a node of the older code publishes the newer nodes' events too, and sends the value raw, since its schema marks nothing there to mask. So `checkWowManifest` fails such a value added at the same revision, wherever it sits: a marked property, one inside an added object, an array's items or a map's values, a new alternative of a polymorphic type, or a type the event refers to that gained it. Raise the event's revision with its upgrade: an older node does not publish an event of a revision it does not know, it retries and parks the aggregate until a newer node owns it. Recording the break in the baseline instead accepts that the older nodes may publish the value raw until the last of them stops.
 
+A field added beside a `@JsonUnwrapped` member, on the event's class or on a class it holds, needs a new revision too, and `checkWowManifest` fails it at the same one. During a rolling upgrade an older node leaves a field it does not know out of the state it computes. Where the class has such a member and is read through its constructor, as a data class is, Jackson does not tell the node that it left something out, so no node can know that the state lacks the field. Raise the revision with an upgrade that returns the record unchanged: an older node then stops at the event.
+
 Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
 
 ## Raise the revision

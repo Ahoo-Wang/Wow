@@ -70,6 +70,7 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * | a required property added, or an optional one made required | breaking |
  * | an optional property added, or a required one made optional | additive |
  * | a command body's optional property added whose schema admits no `null`, at any depth | breaking |
+ * | an event's optional property added beside a `@JsonUnwrapped` member, at any depth and at the same revision | breaking |
  * | a `readOnly` property added (a computed property: written, never read back) | additive |
  * | a `readOnly` property made a field the schema requires / a required field made `readOnly` | breaking / additive |
  * | a type narrowed (`["string","null"]` to `"string"`, `number` to `integer`, any to a type) | breaking |
@@ -442,19 +443,19 @@ internal class SchemaCompatibility(
             ) { !isReadOnly(properties[it], defs, source = source, path = "$path.$it") }
         }
 
-        /** Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534). */
+        /**
+         * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null
+         * (#7534); a stored record's is told apart when [unwrapped] ([UNWRAPPED_ADDED]), for what an event asks then.
+         */
         private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
-            if (commandBody && !isReadOnly(property, currentDefs, source = currentSource, path = path)) {
-                when {
-                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
-                    !admitsNull(
-                        path,
-                        property
-                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
-                    else -> additive(path, "optional field added")
-                }
-            } else {
-                additive(path, "optional field added")
+            val read = !isReadOnly(property, currentDefs, source = currentSource, path = path)
+            when {
+                commandBody && read && unwrapped ->
+                    rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
+                commandBody && read && !admitsNull(path, property) ->
+                    rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+                direction == SchemaDirection.STORED && read && unwrapped -> additive(path, UNWRAPPED_ADDED)
+                else -> additive(path, "optional field added")
             }
         }
 
@@ -545,6 +546,9 @@ internal class SchemaCompatibility(
             "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
             "@JsonUnwrapped in an earlier release, or record the break with -Pwow.manifest.allowBreaking if the " +
             "class is not read through its constructor"
+
+        /** An optional property a stored record gains beside an unwrapped member ([Comparison.rollout], `unheardField`). */
+        const val UNWRAPPED_ADDED = "optional field added beside a @JsonUnwrapped member"
 
         /** What a required property added to a command's body breaks besides an old client's body without it. */
         const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +
