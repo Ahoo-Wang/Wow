@@ -15,7 +15,7 @@ Every aggregate publishes its state events by default: one record per commit, wi
 | Setting | Effect |
 | --- | --- |
 | `published = false` | The aggregate is not published |
-| `publishState = false` | Its events are published without the state, for a state too large to send |
+| `publishState = false` | Its events are published without the state, for a state too large to send. The service's own [warehouse](../operate/clickhouse) still holds it |
 | `topic = "…"` | Another topic name |
 
 The ordering publishes its order as it is, on `wow.eshop-ordering.order.state`. A published stream is part of the context's contract: its events and its state's fields are what peers read, and the Manifest's compatibility check treats a removed or retyped field as breaking.
