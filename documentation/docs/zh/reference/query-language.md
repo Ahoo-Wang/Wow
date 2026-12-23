@@ -392,7 +392,7 @@ outline: deep
 
 ### `aggregate` {#aggregate}
 
-聚合把匹配项分组，并为每组计算指标。`limit` 是分组的最大数量（默认 100）。带 `sort` 时，返回按该顺序排在前面的 `limit` 个分组，即前 N 名。不带 `sort` 时，分组多于 `limit` 会被拒绝，400 `wow.query.too-many-groups`（violation `too-many-groups`，位于 `limit`），而不是按分组键截断：需要前 N 名就加上排序，否则调大 `limit`。
+聚合把匹配项分组，并为每组计算指标。`limit` 是分组的最大数量，不写时为 100。同时写明 `sort` 与 `limit` 的查询要的是前 N 名，返回按该顺序排在前面的 `limit` 个分组。其他查询，包括写了 `sort` 而没写 `limit` 的，分组多于上限就会被拒绝，400 `wow.query.too-many-groups`（violation `too-many-groups`，位于 `limit`），而不是不声不响地截断：需要前 N 名就两者都写明，需要全部分组就调大 `limit`。
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/aggregate.json -->
 
@@ -468,7 +468,7 @@ outline: deep
 | `wow.query.malformed` | 400 | 请求体无法读成查询：`empty-body`、`body-not-object`、`invalid-json`、`unknown-property`、`duplicate-property`、`unknown-type`（未知的 `op` 或 `type`）、`unknown-value`、`invalid-value`、`invalid-request`（违反了查询类型的规则，例如 `operands` 为空） |
 | `wow.query.invalid` | 400 | 模型拒绝了它；每个 violation 指明它违反的规则，例如 `unknown-field`、`unsupported-capability`、`value-mismatch`、`element-scope-required`、`size-out-of-range`、`filter-too-large`、`expensive-operator-disabled`、`invalid-cursor`、`stream-not-resumable`、`storage-unsupported` |
 | `wow.query.failed` | 500 | 后端失败 |
-| `wow.query.too-many-groups` | 400 | 不带 `sort` 的 `aggregate` 得到的分组多于 `limit` |
+| `wow.query.too-many-groups` | 400 | 没有同时写明 `sort` 与 `limit` 的 `aggregate`，得到的分组多于上限（不写 `limit` 时为 100） |
 | `wow.query.busy` | 429 | 存储运行的查询已达其上限；查询未运行（`Retry-After`） |
 | `wow.storage.unavailable` | 503 | 存储无法连接或未及时应答 |
 | `wow.query.timeout` | 504 | 查询运行的时间超过了 `wow.query.budgets.http.timeout`；不会重试 |

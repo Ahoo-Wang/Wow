@@ -46,7 +46,7 @@ internal object MongoAggregationCompiler {
     /** Compiles [admitted] to a pipeline that ends with `$limit` [limit], or returns every group when it is `null`. */
     fun compile(
         admitted: AdmittedQuery<AggregationQuery>,
-        limit: Int? = admitted.query.limit,
+        limit: Int?,
         tieBreakers: List<String> = MongoSnapshotDocuments.edgeTieBreakers,
         /** The documents' scope ([me.ahoo.wow.mongo.query.MongoQueryDocuments.scope]). */
         scope: Bson? = null,

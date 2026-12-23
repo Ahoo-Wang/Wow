@@ -39,6 +39,7 @@ import me.ahoo.wow.query.QueryBudgetFixtures.expectRejected
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -82,6 +83,19 @@ class QueryAggregationBudgetTest {
             .isEqualTo(
                 "HTTP aggregation arithmetic expressions are disabled because expensive operators are not allowed."
             )
+    }
+
+    @Test
+    fun `an aggregation that names no limit is held to the list size by its default`() {
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+            metrics = listOf(AggregationMetric.Count("count")),
+        )
+        expectAllowed(QueryType.AGGREGATION, query, budget(maxListSize = AggregationQuery.DEFAULT_LIMIT))
+        expectAllowed(QueryType.AGGREGATION, query, budget(maxListSize = 0))
+        assertThrows<QueryRequestException> { budget(maxListSize = AggregationQuery.DEFAULT_LIMIT - 1).check(query) }
+            .violation.assert()
+            .isEqualTo(QueryViolation.SizeOutOfRange("HTTP", "aggregation query limit", 100, 1, 99, "limit"))
     }
 
     @Test
