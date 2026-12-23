@@ -22,8 +22,10 @@ import { isBreaking } from './release-admission.mjs';
 //
 // It also labels a pull request whose diff takes a line out of a public
 // surface record: a Kotlin ABI dump (`<module>/api/<module>.api`), an API
-// Extractor report (`typescript/*/test/api/*.api.md`) or a surface list
-// (`typescript/*/test/surface/*.txt`). These files are one declaration per
+// Extractor report (`typescript/*/test/api/*.api.md`), a surface list
+// (`typescript/*/test/surface/*.txt`), the configuration keys of a module
+// (`spring-configuration-metadata.json`) or the frozen routes and headers
+// (`http-routes.json` of edge/http). These files are one declaration per
 // line, so a removed or renamed declaration is a `-` line and a changed
 // signature is a `-`/`+` pair; a pure addition is `+` lines only. See
 // `removedSurfaceLines` for the lines that do not count.
@@ -133,6 +135,8 @@ const SURFACE_FILES = [
   /(?:^|\/)api\/[^/]+\.api$/,
   /^typescript\/[^/]+\/test\/api\/[^/]+\.api\.md$/,
   /^typescript\/[^/]+\/test\/surface\/[^/]+\.txt$/,
+  /\/spring-configuration-metadata\.json$/,
+  /^edge\/http\/src\/test\/resources\/frozen\/http-routes\.json$/,
 ];
 
 /** Whether a repository path is a public surface record. */
@@ -140,7 +144,11 @@ export function isSurfaceFile(path) {
   return SURFACE_FILES.some(pattern => pattern.test(path ?? ''));
 }
 
-const normalize = line => line.replace(/\s+/g, ' ').trim();
+/** What a line says: in JSON the comma behind it only tells that another follows. */
+const normalize = (line, file) => {
+  const said = line.replace(/\s+/g, ' ').trim();
+  return file.endsWith('.json') ? said.replace(/,$/, '') : said;
+};
 
 /**
  * The removed lines of one changed file (an entry of the REST API's
@@ -150,8 +158,9 @@ const normalize = line => line.replace(/\s+/g, ' ').trim();
  * that do not count: blank lines; the `#` header of a surface list (it
  * carries the name count, which an addition changes); the `//` comments of an
  * API report (release tags and `(undocumented)` markers, which change when
- * TSDoc is added; a removed declaration still shows its own line); and a
- * removed line
+ * TSDoc is added; a removed declaration still shows its own line); of the
+ * configuration metadata every line but a `"name"`, since the rest describes
+ * the key, and of the routes the bare braces; and a removed line
  * that comes back as an added line of the same file once whitespace is
  * collapsed (re-indented, or moved within the file). Anything else,
  * including half of a changed signature's `-`/`+` pair, counts. When GitHub
@@ -169,7 +178,7 @@ export function removedSurfaceLines(file) {
   const added = new Map();
   for (const line of file.patch.split('\n')) {
     if (line.startsWith('+')) {
-      const key = normalize(line.slice(1));
+      const key = normalize(line.slice(1), file.filename);
       added.set(key, (added.get(key) ?? 0) + 1);
     } else if (line.startsWith('-')) removed.push(line.slice(1));
   }
@@ -178,9 +187,18 @@ export function removedSurfaceLines(file) {
     : /\.api\.md$/.test(file.filename)
       ? '//'
       : null;
+  const opens = file.filename.endsWith('-metadata.json')
+    ? '"name"'
+    : file.filename.endsWith('.json')
+      ? '"'
+      : '';
   return removed.filter(line => {
-    const key = normalize(line);
-    if (key === '' || (comment !== null && key.startsWith(comment)))
+    const key = normalize(line, file.filename);
+    if (
+      key === '' ||
+      (comment !== null && key.startsWith(comment)) ||
+      !key.startsWith(opens)
+    )
       return false;
     const count = added.get(key) ?? 0;
     if (count === 0) return true;

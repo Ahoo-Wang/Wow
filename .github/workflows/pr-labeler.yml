@@ -49,10 +49,11 @@ jobs:
   # and release admission keeps it out of a patch release and requires the
   # x.Y.0 notes to name it. A `## Behaviour changes` section adds no label.
   # So does a diff that removes or changes a line of a Kotlin ABI dump
-  # (`**/api/*.api`), an API report (`typescript/*/test/api/*.api.md`) or a
-  # surface list (`typescript/*/test/surface/*.txt`); additions do not. The
-  # script reads the diff from the REST API with this job's token, so the
-  # PR's code is still never checked out.
+  # (`**/api/*.api`), an API report (`typescript/*/test/api/*.api.md`), a
+  # surface list (`typescript/*/test/surface/*.txt`), the name of a
+  # configuration key or a frozen route; additions do not. The script reads
+  # the diff from the REST API with this job's token, so the PR's code is
+  # still never checked out.
   breaking:
     name: Label From Title and Diff
     # After the path labeler: actions/labeler writes the PR's label set, and

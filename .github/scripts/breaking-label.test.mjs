@@ -276,6 +276,8 @@ test('every committed ABI dump, API report and surface list is a surface record'
       '*/api/*.api',
       'typescript/*/test/api/*.api.md',
       'typescript/*/test/surface/*.txt',
+      '*/META-INF/spring-configuration-metadata.json',
+      'edge/http/src/test/resources/frozen/http-routes.json',
     ],
     { cwd: ROOT, encoding: 'utf8' },
   )
@@ -284,6 +286,8 @@ test('every committed ABI dump, API report and surface list is a surface record'
   assert.ok(tracked.some(path => path.endsWith('.api')));
   assert.ok(tracked.some(path => path.endsWith('.api.md')));
   assert.ok(tracked.some(path => path.endsWith('.txt')));
+  assert.ok(tracked.some(path => path.endsWith('-metadata.json')));
+  assert.ok(tracked.some(path => path.endsWith('/http-routes.json')));
   for (const path of tracked) assert.equal(isSurfaceFile(path), true, path);
   // The ABI dumps (decision D216): a removed line there is labelled too.
   for (const path of ['api/api/api/api.api', 'core/runtime/api/runtime.api'])
@@ -294,6 +298,7 @@ test('every committed ABI dump, API report and surface list is a surface record'
     'typescript/wow-client/test/surface.test.ts',
     'typescript/wow-client/test/api/root.api.ts',
     'documentation/docs/en/api/index.md',
+    'edge/openapi/src/test/resources/computed-inputs/manifest.json',
   ])
     assert.equal(isSurfaceFile(path), false, path);
 });
@@ -375,6 +380,44 @@ test('one removed line in each kind of surface record adds the label', () => {
     assert.equal(result.file, file.filename);
     assert.ok(result.lines.length >= 1, file.filename);
   }
+});
+
+test('a configuration key, a route or a header taken out or renamed adds the label; words about it, or one more, do not', () => {
+  const METADATA =
+    'extensions/cocache/src/main/resources/META-INF/spring-configuration-metadata.json';
+  const ROUTES = 'edge/http/src/test/resources/frozen/http-routes.json';
+  const removed = (file, patch) => removedSurfaceLines(modified(file, patch));
+  // Renamed: every other line of it stays.
+  assert.deepEqual(
+    removed(
+      METADATA,
+      '@@ -7,3 +7,3 @@\n   "properties" : [ {\n-    "name" : "wow.cocache.publish",\n+    "name" : "wow.cocache.published",\n     "type" : "java.util.List<java.lang.String>",',
+    ),
+    ['    "name" : "wow.cocache.publish",'],
+  );
+  assert.deepEqual(
+    removed(
+      ROUTES,
+      '@@ -16,3 +16,2 @@\n     "DELETE /shop/basket" : "a",\n-    "GET /wow/manifest" : "wow.manifest",\n     "GET /wow/openapi" : "wow.openapi",',
+    ),
+    ['    "GET /wow/manifest" : "wow.manifest",'],
+  );
+  // Reworded, and one more key behind the last.
+  assert.deepEqual(
+    removed(
+      METADATA,
+      '@@ -12,7 +12,11 @@\n     "name" : "wow.cocache.ttl",\n-    "type" : "java.time.Duration",\n-    "description" : "How long.",\n+    "type" : "java.time.Duration",\n+    "description" : "How long it lives.",\n     "sourceType" : "me.ahoo.wow.cocache.WowCoCacheProperties"\n-  } ]\n+  }, {\n+    "name" : "wow.cocache.size",\n+    "type" : "java.lang.Integer"\n+  } ]',
+    ),
+    [],
+  );
+  // A header behind the last one gives that a comma.
+  assert.deepEqual(
+    removed(
+      ROUTES,
+      '@@ -13,3 +13,4 @@\n     "etag" : "ETag",\n-    "rebuilding" : "Wow-Rebuilding"\n+    "rebuilding" : "Wow-Rebuilding",\n+    "more" : "Wow-More"\n   },',
+    ),
+    [],
+  );
 });
 
 test('a changed signature is a -/+ pair, and its removed half counts', () => {

@@ -59,7 +59,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
-- Post the report on the pull request or in its body, with a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. When one is of medium or above, the review line ends with the link to it, or "below".
+- Post the report on the pull request or in its body, with what was read and found sound, and a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. The line of a deep review, or one that counts a finding, ends with the link to it, or "below".
 - `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 

@@ -383,6 +383,13 @@ export function manifestProblems(manifests, rootEngines) {
         problems.push(
           `${dir}: peer ${name} is ${range}; use catalog:peers (or workspace:~)`,
         );
+    // A copy of its own answers without the host's interceptors, and so without
+    // the caller's identity.
+    for (const name of Object.keys(manifest.dependencies ?? {}))
+      if (name.startsWith('@ahoo-wang/fetcher'))
+        problems.push(
+          `${dir}: ${name} is a dependency; make it a peer (catalog:peers), so that it is the host's own`,
+        );
     if (manifest.engines?.node !== rootEngines)
       problems.push(
         `${dir}: engines.node is ${manifest.engines?.node}; the workspace requires ${rootEngines}`,
@@ -450,7 +457,7 @@ function checkManifests() {
     ...moduleFormatProblems(manifests),
   ]);
   console.log(
-    'manifests: ESM-only, peers from catalog:peers, engines match the root',
+    'manifests: ESM-only, peers from catalog:peers, fetcher never a dependency, engines match the root',
   );
 }
 

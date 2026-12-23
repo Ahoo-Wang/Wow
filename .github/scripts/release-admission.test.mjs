@@ -1101,6 +1101,8 @@ const PRINCIPLES = 'documentation/designs/principles.md';
 const VIOLATIONS = 'issues?state=all&labels=violates-principles&per_page=100';
 const PATROLS = 'issues?state=closed&labels=patrol&per_page=100';
 const READ_THROUGHS = 'issues?state=closed&labels=read-through&per_page=100';
+const MILESTONES = 'milestones?state=all&per_page=100';
+const IN_MILESTONE = 'issues?state=open&milestone=4&per_page=100';
 const BREAKING =
   'issues?state=closed&labels=breaking-change&since=2027-01-01T00%3A00%3A00Z&per_page=100';
 const NIGHTLY =
@@ -1175,6 +1177,8 @@ function release(
     [READ_THROUGHS]: [record(3, { title: `Read-through: ${version}` })],
     [VIOLATIONS]: [{ number: 3, state: 'closed' }],
     'issues/9899': { number: 9899, state: 'closed' },
+    [MILESTONES]: [{ number: 4, title: version }],
+    [IN_MILESTONE]: [],
     [`actions/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`]:
       () => ({ workflow_runs: runs }),
     [JOBS]: ciJobs(),
@@ -1380,6 +1384,40 @@ test('each rule refuses the versions it binds and no other, before any run is st
       /no issue carries the label/,
     ],
     [
+      'an open issue in its milestone',
+      { answers: { [IN_MILESTONE]: [{ number: 12 }, { number: 13 }] } },
+      [MINOR, '10.0.1'],
+      ['10.1.0-beta.1', '10.1.0-rc.1'],
+      /the milestone 10\.[01]\.[01] has 2 open issue\(s\): #12, #13\. Close each/,
+    ],
+    [
+      // As the milestone of 10.1.0 is called.
+      'one in the milestone of the minor',
+      {
+        answers: {
+          [MILESTONES]: [{ number: 4, title: '10.1' }],
+          [IN_MILESTONE]: [{ number: 12 }],
+        },
+      },
+      [MINOR],
+      ['10.0.1'],
+      /the milestone 10\.1 has 1 open issue/,
+    ],
+    [
+      'an open pull request in its milestone, and an issue in that of another version',
+      {
+        answers: {
+          [MILESTONES]: [
+            { number: 4, title: MINOR },
+            { number: 5, title: '10.2.0' },
+          ],
+          [IN_MILESTONE]: [{ number: 12, pull_request: {} }],
+        },
+      },
+      [],
+      [MINOR, '10.0.1'],
+    ],
+    [
       'a check that is wanted',
       { files: { [PRINCIPLES]: '- a。缺 b。' } },
       [MINOR],
@@ -1417,7 +1455,7 @@ test('whatever GitHub does not answer refuses the release', async () => {
   const passing = release('10.1.0');
   await passing.admit();
   const questions = new Set(passing.asked);
-  assert.equal(questions.size, 9);
+  assert.equal(questions.size, 11);
   for (const question of questions) {
     const silent = release('10.1.0', {
       answers: {
@@ -1530,6 +1568,10 @@ test('a dry run says what the release would lack, and starts and waits for nothi
   ['ci.yml', ...FOUR].forEach(workflow => ready.add(workflow));
   await ready.admit();
   assert.match(ready.logged.at(-1), /^Nothing refuses 10\.1\.0/);
+  assert.match(
+    ready.logged.join('\n'),
+    /^Left to you: .* lost the label `violates-principles` or was closed as not planned/m,
+  );
   assert.ok(
     ready.logged.includes('10.1.0: 0 breaking commit(s) since v10.0.0'),
   );
