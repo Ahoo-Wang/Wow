@@ -345,17 +345,14 @@ class ApiClientAnalysis {
     }
     const eventStreamSchema = extractResponseEventStreamSchema(okResponse);
     if (eventStreamSchema) {
-      const { components } = this.document;
-      const named = isReference(eventStreamSchema);
-      // Refuses an external schema; an alias of one is refused as a model.
-      if (named) resolveReferenceModelInfo(eventStreamSchema);
-      const schema = named
-        ? extractSchema(eventStreamSchema, components!)
-        : eventStreamSchema;
-      if (schema && isArray(schema) && isReference(schema.items)) {
-        const { name } = resolveReferenceModelInfo(schema.items, components);
-        // An array written in place gives its events no type.
-        if (named) {
+      // An array written in place gives its events no type.
+      if (isReference(eventStreamSchema)) {
+        const { components } = this.document;
+        // Refuses an external schema; an alias of one is refused as a model.
+        resolveReferenceModelInfo(eventStreamSchema);
+        const schema = extractSchema(eventStreamSchema, components!);
+        if (schema && isArray(schema) && isReference(schema.items)) {
+          const { name } = resolveReferenceModelInfo(schema.items, components);
           return {
             kind: 'eventStream',
             items: schema.items,

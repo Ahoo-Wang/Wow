@@ -267,6 +267,41 @@ describe('a reference in a part the generator does not read', () => {
     ).toEqual({ methods: ['item'], warnings: [] });
   });
 
+  it('is ignored in the events of a stream whose array is written in place, which types nothing', () => {
+    const { model } = generating({
+      paths: {
+        '/items': {
+          get: {
+            ...operation,
+            responses: {
+              '200': {
+                description: 'OK',
+                content: {
+                  'text/event-stream': {
+                    schema: { type: 'array', items: foreign },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })();
+    expect(model.apiClients[0].methods[0].returns).toEqual({
+      kind: 'eventStream',
+      serverSentEvent: false,
+    });
+  });
+
+  it('is none where it is the name of a schema', () => {
+    expect(
+      generated({
+        paths: { '/items': { get: operation } },
+        components: { schemas: { $ref: { type: 'object' } } },
+      }),
+    ).toEqual({ methods: ['item'], warnings: [] });
+  });
+
   it.each([
     ['multipart/form-data', 'formData'],
     ['application/x-www-form-urlencoded', 'urlEncoded'],
@@ -392,7 +427,6 @@ const foreignEvents = { $ref: 'common.yaml#/components/schemas/Events' };
 
 it.each<[string, Schema | Reference, Components | undefined]>([
   ['with no components', foreignEvents, undefined],
-  ['in an array written in place', { type: 'array', items: foreignEvents }, {}],
   [
     'with a namesake',
     foreignEvents,
