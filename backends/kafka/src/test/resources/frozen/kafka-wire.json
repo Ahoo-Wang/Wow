@@ -25,21 +25,9 @@
       } ],
       "deadline" : 1760950810000
     },
-    "reservations" : [ {
-      "namespace" : "order-no",
-      "key" : "ORD-1"
-    }, {
-      "namespace" : "sys-lock",
-      "key" : "L-1",
-      "system" : true
-    } ],
     "trace" : {
       "traceparent" : "00-abc-def-01"
-    },
-    "releases" : [ {
-      "namespace" : "order-no",
-      "key" : "ORD-0"
-    } ]
+    }
   },
   "records" : [ {
     "topic" : "wow.shop.order",

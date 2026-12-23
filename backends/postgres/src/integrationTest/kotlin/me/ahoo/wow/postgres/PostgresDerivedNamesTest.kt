@@ -151,12 +151,13 @@ class PostgresDerivedNamesTest {
         val reservationTables = PostgresReservationTables(longContext, longAggregate)
         reservations.reserve(
             ReservationScope.of(ref.type, "t", "ns"),
-            "k-1",
+            ReservationScope.of(ref.type, "t", "ns").digestOf("k-1"),
             ref,
             ReservationAttempt.of("a-1", "r-1", 1),
             5.minutes,
         ).assert().isNotNull()
-        PostgresReservationStore(pool, ddl = Ddl.VALIDATE).find(ReservationScope.of(ref.type, "t", "ns"), "k-1")
+        ReservationScope.of(ref.type, "t", "ns")
+            .let { PostgresReservationStore(pool, ddl = Ddl.VALIDATE).find(it, it.digestOf("k-1")) }
         constraintsOf(pool, reservationTables.name).assert().contains(reservationTables.primaryKey)
         assertDerivedSuffix(reservationTables.primaryKey, "__pkey")
 
@@ -289,7 +290,7 @@ class PostgresDerivedNamesTest {
                 PostgresTimerStore(pool, context).also { it.createSchema() }.put(timer(ref, "k"))
                 PostgresReservationStore(pool).reserve(
                     ReservationScope.of(type, "t", "ns"),
-                    "k",
+                    ReservationScope.of(type, "t", "ns").digestOf("k"),
                     ref,
                     ReservationAttempt.of("a", "r", 1),
                     5.minutes,
@@ -488,13 +489,27 @@ class PostgresDerivedNamesTest {
                 val secondRef = AggregateType(context, second).ref("t", "id-2")
                 val firstScope = ReservationScope.of(firstRef.type, "t", "ns")
                 val secondScope = ReservationScope.of(secondRef.type, "t", "ns")
-                store.reserve(firstScope, "k-1", firstRef, ReservationAttempt.of("a-1", "r-1", 1), 5.minutes)
+                store.reserve(
+                    firstScope,
+                    firstScope.digestOf("k-1"),
+                    firstRef,
+                    ReservationAttempt.of("a-1", "r-1", 1),
+                    5.minutes
+                )
                     .assert().isNotNull()
-                store.reserve(secondScope, "k-2", secondRef, ReservationAttempt.of("a-2", "r-2", 1), 5.minutes)
+                store.reserve(
+                    secondScope,
+                    secondScope.digestOf("k-2"),
+                    secondRef,
+                    ReservationAttempt.of("a-2", "r-2", 1),
+                    5.minutes
+                )
                     .assert().isNotNull()
                 val validating = PostgresReservationStore(dataSource, ddl = Ddl.VALIDATE)
-                checkNotNull(validating.find(firstScope, "k-1")).owner.assert().isEqualTo(firstRef)
-                checkNotNull(validating.find(secondScope, "k-2")).owner.assert().isEqualTo(secondRef)
+                checkNotNull(validating.find(firstScope, firstScope.digestOf("k-1"))).owner.assert().isEqualTo(firstRef)
+                checkNotNull(
+                    validating.find(secondScope, secondScope.digestOf("k-2"))
+                ).owner.assert().isEqualTo(secondRef)
             }
         },
     )

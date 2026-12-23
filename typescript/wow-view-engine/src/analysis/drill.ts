@@ -40,11 +40,11 @@ import {
 import { fitChartSlots } from './chartSlots.js';
 import { switchChartType } from './chartSwitch.js';
 import { chartUnfit, fitCharts } from './fitCharts.js';
-import { drillFilter } from './drillFilter.js';
+import { drillFilter, joined } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
 import { bucketRange } from './buckets.js';
-import { equal, noValue } from './drillValue.js';
+import { allTaken, equal, noValue } from './drillValue.js';
 
 /*
  * One group of an aggregation result, turned back into the conditions that
@@ -109,9 +109,11 @@ export function drillGap(
 
 /**
  * The conditions a record view opens drilled groups under — the groups of
- * `drillGroups` or `drillSpan` — as `drillConditions` says them; `null` over
- * elements of elements, or over an array the definition does not let a
- * condition match into.
+ * `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its
+ * field takes it. `null` over elements of elements, over an array the
+ * definition does not let a condition match into, and where a field takes its
+ * condition in no way (`asTaken`): a view opened under it would be refused, so
+ * the follow-up is not one to offer (#10512).
  */
 export function drillRecordConditions(
   config: AnalysisViewConfig,
@@ -119,7 +121,15 @@ export function drillRecordConditions(
   kinds: FieldKindRegistry,
   drilled: readonly DrilledGroup[],
 ): FilterNode[] | null {
-  const all = drilled.flatMap(entry => entry.conditions);
+  const declared = drilledFields(config, fields);
+  const all =
+    declared &&
+    allTaken(
+      drilled.flatMap(entry => entry.conditions),
+      [...declared.values()],
+      kinds,
+    );
+  if (!all) return null;
   const elements = config.elements ?? [];
   if (elements.length === 0) return all;
   if (drillGap(config)) return null;
@@ -147,7 +157,7 @@ export function drillRecordConditions(
   const predicate = gate.children.some(
     child => isFilterLeaf(child) && named.has(child.field),
   )
-    ? { op: 'and' as const, children: [gate, ...conditions] }
+    ? { op: 'and' as const, children: joined([gate], conditions) }
     : drillFilter(gate, conditions);
   return [
     ...root,
@@ -537,6 +547,7 @@ export interface CrossDatasetDrillMatch {
 export interface CrossDatasetDrillResult {
   readonly conditions: FilterLeaf[];
   readonly matched: readonly CrossDatasetDrillMatch[];
+  /** The groups no field of the target stands for, or whose field there takes their condition in no way. */
   readonly unmatched: readonly string[];
 }
 
@@ -548,6 +559,10 @@ export interface CrossDatasetDrillResult {
  *    `aggregateName`), enabling cross-dataset entity drill even when column
  *    names differ (e.g. `customer_id` → `buyer_id`).
  * 2. Falls back to matching by identical field name and compatible filter type.
+ *
+ * Each condition goes as the target field takes it: a text asked by `EQ` as
+ * the `IN` of that one value where the field offers `IN` alone. A group whose
+ * field there takes it in no way is `unmatched`.
  *
  * Returns `null` when the source row cannot be drilled or when no group maps
  * onto any target field.
@@ -578,7 +593,17 @@ export function crossDatasetDrillConditions(
       continue;
     }
     const target = matchTargetField(sourceField, targetFields);
-    if (!target) {
+    const taken =
+      target &&
+      allTaken(
+        entry.conditions.map(condition => ({
+          ...condition,
+          field: target.field.name,
+        })),
+        targetFields,
+        kinds,
+      );
+    if (!taken) {
       unmatched.push(sourceName);
       continue;
     }
@@ -587,12 +612,7 @@ export function crossDatasetDrillConditions(
       targetField: target.field.name,
       by: target.by,
     });
-    for (const condition of entry.conditions) {
-      conditions.push({
-        ...condition,
-        field: target.field.name,
-      });
-    }
+    conditions.push(...taken);
   }
 
   return conditions.length > 0 ? { conditions, matched, unmatched } : null;

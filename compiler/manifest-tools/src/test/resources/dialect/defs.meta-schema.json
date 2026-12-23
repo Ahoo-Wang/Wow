@@ -20,6 +20,7 @@
         "properties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/schema" } },
         "items": { "$ref": "#/$defs/schema" },
         "additionalProperties": { "$ref": "#/$defs/schema" },
+        "propertyNames": { "$ref": "#/$defs/schema" },
         "prefixItems": { "$ref": "#/$defs/schemas" },
         "allOf": { "$ref": "#/$defs/schemas" },
         "anyOf": { "$ref": "#/$defs/schemas" },

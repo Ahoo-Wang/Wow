@@ -33,7 +33,7 @@ object SchemaDialect {
         /** The definition another names (`$ref`). */
         REFERENCE,
 
-        /** What a value is: its type, its values, its properties, its items and map values. */
+        /** What a value is: its type, its values, its properties, its items, its map values and their keys. */
         SHAPE,
 
         /** A tuple's positions (`prefixItems`), read at the array's path. */
@@ -88,6 +88,7 @@ object SchemaDialect {
         "properties" to Role.SHAPE,
         "items" to Role.SHAPE,
         "additionalProperties" to Role.SHAPE,
+        "propertyNames" to Role.SHAPE,
         "prefixItems" to Role.POSITION,
         "allOf" to Role.PART,
         "anyOf" to Role.ALTERNATIVE,

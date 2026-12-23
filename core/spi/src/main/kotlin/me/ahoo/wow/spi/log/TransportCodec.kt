@@ -19,7 +19,6 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.core.JsonEncoding
@@ -43,8 +42,7 @@ import java.io.OutputStream
  * stores the bytes as they are, and the Kafka envelope and the cluster channel embed the same JSON object.
  *
  * `{"wait":{"waitId","origin":{"node","service"},"remaining":[{"stage","context","subscription"}],
- * "deadline"},"reservations":[{"namespace","key","system"}],"trace":{…},"releases":[…]}`: an absent wait, empty lists
- * and an empty trace are left out, and so is a key's `system` when false. The bytes are UTF-8 JSON. A reader ignores the fields it does not know,
+ * "deadline"},"trace":{…}}`: an absent wait and an empty trace are left out. The bytes are UTF-8 JSON. A reader ignores the fields it does not know,
  * so the next minor version may add one within format 1 (a defaulted member is never written as `null`, and a removal
  * or meaning change takes two minors), and reads a hop's stage it does not know as
  * [me.ahoo.wow.api.result.Stage.UNKNOWN] ([WowJson.readerBuilder]), which is dropped by subscriptions and wait hops so
@@ -79,12 +77,7 @@ object TransportCodec {
     private val FIELD_STAGE = SerializedString("stage")
     private val FIELD_CONTEXT = SerializedString("context")
     private val FIELD_SUBSCRIPTION = SerializedString("subscription")
-    private val FIELD_RESERVATIONS = SerializedString("reservations")
     private val FIELD_TRACE = SerializedString("trace")
-    private val FIELD_RELEASES = SerializedString("releases")
-    private val FIELD_NAMESPACE = SerializedString("namespace")
-    private val FIELD_KEY = SerializedString("key")
-    private val FIELD_SYSTEM = SerializedString("system")
 
     private val STAGE_NAMES: Array<SerializedString> =
         Array(Stage.entries.size) { SerializedString(WireNames.of(Stage.entries[it])) }
@@ -140,17 +133,9 @@ object TransportCodec {
             gen.writeName(FIELD_WAIT)
             writeWait(gen, wait)
         }
-        if (transport.reservations.isNotEmpty()) {
-            gen.writeName(FIELD_RESERVATIONS)
-            writeKeys(gen, transport.reservations)
-        }
         if (transport.trace.isNotEmpty()) {
             gen.writeName(FIELD_TRACE)
             writeTrace(gen, transport.trace)
-        }
-        if (transport.releases.isNotEmpty()) {
-            gen.writeName(FIELD_RELEASES)
-            writeKeys(gen, transport.releases)
         }
         gen.writeEndObject()
     }
@@ -161,25 +146,17 @@ object TransportCodec {
             throw MismatchedInputException.from(parser, Transport::class.java, "Expected a JSON object for Transport.")
         }
         var wait: WaitContext? = null
-        var reservations: List<ReservationKey> = emptyList()
         var trace: Map<String, String> = emptyMap()
-        var releases: List<ReservationKey> = emptyList()
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             val field = parser.currentName()
             parser.nextToken()
             when (field) {
                 "wait" -> wait = if (parser.currentToken() == JsonToken.VALUE_NULL) null else readWait(parser)
-                "reservations" -> reservations = readKeys(parser, "reservations")
                 "trace" -> trace = readTrace(parser)
-                "releases" -> releases = readKeys(parser, "releases")
                 else -> parser.skipChildren()
             }
         }
-        val hasEntries = reservations.isNotEmpty() || trace.isNotEmpty() || releases.isNotEmpty()
-        if (wait == null && !hasEntries) {
-            return EMPTY_TRANSPORT
-        }
-        return Transport(wait = wait, reservations = reservations, trace = trace, releases = releases)
+        return if (wait == null && trace.isEmpty()) EMPTY_TRANSPORT else Transport(wait, trace)
     }
 
     /** Writes and reads a [Transport] directly on the token stream: part of every mapper [WowJson] builds. */
@@ -197,8 +174,7 @@ object TransportCodec {
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Transport = read(p)
     }
 
-    private fun Transport.isEmpty(): Boolean =
-        wait == null && reservations.isEmpty() && trace.isEmpty() && releases.isEmpty()
+    private fun Transport.isEmpty(): Boolean = wait == null && trace.isEmpty()
 
     private fun writeWait(gen: JsonGenerator, wait: WaitContext) {
         gen.writeStartObject()
@@ -231,23 +207,6 @@ object TransportCodec {
         gen.writeName(FIELD_SUBSCRIPTION)
         writeNullableString(gen, hop.subscription)
         gen.writeEndObject()
-    }
-
-    private fun writeKeys(gen: JsonGenerator, keys: List<ReservationKey>) {
-        gen.writeStartArray()
-        for (key in keys) {
-            gen.writeStartObject()
-            gen.writeName(FIELD_NAMESPACE)
-            gen.writeString(key.namespace)
-            gen.writeName(FIELD_KEY)
-            gen.writeString(key.key)
-            if (key.system) {
-                gen.writeName(FIELD_SYSTEM)
-                gen.writeBoolean(true)
-            }
-            gen.writeEndObject()
-        }
-        gen.writeEndArray()
     }
 
     private fun writeTrace(gen: JsonGenerator, trace: Map<String, String>) {
@@ -362,45 +321,6 @@ object TransportCodec {
     private fun readTolerantStage(parser: JsonParser): Stage =
         WowEnums.tolerantStage(readStrictString(parser, Hop::class.java, "stage"))
 
-    private fun readKeys(parser: JsonParser, field: String): List<ReservationKey> {
-        if (parser.currentToken() != JsonToken.START_ARRAY) {
-            throw mismatch(parser, Transport::class.java, field, List::class.java)
-        }
-        var result: ArrayList<ReservationKey>? = null
-        while (parser.nextToken() != JsonToken.END_ARRAY) {
-            val key = readKey(parser, field)
-            val list = result ?: ArrayList<ReservationKey>(2).also { result = it }
-            list.add(key)
-        }
-        return result ?: emptyList()
-    }
-
-    private fun readKey(parser: JsonParser, parentField: String): ReservationKey {
-        if (parser.currentToken() != JsonToken.START_OBJECT) {
-            throw mismatch(parser, Transport::class.java, parentField, ReservationKey::class.java)
-        }
-        var namespace: String? = null
-        var key: String? = null
-        var system = false
-        while (parser.nextToken() != JsonToken.END_OBJECT) {
-            val field = parser.currentName()
-            parser.nextToken()
-            when (field) {
-                "namespace" -> namespace = readStrictString(parser, ReservationKey::class.java, "namespace")
-                "key" -> key = readStrictString(parser, ReservationKey::class.java, "key")
-                "system" -> system = readStrictBoolean(parser, ReservationKey::class.java, "system")
-                else -> parser.skipChildren()
-            }
-        }
-        val requiredNamespace = requireField(parser, ReservationKey::class.java, "namespace", namespace)
-        val requiredKey = requireField(parser, ReservationKey::class.java, "key", key)
-        return try {
-            ReservationKey(requiredNamespace, requiredKey, system)
-        } catch (invalid: IllegalArgumentException) {
-            throw MismatchedInputException.from(parser, ReservationKey::class.java, invalid.message)
-        }
-    }
-
     private fun readTrace(parser: JsonParser): Map<String, String> {
         if (parser.currentToken() != JsonToken.START_OBJECT) {
             throw mismatch(parser, Transport::class.java, "trace", Map::class.java)
@@ -432,13 +352,6 @@ object TransportCodec {
         }
         return parser.longValue
     }
-
-    private fun readStrictBoolean(parser: JsonParser, owner: Class<*>, field: String): Boolean =
-        when (parser.currentToken()) {
-            JsonToken.VALUE_TRUE -> true
-            JsonToken.VALUE_FALSE -> false
-            else -> throw mismatch(parser, owner, field, Boolean::class.java)
-        }
 
     private fun <T : Any> requireField(parser: JsonParser, owner: Class<*>, field: String, value: T?): T =
         value ?: throw missing(parser, owner, field)

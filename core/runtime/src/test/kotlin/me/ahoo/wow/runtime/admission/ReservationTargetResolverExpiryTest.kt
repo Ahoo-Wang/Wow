@@ -90,10 +90,11 @@ class ReservationTargetResolverExpiryTest {
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
-        ): ConfirmOutcome = if (crashing) throw IOException("crashed") else delegate.confirm(scope, key, owner, version)
+        ): ConfirmOutcome =
+            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
     }
 
     private class InstrumentedLog(private val delegate: EventLog) : EventLog by delegate {
@@ -189,7 +190,7 @@ class ReservationTargetResolverExpiryTest {
             val registered = gateway.execute(request("Register", """{"username":"alice"}"""))
             registered.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             clock.now += TTL.inWholeMilliseconds
-            store.find(ReservationScope(TYPE, TENANT, USERNAMES), "alice").assert().isNull()
+            ReservationScope(TYPE, TENANT, USERNAMES).let { store.find(it, it.digestOf("alice")) }.assert().isNull()
 
             val changed = gateway.execute(request("ChangePassword", """{"username":"alice","password":"s3cret"}"""))
             changed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -210,7 +211,7 @@ class ReservationTargetResolverExpiryTest {
         registered.status.assert().isEqualTo(CommandResult.Status.FAILED)
         registered.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         clock.now += TTL.inWholeMilliseconds
-        store.find(ReservationScope(TYPE, TENANT, USERNAMES), "bob").assert().isNull()
+        ReservationScope(TYPE, TENANT, USERNAMES).let { store.find(it, it.digestOf("bob")) }.assert().isNull()
 
         val changed = gateway.execute(request("ChangePassword", """{"username":"bob","password":"s3cret"}"""))
         changed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -239,7 +240,8 @@ class ReservationTargetResolverExpiryTest {
         val registered = gateway.execute(request("Register", """{"username":"root","system":true}"""))
         registered.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         clock.now += TTL.inWholeMilliseconds
-        store.find(ReservationScope(TYPE, ReservationScope.SYSTEM_TENANT, USERNAMES), "root").assert().isNull()
+        ReservationScope(TYPE, ReservationScope.SYSTEM_TENANT, USERNAMES)
+            .let { store.find(it, it.digestOf("root")) }.assert().isNull()
 
         val otherTenant = Caller("elsewhere", Scope("other"), subject = "other")
         val crossTenant = gateway.execute(

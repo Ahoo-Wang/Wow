@@ -23,7 +23,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
-import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
@@ -41,7 +41,7 @@ import java.time.ZoneOffset
 /**
  * One decision that both reserves and releases one key (#10398): what the aggregate held before it stays held, whatever
  * the order of the calls, and a key first taken in it and released after is given up. So for the kernel's fast path,
- * and for what the entry carries to the `reservation` subscription.
+ * and for the keys its stream names to the `reservation` subscription.
  */
 class KernelReserveAndReleaseTest {
     enum class Call { RESERVE, RELEASE }
@@ -58,7 +58,7 @@ class KernelReserveAndReleaseTest {
         NOTHING,
     }
 
-    /** [calls] made in one decision on a key the user has [before]: is it [held] after, and [claimed] by the entry? */
+    /** [calls] made in one decision on a key the user has [before]: is it [held] after, and [claimed] by its stream? */
     data class Row(
         val before: Before,
         val calls: List<Call>,
@@ -128,22 +128,22 @@ class KernelReserveAndReleaseTest {
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
         ): ConfirmOutcome {
             if (failing) throw IOException("The reservation store is down.")
-            return delegate.confirm(scope, key, owner, version)
+            return delegate.confirm(scope, digest, owner, version)
         }
 
         override suspend fun abandon(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             attempt: ReservationAttempt,
         ): Boolean {
             if (failing) throw IOException("The reservation store is down.")
-            return delegate.abandon(scope, key, owner, attempt)
+            return delegate.abandon(scope, digest, owner, attempt)
         }
     }
 
@@ -166,12 +166,6 @@ class KernelReserveAndReleaseTest {
         execute(user, body).assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 
-    /** What the last entry of `u-1` carries for delivery. */
-    private suspend fun carried(): Transport? {
-        val last = log.read(model.type.ref("t", "u-1")).toList().last()
-        return log.readEntries(last.ref, last.version, last.version).toList().single().decodedTransport
-    }
-
     @ParameterizedTest
     @MethodSource("rows")
     fun `a key held before stays held, one first taken in the decision is given up`(row: Row) = runTest {
@@ -188,11 +182,11 @@ class KernelReserveAndReleaseTest {
         committed("u-1", Respell("Ahoo", row.calls, row.tenancy))
 
         // Decided at the version after the other writer's, where there was one.
-        log.read(model.type.ref("t", "u-1")).toList().last().version.assert().isEqualTo(if (row.conflict) 3 else 2)
-        val key = ReservationKey(NAMES, "ahoo", row.tenancy == ReservationTenancy.SYSTEM)
+        val stream = log.read(model.type.ref("t", "u-1")).toList().last()
+        stream.version.assert().isEqualTo(if (row.conflict) 3 else 2)
         // The kernel's fast path settled the key: no hold of the decision is left.
-        val scope = ReservationScope.of(model.type.ref("t", "u-1"), key)
-        val held = reservations.find(scope, "ahoo")
+        val scope = ReservationScope.of(model.type, "t", NAMES, row.tenancy)
+        val held = reservations.find(scope, scope.digestOf("ahoo"))
         held?.owner.assert().isEqualTo(if (row.held) model.type.ref("t", "u-1") else null)
         held?.confirmed.assert().isEqualTo(if (row.held) row.claimed || row.before == Before.CONFIRMED else null)
         // Past the expiry of what is still pending, the log tells whose the key is.
@@ -201,8 +195,9 @@ class KernelReserveAndReleaseTest {
         taker.assert().isInstanceOf(
             if (row.held) CommandOutcome.Rejected::class.java else CommandOutcome.Committed::class.java,
         )
-        // The subscription confirms the key for this entry, or does nothing with it: it never releases it.
-        carried().assert().isEqualTo(if (row.claimed) Transport(reservations = listOf(key)) else null)
+        // The subscription confirms the key for this stream, or does nothing with it: it never releases it.
+        val key = ReservationKey(NAMES, scope.digestOf("ahoo"), scope.isSystem)
+        stream.keyChanges.assert().isEqualTo(if (row.claimed) KeyChanges.of(reserved = listOf(key)) else null)
     }
 
     @Test

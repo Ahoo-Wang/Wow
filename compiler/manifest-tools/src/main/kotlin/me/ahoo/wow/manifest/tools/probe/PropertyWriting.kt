@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools.probe
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.schema.KotlinCreators
+import me.ahoo.wow.manifest.tools.schema.KotlinMembers
+import me.ahoo.wow.manifest.tools.schema.Requiredness
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -83,6 +85,23 @@ internal fun isReadWhole(reading: DeserializationContext, member: AnnotatedMembe
                     ?: introspector.findDeserializationContentConverter(config, member)
                 )?.takeIf { type.isContainerType || type.isReferenceType }
     } != null
+
+/**
+ * The type the converter that the property [member] names, for its value or its elements, reads before it converts;
+ * null where a deserializer of the property's own reads it, or nothing of its own does.
+ */
+internal fun convertedFrom(reading: DeserializationContext, member: AnnotatedMember?): JavaType? = member?.let {
+    attempt {
+        val introspector = reading.annotationIntrospector
+        val config = reading.config
+        val own = introspector.findDeserializer(config, member)
+            ?: introspector.findContentDeserializer(config, member)
+        val converter = introspector.findDeserializationConverter(config, member)
+            ?: introspector.findDeserializationContentConverter(config, member)
+        converter?.takeIf { own == null }
+            ?.let { reading.converterInstance(member, it).getInputType(reading.typeFactory) }
+    }
+}
 
 /**
  * Whether [writing]'s writer writes the content of a container [property] writes as its declared type, as Jackson
@@ -253,6 +272,28 @@ internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {
 internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember> =
     listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
         definition.constructorParameters.asSequence().toList()
+
+/** The member the reader sets the property [internalName] of those Jackson [reads] by; null where it reads none. */
+internal fun mutatorOf(internalName: String, reads: List<BeanPropertyDefinition>): AnnotatedMember? =
+    attempt { reads.firstOrNull { it.internalName == internalName }?.mutator }
+
+/**
+ * Whether the value [member] holds, the property [internalName] of those Jackson [reads], unwrapped, may be null, by
+ * the rule of any other property ([Requiredness.takesNull]): a Kotlin property's by its type; a Java member's by the
+ * parameter of the Kotlin creator that takes it, else always: a primitive, which never is, Jackson does not unwrap.
+ */
+internal fun mayBeNull(
+    member: AnnotatedMember?,
+    internalName: String,
+    reads: List<BeanPropertyDefinition>,
+): Boolean {
+    val members = listOfNotNull(member) + reads.filter { it.internalName == internalName }.flatMap(::membersOf)
+    val declared = members.firstNotNullOfOrNull { KotlinMembers.propertyOf(it.member)?.returnType }
+        ?: members.filterIsInstance<AnnotatedParameter>()
+            .filter { it.declaringClass.isAnnotationPresent(Metadata::class.java) }
+            .firstNotNullOfOrNull(KotlinCreators::parameterOf)?.type
+    return declared == null || KotlinMembers.takesNull(declared)
+}
 
 /**
  * Whether a property Jackson makes of a member, known by its internal [names] or owning one of its [accessors], is
