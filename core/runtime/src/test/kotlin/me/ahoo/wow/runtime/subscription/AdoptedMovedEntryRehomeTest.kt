@@ -198,6 +198,21 @@ class AdoptedMovedEntryRehomeTest {
         }
 
     @Test
+    fun `a retry of an entry parked in the partition its key left answers at once that it can only be skipped`(): Unit =
+        runBlocking {
+            val moved = orderIn(1)
+            val rt = runtime()
+            rt.start(setOf(0, 1))
+            // A node that read the topic before it grew parks after this run's listing, in partition 0, at its first
+            // offset; partition 1, where the key maps to now, holds nothing to read up to it.
+            publishReceipt(orderIn(0), "c-0")
+            ledger.park(ParkedAggregate(sharedId, moved, 0, 1, "failed", clock.millis(), fromPosition = 0L))
+
+            rt.retry(SHARED, moved).assert().isEqualTo(RetryOutcome.PARKED)
+            ledger.parked(sharedId, moved)!!.skipOnly.assert().isTrue()
+        }
+
+    @Test
     fun `ParkedAtStart re-homes a former member's moved entry when the new partition starts first`(): Unit = runBlocking {
         val moved = orderIn(1)
         val resolved = orderIn(1, skip = 1)
