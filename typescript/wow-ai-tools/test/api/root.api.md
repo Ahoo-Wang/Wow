@@ -297,7 +297,7 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
 export type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
 
 // @public
-export type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | (string & {});
+export type WowToolErrorCode = 'invalid_arguments' | 'validation_failed' | 'forbidden' | 'forbidden_argument' | 'not_allowed' | 'not_found' | 'ambiguous' | 'kind_mismatch' | 'disabled' | 'refused' | 'rejected' | 'conflict' | 'stale_confirmation' | 'body_too_large' | 'confirmation_required' | 'blocked_dirty' | 'unsupported' | 'aborted' | 'failed' | 'outcome_unknown' | (string & {});
 
 // @public
 export interface WowToolObservation {

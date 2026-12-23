@@ -27,6 +27,7 @@ import type {
 } from '../view/types.js';
 import {
   createPendingActionHandle,
+  abandonSubmitWaiter,
   settlePendingSubmitWaiter,
   type PendingSubmitWaiter,
 } from './pendingActionForm.js';
@@ -295,16 +296,7 @@ export function createViewToolRegistry(
           existing.unregister();
           existing.unregister = null;
         }
-        const waiter = existing.waiterRef.current;
-        if (waiter) {
-          existing.waiterRef.current = null;
-          waiter.cleanupAbort();
-          waiter.resolve({
-            ok: false,
-            code: 'aborted',
-            message: 'Action form unmounted before completing.',
-          });
-        }
+        abandonSubmitWaiter(existing.waiterRef, 'The form was closed');
         return;
       }
 

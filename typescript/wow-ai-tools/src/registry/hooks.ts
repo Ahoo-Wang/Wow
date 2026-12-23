@@ -23,6 +23,7 @@ import type {
 } from '../view/types.js';
 import {
   createPendingActionHandle,
+  abandonSubmitWaiter,
   settlePendingSubmitWaiter,
   type PendingSubmitWaiter,
 } from './pendingActionForm.js';
@@ -158,16 +159,7 @@ export function useRegisterPendingActionForm(
 
   useEffect(() => {
     return () => {
-      const waiter = waiterRef.current;
-      if (waiter) {
-        waiterRef.current = null;
-        waiter.cleanupAbort();
-        waiter.resolve({
-          ok: false,
-          code: 'aborted',
-          message: 'Action form unmounted before completing.',
-        });
-      }
+      abandonSubmitWaiter(waiterRef, 'The form was closed');
     };
   }, []);
 
