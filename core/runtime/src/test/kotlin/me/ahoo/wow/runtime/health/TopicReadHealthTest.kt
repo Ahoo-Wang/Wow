@@ -224,8 +224,8 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         health.readiness().status.assert().isEqualTo(HealthStatus.UP)
 
         source.unreadable -= reader.topic
-        eventually { health.sampled(reader).details["lag"] == 0L }
-        health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+        // Both awaited: the message may be handled a moment before its read counts as good again.
+        eventually { health.sampled(reader).let { it.details["lag"] == 0L && it.status == HealthStatus.UP } }
     }
 
     @ParameterizedTest
