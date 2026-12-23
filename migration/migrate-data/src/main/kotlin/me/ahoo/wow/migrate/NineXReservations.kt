@@ -45,7 +45,10 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
         return node?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
     }
 
-    /** Why a target that keeps no U+0000 ([MigrationPlan.keepsNul]) cannot reserve it; null when the key holds none. */
+    /**
+     * Why it is not imported into a target that keeps no U+0000 ([MigrationPlan.keepsNul]); null when the key holds
+     * none. V10 would hold it, by its digest; the import's own record of it in the target ([ImportedKey]) cannot.
+     */
     fun holdingNul(): String? =
         "it holds \\u0000, which PostgreSQL keeps in no text".takeIf { NineXBson.NUL in key }
 
