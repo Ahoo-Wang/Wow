@@ -1,0 +1,49 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/** The prefix of every framework code, and of no domain code. */
+export const FRAMEWORK_ERROR_PREFIX = 'wow.';
+
+/** The prefix of a problem's `type` that carries a Wow code. */
+export const PROBLEM_TYPE_PREFIX = 'urn:wow:error:';
+
+/**
+ * The Wow code of an answer's `body` (internal): its `code`, else the one its
+ * `type` names. On a 5xx or a 429 it is the service's only when it is a
+ * framework one or stands beside a `retry`, which every problem of a Wow
+ * service carries; any other is a gateway's own word, which says nothing of
+ * what the service did, and is read as none (#10541), as the Kotlin client's
+ * `Problems` reads it.
+ *
+ * @param body - The JSON object the answer holds
+ * @param status - The answer's HTTP status
+ */
+export function codeOf(
+  body: {
+    readonly code?: unknown;
+    readonly type?: unknown;
+    readonly retry?: unknown;
+  },
+  status: number,
+): string | undefined {
+  const { code, type, retry } = body;
+  const named =
+    typeof type === 'string' && type.startsWith(PROBLEM_TYPE_PREFIX)
+      ? type.slice(PROBLEM_TYPE_PREFIX.length)
+      : undefined;
+  const read = typeof code === 'string' ? code : named;
+  if (status < 500 && status !== 429) return read;
+  return typeof retry === 'string' || read?.startsWith(FRAMEWORK_ERROR_PREFIX)
+    ? read
+    : undefined;
+}

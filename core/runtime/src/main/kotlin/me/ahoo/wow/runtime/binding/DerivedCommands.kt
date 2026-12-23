@@ -226,8 +226,9 @@ internal class DerivedCommands(
             )
         }
         if (settlement.failed) {
-            val error = settlement.committed.error
-                ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, "Command failed with status ${settlement.committed.status}.")
+            // What a newer owner's status says is not known, whatever error came with it (#10379).
+            val error = settlement.committed.error.takeIf { settlement.committed.status == CommandResult.Status.FAILED }
+                ?: ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, unknownStatusOf(command))
             return DetailedOutcome(
                 TriggeredCommand(
                     command.id,
@@ -356,8 +357,7 @@ internal class DerivedCommands(
         settlement.busyOf(command)?.let { return it }
         val error = settlement.committed.error
         val message = if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
-            "The derived command ${command.id} on ${command.ref} ended with a status this node does not know: " +
-                "whether it committed is unknown."
+            unknownStatusOf(command)
         } else {
             "The derived command ${command.id} on ${command.ref} failed: ${error?.code} ${error?.message}" +
                 settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
@@ -367,6 +367,10 @@ internal class DerivedCommands(
         // cause's own message may carry the values it failed on (#6796); the cause itself goes with it, to the log.
         return InProcessCommandClient.problemOf(settlement.committed, message, settlement.failure)
     }
+
+    private fun unknownStatusOf(command: Command<*>): String =
+        "The derived command ${command.id} on ${command.ref} ended with a status this node does not know: " +
+            "whether it committed is unknown."
 
     /**
      * What [execute] did: the ids of the commands it [executed], every one, in the order they were derived; those that

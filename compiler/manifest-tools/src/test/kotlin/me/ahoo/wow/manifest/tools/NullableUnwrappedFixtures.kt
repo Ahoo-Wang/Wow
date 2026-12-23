@@ -133,17 +133,6 @@ data class NuReadThenConverted(
     @JsonDeserialize(using = NuGetterReader::class, converter = NuGetterTidied::class) val held: NuGetter,
 )
 
-/** One of a class with a reader of its own, which reads no names from its owner's place. */
-data class NuToldHolder(val sku: String, @get:JsonUnwrapped val told: NuTold?)
-
-@JsonDeserialize(using = NuToldReader::class)
-data class NuTold(val text: String)
-
-class NuToldReader : ValueDeserializer<NuTold>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NuTold =
-        NuTold(ctxt.readTree(p).path("text").asString())
-}
-
 /** One of a type its reader tells by a type id, which Jackson does not unwrap. */
 data class NuKindHolder(val sku: String, @get:JsonUnwrapped val kind: NuKind?)
 

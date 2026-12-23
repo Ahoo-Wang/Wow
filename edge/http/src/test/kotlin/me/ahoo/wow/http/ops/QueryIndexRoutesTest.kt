@@ -172,6 +172,7 @@ class QueryIndexRoutesTest {
         val refused = client().drop(body = """{"aggregate":"shop.cart","extra":$digits1001}""")
         refused.status.assert().isEqualTo(400)
         checkNotNull(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        refused.body["detail"].asString().assert().contains("holds a number or a name that is too long")
         asked.assert().isEmpty()
     }
 

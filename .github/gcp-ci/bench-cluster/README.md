@@ -16,7 +16,7 @@ Ephemeral, single-zone colocated multi-VM topology on GCP inside the existing `w
 - **Network**: Single-zone Compact Placement Policy (`COLLOCATED` in `us-central1-c`, `<0.2ms` RTT, 10–32 Gbps VPC NIC).
 - **Intra-VPC Orchestration**: `cluster-bench.sh up` injects an ephemeral Ed25519 key for local user `wowbench` across cluster VMs and uploads `remote-bench.sh` + `/opt/wow-bench/topology.json` onto `wow-bench-load`. Measurements run directly over `<0.2ms` VPC SSH `ControlMaster` and JMX RMI (`:19999`) with `benchmark-load --http-clients=4 --in-flight-per-target=8192`.
 - **Security**: Zero `0.0.0.0/0` ingress rules. App, JMX, DB, Kafka, Aux, and intra-cluster SSH ports (`22, 18080, 19090, 19999, 5432, 27017-27019, 9092-9093, 29093, 8123, 9200`) are reachable strictly between VMs tagged `wow-bench-cluster`; operator access stays exclusively via Google IAP SSH (`35.235.240.0/20`) with OS Login enabled.
-- **Billing Safety**: Every VM carries `max_run_duration` (default `10800s` = 3h, hard Terraform cap `14400s` = 4h) + `instance_termination_action = "DELETE"`, `wow-bench-phase` cost-attribution labels, and auto-deleted boot/Hyperdisk volumes.
+- **Billing Safety**: Every VM carries `max_run_duration` (default `10800s` = 3h, hard Terraform cap `14400s` = 4h) + `instance_termination_action = "DELETE"`, `wow-bench-phase` cost-attribution labels, and an auto-deleted boot disk. A Hyperdisk data volume is deleted with its VM only once `up` has got past that step, right after Terraform's apply: after an `up` that failed, run `down`.
 
 ## Quickstart
 

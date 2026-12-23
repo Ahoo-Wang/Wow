@@ -363,7 +363,7 @@ test/benchmarks/harness/bench.sh down
 | 节点间转发：N 个节点位于负载均衡器之后时，(N − 1) / N 的命令要多走一跳才到分区属主 | 按[实测的每加一个节点的产出](../operate/performance#round-robin-yield)规划；在负载均衡器上按聚合 ID 做哈希省不掉这一跳 |
 | 一个热点聚合（[见上](#a-hot-aggregate)） | 建模时让负载分散到多个聚合上 |
 | 轻负载延迟取决于磁盘同步 | 使用本地 NVMe SSD 或高 IOPS 块存储（[Hyperdisk 校准](../operate/performance#storage-calibration)） |
-| 一个聚合类型的日志在一个数据库上 | 计划在 10.x 中解决 |
+| 在 PostgreSQL 上，一个聚合类型的日志只在一个数据库里 | 把其他聚合类型放到别的服务器上，或换更快的服务器；一台服务器承载不了的类型，用分片的 MongoDB 集群（[多个数据库](../operate/postgresql#several-databases)） |
 | 每个事件的字节数比 Axon 多 | 让发了两次的命令只处理一次的代价 |
 | 准入看不到订阅的队列 | 按可持续速率规划，而不是峰值 |
 

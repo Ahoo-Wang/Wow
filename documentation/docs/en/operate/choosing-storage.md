@@ -84,4 +84,4 @@ PostgreSQL holds everything MongoDB holds, with the same guarantees, so the choi
 - You want the data in SQL: the tables are documented, one per aggregate type ([PostgreSQL](./postgresql#the-tables)).
 - A command whose state is not cached reads its snapshot and the log after it in one round trip when the snapshots are in the log's database; MongoDB reads them apart.
 
-PostgreSQL searches no text: add an Elasticsearch copy for a type that needs it, as rule 2 above shows. Size its connections for every node ([Size the pools](./postgresql#size-the-pools)).
+PostgreSQL keeps one aggregate type's log in one database, where a sharded MongoDB cluster spreads it over its shards ([Several databases](./postgresql#several-databases)). It searches no text: add an Elasticsearch copy for a type that needs it, as rule 2 above shows. Size its connections for every node ([Size the pools](./postgresql#size-the-pools)).

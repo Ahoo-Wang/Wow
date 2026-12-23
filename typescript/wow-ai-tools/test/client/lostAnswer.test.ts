@@ -631,7 +631,9 @@ describe('a write the service did decide, or that never left', () => {
   it('is failed by a code of a context named http, which is no relayed status', async () => {
     const service = serve();
     expect(
-      await service.ask(COMMAND, { answer: coded(500, 'http.down') }),
+      await service.ask(COMMAND, {
+        answer: () => problemOf(500, { code: 'http.down', retry: 'none' }),
+      }),
     ).toMatchObject({ code: 'failed' });
   });
 
@@ -736,6 +738,24 @@ describe('a write the service did decide, or that never left', () => {
       ).toMatchObject({
         code: 'outcome_unknown',
         message: expect.stringContaining('is unknown'),
+        requestId: service.sent[0],
+      });
+    },
+  );
+
+  it.each([COMMAND, ROUTE])(
+    'is unknown when a gateway answered a 502 with a code of its own (#10541) (%#)',
+    async call => {
+      const service = serve();
+      expect(
+        await service.ask(call, {
+          answer: () =>
+            new Response('{"status":502,"code":"BAD_GATEWAY"}', {
+              status: 502,
+            }),
+        }),
+      ).toMatchObject({
+        code: 'outcome_unknown',
         requestId: service.sent[0],
       });
     },

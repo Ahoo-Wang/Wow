@@ -32,6 +32,7 @@ import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.runtime.command.failureOf
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.checkStalledAfter
@@ -241,10 +242,8 @@ internal object ScheduleJobRuntime {
     ): Boolean = try {
         val settlement = forward(model, command)
         if (settlement.failed) {
-            logger.warn {
-                "Bringing the job instance ${command.ref} in line failed: ${settlement.committed.error?.code} " +
-                    "${settlement.committed.error?.message}; retrying."
-            }
+            val why = failureOf(command.id, command.ref, settlement).message
+            logger.warn { "The job instance ${command.ref} is not in line yet, retrying: $why" }
             false
         } else {
             settlement.rejection?.let {

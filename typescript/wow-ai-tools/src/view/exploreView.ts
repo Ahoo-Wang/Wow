@@ -42,6 +42,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import type { ToolLocale } from './titles.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
@@ -168,6 +169,8 @@ export interface ExploreViewDeps {
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
   readonly onExportCsv?: ExportCsvHandler;
+  /** The language a previewed file reads in; English when left out. */
+  readonly locale?: ToolLocale;
 }
 
 function resolveAnalysisRuntime(
@@ -475,6 +478,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           resolver,
           ctx.signal,
           deps.onExportCsv !== undefined,
+          deps.locale ?? 'en',
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,

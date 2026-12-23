@@ -46,6 +46,8 @@ class SettlementTest {
             error = ErrorInfo(ResultCodes.BUSY, "A domain code that reads busy."),
         )
         Settlement(rejected).busyOf(command).assert().isNull()
+        // Beside a status this node does not know, the code does not say that the command was not taken (#10379).
+        Settlement(rejected.copyWith(status = CommandResult.Status.UNKNOWN)).busyOf(command).assert().isNull()
         Settlement(committed).busyOf(command).assert().isNull()
     }
 }

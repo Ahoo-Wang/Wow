@@ -15,7 +15,8 @@ package me.ahoo.wow.cocache
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.cocache.api.StateKey
-import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.CommitMark
+import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JsonNode
@@ -27,7 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The sink that writes one aggregate type's states into its cache: each commit, in version order per aggregate, its
  * masked JSON state after the commit (validated against [viewType]), or its tombstone when the commit deleted it
  * ([StateViewWriter]). It runs as a sink subscription of the owner's node, so it checkpoints, retries and parks as
- * every subscription does, and a record written again changes nothing.
+ * every subscription does, and a record written again changes nothing. Before each record the subscription has the cache
+ * name its commit ([mark]), so that a node can tell a cache that holds a history its log lost ([StateViewMarks]).
  *
  * The cache holds what a read of the owner returns, as a miss loads it: each state is masked by [mask], the node's
  * mask of the type's states ([me.ahoo.wow.spi.read.StateMasks]), on a copy of the record's tree, which other
@@ -58,7 +60,7 @@ internal class StateViewSink<V : Any>(
     private val writer: StateViewWriter<V>,
     private val mask: ((JsonNode) -> JsonNode?)?,
     private val schemaFingerprint: String? = null,
-) : Sink {
+) : MarkingSink {
     private val codec = StateViewCodec(viewType)
 
     /** Whether the WARN of an evicted state missing a required value was written. */
@@ -66,6 +68,12 @@ internal class StateViewSink<V : Any>(
 
     /** Whether the WARN of a schema fingerprint mismatch was written. */
     private val toldSchema = AtomicBoolean()
+
+    override val remedy: String get() = writer.marks.remedy
+
+    override suspend fun mark(mark: CommitMark) = writer.marks.put(mark)
+
+    override suspend fun markIn(partition: Int): CommitMark? = writer.marks.of(partition)
 
     override suspend fun write(records: List<StateEventRecord>) {
         records.forEach { record ->

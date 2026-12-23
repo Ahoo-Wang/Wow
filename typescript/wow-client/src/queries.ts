@@ -20,7 +20,7 @@ import type { Projected } from './dsl/projection.js';
 import type { TextNumbers } from './exactJson.js';
 import { marksWith } from './descriptorNumbers.js';
 import { marksNumberAt } from './numberPaths.js';
-import { eventNumbers, recordNumbers } from './recordNumbers.js';
+import { commitNumbers, snapshotNumbers } from './recordNumbers.js';
 import type {
   DescriptorResult,
   QueryModelDescriptor,
@@ -576,14 +576,7 @@ export class SnapshotQueryClient<
     readonly type: AggregateType,
     options?: WowClientOptions,
   ) {
-    super(
-      queryPath(type, 'snapshot'),
-      options,
-      recordNumbers({
-        state: type.textNumbers?.state,
-        access: type.textNumbers?.access,
-      }),
-    );
+    super(queryPath(type, 'snapshot'), options, snapshotNumbers(type));
   }
 }
 
@@ -616,14 +609,6 @@ export class EventQueryClient<
     readonly type: AggregateType,
     options?: WowClientOptions,
   ) {
-    const events = eventNumbers(type);
-    super(
-      queryPath(type, 'events'),
-      options,
-      recordNumbers({
-        events: events === undefined ? undefined : { '*': events },
-        access: type.textNumbers?.access,
-      }),
-    );
+    super(queryPath(type, 'events'), options, commitNumbers(type));
   }
 }
