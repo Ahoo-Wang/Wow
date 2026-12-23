@@ -6,7 +6,8 @@
 # Builds (or refreshes) the GCE Golden Machine Image in image family `wow-ci-runner`:
 #   - Ubuntu 24.04 LTS + Docker + Artifact Registry credential helper
 #   - GitHub Actions Runner (pinned version + SHA-256)
-#   - Temurin JDK 21 & 25 pre-installed in /opt/hostedtoolcache (instant actions/setup-java)
+#   - No JDK: Temurin 21 & 25 are there only while the image is built, for the Gradle pre-warm;
+#     each job gets its own from actions/setup-java
 #   - Node 24 + pnpm + Playwright system libraries
 #   - Pre-pulled Testcontainers / GA E2E backend Docker images (pinned by digest)
 #   - Optional pre-warmed ~/.gradle/caches/modules-2 from main (huge speedup for :gradle-plugin)
