@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import type { DatasetEntry } from "@ahoo-wang/wow-client";
 import type { Issue } from "@ahoo-wang/wow-view-engine";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type {
@@ -53,13 +52,13 @@ function detectColorMode(): ColorMode {
 }
 
 function toReadIssue(caught: unknown): Issue {
-  const detail =
-    caught instanceof Error && caught.message ? caught.message : undefined;
   return {
     code: "dataset.read.failed",
     severity: "error",
     path: [],
-    ...(detail ? { params: { detail } } : {}),
+    params: {
+      reason: caught instanceof Error ? caught.message : String(caught),
+    },
   };
 }
 
@@ -80,17 +79,10 @@ export function InsightsProvider({
     useState<EmbedRolePreset>(initialRolePreset);
   const [colorMode, setColorMode] = useState<ColorMode>(detectColorMode);
   const [refreshTick, setRefreshTick] = useState(0);
-  const [entriesById, setEntriesById] = useState<
-    ReadonlyMap<string, DatasetEntry>
-  >(() => new Map());
-  const [state, setState] = useState<{
-    readonly datasets: DatasetsState["datasets"];
-    readonly duplicates: DatasetsState["duplicates"];
-    readonly status: DatasetsState["status"];
-    readonly error: Issue | null;
-  }>({
+  const [state, setState] = useState<Omit<DatasetsState, "refresh">>({
     datasets: [],
     duplicates: [],
+    missing: [],
     status: "loading",
     error: null,
   });
@@ -120,45 +112,18 @@ export function InsightsProvider({
           if (!active) return;
           setStoreTier(result.storeTier);
           setReady(true);
-          const listed = await services.app.datasetClient
-            .list()
-            .catch(() => ({ datasets: [] as readonly DatasetEntry[] }));
-          if (!active) return;
-          setEntriesById(
-            new Map(
-              listed.datasets.map((entry) => [
-                `${entry.context}.${entry.dataset}`,
-                entry,
-              ]),
-            ),
-          );
           setState({
             datasets: result.datasets,
-            duplicates: [],
+            duplicates: result.duplicates,
+            missing: result.missing,
             status: "success",
             error: null,
           });
-        } else {
-          const refreshed = await services.app.refreshDatasets();
-          const listed = await services.app.datasetClient
-            .list()
-            .catch(() => ({ datasets: [] as readonly DatasetEntry[] }));
-          if (!active) return;
-          setEntriesById(
-            new Map(
-              listed.datasets.map((entry) => [
-                `${entry.context}.${entry.dataset}`,
-                entry,
-              ]),
-            ),
-          );
-          setState({
-            datasets: refreshed.datasets,
-            duplicates: refreshed.duplicates,
-            status: "success",
-            error: null,
-          });
+          return;
         }
+        const refreshed = await services.app.refreshDatasets();
+        if (!active) return;
+        setState({ ...refreshed, status: "success", error: null });
       } catch (caught: unknown) {
         if (!active) return;
         setReady(true);
@@ -185,36 +150,23 @@ export function InsightsProvider({
   }, []);
 
   const datasetsState = useMemo<DatasetsState>(
-    () => ({
-      datasets: state.datasets,
-      duplicates: state.duplicates,
-      status: state.status,
-      error: state.error,
-      refresh,
-    }),
+    () => ({ ...state, refresh }),
     [state, refresh],
   );
 
-  const datasetCards = useMemo<readonly DatasetCardMeta[]>(() => {
-    return state.datasets.map((resource) => {
-      const entry = entriesById.get(resource.id);
-      const rawDef = services.app.engine.definitions.get(resource.id);
-      const definition = rawDef?.kind === "data" ? rawDef : undefined;
-      const title =
-        entry?.title ?? resource.entry.title ?? definition?.title ?? resource.id;
-      const tags = entry?.tags?.length ? entry.tags : [resource.entry.context];
-      return {
-        id: resource.id,
-        context: resource.entry.context,
-        dataset: resource.entry.dataset,
-        title,
-        ...(entry?.description ? { description: entry.description } : {}),
-        tags,
-        ...(entry ? { entry } : {}),
-        ...(definition ? { definition } : {}),
-      };
-    });
-  }, [state.datasets, entriesById, services.app.engine]);
+  const datasetCards = useMemo<readonly DatasetCardMeta[]>(
+    () =>
+      state.datasets.map(({ id, entry }) => ({
+        id,
+        title:
+          entry.title ??
+          services.app.engine.definitions.get(id)?.title ??
+          id,
+        target:
+          entry.path === undefined ? id : { ...entry, path: entry.path },
+      })),
+    [state.datasets, services.app.engine],
+  );
 
   const value = useMemo<InsightsContextValue>(
     () => ({

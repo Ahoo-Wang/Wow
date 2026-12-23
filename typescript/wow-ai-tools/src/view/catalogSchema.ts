@@ -23,6 +23,7 @@ import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { collectDefinitionFields } from './definitionFields.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { unknownDefinition } from './unknownDefinition.js';
 import { maskExpression, withheldPaths } from './withheldConditions.js';
 import { safeListedTitle } from './withheldTitles.js';
 import {
@@ -170,14 +171,14 @@ export function describeDataDefinition(
 }
 
 /**
- * Builds a self-correcting `not_found` error when `catalog_discover(action="view_schema")`
+ * Builds a self-correcting error when `catalog_discover(action="view_schema")`
  * receives an unknown `definitionId` (including saved view `instanceId`s or surface IDs).
  */
-export function buildMissingViewDefinitionError(
+async function buildMissingViewDefinitionError(
   requestedId: string,
   engine: ViewEngine,
   registry: ViewToolRegistry,
-): ToolJsonObject {
+): Promise<ToolJsonObject> {
   const availableDefinitionIds = [...engine.definitions.keys()];
   let matchedDefId: string | undefined = availableDefinitionIds.find(id =>
     requestedId.startsWith(`system:${id}:`),
@@ -206,28 +207,29 @@ export function buildMissingViewDefinitionError(
     : availableDefinitionIds.length > 0
       ? `view_schema expects a definitionId (not a view instanceId or targetId). Choose definitionId from availableDefinitionIds: ${formatBoundedList(availableDefinitionIds)}.`
       : 'No view definitions are registered in ViewEngine.';
-  return toolError(
-    'not_found',
-    `View definition "${requestedId}" was not found.`,
-    {
-      availableDefinitions: availableDefinitionIds,
-      availableDefinitionIds,
-      ...(matchedDefId ? { suggestedDefinitionId: matchedDefId } : {}),
-      hint,
-    },
-  );
+  const message = `View definition "${requestedId}" was not found.`;
+  const extra = {
+    availableDefinitions: availableDefinitionIds,
+    availableDefinitionIds,
+    ...(matchedDefId ? { suggestedDefinitionId: matchedDefId } : {}),
+    hint,
+  };
+  return matchedDefId
+    ? toolError('not_found', message, extra)
+    : unknownDefinition(registry.getHostContext(), requestedId, message, extra);
 }
 
 /** Handles `catalog_discover(action="view_schema")` with self-correcting missing-definition hints. */
-export function describeViewSchemaPayload(
+export async function describeViewSchemaPayload(
   definitionId: string | undefined,
   engine: ViewEngine | undefined,
   registry: ViewToolRegistry,
   textWords?: TextWords,
   hostWords?: TextWords,
-):
+): Promise<
   | { readonly ok: true; readonly payload: ToolJsonObject }
-  | { readonly ok: false; readonly error: ToolJsonObject } {
+  | { readonly ok: false; readonly error: ToolJsonObject }
+> {
   if (!definitionId) {
     return {
       ok: false,
@@ -256,7 +258,11 @@ export function describeViewSchemaPayload(
   if (!def) {
     return {
       ok: false,
-      error: buildMissingViewDefinitionError(definitionId, engine, registry),
+      error: await buildMissingViewDefinitionError(
+        definitionId,
+        engine,
+        registry,
+      ),
     };
   }
   const payload =

@@ -52,7 +52,8 @@ import {
   refusedFor,
   scopeNotCarried,
 } from './carriedScope.js';
-import type { SurfaceRegistrationEntry } from './types.js';
+import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
+import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
 import {
   admitsUnshown,
@@ -71,7 +72,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 
-function handleCrossDatasetDrill(
+async function handleCrossDatasetDrill(
   entry: SurfaceRegistrationEntry,
   analysisRuntime: AnalysisViewRuntime,
   row: RecordData,
@@ -83,7 +84,8 @@ function handleCrossDatasetDrill(
   resolver: TextResolver,
   maxBytes: number,
   beforeLeave: (what: string) => ToolJsonObject | undefined,
-): ToolJsonObject {
+  host: ToolHostContext,
+): Promise<ToolJsonObject> {
   const dataDefIds = [...entry.binding.engine.definitions.values()]
     .filter(def => def.kind === 'data')
     .map(def => def.id);
@@ -104,17 +106,17 @@ function handleCrossDatasetDrill(
   }
   const targetDef = entry.binding.engine.definitions.get(targetDefId);
   if (!targetDef || targetDef.kind !== 'data') {
-    return toolError(
-      'not_found',
-      `Target dataset definition "${targetDefId}" was not found.`,
-      {
-        ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
-        hint:
-          dataDefIds.length > 0
-            ? `Pick targetDefinitionId from registered datasets: ${formatBoundedList(dataDefIds)}.`
-            : 'Call catalog_discover to list valid dataset definition IDs.',
-      },
-    );
+    const message = `Target dataset definition "${targetDefId}" was not found.`;
+    const extra = {
+      ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
+      hint:
+        dataDefIds.length > 0
+          ? `Pick targetDefinitionId from registered datasets: ${formatBoundedList(dataDefIds)}.`
+          : 'Call catalog_discover to list valid dataset definition IDs.',
+    };
+    return targetDef
+      ? toolError('not_found', message, extra)
+      : unknownDefinition(host, targetDefId, message, extra);
   }
   const snap = analysisRuntime.getSnapshot();
   const isShown = shownAcross(analysisRuntime.definition, targetDef);
@@ -363,6 +365,7 @@ export async function handleAnalysisDrillAction(
   resolver: TextResolver,
   maxBytes: number,
   beforeLeave: (what: string) => ToolJsonObject | undefined,
+  host: ToolHostContext,
 ): Promise<ToolJsonObject> {
   const row = isRecordObject(args.row) ? (args.row as RecordData) : null;
   const snap = analysisRuntime.getSnapshot();
@@ -412,6 +415,7 @@ export async function handleAnalysisDrillAction(
       resolver,
       maxBytes,
       beforeLeave,
+      host,
     );
   }
 

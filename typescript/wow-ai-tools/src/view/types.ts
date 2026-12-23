@@ -12,6 +12,7 @@
  */
 
 import type { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
+import type { HostDatasetList } from './hostDatasets.js';
 import type {
   CommandFormOpener,
   ToolConfirmDecision,
@@ -503,13 +504,7 @@ export type SurfaceResolveResult =
       readonly expectedKinds: readonly SurfaceKind[];
     };
 
-/** Dataset summary item optionally exposed by host context for catalog discovery. */
-export interface HostDatasetSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly tags?: readonly string[];
-  readonly description?: string;
-}
+export type { HostDatasetList, HostDatasetSummary } from './hostDatasets.js';
 
 /** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. */
 export interface ToolHostContext {
@@ -517,7 +512,7 @@ export interface ToolHostContext {
   readonly router?: ViewRouter;
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   readonly commandFormOpener?: CommandFormOpener;
-  readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+  readonly listDatasets?: () => Promise<HostDatasetList>;
 }
 
 /** Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). */

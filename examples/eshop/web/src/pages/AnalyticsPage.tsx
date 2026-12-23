@@ -80,7 +80,7 @@ export function AnalyticsPage() {
           try {
             const ready = await app.ready();
             setStoreTier(ready.storeTier);
-            return { datasets: ready.datasets, duplicates: [] };
+            return ready;
           } finally {
             initializedRef.current = true;
           }
