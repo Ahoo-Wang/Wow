@@ -100,7 +100,8 @@ class ScheduleOps internal constructor(
      *
      * @throws UnknownScheduleTargetException when the context or job is not hosted by this node.
      * @throws IllegalArgumentException when [RunJobRequest.partition] is invalid for the job's scope.
-     * @throws me.ahoo.wow.spi.StorageUnavailableException when a store is out; an instance's own failure is its outcome.
+     * @throws me.ahoo.wow.spi.StorageUnavailableException when a store is out before any instance has run; after one has,
+     * and for an instance's own failure, the answer says so ([TriggerStatus.FAILED]).
      */
     suspend fun runJob(request: RunJobRequest): JobTriggerResult {
         val context = contexts()[request.context]
@@ -121,12 +122,10 @@ class ScheduleOps internal constructor(
         val effectiveInstant = Instant.ofEpochMilli(effectiveNow)
         val scope = RunScope(effectiveTenant, tenantFilter, request.aggregateIds, request.now, effectiveNow)
         val targets = jobInstancesOf(context.context, job, effectiveTenant, request.partition, partitions)
-        val outcomes = targets.map { (instanceRef, shardPartition) ->
-            ownOutcome(job, instanceRef, classification) {
-                runInstance(context, bindings, job, instanceRef, shardPartition, scope, realNow)
-            }
+        val runs = runInstances(job, targets, classification) { instanceRef, shardPartition ->
+            runInstance(context, bindings, job, instanceRef, shardPartition, scope, realNow)
         }
-        return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, outcomes)
+        return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, runs)
     }
 
     /**

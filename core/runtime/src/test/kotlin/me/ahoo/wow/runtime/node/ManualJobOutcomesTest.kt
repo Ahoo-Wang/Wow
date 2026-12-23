@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -25,11 +26,25 @@ import java.time.Instant
 
 /**
  * A manual run's answer: due-slot tick dispatch, mixed sharded runs (#9026, #8995), and runs where some instances were
- * held as being run elsewhere (#9014).
+ * held as being run elsewhere (#9014), failed, or kept from running by a store that was unavailable (#10353).
  */
 class ManualJobOutcomesTest {
-    private fun answerOf(vararg outcomes: InstanceOutcome) =
-        jobTriggerResultOf("shop", "pair", "(0)", Instant.EPOCH, outcomes.toList())
+    /**
+     * The answer of a run of as many instances as [outcomes], or of these and [notRun] more that a store, which failed
+     * with [unavailable], kept from running: `pair~0`, `pair~1` and so on.
+     */
+    private fun answerOf(vararg outcomes: InstanceOutcome, notRun: Int = 0, unavailable: String? = null) =
+        jobTriggerResultOf(
+            "shop",
+            "pair",
+            "(0)",
+            Instant.EPOCH,
+            InstanceRuns(
+                List(outcomes.size + notRun) { ScheduleJobModel.refOf("shop", "pair~$it") },
+                outcomes.toList(),
+                unavailable,
+            ),
+        )
 
     private val held = InstanceOutcome(TriggerStatus.IN_PROGRESS, reason = "Shard 3 is being run.")
 
@@ -125,6 +140,48 @@ class ManualJobOutcomesTest {
         answerOf(InstanceOutcome(TriggerStatus.NO_WORK)).reason.assert().isEqualTo("Job 'pair' derived no commands.")
         val command = TriggeredCommand("c1", "shop.stock.ReceiveStock", REF, CommandOutcomeStatus.COMMITTED)
         answerOf(InstanceOutcome(TriggerStatus.EXECUTED, listOf(command))).reason.assert().isNull()
+    }
+
+    private fun failed(reason: String?, vararg commands: TriggeredCommand) =
+        InstanceOutcome(TriggerStatus.FAILED, commands.toList(), reason = reason)
+
+    @Test
+    fun `a failed run says how many instances failed and which, which were not run, and every command sent`() {
+        val sent = TriggeredCommand("c1", "shop.stock.ReceiveStock", REF, CommandOutcomeStatus.COMMITTED)
+        val broken = TriggeredCommand(
+            "c2",
+            "shop.stock.ReceiveStock",
+            REF,
+            CommandOutcomeStatus.FAILED,
+            error = ErrorInfo("shop.broke", "It broke."),
+        )
+        val ran = InstanceOutcome(TriggerStatus.EXECUTED, listOf(sent))
+        val down = "The log is unavailable."
+        listOf(
+            // The job's only instance: its own reason, as it is.
+            answerOf(failed("No history")) to "No history",
+            answerOf(ran, failed("No history"), failed("Other", sent), InstanceOutcome(TriggerStatus.NO_WORK)) to
+                "2 of 4 instances of job 'pair' failed (pair~1, pair~2), the first with: No history.",
+            answerOf(failed("No history."), held, ran) to
+                "1 of 3 instances of job 'pair' failed (pair~0), the first with: No history. " +
+                "1 of 3 instances of job 'pair' were not run: Shard 3 is being run.",
+            answerOf(ran, failed(null, sent, broken)) to
+                "1 of 2 instances of job 'pair' failed (pair~1), the first with: It broke.",
+            answerOf(*Array(12) { failed("No history") }) to
+                "12 of 12 instances of job 'pair' failed (pair~0, pair~1, pair~2, pair~3, pair~4, pair~5, pair~6, " +
+                "pair~7, pair~8, pair~9 and 2 more), the first with: No history.",
+            answerOf(ran, notRun = 2, unavailable = down) to
+                "2 of 3 instances of job 'pair' were not run (pair~1, pair~2), a store being unavailable: $down",
+            answerOf(failed("No history"), ran, held, notRun = 1, unavailable = down) to
+                "1 of 4 instances of job 'pair' failed (pair~0), the first with: No history. " +
+                "1 of 4 instances of job 'pair' were not run: Shard 3 is being run. " +
+                "1 of 4 instances of job 'pair' were not run (pair~3), a store being unavailable: $down",
+        ).forEach { (answer, reason) ->
+            answer.reason.assert().isEqualTo(reason)
+            answer.status.assert().describedAs(reason).isEqualTo(TriggerStatus.FAILED)
+        }
+        answerOf(ran, failed("Other", sent), notRun = 1, unavailable = down).commands.assert()
+            .containsExactly(sent, sent)
     }
 
     private companion object {
