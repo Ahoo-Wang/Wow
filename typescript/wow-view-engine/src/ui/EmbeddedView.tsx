@@ -19,7 +19,7 @@ import {
   type AnyViewRuntime,
   type ViewRuntime,
 } from '../runtime/index.js';
-import { drawnResultIssues } from '../runtime/execute.js';
+import { drawnIssues } from '../runtime/drawnIssues.js';
 import { scopeHandedOn } from '../runtime/scopeHold.js';
 import {
   type MountedViewSurface,
@@ -256,11 +256,6 @@ function EmbeddedData({
       ? analysisIssueNamer(editor, messages, data.definition.fields)
       : recordIssueNamer(data.definition.fields, messages);
 
-  // A config the definition no longer admits opens but never executes, so
-  // without this a record sits at an empty frame and an analysis at a
-  // skeleton that never resolves. The workbenches say so; so does this.
-  const issues = (state?.issues ?? []).map(nameIssue);
-  const errors = issues.filter(found => found.severity === 'error');
   // A warning blocks nothing, so the result still shows, with the warning
   // above it: an embed hides the editor, and this is the one place a reader
   // learns the view is not quite what its author saved. What the result
@@ -269,7 +264,11 @@ function EmbeddedData({
   // wears the word "total", or a pie drawn from a truncated grouping. What
   // is true of the answer and not wrong with it, such as the lanes of a
   // kanban that are folded away, is in the same list as a note.
-  const findings = [...issues, ...drawnResultIssues(state).map(nameIssue)];
+  const findings = drawnIssues(state).map(nameIssue);
+  // A config the definition no longer admits opens but never executes, so
+  // without this a record sits at an empty frame and an analysis at a
+  // skeleton that never resolves. The workbenches say so; so does this.
+  const errors = findings.filter(found => found.severity === 'error');
   // What its source no longer offers (capabilities.md Q2). An embed never
   // writes (D36), so taking it out is for this page only: the trimmed view
   // runs at once — there is no editor to apply from — and a line says the

@@ -16,8 +16,7 @@ import { cn } from 'cn';
 import type { Issue, ViewKind } from '../../model/index.js';
 import type { WorkbenchController } from '../../react/index.js';
 import { Button } from '../components/button.js';
-import { drawnAsTableNote } from '../../analysis/drawnChart.js';
-import { drawnResultIssues } from '../../runtime/execute.js';
+import { drawnIssues } from '../../runtime/drawnIssues.js';
 import { useKindIssue } from '../kit/kinds.js';
 import { SPACE } from '../kit/layout.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -76,22 +75,11 @@ export function StatusLine({
   const ownWord = useKindIssue();
   const nameIssue = (found: Issue) => ownWord(named(found));
   const { filter, list } = workbench;
-  // What the result says about itself, judged for what the draft draws
-  // (`drawnResultIssues`: a pie the rows' currencies refuse, redrawn from
-  // bars), less what the kind says beside it.
-  const said = drawnResultIssues(state).filter(
+  // What the view and its result say, judged for what is on screen
+  // (`drawnIssues`), less what the kind says beside the result.
+  const said = drawnIssues(state).filter(
     found => !besideResult?.includes(found.code),
   );
-  // While an analysis result is on screen, `chart.as-table` is judged over the
-  // shape that ran (`drawnAsTableNote`, #8066), not the draft waiting for Apply.
-  const asTable = drawnAsTableNote(state);
-  const notes = [
-    ...(asTable === undefined
-      ? state.issues
-      : state.issues.filter(found => found.code !== 'chart.as-table')),
-    ...(asTable ? [asTable] : []),
-    ...said,
-  ];
   // What the source no longer offers, with the press that takes it out
   // (capabilities.md Q2); each finding is still said where it is, on its
   // pill or in the strip below.
@@ -218,7 +206,7 @@ export function StatusLine({
         order, so it is said as a warning and said once. */}
       <WarningStrip
         issues={[
-          ...(warnings ?? [...state.issues, ...said]).map(nameIssue),
+          ...(warnings ?? said).map(nameIssue),
           ...definitionIssues.map(ownWord),
           ...(list.preferences.error
             ? [
@@ -232,7 +220,7 @@ export function StatusLine({
       />
       {/* What is true of the answer and nothing is wrong with, under the
           warnings and quieter than them (`note`). */}
-      <NoteStrip issues={notes.map(nameIssue)} />
+      <NoteStrip issues={said.map(nameIssue)} />
     </div>
   );
 }

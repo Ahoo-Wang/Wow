@@ -6102,6 +6102,7 @@ interface RecordKanbanController {
 
 // @public
 export interface RecordKanbanProps {
+    // (undocumented)
     emptyDescription?: string;
     emptyTitle?: string;
     emptyWayOut?: EmptyWayOut;

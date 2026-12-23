@@ -25,13 +25,16 @@ import {
   MemoryViewStore,
   ViewEngine,
   actions,
-  type RecordActions,
   type RecordData,
   type RecordViewConfig,
   type ViewInstance,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
-import { DataWorkbench, EmbeddedView } from '../src/ui/index.js';
+import {
+  DataWorkbench,
+  EmbeddedView,
+  type RecordViewOptions,
+} from '../src/ui/index.js';
 import {
   RecordPanel,
   RecordPanelPaging,
@@ -54,7 +57,7 @@ afterEach(cleanup);
 function open(
   instance: ViewInstance = dealsKanban,
   documents: readonly RecordData[] = DEALS,
-  declared?: RecordActions,
+  record?: RecordViewOptions,
   definition = dealsDefinition(),
 ) {
   const store = new MemoryViewStore({ instances: [instance] });
@@ -67,7 +70,7 @@ function open(
       engine={engine}
       definitionId="deals"
       instanceId={instance.id}
-      {...(declared ? { record: { actions: declared } } : {})}
+      {...(record ? { record } : {})}
     />,
   );
   return { store };
@@ -111,6 +114,9 @@ describe('RecordKanban in the workbench', () => {
         document.querySelector('[data-slot="empty-title"]'),
       ).not.toBeNull(),
     );
+    expect(
+      document.querySelector('[data-slot="empty-description"]')?.textContent,
+    ).toBe('There are no records yet.');
     expect(document.querySelector('[data-slot="record-kanban"]')).toBeNull();
   });
 
@@ -194,7 +200,7 @@ describe('RecordKanban in the workbench', () => {
         },
       },
     ]);
-    open(dealsKanban, documents, declared);
+    open(dealsKanban, documents, { actions: declared });
     const lead = await lane('Lead, 3 records');
     await userEvent.click(
       within(lead).getByRole('button', { name: 'Actions for d-1' }),
@@ -306,6 +312,10 @@ describe('an empty kanban with lanes folded away', () => {
       expect(found).not.toBeNull();
       return found!.textContent;
     });
+  const title = () =>
+    document.querySelector('[data-slot="empty-title"]')?.textContent;
+  const announced = () =>
+    document.querySelector('[data-slot="record-announcement"]')?.textContent;
   const SAID = 'The lanes shown hold no records.';
 
   it('says so of the lanes shown in the workbench, and keeps the way out', async () => {
@@ -314,6 +324,25 @@ describe('an empty kanban with lanes folded away', () => {
     expect(
       screen.getByRole('button', { name: 'Change the conditions' }),
     ).toBeTruthy();
+  });
+
+  // The host's words are about all the records, as is what is read out.
+  it("leaves the host's words out, on the screen and read aloud", async () => {
+    const words = {
+      emptyTitle: 'No deals match',
+      emptyDescription: 'Nobody is buying.',
+    };
+    open(filtered, folded, words, manyStagesDefinition());
+    expect(await description()).toBe(SAID);
+    expect(title()).toBe('Nothing to show');
+    await waitFor(() => expect(announced()).toBe('Nothing to show'));
+
+    // With no lane folded they stand: every lane was asked.
+    cleanup();
+    open(dealsKanban, [], words);
+    expect(await description()).toBe('Nobody is buying.');
+    expect(title()).toBe('No deals match');
+    await waitFor(() => expect(announced()).toBe('No deals match'));
   });
 
   it('says so in an embedded view', async () => {

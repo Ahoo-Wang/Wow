@@ -61,13 +61,12 @@ export interface RecordKanbanProps {
   rowActions?(row: RecordRow): React.ReactNode;
   /** Opens a card's detail: a press, or Enter/Space on the card. */
   onOpen?(row: RecordRow): void;
-  /** The empty result's title, when the host has its own. */
-  emptyTitle?: string;
   /**
-   * The empty result's sentence, when the host has its own. Left out while
+   * The empty result's wording, when the host has its own. Left out while
    * lanes are folded away: what they hold was not asked, so the kanban
    * speaks of the lanes shown alone.
    */
+  emptyTitle?: string;
   emptyDescription?: string;
   /** Which way out an empty result offers; see `RecordTable`. */
   emptyWayOut?: EmptyWayOut;
@@ -125,19 +124,19 @@ export function RecordKanban({
         fields={table.card.fields.length}
       />
     );
-  if (table.status === 'success' && table.rows.length === 0)
+  if (table.status === 'success' && table.rows.length === 0) {
+    const folded = hasFolded(kanban);
     return (
       <EmptyResult
-        title={emptyTitle}
+        title={folded ? undefined : emptyTitle}
         description={
-          hasFolded(kanban)
-            ? messages.label('label.kanban.empty-shown')
-            : emptyDescription
+          folded ? messages.label('label.kanban.empty-shown') : emptyDescription
         }
         wayOut={emptyWayOut}
         onAction={onEmptyAction}
       />
     );
+  }
 
   return (
     <KanbanDrag
@@ -448,8 +447,11 @@ function LaneSummaries({ row }: { row: SummaryRow }) {
   );
 }
 
-/** Whether the lane field has an option the result has no lane for. */
-function hasFolded(kanban: RecordKanbanController): boolean {
+/**
+ * Whether the lane field has an option the result has no lane for: an empty
+ * result is then empty of the lanes shown alone, whatever the host calls it.
+ */
+export function hasFolded(kanban: RecordKanbanController): boolean {
   const asked = new Set<unknown>(kanban.lanes.map(lane => lane.value));
   return kanban.laneOptions.some(option => !asked.has(option.value));
 }

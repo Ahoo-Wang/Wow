@@ -28,7 +28,7 @@ import {
   type WorkbenchController,
 } from '../../react/index.js';
 import { useStale } from '../../react/useStale.js';
-import { SurfaceAnnouncer, useAnnouncer } from '../kit/Announcer.js';
+import { SurfaceAnnouncer } from '../kit/Announcer.js';
 import { Button } from '../components/button.js';
 import { CardSettings } from '../record/CardSettings.js';
 import { ColumnSettings } from '../columns/ColumnSettings.js';
@@ -108,7 +108,8 @@ export interface RecordViewOptions {
    * The empty result in the host's own words — "no orders are waiting" says
    * more than "no rows". The way out of it is the workbench's either way:
    * conditions in force are cleared, and with none the condition editor
-   * opens.
+   * opens. An empty kanban with lanes folded away uses the workbench's own
+   * words: those lanes were not asked, so only the lanes shown are empty.
    */
   emptyTitle?: string;
   emptyDescription?: string;
@@ -254,10 +255,7 @@ export function RecordParts({
   // the column settings and the sort editor each carry one of their own, but
   // only while their popover is open, and neither is on screen at the same
   // time as a drag of the other.
-  const { region: announcement, ...voice } = useAnnouncer(
-    'record-announcement',
-  );
-  const leadQuery = useQueryAnnouncement(table, messages, voice, emptyTitle);
+  const voice = useQueryAnnouncement(table, kanban, messages, emptyTitle);
 
   const fields = record?.fields ?? [];
   // The record the detail holds, which the page may not: its actions are
@@ -279,7 +277,7 @@ export function RecordParts({
     say: voice.say,
     // The outcome leads the refresh's own sentence rather than being said
     // over by it.
-    sayOutcome: leadQuery,
+    sayOutcome: voice.lead,
     ...(wording ? { messages: wording } : {}),
     ...(locale ? { locale } : {}),
   });
@@ -551,7 +549,7 @@ export function RecordParts({
 
         {/* Last in the block, where nothing about it can be reached by a
             pointer or a tab: it draws nothing and is read, not seen. */}
-        {announcement}
+        {voice.region}
       </SurfaceAnnouncer>
     ),
     resultSlots: RESULT_SLOTS,
