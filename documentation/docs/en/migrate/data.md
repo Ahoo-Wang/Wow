@@ -137,6 +137,7 @@ In the rehearsal's kind cluster, the full import of 50,000 orders took 99 second
   - it has no `commandId`, or no event;
   - its payload holds both a field the map renames and that field's V10 name, or lacks the field a lifecycle event takes;
   - its tenant, owner, space, request id or an event's name or revision is no text, a number say, or a header holds an object or an array, as only a change by hand leaves them: 9.x writes each as a text;
+  - the target is MongoDB, and an event's payload is no JSON object: V10's log there stores no other;
   - the target is PostgreSQL, and it holds the character `\u0000` in a text: in an event's payload, or in its id, tenant, owner, space, command id, request id, trace id or operator. PostgreSQL's `text` and `jsonb` do not take it; MongoDB keeps it. The problem names the 9.x fields that hold the character.
 
   After a stream that lacks what the import needs, or holds no text where 9.x writes one, `check` goes on with the next instance: run it again once that stream is mended, as a later one of the same instance may not convert either.
@@ -145,7 +146,7 @@ In the rehearsal's kind cluster, the full import of 50,000 orders took 99 second
 
   `import` reads the streams of an aggregate so too, before its first one is imported, and not in a run again. Each is one more read of the whole 9.x store, so run `check` before the write stop, and count the first `import`'s in it.
 
-  `check` then reads each reserved key and each unresolved execution, which `import` comes to after all the streams. One that lacks a field the import needs ends the check by its name: correct it in the 9.x store, or settle the execution in 9.x.
+  `check` then reads each reserved key and each unresolved execution, which `import` comes to after all the streams. One that lacks a field the import needs, or an execution V10 cannot park, with a negative number of retries say, ends the check by its name: correct it in the 9.x store, or settle the execution in 9.x.
 
   A `PrepareKey` key holding `\u0000`, or an unresolved execution whose error code, aggregate id or tenant holds one, does not fail the check. `check` warns of each by its name, and `import` leaves it out, printed as `UNRESOLVED`. V10 on PostgreSQL could not hold such a key or entry either. So settle each in 9.x before the cut-over: retry or skip the execution, which nothing retries afterwards, and reserve another key for the owner.
 - the target is PostgreSQL, and a stream's ids are too long together for one of its indexes, whose rows take 2,704 bytes at most. The log and the snapshots index the tenant with the aggregate id, with the request id, with the owner and with the space. `check` refuses a stream when the tenant and one of these take more than 2,600 bytes in UTF-8, or an owner or a space alone more than 2,048, the most V10 takes of one. A request id counts with the stream's own id, which `import` writes behind it when another instance holds the same request id, and a stream without a request id counts its command id. An owner or a space counts in every stream, though a snapshot indexes the last one's alone. `check` finds these streams in the same read, and the `PROBLEM` names the 9.x fields with the length of each. The two ways are the same as for `\u0000`.

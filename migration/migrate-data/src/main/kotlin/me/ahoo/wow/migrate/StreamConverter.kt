@@ -370,7 +370,14 @@ internal class StreamConverter(
         }
     }
 
+    /** [event]'s payload as V10 holds it. MongoDB's log stores an object alone, so any other value is refused for it. */
     private fun payload(event: NineXEvent, mapping: EventMapping, at: String): String {
+        if (plan.keepsNul && event.body !is ObjectNode) {
+            throw MigrationException(
+                "$at (${event.name}): its payload is no JSON object (${event.body.nodeType}), and V10's log on MongoDB " +
+                    "stores no other; drop the event in the map, correct it in the 9.x store, or exclude the instance.",
+            )
+        }
         if (mapping.fields.isEmpty() || event.body !is ObjectNode) {
             return WowJson.mapper.writeValueAsString(event.body)
         }

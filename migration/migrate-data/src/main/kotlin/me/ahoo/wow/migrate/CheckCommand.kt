@@ -39,7 +39,7 @@ internal class CheckCommand(
             return FAILED
         }
         val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
-        blocking { leftOut() }
+        leftOut()
         return if (passed) OK else FAILED
     }
 
@@ -67,22 +67,28 @@ internal class CheckCommand(
 
     /**
      * Reads each reserved key and each unresolved execution as the import does, which comes to them after the streams:
-     * one that does not read ends the check by its name (#10410). Warns of each the target cannot hold: the import
-     * leaves them out, each by its name (`UNRESOLVED`), and goes on, so a person learns of them, and of the way out,
-     * before it starts.
+     * one that does not read, or that V10 cannot park, ends the check by its name (#10410). Warns of each the target
+     * cannot hold: the import leaves them out, each by its name (`UNRESOLVED`), and goes on, so a person learns of
+     * them, and of the way out, before it starts.
      */
-    private fun leftOut() {
+    private suspend fun leftOut() {
         val keys = connections.reservations
         plan.reservations.keys.forEach { name ->
-            pages({ after: NineXPreparedKey? -> keys.keys(name, after?.key, config.pageSize) }) { key ->
+            pages({ after: NineXPreparedKey? -> blocking { keys.keys(name, after?.key, config.pageSize) } }) { key ->
                 key.takeIf { it.confirmed }?.holdingNul()
                     ?.let { warnLeftOut("PrepareKey $key", it, "reserve another key for its owner in 9.x") }
             }
         }
         connections.compensation?.let { executions ->
-            pages({ after: NineXExecutionFailed? -> executions.unresolved(after?.id, config.pageSize) }) { execution ->
-                execution.takeIf { plan.compensation.covers(it.function) }?.holdingNul()
-                    ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
+            pages({ after: NineXExecutionFailed? ->
+                blocking { executions.unresolved(after?.id, config.pageSize) }
+            }) { execution ->
+                if (plan.compensation.covers(execution.function)) {
+                    // Throws for one that would stop the import; the import names each it leaves out.
+                    plan.compensation.parkedOf(execution) { 0 }
+                    execution.holdingNul()
+                        ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
+                }
             }
         }
     }
@@ -93,7 +99,7 @@ internal class CheckCommand(
     }
 
     /** Hands [each] item of the pages [read] gives after the last item of the one before, from the first, to the end. */
-    private fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
+    private inline fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
         var last: T? = null
         do {
             val page = read(last)

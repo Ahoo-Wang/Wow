@@ -112,11 +112,27 @@ internal class CompensationPlan(
             ?.let { return ParkedTarget.Unresolved("its instance, the ${it.subject()}, is excluded: ${it.reason}") }
         if (!keepsNul) execution.holdingNul()?.let { return ParkedTarget.Unresolved(it) }
         val target = aggregates.getValue(execution.aggregate).target
-        val ref = target.ref(execution.aggregateId.tenantId, execution.aggregateId.id)
-        val entry = ParkedAggregate.of(
-            subscription = SubscriptionId(target.context, subscription),
+        val ref = held(execution) { target.ref(execution.aggregateId.tenantId, execution.aggregateId.id) }
+        val parking = SubscriptionId(target.context, subscription)
+        val partition = partitionOf(ref)
+        return ParkedTarget.Parked(held(execution) { entryOf(execution, parking, ref, partition) })
+    }
+
+    /** What [build] makes of [execution]; what V10's types refuse, a negative number say, fails by its name. */
+    private inline fun <T> held(execution: NineXExecutionFailed, build: () -> T): T = try {
+        build()
+    } catch (refused: IllegalArgumentException) {
+        throw MigrationException(
+            "9.x execution ${execution.id} holds what V10 cannot park: ${refused.message} Correct it in the 9.x store, " +
+                "or retry or skip it in 9.x.",
+        )
+    }
+
+    private fun entryOf(execution: NineXExecutionFailed, subscription: SubscriptionId, ref: AggregateRef, partition: Int) =
+        ParkedAggregate.of(
+            subscription = subscription,
             ref = ref,
-            partition = partitionOf(ref),
+            partition = partition,
             fromVersion = execution.version,
             reason = reasonOf(execution),
             failedAt = execution.executeAt,
@@ -130,8 +146,6 @@ internal class CompensationPlan(
             ),
             recoverable = recoverableOf(execution.recoverable),
         )
-        return ParkedTarget.Parked(entry)
-    }
 
     /**
      * The restate that brings [parked], the entry parking [target]'s aggregate for its subscription, up to [target],

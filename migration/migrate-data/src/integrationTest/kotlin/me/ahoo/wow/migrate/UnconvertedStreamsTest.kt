@@ -214,6 +214,19 @@ class UnconvertedStreamsTest {
         private fun noText(field: String, shown: String, value: Any?, tenant: String = "(0)"): Arguments =
             row("$field $shown", "9.x stream s-broken has $field $shown, $NO_TEXT", tenant) { it.append(field, value) }
 
+        /** A payload the MongoDB log does not store, of the [type] JSON gives it. */
+        private fun noObject(type: String, payload: Any?): Arguments {
+            val stream = "9.x stream s-broken (example-service.order/(0)/broken v1)"
+            val change = { document: Document -> document.event()["body"] = payload }
+            return Arguments.of(
+                "payload $type",
+                change,
+                "$stream does not convert: $stream, event 0 (order_created): its payload is no JSON object ($type), and " +
+                    "V10's log on MongoDB stores no other; drop the event in the map, correct it in the 9.x store, or " +
+                    "exclude the instance.",
+            )
+        }
+
         @JvmStatic
         fun changes(): List<Arguments> = listOf(
             noText("tenantId", "7 (Integer)", 7, tenant = ""),
@@ -229,6 +242,10 @@ class UnconvertedStreamsTest {
             },
             row("no commandId", "9.x stream s-broken has no commandId.") { it.remove("commandId") },
             row("no body", "9.x stream s-broken has no events.") { it.remove("body") },
+            noObject("NULL", null),
+            noObject("STRING", "text"),
+            noObject("NUMBER", 7),
+            noObject("ARRAY", listOf(1)),
             row("an empty body", "9.x stream s-broken has no events.") { it.append("body", emptyList<Document>()) },
         )
 
