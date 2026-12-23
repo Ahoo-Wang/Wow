@@ -100,7 +100,7 @@ class DatasetOperatorsTest {
         val pairs = OPERATORS.flatMap { operator -> OPERANDS.map { operator.of(it) } }
         val misread = pairs.chunked(CHUNK).flatMap { chunk ->
             val read = trees(compiled(chunk.map { it.text }).select)
-            val meant = trees("SELECT " + chunk.mapIndexed { index, it -> "${it.calls} AS c$index" }.joinToString())
+            val meant = trees("SELECT " + chunk.mapIndexed { index, pair -> "${pair.calls} AS c$index" }.joinToString())
             read.assert().hasSameSizeAs(chunk)
             meant.assert().hasSameSizeAs(chunk)
             chunk.filterIndexed { index, _ -> read[index] != meant[index] }.map { it.text }
@@ -116,7 +116,10 @@ class DatasetOperatorsTest {
             .assert().containsExactly("flag only" to 11, "time only" to 10)
     }
 
-    /** An expression as a definition writes it, and as calls alone, which leave ClickHouse no operator to bind. */
+    /**
+     * An expression as a definition writes it, and as calls alone, which leave ClickHouse no operator to bind: `in` is
+     * quoted, or it would be one.
+     */
     private class Form(val text: String, val calls: String, val canBeNull: Boolean = true)
 
     /** An operator round an operand, `%s` in both. */
@@ -151,15 +154,15 @@ class DatasetOperatorsTest {
             Form("o.n is not null", "isNotNull(o.n)", canBeNull = false),
             Form("o.n = null", "isNull(o.n)"),
             Form("null != o.n", "isNotNull(o.n)"),
-            Form("o.a in (1)", "in(o.a, (1))"),
-            Form("o.a in (1, 2)", "in(o.a, (1, 2))"),
+            Form("o.a in (1)", "`in`(o.a, (1))"),
+            Form("o.a in (1, 2)", "`in`(o.a, (1, 2))"),
             Form("o.a not in (1, 2)", "notIn(o.a, (1, 2))"),
             Form("o.n not in (1, 2)", "or(notIn(o.n, (1, 2)), isNull(o.n))"),
             Form("o.a + 1 not in (1, 2)", "ifNull(notIn(plus(o.a, 1), (1, 2)), 1)"),
             Form("o.a between 1 and 2", "and(greaterOrEquals(o.a, 1), lessOrEquals(o.a, 2))"),
             Form("not o.a = 1", "not(ifNull(equals(o.a, 1), 0))", canBeNull = false),
             Form("o.a = 1 and o.n is null", "and(equals(o.a, 1), isNull(o.n))"),
-            Form("o.n is null or o.a in (1)", "or(isNull(o.n), in(o.a, (1)))"),
+            Form("o.n is null or o.a in (1)", "or(isNull(o.n), `in`(o.a, (1)))"),
             Form("(o.n is null) is not null", "isNotNull(isNull(o.n))", canBeNull = false),
             Form("contains(o.s, 'x')", "greater(position(o.s, 'x'), 0)"),
             Form("startsWith(o.s, 'x')", "startsWith(o.s, 'x')"),
@@ -175,17 +178,17 @@ class DatasetOperatorsTest {
             Operator("%s is not null", "isNotNull(%s)"),
             Operator("%s = null", "isNull(%s)"),
             Operator("null != %s", "isNotNull(%s)"),
-            Operator("%s in (1, 2)", "in(%s, (1, 2))"),
-            Operator("o.a in (%s)", "in(o.a, %s)"),
-            Operator("o.a in (3, %s)", "in(o.a, (3, %s))"),
+            Operator("%s in (1, 2)", "`in`(%s, (1, 2))"),
+            Operator("o.a in (%s)", "`in`(o.a, %s)"),
+            Operator("o.a in (3, %s)", "`in`(o.a, (3, %s))"),
             Operator("%s not in (1, 2)", "notIn(%s, (1, 2))", keepsNull = true),
             Operator("o.a not in (%s, 3)", "notIn(o.a, (%s, 3))"),
             Operator("%s between 1 and 2", "and(greaterOrEquals(%s, 1), lessOrEquals(%s, 2))"),
             Operator("o.a between %s and 2", "and(greaterOrEquals(o.a, %s), lessOrEquals(o.a, 2))"),
             Operator("o.a between 1 and %s", "and(greaterOrEquals(o.a, 1), lessOrEquals(o.a, %s))"),
-            Operator("contains(%s, 'x')", "greater(position((%s), 'x'), 0)"),
+            // Not the first operand of contains or position, which is a text: ClickHouse takes `position(x IN` for the
+            // start of its `position(needle IN haystack)`, and refuses a comma after it.
             Operator("contains(o.s, %s)", "greater(position(o.s, %s), 0)"),
-            Operator("position(%s, 'x')", "position((%s), 'x')"),
             Operator("startsWith(%s, 'x')", "startsWith(%s, 'x')"),
             Operator("endsWith(o.s, %s)", "endsWith(o.s, %s)"),
             Operator("containsIgnoreCase(%s, '1')", "match(%s, '1')"),
