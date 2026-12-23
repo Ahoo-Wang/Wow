@@ -58,6 +58,10 @@ internal object MapKeys {
     private const val TYPE = "type"
     private const val STRING = "string"
     private const val ENUM = "enum"
+    private const val COMMENT = "\$comment"
+
+    /** What the schema of a key says whose text a key serializer of its property writes. */
+    const val AUTHORED = "the text a key serializer of the property writes"
 
     /** Whether Wow's JSON writes a key of [type] as text that names a value of it, not by its `toString`. */
     fun isText(type: Class<*>): Boolean = when {
@@ -74,15 +78,16 @@ internal object MapKeys {
     /**
      * What a map's schema says of its key of [type] (`propertyNames`), a name being text whatever it is parsed as: the
      * names an enumeration's constants are written by, a value type's as its member's, a scalar written as a string by
-     * its format or its class, and a number or a boolean by the class that parses its text, never as a JSON number,
-     * which no name is. A key whose text its author writes, by a serializer of its class or, [authored], of its
-     * property, is a string named by its class. Null for a key the build cannot tell (`Any`, a type variable).
+     * its format, with its class where another shares it, and a number or a boolean by the class that parses its text,
+     * never as a JSON number, which no name is. A key whose text its author writes is a string: by a serializer of its
+     * class, named by that class; by one of its property ([authored]), said to be. Null for a key the build cannot tell
+     * (`Any`, a type variable).
      */
     fun schemaOf(type: Type, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
         val key = rawOf(type) ?: return null
         val schema = context.generatorConfig.createObjectNode().put(TYPE, STRING)
+        if (authored) return schema.put(COMMENT, AUTHORED)
         if (key == String::class.java) return schema
-        if (authored) return schema.put(WireTypes.CLASS_KEYWORD, WireTypes.binaryName(key))
         keyMemberOf(key)?.let { member ->
             return schemaOf(KotlinMembers.propertyOf(member)?.returnType?.let(::rawOf) ?: typeOf(member), context)
         }
@@ -98,7 +103,7 @@ internal object MapKeys {
         val scalar = WireTypes.SCALARS[key] ?: return null
         val text = scalar.type == WireTypes.JsonType.STRING
         if (text && scalar.format != null) schema.put(WireTypes.FORMAT, scalar.format)
-        if (!text || WireTypes.isNamed(key)) schema.put(WireTypes.CLASS_KEYWORD, key.kotlin.javaObjectType.name)
+        if (!text || WireTypes.isNamed(key) || WireTypes.sharesFormat(key)) schema.put(WireTypes.CLASS_KEYWORD, key.kotlin.javaObjectType.name)
         return schema
     }
 

@@ -285,8 +285,26 @@ internal class SchemaCompatibility(
                 oldKey == newKey -> Unit
                 oldKey == null -> additive("$path{key}", "the schema now says what a key is")
                 newKey == null -> additive("$path{key}", "the schema no longer says what a key is")
-                else -> compare("$path{key}", oldKey, newKey, null)
+                else -> {
+                    compareKeyClass("$path{key}", oldKey, newKey)
+                    compare("$path{key}", oldKey, newKey, null)
+                }
             }
+        }
+
+        /**
+         * Two keys of one format and two classes: refused where the class that reads does not take the text the other's
+         * key is written as ([WireTypes.KEY_READS]). A value of the format is written alike whichever class writes it,
+         * a key by its class's own text; any other difference is [compare]'s.
+         */
+        private fun compareKeyClass(path: String, old: Any?, new: Any?) {
+            val was = old as? Map<*, *> ?: return
+            val now = new as? Map<*, *> ?: return
+            if (was[WireTypes.FORMAT] == null || was[WireTypes.FORMAT] != now[WireTypes.FORMAT]) return
+            val (reader, writer) = if (direction == SchemaDirection.OUTPUT) was to now else now to was
+            val read = WireTypes.parsedOf(reader) ?: return
+            val written = WireTypes.parsedOf(writer)
+            if (!takes(read, written)) refused(path, "read as $read, where ${written ?: "a string"} was written")
         }
 
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
