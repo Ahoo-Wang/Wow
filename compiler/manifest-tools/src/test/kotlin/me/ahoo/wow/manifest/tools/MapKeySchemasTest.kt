@@ -30,6 +30,11 @@ import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.KeyDeserializer
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
@@ -60,6 +65,24 @@ enum class KeyDepotRenamed {
     C,
 }
 
+/** An enumeration of no constant, whose map holds nothing. */
+enum class KeyNone
+
+class KeyTagSerializer : ValueSerializer<KeyTag>() {
+    override fun serialize(value: KeyTag, gen: JsonGenerator, ctxt: SerializationContext) {
+        gen.writeName(value.text)
+    }
+}
+
+class KeyTagDeserializer : KeyDeserializer() {
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = KeyTag(key)
+}
+
+/** A key whose class says how it is written and read. */
+@JsonSerialize(keyUsing = KeyTagSerializer::class)
+@JsonDeserialize(keyUsing = KeyTagDeserializer::class)
+data class KeyTag(val text: String)
+
 @JvmInline
 value class KeyCode(val value: String)
 
@@ -70,6 +93,8 @@ data class KeyedByEnum(val counts: Map<KeyDepot, Int>)
 data class KeyedByLess(val counts: Map<KeyDepotLess, Int>)
 data class KeyedByMore(val counts: Map<KeyDepotMore, Int>)
 data class KeyedByRenamed(val counts: Map<KeyDepotRenamed, Int>)
+data class KeyedByNone(val counts: Map<KeyNone, Int>)
+data class KeyedByTag(val counts: Map<KeyTag, Int>)
 data class KeyedByString(val counts: Map<String, Int>)
 data class KeyedByInt(val counts: Map<Int, Int>)
 data class KeyedByLong(val counts: Map<Long, Int>)
@@ -97,6 +122,7 @@ data class KeyedByAuthor(
 data class KeyedByCode(val counts: Map<KeyCode, Int>)
 data class KeyedByNumber(val counts: Map<KeyNumber, Int>)
 data class KeyedByJsonKey(val counts: Map<ReadableJsonKey, Int>)
+data class KeyedByNullable(val counts: Map<KeyDepot?, Int>)
 data class KeyedNullable(val counts: Map<KeyDepot, Int>?)
 data class KeyedNested(val counts: Map<String, Map<KeyDepot, Int>>)
 data class KeyedNestedLess(val counts: Map<String, Map<KeyDepotLess, Int>>)
@@ -217,6 +243,14 @@ class MapKeySchemasTest {
             }
         }
 
+    @Test
+    fun `a schema that no longer says what a key is leaves the history readable`() {
+        val built = completed(eventFragment(KeyedByEnum::class.java))
+        val after = built.copyWith(defs = built.defs.mapValues { (_, schema) -> withoutKeys(schema) })
+        gate(built, after).assert().contains("1 additive change(s), 0 breaking one(s)")
+        report.readText().assert().contains("counts{key}: the schema no longer says what a key is")
+    }
+
     private fun withoutKeys(node: Any?): Any? = when (node) {
         is Map<*, *> -> node.filterKeys { it != "propertyNames" }.mapValues { (_, value) -> withoutKeys(value) }
         is List<*> -> node.map(::withoutKeys)
@@ -274,6 +308,8 @@ class MapKeySchemasTest {
         val KEYS: List<Pair<Class<*>, Map<String, Any?>>> = listOf(
             KeyedByEnum::class.java to DEPOTS,
             KeyedByRenamed::class.java to TEXT + ("enum" to listOf("A", "b-2", "C")),
+            KeyedByNone::class.java to TEXT,
+            KeyedByTag::class.java to parsed(KeyTag::class.java.name),
             KeyedByString::class.java to TEXT,
             KeyedByInt::class.java to parsed("java.lang.Integer"),
             KeyedByLong::class.java to parsed("java.lang.Long"),
@@ -287,6 +323,7 @@ class MapKeySchemasTest {
             KeyedByNumber::class.java to parsed("java.lang.Long"),
             KeyedByJsonKey::class.java to TEXT,
             KeyedNullable::class.java to DEPOTS,
+            KeyedByNullable::class.java to DEPOTS,
         )
 
         val REFUSED: List<Triple<Class<*>, Class<*>, String>> = listOf(
@@ -295,6 +332,7 @@ class MapKeySchemasTest {
             Triple(KeyedByString::class.java, KeyedByLong::class.java, "read as java.lang.Long"),
             Triple(KeyedByLong::class.java, KeyedByInt::class.java, "read as java.lang.Integer"),
             Triple(KeyedByString::class.java, KeyedByUuid::class.java, "format uuid imposed"),
+            Triple(KeyedByUuid::class.java, KeyedByDate::class.java, "format changed from uuid to date"),
             Triple(KeyedByString::class.java, KeyedByEnum::class.java, "values restricted to the enum"),
             Triple(KeyedByEnum::class.java, KeyedByLong::class.java, "read as java.lang.Long"),
             Triple(

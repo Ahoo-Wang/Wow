@@ -12,7 +12,6 @@
  */
 package me.ahoo.wow.manifest.tools.schema
 
-import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.jackson.annotation.JsonKey
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
@@ -28,10 +27,7 @@ import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
-import java.lang.reflect.ParameterizedType
-import java.lang.reflect.Type
 import kotlin.reflect.KClass
-import kotlin.reflect.KType
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
@@ -70,21 +66,19 @@ internal object MapKeys {
         // A reference, which [ReferenceTypes] stops on as a key, with its own way out.
         StateJson.mapper.typeFactory.constructType(type).isReferenceType -> true
         else -> ValueMember.of(type)?.let { member ->
-            val declared = (member.kotlinType?.classifier as? KClass<*>)?.java ?: member.rawType
-            isText(declared)
+            isText(valueTypeOf(member))
         } ?: type.isEnum
     }
 
     /**
-     * What a map's schema says of its key of [type] (`propertyNames`), a name being text whatever it is parsed as: the
+     * What a map's schema says of its [key] (`propertyNames`), a name being text whatever it is parsed as: the
      * names an enumeration's constants are written by, a value type's as its member's, a scalar written as a string by
      * its format, with its class where another shares it, and a number or a boolean by the class that parses its text,
      * never as a JSON number, which no name is. A key whose text its author writes is a string: by a serializer of its
-     * class, named by that class; by one of its property ([authored]), said to be. Null for a key the build cannot tell
-     * (`Any`, a type variable).
+     * class, named by that class; by one of its property ([authored]), said to be. Null for a key Wow's JSON writes by
+     * its `toString`, which stops the generation ([stopOf]).
      */
-    fun schemaOf(type: Type, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
-        val key = rawOf(type) ?: return null
+    fun schemaOf(key: Class<*>, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
         val schema = context.generatorConfig.createObjectNode().put(TYPE, STRING)
         val member = memberTypeOf(key)
         return when {
@@ -100,13 +94,25 @@ internal object MapKeys {
         }
     }
 
-    /** The type of the member whose text a key of [key] is: its `@JsonKey` member, else a value type's. */
-    private fun memberTypeOf(key: Class<*>): Type? {
-        keyMemberOf(key)?.let { member ->
-            return KotlinMembers.propertyOf(member)?.returnType?.let(::rawOf) ?: typeOf(member)
+    /** The class of the member whose text a key of [key] is: its `@JsonKey` member's, else a value type's member's. */
+    private fun memberTypeOf(key: Class<*>): Class<*>? {
+        val keyed = keyMemberOf(key)
+        return when {
+            keyed != null -> valueTypeOf(keyed)
+            key.isEnum || isKeyedByAuthor(key) -> null
+            else -> ValueMember.of(key)?.let(::valueTypeOf)
         }
-        if (key.isEnum || isKeyedByAuthor(key)) return null
-        return ValueMember.of(key)?.let { member -> member.kotlinType?.let(::rawOf) ?: member.javaType }
+    }
+
+    /** The class a value type's [member] holds, by its Kotlin type where Kotlin declares it. */
+    private fun valueTypeOf(member: ValueMember): Class<*> =
+        (member.kotlinType?.classifier as? KClass<*>)?.java ?: member.rawType
+
+    /** The class a `@JsonKey` [member] holds, by its Kotlin type where it has one (a value class the JVM unboxes). */
+    private fun valueTypeOf(member: Member): Class<*> {
+        val declared = KotlinMembers.propertyOf(member)?.returnType ?: (member as? Method)?.kotlinFunction?.returnType
+        val type = declared?.classifier as? KClass<*>
+        return type?.java ?: (member as? Method)?.returnType ?: (member as Field).type
     }
 
     /** [schema], a string's, with what tells a [scalar] of the class [key]: its format, its class, both or neither. */
@@ -122,17 +128,6 @@ internal object MapKeys {
     /** The name Wow's JSON writes the [constant] of an enumeration by as a key: asked of it, whatever renames it. */
     private fun nameOf(constant: Any): String =
         StateJson.mapper.valueToTree<JsonNode>(mapOf(constant to true)).propertyNames().single()
-
-    private fun rawOf(type: KType): Class<*>? = (type.classifier as? KClass<*>)?.java
-
-    private fun rawOf(type: Type): Class<*>? = when (type) {
-        is ResolvedType -> (TypeArguments.nullableValue(type) ?: type).erasedType
-        is Class<*> -> type
-        is ParameterizedType -> type.rawType as? Class<*>
-        else -> null
-    }
-
-    private fun typeOf(member: Member): Type = (member as? Method)?.genericReturnType ?: (member as Field).genericType
 
     /** Whether [annotations] give a map a key serializer of its own. */
     fun hasKeySerializer(annotations: List<Annotation>): Boolean = annotations.filterIsInstance<JsonSerialize>()
@@ -171,13 +166,10 @@ internal object MapKeys {
     private fun sensitiveKeyMemberOf(type: Class<*>, sensitive: (Class<*>) -> Boolean): String? {
         val member = keyMemberOf(type) ?: return null
         val property = KotlinMembers.propertyOf(member)
-        val function = (member as? Method)?.kotlinFunction
         val sites = listOfNotNull(member as AnnotatedElement, property?.javaField, property?.javaGetter)
         val marked = sites.flatMap { it.annotations.asList() }
             .any { it is Sensitive || it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) }
-        val declared = (property?.returnType ?: function?.returnType)?.classifier as? KClass<*>
-        val valueType = declared?.java ?: (member as? Method)?.returnType ?: (member as Field).type
-        return "${type.name}.${member.name}".takeIf { marked || sensitive(valueType) }
+        return "${type.name}.${member.name}".takeIf { marked || sensitive(valueTypeOf(member)) }
     }
 
     /**

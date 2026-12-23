@@ -25,8 +25,6 @@ import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import kotlin.reflect.KType
-import kotlin.reflect.jvm.javaField
-import kotlin.reflect.jvm.javaGetter
 
 /**
  * The nullability of a type's arguments where the type is used, which the JVM erases and Kotlin's type keeps: a
@@ -252,16 +250,15 @@ internal object TypeArguments {
             context: SchemaGenerationContext,
             authored: Boolean,
         ) {
-            val key = type.typeParametersFor(Map::class.java)?.firstOrNull() ?: return
-            MapKeys.schemaOf(key, context, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
+            val parameters = type.typeParametersFor(Map::class.java) ?: return
+            val key = nullableValue(parameters[0]) ?: parameters[0]
+            MapKeys.schemaOf(key.erasedType, context, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
         }
 
-        /** What annotates [member]: its field, its getter and the constructor's parameter it is declared by. */
-        private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> {
-            val property = KotlinMembers.propertyOf(member)
-            val sites = listOfNotNull(member.rawMember as? AnnotatedElement, property?.javaField, property?.javaGetter)
-            return sites.flatMap { it.annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
-        }
+        /** What annotates [member]: itself, its getter and the constructor's parameter it is declared by. */
+        private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> =
+            listOfNotNull(member.rawMember, KotlinMembers.getterOf(member))
+                .flatMap { (it as AnnotatedElement).annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
 
         private fun element(
             type: ResolvedType,

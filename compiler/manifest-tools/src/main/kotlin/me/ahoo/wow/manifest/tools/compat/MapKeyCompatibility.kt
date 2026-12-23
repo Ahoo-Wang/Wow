@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTY_NAMES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 
 // How a map's keys compare, and which class parses the text another one writes, a key's or a value's.
@@ -45,12 +46,12 @@ internal fun Comparison.compareKeys(path: String, old: Map<String, Any?>, new: M
  * class's own text; any other difference is [Comparison.compare]'s.
  */
 private fun Comparison.compareKeyClass(path: String, oldKey: Any, newKey: Any) {
-    // A schema a module declares may say `true`, any key.
-    val old = oldKey as? Map<*, *> ?: return
-    val new = newKey as? Map<*, *> ?: return
-    if (old[WireTypes.FORMAT] == null || old[WireTypes.FORMAT] != new[WireTypes.FORMAT]) return
+    val old = resolve(oldKey, schemas.baselineDefs, source = schemas.baselineSource, path = path)
+    val new = resolve(newKey, schemas.currentDefs, source = schemas.currentSource, path = path)
     val (reader, writer) = if (direction == SchemaDirection.OUTPUT) old to new else new to old
-    val read = WireTypes.parsedOf(reader) ?: return
+    val format = reader[WireTypes.FORMAT]
+    val read = WireTypes.parsedOf(reader)
+    if (read == null || format == null || format != writer[WireTypes.FORMAT]) return
     val written = WireTypes.parsedOf(writer)
     if (!takes(read, written)) refused(path, "read as $read, where $written was written")
 }
