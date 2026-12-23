@@ -562,6 +562,28 @@ describe('a write the service did decide, or that never left', () => {
     expect(service.sent.slice(2)).toEqual([first, first, second]);
   });
 
+  it('answers with the request id it was sent with, past a saga too, and with every digit', async () => {
+    const service = serve();
+    const answer = JSON.stringify({
+      ...resultOf('of-the-saga'),
+      commandId: 'cmd-2',
+      hop: { stage: 'handled' },
+      status: 'succeeded',
+      version: '#',
+    }).replace('"#"', '9007199254740993');
+    const told = await service.ask(COMMAND, {
+      answer: () =>
+        new Response(answer, {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    expect(told).toMatchObject({
+      ok: true,
+      requestId: service.sent[0],
+      version: '9007199254740993',
+    });
+  });
+
   it('is not said to be settled when the second attempt was only accepted', async () => {
     const service = serve();
     await service.ask(COMMAND, { answer: cut });

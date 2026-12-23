@@ -41,7 +41,6 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The Elasticsearch stores (`wow.stores.<name>.type: elasticsearch`): snapshots only, never a log, so a store of this
@@ -65,10 +64,7 @@ import kotlin.time.Duration.Companion.milliseconds
  *   index lacks, so that the documents written before it are found by it too; 1,000 by default, `0` for no limit;
  * - `operation-timeout`: how long the caller of each of its requests, writes, loads and queries alike, waits for an
  *   answer ([ElasticsearchTimeouts.OPERATION], 30 seconds, when not set), so that a server that stops answering fails
- *   its callers instead of holding them; the request and its connection are the client's ([BoundedHttpClient]);
- * - `number-of-shards`, `number-of-replicas`, `refresh-interval`: optional settings merged into newly created indices
- *   under `ddl: auto` (`number-of-replicas` defaults to `0` in development mode; Elasticsearch's own defaults hold
- *   otherwise, and existing indices may still be tuned freely).
+ *   its callers instead of holding them; the request and its connection are the client's ([BoundedHttpClient]).
  *
  * Found by `ServiceLoader`. It is never `available`: Elasticsearch holds no log, so `wow.backend=auto` never takes it.
  */
@@ -89,9 +85,6 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             REINDEX_REQUESTS_PER_SECOND,
             OPERATION_TIMEOUT,
             SINK_GENERATION,
-            NUMBER_OF_SHARDS,
-            NUMBER_OF_REPLICAS,
-            REFRESH_INTERVAL,
         )
 
     override fun open(config: StoreConfig): Store {
@@ -126,7 +119,6 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             generation,
             "Set it to 1, or raise it by one to write the store's events indices again from the log, once emptied.",
         ) { "The sink generation of the Elasticsearch store ${config.name} cannot be $generation." }
-        val indexSettings = indexSettingsOf(config)
         return ElasticsearchStore(
             config,
             restClient,
@@ -136,60 +128,7 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             // 0 is Wow's "no bound", as every bound's; Elasticsearch's own is -1 (`requests_per_second`).
             rewriteRate = if (rewriteRate == 0) UNLIMITED_RATE else rewriteRate,
             operationTimeout = operationTimeout,
-            indexSettings = indexSettings,
         )
-    }
-
-    private fun indexSettingsOf(config: StoreConfig): ElasticsearchIndexSettings {
-        val shards = config.settings.option(NUMBER_OF_SHARDS)
-        if (shards != null) {
-            configCheck(
-                shards >= 1,
-                "${config.key}.${NUMBER_OF_SHARDS.key}",
-                shards,
-                "Set it (or wow.$TYPE.${NUMBER_OF_SHARDS.key}) to 1 or more primary shards.",
-            ) { "The primary shard count of the Elasticsearch store ${config.name} cannot be $shards." }
-        }
-        val configuredReplicas = config.settings.option(NUMBER_OF_REPLICAS)
-        if (configuredReplicas != null) {
-            configCheck(
-                configuredReplicas >= 0,
-                "${config.key}.${NUMBER_OF_REPLICAS.key}",
-                configuredReplicas,
-                "Set it (or wow.$TYPE.${NUMBER_OF_REPLICAS.key}) to 0 or more replica shards.",
-            ) { "The replica shard count of the Elasticsearch store ${config.name} cannot be $configuredReplicas." }
-        }
-        val replicas = configuredReplicas ?: if (config.development) 0 else null
-        val refreshInterval = config.settings.option(REFRESH_INTERVAL)?.let { duration ->
-            formatRefreshInterval(config, duration)
-        }
-        return ElasticsearchIndexSettings(
-            numberOfShards = shards,
-            numberOfReplicas = replicas,
-            refreshInterval = refreshInterval,
-        )
-    }
-
-    private fun formatRefreshInterval(config: StoreConfig, duration: Duration): String {
-        val key = "${config.key}.${REFRESH_INTERVAL.key}"
-        configCheck(
-            !duration.isNegative(),
-            key,
-            duration,
-            "Set it (or wow.$TYPE.${REFRESH_INTERVAL.key}) to a positive duration (at least 1ms), or 0s to disable " +
-                "periodic refreshes.",
-        ) { "The refresh interval of the Elasticsearch store ${config.name} cannot be $duration." }
-        if (duration == Duration.ZERO) {
-            return DISABLED_REFRESH_INTERVAL
-        }
-        configCheck(
-            duration >= 1.milliseconds,
-            key,
-            duration,
-            "Set it (or wow.$TYPE.${REFRESH_INTERVAL.key}) to at least 1ms, or 0s to disable periodic refreshes.",
-        ) { "The refresh interval of the Elasticsearch store ${config.name} ($duration) is shorter than 1ms." }
-        val millis = duration.inWholeMilliseconds
-        return if (millis % MILLIS_PER_SECOND == 0L) "${millis / MILLIS_PER_SECOND}s" else "${millis}ms"
     }
 
     companion object {
@@ -261,30 +200,6 @@ internal class ElasticsearchStoreProvider : StoreProvider {
                 "response timeout.",
             ElasticsearchTimeouts.OPERATION,
         )
-
-        /** The option setting `index.number_of_shards` on newly created snapshot and events indices. */
-        val NUMBER_OF_SHARDS = ProviderOption.int(
-            "number-of-shards",
-            "how many primary shards each snapshot or events index this store creates has (index.number_of_shards); " +
-                "Elasticsearch's default (1) when not set.",
-        )
-
-        /** The option setting `index.number_of_replicas` on newly created indices. */
-        val NUMBER_OF_REPLICAS = ProviderOption.int(
-            "number-of-replicas",
-            "how many replica shards each index this store creates has (index.number_of_replicas); 0 in development " +
-                "mode, Elasticsearch's default (1) otherwise when not set.",
-        )
-
-        /** The option setting `index.refresh_interval` on newly created indices. */
-        val REFRESH_INTERVAL = ProviderOption.duration(
-            "refresh-interval",
-            "how often each index this store creates refreshes for searches (index.refresh_interval); 0s disables " +
-                "periodic refreshes (-1), and Elasticsearch's default (1s) holds when not set.",
-        )
-
-        private const val DISABLED_REFRESH_INTERVAL = "-1"
-        private const val MILLIS_PER_SECOND = 1_000L
     }
 }
 
@@ -320,8 +235,6 @@ internal class ElasticsearchStore(
     val rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** How long each request may wait for an answer (`operation-timeout`, [ElasticsearchTimeouts]). */
     private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
-    /** Optional settings merged into newly created indices (`number-of-shards`, `number-of-replicas`, `refresh-interval`). */
-    val indexSettings: ElasticsearchIndexSettings = ElasticsearchIndexSettings.DEFAULT,
 ) : Store(config) {
     /** The client of Wow's JSON: a state's numbers are read and written exactly; each request [operationTimeout]. */
     val client: ElasticsearchAsyncClient by lazy { client(restClient, operationTimeout) }
@@ -369,15 +282,7 @@ internal class ElasticsearchStore(
     override val holdsLogs: Boolean get() = false
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
-        ElasticsearchSnapshotStore(
-            client,
-            names,
-            context,
-            ddl = config.ddl,
-            refresh = refresh,
-            store = name,
-            indexSettings = indexSettings,
-        )
+        ElasticsearchSnapshotStore(client, names, context, ddl = config.ddl, refresh = refresh, store = name)
             .let {
                 Opened.of(it) {
                     runBlocking { checkServerVersionOnce() }

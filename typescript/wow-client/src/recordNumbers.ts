@@ -14,6 +14,7 @@
 import {
   parseJson,
   textNumbersBy,
+  textNumbersMap,
   undeclaredNumbers,
   type TextNumbers,
 } from './exactJson.js';
@@ -33,15 +34,31 @@ export function recordNumbers(
 }
 
 /**
- * The marks of a command's result, wherever one is read: its `results` are the
- * service's own values, which the Manifest gives no schema. Its other numbers
- * are the framework's, which a `number` holds.
+ * The marks of a command's result, wherever one is read: its `results`, and
+ * the `extensions` a rejection gives, are the service's own values, which the
+ * Manifest gives no schema. Its other numbers are the framework's, which a
+ * `number` holds.
  */
-export const RESULT_NUMBERS: TextNumbers = { results: undeclaredNumbers };
+export const RESULT_NUMBERS: TextNumbers = {
+  results: undeclaredNumbers,
+  error: { extensions: undeclaredNumbers },
+};
 
-/** A problem's JSON text, the command's result it may carry read as an answered one. */
+/**
+ * The marks of a problem: the command's result it may carry is read as an
+ * answered one, and every member Wow does not name is an extension of the
+ * service's own (`Problem.extensions`).
+ */
+const PROBLEM_NUMBERS = textNumbersMap(undeclaredNumbers, {
+  status: {},
+  version: {},
+  violations: {},
+  result: RESULT_NUMBERS,
+});
+
+/** A problem's JSON text, read by its marks. */
 export function parseProblem(text: string): unknown {
-  return parseJson(text, { result: RESULT_NUMBERS });
+  return parseJson(text, PROBLEM_NUMBERS);
 }
 
 /**

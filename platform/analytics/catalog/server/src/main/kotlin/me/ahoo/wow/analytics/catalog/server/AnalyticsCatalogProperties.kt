@@ -81,7 +81,7 @@ class AnalyticsCatalogProperties(
         const val DEFAULT_CONNECTION: String = "default"
 
         @JvmField
-        val DEFAULT_REFRESH_INTERVAL: Duration = Duration.ofMinutes(2)
+        val DEFAULT_REFRESH_INTERVAL: Duration = Duration.ofSeconds(30)
         const val DEFAULT_RETENTION_DAYS: Long = 7
         const val DEFAULT_REFRESH_SECONDS: Long = 5
         const val DEFAULT_RECONCILE_MINUTES: Long = 5

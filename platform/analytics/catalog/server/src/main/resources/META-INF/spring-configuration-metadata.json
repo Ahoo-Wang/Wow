@@ -65,7 +65,7 @@
     "type" : "java.time.Duration",
     "description" : "How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
-    "defaultValue" : "PT2M"
+    "defaultValue" : "PT30S"
   }, {
     "name" : "wow.analytics.catalog.require-publication-approval",
     "type" : "java.lang.Boolean",

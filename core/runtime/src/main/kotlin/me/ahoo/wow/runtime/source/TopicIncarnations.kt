@@ -20,8 +20,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -31,8 +29,6 @@ import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import java.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The incarnations of one topic its subscriptions read ([PartitionedSource.incarnation]): a topic deleted and created
@@ -60,11 +56,6 @@ internal class TopicIncarnations(
     private val intake: Boolean = false,
     /** When an incarnation is recorded ([record]). */
     private val clock: Clock = Clock.systemUTC(),
-    /**
-     * How long [guarded] caches a matching incarnation check across concurrent/rapid partition starts before asking
-     * the source again; invalidated on any read/offsets failure or mismatch. Bounded reads always verify freshly.
-     */
-    private val incarnationCacheTtl: Duration = DEFAULT_INCARNATION_CACHE_TTL,
 ) {
     /** The checkpoints of [base] under no incarnation: those of a source that tells none, or told none then. */
     private val unnamed: CheckpointGroup = CheckpointGroup.of(base)
@@ -208,7 +199,7 @@ internal class TopicIncarnations(
      * new incarnation: what it reads then is handled again in the new one, and nothing is lost.
      */
     fun guarded(source: PartitionedSource, incarnation: String?): PartitionedSource =
-        named(incarnation)?.let { Guarded(source, topic, AT_REFRESH, clock, incarnationCacheTtl) { it } } ?: source
+        named(incarnation)?.let { Guarded(source, topic, AT_REFRESH) { it } } ?: source
 
     /**
      * [source] guarded as [guarded] does, for an incarnation known only once [incarnation] answers it, which it is
@@ -217,7 +208,7 @@ internal class TopicIncarnations(
      * reader joins the new incarnation [joins], when it does.
      */
     fun guarded(source: PartitionedSource, joins: String, incarnation: suspend () -> String?): PartitionedSource =
-        Guarded(source, topic, joins, clock, incarnationCacheTtl, incarnation)
+        Guarded(source, topic, joins, incarnation)
 
     /**
      * What a join of [incarnation] tells of the checkpoints kept under the topic's other incarnations
@@ -242,106 +233,48 @@ internal class TopicIncarnations(
         private val source: PartitionedSource,
         private val topic: String,
         private val joins: String,
-        private val clock: Clock,
-        private val cacheTtl: Duration,
         private val incarnation: suspend () -> String?,
     ) : PartitionedSource by source {
-        private class Cached(val incarnation: String, val atMillis: Long)
-
-        private val checkLock = Mutex()
-
-        @Volatile
-        private var cached: Cached? = null
-
-        private fun isFresh(joined: String): Boolean {
-            if (!cacheTtl.isPositive()) return false
-            val hit = cached ?: return false
-            if (hit.incarnation != joined) return false
-            val age = clock.millis() - hit.atMillis
-            return age >= 0L && age < cacheTtl.inWholeMilliseconds
-        }
-
-        private fun invalidate(topic: String) {
-            if (topic == this.topic) {
-                cached = null
-            }
-        }
-
-        private suspend fun check(topic: String, fresh: Boolean = false) {
+        private suspend fun check(topic: String) {
             if (topic != this.topic) return
             val joined = named(incarnation()) ?: return
-            if (!fresh && isFresh(joined)) return
-            checkLock.withLock {
-                if (!fresh && isFresh(joined)) return
-                val current = named(source.incarnation(topic))
-                if (current != joined) {
-                    cached = null
-                    throw TopicIncarnationException(topic, joined, current, joins)
-                }
-                if (cacheTtl.isPositive()) {
-                    cached = Cached(current, clock.millis())
-                }
+            val current = named(source.incarnation(topic))
+            if (current != joined) {
+                throw TopicIncarnationException(topic, joined, current, joins)
             }
         }
 
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             check(topic)
-            try {
-                emitAll(source.read(topic, partition, from))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                invalidate(topic)
-                throw failure
-            }
+            emitAll(source.read(topic, partition, from))
         }
 
         override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-            check(topic, fresh = true)
+            check(topic)
             try {
                 emitAll(source.read(topic, partition, from, until))
             } catch (aborted: CancellationException) {
                 if (currentCoroutineContext().isActive) {
-                    check(topic, fresh = true)
+                    check(topic)
                 }
                 throw aborted
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                invalidate(topic)
-                throw failure
             }
-            check(topic, fresh = true)
+            check(topic)
         }
 
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
             check(topic)
-            return try {
-                source.offsets(topic, partition)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                invalidate(topic)
-                throw failure
-            }
+            return source.offsets(topic, partition)
         }
 
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             check(topic)
-            return try {
-                source.offsets(topic, partitions)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                invalidate(topic)
-                throw failure
-            }
+            return source.offsets(topic, partitions)
         }
     }
 
     companion object {
         private val logger = KotlinLogging.logger {}
-
-        /** Default TTL for cached matching incarnation checks across partition starts and rejoins. */
-        internal val DEFAULT_INCARNATION_CACHE_TTL: Duration = 5.seconds
 
         /**
          * [incarnation] as a name, null for none: a source never answers a blank one

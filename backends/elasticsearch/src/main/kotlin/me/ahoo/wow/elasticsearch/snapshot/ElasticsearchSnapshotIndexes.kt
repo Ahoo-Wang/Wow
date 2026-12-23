@@ -14,7 +14,6 @@
 package me.ahoo.wow.elasticsearch.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.elasticsearch.ElasticsearchIndexSettings
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
@@ -36,8 +35,6 @@ internal class ElasticsearchSnapshotIndexes(
     private val ddl: Ddl,
     /** The store's configured name, which its warnings name. */
     private val store: String,
-    /** Settings for the snapshot table registry (never inherits data `number-of-shards`). */
-    private val tableSettings: ElasticsearchIndexSettings = ElasticsearchIndexSettings.DEFAULT,
     /** Whether [aggregate]'s table has a record, read when its index is missing: true records it removed. */
     private val removedUnder: suspend (aggregate: String) -> Boolean,
 ) {
@@ -115,7 +112,6 @@ internal class ElasticsearchSnapshotIndexes(
                 ElasticsearchSnapshotTables.TABLE_FORMAT,
                 ElasticsearchSnapshotTables.TABLE_DEFINITION,
                 ddl,
-                settings = tableSettings,
             )
             tablesEnsured = true
         }

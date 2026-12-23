@@ -233,7 +233,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
             if (receipts in topicSubscriptions) {
                 requirements += TopicRequirement(
                     receipts,
-                    minOf(DEFAULT_RECEIPTS_PARTITIONS, partitions),
+                    partitions,
                     TopicRequirement.Count.ANY,
                     "the receipts topic of context ${context.context}",
                 )
@@ -263,13 +263,5 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 }
         }
         return requirements.distinctBy { it.topic }
-    }
-
-    internal companion object {
-        /**
-         * Default partition cap when auto-creating a context's receipts topic: receipts route by broker key
-         * (`Count.ANY`), so they do not need to mirror a 64-partition event log.
-         */
-        const val DEFAULT_RECEIPTS_PARTITIONS: Int = 4
     }
 }

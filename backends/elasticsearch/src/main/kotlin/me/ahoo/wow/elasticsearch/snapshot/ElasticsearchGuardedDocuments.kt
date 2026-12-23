@@ -20,7 +20,6 @@ import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.GetRequest
 import co.elastic.clients.elasticsearch.core.IndexRequest
 import co.elastic.clients.elasticsearch.core.MgetRequest
-import co.elastic.clients.elasticsearch.core.mget.MultiGetOperation
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.whenShardReady
@@ -41,17 +40,12 @@ internal class ElasticsearchGuardedDocuments(
      * Reads the document [id] of [index] in real time, lets [decide] choose, and writes what it chose guarded by the
      * read ([Stored.seqNo]); a write another one beat is read and decided again. The decision's result.
      */
-    suspend fun decide(
-        index: String,
-        id: String,
-        refresh: Refresh = this.refresh,
-        decide: (Stored?) -> Decision,
-    ): Boolean {
+    suspend fun decide(index: String, id: String, decide: (Stored?) -> Decision): Boolean {
         repeat(ElasticsearchSnapshotStore.MAX_ATTEMPTS) {
             val stored = read(index, id)
             when (val decision = decide(stored)) {
                 is Decision.Keep -> return decision.result
-                is Decision.Write -> if (write(index, id, decision.document, stored, refresh)) return decision.result
+                is Decision.Write -> if (write(index, id, decision.document, stored)) return decision.result
             }
         }
         throw IllegalStateException(
@@ -80,21 +74,10 @@ internal class ElasticsearchGuardedDocuments(
     }
 
     /** Writes [document] in place of [stored], or creates it when [stored] is null; false when another write beat it. */
-    suspend fun write(
-        index: String,
-        id: String,
-        document: ObjectNode,
-        stored: Stored?,
-        refresh: Refresh = this.refresh,
-    ): Boolean = whenShardReady { writeNow(index, id, document, stored, refresh) }
+    suspend fun write(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean =
+        whenShardReady { writeNow(index, id, document, stored) }
 
-    private suspend fun writeNow(
-        index: String,
-        id: String,
-        document: ObjectNode,
-        stored: Stored?,
-        refresh: Refresh,
-    ): Boolean {
+    private suspend fun writeNow(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean {
         val request = IndexRequest.of<ObjectNode> { request ->
             request.index(index).requireAlias(true).id(id).document(document).refresh(refresh)
             if (stored == null) {
@@ -125,35 +108,26 @@ internal class ElasticsearchGuardedDocuments(
     }
 
     /**
-     * Reads [docs] (pairs of index alias and document id) in real time with one multi-index `_mget` request, optionally
-     * limiting `_source` to [sourceIncludes]; a document the request could not read is read alone.
+     * Reads the documents [ids] of [index] in real time with one request, each as [read] does; a document the request
+     * could not read is read alone.
      */
-    suspend fun readAll(
-        docs: List<Pair<String, String>>,
-        sourceIncludes: List<String>? = null,
-    ): List<Stored?> {
-        val request = MgetRequest.of { req ->
-            req.realtime(true)
-                .docs(docs.map { (index, id) -> MultiGetOperation.of { it.index(index).id(id) } })
-            sourceIncludes?.let(req::sourceIncludes)
-            req
-        }
-        val items = whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
-        return items.mapIndexed { at, item ->
+    suspend fun readAll(index: String, ids: List<String>): List<Stored?> {
+        val request = MgetRequest.of { it.index(index).ids(ids).realtime(true) }
+        val docs = whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
+        return docs.mapIndexed { at, item ->
             if (item.isResult) {
                 val result = item.result()
                 if (result.found()) {
                     Stored(
                         checkNotNull(result.source()),
                         checkNotNull(result.seqNo()),
-                        checkNotNull(result.primaryTerm()),
+                        checkNotNull(result.primaryTerm())
                     )
                 } else {
                     null
                 }
             } else {
-                val (index, id) = docs[at]
-                read(index, id)
+                read(index, ids[at])
             }
         }
     }

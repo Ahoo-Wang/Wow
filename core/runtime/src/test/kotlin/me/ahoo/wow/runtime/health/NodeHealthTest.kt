@@ -19,22 +19,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
-import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
-import me.ahoo.wow.kernel.memory.InMemoryEventLog
-import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
-import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.node.BackendFactory
-import me.ahoo.wow.runtime.node.LogGroupBackends
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.PlacedStores
-import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
-import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -327,112 +318,5 @@ class NodeHealthTest : NodeHealthFixtures() {
         ).forEach { options ->
             org.junit.jupiter.api.assertThrows<IllegalArgumentException> { options() }
         }
-    }
-
-    @Test
-    fun `a healthy sampled log should skip redundant head(0) probes while a failing or idle log still probes`(): Unit =
-        runBlocking {
-            val singleHeadCalls = AtomicInteger()
-            val partitionHeads = Array(PARTITIONS) { AtomicInteger() }
-            val countingLog = object : EventLog by log {
-                override suspend fun head(partition: Int): Long? {
-                    singleHeadCalls.incrementAndGet()
-                    return try {
-                        log.head(partition)
-                    } finally {
-                        partitionHeads[partition].incrementAndGet()
-                    }
-                }
-            }
-            val node = node(
-                options = fastNodeOptions().copyWith(handoff = HandoffOptions(probeInterval = 1.minutes)),
-                backends = BackendFactory { backends.backends(it).copyWith(log = countingLog) },
-            )
-            val health = health(node, HealthOptions(storeDownAfter = Duration.ZERO))
-            node.start()
-            // Each partition makes two startup head(partition) reads: PartitionRunner.open() and HandoffLog
-            // Reason.START. Wait for both to finish (after incrementing singleHeadCalls) and for every partition's
-            // subscription positions to register before resetting the counter.
-            eventually {
-                health.readiness().status == HealthStatus.UP &&
-                    partitionHeads.all { it.get() >= 2 } &&
-                    node.context(BANK).logGroups.single().subscriptions.positions()
-                        .mapTo(HashSet()) { it.partition }.size == PARTITIONS
-            }
-
-            // Reset after startup partition-opening head reads.
-            singleHeadCalls.set(0)
-            // Healthy sample: NodeSampler.heads() already proved the log healthy -> zero redundant head(0) calls!
-            health.sample()
-            health.sample()
-            singleHeadCalls.get().assert().isZero()
-            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
-
-            // Failing log: NodeSampler reports unreadHeads -> NodeHealth probes head(0) and marks store DOWN.
-            log.down = true
-            health.sample()
-            singleHeadCalls.get().assert().isEqualTo(1)
-            health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
-            log.down = false
-            health.sample()
-            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
-        }
-
-    @Test
-    fun `a secondary log group whose sampler read failed still probes head(0)`(): Unit = runBlocking {
-        val secondaryFlaky = FlakyLog(InMemoryEventLog(PARTITIONS))
-        val secondaryHeads = AtomicInteger()
-        val partitionHeads = Array(PARTITIONS) { AtomicInteger() }
-        val countingSecondary = object : EventLog by secondaryFlaky {
-            override suspend fun head(partition: Int): Long? {
-                secondaryHeads.incrementAndGet()
-                return try {
-                    secondaryFlaky.head(partition)
-                } finally {
-                    partitionHeads[partition].incrementAndGet()
-                }
-            }
-        }
-        val accountType = AggregateType(BANK, "account")
-        val node = node(
-            options = fastNodeOptions().copyWith(handoff = HandoffOptions(probeInterval = 1.minutes)),
-            backends = BackendFactory {
-                backends.backends(it).copyWith(
-                    groups = listOf(
-                        LogGroupBackends(
-                            store = "secondary",
-                            types = setOf(accountType),
-                            log = countingSecondary,
-                            checkpoints = InMemoryCheckpointStore(),
-                            ledger = InMemoryFailureLedger(),
-                        ),
-                    ),
-                )
-            },
-        )
-        val health = health(node, HealthOptions(storeDownAfter = Duration.ZERO))
-        node.start()
-        // Wait for both PartitionRunner.open() and HandoffLog Reason.START head(partition) reads on every partition
-        // and for subscription positions to register before resetting the counter.
-        eventually {
-            health.readiness().status == HealthStatus.UP &&
-                partitionHeads.all { it.get() >= 2 } &&
-                node.context(BANK).logGroups.last().subscriptions.positions()
-                    .mapTo(HashSet()) { it.partition }.size == PARTITIONS
-        }
-
-        // Healthy: NodeSampler already proved the secondary log healthy -> zero redundant head(0) calls.
-        secondaryHeads.set(0)
-        health.sample()
-        secondaryHeads.get().assert().isZero()
-
-        // Secondary log hangs/fails: unreadHeads includes the secondary group -> NodeHealth probes head(0).
-        secondaryFlaky.down = true
-        health.sample()
-        secondaryHeads.get().assert().isEqualTo(1)
-        health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
-        secondaryFlaky.down = false
-        health.sample()
-        health.readiness().status.assert().isEqualTo(HealthStatus.UP)
     }
 }
