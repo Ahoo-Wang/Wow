@@ -206,7 +206,17 @@ class TopicSubscriptions internal constructor(
     val group: LeaseGroup = topicGroup(service, topic)
 
     /** The topic's incarnations: each one's checkpoint group, and the guard of its reads. */
-    private val incarnations = TopicIncarnations(topic, group, checkpoints, clock = clock)
+    private val incarnations = TopicIncarnations(
+        topic,
+        group,
+        checkpoints,
+        clock = clock,
+        incarnationCacheTtl = if (partitionRefreshInterval.isFinite()) {
+            minOf(partitionRefreshInterval, TopicIncarnations.DEFAULT_INCARNATION_CACHE_TTL)
+        } else {
+            TopicIncarnations.DEFAULT_INCARNATION_CACHE_TTL
+        },
+    )
 
     val subscriptions: List<Subscription> = subscriptions.toList()
 

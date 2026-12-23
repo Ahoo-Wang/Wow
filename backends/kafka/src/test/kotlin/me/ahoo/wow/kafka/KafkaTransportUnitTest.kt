@@ -39,6 +39,8 @@ import org.apache.kafka.clients.producer.MockProducer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.PartitionInfo
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.DisconnectException
+import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.header.internals.RecordHeader
 import org.apache.kafka.common.header.internals.RecordHeaders
@@ -567,6 +569,94 @@ class KafkaTransportUnitTest {
                 ) % 3,
             )
             assertThrows<IllegalStateException> { runBlocking { source.partitionOf("unknown", key) } }
+            source.close()
+        }
+
+    @Test
+    fun `a shared consumer should retry transient retriable errors in place without closing or re-seeking`(): Unit =
+        runBlocking {
+            val sought = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun seek(partition: TopicPartition, offset: Long) {
+                    sought.merge(partition.partition(), 1, Int::plus)
+                    super.seek(partition, offset)
+                }
+            }
+            val zero = TopicPartition(topic, 0)
+            mock.updateBeginningOffsets(mapOf(zero to 0L))
+            mock.updateEndOffsets(mapOf(zero to 1L))
+            var made = 0
+            val shared = SharedTopicConsumer(
+                topic,
+                {
+                    made++
+                    mock
+                },
+                pollTimeout = 1.milliseconds,
+                dispatcher = Dispatchers.IO,
+                maxRetriableFailures = 3,
+                retryBackoff = 1.milliseconds,
+                maxRetryBackoff = 2.milliseconds,
+            )
+            val reader = checkNotNull(shared.join(0, 0L))
+            eventually { mock.assignment() == setOf(zero) }
+            // Two transient retriable failures (below threshold 3) are retried in place on the same consumer.
+            mock.schedulePollTask { mock.setPollException(TimeoutException("transient broker timeout")) }
+            mock.schedulePollTask { mock.setPollException(DisconnectException("transient disconnect")) }
+            mock.schedulePollTask { mock.addRecord(record(0, "recovered")) }
+            val received = withTimeout(10.seconds) { reader.channel.receive() }
+            String(received.value).assert().isEqualTo("recovered")
+            made.assert().isEqualTo(1)
+            mock.closed().assert().isFalse()
+            sought.assert().isEqualTo(mapOf(0 to 1))
+            // Exceeding the consecutive retriable threshold tears down the session and fails the reader.
+            repeat(3) {
+                mock.schedulePollTask { mock.setPollException(TimeoutException("persistent outage")) }
+            }
+            val failure = withTimeout(10.seconds) {
+                runCatching { reader.channel.receive() }.exceptionOrNull()
+            }
+            failure.assert().isNotNull()
+            eventually { mock.closed() }
+            shared.close()
+        }
+
+    @Test
+    fun `concurrent offsets lookups on the metadata consumer should coalesce into a batched assign and lookup`(): Unit =
+        runBlocking {
+            val gate = CountDownLatch(1)
+            val firstStarted = CountDownLatch(1)
+            val assignCalls = java.util.concurrent.atomic.AtomicInteger()
+            val maxBatchSize = java.util.concurrent.atomic.AtomicInteger()
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun assign(partitions: Collection<TopicPartition>) {
+                    assignCalls.incrementAndGet()
+                    maxBatchSize.accumulateAndGet(partitions.size, ::maxOf)
+                    super.assign(partitions)
+                    if (assignCalls.get() == 1) {
+                        firstStarted.countDown()
+                        gate.await()
+                    }
+                }
+            }
+            val partitions = (0 until 8).map { TopicPartition(topic, it) }
+            mock.updateBeginningOffsets(partitions.associateWith { it.partition().toLong() })
+            mock.updateEndOffsets(partitions.associateWith { it.partition().toLong() + 10L })
+            val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
+            // First call holds the metadata consumer while 7 more calls queue concurrently behind it.
+            val first = async(Dispatchers.Default) { source.offsets(topic, 0) }
+            withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { firstStarted.await() } }
+            val rest = (1 until 8).map { partition -> async(Dispatchers.Default) { source.offsets(topic, partition) } }
+            // Give the 7 callers time to register in the pending batch before releasing the first RPC.
+            delay(30)
+            gate.countDown()
+            val results = listOf(first.await()) + rest.map { it.await() }
+            results.forEachIndexed { index, offsets ->
+                offsets.assert().isEqualTo(PartitionOffsets.of(index.toLong(), index.toLong() + 10L))
+            }
+            // All 8 calls should have completed in far fewer than 8 assign RPCs, with a multi-partition batch.
+            assignCalls.get().assert().isLessThanOrEqualTo(3)
+            maxBatchSize.get().assert().isGreaterThan(1)
             source.close()
         }
 }

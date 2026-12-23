@@ -50,6 +50,7 @@ import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -96,12 +97,16 @@ class LedgerPublishing @InternalWowApi constructor(
  *   a tenant's own.
  * - **When**: at once when an entry parks or spends its retries (the node's [ParkedNotifier]), and when an operator's
  *   ledger command acts on one ([parked], [resolved]); and on every [scan], every [LedgerPublishing.interval], the
- *   reconciliation loop: every entry whose partition this node runs ([ParkedOps.owns]) is published again, and an entry
- *   this node published that has since left the ledger, not to another owner, is published as resolved. A record that
- *   is lost (the broker down, the node killed) is so published again; one entry's failure does not stop the others. A
- *   resolution whose send failed is kept in memory as it was and sent again by each scan of this node, whether or
- *   not it still runs the partition, until it is delivered, the aggregate is published parked again first, or the
- *   node stops.
+ *   reconciliation loop: every entry whose partition this node runs ([ParkedOps.owns]) that changed, was not
+ *   delivered yet, has a pending operator answer, or is due for periodic drift reconciliation
+ *   ([DEFAULT_DRIFT_RECONCILE_INTERVAL]) is published, and an entry this node published that has since left the
+ *   ledger, not to another owner, is published as resolved. Unchanged entries already delivered are skipped between
+ *   drift reconciliations, avoiding repeated redundant writes to `wow.ops.commands`, and delivery marks are cleared
+ *   whenever ops availability transitions back to open so recovery after a broker or ops reset stays intact. A record
+ *   that is lost (the broker down, the node killed) is so published again; one entry's failure does not stop the
+ *   others. A resolution whose send failed is kept in memory as it was and sent again by each scan of this node,
+ *   whether or not it still runs the partition, until it is delivered, the aggregate is published parked again first,
+ *   or the node stops.
  * - **Idempotence**: a record's request id is deterministic: a digest of the entry's ops id and its content, and of
  *   when this node first saw that content, so a record sent twice is one request to the ops aggregate, while an entry
  *   that comes back to an earlier content (an operator's request taken, say) is a new request. The ops aggregate
@@ -131,6 +136,8 @@ class LedgerPublisher internal constructor(
     private val available: (suspend () -> Boolean)? = null,
     /** How often [available] is asked. */
     private val availability: Duration = options.interval,
+    /** How often an unchanged delivered entry is re-published as a slow drift reconciliation. */
+    private val driftReconcileInterval: Duration = DEFAULT_DRIFT_RECONCILE_INTERVAL,
 ) {
     private val lock = Mutex()
 
@@ -154,7 +161,13 @@ class LedgerPublisher internal constructor(
     @Volatile
     private var loop: Job? = null
 
-    private class Observed(val record: LedgerEntry, val at: Long, var pendingAnswer: String? = null)
+    private class Observed(
+        val record: LedgerEntry,
+        val at: Long,
+        var delivered: Boolean = false,
+        var deliveredAt: Long = 0L,
+        var pendingAnswer: String? = null,
+    )
 
     /**
      * The resolutions whose send failed, by key, each as it was built: every scan sends them again, the same record
@@ -228,7 +241,7 @@ class LedgerPublisher internal constructor(
                     if (parked.owns(key.subscription, key.ref)) {
                         seen += key
                         if (!acting.containsKey(key)) {
-                            publishParked(view)
+                            publishParked(view, fromScan = true)
                         }
                     }
                 }
@@ -301,6 +314,8 @@ class LedgerPublisher internal constructor(
         open = now
         if (now) {
             logger.info { "${options.context} takes the failure ledger now: $service publishes it (the ops publication)." }
+            // Reset delivery tracking on false -> true so every currently parked entry re-syncs after ops returns.
+            lock.withLock { published.values.forEach { it.delivered = false } }
             try {
                 scan()
             } catch (cancelled: CancellationException) {
@@ -313,7 +328,7 @@ class LedgerPublisher internal constructor(
         }
     }
 
-    private suspend fun publishParked(view: ParkedView, answering: String? = null) {
+    private suspend fun publishParked(view: ParkedView, answering: String? = null, fromScan: Boolean = false) {
         val entry = view.entry
         val key = ParkedKey(view.id, entry.ref)
         val now = clock.millis()
@@ -347,16 +362,30 @@ class LedgerPublisher internal constructor(
         val unchanged = published[key]?.takeIf { it.record == content }
         val observed = unchanged ?: Observed(content, now)
         published[key] = observed
-        // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
         // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
         val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
+        if (fromScan && shouldSkipUnchanged(unchanged, effectiveAnswer, now)) {
+            return
+        }
         val answer = if (effectiveAnswer != null) "\nanswering:$effectiveAnswer" else ""
         // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
         val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
         val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
+        observed.delivered = sent
+        if (sent) {
+            observed.deliveredAt = now
+        }
         if (effectiveAnswer != null) {
             observed.pendingAnswer = if (sent) null else effectiveAnswer
         }
+    }
+
+    private fun shouldSkipUnchanged(unchanged: Observed?, effectiveAnswer: String?, now: Long): Boolean {
+        if (unchanged == null || !unchanged.delivered || effectiveAnswer != null) {
+            return false
+        }
+        val elapsed = now - unchanged.deliveredAt
+        return elapsed >= 0L && elapsed < driftReconcileInterval.inWholeMilliseconds
     }
 
     private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, outcome: String) {
@@ -419,6 +448,9 @@ class LedgerPublisher internal constructor(
         /** The operator of the records: the ledger, a framework component. */
         @JvmField
         val OPERATOR: Operator = Operator.system("ledger")
+
+        /** How often an unchanged delivered entry is re-published to heal broker or ops resets. */
+        val DEFAULT_DRIFT_RECONCILE_INTERVAL: Duration = 1.hours
 
         private val logger = KotlinLogging.logger {}
     }

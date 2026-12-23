@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -29,9 +30,12 @@ import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.RetriableException
 import org.apache.kafka.common.errors.WakeupException
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 /**
@@ -66,6 +70,9 @@ internal class SharedTopicConsumer(
     dispatcher: CoroutineDispatcher,
     private val buffer: Int = DEFAULT_BUFFER,
     private val gaps: OffsetGaps = OffsetGaps(),
+    private val maxRetriableFailures: Int = DEFAULT_MAX_RETRIABLE_FAILURES,
+    private val retryBackoff: Duration = DEFAULT_RETRY_BACKOFF,
+    private val maxRetryBackoff: Duration = DEFAULT_MAX_RETRY_BACKOFF,
 ) : AutoCloseable {
     private val scope = CoroutineScope(dispatcher + SupervisorJob())
 
@@ -164,38 +171,10 @@ internal class SharedTopicConsumer(
     @Suppress("TooGenericExceptionCaught") // Whatever the consumer throws ends every read, which reads again.
     private suspend fun run(session: Session) {
         var consumer: Consumer<String, ByteArray>? = null
-        val assigned = HashMap<Int, Reader>()
-        // Whether the assignment is to be applied again: a wakeup interrupted it.
-        var reassigning = false
         try {
             consumer = consumers()
             synchronized(lock) { session.consumer = consumer }
-            while (true) {
-                val changed = synchronized(lock) {
-                    if (this.session !== session) {
-                        return
-                    }
-                    session.changes.toList().also { session.changes.clear() }
-                }
-                try {
-                    if (changed.isNotEmpty() || reassigning) {
-                        reassigning = true
-                        reassign(consumer, assigned, changed)
-                        reassigning = false
-                    }
-                    deliver(poll(consumer, session), assigned)
-                    flush(consumer, assigned)
-                } catch (_: WakeupException) {
-                    // Another join or leave woke the consumer: the next round applies it.
-                } catch (outOfRange: OffsetOutOfRangeException) {
-                    if (!placeOutOfRange(consumer, assigned, outOfRange)) {
-                        reassigning = true
-                    }
-                }
-                if (endedEmpty(session)) {
-                    return
-                }
-            }
+            pollLoop(session, consumer)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -211,6 +190,39 @@ internal class SharedTopicConsumer(
         }
     }
 
+    private suspend fun pollLoop(session: Session, consumer: Consumer<String, ByteArray>) {
+        val assigned = HashMap<Int, Reader>()
+        var reassigning = false
+        var consecutiveRetriable = 0
+        while (true) {
+            val changed = drainChanges(session) ?: return
+            try {
+                if (changed.isNotEmpty() || reassigning) {
+                    reassigning = true
+                    applyChanges(consumer, session, assigned, changed)
+                    reassigning = false
+                }
+                deliver(poll(consumer, session), assigned)
+                flush(consumer, assigned)
+                consecutiveRetriable = 0
+            } catch (_: WakeupException) {
+                // Another join or leave woke the consumer: the next round applies it.
+            } catch (outOfRange: OffsetOutOfRangeException) {
+                if (!placeOutOfRange(consumer, assigned, outOfRange)) {
+                    reassigning = true
+                }
+            } catch (retriable: RetriableException) {
+                consecutiveRetriable++
+                if (!backoffRetriable(session, consecutiveRetriable, retriable)) {
+                    return
+                }
+            }
+            if (endedEmpty(session)) {
+                return
+            }
+        }
+    }
+
     /** Ends [session], if it is still the current one: every joined reader fails with [failure]. */
     private fun end(session: Session, failure: Throwable) = synchronized(lock) {
         if (this.session === session) {
@@ -218,6 +230,63 @@ internal class SharedTopicConsumer(
             readers.clear()
             this.session = null
         }
+    }
+
+    /** Drains pending joins/leaves for [session], or returns null once [session] is no longer current. */
+    private fun drainChanges(session: Session): List<Reader>? = synchronized(lock) {
+        if (this.session !== session) {
+            null
+        } else {
+            session.changes.toList().also { session.changes.clear() }
+        }
+    }
+
+    /**
+     * Applies [initial] and any additional joins/leaves that arrived while assigning or placing, batching them before
+     * the consumer enters [poll].
+     */
+    private fun applyChanges(
+        consumer: Consumer<String, ByteArray>,
+        session: Session,
+        assigned: HashMap<Int, Reader>,
+        initial: List<Reader>,
+    ) {
+        var pending = initial
+        while (true) {
+            reassign(consumer, assigned, pending)
+            val more = drainChanges(session)
+            if (more.isNullOrEmpty()) {
+                return
+            }
+            pending = more
+        }
+    }
+
+    /**
+     * Retries [retriable] in place with bounded backoff while [failures] stays below [maxRetriableFailures],
+     * rethrowing once the threshold is reached. Returns false when [session] ended while waiting.
+     */
+    private suspend fun backoffRetriable(session: Session, failures: Int, retriable: RetriableException): Boolean {
+        if (failures >= maxRetriableFailures) {
+            throw retriable
+        }
+        val wait = retriableBackoff(failures)
+        logger.warn(
+            "The consumer of {} met a transient failure ({}/{}); retrying in {} without closing its tails.",
+            topic,
+            failures,
+            maxRetriableFailures,
+            wait,
+            retriable,
+        )
+        delay(wait)
+        return synchronized(lock) { this.session === session }
+    }
+
+    /** Bounded exponential backoff for transient [RetriableException]s. */
+    private fun retriableBackoff(failures: Int): Duration {
+        val shift = (failures - 1).coerceAtMost(MAX_BACKOFF_SHIFT)
+        return (retryBackoff * (1 shl shift)).coerceAtMost(maxRetryBackoff)
     }
 
     /**
@@ -397,6 +466,10 @@ internal class SharedTopicConsumer(
 
     private companion object {
         const val DEFAULT_BUFFER = 1_024
+        const val DEFAULT_MAX_RETRIABLE_FAILURES = 5
+        const val MAX_BACKOFF_SHIFT = 4
+        val DEFAULT_RETRY_BACKOFF: Duration = 200.milliseconds
+        val DEFAULT_MAX_RETRY_BACKOFF: Duration = 2.seconds
         val logger = LoggerFactory.getLogger(SharedTopicConsumer::class.java)
     }
 }
