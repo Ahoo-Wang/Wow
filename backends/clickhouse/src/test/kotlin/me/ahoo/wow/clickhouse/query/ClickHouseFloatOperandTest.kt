@@ -28,9 +28,10 @@ import java.math.BigInteger
 
 /**
  * A number operand of a `Float32` or `Float64` column (a dataset's, which the schema reads as a decimal field) is bound
- * as the double the column compares it as, never its every digit written out: `1e-1000000` would have been a string of a
- * million characters, `1e-500000000` half a gigabyte (#7070). One past a double's range, or a nonzero one that rounds
- * to zero, is refused, since the column holds neither.
+ * as the bits of the float the column compares it as: ClickHouse reads the text of some floats as the one beside
+ * (#10805). It is never its every digit written out either: `1e-1000000` would have been a string of a million
+ * characters, `1e-500000000` half a gigabyte (#7070). One past a double's range, or a nonzero one that rounds to zero,
+ * is refused, since the column holds neither.
  */
 class ClickHouseFloatOperandTest {
     private val parameters = SqlParameters()
@@ -42,21 +43,37 @@ class ClickHouseFloatOperandTest {
     private val float = TypedColumn(ClickHouseColumn("c", "Float64"))
 
     @Test
-    fun `a number of a float column is bound as its double`() {
-        compiler.bind(float, BigDecimal("2.50")).assert().isEqualTo("{p0:Float64}")
-        compiler.bind(float, 5L).assert().isEqualTo("{p1:Float64}")
-        compiler.bind(float, BigDecimal.ZERO.setScale(3)).assert().isEqualTo("{p2:Float64}")
-        compiler.bind(float, BigInteger.TWO).assert().isEqualTo("{p3:Float64}")
-        // An operand that is no number is bound as its text, as before.
-        compiler.bind(float, "2.5").assert().isEqualTo("{p4:Float64}")
-        parameters.statement("").parameters.values.toList().assert().containsExactly("2.5", "5.0", "0.0", "2.0", "2.5")
+    fun `a number of a float column is bound by the bits of its double`() {
+        compiler.bind(float, BigDecimal("2.50")).assert().isEqualTo("reinterpretAsFloat64({p0:UInt64})")
+        compiler.bind(float, 5L)
+        compiler.bind(float, BigDecimal.ZERO.setScale(3))
+        compiler.bind(float, BigInteger.TWO)
+        // A cursor position past a long is its text.
+        compiler.bind(float, "123456789012345670000")
+        compiler.bind(float, -20.0 / 7)
+        bound().map { Double.fromBits(it.toULong().toLong()) }.assert()
+            .containsExactly(2.5, 5.0, 0.0, 2.0, 1.2345678901234567e20, -20.0 / 7)
     }
+
+    @Test
+    fun `a number of a 32-bit float column is bound by the bits of the float nearest it`() {
+        val single = TypedColumn(ClickHouseColumn("c", "Nullable(Float32)"))
+        compiler.bind(single, 0.1).assert().isEqualTo("reinterpretAsFloat32({p0:UInt32})")
+        // The one float whose shortest text, read as a double, narrows to the float beside it.
+        compiler.bind(single, 7.038531e-26)
+        compiler.bind(single, -12.0 / 7)
+        bound().map { Float.fromBits(it.toUInt().toInt()) }.assert().containsExactly(0.1f, 7.038531e-26f, -12f / 7)
+    }
+
+    private fun bound(): List<String> = parameters.statement("").parameters.values.map(Any::toString)
 
     @Test
     fun `a number no double holds is refused, not written out`() {
         assertThrows<QuerySchemaValidationException> { compiler.bind(float, BigDecimal("1e-1000000")) }
         assertThrows<QuerySchemaValidationException> { compiler.bind(float, BigDecimal("1e400")) }
-        // A subnormal double, which ClickHouse reads as zero (#7009).
+        // A subnormal double, which the shards of a distributed table do not read (#7009).
         assertThrows<QuerySchemaValidationException> { compiler.bind(float, BigDecimal("1e-310")) }
+        // A cursor's position that is no number.
+        assertThrows<QuerySchemaValidationException> { compiler.bind(float, "abc") }
     }
 }
