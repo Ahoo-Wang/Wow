@@ -39,6 +39,11 @@ import {
   waitFailureError,
   waitForRuntimeQueryOutcome,
 } from './wait.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { switchedTitle } from './withheldTitles.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
@@ -302,6 +307,11 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             switched.blockedBy === 'not_found' && binding.listViews
               ? binding.listViews().map(view => view.id)
               : [];
+          // A view the list lacks may exist all the same.
+          const gaps =
+            switched.blockedBy === 'not_found'
+              ? surfaceListingGaps(binding)
+              : undefined;
           const switchHint =
             switched.blockedBy === 'dirty'
               ? UNSAVED_WORK_HINT
@@ -315,7 +325,10 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           return toolError(code, switched.message, {
             blockedBy: switched.blockedBy,
             ...(availableViewIds.length > 0 ? { availableViewIds } : {}),
-            hint: switchHint,
+            ...(gaps ? viewListingFields(gaps) : {}),
+            hint: [switchHint, ...(gaps ? viewListingWarnings(gaps) : [])].join(
+              ' ',
+            ),
           });
         }
         return resolveJsonText(

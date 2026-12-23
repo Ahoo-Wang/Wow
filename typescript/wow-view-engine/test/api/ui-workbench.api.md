@@ -4920,6 +4920,7 @@ interface MountedSurfaceBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => Pick<ViewListState, 'status' | 'error' | 'cut'>;
 }
 
 // @public
