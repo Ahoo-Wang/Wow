@@ -439,7 +439,7 @@ export const dashboardMessages = {
   'dashboard.panel.view-undeclared':
     '“{definition}” has no view like the one this panel shows.',
   'dashboard.panel.opens-unknown':
-    "The view this panel was set to open in the workbench cannot be found in this application, so it opens the panel's own view.",
+    "The data the view this panel was set to open in the workbench reads is not served here now, so it opens the panel's own view.",
   'dashboard.panel.opens-undeclared':
     "“{definition}” has no view like the one this panel was set to open in the workbench, so it opens the panel's own view.",
   'dashboard.panel.opens-elsewhere':
