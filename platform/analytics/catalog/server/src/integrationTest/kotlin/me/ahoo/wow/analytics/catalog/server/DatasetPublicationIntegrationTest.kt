@@ -360,7 +360,7 @@ class DatasetPublicationIntegrationTest {
                 eventually("${table.name} served again") { answer(table).status == OK }
                 answer(table).json["list"].values().single()["value"].asString()
                     .assert().describedAs(table.name).isEqualTo(table.today)
-                // The new view gives the types its text gives: there is nothing more to publish.
+                // The new version records the types the table has now: there is nothing more to publish.
                 node.datasetCommand(table.id, "publish-dataset", "{}", Who.EDITOR).assertOk()
                 node.dataset(table.id)["state"]["versions"].size().assert().describedAs(table.name).isEqualTo(2)
             }
