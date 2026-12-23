@@ -21,10 +21,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
-import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.spi.json.WowJson
 
 /**
@@ -34,15 +33,13 @@ import me.ahoo.wow.spi.json.WowJson
  * needs `CREATE DATABASE`, `CREATE VIEW` and `DROP VIEW` on the datasets' database, and `SELECT` on the sources the
  * views read.
  */
-@OptIn(InternalWowApi::class)
 class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse {
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         execute("CREATE DATABASE IF NOT EXISTS ${quote(artifact.database)}")
         execute(artifact.ddl)
         val columns = columns(artifact.database, artifact.view)
-        // A hidden access column is read by a query node's access predicates, whatever its type, and never as a field.
         val unserved = columns.filterNot {
-            it.name.startsWith(DatasetAccess.HIDDEN_COLUMN_PREFIX) || ClickHouseDatasetColumns.servable(it.type)
+            DatasetCompiler.isHiddenAccess(it.name) || ClickHouseDatasetColumns.servable(it.type)
         }
         if (unserved.isNotEmpty()) {
             drop(artifact.database, listOf(artifact.view))

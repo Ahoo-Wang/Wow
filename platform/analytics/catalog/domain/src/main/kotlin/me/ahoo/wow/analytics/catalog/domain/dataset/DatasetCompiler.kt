@@ -77,6 +77,12 @@ object DatasetCompiler {
     private fun readable(part: String): String = part.lowercase().replace(UNSAFE, "_")
 
     /**
+     * Whether a view's [column] is one of its hidden access columns, which a query node tests its policies on: no field
+     * of a dataset, whose names never start as theirs do, and so of any type.
+     */
+    fun isHiddenAccess(column: String): Boolean = column.startsWith(DatasetBinder.HIDDEN_ACCESS_PREFIX)
+
+    /**
      * [version] of the dataset [name] of [context] from [definition], checked against the catalog's [sources] as they
      * are now ([DatasetBinder]), its view in [database]; with [approvedOnly], only of sources an approver approved.
      */

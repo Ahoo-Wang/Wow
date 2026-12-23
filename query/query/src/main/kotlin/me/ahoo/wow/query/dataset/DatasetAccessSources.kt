@@ -63,8 +63,8 @@ enum class DatasetAccessSourceRole {
 /**
  * Governed aggregate source participating in a wide-table dataset, carrying its join role, access mode, hidden
  * `__access_<a>_` column prefix and raw column name inlined in the compiled view, dependent exposed dataset columns,
- * and optional declarative Layer 1 [accessRule] IR for zero-RPC local evaluation. A view that rolls the source up has no
- * column of the raw name: the access records of a group's rows are in one of the prefix, `<prefix>_records`.
+ * and optional declarative Layer 1 [accessRule] IR for zero-RPC local evaluation. A view that rolls the source up has
+ * none of those columns: it holds the access records of a group's rows in one, `<prefix>_records`.
  */
 @Poko
 class QueryDatasetAccessSource @InternalWowApi constructor(
