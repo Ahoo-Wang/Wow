@@ -282,14 +282,14 @@ private fun notRunReason(job: String, runs: InstanceRuns): String {
         }
         if (held.isNotEmpty()) {
             append("${countOf(held, job, runs)} were not run, held by another run or an earlier tick, ")
-            append("which each names when it is run alone. ")
+            append("which may be doing their work and which each names when it is run alone. ")
         }
         runs.unavailable?.let {
             val rest = runs.instances.drop(runs.outcomes.size)
             append("${countOf(rest, job, runs)} were not run, a store being unavailable: ${it.removeSuffix(".")}. ")
         }
         if (held.isNotEmpty() || runs.unavailable != null) {
-            append("Run the missing ones alone, by `partition`: a run of the whole job runs the others again. ")
+            append("Run what is still missing alone, by `partition`: a run of the whole job runs the others again. ")
         }
     }
 }

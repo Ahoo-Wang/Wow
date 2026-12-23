@@ -51,6 +51,7 @@ import me.ahoo.wow.runtime.timer.ManualClaimLostException
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import java.time.Clock
@@ -326,6 +327,11 @@ class ScheduleOps internal constructor(
         val runs = HandlerRuns(bindings.size)
         var held = true
         var ran = false
+        fun failedBy(failure: Exception): InstanceOutcome {
+            logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
+            val reason = classification.reasonOf(failure)
+            return InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+        }
         val outcome = try {
             // Under the claim, renewed: no tick is sent after the check, however long its reads take.
             runner.underClaim(claim) {
@@ -343,10 +349,11 @@ class ScheduleOps internal constructor(
             InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (unavailable: StorageUnavailableException) {
+            // Out before the handlers ran it is no failure of the instance: that has not run.
+            if (ran) failedBy(unavailable) else throw unavailable
         } catch (failure: Exception) {
-            logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
-            val reason = classification.reasonOf(failure)
-            InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+            failedBy(failure)
         } finally {
             held = runner.release(claim, advance = false)
         }

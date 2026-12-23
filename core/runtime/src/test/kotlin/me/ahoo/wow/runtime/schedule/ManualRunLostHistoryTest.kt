@@ -60,7 +60,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * is out ends the run, whose answer keeps what the instances before it sent (#10353).
  */
 class ManualRunLostHistoryTest {
-    /** The log, but for the read of the streams of each of [broken]: each twice, or [failure]. */
+    /** The log, but for the read of the streams of each of [broken] from [failFrom] on: each twice, or [failure]. */
     private class BreakableLog(private val inner: EventLog) : EventLog by inner {
         @Volatile
         var broken: Set<AggregateRef> = emptySet()
@@ -68,8 +68,11 @@ class ManualRunLostHistoryTest {
         @Volatile
         var failure: Exception? = null
 
+        @Volatile
+        var failFrom: Int = 1
+
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
-            if (ref !in broken) return inner.read(ref, fromVersion, toVersion)
+            if (ref !in broken || fromVersion < failFrom) return inner.read(ref, fromVersion, toVersion)
             return flow {
                 failure?.let { throw it }
                 inner.read(ref, fromVersion, toVersion).collect { stream ->
@@ -160,6 +163,11 @@ class ManualRunLostHistoryTest {
         // No instance has run: the failure is the store's.
         log.broken = setOf(shards[0])
         ran.clear()
+        assertThrows<StorageUnavailableException> { node.run() }
+        ran.assert().isEmpty()
+
+        // Nor when its state was read and the look for the ticks before it fails.
+        log.failFrom = 2
         assertThrows<StorageUnavailableException> { node.run() }
         ran.assert().isEmpty()
 

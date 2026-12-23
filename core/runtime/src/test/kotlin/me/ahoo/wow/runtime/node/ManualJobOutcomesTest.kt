@@ -212,8 +212,10 @@ class ManualJobOutcomesTest {
     }
 
     private companion object {
-        const val HELD = "were not run, held by another run or an earlier tick, which each names when it is run alone."
-        const val ALONE = "Run the missing ones alone, by `partition`: a run of the whole job runs the others again."
+        const val HELD = "were not run, held by another run or an earlier tick, which may be doing their work and " +
+            "which each names when it is run alone."
+        const val ALONE = "Run what is still missing alone, by `partition`: a run of the whole job runs the others " +
+            "again."
         val REF = AggregateType("shop", "stock").ref("(0)", "s-1")
         val JOB_REF = ScheduleJobModel.refOf("shop", "pair")
     }
