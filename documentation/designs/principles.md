@@ -38,7 +38,7 @@
 
 ## 第一条　事实
 
-- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest`。缺▲ PostgreSQL 日志的追加不得用异步提交；写入途中把同步备库升为主库；MongoDB 上重试撞到还没到多数副本的同一请求。
+- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest`。缺▲ PostgreSQL 日志的追加不得用异步提交；写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
 - 〔只能追加〕没有代码改写或删除日志行，只有“现在谁能看”一栏除外。守 `EventLogAccessCases`。缺▲ 改写这一栏后其余不变；扫描后端的写语句。
   解：这一栏由事实算出，供授权用；提交时记下的归属才是事实。
 - 〔谁、何时、因何〕命令不论从哪来，提交里都有这三样，操作人是认定的那个。守 `KernelTest` `CommandGatewayTest`。缺▲ 每种来路与匿名各一例。
@@ -81,7 +81,7 @@
 
 ## 第六条　重建
 
-- 〔从事实重建〕快照、事件索引、数仓、投影与状态缓存，删掉后都能从日志重填，重填的结果以日志为准。守 `SnapshotRebuildSpec` `ClickHouseSinkGenerationTest`。缺 投影也跑“删掉、重填”；重填后比对内容，不只比 ID 与版本。
+- 〔从事实重建〕快照、事件索引、数仓、投影与状态缓存，删掉后都能从日志重填，重填的结果以日志为准。守 `SnapshotRebuildSpec` `ClickHouseSinkGenerationTest` `ElasticsearchSinkGenerationTest` `PostgresSnapshotTableRemovedTest`。缺 投影也跑“删掉、重填”；索引与数仓重填后比对内容。
   解：读别的上下文的，日志就是主题里还留着的那些；要追得更久，由发布方把保留期设长。
 - 〔必须能重建〕重建时命令照常提交，默认的等待照常返回。守 `SnapshotRebuildSpec`。缺▲ 新存储当副本填的过程中，用默认的等待发命令。
   解：把一个类型自己的快照换到从没用过的存储，分两步：先当副本填完，再切过去；默认的等待照常返回，说的是这样换。
@@ -92,9 +92,9 @@
 
 - 〔能查、能处理〕失败都落在答复、台账、健康检查或指标里，只有日志不算；要人处理的，必须落在台账或健康检查。撤销动作的失败、“已受理”之后的失败也一样。守 `FailureLedgerSpec` `SubscriptionParkingTest` `OpenApiAgreementTest`。缺▲ 扫描只记日志的 `catch`，例外写明另存在哪。
   解：“已受理”不等于落盘，节点断电会丢，这一级的含义里写明；节点没断电的失败，照样要留下。
-- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest`（报出那一半只断言有日志，要改）`StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest`。缺▲ 没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；日志以外的每种存储各恢复一次。
+- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest`（报出那一半只断言有日志，要改）`StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest`。缺▲ 没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；对不上的不等下次提交就重写；日志以外的每种存储各恢复一次。
   解：模型改了、还没重写到的快照是落后，不是对不上：命令不用它，查询可以用，但要标明。分不清哪些受影响，可以不启动。
-- 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest`。缺▲ `EventLogSpec` 里抽掉一条，导出也停下并说明；第一次读开头已被清掉的主题，照读并报出起点。见例外 1。
+- 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest`。缺▲ `EventLogSpec` 里抽掉一条；导出也遇到一次；第一次读开头已被清掉的主题，照读并报出起点。见例外 1。
   解：分区里缺一个序号，不知道属于谁，停住整个分区不算拖住别的聚合。从头读主题的，还留着的最早一条就是起点，不算断档，每个分区报一次；读过以后，没读到的被清掉了才是断档，用户写明才可越过。主题被人删掉又重建的，按新主题从头读，并报出。
 - 〔不得拖住〕处理函数超时或抛错，只停放它自己的聚合；同一条在原地连试，占位总共不超过一个上限（默认 5 分钟，到时正在跑的那次跑完为止），到了就停放，以后再试。停分区只为公共故障；凭几个聚合一起失败推断出来的停顿必须有上限，到了就各自停放。守 `InferredPauseBoundTest` `SubscriptionOrderingTest`。缺▲ 每次都拖满自己时限的处理函数，到上限就停放。见例外 2。
   解：不理会取消的处理函数停不下来，不支持：健康检查报停住，要改代码并重启。
@@ -103,7 +103,7 @@
 ## 第八条　诚实
 
 - 〔不确定〕请求可能已送出、又没等到确定答复的，转发、HTTP、事件流、两种客户端与界面都答“结果不明”，不说成失败，也不说成没送出；带着原请求 ID，再发时用它。界面可以只让人先核对，不给再发。守 `UnansweredRequestsTest` `HttpCommandStreamEventsTest` `commandBounds.test.ts` `actionRunner.test.tsx`。
-- 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `resultIssues.test.tsx` `chartHonesty.test.tsx`。缺▲ 与精确参照不同的都写明近似。
+- 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `resultIssues.test.tsx` `chartHonesty.test.tsx`。缺▲ 与精确参照不同的都写明近似；日期只截到半段的，每种图表各一例。
   解：调用方要前 N 组，得到 N 组不算不全；系统替他截的才要标。
 - 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest`；`SnapshotAggregationCases` 与 `DatasetMinimumGroupTest` 各有一例现在断言相反，要改。缺▲ 已有提交、数仓表还没建时查数据集。
 - 〔落后〕查询、视图与仪表盘落后时看得出来，不拿读取时间冒充数据的时间；说不出的（如外来数据）写明不知道，重建中的写明在重建。守 `SnapshotRebuildRoutesTest`（只管重建）。缺▲ 停住导出再提交，看每种查询模型与仪表盘怎么答。
