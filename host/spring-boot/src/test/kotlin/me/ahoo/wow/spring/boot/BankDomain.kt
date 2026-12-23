@@ -41,6 +41,7 @@ data class Deposited(val amount: Long)
 class Account {
     var owner: String = ""
     var balance: Long = 0
+    var active: Boolean = false
 }
 
 /**
@@ -83,7 +84,10 @@ class BankModels : ModelProvider {
                         Decision.events(Deposited(body.amount))
                     }
                 }
-                evolve<AccountOpened> { owner = it.owner }
+                evolve<AccountOpened> {
+                    owner = it.owner
+                    active = true
+                }
                 evolve<Deposited> { balance += it.amount }
                 // An event the account no longer has: its records are skipped, never decoded.
                 retired("bank.account.Closed")

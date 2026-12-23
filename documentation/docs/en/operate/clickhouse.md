@@ -248,7 +248,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `headers` | The request facts the command carried, leaving out `remote_ip` and `user_agent` by default (set `wow.clickhouse.sink.include-client-facts: true` to retain them for audit); `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
-| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape, which also names the fields the state was computed without ([Protocols](../reference/protocols#snapshot)); empty for an aggregate that publishes no state |
+| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape, which also names the fields the state was computed without ([Protocols](../reference/protocols#snapshot)); also for an aggregate whose events are published without it (`publishState = false`), since the warehouse is the service's own. A large state takes its space in `_state_events` once per commit: `history.ttl` keeps it for a time only, `history.enabled: false` keeps the current one alone |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes, and in one of `_state_events` written before the column was added |
 | `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |

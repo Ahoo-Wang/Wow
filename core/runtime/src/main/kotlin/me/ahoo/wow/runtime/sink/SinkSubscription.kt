@@ -54,7 +54,8 @@ import kotlin.coroutines.EmptyCoroutineContext
  * - **What it writes**: one [StateEventRecord] per commit, in version order per aggregate: the stream's facts, its
  *   events at their current revision (an event stored at an older revision or under a former name is upgraded
  *   through the model), and the aggregate's state after the commit and deleted mark. The state is
- *   left out when [includeState] is false; the deleted mark is written either way.
+ *   left out when [includeState] is false, the stream published without it to a sink that does not ask for it
+ *   ([me.ahoo.wow.spi.sink.StateSink]); the deleted mark is written either way.
  * - **Every commit** ([everyCommit], the transport sink's): a commit whose events the model all retired is written as
  *   a record that holds none, and a commit that only changes schedules with its schedule events, as a commit that
  *   holds others is, so an aggregate's versions on its state topic are contiguous from its first record. A store's
