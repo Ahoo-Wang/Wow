@@ -84,7 +84,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 
 | 字段 | 含义 |
 | --- | --- |
-| `state` | `{version, schemaFingerprint, state}`：这个版本提交时序列化一次的状态，以及它的 JSON 形状的指纹。聚合发布时不带状态则为 null。 |
+| `state` | `{version, schemaFingerprint, state}`：这个版本提交时序列化一次的状态，以及它的 JSON 形状的指纹；指纹后面是计算状态时略过的字段，写法与[快照](#snapshot)相同。聚合发布时不带状态则为 null。 |
 | `deleted` | 这次提交之后聚合是否已删除。 |
 | `imported` | `migrate-data` 从 9.x 导入、位于上下文切换点及之前的提交为 `true`，其他提交不写这个字段。另一个上下文的 Saga 或反应器会跳过它，因为 9.x 已经对它采取过行动。 |
 
@@ -455,7 +455,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | --- | --- |
 | `ref`、`version` | 聚合，以及并入状态的最后一次提交的版本。 |
 | `state` | 序列化的状态。 |
-| `schemaFingerprint` | 状态的 JSON 形状的指纹，与状态视图的相同。 |
+| `schemaFingerprint` | 状态的 JSON 形状的指纹，16 个十六进制字符，与状态视图的相同。计算状态的节点如果略过了事件里它的类不认识的字段，后面接着它们的名字：`7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`，即事件、缺这个字段的类和字段，按名字排序，以逗号加空格分隔；超过 128 个时写 `without *`。这三部分里的 `%`、`:`、`,`、`*`、空格、制表符和换行，都写成 `%` 加两位大写十六进制数（逗号是 `%2C`）；字段里的 `.` 也这样写，所以最后一个 `.` 之前是类。只有自己也略过其中每一个字段的节点，才从这样的状态开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。 |
 | `stateRevision` | 写入快照时聚合的状态修订号。修订号较低的快照绝不替换修订号较高的快照。 |
 | `scope`、`access`、`deleted` | 截至最后一次提交，聚合的所有者和空间、声明的访问属性和删除标记。 |
 | `firstEventTime`、`lastEventTime` | 它第一次和最后一次提交的时间。 |

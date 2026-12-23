@@ -34,8 +34,13 @@ import {
   type DataViewDefinition,
   type ViewInstance,
 } from '../src/index.js';
+import {
+  builtinFieldKindRegistry,
+  validateFilter,
+} from '../src/filter/index.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
+import { withHandedFilter } from '../src/runtime/navigation.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -453,6 +458,67 @@ describe('a custom destination (D22 I)', () => {
           { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
         ],
       },
+    });
+  });
+
+  it('hands two filters on one field and the group pressed on it, which the view takes, each of them (#10512)', async () => {
+    const base = board(
+      view('trend', 'by-day', {
+        click: { kind: 'view', instanceId: 'list' },
+        bindings: [
+          { dashboardField: 'created', panelField: 'createdAt' },
+          { dashboardField: 'recent', panelField: 'createdAt' },
+        ],
+      }),
+    );
+    const { runtime, clock } = await harness({
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'recent', label: 'Recent', kind: 'datetime' },
+      ],
+    });
+    // Holds the day pressed whole, and stays: the reader set it.
+    const september = {
+      type: 'absolute',
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-30T23:59:59.999Z',
+    };
+    const recent = {
+      type: 'relative',
+      amount: 30,
+      unit: 'day',
+      direction: 'past',
+    };
+    runtime.setFilterValue('created', september);
+    runtime.setFilterValue('recent', recent);
+    clock.advance(AUTO_APPLY_DELAY_MS);
+
+    const went = await runtime.destination('trend', { createdAt: DAY });
+    if (!went || !('to' in went) || went.to.kind !== 'view')
+      throw new Error('expected a view');
+    const { filter } = withHandedFilter(recordConfig(), went.to.filter);
+
+    expect(
+      validateFilter(orders().fields, filter, builtinFieldKindRegistry),
+    ).toEqual([]);
+    const on = (value: unknown) => ({
+      field: 'createdAt',
+      operator: FilterOperator.BETWEEN,
+      value,
+    });
+    expect(filter).toEqual({
+      op: 'and',
+      children: [
+        on(september),
+        { op: 'and', children: [on(recent)] },
+        {
+          op: 'and',
+          children: [
+            on(expect.objectContaining({ from: new Date(DAY).toISOString() })),
+          ],
+        },
+      ],
     });
   });
 

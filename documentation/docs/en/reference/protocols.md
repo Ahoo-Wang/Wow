@@ -84,7 +84,7 @@ A state event is a commit together with the aggregate's state after it. Handlers
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `{version, schemaFingerprint, state}`: the state serialized once when the version committed, with the fingerprint of its JSON's shape. Null when the aggregate publishes without state. |
+| `state` | `{version, schemaFingerprint, state}`: the state serialized once when the version committed, with the fingerprint of its JSON's shape, and after it the fields the state was computed without, as in a [snapshot](#snapshot). Null when the aggregate publishes without state. |
 | `deleted` | Whether the aggregate is deleted after this commit. |
 | `imported` | `true` for a commit `migrate-data` imported from 9.x, up to the context's cut-over; left out otherwise. A saga or a reactor of another context passes over it, since 9.x acted on it. |
 
@@ -455,7 +455,7 @@ A snapshot is the latest state of one aggregate with its metadata, as the snapsh
 | --- | --- |
 | `ref`, `version` | The aggregate and the version of the last commit folded into the state. |
 | `state` | The serialized state. |
-| `schemaFingerprint` | The fingerprint of the shape of the state's JSON, the same as a state view's. |
+| `schemaFingerprint` | The fingerprint of the shape of the state's JSON, 16 hexadecimal characters, the same as a state view's. When the node that computed the state left out fields of the events, which its classes do not know, their names follow: `7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`, that is the event, the class that lacks the field and the field, sorted and separated by a comma and a space; `without *` for more than 128. In each of the three parts `%`, `:`, `,`, `*`, a space, a tab and a line break stand as `%` and two upper-case hexadecimal digits (`%2C` for a comma), and so does a `.` in the field, so the last `.` ends the class. Only a node that leaves out every one of them itself goes on from such a state ([What an older node does with a new field](../guide/event-evolution#what-an-older-node-does-with-a-new-field)). |
 | `stateRevision` | The aggregate's state revision when the snapshot was written. A snapshot of a lower revision never replaces one of a higher revision. |
 | `scope`, `access`, `deleted` | The aggregate's owner and space, its declared access attributes and its deletion mark, as of the last commit. |
 | `firstEventTime`, `lastEventTime` | The commit times of its first and last commits. |
