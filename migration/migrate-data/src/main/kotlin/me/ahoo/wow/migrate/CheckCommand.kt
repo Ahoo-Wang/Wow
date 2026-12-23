@@ -64,6 +64,7 @@ internal class CheckCommand(
         connections.source::ownersOtherThanIds,
         connections.source::instancesOwnedById,
         connections.source::instancesOutsideTenant,
+        connections.reservations::undated,
     )
 
     /**
