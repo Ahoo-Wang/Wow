@@ -61,8 +61,13 @@ export interface RecordKanbanProps {
   rowActions?(row: RecordRow): React.ReactNode;
   /** Opens a card's detail: a press, or Enter/Space on the card. */
   onOpen?(row: RecordRow): void;
-  /** The empty result's wording, when the host has its own. */
+  /** The empty result's title, when the host has its own. */
   emptyTitle?: string;
+  /**
+   * The empty result's sentence, when the host has its own. Left out while
+   * lanes are folded away: what they hold was not asked, so the kanban
+   * speaks of the lanes shown alone.
+   */
   emptyDescription?: string;
   /** Which way out an empty result offers; see `RecordTable`. */
   emptyWayOut?: EmptyWayOut;
@@ -104,6 +109,7 @@ export function RecordKanban({
   onEmptyAction,
   move,
 }: RecordKanbanProps) {
+  const messages = useViewMessages();
   const [held, setDropped] = useDroppedCard(
     move?.busy ?? false,
     table.status === 'loading',
@@ -123,7 +129,11 @@ export function RecordKanban({
     return (
       <EmptyResult
         title={emptyTitle}
-        description={emptyDescription}
+        description={
+          hasFolded(kanban)
+            ? messages.label('label.kanban.empty-shown')
+            : emptyDescription
+        }
         wayOut={emptyWayOut}
         onAction={onEmptyAction}
       />
@@ -436,6 +446,12 @@ function LaneSummaries({ row }: { row: SummaryRow }) {
       ))}
     </dl>
   );
+}
+
+/** Whether the lane field has an option the result has no lane for. */
+function hasFolded(kanban: RecordKanbanController): boolean {
+  const asked = new Set<unknown>(kanban.lanes.map(lane => lane.value));
+  return kanban.laneOptions.some(option => !asked.has(option.value));
 }
 
 /** The lanes the draft shows, in order: its lane field's options, less the folded. */

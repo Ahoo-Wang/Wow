@@ -46,7 +46,12 @@ import {
   useRoutedNavigate,
 } from './workbench/ViewEngineProvider.js';
 import { DatasetAccessStrip } from './kit/DatasetAccessStrip.js';
-import { ErrorStrip, StatusStrip, WarningStrip } from './kit/StatusStrip.js';
+import {
+  ErrorStrip,
+  NoteStrip,
+  StatusStrip,
+  WarningStrip,
+} from './kit/StatusStrip.js';
 import { useUnavailable } from '../react/useUnavailable.js';
 
 export type {
@@ -261,8 +266,10 @@ function EmbeddedData({
   // learns the view is not quite what its author saved. What the result
   // says about itself is said here too, and for a stronger reason than in a
   // workbench: there is nothing else on screen to correct a page total that
-  // wears the word "total", or a pie drawn from a truncated grouping.
-  const warnings = [...issues, ...drawnResultIssues(state)];
+  // wears the word "total", or a pie drawn from a truncated grouping. What
+  // is true of the answer and not wrong with it, such as the lanes of a
+  // kanban that are folded away, is in the same list as a note.
+  const findings = [...issues, ...drawnResultIssues(state).map(nameIssue)];
   // What its source no longer offers (capabilities.md Q2). An embed never
   // writes (D36), so taking it out is for this page only: the trimmed view
   // runs at once — there is no editor to apply from — and a line says the
@@ -338,7 +345,7 @@ function EmbeddedData({
         {head(null)}
         {removal}
         <ErrorStrip issues={errors} />
-        <WarningStrip issues={warnings} />
+        <WarningStrip issues={findings} />
       </>
     );
   const notices = (
@@ -348,7 +355,8 @@ function EmbeddedData({
         access={data.definition.access}
         fields={data.definition.fields}
       />
-      <WarningStrip issues={warnings} />
+      <WarningStrip issues={findings} />
+      <NoteStrip issues={findings} />
     </>
   );
   if (runtime.kind === 'analysis')

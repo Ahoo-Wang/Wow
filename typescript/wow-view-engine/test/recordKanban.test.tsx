@@ -27,6 +27,7 @@ import {
   actions,
   type RecordActions,
   type RecordData,
+  type RecordViewConfig,
   type ViewInstance,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
@@ -43,8 +44,10 @@ import {
   dealsDefinition,
   dealsKanban,
   kanbanConfig,
+  manyStagesDefinition,
+  manyStagesKanban,
 } from './fixtures/kanban.js';
-import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
+import { AggregationFunction, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
 afterEach(cleanup);
 
@@ -269,6 +272,64 @@ describe('RecordKanban in the workbench', () => {
     await screen.findAllByRole('row');
     fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
     expect(await lane('Lead, 3 records')).toBeTruthy();
+  });
+});
+
+/**
+ * Every match in a lane that is folded away (#10664): the board is empty of
+ * the lanes shown, and no sentence about all the records would be true.
+ */
+describe('an empty kanban with lanes folded away', () => {
+  const folded: readonly RecordData[] = [{ id: 'd-1', stage: 'S14' }];
+  const filtered: ViewInstance = {
+    ...manyStagesKanban,
+    config: {
+      ...(manyStagesKanban.config as RecordViewConfig),
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'id', operator: FilterOperator.IN, value: ['d-1'] },
+        ],
+      },
+    },
+  };
+  const engineOf = () =>
+    new ViewEngine({
+      resources: resourcesOf([manyStagesDefinition()], () =>
+        memorySource(folded),
+      ),
+      store: new MemoryViewStore({ instances: [filtered] }),
+    });
+  const description = () =>
+    waitFor(() => {
+      const found = document.querySelector('[data-slot="empty-description"]');
+      expect(found).not.toBeNull();
+      return found!.textContent;
+    });
+  const SAID = 'The lanes shown hold no records.';
+
+  it('says so of the lanes shown in the workbench, and keeps the way out', async () => {
+    open(filtered, folded, undefined, manyStagesDefinition());
+    expect(await description()).toBe(SAID);
+    expect(
+      screen.getByRole('button', { name: 'Change the conditions' }),
+    ).toBeTruthy();
+  });
+
+  it('says so in an embedded view', async () => {
+    render(<EmbeddedView engine={engineOf()} instanceId={filtered.id} />);
+    expect(await description()).toBe(SAID);
+  });
+
+  it("says so in a board's record panel", async () => {
+    const runtime = (await engineOf().open(filtered.id)) as RecordViewRuntime;
+    render(
+      <ViewSurface>
+        <RecordPanel runtime={runtime} name="Pipeline" />
+      </ViewSurface>,
+    );
+    expect(await description()).toBe(SAID);
+    runtime.dispose();
   });
 });
 

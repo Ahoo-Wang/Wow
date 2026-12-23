@@ -192,6 +192,8 @@ export const viewZhCN = {
   'runtime.summary.page-only': '合计查询失败，表尾只汇总了本页的行。',
   'runtime.kanban.counts-unavailable':
     '各栏的条数没取到，栏头只写已载入的张数。',
+  'runtime.kanban.lanes-folded': '收起了 {count} 栏，其中的记录没有显示。',
+  'runtime.kanban.lanes-folded-one': '收起了 1 栏，其中的记录没有显示。',
   'view.abandon.failed': '无法放弃那次写入。',
   'view.change.notify-failed':
     '视图变化的订阅者出错：{reason}。列表可能慢一拍。',

@@ -48,6 +48,8 @@ export const recordMessages = {
   'label.kanban.load-more': 'Load more',
   'label.kanban.load-more-rest': 'Load more ({count} left)',
   'label.kanban.empty-lane': 'No records',
+  // An empty kanban with lanes folded away: what those hold was not asked.
+  'label.kanban.empty-shown': 'The lanes shown hold no records.',
   'label.kanban.lane': '{lane}, {count} records',
   'label.kanban.lane-loaded': '{lane}, {count} shown',
   'label.kanban.more': '{count}+',
