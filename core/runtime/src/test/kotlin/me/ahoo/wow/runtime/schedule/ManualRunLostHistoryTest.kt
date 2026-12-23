@@ -136,7 +136,7 @@ class ManualRunLostHistoryTest {
             val run = node.run()
             run.status.assert().isEqualTo(TriggerStatus.FAILED)
             run.reason.assert()
-                .startsWith("2 of 4 instances of job 'sharded' failed (${shards[1].id}, ${shards[3].id}), the first ")
+                .startsWith("2 of 4 instances of job 'sharded' (${shards[1].id}, ${shards[3].id}) failed, the first ")
                 .contains(shards[1].toString()).contains("not contiguous")
             ran.assert().containsExactly(0, 2)
             run.stock().assert().containsExactly("p-0", "p-2")
@@ -151,7 +151,7 @@ class ManualRunLostHistoryTest {
         val ended = node.run()
         ended.status.assert().isEqualTo(TriggerStatus.FAILED)
         ended.reason.assert().startsWith(
-            "3 of 4 instances of job 'sharded' were not run (${shards.drop(1).joinToString { it.id }}), " +
+            "3 of 4 instances of job 'sharded' (${shards.drop(1).joinToString { it.id }}) were not run, " +
                 "a store being unavailable: ${StorageUnavailableException::class.java.name}",
         )
         ended.stock().assert().containsExactly("p-0")

@@ -21,12 +21,15 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.Instant
 
 /**
  * A manual run's answer: due-slot tick dispatch, mixed sharded runs (#9026, #8995), and runs where some instances were
- * held as being run elsewhere (#9014), failed, or kept from running by a store that was unavailable (#10353).
+ * held as being run elsewhere (#9014), failed, disabled, or kept from running by a store that was out (#10353).
  */
 class ManualJobOutcomesTest {
     /**
@@ -46,7 +49,12 @@ class ManualJobOutcomesTest {
             ),
         )
 
-    private val held = InstanceOutcome(TriggerStatus.IN_PROGRESS, reason = "Shard 3 is being run.")
+    /** Its reason is meant for a run of it alone: whoever follows it after a run of all sends the others' work again. */
+    private val held = InstanceOutcome(
+        TriggerStatus.IN_PROGRESS,
+        reason = "Shard 3 is being run. Nothing was run. Run the job again once it has.",
+    )
+    private val disabled = InstanceOutcome(TriggerStatus.DISABLED, reason = "Job 'pair' is disabled.")
 
     @Test
     fun `a due-slot dispatched run answers dispatched with its tick command and no reason when all instances dispatched`() {
@@ -70,7 +78,7 @@ class ManualJobOutcomesTest {
         answer.commands.assert().containsExactly(tick, derived)
         answer.reason.assert().isEqualTo(
             "1 of 3 instances of job 'pair' dispatched their due slot tick to subscriptions and 1 ran in-process. " +
-                "1 of 3 instances of job 'pair' were not run: Shard 3 is being run.",
+                "1 of 3 instances of job 'pair' (pair~2) $HELD $ALONE",
         )
 
         val dispatchedAndNoWork = answerOf(
@@ -89,7 +97,7 @@ class ManualJobOutcomesTest {
         val answer = answerOf(InstanceOutcome(TriggerStatus.DISPATCHED, listOf(tick)), held)
         answer.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
         answer.commands.assert().containsExactly(tick)
-        answer.reason.assert().isEqualTo("1 of 2 instances of job 'pair' were not run: Shard 3 is being run.")
+        answer.reason.assert().isEqualTo("1 of 2 instances of job 'pair' (pair~1) $HELD $ALONE")
     }
 
     @Test
@@ -122,7 +130,7 @@ class ManualJobOutcomesTest {
 
         answer.status.assert().isEqualTo(TriggerStatus.EXECUTED)
         answer.commands.assert().containsExactly(command)
-        answer.reason.assert().isEqualTo("1 of 2 instances of job 'pair' were not run: Shard 3 is being run.")
+        answer.reason.assert().isEqualTo("1 of 2 instances of job 'pair' (pair~1) $HELD $ALONE")
     }
 
     @Test
@@ -131,7 +139,7 @@ class ManualJobOutcomesTest {
 
         answer.status.assert().isEqualTo(TriggerStatus.NO_WORK)
         answer.reason.assert().isEqualTo(
-            "1 of 2 instances of job 'pair' were not run: Shard 3 is being run. Job 'pair' derived no commands.",
+            "1 of 2 instances of job 'pair' (pair~1) $HELD $ALONE Job 'pair' derived no commands.",
         )
     }
 
@@ -161,21 +169,21 @@ class ManualJobOutcomesTest {
             // The job's only instance: its own reason, as it is.
             answerOf(failed("No history")) to "No history",
             answerOf(ran, failed("No history"), failed("Other", sent), InstanceOutcome(TriggerStatus.NO_WORK)) to
-                "2 of 4 instances of job 'pair' failed (pair~1, pair~2), the first with: No history.",
-            answerOf(failed("No history."), held, ran) to
-                "1 of 3 instances of job 'pair' failed (pair~0), the first with: No history. " +
-                "1 of 3 instances of job 'pair' were not run: Shard 3 is being run.",
-            answerOf(ran, failed(null, sent, broken)) to
-                "1 of 2 instances of job 'pair' failed (pair~1), the first with: It broke.",
+                "2 of 4 instances of job 'pair' (pair~1, pair~2) failed, the first with: No history.",
+            answerOf(failed("No history."), held, ran, held) to
+                "1 of 4 instances of job 'pair' (pair~0) failed, the first with: No history. " +
+                "2 of 4 instances of job 'pair' (pair~1, pair~3) $HELD $ALONE",
+            answerOf(ran, failed(null, sent, broken), disabled) to
+                "1 of 3 instances of job 'pair' (pair~1) failed, the first with: It broke. " +
+                "1 of 3 instances of job 'pair' (pair~2) are disabled.",
             answerOf(*Array(12) { failed("No history") }) to
-                "12 of 12 instances of job 'pair' failed (pair~0, pair~1, pair~2, pair~3, pair~4, pair~5, pair~6, " +
-                "pair~7, pair~8, pair~9 and 2 more), the first with: No history.",
+                "12 of 12 instances of job 'pair' (pair~0, pair~1, pair~2, pair~3, pair~4, pair~5, pair~6, " +
+                "pair~7, pair~8, pair~9 and 2 more) failed, the first with: No history.",
             answerOf(ran, notRun = 2, unavailable = down) to
-                "2 of 3 instances of job 'pair' were not run (pair~1, pair~2), a store being unavailable: $down",
-            answerOf(failed("No history"), ran, held, notRun = 1, unavailable = down) to
-                "1 of 4 instances of job 'pair' failed (pair~0), the first with: No history. " +
-                "1 of 4 instances of job 'pair' were not run: Shard 3 is being run. " +
-                "1 of 4 instances of job 'pair' were not run (pair~3), a store being unavailable: $down",
+                "2 of 3 instances of job 'pair' (pair~1, pair~2) were not run, a store being unavailable: $down $ALONE",
+            answerOf(ran, held, held, notRun = 1, unavailable = down) to
+                "2 of 4 instances of job 'pair' (pair~1, pair~2) $HELD " +
+                "1 of 4 instances of job 'pair' (pair~3) were not run, a store being unavailable: $down $ALONE",
         ).forEach { (answer, reason) ->
             answer.reason.assert().isEqualTo(reason)
             answer.status.assert().describedAs(reason).isEqualTo(TriggerStatus.FAILED)
@@ -184,7 +192,28 @@ class ManualJobOutcomesTest {
             .containsExactly(sent, sent)
     }
 
+    @Test
+    fun `a store that is out is thrown after instances held or disabled alone, and told once one has run`() {
+        val job = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
+        val targets = List(3) { ScheduleJobModel.refOf("shop", "pair~$it") to it }
+
+        // The job's three instances, the store out at the one after [before].
+        fun run(before: List<InstanceOutcome>) = runInstances(job, targets, RuntimeFailures.DEFAULT) { _, partition ->
+            before.getOrNull(partition!!) ?: throw StorageUnavailableException("The log is unavailable.")
+        }
+        listOf(emptyList(), listOf(held), listOf(disabled), listOf(held, disabled)).forEach { before ->
+            assertThrows<StorageUnavailableException>("${before.map { it.status }}") { run(before) }
+        }
+        listOf(TriggerStatus.NO_WORK, TriggerStatus.EXECUTED, TriggerStatus.DISPATCHED, TriggerStatus.FAILED).forEach {
+            val runs = run(listOf(held, InstanceOutcome(it)))
+            runs.outcomes.map { outcome -> outcome.status }.assert().containsExactly(TriggerStatus.IN_PROGRESS, it)
+            runs.unavailable.assert().describedAs("$it").isNotNull()
+        }
+    }
+
     private companion object {
+        const val HELD = "were not run, held by another run or an earlier tick, which each names when it is run alone."
+        const val ALONE = "Run the missing ones alone, by `partition`: a run of the whole job runs the others again."
         val REF = AggregateType("shop", "stock").ref("(0)", "s-1")
         val JOB_REF = ScheduleJobModel.refOf("shop", "pair")
     }
