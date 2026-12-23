@@ -52,6 +52,10 @@ const STATE = [
   'google_compute_instance.load',
 ].join('\n');
 
+// As Terraform does: it writes the state file with the first thing it creates, and cannot list a state it never wrote.
+const HALFWAY = 'touch terraform.tfstate; exit 3';
+const LIST = `[ -f terraform.tfstate ] || { echo 'No state file was found!' >&2; exit 1; }`;
+
 /** Runs `up` with a `terraform` whose subcommands do what `terraform` says, and the shell's status and words. */
 function up(t, terraform) {
   const root = mkdtempSync(join(tmpdir(), 'cluster-bench-'));
@@ -72,10 +76,11 @@ function up(t, terraform) {
   write('bin/gcloud', '#!/bin/sh\nexit 0\n');
   write(
     'bin/terraform',
-    `#!/bin/sh\ncase "$1" in\ninit) ;;\n${Object.entries({
-      apply: 'exit 0',
+    `#!/bin/sh\ncase "$1" in\n${Object.entries({
+      init: 'exit 0',
+      apply: 'touch terraform.tfstate',
       output: `echo '${OUTPUT}'`,
-      state: `echo '${STATE}'`,
+      state: `${LIST}; echo '${STATE}'`,
       ...terraform,
     })
       .map(([command, does]) => `${command}) ${does} ;;`)
@@ -100,7 +105,7 @@ function up(t, terraform) {
 
 test('an up that fails once terraform applies names each machine and disk that is still billed, and how to remove it', t => {
   for (const [step, terraform] of [
-    ['the apply itself, halfway', { apply: 'exit 3' }],
+    ['the apply itself, halfway', { apply: HALFWAY }],
     ['a later step', { output: 'exit 3' }],
   ]) {
     const { status, said } = up(t, terraform);
@@ -119,15 +124,37 @@ test('an up that fails once terraform applies names each machine and disk that i
   }
 });
 
-test('an up that cannot list what it left says so, and one that left nothing does not', t => {
-  const unlisted = up(t, { apply: 'exit 3', state: 'exit 1' });
-  assert.notEqual(unlisted.status, 0);
-  assert.match(unlisted.said, /could not list its state/);
-  assert.match(unlisted.said, /cluster-bench\.sh down$/m);
+test('an up that cannot list what it left says so', t => {
+  for (const [why, terraform] of [
+    ['the list fails', { apply: HALFWAY, state: 'exit 1' }],
+    [
+      'the state could not be saved in its file',
+      { apply: 'touch errored.tfstate; exit 3' },
+    ],
+  ]) {
+    const { status, said } = up(t, terraform);
+    assert.notEqual(status, 0, why);
+    assert.match(said, /could not list its state/, why);
+    assert.match(said, /cluster-bench\.sh down$/m, why);
+  }
+});
 
-  const nothing = up(t, { apply: 'exit 3', state: 'exit 0' });
-  assert.notEqual(nothing.status, 0);
-  assert.doesNotMatch(nothing.said, /up did not finish/);
+test('an up that left nothing does not say that something is billed', t => {
+  for (const [why, terraform] of [
+    ['the first apply fails before it creates anything', { apply: 'exit 3' }],
+    [
+      'the state is empty, as after a down',
+      { apply: HALFWAY, state: 'exit 0' },
+    ],
+    [
+      'init fails, and with it the list of an earlier state',
+      { init: HALFWAY, state: 'exit 1' },
+    ],
+  ]) {
+    const { status, said } = up(t, terraform);
+    assert.notEqual(status, 0, why);
+    assert.doesNotMatch(said, /up did not finish|billed/, why);
+  }
 });
 
 test('an up that finishes says only that the cluster is up', t => {

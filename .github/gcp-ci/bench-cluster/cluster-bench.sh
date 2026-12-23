@@ -138,6 +138,8 @@ ensure_intra_ssh_key() {
 # Tells what an `up` that did not finish leaves behind: it is billed, and only the machines have a time limit.
 report_left_running() {
   local left
+  # Without a state file (errored.tfstate: the one that could not be saved) nothing was created, and the list fails.
+  [ -f "$SCRIPT_DIR/terraform.tfstate" ] || [ -f "$SCRIPT_DIR/errored.tfstate" ] || return 0
   left="$(cd "$SCRIPT_DIR" && terraform state list | awk '/^google_compute_(instance|disk)\./')" ||
     left="unknown: Terraform could not list its state"
   [ -n "$left" ] || return 0
@@ -309,12 +311,12 @@ cmd_up() {
   if [ -n "$zone_override" ]; then
     tf_extra_vars+=("-var=zone=${zone_override}")
   fi
-  # From here on, a step that fails (terraform apply too) leaves something that is billed.
+  (cd "$SCRIPT_DIR" && terraform init -input=false >/dev/null)
+  # From here on, a step that fails (terraform apply too) can leave something that is billed.
   # shellcheck disable=SC2064
   trap "rm -rf '${tmpdir}'; report_left_running" EXIT
   (
     cd "$SCRIPT_DIR"
-    terraform init -input=false >/dev/null
     terraform apply -auto-approve \
       -var="bench_phase=${phase}" \
       -var="app_node_count=${nodes}" \
@@ -351,7 +353,7 @@ cmd_up() {
   while IFS= read -r line; do [ -n "$line" ] && bus_names+=("$line"); done < <(echo "$tf" | jq -r '.bus_names.value[]')
   while IFS= read -r line; do [ -n "$line" ] && bus_ips+=("$line"); done < <(echo "$tf" | jq -r '.bus_ips.value[]')
 
-  # Enforce GCE auto-delete on attached Hyperdisk volumes so even max_run_duration deletion leaves zero orphans.
+  # From here on GCE deletes an attached Hyperdisk volume with its VM, at max_run_duration too. Before, only `down` does.
   if [ "$store_disk" = "hyperdisk" ]; then
     local svm
     for svm in "${store_names[@]}"; do
