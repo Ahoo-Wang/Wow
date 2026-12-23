@@ -18,9 +18,9 @@ import type {
   AggregationQuery,
 } from './dsl/aggregation/index.js';
 import {
+  pastDouble,
   pastNumbers,
   pastSafe,
-  pastSafeIntegers,
   type TextNumbers,
 } from './exactJson.js';
 import { numberMarkAt } from './numberPaths.js';
@@ -137,13 +137,11 @@ function exactlyComputedField(metric: AggregationMetric): string | undefined {
 
 /**
  * The marks of a metric's value read against the innermost element `inner`:
- * a stored value's are its field's; a `MIN`, `MAX` or `SUM` of a field read
- * exactly is read as its digits only past ±(2^53 − 1) (#9021), whatever the
- * field's own marks, so a safe one stays the `number` it always was; any
- * other is a number. A dataset's decimal field, read as its text only where
- * a double does not hold it (`pastDoubles`), computes a number as
- * before (#9023): only its integer reading, or a caller's own mark, makes
- * such a metric's digits exact.
+ * a stored value's are its field's; a `MIN`, `MAX` or `SUM` of a field is its
+ * digits only where a `number` does not hold it, whatever the field's own
+ * marks, so any other stays the `number` it always was: past ±(2^53 − 1) over
+ * a field of integers (#9021), past a double over one of decimals (#10330),
+ * past either over a field read exactly. Any other metric is a number.
  */
 function metricMark(
   metric: AggregationMetric,
@@ -156,7 +154,7 @@ function metricMark(
   if (computed === undefined) return undefined;
   const field = numberMarkAt(records, `${inner}${computed}`);
   if (field === true) return pastNumbers(true, true);
-  return pastSafe(field) ? pastSafeIntegers() : undefined;
+  return pastNumbers(pastSafe(field), pastDouble(field));
 }
 
 /**
@@ -166,7 +164,7 @@ function metricMark(
  * innermost element or, with a `ROOT` scope, the record; an `ANY`, `FIRST`
  * or `LAST` metric's value, against the innermost element. A `MIN`, `MAX`
  * or `SUM` of such a field, against the innermost element, is read as its
- * digits past ±(2^53 − 1) and as a number within. Its rows are the query's own
+ * digits where a `number` does not hold it. Its rows are the query's own
  * shape, which no schema declares: only these keep their field's. Any other
  * computed value (a histogram's bucket, a count, an average) is a number.
  *

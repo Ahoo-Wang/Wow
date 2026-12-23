@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { textNumbersBy, type TextNumbers } from './exactJson.js';
+import {
+  textNumbersBy,
+  undeclaredNumbers,
+  type TextNumbers,
+} from './exactJson.js';
 import type { AggregateType } from './wire.js';
 
 /**
@@ -26,6 +30,13 @@ export function recordNumbers(
   );
   return marked.length === 0 ? undefined : Object.fromEntries(marked);
 }
+
+/**
+ * The marks of a command's result, wherever one is read: its `results` are the
+ * service's own values, which the Manifest gives no schema. Its other numbers
+ * are the framework's, which a `number` holds.
+ */
+export const RESULT_NUMBERS: TextNumbers = { results: undeclaredNumbers };
 
 /**
  * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each

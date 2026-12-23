@@ -36,6 +36,7 @@ export {
   textNumbersBy,
   textNumbersMap,
   textNumbersOr,
+  undeclaredNumbers,
   type TextNumbers,
   type TextNumbersByName,
   type TextNumbersMap,

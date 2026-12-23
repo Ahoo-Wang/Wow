@@ -53,6 +53,7 @@ import {
   FrameworkErrorCodes,
   WowProblemError,
 } from './problem.js';
+import { RESULT_NUMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   commandResults,
@@ -613,9 +614,7 @@ export class CommandClient {
         path: route.path,
         headers: commandHeaders(request, plan, requestId, accept),
         ...body,
-        // A result's numbers are the framework's; its `results` are the
-        // service's own, which the Manifest gives no schema.
-        numbers: { body: bodyNumbers },
+        numbers: { body: bodyNumbers, answer: RESULT_NUMBERS },
         options: {
           ...(scope === undefined ? {} : { scope }),
           ...(request.space === undefined ? {} : { space: request.space }),

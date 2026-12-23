@@ -16,6 +16,8 @@ import {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
+import { parseJson, type TextNumbers } from './exactJson.js';
+import { RESULT_NUMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -578,6 +580,9 @@ function hasUnsupportedResultFormat(value: unknown): boolean {
   return format !== undefined && format !== COMMAND_RESULT_FORMAT;
 }
 
+/** A problem's `result` is read as a command's answer is. */
+const PROBLEM_NUMBERS: TextNumbers = { result: RESULT_NUMBERS };
+
 /**
  * The problem a response that did not succeed carries: its body when it is
  * a problem (or a code the `type` names), else one made of its status. The
@@ -590,7 +595,7 @@ function hasUnsupportedResultFormat(value: unknown): boolean {
 export async function readProblem(response: Response): Promise<Problem> {
   let body: unknown;
   try {
-    body = await response.clone().json();
+    body = parseJson(await response.clone().text(), PROBLEM_NUMBERS);
   } catch {
     // Not JSON, or already read: the status is all there is.
   }

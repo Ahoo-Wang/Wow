@@ -259,13 +259,50 @@ describe("an aggregation's metric over a field read exactly (#9021)", () => {
   it('reads a dataset metric over a field that may hold a string as JSON.parse does, as its rows are read', async () => {
     const row = await answered(
       dataset,
-      [
-        aggregation.max(field('code'), 'max'),
-        aggregation.max(field('score'), 'score'),
-      ],
-      [KEY, KEY],
+      [aggregation.max(field('code'), 'max')],
+      [KEY],
     );
-    expect(row).toEqual({ max: Number(KEY), score: Number(KEY) });
+    expect(row).toEqual({ max: Number(KEY) });
+  });
+
+  // One rule for a number no type says `string` of (#10330): its digits where
+  // a `number` does not hold it, else the `number` it is.
+  it.each([
+    ['MIN', aggregation.min],
+    ['MAX', aggregation.max],
+    ['SUM', aggregation.sum],
+  ] as const)(
+    "reads a dataset decimal's %s past a double as its digits, and any other as a number",
+    async (_, metric) => {
+      const wide = '123456789012345678.9012';
+      const row = await answered(
+        dataset,
+        [metric(field('score'), 'held'), metric(field('score'), 'wide')],
+        ['1234.50', wide],
+      );
+      expect(row).toEqual({ held: 1234.5, wide });
+    },
+  );
+
+  it("reads a dataset decimal's average, percentile and metric of an expression as numbers", async () => {
+    const wide = '123456789012345678.9012';
+    const row = await answered(
+      dataset,
+      [
+        aggregation.avg(field('score'), 'avg'),
+        aggregation.percentile(field('score'), 'p', { percentile: 50 }),
+        aggregation.sum(
+          aggregation.add(field('score'), aggregation.constant(1)),
+          'computed',
+        ),
+      ],
+      [wide, wide, wide],
+    );
+    expect(row).toEqual({
+      avg: Number(wide),
+      p: Number(wide),
+      computed: Number(wide),
+    });
   });
 
   it('sends a numeric metric without an expression, as a caller without types may write it, and rejects with the problem the service answers', async () => {

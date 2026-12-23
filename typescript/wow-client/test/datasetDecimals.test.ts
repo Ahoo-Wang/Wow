@@ -311,7 +311,7 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
     ]);
   });
 
-  it("reads a group key and a stored value as the field's, a computed MIN, MAX or SUM as a number, as before", async () => {
+  it("reads a group key, a stored value and a MIN, MAX or SUM as the field's own values", async () => {
     service(() =>
       json(
         '{"rows":[{"k":123456789012345678.9012,"first":123456789012345678.9012,' +
@@ -335,8 +335,8 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
       {
         k: '123456789012345678.9012',
         first: '123456789012345678.9012',
-        sum: 123456789012345680,
-        min: 9007199254740992,
+        sum: '123456789012345678.9012',
+        min: '9007199254740993',
         max: 1.5,
         n: 2,
       },
