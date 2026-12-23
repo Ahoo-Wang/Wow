@@ -270,7 +270,7 @@ wow:
 **一个聚合类型的日志只在一个数据库里。** 日志只能整个放置：Wow 不会把一个类型的分区分散到几个 PostgreSQL 数据库。[一个数据库不够](./performance#scaleout-ceiling)时：
 
 - 把其他聚合类型连同日志和快照放到别的服务器上的数据库里，因为同一台 PostgreSQL 服务器上的数据库共用它的 CPU 和 WAL。这样拆开的上下文不再有[被覆盖的快照](#failover)；
-- 仍然占满所在服务器的类型，换更快的服务器，或把它的快照移到另一台服务器的存储上，那个存储随时可以[从日志填充](./replay#a-new-snapshot-store)；
+- 仍然占满所在服务器的类型，换更快的服务器，或把它的快照移到另一台服务器的存储上。这随时可以做，分两步：先把那个存储设为这个类型的 `query.snapshot.store`，它会[从日志填充](./replay#a-new-snapshot-store)；等这个类型的快照查询不再答 `rebuilding`，再把它设为 `snapshot.store`。一步换过去，填完之前，它的命令的默认等待可能超时；
 - 一台服务器承载不了的类型，放到分片的 MongoDB 集群上，它[按分区](./mongodb#sharded-clusters)分散日志。先按你自己的速率测量那个集群：Wow 没有测过任何分片集群，而在同样的存储虚拟机上，一个 MongoDB 的速率约为一个 PostgreSQL 的一半（<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> 对 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->，[三个节点](./performance#round-robin-yield)）。
 
 **在一个类型第一次提交之前选定它的日志存储。** 有了提交之后再改 `log.store`，无论是类型自己的还是默认的，都不受支持，启动时也不检查：节点读取的是新的空日志，每个已有的聚合都加载为不存在，重发的命令会再执行一次，新的提交会开始第二份历史。Wow 没有把 10.x 日志搬到另一个存储的工具（[#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) 请求提供），所以已有日志的类型只能换更快或更少共享的服务器，或把快照放到另一台服务器上。
