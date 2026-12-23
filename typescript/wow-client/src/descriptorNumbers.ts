@@ -142,7 +142,7 @@ export function textNumbersFromDescriptor(
 /**
  * The marks a descriptor's take the place of, by identity: those
  * {@link marksWith} took from an earlier one, and those of a type that has
- * none, whose model's descriptor marks the same.
+ * none, the framework's own, which {@link recordOf} keeps.
  */
 const REPLACED = new WeakSet<object>([SNAPSHOT_NUMBERS, COMMIT_NUMBERS]);
 
@@ -158,19 +158,28 @@ export function marksWith(
 ): TextNumbers | undefined {
   const replaced = typeof held === 'object' && REPLACED.has(held);
   if (held !== undefined && !replaced) return held;
-  const read = textNumbersFromDescriptor(descriptor);
-  const marks = descriptor.model === 'events' ? commitOf(read) : read;
+  const marks = recordOf(descriptor);
   if (typeof marks === 'object') REPLACED.add(marks);
   return marks;
 }
 
-/** A commit's marks as a descriptor gives them, a `ScheduleSet`'s own among them ({@link eventNumbers}). */
-function commitOf(described: TextNumbers | undefined): TextNumbers {
-  const commit = described as Record<string, TextNumbers> | undefined;
-  const events = commit?.events as Record<string, TextNumbers> | undefined;
+/**
+ * The marks `descriptor` gives a record, and the framework's own of a
+ * schedule whatever it gives there: it lists what a query may name, so
+ * Elasticsearch's leaves out what a rule of `schedules` holds, and none says
+ * what a `ScheduleSet` does ({@link eventNumbers}).
+ */
+function recordOf(descriptor: QueryModelDescriptor): TextNumbers | undefined {
+  const described = textNumbersFromDescriptor(descriptor);
+  const record = described as Record<string, TextNumbers> | undefined;
+  if (descriptor.model === 'snapshot') {
+    return { ...record, ...SNAPSHOT_NUMBERS };
+  }
+  if (descriptor.model !== 'events') return described;
+  const events = record?.events as Record<string, TextNumbers> | undefined;
   const event = events?.['*'];
   return {
-    ...commit,
+    ...record,
     events: eventNumbers(event === undefined ? {} : { '*': event }),
   };
 }

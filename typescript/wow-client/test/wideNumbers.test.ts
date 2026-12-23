@@ -261,6 +261,8 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
       dynamic: [],
     },
   } as unknown as Record<'snapshot' | 'events', QueryModelDescriptor>;
+  /** As one on Elasticsearch does, which lists no key of `schedules`. */
+  const KEYLESS = { ...DESCRIPTOR.snapshot, dynamic: [] };
 
   type Type = (typeof TYPES)[number];
   const first = async <R>(read: Promise<{ list: readonly R[] }>) =>
@@ -285,6 +287,16 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
         first(
           new SnapshotQueryClient(type, client())
             .withDescriptor(DESCRIPTOR.snapshot)
+            .list(matchAll),
+        ),
+    ],
+    [
+      'a list, once described by a store that lists no key of a map',
+      json(page(RECORD)),
+      type =>
+        first(
+          new SnapshotQueryClient(type, client())
+            .withDescriptor(KEYLESS)
             .list(matchAll),
         ),
     ],
@@ -418,10 +430,13 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
         type,
         client(),
       );
-      await snapshots.list({
-        filter: filter.eq('schedules.at.epochMillis', WIDE),
-      });
+      for (const each of [snapshots, snapshots.withDescriptor(KEYLESS)]) {
+        await each.list({
+          filter: filter.eq('schedules.at.epochMillis', WIDE),
+        });
+      }
     }
+    expect(requests).toHaveLength(2 * TYPES.length);
     for (const { text } of requests) expect(text).toContain(`"value":${WIDE}`);
   });
 
