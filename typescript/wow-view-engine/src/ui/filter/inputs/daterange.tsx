@@ -17,6 +17,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
 import type { FilterValue } from '../../../model/index.js';
 import {
+  isValidTimeZone,
   writeValue,
   type AbsoluteDateTimeValue,
 } from '../../../filter/index.js';
@@ -67,7 +68,17 @@ export function AbsoluteDate({
   oneDay?: boolean;
 }) {
   const messages = useViewMessages();
-  const display = useSurfaceDisplay();
+  const surface = useSurfaceDisplay();
+  // The kernel reads a bound without an offset, which is what `put` writes,
+  // in the zone the condition names and in the surface's only without one
+  // (`resolveDateTimeRange`). So both ends are shown in that zone as well:
+  // shown on the surface's clock, an edit moved them by the hours between
+  // the two zones (#10673). A zone nobody knows is the validator's to
+  // refuse; the condition is still drawn, for it to be put right.
+  const display =
+    value.timeZone !== undefined && isValidTimeZone(value.timeZone)
+      ? { ...surface, timeZone: value.timeZone }
+      : surface;
   const blank = messages.label('label.date.pick');
   const from = readBound(value.from, withTime, display.timeZone);
   const to = readBound(value.to, withTime, display.timeZone);
@@ -239,8 +250,9 @@ const WALL_CLOCK = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?)?$/;
  * A wall-clock string is taken field by field: `new Date('2026-01-31')`
  * reads it as UTC midnight, which west of Greenwich is the evening of the
  * 30th. An instant that names its own offset — what this editor used to
- * store, and what a host's own config may hold — is shown on the local
- * clock, so the day and the time are the ones the user sees beside it.
+ * store, what a press on a chart's date writes, and what a host's own config
+ * may hold — is shown on the clock of `zone`, so the day and the time are the
+ * ones the user sees beside it.
  *
  * A field that carries no time of day has none whatever its stored string
  * says: there is no control for it, so keeping one would write it back
@@ -264,12 +276,13 @@ export function readBound(
 }
 
 /**
- * An instant that names its own offset, on the surface's clock — the zone
- * the trigger beside it reads the same instant in (`formatDate`). Read on
- * the browser's, a view pinned to `Asia/Shanghai` showed a London reader
- * the London hour in the boxes and the Shanghai hour on the trigger, and a
- * time edited there went back as a Shanghai wall clock eight hours off
- * (R2-103). Without a zone of its own the surface's clock is the browser's.
+ * An instant that names its own offset, on the clock of the condition's own
+ * zone or else the surface's — the zone the trigger beside it reads the same
+ * instant in (`formatDate`). Read on the browser's, a view pinned to
+ * `Asia/Shanghai` showed a London reader the London hour in the boxes and
+ * the Shanghai hour on the trigger, and a time edited there went back as a
+ * Shanghai wall clock eight hours off (R2-103). Without a zone of its own
+ * the surface's clock is the browser's.
  */
 function instantAt(text: string, zone: string | undefined): DayTime {
   const parsed = new Date(text);
@@ -319,12 +332,11 @@ function pad(part: number): string {
  * It formats the value **as stored** rather than the `Date` the calendar
  * holds, and through the surface's own formatter: `toLocaleString()` takes
  * the browser's language and the browser's clock, so the same condition read
- * one way in the picker and another in the applied bar, the pill's summary
- * and the table cell beside it — a view pinned to `Asia/Shanghai` showed a
- * London reader the London hour of the moment they had just picked in
- * Shanghai. `displayValue` is the one rule for both shapes stored here: an
- * instant reads in the surface's zone, and a bare `2026-01-31` reads as the
- * 31st on every clock there is.
+ * one way in the picker and another in the table cell beside it — a view
+ * pinned to `Asia/Shanghai` showed a London reader the London hour of the
+ * moment they had just picked in Shanghai. `displayValue` is the one rule
+ * for both shapes stored here: an instant reads in the zone the boxes read
+ * it in, and a bare `2026-01-31` reads as the 31st on every clock there is.
  */
 function formatDate(
   stored: string | undefined,
