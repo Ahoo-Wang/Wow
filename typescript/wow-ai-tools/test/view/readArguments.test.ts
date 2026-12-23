@@ -41,7 +41,12 @@ const ROWS = [
 
 type View = 'all' | 'count' | 'board' | 'cursor';
 
-async function viewQuery(view: View, args: Record<string, unknown>) {
+type Args = Record<string, unknown>;
+
+async function viewQuery(
+  view: View,
+  args: Args | ((runtime: RecordViewRuntime) => Args),
+) {
   const memory = memorySource(ROWS);
   const asked: unknown[] = [];
   const source: ViewSource = {
@@ -49,6 +54,10 @@ async function viewQuery(view: View, args: Record<string, unknown>) {
     paged: (query, options) => {
       asked.push(query);
       return memory.paged!(query, options);
+    },
+    cursor: (query, options) => {
+      asked.push(query);
+      return memory.cursor!(query, options);
     },
     aggregate: (query, options) => {
       asked.push(query);
@@ -78,7 +87,11 @@ async function viewQuery(view: View, args: Record<string, unknown>) {
             ...(view === 'cursor' ? { paging: 'cursor' } : {}),
           },
           views: [
-            { id: 'all', title: 'All', config: recordConfig() },
+            {
+              id: 'all',
+              title: 'All',
+              config: recordConfig(view === 'cursor' ? { pageSize: 2 } : {}),
+            },
             { id: 'count', title: 'Count', config: analysisConfig() },
             {
               id: 'board',
@@ -119,9 +132,15 @@ async function viewQuery(view: View, args: Record<string, unknown>) {
   const before = runtime.getSnapshot();
   const out = (await createViewEngineTools({ registry })
     .find(tool => tool.name === 'view_query')!
-    .execute({ targetId: 'view', ...args } as ToolJsonObject, {
-      signal: new AbortController().signal,
-    })) as ToolJsonObject;
+    .execute(
+      {
+        targetId: 'view',
+        ...(typeof args === 'function'
+          ? args(runtime as RecordViewRuntime)
+          : args),
+      } as ToolJsonObject,
+      { signal: new AbortController().signal },
+    )) as ToolJsonObject;
   return {
     out,
     asked,
@@ -383,6 +402,17 @@ describe('view_query takes what it reads, and what asks nothing', () => {
     const { out } = await viewQuery(view, args);
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(out.warnings).toBeUndefined();
+  });
+
+  it('goes on by the cursor of a view that pages by cursor', async () => {
+    const { out, asked } = await viewQuery('cursor', runtime => {
+      const data = runtime.getSnapshot().result?.data;
+      const paging = data?.kind === 'record' ? data.view.paging : undefined;
+      if (paging?.mode !== 'cursor') throw new Error('expected a cursor page');
+      return { record: { page: { cursor: paging.nextCursor } } };
+    });
+    expect(out, JSON.stringify(out)).toMatchObject({ ok: true, rowCount: 1 });
+    expect(asked).toHaveLength(1);
   });
 
   it('opens another preset with a reset and a refresh, which opening does', async () => {

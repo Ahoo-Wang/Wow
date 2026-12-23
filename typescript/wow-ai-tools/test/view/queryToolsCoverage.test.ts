@@ -332,10 +332,10 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     // 3. Cursor paging (string cursor and null cursor)
     const pageSpy = vi.spyOn(rt, 'page').mockImplementation(() => {});
     await query.execute(
-      { targetId: 'rec-no-detail', record: { page: { cursor: 'next-1' } } },
+      { targetId: 'rec-no-detail', record: { page: { index: 2 } } },
       callCtx(),
     );
-    expect(pageSpy).toHaveBeenCalledWith({ cursor: 'next-1' });
+    expect(pageSpy).toHaveBeenCalledWith({ index: 2 });
     await query.execute(
       { targetId: 'rec-no-detail', record: { page: { cursor: null } } },
       callCtx(),
