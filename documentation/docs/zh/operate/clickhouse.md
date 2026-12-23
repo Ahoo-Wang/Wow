@@ -248,7 +248,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `headers` | 命令携带的请求事实，默认不含 `remote_ip` 与 `user_agent`（审计需要时设置 `wow.clickhouse.sink.include-client-facts: true` 保留）；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
-| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态 |
+| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态。它也占堆，每个等待插入的提交一份（[Sink 多久插入一次](#how-often-the-sink-inserts)） |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
@@ -292,9 +292,10 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 
 每次插入都会在它到达的每张表中、在它的提交涉及的每个月份里生成一个 part：基表 `_state_events`，以及两个视图写入的 `_state` 与 `_events`（不保留历史时只有 `_state` 一个 part）。ClickHouse 随后合并这些 part，所以它的开销取决于接收多少次插入，而不是这些插入携带多少行。
 
-- **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写，且每次插入直接流式写出到 ClickHouse，不在堆中整批拼装；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
+- **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写，每次插入的请求体流式写出到 ClickHouse，不在内存中拼装；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
 - **负载下每个 `wow.clickhouse.sink.insert-interval`（`PT1S`）最多插入一次**：一次插入不早于上一次开始之后这么久开始，除非已有满批在等待；其间到达的提交并入这次插入。一个提交到达 ClickHouse 的时间，最多比不限速时晚一个间隔。空闲的 Sink 立即插入；积压的提交以满批写入，按全速清空。
 - **因此负载下的上限**是节点数 × Sink 写入的聚合类型数 ÷ 间隔：三个节点写一个聚合类型，每秒最多插入三次，每秒九个 part。
+- **等待插入的提交连同状态留在堆中**，不论多大：`max-batch-bytes` 拆分的是插入，不是等待它的提交。每个聚合类型的 Sink 在节点运行的每个分区中至多持有 `wow.subscription.max-in-flight`（1,024）个提交。状态有几百 KB 时，按此[确定堆的大小](./kubernetes#memory)；或调低 `wow.subscription.max-in-flight`（它对服务的每个订阅都生效），并让 `batch-size` 不大于它，因为不满的批要等到间隔。只调低 `batch-size`，等待的不同聚合的提交仍一样多。
 
 不设间隔（`0`）时，Sink 在每次插入返回后立即开始下一次，每次只携带上一次插入期间到达的提交：在发布演练中，这是每分钟数千次、每次几行的插入，内存限制为 2 GiB 的 ClickHouse 在负载下拒绝了它们（[#6494](https://github.com/Ahoo-Wang/Wow/issues/6494)）。限速后的 Sink 需要多少内存，在演练测得之前，这里不给数字。
 
