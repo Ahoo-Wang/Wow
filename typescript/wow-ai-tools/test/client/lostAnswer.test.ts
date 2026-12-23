@@ -609,7 +609,9 @@ describe('a write the service did decide, or that never left', () => {
   it('is failed by a code of a context named http, which is no relayed status', async () => {
     const service = serve();
     expect(
-      await service.ask(COMMAND, { answer: coded(500, 'http.down') }),
+      await service.ask(COMMAND, {
+        answer: () => problemOf(500, { code: 'http.down', retry: 'none' }),
+      }),
     ).toMatchObject({ code: 'failed' });
   });
 

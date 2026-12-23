@@ -105,6 +105,26 @@ describe('sourceReason', () => {
     }
   });
 
+  // Of an exchange read without wow-client, by the same rule (#10541).
+  it.each<[string, number, object, string | undefined]>([
+    ['a gateway’s own', 502, { code: 'BAD_GATEWAY' }, undefined],
+    [
+      'a domain’s, beside its retry',
+      503,
+      { code: 'shop.cart.busy', retry: 'none' },
+      'shop.cart.busy',
+    ],
+    ['a framework one', 503, { code: 'wow.node.closing' }, 'wow.node.closing'],
+    ['a refusal’s', 422, { code: 'shop.sold-out' }, 'shop.sold-out'],
+  ])(
+    'takes a 5xx’s code for the service’s only beside what every Wow problem carries: %s',
+    async (_whose, status, body, code) => {
+      const failure = await sourceFailure(exchangeError(body, status));
+      expect(failure.code).toBe(code);
+      expect(failure.status).toBe(status);
+    },
+  );
+
   it('keeps the status of a problem without words, a gateway’s over HTTP/2', async () => {
     const problem = { type: 'about:blank', title: '', status: 502 };
     await expect(
