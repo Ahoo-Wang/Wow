@@ -12,9 +12,49 @@
  */
 
 import type { Reference } from '@ahoo-wang/fetcher-openapi';
+import { GeneratorError } from '../api/errors';
 
 export function isReference(schema: unknown): schema is Reference {
   return !!(schema && typeof schema === 'object' && '$ref' in schema);
+}
+
+/**
+ * Refuses a part of the document that is a reference where the generator
+ * reads only a part written in place. Read on, it would look like a part that
+ * holds nothing.
+ *
+ * @param part - The part, as the document holds it
+ * @param what - What the part is, for the message
+ * @throws GeneratorError naming the reference
+ */
+export function refuseReference(part: unknown, what: string): void {
+  // A map may hold an entry named `$ref`, whose value is no text.
+  if (isReference(part) && typeof part.$ref === 'string') {
+    throw new GeneratorError(
+      'specification',
+      `Unsupported ${what} reference: ${part.$ref}. Write the ${what} in place, or bundle the document if it is external, before generation.`,
+    );
+  }
+}
+
+/**
+ * The keys a local JSON pointer leads through, unescaped:
+ * `#/paths/~1items/x%5B0%5D` gives `paths`, `/items` and `x[0]`.
+ *
+ * @param ref - The `$ref` value, starting with `#`
+ */
+export function pointerKeys(ref: string): string[] {
+  let pointer = ref.slice(1);
+  try {
+    pointer = decodeURIComponent(pointer);
+  } catch {
+    // Not percent-encoded after all; read it as written.
+  }
+  if (pointer === '') return [];
+  return pointer
+    .slice(1)
+    .split('/')
+    .map(token => token.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
 
 /**
@@ -25,17 +65,9 @@ export function isReference(schema: unknown): schema is Reference {
  * @returns The value it points at, or undefined when there is none
  */
 export function resolveLocalPointer(document: unknown, ref: string): unknown {
-  let pointer = ref.slice(1);
-  try {
-    pointer = decodeURIComponent(pointer);
-  } catch {
-    // Not percent-encoded after all; read it as written.
-  }
-  if (pointer === '') return document;
   let current: unknown = document;
-  for (const token of pointer.slice(1).split('/')) {
+  for (const key of pointerKeys(ref)) {
     if (current === null || typeof current !== 'object') return undefined;
-    const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
     if (!Object.hasOwn(current, key)) return undefined;
     current = (current as Record<string, unknown>)[key];
   }
@@ -75,20 +107,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Finds every reference to a component (`#/components/...`) that points at
- * nothing.
+ * nothing, so that a run lists them all at once, each with where it is.
  *
- * A dangling schema reference would otherwise generate a type that names an
- * undeclared model, and a dangling parameter reference would silently drop
- * the parameter. Value-holding keywords (`const`, `enum`, `default`,
- * `examples`, `example`, `dependentRequired`, `x-wow-*` inside schemas;
- * `example`, `value`, `default`, `x-wow-*` on OpenAPI wrappers) are skipped so
- * literal payloads that happen to contain a `$ref` key are never treated as
- * references, while named subschema maps (`properties`, `$defs`, ...) still
- * check every member schema even when a property is named like a keyword.
- * Other references are left alone: a reference to another document is refused
- * where it is read, with a request to bundle it, and a schema may carry JSON
- * Schema `definitions` it references relative to itself (`#/definitions/...`),
- * as Wow 8.11 writes its filter schema.
+ * Value-holding keywords (`const`, `enum`, `default`, `examples`, `example`,
+ * `dependentRequired`, `x-wow-*` inside schemas; `example`, `value`,
+ * `default`, `x-wow-*` on OpenAPI wrappers) are skipped so literal payloads
+ * that happen to contain a `$ref` key are never treated as references, while
+ * named subschema maps (`properties`, `$defs`, ...) still check every member
+ * schema even when a property is named like a keyword.
+ * Other references are left alone: one that leads to another place, in the
+ * document or out of it, is refused where it is read. A part nothing reads may
+ * hold one, and a schema may carry JSON Schema `definitions` it references
+ * relative to itself (`#/definitions/...`), as Wow 8.11 writes its filter
+ * schema.
  *
  * @param document - The parsed OpenAPI document
  * @returns Each dangling reference with the JSON path of the object holding it

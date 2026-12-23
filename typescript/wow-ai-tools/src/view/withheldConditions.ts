@@ -137,6 +137,59 @@ export function withheldAnalysisAliases(
   };
 }
 
+/**
+ * Whether the currency an analysis's column is in is withheld, by its alias:
+ * whether it reads, or is derived from, money kept beside such a field
+ * (`FieldNumeric.currencyField`).
+ */
+export function withheldCurrencies(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  reachable: ReadonlyMap<string, FieldDefinition> = new Map(),
+): (alias: string) => boolean {
+  const withholds = withheldPaths(definition, reachable);
+  const fields = new Map<string, FieldDefinition>();
+  collectDefinitionFields(definition.fields, '', fields);
+  for (const [name, field] of reachable) fields.set(name, field);
+  return withheldAliases(config, path => {
+    const numeric = fields.get(path)?.numeric;
+    const beside = path.slice(0, path.lastIndexOf('.') + 1);
+    return (
+      numeric?.type === 'money' &&
+      numeric.currencyField !== undefined &&
+      withholds(`${beside}${numeric.currencyField}`)
+    );
+  });
+}
+
+/**
+ * Whether the condition an analysis's metric counts under holds a withheld
+ * value, by its column: its own, or, for one computed from other metrics, that
+ * of any of the analysis.
+ */
+export function withheldMetricConditions(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): (column: object) => boolean {
+  const withholds = withheldPaths(definition, reachable);
+  const metrics = entriesOf(config.metrics);
+  const holds = (metric: AnalysisMetric): boolean => {
+    const { filter } = metric as { readonly filter?: unknown };
+    return filter !== undefined && leavesIn(filter, withholds).length > 0;
+  };
+  const hidden = metrics.filter(holds).map(metric => metric.alias);
+  return column => {
+    const alias = 'alias' in column ? column.alias : undefined;
+    const derived = metrics.some(
+      metric =>
+        metric.alias === alias &&
+        metric.type === AggregationMetricTypes.DERIVED,
+    );
+    return derived ? hidden.length > 0 : hidden.some(name => name === alias);
+  };
+}
+
 /** Describes `tree` into one line per root condition with withheld values masked. */
 export function conditionLines(
   fields: readonly FieldDefinition[],

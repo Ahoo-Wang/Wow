@@ -14,12 +14,15 @@
 package me.ahoo.wow.cocache
 
 import io.mockk.mockk
+import me.ahoo.cocache.api.Versioned
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.sink.CommitMark
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -31,6 +34,7 @@ import kotlin.io.path.writeText
  * Golden fail-on-change guard for frozen CoCache shared cache and `state-views.txt` shapes (#8631):
  * - Shared Redis cache name (`wow.<context>.<aggregate>`) and percent-escaped `<tenantId>/<id>` key encoding via
  *   [StateViewCaches.rawSpecOf] and [StateViewCaches.textOf].
+ * - The mark of the last commit written to a partition, its key and its value ([StateViewMarks]).
  * - Raw UTF-8 JSON state payload encoding/decoding via [RawStateCodec] (preserving additive fields and exact decimals)
  *   and local view projection via [StateViewCodec].
  * - `META-INF/wow/state-views.txt` resource path, `#format 1` header mark, shaded-jar concatenation, and format-mark
@@ -58,8 +62,7 @@ class CoCacheFrozenShapeGuardTest {
         val rawInput = """{"item":"coffee","quantity":2,"total":19.50,"additiveField":"v10.1"}"""
         val rawTree = WowJson.mapper.readTree(rawInput)
         val rawBytes = RawStateCodec.encode(rawTree)
-        val decodedRaw = RawStateCodec.decode(rawBytes)
-        decodedRaw.assert().isEqualTo(rawTree)
+        val decodedRaw = RawStateCodec.decode(rawBytes).also { it.assert().isEqualTo(rawTree) }
         val projected = StateViewCodec(OrderView::class.java).viewOf(decodedRaw)
         projected.assert().isEqualTo(OrderView("coffee", 2))
 
@@ -94,6 +97,7 @@ class CoCacheFrozenShapeGuardTest {
                 "encoded_utf8" to rawBytes.toString(Charsets.UTF_8),
                 "projected_view" to linkedMapOf("item" to projected.item, "quantity" to projected.quantity),
             ),
+            "commit_mark" to commitMark(rawSpec.keyEncoder.encode(MarkKey(3))),
             "state_views_manifest" to linkedMapOf(
                 "resource" to PeerContracts.STATE_VIEWS_RESOURCE,
                 "mark" to PeerContracts.STATE_VIEWS_MARK,
@@ -102,6 +106,14 @@ class CoCacheFrozenShapeGuardTest {
         )
         val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
         assertGolden(rendered, GOLDEN_DIR.resolve("cocache-shape.json"))
+    }
+
+    /** The mark of a commit in partition 3 under [key], which reads back as the commit it names. */
+    private fun commitMark(key: String): Map<String, Any?> {
+        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, 1_766_400_000_000, "cmd-1", LogPosition(3, 42))
+        val tree = StateViewMarks.treeOf(mark)
+        StateViewMarks.markOf(MarkKey(3), Versioned(tree, 42)).assert().isEqualTo(mark)
+        return linkedMapOf("key" to key, "encoded_utf8" to RawStateCodec.encode(tree).toString(Charsets.UTF_8))
     }
 
     private fun assertGolden(actual: String, file: Path) {

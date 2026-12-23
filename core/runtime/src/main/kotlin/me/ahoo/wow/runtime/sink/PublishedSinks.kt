@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -91,6 +92,9 @@ class PublishedSinks @InternalWowApi constructor(
                     // wait only while a reader of the stream may answer it, its deadline by the node's clock.
                     published = publishing,
                     clock = context.coordinator.clock,
+                    history = (sink as? MarkingSink)?.let { marking ->
+                        SinkHistory(name, marking, context.logGroups.first { type in it.types }.log)
+                    },
                 ).subscription
             }
 

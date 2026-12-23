@@ -50,7 +50,6 @@ import type { CommandManifest } from './manifestTypes.js';
 import {
   CommandFailedError,
   CommandRejectedError,
-  FrameworkErrorCodes,
   WowProblemError,
 } from './problem.js';
 import { RESULT_NUMBERS } from './recordNumbers.js';
@@ -136,7 +135,7 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
    * client generates one ({@link newRequestId}), which a failure carries
    * ({@link requestIdOf}). A request sent again without one is another
    * request: for an application-level retry, set it (or keep the one the
-   * failure or the first result carries) and send that request again.
+   * failure carries) and send that request again.
    */
   readonly requestId?: string;
   /** The version the aggregate must be at (`If-Match`). */
@@ -605,7 +604,6 @@ export class CommandClient {
         declared.routes,
         idProperty === undefined ? request.aggregateId : undefined,
       );
-      const scope = request.targetScope;
       const bodyNumbers = this.textNumbers.get(request.command);
       const body =
         route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
@@ -616,14 +614,11 @@ export class CommandClient {
         ...body,
         numbers: { body: bodyNumbers, answer: RESULT_NUMBERS },
         options: {
-          ...(scope === undefined ? {} : { scope }),
-          ...(request.space === undefined ? {} : { space: request.space }),
-          ...(request.headers === undefined
-            ? {}
-            : { headers: request.headers }),
-          ...(request.attributes === undefined
-            ? {}
-            : { attributes: request.attributes }),
+          scope: request.targetScope,
+          space: request.space,
+          headers: request.headers,
+          attributes: request.attributes,
+          wideNumbersAsText: request.wideNumbersAsText,
           ...('signal' in bound.sending ? bound.sending : {}),
         },
         ...('abortController' in bound.sending ? bound.sending : {}),
@@ -701,7 +696,7 @@ export class CommandClient {
  * The result a command was answered with, when it succeeded; else the error
  * that says why it did not, as Kotlin's `HttpCommandClient` settles one: a
  * rejected result rejects with a {@link CommandRejectedError}, a status this
- * client does not know (a newer service's) with a {@link WowProblemError}.
+ * client does not know (a newer service's) as an unknown outcome (#10379).
  */
 function settled<R>(
   result: CommandResult<R>,
@@ -721,14 +716,13 @@ function settled<R>(
     throw new CommandFailedError(result as RefusedResult);
   }
   if (!KNOWN_STATUSES.has(result.status)) {
-    throw new WowProblemError({
-      type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_FAILED}`,
-      title: 'Unknown command status',
-      status: 200,
-      code: FrameworkErrorCodes.COMMAND_FAILED,
-      detail: `The command was answered with the status ${result.status}, which this client does not know: the service is newer than this client, so upgrade it.`,
-      result: result as RefusedResult,
-    });
+    // Not known to have failed: said so, a caller would send it again as a new command.
+    throw unknownOutcome(
+      `The command was answered with the status ${result.status}, which this client does not know, so whether it committed is unknown: the service is newer than this client, so upgrade it.`,
+      requestId,
+      undefined,
+      result as RefusedResult,
+    );
   }
   return result;
 }

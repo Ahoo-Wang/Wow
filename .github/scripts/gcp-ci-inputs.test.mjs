@@ -15,8 +15,9 @@
 // nodes (bench-cluster/main.tf) run no downloaded script and take no download they do not check.
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 
@@ -102,6 +103,36 @@ test('every file the runner image and the benchmark nodes download is checked be
     image,
     /deb \[arch=amd64 signed-by=\/usr\/share\/keyrings\/nodesource\.gpg\] https:\/\/deb\.nodesource\.com\/node_24\.x/,
   );
+});
+
+test('each Terraform root commits a lock with the checksums of every provider it takes (#9984)', () => {
+  const tracked = execFileSync('git', ['ls-files', '*.tf', '*.lock.hcl'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }).split('\n');
+  const taken = tracked
+    .filter(file => file.endsWith('.tf'))
+    .flatMap(file =>
+      [
+        ...read(file).matchAll(
+          /source\s*=\s*"([\w-]+\/[\w-]+)"\s+version\s*=\s*"([^"]+)"/g,
+        ),
+      ].map(([, source, constraint]) => ({
+        lock: join(dirname(file), '.terraform.lock.hcl'),
+        source,
+        constraint,
+      })),
+    );
+  assert.ok(taken.length >= 3, 'the scan finds the roots and their providers');
+  for (const { lock, source, constraint } of taken) {
+    assert.ok(tracked.includes(lock), `${lock} is not committed`);
+    const block = read(lock)
+      .split(/^provider /m)
+      .find(part => part.startsWith(`"registry.terraform.io/${source}"`));
+    assert.ok(block, `${lock} does not lock ${source}`);
+    assert.ok(block.includes(`= "${constraint}"`), `${lock}: ${source}`);
+    assert.match(block, /"zh:[0-9a-f]{64}"/, `${lock}: ${source}`);
+  }
 });
 
 test("the benchmark nodes run the runner image's JDK 25", () => {

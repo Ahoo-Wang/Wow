@@ -447,6 +447,41 @@ internal object WireTypes {
         "kotlin.ULong" to "kotlin.ULong",
     )
 
+    /** Whether another class of [SCALARS] is written in the format of [type], which so does not tell it. */
+    fun sharesFormat(type: Class<*>): Boolean =
+        FORMATS[type]?.let { format -> FORMATS.values.count { it == format } > 1 } == true
+
+    /**
+     * The classes whose text as a map's key ([MapKeys.schemaOf]) another class's key reads as the same key, by the
+     * class that reads. A key is written by its class's `toString`, not as its value is: an `OffsetDateTime` on a whole
+     * minute has no seconds, which an `Instant`'s key reader asks for, and a `Date` or a `Calendar` drops what is below
+     * a millisecond. `MapKeySchemasTest` holds the table to what Wow's JSON reads.
+     */
+    val KEY_READS: Map<String, Set<String>> = run {
+        fun names(vararg types: Class<*>) = types.mapTo(LinkedHashSet()) { it.name }
+        val dates = arrayOf(java.util.Date::class.java, java.util.Calendar::class.java)
+        val small = arrayOf(java.lang.Byte::class.java, java.lang.Short::class.java)
+        val ints = arrayOf(*small, java.time.Year::class.java, java.lang.Integer::class.java)
+        val integers = arrayOf(*ints, java.lang.Long::class.java, java.math.BigInteger::class.java)
+        mapOf(
+            java.lang.Short::class.java to names(java.lang.Byte::class.java),
+            java.time.Year::class.java to names(*small),
+            java.lang.Integer::class.java to names(*ints),
+            java.lang.Long::class.java to names(*ints),
+            java.math.BigInteger::class.java to names(*integers),
+            java.math.BigDecimal::class.java to names(*integers),
+            java.lang.Float::class.java to names(*small),
+            java.lang.Double::class.java to names(*ints, java.lang.Float::class.java),
+            java.time.Instant::class.java to names(java.time.ZonedDateTime::class.java, *dates),
+            java.time.OffsetDateTime::class.java to
+                names(java.time.Instant::class.java, java.time.ZonedDateTime::class.java, *dates),
+            java.time.ZonedDateTime::class.java to
+                names(java.time.Instant::class.java, java.time.OffsetDateTime::class.java, *dates),
+            java.util.Date::class.java to names(*dates),
+            java.util.Calendar::class.java to names(*dates),
+        ).mapKeys { (type, _) -> type.name }
+    }
+
     /** The classes a plain JSON type reads back as: a string, a boolean, a number. */
     private val PLAIN: Set<Class<*>> = setOf(
         String::class.java,

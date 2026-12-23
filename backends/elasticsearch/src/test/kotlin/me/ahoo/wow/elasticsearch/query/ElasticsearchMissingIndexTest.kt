@@ -54,7 +54,7 @@ internal class ElasticsearchMissingIndexTest {
         val client = mockk<ElasticsearchAsyncClient>()
         private val documents = object : ElasticsearchQueryDocuments {
             override val tieBreakers = emptyList<String>()
-            override val storeFields = emptyList<String>()
+            override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         }
         private val backend =

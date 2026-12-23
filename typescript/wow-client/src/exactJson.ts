@@ -52,13 +52,18 @@ function unsafeInteger(text: string): boolean {
  * A number token's value under `marks`: its text where they mark it; its
  * text in plain digits where they mark it {@link pastSafeIntegers} and it is
  * an integer `Number.isSafeInteger` refuses, or {@link pastDoubles} and a
- * double does not hold it; else the `number` `JSON.parse` reads.
+ * double does not hold it, or either whatever they mark, where `wide` is
+ * asked for; else the `number` `JSON.parse` reads.
  */
-function numberValue(marks: TextNumbers | undefined, text: string): unknown {
+function numberValue(
+  marks: TextNumbers | undefined,
+  text: string,
+  wide: boolean,
+): unknown {
   const mine = kind(marks, false);
   if (mine === true) return text;
-  return (pastSafe(mine) && unsafeInteger(text)) ||
-    (pastDouble(mine) && !doubleHolds(text))
+  return ((wide || pastSafe(mine)) && unsafeInteger(text)) ||
+    ((wide || pastDouble(mine)) && !doubleHolds(text))
     ? plainNumber(text)
     : Number(text);
 }
@@ -82,10 +87,13 @@ function own(
   const name = object
     ? (value as Record<string, unknown>)[discriminant]
     : undefined;
-  return typeof name === 'string' &&
-    Object.prototype.hasOwnProperty.call(cases, name)
-    ? own(cases[name], value)
-    : undefined;
+  return own(
+    typeof name === 'string' &&
+      Object.prototype.hasOwnProperty.call(cases, name)
+      ? cases[name]
+      : cases['*'],
+    value,
+  );
 }
 
 /**
@@ -130,17 +138,25 @@ function define(target: Record<string, unknown>, key: string, value: unknown) {
 }
 
 /** Resolves the numbers of a captured value against its now known marks. */
-function resolve(value: unknown, marks: TextNumbers | undefined): unknown {
-  if (value instanceof Captured) return numberValue(marks, value.text);
+function resolve(
+  value: unknown,
+  marks: TextNumbers | undefined,
+  wide: boolean,
+): unknown {
+  if (value instanceof Captured) return numberValue(marks, value.text, wide);
   const mine = own(marks, value);
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) {
-      value[index] = resolve(value[index], child(mine, String(index), true));
+      value[index] = resolve(
+        value[index],
+        child(mine, String(index), true),
+        wide,
+      );
     }
   } else if (value !== null && typeof value === 'object') {
     const object = value as Record<string, unknown>;
     for (const key of Object.keys(object)) {
-      define(object, key, resolve(object[key], child(mine, key, false)));
+      define(object, key, resolve(object[key], child(mine, key, false), wide));
     }
   }
   return value;
@@ -183,7 +199,10 @@ const ESCAPES: Readonly<Record<string, string>> = {
 class Parser {
   private at = 0;
 
-  constructor(private readonly text: string) {}
+  constructor(
+    private readonly text: string,
+    private readonly wide: boolean,
+  ) {}
 
   parse(marks: TextNumbers | undefined): unknown {
     this.skipSpaces();
@@ -205,7 +224,7 @@ class Parser {
         return mine !== undefined &&
           mine !== true &&
           chosenBy(mine) !== undefined
-          ? resolve(this.compound(code, undefined, true), mine)
+          ? resolve(this.compound(code, undefined, true), mine, this.wide)
           : this.compound(code, mine, false);
       }
       case Code.QUOTE:
@@ -219,7 +238,7 @@ class Parser {
       default: {
         const text = this.number();
         if (capture) return new Captured(text);
-        return numberValue(marks, text);
+        return numberValue(marks, text, this.wide);
       }
     }
   }
@@ -369,8 +388,20 @@ class Parser {
  * `JSON.parse` itself. Malformed text throws a `SyntaxError`.
  */
 export function parseJson(text: string, marks?: TextNumbers): unknown {
-  if (marksNothing(marks)) return JSON.parse(text);
-  return new Parser(text).parse(marks);
+  return marksNothing(marks) ? JSON.parse(text) : readJson(text, marks, false);
+}
+
+/**
+ * {@link parseJson}, and with `wide` each number that a `number` does not
+ * hold comes back as its digits whatever the marks say of it (internal):
+ * {@link RequestOptions.wideNumbersAsText}.
+ */
+export function readJson(
+  text: string,
+  marks: TextNumbers | undefined,
+  wide: boolean,
+): unknown {
+  return new Parser(text, wide).parse(marks);
 }
 
 /**

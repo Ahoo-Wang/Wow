@@ -10,20 +10,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { MetricCondition } from '../../analysis/index.js';
-import type { MessageFormatters } from './MessagesProvider.js';
 
-/** A metric's title and, after a 「·」, the condition it counts under. */
-export function conditionedTitle(
-  metric: string,
-  condition: Pick<MetricCondition, 'value'> | undefined,
-  messages: MessageFormatters,
-): string {
-  if (condition === undefined) return metric;
-  return condition.value === undefined
-    ? messages.label('label.analysis.metric-conditioned', { metric })
-    : messages.label('label.analysis.metric-where', {
-        metric,
-        value: condition.value,
-      });
+/**
+ * How a tool reads an answer: a number that a `number` does not hold comes as
+ * its digits, wherever it stands, since a model has no types to tell it that
+ * the one it is shown was rounded.
+ */
+export function readOptions(signal?: AbortSignal) {
+  return { signal, wideNumbersAsText: true };
 }

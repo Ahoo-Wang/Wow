@@ -12,23 +12,10 @@
  */
 
 import {
-  DEFAULT_APPROXIMATE_METRICS,
-  isDateCell,
   isExactNumberText,
-  AggregationFunctions,
-  AggregationMetricTypes,
-  type AggregationDatePartName,
-  type AggregationDateUnitName,
   type RecordData,
   type NumberFormat,
-  type SummaryFunction,
 } from '../../model/index.js';
-import {
-  DEFAULT_MISSING_KEY,
-  wordReferences,
-  type MetricCondition,
-  type MetricFunction,
-} from '../../analysis/index.js';
 import { recordValue } from '../../record/index.js';
 import type { CsvCell } from '../../record/export.js';
 import {
@@ -39,170 +26,15 @@ import {
 } from '../../runtime/reading/display.js';
 import { effectiveOptions } from '../../runtime/reading/options.js';
 import { formatNumber } from '../../runtime/reading/numbers.js';
-import type { MessageKey } from './messages.js';
+import { valueCell } from '../../runtime/viewFile.js';
 import type { MessageFormatters } from './MessagesProvider.js';
-import { conditionedTitle } from './conditionedTitle.js';
-import { estimatedTitle } from './estimated.js';
 import { badgeEntries, type BadgeEntry } from './badges.js';
 
-/**
- * What a summary function is called under a column of these values.
- *
- * `MIN` of a number is its smallest and `MIN` of a moment is its earliest —
- * one word each, in the vocabulary of what is being summarised, rather than
- * one word stretched over both. The reading decides, because the reading is
- * what the column shows; every other function keeps its one name. A record
- * column's summary and an analysis metric are named by this one rule, so the
- * latest of a datetime is 「最晚」 under a record column, in an analysis
- * header and in the tray's summary select alike.
- */
-export function summaryFunctionKey(
-  fn:
-    | SummaryFunction
-    | Exclude<MetricFunction, typeof AggregationMetricTypes.DERIVED>,
-  cell?: string,
-): MessageKey {
-  return (fn === AggregationFunctions.MIN || fn === AggregationFunctions.MAX) &&
-    isDateCell(cell)
-    ? `label.summary.fn.date.${fn}`
-    : `label.summary.fn.${fn}`;
-}
-
-/**
- * What an analysis column is called on screen.
- *
- * A group is its field — and a time group says what one of its rows spans,
- * 「创建时间（按日）」, because a bucket key reads as a moment and a column of
- * 「9月1日」 does not say whether each row is that day or that month. A metric
- * is two words the kernel hands over separately — the field and the summary
- * — because only a catalogue knows their order: 「金额的平均」 and "Average
- * of Amount" are the same header. Composing it
- * here is what makes two summaries of one field two different headers, where
- * the alias (`amount_1`) named the machine and the label named them both the
- * same. A count is neither: it counts records rather than summarising a
- * field, so it says so in one word.
- *
- * A metric the source estimates wears 「≈」 in front of it (D20 口径): the
- * types in `estimated`, which the projection reads off what the source says
- * it estimates (`AnalysisProjection.approximate`, from
- * `AnalysisCapability.approximate` — a descriptor's `analysis.approximate`,
- * percentiles when nothing says otherwise). A p95
- * that prints to two decimals beside an exact sum reads as exact — the sign
- * is one character and travels everywhere the header does, the chart's axis
- * and legend included. The word behind the sign is
- * `label.analysis.approximate`, which the table header's tooltip and
- * description carry (`SortableHeader`'s `note`).
- *
- * A metric with a condition of its own says it after a 「·」 (D20 显示名):
- * 「金额的总和 · 已发运」 when the condition keeps one value of one field,
- * 「金额的总和 · 有条件」 otherwise (`metricCondition`). Without it a sum over
- * the shipped orders wore the header of a sum over all of them, and a
- * region with none shipped read as a region with no sales.
- */
-export function columnTitle(
-  column: {
-    label: string;
-    function?: MetricFunction;
-    /**
-     * Whether the source estimates it (`AnalysisColumnView.approximate`);
-     * left out, read off `estimated`.
-     */
-    approximate?: boolean;
-    named?: true;
-    /** The reading of the values under it: a date's `MIN` is its earliest. */
-    cell?: string;
-    /** A time group's granularity: what one of its rows spans. */
-    dateUnit?: AggregationDateUnitName;
-    /** A calendar part group's part: what its rows fold together. */
-    datePart?: AggregationDatePartName;
-    /** A metric's own condition: the one value it keeps, when it is one. */
-    condition?: Pick<MetricCondition, 'value'>;
-  },
-  messages: MessageFormatters,
-  /**
-   * The metric types the source estimates (`AnalysisProjection.approximate`);
-   * percentiles where the caller holds no view.
-   */
-  estimated: readonly string[] = DEFAULT_APPROXIMATE_METRICS,
-): string {
-  // A name the analyst gave is the whole title (D20 显示名), 「≈」 aside: the
-  // name does not make an estimated number exact. A derived
-  // metric's text marks each metric it refers to (`metricReferenceText`);
-  // each is worded as that metric's own column is, condition included.
-  // A key in it is said here, where the title is shown (D2).
-  const label = messages.say(
-    wordReferences(column.label, (fn, referenced, condition) =>
-      columnTitle(
-        {
-          label: referenced,
-          function: fn,
-          ...(condition ? { condition } : {}),
-        },
-        messages,
-        // An exact derived metric has no estimated operand, whatever the
-        // types a caller without the source's list takes for estimates.
-        column.approximate === false ? [] : estimated,
-      ),
-    ),
-  );
-  const approximate =
-    column.approximate ??
-    (column.function !== undefined && estimated.includes(column.function));
-  if (column.named) return approximate ? estimatedTitle(label) : label;
-  if (column.function === undefined) {
-    if (column.datePart !== undefined)
-      return messages.label(`label.analysis.part.${column.datePart}`, {
-        field: label,
-      });
-    return column.dateUnit === undefined
-      ? label
-      : messages.label(`label.analysis.dated.${column.dateUnit}`, {
-          field: label,
-        });
-  }
-  // A derived metric is arithmetic over other metrics: no field stands behind
-  // it, so its stored name is all there is to show.
-  if (column.function === AggregationMetricTypes.DERIVED)
-    return approximate ? estimatedTitle(label) : label;
-  const title =
-    column.function === AggregationMetricTypes.COUNT
-      ? messages.label('label.analysis.row-count')
-      : messages.label('label.summary.of', {
-          field: label,
-          fn: messages.label(summaryFunctionKey(column.function, column.cell)),
-        });
-  return conditionedTitle(
-    approximate ? estimatedTitle(title) : title,
-    column.condition,
-    messages,
-  );
-}
-
-/**
- * The bucket of records with no value, in the surface's words — 「（空）」 —
- * when `value` is the engine's sentinel key for a group that keeps one
- * (`AnalysisColumnView.missingKey`); `undefined` for any other value.
- *
- * The sentinel is a stored key, one string in every language, because it
- * travels to Wow and back as the bucket's own key; what a reader sees is the
- * interface's to say. A key the analyst wrote themselves — 「未上报城市」 —
- * is their name for the bucket and reads as written, and a value that only
- * spells the sentinel on a group without one is some record's own value.
- */
-export function missingText(
-  value: unknown,
-  column: { missingKey?: string; role?: 'group' | 'metric' },
-  messages: MessageFormatters,
-): string | undefined {
-  // A group whose key is nothing at all is the records with no value too:
-  // a date dimension keeps no sentinel key, and its bucket of records with
-  // no date came back unnamed — a blank tick, a blank first cell,
-  // 「从 2024年 Q3 到 ，」 (second review R2-P1-4).
-  const none = column.role === 'group' && value == null;
-  return none || (value === DEFAULT_MISSING_KEY && column.missingKey === value)
-    ? messages.label('label.analysis.missing-group')
-    : undefined;
-}
+export {
+  columnTitle,
+  missingText,
+  summaryFunctionKey,
+} from '../../runtime/columnTitle.js';
 
 /**
  * A value an analysis shows when its field's kind has nothing to add: a number
@@ -429,24 +261,8 @@ export function csvCell(
   messages: MessageFormatters,
   context: DisplayContext,
 ): CsvCell {
-  // A number the screen reads as something else is that in the file too: a
-  // time, a choice's label, a reference's name. A list is `readCell`'s, which
-  // joins its entries in the catalogue's way.
-  const shown = Array.isArray(value)
-    ? undefined
-    : displayValue(value, field, context);
-  if (shown !== undefined) return { value, text: shown, numeric: false };
-  // Written raw unless the author's own format decides how it reads.
-  if (!(field.numberFormat && !field.numeric)) {
-    if (typeof value === 'number')
-      return {
-        value,
-        text: Number.isFinite(value) ? String(value) : '',
-        numeric: true,
-      };
-    if (typeof value === 'bigint')
-      return { value, text: String(value), numeric: true };
-    if (isExactNumberText(value)) return { value, text: value, numeric: true };
-  }
-  return readCell(value, field, messages, context);
+  return (
+    valueCell(value, field, context) ??
+    readCell(value, field, messages, context)
+  );
 }

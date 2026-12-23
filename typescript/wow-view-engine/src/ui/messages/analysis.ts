@@ -33,7 +33,6 @@ import { wireKey } from './wireKey.js';
  * an alias, which names the query rather than the column.
  */
 export const analysisMessages = {
-  'label.analysis.row-count': 'Record count',
   // The result's footer: what is on screen and how long it took to get.
   'label.analysis.caption': 'Showing {count} groups · took {seconds} s',
   'label.analysis.caption-one': 'Showing 1 group · took {seconds} s',
@@ -124,34 +123,6 @@ export const analysisMessages = {
     'By day of month',
   [wireKey('label.date-part', AggregationDateParts.MONTH_OF_YEAR)]:
     'By month of year',
-  [wireKey('label.analysis.part', AggregationDateParts.DAY_OF_WEEK)]:
-    '{field} (weekday)',
-  [wireKey('label.analysis.part', AggregationDateParts.HOUR_OF_DAY)]:
-    '{field} (hour of day)',
-  [wireKey('label.analysis.part', AggregationDateParts.DAY_OF_MONTH)]:
-    '{field} (day of month)',
-  [wireKey('label.analysis.part', AggregationDateParts.MONTH_OF_YEAR)]:
-    '{field} (month of year)',
-  // A time dimension's column says what one of its rows spans: 「创建时间
-  // （按日）」, "Created (by day)". One key a unit rather than the unit's
-  // own word in a pattern, because the English select says "By day" and a
-  // header in the middle of a title says "by day".
-  [wireKey('label.analysis.dated', AggregationDateUnits.YEAR)]:
-    '{field} (by year)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.QUARTER)]:
-    '{field} (by quarter)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.MONTH)]:
-    '{field} (by month)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.WEEK)]:
-    '{field} (by week)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.DAY)]:
-    '{field} (by day)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.HOUR)]:
-    '{field} (by hour)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.MINUTE)]:
-    '{field} (by minute)',
-  [wireKey('label.analysis.dated', AggregationDateUnits.SECOND)]:
-    '{field} (by second)',
   // A number band: its lower bound to its upper, an en dash between.
   'label.analysis.band': '{from}–{to}',
   'label.analysis.interval': 'Band width',
@@ -322,13 +293,6 @@ export const analysisMessages = {
   'label.analysis.condition-close': 'Close the conditions',
   'label.analysis.condition-remove': 'Remove the condition, count every record',
   'label.analysis.only-where': 'Only where {conditions}',
-  // A conditioned metric's default name (D20 显示名), wherever the metric is
-  // named — its column, the chart, the sort, 「只保留」: the one value the
-  // condition keeps, else that it has one. `{metric}` is the metric as it
-  // reads without one ("Sum of Amount"). Metabase says "Sum of Total where
-  // Status is Shipped"; the whole condition is the header's description.
-  'label.analysis.metric-where': '{metric} · {value}',
-  'label.analysis.metric-conditioned': '{metric} · conditioned',
   // Said on a card whose condition has no one value to name it by, so the
   // name stays 「… · conditioned」 until the analyst gives it one.
   'label.analysis.name-it': 'Give it a display name',
@@ -339,9 +303,6 @@ export const analysisMessages = {
   'label.analysis.rename': 'Display name…',
   'label.analysis.display-name': 'Display name for {name}',
   'label.analysis.missing-bucket': 'Missing values as their own group',
-  // The group of records with no value, as a table cell, an axis, a legend
-  // and a file name it (the sentinel key itself never reaches the reader).
-  'label.analysis.missing-group': '(empty)',
   'label.analysis.dense': 'Fill in empty periods',
   'label.analysis.dense-alone':
     'Fill in empty periods (needs to be the only dimension)',

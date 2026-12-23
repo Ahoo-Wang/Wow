@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -133,6 +134,27 @@ class AggregationQueryTest {
     }
 
     @Test
+    fun `a query that names no limit says so, however it is built or copied`() {
+        val metrics = listOf(AggregationMetric.Count("count"))
+        val named = AggregationQuery.of(metrics = metrics, limit = 20)
+        listOf(
+            AggregationQuery(metrics = metrics),
+            AggregationQuery.of(metrics = metrics),
+            AggregationQuery.builder().metrics(metrics).build(),
+            aggregationQuery { count("count") },
+        ).forEach { query ->
+            query.limit.assert().isNull()
+            query.toBuilder().build().limit.assert().isNull()
+            query.withFilter(IdFilter("id-1")).limit.assert().isNull()
+            query.copy(filter = IdFilter("id-1")).limit.assert().isNull()
+            // Its default is what it is answered with, not what it says: the two are other queries.
+            query.assert().isNotEqualTo(query.toBuilder().limit(AggregationQuery.DEFAULT_LIMIT).build())
+        }
+        named.toBuilder().build().limit.assert().isEqualTo(20)
+        named.withFilter(IdFilter("id-1")).limit.assert().isEqualTo(20)
+    }
+
+    @Test
     fun `query should enforce local shape limits and stable group sort`() {
         assertThrows<IllegalArgumentException> { AggregationQuery(metrics = emptyList()) }
         assertThrows<IllegalArgumentException> {
@@ -147,6 +169,9 @@ class AggregationQueryTest {
                 limit = AggregationQuery.MAX_LIMIT + 1,
             )
         }
+        assertThrows<IllegalArgumentException> {
+            AggregationQuery(metrics = listOf(AggregationMetric.Count("count")), limit = 0)
+        }.message.assert().isEqualTo("limit must be between 1 and 10000.")
 
         AggregationQuery(
             groupBy = listOf(

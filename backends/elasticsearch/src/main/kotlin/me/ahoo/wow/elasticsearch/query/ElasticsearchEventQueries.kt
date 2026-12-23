@@ -92,7 +92,7 @@ internal class ElasticsearchEventQueries(
             ElasticsearchEventDocuments.VERSION,
         )
 
-        override val storeFields: List<String> = emptyList()
+        override val payload: String = ElasticsearchEventDocuments.EVENTS
 
         override fun record(source: ObjectNode): ObjectNode = ElasticsearchEventDocuments.record(source)
     }

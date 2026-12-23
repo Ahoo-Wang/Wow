@@ -53,15 +53,51 @@ function isExact(part: SchemaPart): boolean {
   );
 }
 
+/**
+ * Whether `part` takes an `integer` no format bounds, which only a schema
+ * written by hand has: a double may not hold its digits either. An answer's
+ * is told by the number itself, not by this.
+ */
+function isBare(part: SchemaPart): boolean {
+  return part.format === undefined && typesOf(part).includes('integer');
+}
+
+/** Whether nothing in `parts` says what a value may be. */
+function saysNothing(parts: readonly SchemaPart[]): boolean {
+  return parts.every(
+    ({ type, const: constant, enum: options }) =>
+      type === undefined && constant === undefined && options === undefined,
+  );
+}
+
+/**
+ * Whether digits given as text at a place of `part` stand for the number they
+ * spell. For an integer without a format they do only where no text may stand
+ * (`text`): there they are the text.
+ */
+export function takesDigits(part: SchemaPart, text: boolean): boolean {
+  return isExact(part) || (!text && isBare(part));
+}
+
+/** Those of `parts` that digits given as text stand for a number of ({@link takesDigits}). */
+function digitsOf(parts: readonly SchemaPart[], text: boolean): SchemaPart[] {
+  return parts.filter(part => takesDigits(part, text));
+}
+
 function readsText(parts: readonly SchemaPart[]): boolean {
   return parts.some(part => typesOf(part).includes('string'));
 }
 
-/** Whether a number may stand under `schema`, in whichever alternative. */
-function mayBeNumber(schema: unknown, defs: ManifestDefinitions): boolean {
-  return everyPart(schema, defs, new Set())
+/** Whether one of `types` may stand under `schemas`, in whichever alternative. */
+export function mayBe(
+  types: readonly string[],
+  schemas: readonly unknown[],
+  defs: ManifestDefinitions,
+): boolean {
+  return schemas
+    .flatMap(schema => everyPart(schema, defs, new Set()))
     .flatMap(typesOf)
-    .some(type => type === 'number' || type === 'integer');
+    .some(type => types.includes(type as string));
 }
 
 /** What a {@link walk} finds of the exact numbers of a value. */
@@ -70,6 +106,8 @@ interface Found {
   readonly digits: Place[];
   /** Why the JSON numbers that stand for one and may have lost digits are not sent, by path. */
   readonly rounded: Map<string, string>;
+  /** Those of them whose digits, given as text, would be sent as a text. */
+  readonly asText: Set<string>;
   /** The text that the schema says is text. */
   readonly texts: Place[];
 }
@@ -84,17 +122,34 @@ function walk(
   const parts = schemas.flatMap(schema =>
     reader.partsAt(value, schema, spelled(place)),
   );
+  const text = () => mayBe(['string'], schemas, reader.defs);
   if (typeof value === 'string') {
-    const exact = parts.filter(isExact).flatMap(typesOf);
-    if (exact.some(type => isNumberText(value, type))) found.digits.push(place);
+    if (
+      digitsOf(parts, text())
+        .flatMap(typesOf)
+        .some(type => isNumberText(value, type))
+    )
+      found.digits.push(place);
     else if (
       readsText(parts) &&
-      !schemas.some(schema => mayBeNumber(schema, reader.defs))
+      !mayBe(['number', 'integer'], schemas, reader.defs)
     )
       found.texts.push(place);
   } else if (typeof value === 'number') {
-    const why = exactIssue(value, parts, spelled(place));
-    if (why !== undefined) found.rounded.set(spelled(place), why);
+    const path = spelled(place);
+    const why = exactIssue(value, parts, path, text());
+    if (why !== undefined) found.rounded.set(path, why);
+    else if (isWide(value) && !schemas.includes(false)) {
+      const what = saysNothing(parts)
+        ? 'any value'
+        : parts.some(isBare)
+          ? 'a text or a whole number'
+          : undefined;
+      if (what !== undefined) {
+        found.rounded.set(path, asTextIssue(path, what));
+        found.asText.add(path);
+      }
+    }
   } else if (Array.isArray(value)) {
     value.forEach((item, index) =>
       walk(
@@ -116,12 +171,12 @@ function walk(
           ? [properties[name]]
           : [],
       );
+      // The service reads nothing into what it computes.
+      const read = declared.filter(schema => !reader.computes(schema));
+      if (declared.length > 0 && read.length === 0) continue;
       walk(
         member,
-        declared.length > 0
-          ? // The service reads nothing into what it computes.
-            declared.filter(schema => !reader.computes(schema))
-          : parts.map(part => part.additionalProperties),
+        read.length > 0 ? read : parts.map(part => part.additionalProperties),
         reader,
         [...place, name],
         found,
@@ -146,12 +201,13 @@ function spelled(place: Place): string {
 
 /**
  * The text `given`, the host's own marks, marks of `body`. A number they mark
- * that may have lost digits is added to `rounded`, where it is not yet.
+ * that may have lost digits is added to `rounded`, where it is not yet, or is
+ * there as one whose digits would be sent as a text: with the mark they are not.
  */
 function markedBy(
   given: TextNumbers,
   body: ToolJsonObject,
-  rounded: Found['rounded'],
+  { rounded, asText }: Found,
 ): Place[] {
   const digits: Place[] = [];
   const compare = (value: unknown, sent: unknown, place: Place): void => {
@@ -168,7 +224,10 @@ function markedBy(
     } else if (typeof sent === 'number') {
       const path = spelled(place);
       if (typeof value === 'string') digits.push(place);
-      else if (!Number.isSafeInteger(value) && !rounded.has(path))
+      else if (
+        !Number.isSafeInteger(value) &&
+        (!rounded.has(path) || asText.has(path))
+      )
         rounded.set(path, roundedIssue(path, Number.isInteger(value)));
     }
   };
@@ -220,13 +279,14 @@ export function sentNumbers(
   const found = walk(body, [schema], new SchemaReader(defs), [], {
     digits: [],
     rounded: new Map(),
+    asText: new Set(),
     texts: [],
   });
   const refused: string[] = [];
   let marked: Place[] = [];
   if (given !== undefined) {
     try {
-      marked = markedBy(given, body, found.rounded);
+      marked = markedBy(given, body, found);
     } catch (error) {
       refused.push(
         `The host marks a value as a number that is none: ${error instanceof Error ? error.message : String(error)}`,
@@ -256,27 +316,58 @@ function roundedIssue(
 }
 
 /**
+ * Why the JSON number at `path`, which takes `what`, is not sent where its
+ * digits, given as text, would go out as that text.
+ */
+function asTextIssue(path: string, what: string): string {
+  return `Field "${path}" takes ${what}, and a JSON number this wide may have lost digits already. Its digits as a string are sent as a text, not as a number: only marks of the host (bodyNumbers, routeNumbers) send them as one.`;
+}
+
+/** Whether `value` is a whole number a double may not have held: it may have been another. */
+function isWide(value: number): boolean {
+  return Number.isInteger(value) && !Number.isSafeInteger(value);
+}
+
+/**
  * Why the JSON number `value` at `path` is not sent where `parts` read an
  * exact one, unless it is a whole number a double holds. A fraction of an
- * integer has lost nothing: it is of the wrong type, as `schemaIssues` says.
+ * integer has lost nothing: it is of the wrong type, as `schemaIssues` says,
+ * also where a text may stand too (`text`). Only for what {@link takesDigits}
+ * there are digits the advice.
  */
 function exactIssue(
   value: number,
   parts: readonly SchemaPart[],
   path: string,
+  text = false,
 ): string | undefined {
-  const exact = parts.filter(isExact);
-  if (exact.length === 0 || Number.isSafeInteger(value)) return undefined;
-  return (
-    exact.map(part => kindIssue(value, part, path)).find(Boolean) ??
-    roundedIssue(path, !exact.flatMap(typesOf).includes('number'))
-  );
+  if (Number.isSafeInteger(value)) return undefined;
+  const kind = digitsOf(parts, false)
+    .map(part => kindIssue(value, part, path))
+    .find(Boolean);
+  const wide = digitsOf(parts, text);
+  return kind !== undefined || wide.length === 0
+    ? kind
+    : roundedIssue(path, !wide.flatMap(typesOf).includes('number'));
+}
+
+/**
+ * Why the whole JSON number `value` at `path`, which takes `what`, is not
+ * sent where a double does not hold it: it may have been another, an id's as
+ * a rule.
+ */
+function wideIssue(
+  value: number,
+  path: string,
+  what: string,
+): string | undefined {
+  return isWide(value) ? roundedIssue(path, true, what) : undefined;
 }
 
 /**
  * Why the scalar `value` of the parameter `path` is not sent, if it is a JSON
  * number that may have lost digits: one of an exact number, or a whole one of
- * a text, an id as a rule, which would name another record.
+ * a text or of what no schema says, which would name another record.
  */
 export function parameterIssue(
   value: ToolJsonValue | undefined,
@@ -288,9 +379,11 @@ export function parameterIssue(
   const parts = schemaPartsOf(schema, defs);
   return (
     exactIssue(value, parts, path) ??
-    (Number.isInteger(value) && !Number.isSafeInteger(value) && readsText(parts)
-      ? roundedIssue(path, true, 'text')
-      : undefined)
+    (readsText(parts)
+      ? wideIssue(value, path, 'text')
+      : saysNothing(parts)
+        ? wideIssue(value, path, 'any value')
+        : undefined)
   );
 }
 

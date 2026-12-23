@@ -34,7 +34,8 @@ import java.util.PriorityQueue
  *   asked for meanwhile starts nothing, so what the skip discards is never handled.
  *
  * A retry and a skip of one aggregate exclude each other: whichever claims it first runs, the other is refused. Once a
- * retry resolves the aggregate, a later copy of an entry it handled ([retried]) is skipped.
+ * retry resolves the aggregate, a later copy of an entry it handled ([retried]) is skipped: any entry at or below the
+ * last one, since a retry starts only once everything of the aggregate before it is handled (#10759).
  *
  * A parked aggregate keeps the ledger entry the worker last knew for its parking (its start's read, its own park or a
  * retry's repark), so the worker can replay the parking once its ledger entry is gone ([heldBack]). One that held back

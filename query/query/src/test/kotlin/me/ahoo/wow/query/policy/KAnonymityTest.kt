@@ -79,6 +79,13 @@ class KAnonymityTest {
     }
 
     @Test
+    fun `a query that names no limit names none once its records are counted`() {
+        val query = AggregationQuery.builder().terms("channel", "ch").count("n").sortDesc("n").build()
+        enforceKAnonymity(query, 3) { true }.query.limit.assert().isNull()
+        enforceKAnonymity(query.copy(limit = 7), 3) { true }.query.limit.assert().isEqualTo(7)
+    }
+
+    @Test
     fun `a row is hidden by a count below the minimum, or a metric's count from 1 below it`() {
         val query = AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))
         val plan = KAnonymityPlan(query, countAlias = "n", filteredCountAliases = listOf("f"))

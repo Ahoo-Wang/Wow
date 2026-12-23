@@ -81,6 +81,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun a computed comparison over a decimal column ()V
 	public final fun a computed value over a decimal column beyond a double is no value and an underflow 0, or refused ()V
 	public final fun a date histogram buckets instants before 1970 at their own start ()V
+	public final fun a float that is not finite fails the aggregation that returns it ()Ljava/util/List;
 	public final fun a metric's own filter compares a date at its millisecond, as the query's does ()V
 	public final fun a metric's own filter reads a date in every form the query's does ()V
 	public final fun a plain decimal column's sum, average, least and greatest are in its decimals, or doubles where listed ()V
@@ -211,6 +212,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/que
 	public final fun a cursor over instants a microsecond apart walks each record once, in time order ()V
 	public final fun a date compares at its millisecond, two instants within one equal and one in the next apart ()V
 	public final fun a date sorts by time, instants a millisecond apart included ()V
+	public final fun a float that is not finite fails the query that returns it ()Ljava/util/List;
 	public final fun a single record is the first in sort order, or none ()V
 	public final fun a stream reads keyset chunks with positions and resumes strictly after one ()V
 	public final fun a text sorts and compares by code point ()V
@@ -273,6 +275,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun a body condition matches only the events that declare its path, at a revision the node knows ()V
 	public final fun a body field an upgraded event declares is not filtered ()V
 	public final fun a caller's exists reads a declared attribute's key, null or not, and a built-in's value ()V
+	public final fun a commit's numbers read as committed, whatever the projection keeps beside its events ()V
 	public final fun a condition that matches an absent field reads the path as absent on the events that do not declare it ()V
 	public final fun a cursor traverses every commit once by tenant, aggregate and version ()V
 	public final fun a policy's is null grants a stream stamped with the attribute null, not one stamped before it was declared ()V
@@ -293,7 +296,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun an unsorted list of one aggregate comes in version order ()V
 	public final fun list sorts by the commit time and honors the limit ()V
 	public final fun paged pages commits and counts them ()V
-	public final fun streams appended with a transport read as the facts alone ()V
+	public final fun streams appended with changed keys and a transport read as the facts a query serves alone ()V
 	public final fun system fields filter by aggregate, tenant, owner, version, commit time and operator ()V
 	public final fun the gateway reads each event as the aggregate reads it now and masks its body ()V
 	public final fun the pair of a policy's is null holds alone, under a NOR, inside an OR and beside other operands ()V
@@ -577,6 +580,7 @@ protected final class me/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture {
 
 public abstract class me/ahoo/wow/query/tck/SnapshotRecordCases : me/ahoo/wow/query/tck/SnapshotFilterCases {
 	public final fun count is exact below its limit and bounded above it ()V
+	public final fun every read answers a number as it was written, whatever its projection keeps ()V
 	public final fun list sorts by several fields in either direction and honors the limit ()V
 	public final fun list without a limit streams every record ()V
 	public final fun paged bounded total stops at its limit and says it is not exact ()V

@@ -35,7 +35,6 @@ import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.RetryAdvice
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -47,6 +46,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -213,20 +213,17 @@ internal class HttpCommandClient(
 
     /**
      * The result [answer] holds when it succeeded; else the exception that says why it did not. A status this client
-     * does not know, a newer peer's, is not known to have succeeded: a problem that says the peer is newer, not
-     * retried, since sending again does not teach this client the status.
+     * does not know, a newer peer's, is known neither to have succeeded nor to have failed: whether the command
+     * committed is unknown (`wow.command.unknown`), and it may be sent again with its request id alone (#10379).
      */
     private fun settled(peer: Sent, answer: Answer<ByteArray>): CommandResult = when (answer) {
         is Answer.Ok -> decode(peer.what, answer.value).also { result ->
             when (result.status) {
                 CommandResult.Status.REJECTED -> throw CommandRejectedException(result)
-                CommandResult.Status.UNKNOWN -> throw WowProblemException(
-                    FrameworkCodes.COMMAND_FAILED,
-                    NEWER_PEER_STATUS,
-                    RetryAdvice.NONE,
-                    null,
-                    "${peer.what} was answered with a status this client does not know: the peer is newer than " +
-                        "this client, so upgrade it.",
+                CommandResult.Status.UNKNOWN -> throw FrameworkErrors.problemOf(
+                    FrameworkCodes.COMMAND_UNKNOWN,
+                    "${peer.what} was answered with a status this client does not know, so whether it committed is " +
+                        "unknown: the peer is newer than this client, so upgrade it.",
                     result,
                 )
                 else -> Unit
@@ -486,9 +483,6 @@ internal class HttpCommandClient(
 
         /** What a response may take beyond its wait's timeout, which the peer answers at (504). */
         val RESPONSE_GRACE = 5.seconds
-
-        /** The status of the problem of a result whose status this client does not know: a bad gateway, as a call's. */
-        private const val NEWER_PEER_STATUS = 502
 
         /**
          * The result [body] holds, the answer to [what]. An answer that holds none, or holds one of a format this

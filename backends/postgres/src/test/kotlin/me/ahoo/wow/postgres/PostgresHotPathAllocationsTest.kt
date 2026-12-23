@@ -32,6 +32,8 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import org.junit.jupiter.api.Test
@@ -48,6 +50,7 @@ import java.sql.Array as SqlArray
  * [PostgresEventLogTables], [PostgresLogRows], [PostgresTypeRefusals], [PostgresSnapshotStore], and [PostgresOperators].
  */
 class PostgresHotPathAllocationsTest {
+    private val digest = "a1".repeat(32)
     private val context = "shop"
     private val orderType = AggregateType(context, "order")
     private val cartType = AggregateType(context, "cart")
@@ -72,6 +75,7 @@ class PostgresHotPathAllocationsTest {
         operator = if (withMetadata) Operator("op-1", "op-t", actedElsewhere = true) else null,
         access = if (withMetadata) mapOf("owner" to "owner-1", "space" to "space-1", "role" to "admin") else null,
         accessVersion = if (withMetadata) version else null,
+        keyChanges = if (withMetadata) KeyChanges.of(released = listOf(ReservationKey("order-no", digest))) else null,
     )
 
     private fun snapshot(
@@ -119,7 +123,7 @@ class PostgresHotPathAllocationsTest {
     }
 
     @Test
-    fun `PostgresLogRows bindStreamArrays binds all 19 column arrays in one pass`() {
+    fun `PostgresLogRows bindStreamArrays binds one array per column in one pass`() {
         val logRows = PostgresLogRows(context)
         val captured = mutableListOf<Pair<String, Array<out Any?>>>()
         val connection = mockk<Connection>(relaxed = true) {
@@ -143,11 +147,13 @@ class PostgresHotPathAllocationsTest {
         captured[2].second.toList().assert().containsExactly(1, 2)
         captured[10].second.toList().assert().containsExactly("corr-1", null)
         captured[11].second.toList().assert().containsExactly("cause-1", null)
-        captured[13].second.toList().assert().containsExactly("0a1b", null)
-        captured[14].second.toList().assert().containsExactly("op-1", null)
-        captured[15].second.toList().assert().containsExactly("op-t", null)
-        captured[16].second.toList().assert().containsExactly(true, null)
-        captured[18].second.toList().assert().containsExactly(1, null)
+        captured[13].second.toList().assert()
+            .containsExactly("""{"released":[{"namespace":"order-no","digest":"$digest"}]}""", null)
+        captured[14].second.toList().assert().containsExactly("0a1b", null)
+        captured[15].second.toList().assert().containsExactly("op-1", null)
+        captured[16].second.toList().assert().containsExactly("op-t", null)
+        captured[17].second.toList().assert().containsExactly(true, null)
+        captured[19].second.toList().assert().containsExactly(1, null)
     }
 
     @Test
@@ -333,7 +339,7 @@ class PostgresHotPathAllocationsTest {
         val f = groupAppenderFixture()
         val deadline = PostgresAppendDeadline(10_000L)
 
-        // Single-partition array path (> arraysAbove): single-table binds branches + 19 columns + scalar partition.
+        // Single-partition array path (> arraysAbove): single-table binds branches + one array per column + scalar partition.
         f.rowsToReturn = { groupResultSet(0 to 40L, 0 to 41L, 0 to 42L) }
         val singlePartArrOut = f.groups.appendAll(
             intArrayOf(5, 5, 5),

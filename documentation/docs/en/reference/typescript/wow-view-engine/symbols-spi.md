@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 121 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -33,6 +33,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind an
 | `DescribeFilterOptions` | interface | Options for `describeFilter`. | — |
 | `DrillGap` | type | Why a group of this result, which can be named, cannot be followed to the records behind it: its counting unit is an element of an element, and a condition over root documents reaches one level of an array only. | — |
 | `DrilledGroup` | interface | One dimension of a pressed row, and the conditions that select it. | — |
+| `FileColumn` | type | A column of a view, record or analysis, as its rows are read. | — |
 | `KernelContext` | interface | Everything an execution needs besides the config itself. | — |
 | `LedgerFeed` | class | What the UI follows of one ledger's writes (#8104): who is told they changed, and a snapshot nothing changes. | — |
 | `MAX_HEADING_LENGTH` | const | Characters one heading panel may hold: a section title, one line. | — |
@@ -41,6 +42,8 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind an
 | `MappedFilter` | interface | A filter carried onto another dataset, and what of it could not be. | — |
 | `MetricFunction` | type | Which summary a metric is, in one token. | — |
 | `PanelTime` | type | What a panel's view says of time: the field its records happen at, `null` for a view read whole, `undefined` where it says nothing — a view not known yet, or a definition that declares no time field, whose wires are all the author's. | — |
+| `PlainFile` | interface | A file written without a surface (`plainFile`). | — |
+| `PlainReading` | interface | What a file written without a surface is read with (`plainFile`). | — |
 | `PresetDateTimeValue` | interface | A named calendar window, resolved against the evaluation moment. | — |
 | `QueryFailureReporter` | type | Tells the host of one failed query, once the source's answer has been read: the report says the service's problem `code` as it gave it, and which rule a Wow service said the query broke and where (`context.violation`), so it waits for the body. | — |
 | `QueryReadOperation` | type | A query whose failure a query reporter tells; `labels` says its remote. | — |
@@ -68,7 +71,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind an
 | `drillFilter` | function | The filter a drilled view opens under: the analysis view's own conditions with the row's added, flattened into one "all of" group when the analysis filter was one — so the record view opens in simple mode wherever the analysis view was in it — and nested under it otherwise. | — |
 | `drillGap` | function | — | — |
 | `drillGroups` | function | The groups of one pressed row, dimension by dimension, in the config's order: what a menu names the group pressed by, where one dimension may read better as its value than as its conditions — a month is 「2026年9月」, not the two instants that bound it. | — |
-| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them; `null` over elements of elements, or over an array the definition does not let a condition match into. | — |
+| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its field takes it. | — |
 | `drillSpan` | function | Resolves the time span covered by a drilled analysis bucket. | — |
 | `epochUnitOf` | function | The unit this field's epoch numbers count in, where it is not the default milliseconds — `undefined` for milliseconds and for a field that keeps no epoch at all. | — |
 | `expressionFieldsOf` | function | Every field an expression reads, in the order it reads them. | — |
@@ -105,6 +108,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind an
 | `operatorsOf` | function | Operators a field actually offers: its own list narrows its kind's. | — |
 | `panelTab` | function | The tab a panel is read as sitting on: its own when the board has that tab, the first otherwise, and `null` on a board without tabs. | — |
 | `panelsOf` | function | The panels a config holds, read as the untrusted thing a stored config is. | — |
+| `plainFile` | function | A view's rows as a CSV, written where no surface is, each column headed and every time, choice, reference, number and amount read as the view's own export does it (`viewFile`). | — |
 | `readInstant` | function | The instant one of this kind's values names, or `undefined` when it names none. | — |
 | `refusalsByReason` | function | — | — |
 | `rootSearch` | function | The search a view keeps on hand: the text of the search condition on the tree's root, which is where a search box reads and writes it. | — |

@@ -14,7 +14,9 @@
 package me.ahoo.wow.spi.json.query
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
@@ -73,6 +75,11 @@ internal interface AggregationQueryMixin {
 
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val groupBy: List<AggregationGroup>
+
+    /** A query names no limit by leaving it out: a `null` is refused, as any value that is no integer. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:JsonSetter(nulls = Nulls.FAIL)
+    val limit: Int?
 
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val having: HavingExpression?

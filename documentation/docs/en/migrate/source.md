@@ -35,7 +35,7 @@ The rewrite is accepted when the service compiles under the V10 compiler and its
 | `CursorQuery` without a `size`, a page of `CursorQuery.DEFAULT_SIZE` (10) | `size` left out takes the entry's default list size (`default-list-size`, 100), at most `max-page-size` (100); `DEFAULT_SIZE` is gone, so name `size = 10` to keep pages of 10 |
 | A custom `MaskStrategy`, `mask(value: String)` | `mask(value: SensitiveValue)`: the raw string is `value.value`, beside the field's declared `level`; a lambda reads `it.value` |
 | `limit(Int.MAX_VALUE)` for every match | Refused: an in-process list returns at most `max-list-size` (1,000), and a larger limit fails (`size-out-of-range`). A page is capped too, at `max-page-size` (100): a 9.x job that read "the first page of 200" fails on its first run (`In-process page size[200] must be between 1 and 100.`), is retried, and then parks, so it pages by 100 or reads with `unbounded()` ([Queries](../guide/queries#bounds)). Code that must see every match, such as a job, a backfill or a migration step, reads them with `NodeQueryApi.trusted().unbounded()` or streams them; a read for a caller pages instead |
-| An aggregation cut at its `limit` in key order | A `sort` for a top-N; without one, more groups than `limit` fail with `wow.query.too-many-groups` (400) |
+| An aggregation cut at its `limit` in key order | A `sort` and a `limit` for a top-N; an aggregation that does not name both, a sorted one without a `limit` included, fails with `wow.query.too-many-groups` (400) when it has more groups than its limit, 100 when it names none |
 | `Pagination.offset()` as an `Int` | A `Long` |
 | `wow-test` (`AggregateSpec`) | `wow-test`, with the functional `aggregateSpec` and `sagaSpec` |
 | `wow-redis`, `wow-bi`, `wow-apiclient`, `wow-compensation-*` | Removed: no Redis backend, the ClickHouse sink, the `CommandClient` and `QueryApi` clients, each node's failure ledger |
@@ -230,7 +230,7 @@ A 9.x scheduler that sent a command and waited for its processing before the nex
 
 ## Reserved keys
 
-A 9.x `PrepareKey` becomes a reservation taken in the decide function; the kernel confirms it once the events are appended. A 9.x key was global, a V10 key is unique per aggregate type and tenant unless reserved with `ReservationTenancy.SYSTEM`, so decide the tenancy of every key, and write the same namespace and tenancy into the map's `reservations`. A 9.x key that aggregates of several types shared becomes an aggregate of its own that holds the keys ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)). A brand's name, unique within its tenant:
+A 9.x `PrepareKey` becomes a reservation taken in the decide function; the kernel confirms it once the events are appended. A 9.x key was global, a V10 key is unique per aggregate type and tenant unless reserved with `ReservationTenancy.SYSTEM`, so decide the tenancy of every key, and write the same namespace and tenancy into the map's `reservations`. A 9.x key that aggregates of several types shared becomes an aggregate of its own that holds the keys, a personal value hashed into its id ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)). A brand's name, unique within its tenant:
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 

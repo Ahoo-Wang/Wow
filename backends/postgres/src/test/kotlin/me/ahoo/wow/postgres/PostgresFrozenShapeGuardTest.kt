@@ -41,7 +41,9 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.timer.Timer
@@ -236,6 +238,13 @@ class PostgresFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
+            keyChanges = KeyChanges.of(
+                reserved = listOf(
+                    ReservationKey("order-no", ORDER_NO.digestOf("ORD-1")),
+                    ReservationKey("sys-lock", SYSTEM_LOCK.digestOf("L-1"), system = true)
+                ),
+                released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
+            ),
         )
         PostgresLogRows(
             CONTEXT
@@ -279,8 +288,8 @@ class PostgresFrozenShapeGuardTest {
         )
         runBlocking {
             store.reserve(
-                scope = ReservationScope(ORDER_TYPE, "t1", "order-no"),
-                key = "ORD-2026-001",
+                scope = ORDER_NO,
+                digest = ORDER_NO.digestOf("ORD-2026-001"),
                 owner = ORDER_TYPE.ref("t1", "ord-1"),
                 attempt = ReservationAttempt("att-1", "req-1", 1),
                 ttl = 30.seconds,
@@ -289,7 +298,7 @@ class PostgresFrozenShapeGuardTest {
         return linkedMapOf(
             "tenant_id" to bound[1],
             "namespace" to bound[2],
-            "key" to bound[3],
+            "key_digest" to bound[3],
             "aggregate_tenant_id" to bound[4],
             "aggregate_id" to bound[5],
             "expires_at" to bound[6],
@@ -452,6 +461,8 @@ class PostgresFrozenShapeGuardTest {
         const val CONTEXT = "shop"
         const val AGGREGATE = "order"
         val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
+        val ORDER_NO = ReservationScope(ORDER_TYPE, "t1", "order-no")
+        val SYSTEM_LOCK = ReservationScope(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")
         const val UPDATE_PROP = "wow-test.snapshot.update"
         val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
         val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")

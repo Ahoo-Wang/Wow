@@ -25,6 +25,7 @@ import type { RecordData } from '../model/record.js';
 import type { ViewSource } from '../runtime/source.js';
 import { summarise } from './aggregate.js';
 import { atNow, withDeletionDefault } from './filter.js';
+import { invalidCursor } from './refusal.js';
 import { valueAt } from './values.js';
 
 /**
@@ -138,41 +139,6 @@ export function memorySource(
   };
 }
 
-/** `work`'s answer as a service's: a promise, what it throws a rejection. */
-/** The violation a cursor the service did not issue breaks (`QueryViolation.InvalidCursor`). */
-const INVALID_CURSOR = {
-  path: 'cursor',
-  code: 'invalid-cursor',
-  message: 'Invalid cursor.',
-} as const;
-
-/**
- * A query the source refuses, shaped as the `WowProblemError` a query
- * client rejects with (its `problem`, `status`, `code` and `violations`),
- * which the engine reads by its shape: the engine speaks Wow's query
- * language alone and imports none of its clients.
- */
-class QueryRefusal extends Error {
-  override readonly name = 'QueryRefusal';
-  readonly status = 400;
-  readonly code = 'wow.query.invalid';
-  readonly violations = [INVALID_CURSOR];
-  readonly retry = 'none';
-  readonly problem = {
-    type: 'urn:wow:error:wow.query.invalid',
-    title: 'Invalid query',
-    status: 400,
-    code: 'wow.query.invalid',
-    detail: 'Invalid cursor.',
-    retry: 'none',
-    violations: [INVALID_CURSOR],
-  };
-
-  constructor() {
-    super('[wow.query.invalid] Invalid cursor.');
-  }
-}
-
 /**
  * Where a cursor page starts: none for the first page, else the offset a
  * cursor this source issued names. One it did not issue is refused as the
@@ -182,9 +148,10 @@ class QueryRefusal extends Error {
 function cursorStart(cursor: string | null | undefined): number {
   if (cursor === undefined || cursor === null) return 0;
   if (/^[1-9]\d{0,14}$/.test(cursor)) return Number(cursor);
-  throw new QueryRefusal();
+  throw invalidCursor();
 }
 
+/** `work`'s answer as a service's: a promise, what it throws a rejection. */
 function settled<T>(work: () => T): Promise<T> {
   return new Promise(resolve => resolve(work()));
 }

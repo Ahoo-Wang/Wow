@@ -340,7 +340,6 @@ class UnwrappedMembersTest {
                 Arguments.of(NuElementReader("i", listOf(held)), false),
                 Arguments.of(NuHandRead("i", held), false),
                 Arguments.of(NuReadThenConverted("i", held), false),
-                Arguments.of(NuToldHolder("s", null), false),
                 Arguments.of(NuKindHolder("s", null), true),
                 Arguments.of(NuComputedHolder("i"), false),
                 Arguments.of(NuFlatConverted("s", null), false),

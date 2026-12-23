@@ -392,7 +392,7 @@ A count is for a filtered, bounded number; fixed statistics, such as orders per 
 
 ### `aggregate`
 
-An aggregation groups the matches and computes metrics per group. `limit` is the most groups (100 by default). With a `sort`, the first `limit` groups in that order are returned: a top-N. Without one, more groups than `limit` is refused, 400 `wow.query.too-many-groups` (the violation `too-many-groups` at `limit`), rather than cut in key order: add a sort for a top-N, or raise `limit`.
+An aggregation groups the matches and computes metrics per group. `limit` is the most groups, 100 when the query names none. A query that names both a `sort` and a `limit` asks for a top-N, and is answered with the first `limit` groups in that order. Any other with more groups than its limit, one that names a `sort` and no `limit` among them, is refused, 400 `wow.query.too-many-groups` (the violation `too-many-groups` at `limit`), rather than cut without a word: name both for a top-N, or raise `limit` for every group.
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/aggregate.json -->
 
@@ -468,7 +468,7 @@ The descriptor's `analysis` says which of these the backend runs.
 | `wow.query.malformed` | 400 | The body does not read as a query: `empty-body`, `body-not-object`, `invalid-json`, `unknown-property`, `duplicate-property`, `unknown-type` (an unknown `op` or `type`), `unknown-value`, `invalid-value`, `invalid-request` (a rule of the query type, such as an empty `operands`) |
 | `wow.query.invalid` | 400 | The model refuses it; each violation names its rule, such as `unknown-field`, `unsupported-capability`, `value-mismatch`, `element-scope-required`, `size-out-of-range`, `filter-too-large`, `expensive-operator-disabled`, `invalid-cursor`, `stream-not-resumable`, `storage-unsupported` |
 | `wow.query.failed` | 500 | The backend failed |
-| `wow.query.too-many-groups` | 400 | An `aggregate` without a `sort` found more groups than its `limit` |
+| `wow.query.too-many-groups` | 400 | An `aggregate` that does not name both a `sort` and a `limit` found more groups than its limit, 100 when it names none |
 | `wow.query.busy` | 429 | The store already runs as many queries as its bound allows; the query did not run (`Retry-After`) |
 | `wow.storage.unavailable` | 503 | The store could not be reached or did not answer in time |
 | `wow.query.timeout` | 504 | The query ran longer than `wow.query.budgets.http.timeout`; not retried |

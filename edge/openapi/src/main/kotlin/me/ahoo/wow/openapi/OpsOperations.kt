@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.openapi.Json.array
+import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
@@ -24,7 +25,9 @@ import me.ahoo.wow.openapi.WowHttpContract as Http
 
 /**
  * The OpenAPI operations of the operator's routes under `/wow/ops` (`wow.http.ops.enabled=true`):
- * schedule triggers, parked entry management, subscription inspection, and unplanned query index cleanup.
+ * schedule triggers, parked entry management, subscription inspection, and unplanned query index cleanup. A route
+ * refuses a member of its body it does not take, so every request schema is closed ([closedObject]); it refuses
+ * `Wow-Scope` too, which no operation lists.
  */
 internal class OpsOperations(private val errors: ErrorResponses) {
     fun addTo(add: (method: String, path: String, operation: Map<String, Any?>, scoped: Boolean) -> Unit) {
@@ -48,7 +51,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 operationId = "wow.ops.queryIndexes.dropUnplanned",
                 summary = "Drop unplanned managed query indexes of an aggregate type.",
                 requestBody = requiredBody(
-                    objectSchema(
+                    closedObject(
                         properties = mapOf("aggregate" to stringSchema("Aggregate type as <context>.<aggregate>.")),
                         required = listOf("aggregate"),
                     ),
@@ -131,7 +134,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 operationId = "wow.ops.parked.list",
                 summary = "List parked entries for the caller's reachable tenants.",
                 requestBody = optionalBody(
-                    objectSchema(
+                    closedObject(
                         properties = mapOf(
                             "subscription" to stringSchema("Filter by subscription key (<context>.<name>)."),
                             "after" to stringSchema("Cursor from a previous page's next token."),
@@ -270,7 +273,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
     private fun ok(schema: Map<String, Any?>): Map<String, Any?> =
         mapOf("200" to obj("description" to "OK.", "content" to json(schema)))
 
-    private fun runJobRequestSchema(): Map<String, Any?> = objectSchema(
+    private fun runJobRequestSchema(): Map<String, Any?> = closedObject(
         properties = mapOf(
             "context" to stringSchema("Bounded context name."),
             "job" to stringSchema("Scheduled job name."),
@@ -308,7 +311,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
         required = listOf("status", "context", "job", "now", "filteredOut", "commands"),
     )
 
-    private fun fireTimerRequestSchema(): Map<String, Any?> = objectSchema(
+    private fun fireTimerRequestSchema(): Map<String, Any?> = closedObject(
         properties = mapOf(
             "context" to stringSchema("Bounded context name."),
             "aggregate" to stringSchema("Aggregate name."),
@@ -366,7 +369,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
     private fun parkedKeySchema(
         extra: Map<String, Map<String, Any?>> = emptyMap(),
         extraRequired: List<String> = emptyList(),
-    ): Map<String, Any?> = objectSchema(
+    ): Map<String, Any?> = closedObject(
         properties = mapOf(
             "subscription" to stringSchema("Subscription key (<context>.<name>)."),
             "context" to stringSchema("Bounded context name."),

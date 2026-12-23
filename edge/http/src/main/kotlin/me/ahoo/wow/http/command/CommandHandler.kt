@@ -377,7 +377,7 @@ internal class CommandHandler(
 
     private fun problemResponse(result: CommandResult, ifMatch: Boolean): ServerResponse {
         val problem = statuses.problemOf(result, ifMatch)
-        return if (!internal && options.routeHint && isNodeUnavailable(result)) {
+        return if (!internal && options.routeHint && isNodeUnavailable(problem.code)) {
             problem.toResponse(RoutingHintSlot.HEADER, RoutingHintSlot.UNAVAILABLE_VALUE)
         } else {
             problem.toResponse()
@@ -386,10 +386,10 @@ internal class CommandHandler(
 
     companion object {
         /**
-         * Whether [result] is a node-level lifecycle `503` refusal (`standby`, `starting`, or `closing`), as opposed
-         * to transient storage unavailability or domain failures.
+         * Whether [code], the one a command is answered with, is a node-level lifecycle `503` refusal (`standby`,
+         * `starting`, or `closing`), as opposed to transient storage unavailability or domain failures.
          */
-        internal fun isNodeUnavailable(result: CommandResult): Boolean = when (result.error?.code) {
+        internal fun isNodeUnavailable(code: String?): Boolean = when (code) {
             FrameworkCodes.NODE_STANDBY,
             FrameworkCodes.NODE_STARTING,
             FrameworkCodes.NODE_CLOSING,

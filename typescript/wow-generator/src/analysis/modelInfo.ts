@@ -11,12 +11,13 @@
  * limitations under the License.
  */
 
-import { GeneratorError } from '../api/errors';
 import type { Components, Reference } from '@ahoo-wang/fetcher-openapi';
 import {
   COMPONENTS_SCHEMAS_REF,
   extractComponentKey,
   extractSchema,
+  namesComponent,
+  unsupportedReference,
 } from '../openapi/components';
 import type { ModelInfo } from '../naming/modelInfo';
 import { toTypeIdentifier } from '../naming/naming';
@@ -73,18 +74,15 @@ export function resolveModelInfo(schemaKey: string): ModelInfo {
  * @param components - The document's components; given, the reference is
  * followed to its schema, so a chain of references that comes back to itself
  * fails here rather than as code that cannot compile
- * @throws GeneratorError for a reference outside the component schemas, or
- * a cyclic one
+ * @throws GeneratorError for a reference that names no component schema, or a
+ * cyclic one
  */
 export function resolveReferenceModelInfo(
   reference: Reference,
   components?: Components,
 ): ModelInfo {
-  if (!reference.$ref.startsWith(COMPONENTS_SCHEMAS_REF)) {
-    throw new GeneratorError(
-      'specification',
-      `Unsupported schema reference: ${reference.$ref}. Bundle or inline external schemas before generation.`,
-    );
+  if (!namesComponent(reference, COMPONENTS_SCHEMAS_REF)) {
+    throw unsupportedReference(reference, 'schema', COMPONENTS_SCHEMAS_REF);
   }
   if (components) extractSchema(reference, components);
   return resolveModelInfo(extractComponentKey(reference));

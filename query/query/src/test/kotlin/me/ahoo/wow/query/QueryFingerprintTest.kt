@@ -274,6 +274,15 @@ class QueryFingerprintTest {
     }
 
     @Test
+    fun `the group limit is shape, and none is the default one`() {
+        fun groups(limit: Int? = null) = fingerprintOf(
+            QueryType.AGGREGATION,
+            AggregationQuery.builder().terms(amount, "amount").count("n").apply { limit?.let(::limit) }.build(),
+        )
+        groups().assert().isEqualTo(groups(AggregationQuery.DEFAULT_LIMIT)).isNotEqualTo(groups(20))
+    }
+
+    @Test
     fun `string comparison, projection and single queries are shape`() {
         listOf(
             count(ContainsFilter(amount, "a")),

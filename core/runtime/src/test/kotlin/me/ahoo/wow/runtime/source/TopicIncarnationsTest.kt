@@ -122,6 +122,20 @@ class TopicIncarnationsTest {
     }
 
     @Test
+    fun `each read and each look at the offsets asks anew, however soon after the one before`(): Unit = runBlocking {
+        val guarded = incarnations.guarded(told, A)
+        write(3)
+        guarded.offsets(TOPIC, 0).end.assert().isEqualTo(3L)
+        guarded.read(TOPIC, 0, 0).take(3).toList().size.assert().isEqualTo(3)
+
+        told.incarnation = B
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 0).take(3).toList() } }
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
+        told.asked.get().assert().isEqualTo(5)
+    }
+
+    @Test
     fun `a read of its own incarnation reads as the source does, and a source that tells none is not guarded`(): Unit =
         runBlocking {
             write(3)

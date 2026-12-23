@@ -80,9 +80,6 @@ internal object ElasticsearchSnapshotDocuments {
     /** The record field of each stored top-level field. */
     val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
 
-    /** The store's own fields, which a query never returns. */
-    val STORE_FIELDS: List<String> = listOf(SCHEMA_FINGERPRINT, STATE_REVISION, STALE_VERSION)
-
     private val LOGICAL_OPERATORS: Set<String> = setOf(SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR)
     private val PHYSICAL_OPERATORS: Set<String> = setOf(OPERATOR, FIRST_OPERATOR)
 

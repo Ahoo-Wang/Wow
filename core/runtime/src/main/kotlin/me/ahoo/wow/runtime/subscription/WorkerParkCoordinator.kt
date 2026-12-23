@@ -30,25 +30,30 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
  * All monitor sections synchronize on `worker` to preserve the worker's single-monitor invariant.
  */
 internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
-    /** Active retries waiting on a checkpoint that must wake if an earlier live entry arrives in their lane (#8967). */
-    private class EarlierWake(val beforeOrdinal: Long, val signal: CompletableDeferred<Unit>)
-
-    private val earlierWakes = HashMap<AggregateRef, EarlierWake>()
-
-    /** Called under `worker`'s monitor when a live item is enqueued on [ref]. */
-    fun wakeEarlierLocked(ref: AggregateRef, entry: SourcedEntry) {
-        if (earlierWakes.isEmpty()) return
-        earlierWakes[ref]?.takeIf { worker.source.ordinalOf(entry) < it.beforeOrdinal }?.let {
-            earlierWakes.remove(ref)
-            it.signal.complete(Unit)
+    /**
+     * Whether [retry], just popped from its [lane], went back behind the live entries queued there before the one it
+     * is parked from: they are handled first, as everything of the aggregate before a retry is (#10759). None comes
+     * later, since the retry was queued once the source was read up to that entry ([SubscriptionWorker.hasReadTo]).
+     * Asked at each pop, since a run may put its entries back in the lane behind the retry ([LaneOps.settle]). On a
+     * worker abandoned meanwhile, whose lanes were emptied, the retry is answered as stopped.
+     */
+    fun wentBehindEarlier(retry: LaneItem.Retry, lane: Lane<LaneItem>): Boolean {
+        val from = worker.source.ordinalOf(retry.parked)
+        return synchronized(worker) {
+            val earlier = lane.items.indexOfLast { it is LaneItem.Live && worker.source.ordinalOf(it.entry) < from }
+            when {
+                worker.abandoned -> retry.answerStopped()
+                earlier >= 0 -> lane.items.add(earlier + 1, retry)
+                else -> return false
+            }
+            true
         }
     }
 
     /**
      * Waits for the stored checkpoint to pass [entry] after a parked retry ended it unrecorded, before running the
      * next entry (#8967): marks handled copies so live admission skips them, completes any already queued in [lane] so
-     * the watermark can advance past [entry], runs any earlier live entry (before [startOrdinal]) that arrived on
-     * catch-up behind the retry so it cannot block the watermark, and gives up immediately if the worker stops.
+     * the watermark can advance past [entry], and gives up immediately if the worker stops.
      */
     suspend fun awaitUnrecordedInRetry(
         ref: AggregateRef,
@@ -57,55 +62,15 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         entry: SourcedEntry,
     ) {
         val throughOrdinal = worker.source.ordinalOf(entry)
-        var stored = false
-        while (!stored) {
-            var earlier: LaneItem.Live? = null
-            var wake: CompletableDeferred<Unit>? = null
-            val signaled = synchronized(worker) {
-                worker.parking.retriedInRun(ref, startOrdinal, throughOrdinal)
-                val drained = drainRetriedLocked(lane, startOrdinal, throughOrdinal)
-                earlier = pollEarlierLiveLocked(lane, startOrdinal)
-                if (earlier == null && !worker.running.stop.isCompleted) {
-                    wake = CompletableDeferred<Unit>().also { earlierWakes[ref] = EarlierWake(startOrdinal, it) }
-                }
-                drained
-            }
-            signalSkipped(signaled)
-            val earlierLive = earlier
-            if (earlierLive != null) {
-                worker.runLive(earlierLive, lane)
-                continue
-            }
-            val currentWake = wake
-            stored = try {
-                worker.holds.holdWhileRunning(ref, entry.position.sequence, worker.running.stop, currentWake)
-            } finally {
-                if (currentWake != null) {
-                    synchronized(worker) {
-                        if (earlierWakes[ref]?.signal === currentWake) {
-                            earlierWakes.remove(ref)
-                        }
-                    }
-                }
-            }
-            if (!stored && worker.running.stop.isCompleted) {
-                worker.running.givenUp(ref)
-                awaitCancellation()
-            }
+        val signaled = synchronized(worker) {
+            worker.parking.retriedInRun(ref, startOrdinal, throughOrdinal)
+            drainRetriedLocked(lane, startOrdinal, throughOrdinal)
         }
-    }
-
-    /** Called under `worker`'s monitor: pops the first live item in [lane] whose ordinal precedes [beforeOrdinal]. */
-    private fun pollEarlierLiveLocked(lane: Lane<LaneItem>, beforeOrdinal: Long): LaneItem.Live? {
-        val iterator = lane.items.iterator()
-        while (iterator.hasNext()) {
-            val queued = iterator.next()
-            if (queued is LaneItem.Live && worker.source.ordinalOf(queued.entry) < beforeOrdinal) {
-                iterator.remove()
-                return queued
-            }
+        signalSkipped(signaled)
+        if (!worker.holds.holdWhileRunning(ref, entry.position.sequence, worker.running.stop)) {
+            worker.running.givenUp(ref)
+            awaitCancellation()
         }
-        return null
     }
 
     /**
@@ -183,12 +148,32 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     fun retrying(ref: AggregateRef): Deferred<RetryOutcome>? =
         synchronized(worker) { worker.parking.retryingResult(ref) }
 
-    /** Handles [ref]'s streams again from its parked version and resolves its ledger entry. */
+    /**
+     * Handles [ref]'s streams again from its parked version and resolves its ledger entry. Before the source was read
+     * up to that version ([SubscriptionWorker.hasReadTo]) it starts nothing: what comes before it is still to be
+     * handled, and would come after what the retry handled, to be dropped as a copy (#10759).
+     */
     suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome {
         // A read that finds no entry acts on the parking held before it alone, never on a park landed after it: that
         // parking was resolved behind this worker, and is replayed as the check replays it ([replayResolvedElsewhere]).
         val before = synchronized(worker) { worker.parking.heldOf(ref) }
         val entry = worker.ledger.parked(worker.subscription.id, ref)
+        val parked = entry ?: before?.entry
+        return when {
+            parked == null || worker.hasReadTo(parked) -> retry(ref, entry, before, acceptGaps, failedAt)
+            entry == null -> RetryOutcome.NOT_PARKED
+            else -> RetryOutcome.NOT_HERE
+        }
+    }
+
+    /** Retries [ref] from its ledger's [entry], or, when it has none, from the parking held [before] it was read. */
+    private suspend fun retry(
+        ref: AggregateRef,
+        entry: ParkedAggregate?,
+        before: ParkStates.Held?,
+        acceptGaps: Boolean,
+        failedAt: Long?,
+    ): RetryOutcome {
         var replayed: ParkStates.Held? = null
         var dispatchAction: Any? = null
         val result = synchronized(worker) {

@@ -236,7 +236,10 @@ interface RowQueries<R : Any> {
     suspend fun count(query: CountQuery): CountResult
 
     /**
-     * The groups of [query], each decoded as [groupType]: a class of its groups and metrics, or a `Map`.
+     * The groups of [query], each decoded as [groupType]: a class of its groups and metrics, or a `Map`. A query that
+     * names both a sort and a limit is answered with its first groups; any other that has more groups than its limit,
+     * [AggregationQuery.DEFAULT_LIMIT] when it names none, is refused before its first group as
+     * `wow.query.too-many-groups`.
      */
     fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G>
 }
