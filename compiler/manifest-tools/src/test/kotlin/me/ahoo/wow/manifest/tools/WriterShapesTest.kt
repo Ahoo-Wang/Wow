@@ -33,6 +33,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.schema.QueryKeywords
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.StoredNames
 import me.ahoo.wow.manifest.tools.schema.UnwrappedMembers
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -159,7 +160,7 @@ class WriterShapesTest {
             holds.takeIf { it.isNotEmpty() }?.let { keyword.forVersion(SchemaVersion.DRAFT_2020_12) to it.map { it.name } }
         }
         val wow = (
-            listOf(CLASS_KEYWORD) + QueryKeywords::class.java.declaredFields
+            listOf(CLASS_KEYWORD, StoredNames.GIVEN_UP, StoredNames.JSON_ALIAS) + QueryKeywords::class.java.declaredFields
                 .filter { Modifier.isStatic(it.modifiers) && it.type == String::class.java && it.name.endsWith("_KEYWORD") }
                 .map { it.get(null) as String }
             ).map { it to listOf(SchemaKeyword.TagContent.NON_SCHEMA.name) }
