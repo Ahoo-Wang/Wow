@@ -37,7 +37,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### 精确的数按格式定列，装不下就拒绝这次提交
 
-列按 Manifest 的 `format` 定：定点数 `Decimal(76, 38)`，大整数 `Int256`，`Double` 仍是 `Float64`；标注的小数位数只管显示。装不下的，ClickHouse 会切掉小数、让整数绕回或写成 0，都不报错，所以 Sink 发送前自己查，拒绝这次提交，只停放那一个聚合。代价：256 位定点数相乘除，ClickHouse 不查溢出，转成双精度也有偏差，所以 Wow 编出的 SQL 都经它的文本转成双精度再算。
+列按 Manifest 的 `format` 定：定点数 `Decimal(76, 38)`，大整数 `Int256`，`Double` 仍是 `Float64`；标注的小数位数只管显示。装不下的，ClickHouse 都不报错，所以 Sink 发送前自己查（`HeldNumbers`），拒绝这次提交，只停放那一个聚合：定点数超过 29 位整数或 38 位小数的（位数会被切掉或成 0；留出的 9 位给合计，2^32 行加起来不绕回）；状态里任何一层有超出 64 位的整数或超出双精度的数的（ClickHouse 的 JSON 函数对整段文本什么也读不出，别的列全成空）。代价：超出 64 位的 `BigInteger` 进不了数仓，列仍是 `Int256`，以后放宽不用重填；256 位定点数相乘除，ClickHouse 不查溢出，转成双精度也有偏差，所以 Wow 编出的 SQL 都经它的文本转成双精度再算。
 
 - 没取：按显示的小数位数定列（多的位数被切掉）；没标的 `BigDecimal` 用 `Float64`（合计不精确）；装不下的写 `NULL`（合计少了它，答复不说）
 - 守住：`FlatColumnRefusalTest` `ExactFlatColumnsTest`
