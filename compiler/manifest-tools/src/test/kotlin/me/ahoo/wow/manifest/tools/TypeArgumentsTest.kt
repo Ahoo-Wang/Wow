@@ -179,8 +179,9 @@ class TypeArgumentsTest {
         resolved(resolved(property("audit.item.Submit", "link")).property("\$ref")).property("value").assert()
             .isEqualTo(mapOf("type" to listOf("string", "null")))
         // A free map: any value, null included, left unsaid.
-        property("audit.item.Submit", "free").assert().isEqualTo(mapOf("type" to "object"))
-        property("audit.item.Submit", "loose").assert().isEqualTo(mapOf("type" to "object"))
+        val free = mapOf("type" to "object", "propertyNames" to mapOf("type" to "string"))
+        property("audit.item.Submit", "free").assert().isEqualTo(free)
+        property("audit.item.Submit", "loose").assert().isEqualTo(free)
         completed.defs.toString().contains("Nullable").assert().isFalse()
     }
 
@@ -233,13 +234,14 @@ class TypeArgumentsTest {
         val properties = defOf(completed, ContainersState::class.java)["properties"] as Map<*, *>
         val long = mapOf("type" to "integer", "format" to "int64")
         val nullableLong = mapOf("type" to listOf("integer", "null"), "format" to "int64")
+        val byName = "propertyNames" to mapOf("type" to "string")
         properties["nullableItems"].assert().isEqualTo(mapOf("type" to "array", "items" to nullableLong))
         properties["nullableValues"].assert().isEqualTo(
-            mapOf("type" to "object", "additionalProperties" to mapOf("type" to listOf("string", "null"))),
+            mapOf("type" to "object", "additionalProperties" to mapOf("type" to listOf("string", "null")), byName),
         )
         // A map used twice is written at each use: no definition is keyed by its erased type.
         listOf("values", "sameValues").forEach {
-            properties[it].assert().isEqualTo(mapOf("type" to "object", "additionalProperties" to long))
+            properties[it].assert().isEqualTo(mapOf("type" to "object", "additionalProperties" to long, byName))
         }
         properties["itemsOrNull"].assert().isEqualTo(mapOf("type" to listOf("array", "null"), "items" to long))
         // A nullable class is a null alternative beside its reference, as on a nullable property.
@@ -251,6 +253,7 @@ class TypeArgumentsTest {
                     "additionalProperties" to mapOf(
                         "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef("shop.TypeArgumentsTest.Reading"))),
                     ),
+                    byName,
                 ),
             ),
         )

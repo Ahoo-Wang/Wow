@@ -446,6 +446,7 @@ internal class SnapshotWriter(
                     first.operator,
                     state.schedules,
                     access,
+                    state.leftOut,
                 ) to stamp
             }
         }

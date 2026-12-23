@@ -23,6 +23,8 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.reservation.ReservationKey
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
@@ -127,7 +129,7 @@ class PostgresLogRowsJsonTest {
     }
 
     @Test
-    fun `streamOf decodes row with streaming events and headers`() {
+    fun `streamOf decodes row with streaming events, headers and changed keys`() {
         val row = mockk<ResultSet>(relaxed = true) {
             every { getString("tenant_id") } returns "t1"
             every { getString("aggregate_id") } returns "ord-1"
@@ -143,6 +145,7 @@ class PostgresLogRowsJsonTest {
             every { getString("correlation_id") } returns "corr-1"
             every { getString("causation_id") } returns "cause-1"
             every { getString("headers") } returns """{"app":"web"}"""
+            every { getString("key_changes") } returns """{"reserved":[{"namespace":"order-no","digest":"$DIGEST"}]}"""
             every { getString("operator_id") } returns "op-1"
             every { getString("operator_tenant_id") } returns "t1"
             every { getBoolean("operator_acted_elsewhere") } returns false
@@ -167,6 +170,7 @@ class PostgresLogRowsJsonTest {
                 operator = Operator("op-1", "t1", actedElsewhere = false),
                 access = null,
                 accessVersion = null,
+                keyChanges = KeyChanges.of(reserved = listOf(ReservationKey("order-no", DIGEST))),
             ),
         )
     }
@@ -214,5 +218,9 @@ class PostgresLogRowsJsonTest {
                 PostgresLogRows.decodeStrings(bad)
             }
         }
+    }
+
+    private companion object {
+        val DIGEST = "a1".repeat(32)
     }
 }

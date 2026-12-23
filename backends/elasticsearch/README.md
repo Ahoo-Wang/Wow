@@ -37,6 +37,9 @@ wow:
 | `wow.stores.<name>.index-prefix` | prefix of every index name | none |
 | `wow.stores.<name>.refresh` | `none`, `wait-for`, `immediate`: when a snapshot write is searchable; a read by id sees it once it returns | `none` |
 | `wow.stores.<name>.ddl` | `auto`, `validate`, `none`: the indices and the state and event body fields | `wow.ddl` |
+| `wow.stores.<name>.number-of-shards` | primary shards (`index.number_of_shards`) for newly created snapshot and events indices under `ddl: auto` | Elasticsearch default (`1`) |
+| `wow.stores.<name>.number-of-replicas` | replica shards (`index.number_of_replicas`) for newly created indices under `ddl: auto` | `0` in dev; Elasticsearch default (`1`) otherwise |
+| `wow.stores.<name>.refresh-interval` | periodic refresh interval (`index.refresh_interval`) for newly created indices under `ddl: auto`; `0s` for `-1` | Elasticsearch default (`1s`) |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | an aggregate's own snapshot store, which its commands load from; Elasticsearch too | `wow.snapshot.store`, else the log's store |
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.store` | the store an aggregate's snapshot queries read; another store than its own keeps a copy | its own snapshot store |
 | `wow.aggregates.[<context>.<aggregate>].query.events.store` | the store an aggregate's `events` queries read | its log store |

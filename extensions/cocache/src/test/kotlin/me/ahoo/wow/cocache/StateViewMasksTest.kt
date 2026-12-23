@@ -57,7 +57,7 @@ class StateViewMasksTest {
             val owner = MemoryQueries(manifest, mapOf(CUSTOMER to CustomerView::class.java))
                 .snapshot(CUSTOMER, "c-2", CustomerView("Ann", "13812345678", "s3cr3t"), tenantId = "t")
             val caches = StateViewCaches(CoCacheFactory(runtime)) { owner }
-            WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, null, caches, PayloadMasks(manifest))
+            WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, HOUR, caches, PayloadMasks(manifest))
                 .write(listOf(recordOf(CUSTOMER.ref("t", "c-1"), 1, raw)))
             val cache = caches.of<CustomerView>()
             val written = cache.get(StateKey("t", "c-1"))
@@ -76,7 +76,7 @@ class StateViewMasksTest {
         val custom = customerManifest(secretMask = mapOf("strategy" to LevelMask::class.java.name))
         val masks = PayloadMasks(custom, MaskStrategyResolver.of(mapOf(LevelMask::class.java.name to LevelMask)))
         val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
-        WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, null, caches, masks)
+        WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, HOUR, caches, masks)
             .write(listOf(recordOf(CUSTOMER.ref("t", "c-1"), 1, raw)))
         val read = WowJson.mapper.treeToValue(
             masks.state(CUSTOMER, WowJson.mapper.readTree(raw)),
@@ -92,7 +92,7 @@ class StateViewMasksTest {
         runBlocking<Unit> {
             val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
             val record = recordOf(CUSTOMER.ref("t", "c-1"), 1, raw)
-            WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, null, caches, PayloadMasks(manifest))
+            WowCoCacheAutoConfiguration.sinkOf(CUSTOMER, CustomerView::class.java, HOUR, caches, PayloadMasks(manifest))
                 .write(listOf(record))
             record.state!!.state.assert().isEqualTo(WowJson.mapper.readTree(raw))
             caches.of<CustomerView>().get(StateKey("t", "c-1"))!!.phone.assert().isEqualTo("138****5678")
@@ -105,13 +105,13 @@ class StateViewMasksTest {
         val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
         WowCoCacheAutoConfiguration.sinksOf(
             listOf("shop.order"),
-            null,
+            HOUR,
             shopManifest(),
             mapOf(ORDER to OrderView::class.java),
             caches,
             PayloadMasks(shopManifest()),
         ).toString().assert().isEqualTo("PublishedSinks(wow.cocache-sink)")
-        WowCoCacheAutoConfiguration.sinkOf(ORDER, OrderView::class.java, null, caches, PayloadMasks(shopManifest()))
+        WowCoCacheAutoConfiguration.sinkOf(ORDER, OrderView::class.java, HOUR, caches, PayloadMasks(shopManifest()))
             .write(listOf(recordOf(ORDER.ref("t", "o-1"), 1, """{"item":"13812345678","quantity":2}""")))
         caches.of<OrderView>().get(StateKey("t", "o-1")).assert().isEqualTo(OrderView("13812345678", 2))
     }

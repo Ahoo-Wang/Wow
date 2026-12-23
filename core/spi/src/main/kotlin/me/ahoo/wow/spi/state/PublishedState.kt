@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode
 /**
  * The state of an aggregate after its stream [version] as it is published: the [state]
  * as a JSON tree, numbers exact, and the [schemaFingerprint] of the state's schema, the one the
- * Manifest and the aggregate's snapshots carry, so a reader knows which schema the tree follows.
+ * Manifest and the aggregate's snapshots carry, so a reader knows which schema the tree follows; the names of the fields
+ * the state was computed without follow it, as in its snapshot ([me.ahoo.wow.spi.snapshot.SnapshotRecord]).
  *
  * The runtime keeps its own form of a view for the state consumers of a context (`runtime.state.SharedStates`): the
  * serialized text a snapshot stores, with the aggregate's scope, deletion and access attributes. A sink maps that form to this one.

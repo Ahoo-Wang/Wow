@@ -32,7 +32,7 @@ The analytics catalog service's settings, `wow.analytics.catalog.*`: the warehou
 | --- | --- | --- | --- |
 | `wow.analytics.catalog.connection` | `String` | `default` | The name of the warehouse connection, the first part of each source's id. |
 | `wow.analytics.catalog.databases` | `List<String>` |  | The databases whose tables and views are sources; `wow.clickhouse.database` when empty. |
-| `wow.analytics.catalog.refresh-interval` | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
+| `wow.analytics.catalog.refresh-interval` | `Duration` | `PT2M` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
 | `wow.analytics.catalog.require-publication-approval` | `Boolean` | `false` | Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. |
 | `wow.analytics.catalog.require-source-approval` | `Boolean` | `false` | Whether a dataset reads only the sources an approver approved (`ApproveSource`). |
 | `wow.analytics.catalog.trusted-writers` | `Map<String,List<String>>` |  | By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. |
@@ -88,10 +88,10 @@ wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class 
 
 ### `wow.cocache`
 
-wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies, its negative caching, the lifetime of what it fills) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`.
+wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies among them) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.cocache.publish` | `List<String>` |  | The aggregate types, `<context>.<aggregate>`, whose states this service writes into their caches after each commit; each must be one of the service's own, with a state its contract publishes. None when not set: a state no one reads pays no write. |
-| `wow.cocache.ttl` | `Duration` |  | How long a state this service writes lives in the cache, a deleted aggregate's tombstone too: the cache's own lifetime (`cocache.caches.[wow.<context>.<aggregate>].ttl`, else CoCache's default) when not set. A reader's fill lives by the reader's lifetime, so give both sides the same. |
+| `wow.cocache.ttl` | `Duration` | `PT1H` | How long a state this service writes lives in the cache, a deleted aggregate's tombstone too. CoCache's own `ttl` of the cache does not reach it: that is the lifetime of what a reader fills, ten seconds at most. |
 

@@ -15,10 +15,12 @@ package me.ahoo.wow.benchmark.transfer
 
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.OnCommand
+import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.benchmark.transfer.AccountRejections.FROZEN
 import me.ahoo.wow.benchmark.transfer.AccountRejections.INSUFFICIENT_BALANCE
 import me.ahoo.wow.benchmark.transfer.AccountRejections.INVALID_AMOUNT
+import me.ahoo.wow.benchmark.transfer.AccountRejections.NUMBER_TAKEN
 import me.ahoo.wow.benchmark.transfer.AccountRejections.reject
 
 /**
@@ -73,9 +75,20 @@ class Account(private val state: AccountState) {
         return Decision.events(*command.notes.map(::Annotated).toTypedArray())
     }
 
+    /** Reserves the number each time, the account's own too, which it holds already: what `E1-key` measures. */
+    @OnCommand(produces = [AccountNumbered::class])
+    suspend fun onCommand(command: NumberAccount, scope: DecideScope): Decision {
+        if (!scope.reserve(NUMBERS, command.number)) return reject(NUMBER_TAKEN, "Another account has the number.")
+        return Decision.events(AccountNumbered(command.number))
+    }
+
     @OnCommand(produces = [AccountFrozen::class])
     fun onCommand(command: FreezeAccount): Decision {
         if (state.frozen) return reject(FROZEN, "The account is frozen.")
         return Decision.events(AccountFrozen(command.reason))
+    }
+
+    private companion object {
+        const val NUMBERS = "account-number"
     }
 }

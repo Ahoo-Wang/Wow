@@ -133,7 +133,7 @@ override suspend fun transform(input: CommandInput): CommandTarget {
 
 **在 HTTP 上**，拒绝以错误码的状态回答，响应体是 `application/problem+json`，其 `type` 是 `urn:wow:error:<code>`，`code` 成员是完整的错误码。它的 `version` 成员是拒绝所回答的聚合版本：事件到达的版本，否则是决策所见的版本；创建命令的拒绝没有。完整的形状见[线上协议](../reference/protocols)。
 
-**在 Kotlin 中**，命令客户端抛出 `CommandRejectedException`，它的 `code` 是完整的错误码，`error` 是整个错误，`violations` 是命令违反的字段，聚合的拒绝和准入时的拒绝都一样：
+**在 Kotlin 中**，命令客户端抛出 `CommandRejectedException`，它的 `code` 是完整的错误码，`error` 是整个错误，`violations` 是命令违反的字段，聚合的拒绝和准入时的拒绝都一样。处理这次提交的函数，或者 Saga 派生的命令被拒绝时，抛出的也是它；[结果能区分它们](./calling-services#when-what-failed-came-after-the-command)，这时命令本身已经提交：
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#rejected -->
 

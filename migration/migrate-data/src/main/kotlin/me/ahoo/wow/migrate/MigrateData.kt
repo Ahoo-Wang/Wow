@@ -43,9 +43,9 @@ import kotlin.system.exitProcess
  *   without `--force`; `--dry-run` prints the draft and writes nothing. `check` then reads the draft as any map.
  * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]);
  *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
- *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Into PostgreSQL, which does not keep
- *   every text a 9.x store holds, it converts every stream without `--decode` too, and names each that does not convert.
- * - `import` checks first, into PostgreSQL the streams of an aggregate too before its first one is imported, and does
+ *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Without `--decode` it converts every
+ *   stream as the import does, and names each that does not convert.
+ * - `import` checks first, the streams of an aggregate too before its first one is imported, and does
  *   not start on a failed check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
  *   final complete pass once 9.x has stopped writing; `--final` is the shorter final pass when the tail followed 9.x
@@ -541,8 +541,8 @@ internal class MigrateData(
                         holds and the V10 Manifest, listing what it cannot match as exceptions; never replaces a
                         file without --force; --dry-run prints the draft and writes nothing
               check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, and that
-                        a PostgreSQL target keeps every text of the 9.x streams; with --decode reads every 9.x
-                        event with the V10 models; lists each that fails, and writes nothing
+                        every 9.x stream converts as import converts it; with --decode reads every 9.x event with
+                        the V10 models; lists each that fails, and writes nothing
               import    [--dry-run] [--restart | --final] [--snapshots] [--overwrite-compensation]  imports the 9.x
                         event streams into the V10 log, then writes the V10 snapshots with --snapshots; --final is
                         the final pass after 9.x stops: the tail from its checkpoint, then the reservations and

@@ -23,8 +23,7 @@ import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { chartInsightsShown } from './insights.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
-import { blankConditionRefusal } from './filterShape.js';
-import { configFiltersRefusal } from './filterMembers.js';
+import { configBlankRefusal, configFiltersRefusal } from './filterMembers.js';
 import {
   buildAdHocValidationError,
   validateAdHocKindMatch,
@@ -115,16 +114,7 @@ export async function handleOpenAdHoc(
     config,
   ).filter(found => found.severity === 'error');
   if (errors.length > 0) return buildAdHocValidationError(def, errors);
-  const blank = [
-    config.filter,
-    ...(config.kind === 'analysis'
-      ? config.metrics.map(metric =>
-          'filter' in metric ? metric.filter : undefined,
-        )
-      : []),
-  ]
-    .map(filter => blankConditionRefusal(filter, def.fields, engine.kinds))
-    .find(found => found !== undefined);
+  const blank = configBlankRefusal(def, { ...config }, engine.kinds);
   if (blank) return toolError('invalid_arguments', blank);
   if (
     config.kind === 'record' &&

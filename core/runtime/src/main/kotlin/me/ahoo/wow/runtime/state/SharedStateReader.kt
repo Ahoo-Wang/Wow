@@ -206,6 +206,7 @@ class SharedStateReader(
                 state.schedules,
                 first,
                 stateEncodedByCodec = true,
+                leftOut = state.leftOut,
             )
         views.put(ref, view)
         pass(ref, view.version)
@@ -244,6 +245,7 @@ class SharedStateReader(
             view.scope,
             view.deleted,
             view.schedules,
+            view.leftOut,
         )
     } catch (failure: IllegalArgumentException) {
         logger.debug {

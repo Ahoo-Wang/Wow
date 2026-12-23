@@ -20,12 +20,24 @@ import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.memory.InMemoryBackend
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -150,6 +162,77 @@ class StateViewSinkTest {
             }
         }
 
+    data class Placed(val item: String)
+    data class Priced(val item: String, val quantity: Int = 0)
+    data class Order(var item: String = "", var quantity: Int? = null)
+
+    private val newer = aggregate<Order>("shop", "order") {
+        initial { Order() }
+        evolve<Priced>("shop.order.OrderPlaced") {
+            item = it.item
+            quantity = it.quantity
+        }
+    }
+
+    /** What an older node makes of a newer node's event in [log], whose `quantity` it does not know. */
+    private suspend fun olderSnapshotOf(log: InMemoryEventLog, ref: AggregateRef): SnapshotRecord {
+        val older = aggregate<Order>("shop", "order") {
+            initial { Order() }
+            evolve<Placed>("shop.order.OrderPlaced") { item = it.item }
+        }
+        val codec = EventCodec()
+        val state = checkNotNull(Kernel(log, codec).stateAt(older, ref, 1))
+        return codec.snapshotOf(
+            older,
+            ref,
+            codec.stateText(state.state),
+            state.version,
+            state.scope,
+            1,
+            1,
+            access = emptyMap(),
+            leftOut = state.leftOut,
+        )
+    }
+
+    /** Neither the record an older node publishes nor the snapshot it wrote is what a reader of the cache gets. */
+    @Test
+    fun `a state computed without a field of its events is evicted, and the read after it is the log's`() =
+        runBlocking<Unit> {
+            val ref = ORDER.ref("t", "o-1")
+            val log = InMemoryEventLog(partitions = 1)
+            log.append(
+                EventStreamRecord(
+                    ref = ref,
+                    version = 1,
+                    commandId = "c-1",
+                    requestId = "r-1",
+                    commandType = "shop.order.Place",
+                    commitTime = 1,
+                    events = listOf(EventRecord("shop.order.OrderPlaced", 1, """{"item":"book","quantity":7}""")),
+                    scope = Scope.NONE,
+                ),
+            )
+            val row = olderSnapshotOf(log, ref)
+            val rows = InMemorySnapshotStore().apply { save(row) }
+            val reads = KernelStateReads(
+                ModelRegistry(listOf(newer)),
+                mapOf("shop" to KernelStateReads.ContextReads(Kernel(log), rows)),
+            )
+            val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
+            coEvery { snapshots.state("o-1") } coAnswers {
+                val read = checkNotNull(reads.latest(ref))
+                rawStateOf("o-1", read.version, read.state.toString())
+            }
+            runtimeOn(backend).use { node ->
+                val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
+                val writer = nodeCaches.writerOf(OrderView::class.java)
+                StateViewSink(OrderView::class.java, writer, null, EventCodec().stateSchemaFingerprint(newer))
+                    .write(listOf(recordOf(1, row.state, schemaFingerprint = row.schemaFingerprint)))
+                nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("book", 7))
+            }
+        }
+
     @Test
     fun `auto-configured sinks enforce the manifest state fingerprint on incoming records`() = runBlocking<Unit> {
         val shop = shopManifest()
@@ -170,7 +253,7 @@ class StateViewSinkTest {
             val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
             val autoSink = WowCoCacheAutoConfiguration.sinksByTypeOf(
                 publish = listOf("shop.order"),
-                ttl = null,
+                ttl = HOUR,
                 manifest = fingerprinted,
                 views = mapOf(ORDER to OrderView::class.java),
                 caches = nodeCaches,

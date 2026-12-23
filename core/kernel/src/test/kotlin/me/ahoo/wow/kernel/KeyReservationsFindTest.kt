@@ -14,7 +14,6 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -30,17 +29,20 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
@@ -98,15 +100,23 @@ class KeyReservationsFindTest {
     private class InstrumentedLog(private val delegate: EventLog) : EventLog by delegate {
         var nextUnknownCommits: Boolean? = null
         var beforeLookup: (suspend () -> Unit)? = null
-        var emptyNextRead = false
         var lookups = 0
+        var entryReads = 0
         var voids = 0
+
+        /** Answers each stream a lookup finds with changed keys no version wrote. */
+        var unreadable = false
         private var failNextRead = false
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             lookups++
             beforeLookup?.also { beforeLookup = null }?.invoke()
-            return delegate.findByRequestId(ref, requestId)
+            val found = delegate.findByRequestId(ref, requestId)
+            return if (unreadable && found is EventStreamRecord) {
+                found.copyWith(keyChanges = KeyChanges.ofText("{not-json"))
+            } else {
+                found
+            }
         }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
@@ -128,10 +138,8 @@ class KeyReservationsFindTest {
             if (failNextRead) {
                 failNextRead = false
                 flow { throw IOException("The store did not answer.") }
-            } else if (emptyNextRead) {
-                emptyNextRead = false
-                emptyFlow()
             } else {
+                entryReads++
                 delegate.readEntries(ref, fromVersion, toVersion)
             }
     }
@@ -140,15 +148,16 @@ class KeyReservationsFindTest {
         var crashing = true
         var releasing = true
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
-            if (releasing) delegate.release(scope, key, owner, version) else throw IOException("crashed")
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
+            if (releasing) delegate.release(scope, digest, owner, version) else throw IOException("crashed")
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
-        ): ConfirmOutcome = if (crashing) throw IOException("crashed") else delegate.confirm(scope, key, owner, version)
+        ): ConfirmOutcome =
+            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
     }
 
     private val clock = TestClock()
@@ -174,18 +183,17 @@ class KeyReservationsFindTest {
 
     @Test
     fun `absent, live pending and live confirmed keys pay no log lookup`() = runTest {
-        keys.find(SCOPE, "nobody").assert().isNull()
-        keys.find(SCOPE, "").assert().isNull()
+        keys.find(SCOPE, SCOPE.digestOf("nobody")).assert().isNull()
         log.lookups.assert().isEqualTo(0)
 
-        val pending = (store.reserve(SCOPE, "alice", user("u-1"), Holds.of("r-1", 1), TTL) as ReserveOutcome.Reserved)
+        val pending = (store.reserve(SCOPE, ALICE, user("u-1"), Holds.of("r-1", 1), TTL) as ReserveOutcome.Reserved)
             .reservation
-        keys.find(SCOPE, "alice").assert().isEqualTo(pending)
+        keys.find(SCOPE, ALICE).assert().isEqualTo(pending)
         log.lookups.assert().isEqualTo(0)
 
-        store.confirm(SCOPE, "alice", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        store.confirm(SCOPE, ALICE, user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         expire()
-        keys.find(SCOPE, "alice").assert().isEqualTo(Reservation(SCOPE, "alice", user("u-1"), null, version = 1))
+        keys.find(SCOPE, ALICE).assert().isEqualTo(Reservation(SCOPE, ALICE, user("u-1"), null, version = 1))
         log.lookups.assert().isEqualTo(0)
     }
 
@@ -194,18 +202,18 @@ class KeyReservationsFindTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
         // Raw store find sees only live rows; KeyReservations.find checks the log and renews for u-1.
-        store.find(SCOPE, "ahoo").assert().isNull()
+        store.find(SCOPE, AHOO).assert().isNull()
         log.lookups = 0
 
-        val found = keys.find(SCOPE, "ahoo")
+        val found = keys.find(SCOPE, AHOO)
         found!!.owner.assert().isEqualTo(user("u-1"))
         log.lookups.assert().isEqualTo(1)
         // Renewed in the store: subsequent reads within TTL pay no log lookup.
-        keys.find(SCOPE, "ahoo").assert().isEqualTo(found)
+        keys.find(SCOPE, AHOO).assert().isEqualTo(found)
         log.lookups.assert().isEqualTo(1)
         // The reservation subscription catching up confirms it permanently.
-        store.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        keys.find(SCOPE, "ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-1"), null, version = 1))
+        store.confirm(SCOPE, AHOO, user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        keys.find(SCOPE, AHOO).assert().isEqualTo(Reservation(SCOPE, AHOO, user("u-1"), null, version = 1))
     }
 
     @Test
@@ -213,10 +221,10 @@ class KeyReservationsFindTest {
         log.nextUnknownCommits = true
         register("u-1", "ahoo", request = "r-unknown").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
         expire()
-        store.find(SCOPE, "ahoo").assert().isNull()
+        store.find(SCOPE, AHOO).assert().isNull()
 
-        keys.find(SCOPE, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
-        store.find(SCOPE, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+        keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
+        store.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
     }
 
     @Test
@@ -230,20 +238,20 @@ class KeyReservationsFindTest {
         kernel.execute(model, Command("c-t", "r-touch", user("u-1"), Touch("note")))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         listOf("r-other", "r-touch").forEach { req ->
-            store.reserve(SCOPE, "wrong-key", user("u-1"), Holds.of(req, 1), TTL)
+            store.reserve(SCOPE, SCOPE.digestOf("wrong-key"), user("u-1"), Holds.of(req, 1), TTL)
         }
         // Request voided.
-        store.reserve(SCOPE, "voided", user("u-1"), Holds.of("r-voided", 1), TTL)
+        store.reserve(SCOPE, SCOPE.digestOf("voided"), user("u-1"), Holds.of("r-voided", 1), TTL)
         log.voidRequest(user("u-1"), "r-voided")
         // Request committed by a different aggregate.
         register("u-9", "shared", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        store.release(SCOPE, "shared", user("u-9"), ReservationStore.ANY_VERSION).assert().isTrue()
-        store.reserve(SCOPE, "shared", user("u-1"), Holds.of("r-shared", 1), TTL)
+        store.release(SCOPE, SCOPE.digestOf("shared"), user("u-9"), ReservationStore.ANY_VERSION).assert().isTrue()
+        store.reserve(SCOPE, SCOPE.digestOf("shared"), user("u-1"), Holds.of("r-shared", 1), TTL)
         expire()
         log.voids = 0
 
         listOf("ghost", "wrong-key", "voided", "shared").forEach { name ->
-            keys.find(SCOPE, name).assert().describedAs(name).isNull()
+            keys.find(SCOPE, SCOPE.digestOf(name)).assert().describedAs(name).isNull()
         }
         // A read never voids an uncommitted holder's request.
         log.voids.assert().isEqualTo(0)
@@ -256,12 +264,12 @@ class KeyReservationsFindTest {
         expire()
         // The reservation subscription catches up (confirms fact 1 and releases fact 2) during the log lookup.
         log.beforeLookup = {
-            store.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.release(SCOPE, "ahoo", user("u-1"), 2).assert().isTrue()
+            store.confirm(SCOPE, AHOO, user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.release(SCOPE, AHOO, user("u-1"), 2).assert().isTrue()
         }
 
-        keys.find(SCOPE, "ahoo").assert().isNull()
-        store.lookup(SCOPE, "ahoo").assert().isEqualTo(ReservationLookup.Absent)
+        keys.find(SCOPE, AHOO).assert().isNull()
+        store.lookup(SCOPE, AHOO).assert().isEqualTo(ReservationLookup.Absent)
     }
 
     @Test
@@ -269,10 +277,10 @@ class KeyReservationsFindTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
         log.beforeLookup = {
-            store.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.confirm(SCOPE, AHOO, user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         }
 
-        keys.find(SCOPE, "ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-1"), null, version = 1))
+        keys.find(SCOPE, AHOO).assert().isEqualTo(Reservation(SCOPE, AHOO, user("u-1"), null, version = 1))
     }
 
     @Test
@@ -286,51 +294,67 @@ class KeyReservationsFindTest {
             }
             expire()
 
-            keys.find(SCOPE, "ahoo")!!.holds.map { it.attempt.version }.assert().containsExactly(1, 3)
+            keys.find(SCOPE, AHOO)!!.holds.map { it.attempt.version }.assert().containsExactly(1, 3)
             // The subscription replays fact 1's confirmation and fact 2's release.
-            store.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.release(SCOPE, "ahoo", user("u-1"), 2).assert().isTrue()
+            store.confirm(SCOPE, AHOO, user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.release(SCOPE, AHOO, user("u-1"), 2).assert().isTrue()
             // Fact 3 committed with the key: it is still held for u-1.
-            keys.find(SCOPE, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+            keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
         }
 
     @Test
     fun `a system-scoped expired pending reservation whose fact committed reads as held`() = runTest {
         register("u-1", "root", system = true).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
-        store.find(SYSTEM_SCOPE, "root").assert().isNull()
+        store.find(SYSTEM_SCOPE, ROOT).assert().isNull()
 
-        keys.find(SYSTEM_SCOPE, "root")?.owner.assert().isEqualTo(user("u-1"))
-        store.find(SYSTEM_SCOPE, "root")?.owner.assert().isEqualTo(user("u-1"))
+        keys.find(SYSTEM_SCOPE, ROOT)?.owner.assert().isEqualTo(user("u-1"))
+        store.find(SYSTEM_SCOPE, ROOT)?.owner.assert().isEqualTo(user("u-1"))
     }
 
     @Test
-    fun `a log lookup failure or unreadable committed entry fails closed`() = runTest {
+    fun `a log lookup failure fails closed, and the stream a lookup answers tells its keys with no second read`() = runTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
 
         log.beforeLookup = { throw IOException("The log did not answer.") }
-        runCatching { keys.find(SCOPE, "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
+        runCatching { keys.find(SCOPE, AHOO) }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
 
-        log.emptyNextRead = true
-        runCatching { keys.find(SCOPE, "ahoo") }.exceptionOrNull().assert().isNotNull()
+        val lookups = log.lookups
+        val entryReads = log.entryReads
+        keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
+        (log.lookups - lookups).assert().isEqualTo(1)
+        (log.entryReads - entryReads).assert().isEqualTo(0)
+    }
 
-        keys.find(SCOPE, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+    @Test
+    fun `an expired reservation whose attempt committed keys that cannot be read is given to no one`() = runTest {
+        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        expire()
+        log.unreadable = true
+        // Neither answered as free nor taken over, and the holder's request is not voided: it may hold the key.
+        runCatching { keys.find(SCOPE, AHOO) }.exceptionOrNull().assert().isInstanceOf(JacksonException::class.java)
+        runCatching { keys.reserve(SCOPE, ReservationKey(NAMES, AHOO), user("u-2"), Holds.of("r-taker", 1)) }
+            .exceptionOrNull().assert().isInstanceOf(JacksonException::class.java)
+        log.voids.assert().isEqualTo(0)
+
+        log.unreadable = false
+        keys.find(SCOPE, AHOO)?.owner.assert().isEqualTo(user("u-1"))
     }
 
     @Test
     fun `a find that keeps losing its renewal race fails as a busy store`() = runTest {
         register("u-1", "ahoo", request = "r-busy").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         val hold = ReservationHold(Holds.of("r-busy", 1), clock.now)
-        val expired = Reservation(SCOPE, "ahoo", user("u-1"), clock.now, listOf(hold))
+        val expired = Reservation(SCOPE, AHOO, user("u-1"), clock.now, listOf(hold))
         var takeovers = 0
         val racing = object : ReservationStore by store {
-            override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup =
+            override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
                 ReservationLookup.Expired.of(expired)
 
             override suspend fun takeOver(
                 scope: ReservationScope,
-                key: String,
+                digest: String,
                 owner: AggregateRef,
                 attempt: ReservationAttempt,
                 ttl: Duration,
@@ -338,7 +362,7 @@ class KeyReservationsFindTest {
             ): Reservation? = null.also { takeovers++ }
         }
 
-        val failure = runCatching { KeyReservations(racing, log, TTL).find(SCOPE, "ahoo") }.exceptionOrNull()
+        val failure = runCatching { KeyReservations(racing, log, TTL).find(SCOPE, AHOO) }.exceptionOrNull()
         failure!!.javaClass.assert().isEqualTo(StorageBusyException::class.java)
         takeovers.assert().isEqualTo(8)
     }
@@ -348,6 +372,9 @@ class KeyReservationsFindTest {
         val TTL = 30.seconds
         val TYPE = AggregateType("test", "user")
         val SCOPE = ReservationScope(TYPE, "t", NAMES)
+        val AHOO = SCOPE.digestOf("ahoo")
+        val ALICE = SCOPE.digestOf("alice")
         val SYSTEM_SCOPE = ReservationScope(TYPE, ReservationScope.SYSTEM_TENANT, NAMES)
+        val ROOT = SYSTEM_SCOPE.digestOf("root")
     }
 }
