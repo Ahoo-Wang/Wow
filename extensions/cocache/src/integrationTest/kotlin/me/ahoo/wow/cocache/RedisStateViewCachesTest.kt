@@ -38,7 +38,9 @@ import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.read.TenantQueryApi
+import me.ahoo.wow.spi.sink.CommitMark
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -222,7 +224,33 @@ class RedisStateViewCachesTest {
         reads(RedisOrderView("encoded-tenant")) { second.of<RedisOrderView>().get(encodedTenant) }
     }
 
+    /** The commits the owner's writes name (#10449), and what a refused start tells the operator to delete. */
+    @Test
+    fun `a partition's last commit should stay named in Redis until the type's keys are deleted`() = runBlocking<Unit> {
+        val prefix = "cocache:wow.shop.order:"
+        val last = CommitMark(order.ref("t", "o-1"), 3, 1_766_400_000_000, "c-3", LogPosition(PARTITION, 7))
+        val earlier = last.copy(version = 2, commandId = "c-2", position = LogPosition(PARTITION, 6))
+        val restarted = second.writerOf(RedisOrderView::class.java).marks
+        writer.marks.put(last)
+        writer.marks.put(earlier)
+        listOf(0, PARTITION).map { restarted.of(it) }.assert().isEqualTo(listOf(null, last))
+        redisCli("pttl", "${prefix}commit:$PARTITION").toLong().assert().isGreaterThan(TEN_YEARS_MILLIS)
+
+        restarted.remedy.assert().contains("$prefix*")
+        redisCli("--scan", "--pattern", "$prefix*").lines().forEach { redisCli("del", it) }
+        // Asked of Redis, not of the copy this node read above.
+        restarted.of(PARTITION).assert().isNull()
+        writer.marks.put(earlier)
+        reads(earlier) { restarted.of(PARTITION) }
+    }
+
+    private fun redisCli(vararg command: String): String =
+        redis.execInContainer("redis-cli", *command).also { it.exitCode.assert().isZero() }.stdout.trim()
+
     private companion object {
+        const val PARTITION = 5
+        const val TEN_YEARS_MILLIS = 315_360_000_000
+
         /** CI-only and pinned, as the other backends' images are (WowContainers). */
         const val REDIS_IMAGE = "redis:7.4-alpine"
         const val REDIS_PORT = 6379

@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
+import me.ahoo.wow.runtime.subscription.ExternalSink
 import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -92,6 +93,8 @@ import kotlin.coroutines.EmptyCoroutineContext
  *   no sooner than [Sink.minWriteInterval] after the previous one started unless [Sink.maxBatch] records wait.
  *   A run answers how many of its entries are done: those whose records are durable,
  *   and those that have none. A sink of [Sink.maxBatch] 1 is handed one record a call, its entries handled one by one.
+ * - **History**: with [history], of a [me.ahoo.wow.spi.sink.MarkingSink], the sink's destination names each commit
+ *   before its record is written ([SinkHistory.before]), and never one the sink writes nothing of.
  */
 internal class SinkSubscription(
     val name: String,
@@ -104,6 +107,7 @@ internal class SinkSubscription(
     private val everyCommit: Boolean = false,
     private val published: Boolean = false,
     private val clock: Clock = Clock.systemUTC(),
+    private val history: SinkHistory? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -119,6 +123,9 @@ internal class SinkSubscription(
         require(!sink.minWriteInterval.isPositive() || sink.maxBatch > 1) {
             "The sink $sink of $name paces its writes (minWriteInterval ${sink.minWriteInterval}) but takes one " +
                 "record a write: only a batching sink (maxBatch above 1) is paced."
+        }
+        require(history == null || sink.maxBatch == 1) {
+            "The sink $sink of $name names the commits it writes, one a call, but takes ${sink.maxBatch} records a write."
         }
     }
 
@@ -139,6 +146,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
+            externalSink = ExternalSink(history),
             handler = ::write,
         )
     } else {
@@ -157,7 +165,9 @@ internal class SinkSubscription(
     }
 
     private suspend fun write(entry: SubscribedEntry) {
-        recordOf(entry)?.let { sink.write(listOf(it)) }
+        val record = recordOf(entry) ?: return
+        history?.before(entry)
+        sink.write(listOf(record))
     }
 
     /**

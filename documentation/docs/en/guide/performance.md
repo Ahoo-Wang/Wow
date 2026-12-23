@@ -363,7 +363,7 @@ On GitHub's runners: `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. T
 | Forwarding between nodes: with N nodes behind a load balancer, (N − 1) / N of the commands take one more hop to their partition's owner | Plan with the [measured yield of each added node](../operate/performance#round-robin-yield); hashing by aggregate ID at the balancer does not remove the hop |
 | A hot aggregate ([above](#a-hot-aggregate)) | Model so that the load spreads over aggregates |
 | Light-load latency is the disk's sync | Local NVMe SSD or provisioned-IOPS block storage ([Hyperdisk calibration](../operate/performance#storage-calibration)) |
-| One aggregate type's log on one database | Planned for 10.x |
+| On PostgreSQL, one aggregate type's log stays in one database | Other aggregate types on other servers, or a faster server; a sharded MongoDB cluster for a type that needs more than one ([Several databases](../operate/postgresql#several-databases)) |
 | More bytes per event than Axon | The price of handling a command sent twice once |
 | Admission does not see subscription queues | Plan on the sustainable rate, not the peak |
 
