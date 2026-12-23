@@ -113,7 +113,9 @@ Retire an event in a release **after** the one whose code last produced it: firs
 
 ## Change the state's structure
 
-Snapshots hold the state as it was serialized. When the stored snapshots no longer read as the state, or no longer hold what the state now derives (a sourcing function whose meaning changed, a field renamed or retyped, a new field the history must compute), raise `@AggregateRoot(stateRevision = n)`. The service then rebuilds the stored snapshots from the log, in place and in the background. An optional field added to the state needs no new revision.
+Snapshots hold the state as it was serialized. When the stored snapshots no longer read as the state, or no longer hold what the state now derives (a sourcing function whose meaning changed, a field renamed or retyped, a new field the history must compute), raise `@AggregateRoot(stateRevision = n)`. The service then rebuilds the stored snapshots from the log, in place and in the background.
+
+An optional field added to the state breaks nothing without a new revision, but the stored snapshots stay as they are until their aggregates commit again. A field that may be null reads the same there: absent is null. One that is never null, such as `val urgent: Boolean = false` or a computed property, does not: a query `urgent = false` leaves out every aggregate whose snapshot lacks it. `checkWowManifest` names such a field together with the state revision that has the snapshots written again, and `updateWowManifestBaseline` warns of it when it records the change.
 
 ## Peers see it too
 

@@ -113,7 +113,9 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 ## 改变状态的结构 {#change-the-state-s-structure}
 
-快照按状态被序列化时的样子保存它。当存储的快照不再能读成状态，或者不再包含状态现在要推出的东西（某个演化函数的含义变了、字段被重命名或改了类型、历史必须计算出的新字段）时，提高 `@AggregateRoot(stateRevision = n)`。服务随后在后台原地从日志重建存储的快照。给状态增加一个可选字段不需要新的修订号。
+快照按状态被序列化时的样子保存它。当存储的快照不再能读成状态，或者不再包含状态现在要推出的东西（某个演化函数的含义变了、字段被重命名或改了类型、历史必须计算出的新字段）时，提高 `@AggregateRoot(stateRevision = n)`。服务随后在后台原地从日志重建存储的快照。
+
+给状态增加一个可选字段，不提高修订号也不会破坏什么，但存储的快照保持原样，直到各自的聚合再次提交。可空的字段在那里读起来没有差别：缺少就是 null。从不为空的字段则不同，例如 `val urgent: Boolean = false` 或计算属性：查询 `urgent = false` 会漏掉快照里没有它的每个聚合。`checkWowManifest` 会指出这样的字段，以及能让快照重写的状态修订号；`updateWowManifestBaseline` 记录这项改变时会就它告警。
 
 ## 对端也看得到 {#peers-see-it-too}
 
