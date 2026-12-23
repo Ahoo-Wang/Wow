@@ -387,16 +387,18 @@ internal class CommandHandler(
     companion object {
         /**
          * Whether [result] is a node-level lifecycle `503` refusal (`standby`, `starting`, or `closing`), as opposed
-         * to transient storage unavailability or domain failures.
+         * to transient storage unavailability or domain failures. A status this node does not know is none, whatever
+         * error came with it (#10379).
          */
-        internal fun isNodeUnavailable(result: CommandResult): Boolean = when (result.error?.code) {
-            FrameworkCodes.NODE_STANDBY,
-            FrameworkCodes.NODE_STARTING,
-            FrameworkCodes.NODE_CLOSING,
-            -> true
+        internal fun isNodeUnavailable(result: CommandResult): Boolean =
+            result.status != CommandResult.Status.UNKNOWN && when (result.error?.code) {
+                FrameworkCodes.NODE_STANDBY,
+                FrameworkCodes.NODE_STARTING,
+                FrameworkCodes.NODE_CLOSING,
+                -> true
 
-            else -> false
-        }
+                else -> false
+            }
 
         /**
          * Why a request of [target], a built-in aggregate's system command, is refused on a node without an

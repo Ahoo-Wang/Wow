@@ -41,7 +41,9 @@ fun interface CommandCalls {
         /**
          * A call that failed or reached no result, as the handler sees it: [result]'s error code, else
          * [FrameworkCodes.COMMAND_FAILED], or [FrameworkCodes.COMMAND_UNKNOWN] for a [result] of a status this node
-         * does not know, with [status], retried with the same request id, so the target decides it once.
+         * does not know, with [status], retried with the same request id, so the target decides it once. [status] is
+         * the call's own, whatever the code: the kernel does not know the error catalog, and a subscription retries by
+         * the code.
          */
         @JvmStatic
         @JvmOverloads

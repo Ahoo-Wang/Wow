@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.schedule.DisableJob
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobRule
@@ -242,8 +243,13 @@ internal object ScheduleJobRuntime {
         val settlement = forward(model, command)
         if (settlement.failed) {
             logger.warn {
-                "Bringing the job instance ${command.ref} in line failed: ${settlement.committed.error?.code} " +
-                    "${settlement.committed.error?.message}; retrying."
+                if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
+                    "Bringing the job instance ${command.ref} in line ended with a status this node does not know: " +
+                        "whether it committed is unknown; retrying."
+                } else {
+                    "Bringing the job instance ${command.ref} in line failed: ${settlement.committed.error?.code} " +
+                        "${settlement.committed.error?.message}; retrying."
+                }
             }
             false
         } else {

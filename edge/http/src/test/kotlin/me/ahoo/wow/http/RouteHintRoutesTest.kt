@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.RoutingHintSlot
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -211,6 +212,29 @@ class RouteHintRoutesTest {
             standbyOff.status.assert().isEqualTo(503)
             standbyOff.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
         }
+
+    @Test
+    fun `WebFlux omits state=unavailable on a status it does not know, whatever error came with it (#10379)`() {
+        val node = HttpNode(
+            options = WowHttpOptions(routeHint = true),
+            router = CommandRouter { _, _, _, local ->
+                Settlement(
+                    local().committed.copyWith(
+                        status = CommandResult.Status.UNKNOWN,
+                        error = ErrorInfo(FrameworkCodes.NODE_CLOSING, "Closing."),
+                    ),
+                )
+            },
+        )
+        val answer = node.post(
+            "/shop/cart/c-1/open-cart",
+            """{"note":"hi"}""",
+            headers = mapOf(WowHeaders.WAIT to "committed"),
+        )
+        answer.status.assert().isEqualTo(503)
+        answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        answer.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
+    }
 
     @Test
     fun `WebFlux omits Wow-Route-Hint by default when routeHint is disabled`() {
