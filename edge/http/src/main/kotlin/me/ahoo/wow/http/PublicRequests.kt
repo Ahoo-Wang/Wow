@@ -27,8 +27,8 @@ import java.util.TreeSet
 
 /**
  * What the public port refuses of a request outside its body, so that nothing a client sends is read silently as
- * something else, and what the port does not know is not dropped. What is refused on every path alike comes before anything else, the last two, which the
- * route decides, once the caller is authenticated:
+ * something else, and what the port does not know is not dropped. What is refused on every path alike comes before
+ * anything else, the last two, which the route decides, once the caller is authenticated:
  *
  * - **An unknown `Wow-` header** (400 `wow.request.malformed`, naming it): the prefix is Wow's, so a typo (`Wow-Wiat`)
  *   would wait for the default, or act in the caller's own scope. Known are the request headers of [WowHeaders], the
