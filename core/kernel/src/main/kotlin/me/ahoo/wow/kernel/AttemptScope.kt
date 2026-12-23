@@ -70,10 +70,12 @@ internal class AttemptScope(
     var readsAfterAppend = false
         private set
     private var results: MutableMap<String, Any>? = null
-    private var reserved: MutableList<ReservationKey>? = null
+
+    /** The keys this attempt reserved, each with whether it still claims it: not once it released it again. */
+    private var reserved: MutableMap<ReservationKey, Boolean>? = null
     private var released: MutableList<ReservationKey>? = null
 
-    /** The keys this attempt released ([release]), in the order it released them. */
+    /** The keys this attempt releases ([release]), in the order it released them: none of those it reserved. */
     val releasedKeys: List<ReservationKey> get() = released.orEmpty()
     private var attempt: ReservationAttempt? = null
 
@@ -116,21 +118,22 @@ internal class AttemptScope(
 
     /**
      * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED, the
-     * keys this attempt reserved (each confirmed for its commit) and released, and the append's [trace]; null when
-     * there is none of them. A [rejected] decision's append carries no keys: its reservations are given up and its
-     * releases undone with it, so the `reservation` subscription has nothing of it to confirm or release.
+     * keys this attempt claims (each confirmed for its commit) and releases, and the append's [trace]; null when
+     * there is none of them. A key it reserved and released again is neither: the commit leaves it as it was. A
+     * [rejected] decision's append carries no keys: its reservations are given up and its releases undone with it, so
+     * the `reservation` subscription has nothing of it to confirm or release.
      */
     fun transport(trace: Map<String, String>, rejected: Boolean): Transport? {
-        val reserved = reserved.takeUnless { rejected }
-        val released = released.takeUnless { rejected }
-        return if (wait == null && reserved == null && released == null) {
+        val claimed = reserved?.takeUnless { rejected }?.filterValues { it }?.keys.orEmpty()
+        val released = released?.takeUnless { rejected }.orEmpty()
+        return if (wait == null && claimed.isEmpty() && released.isEmpty()) {
             trace.takeIf { it.isNotEmpty() }?.let { Transport(trace = it) }
         } else {
             Transport(
                 wait = wait,
-                reservations = reserved?.toList().orEmpty(),
+                reservations = claimed.toList(),
                 trace = trace,
-                releases = released?.toList().orEmpty(),
+                releases = released.toList(),
             )
         }
     }
@@ -138,7 +141,8 @@ internal class AttemptScope(
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
-        if (reserved?.contains(reservation) == true) {
+        // Reserved by this attempt already, released since or not: its hold stands, and the decision claims the key.
+        if (reserved?.replace(reservation, true) != null) {
             return true
         }
         // The aggregate owns the key, field by field, within its context and tenant. The
@@ -154,23 +158,36 @@ internal class AttemptScope(
         // Every fact that claims a key confirms it at its own version, one the owner already holds confirmed too: a
         // release by an older fact of the owner whose fast path failed (A→B→A), which the reservation subscription
         // replays, then never frees the key this fact holds.
-        (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
-        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended.
+        (reserved ?: LinkedHashMap<ReservationKey, Boolean>().also { reserved = it })[reservation] = true
+        // A release this decision made of the key before is taken back: it claims the key now.
+        released?.remove(reservation)
+        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended, or when
+        // the decision released the key again.
         onAppendFailure { keys.abandon(scope, key, owner, attempt) }
-        onCommitted { keys.confirm(scope, key, owner, committed) }
+        onCommitted {
+            if (reserved?.get(reservation) == true) {
+                keys.confirm(scope, key, owner, committed)
+            } else {
+                keys.abandon(scope, key, owner, attempt)
+            }
+        }
         return true
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
-        if (released?.contains(reservation) == true) {
+        // A key this decision reserved is not released but left as it was before it: only the attempt's own hold goes,
+        // so a key first taken here is free again, and one the aggregate holds by an earlier fact, confirmed or still
+        // pending, stays that fact's. A rename whose two keys are one never frees the key it still claims (#10398).
+        if (reserved?.replace(reservation, false) != null || released?.contains(reservation) == true) {
             return
         }
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
         val owner = command.ref
         val scope = ReservationScope.of(owner, reservation)
-        onCommitted { keys.release(scope, key, owner, committed) }
+        // Not when the decision reserved the key after this call.
+        onCommitted { if (reservation in releasedKeys) keys.release(scope, key, owner, committed) }
     }
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {

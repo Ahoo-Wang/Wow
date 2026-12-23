@@ -59,6 +59,9 @@ class KernelKeylessRestoreTest {
     /** Deletes and restores the article in one decision, releasing its slug: it ends live. */
     data object Cycle
 
+    /** Deletes the article, releasing its slug and reserving it again: it keeps it. */
+    data object Shelve
+
     class Article {
         var slug = ""
         var alias = ""
@@ -81,6 +84,11 @@ class KernelKeylessRestoreTest {
             Decision.events(AggregateDeleted())
         }
         decide<Retire> { _, _ -> Decision.events(AggregateDeleted()) }
+        decideSuspending<Shelve> { state, _ ->
+            release(SLUGS, state.slug)
+            reserve(SLUGS, state.slug)
+            Decision.events(AggregateDeleted())
+        }
         decide<Unlist> { state, _ ->
             release(SLUGS, state.slug)
             Decision.events(Unlisted)
@@ -147,6 +155,14 @@ class KernelKeylessRestoreTest {
         val model = article()
         send(model, Publish("hello"))
         send(model, Retire).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        send(model, RestoreAggregate()).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `a deletion that keeps the key it releases should pass with the built-in restore`(): Unit = runTest {
+        val model = article()
+        send(model, Publish("hello"))
+        send(model, Shelve).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         send(model, RestoreAggregate()).assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 

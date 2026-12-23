@@ -48,6 +48,8 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
@@ -71,6 +73,9 @@ class ReservationSubscriptionTest {
     /** Releases the user's name, then refuses, recording the refusal. */
     data class Drop(val reason: String)
     data class Refused(val reason: String)
+
+    /** Reserves and releases the key of its name in one decision, comparing it with none the user holds. */
+    data class Respell(val name: String, val releaseFirst: Boolean)
 
     class User {
         var name: String? = null
@@ -104,6 +109,12 @@ class ReservationSubscriptionTest {
         decide<Drop> { state, body ->
             state.name?.let { release(NAMES, it) }
             Decision.reject("refused", body.reason, events = listOf(Refused(body.reason)))
+        }
+        decideSuspending<Respell> { _, body ->
+            if (body.releaseFirst) release(NAMES, body.name.lowercase())
+            check(reserve(NAMES, body.name.lowercase()))
+            if (!body.releaseFirst) release(NAMES, body.name.lowercase())
+            Decision.events(Renamed(body.name))
         }
         evolve<Registered> { name = it.name }
         evolve<Renamed> { name = it.name }
@@ -462,6 +473,52 @@ class ReservationSubscriptionTest {
         eventually { find("old") == null && confirmedBy("new", "u-1") }
         store.releases.toList().assert().containsExactly("old" to user("u-1"))
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    /** [held]: whether the aggregate has the key in the end, which it had [before] or first takes in the decision. */
+    private data class OneKey(val before: Boolean, val releaseFirst: Boolean, val held: Boolean)
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a key held before a decision reserves and releases it stays held, one the decision took first is given up`(
+        crashing: Boolean,
+    ): Unit = runBlocking {
+        // Crashing, the node leaves every key as its decision left it, and the subscription alone settles them;
+        // otherwise the kernel's fast path does as well, before or after it.
+        val crashed = object : ReservationStore by CrashBeforeConfirm(reservations) {
+            override suspend fun abandon(
+                scope: ReservationScope,
+                key: String,
+                owner: AggregateRef,
+                attempt: ReservationAttempt,
+            ): Boolean = true
+        }
+        val node = Kernel(
+            log,
+            reservations = if (crashing) crashed else reservations,
+            options = KernelOptions(reservationTtl = TTL),
+        )
+        runtime().start(setOf(0, 1))
+        listOf(
+            OneKey(before = true, releaseFirst = false, held = true),
+            OneKey(before = true, releaseFirst = true, held = true),
+            OneKey(before = false, releaseFirst = false, held = false),
+            OneKey(before = false, releaseFirst = true, held = true),
+        ).forEachIndexed { n, row ->
+            val (id, key) = "u-$n" to "ahoo-$n"
+            listOf(Register(if (row.before) key else "first-$n"), Respell("Ahoo-$n", row.releaseFirst)).forEach {
+                node.execute(model, Command("$id-$it", "$id-$it", user(id), it))
+                    .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            handledUpTo(id)
+            // A key given up is free once its reservation expired, at the latest; a kept one never is.
+            clock.now += (TTL * 2).inWholeMilliseconds
+            register("other-$n", key).assert().describedAs("$row").isInstanceOf(
+                if (row.held) CommandOutcome.Rejected::class.java else CommandOutcome.Committed::class.java,
+            )
+            // The entry names no key as released that its decision reserved as well.
+            store.releases.map { it.first }.assert().describedAs("$row").doesNotContain(key)
+        }
     }
 
     @Test

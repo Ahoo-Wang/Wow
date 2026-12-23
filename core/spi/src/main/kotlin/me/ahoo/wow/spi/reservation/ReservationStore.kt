@@ -36,8 +36,8 @@ import kotlin.time.Duration
  * Several attempts of one owner may reserve one key at once (a handover, a forward that timed out, a later command
  * that reserves the key again): a reservation records each attempt that reserved it, its **holds**
  * ([ReservationHold]), each with the version its stream commits at and its own expiry, and an attempt whose events are
- * surely not appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a
- * confirmed key is never freed by an abandon.
+ * surely not appended, or that releases the key again in the decision that reserved it, [abandon]s only its own hold.
+ * The key stays reserved while another attempt still holds it, and a confirmed key is never freed by an abandon.
  *
  * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
  * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
@@ -111,9 +111,10 @@ interface ReservationStore {
     ): Reservation?
 
     /**
-     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended. Removes its hold from
-     * [owner]'s reservation, pending or confirmed, and frees a pending one once no hold is left. A confirmed reservation
-     * stays confirmed; another owner's, or one without the attempt's hold, is left as it is.
+     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended, or whose decision
+     * released the key again after reserving it. Removes its hold from [owner]'s reservation, pending or confirmed,
+     * and frees a pending one once no hold is left. A confirmed reservation stays confirmed; another owner's, or one
+     * without the attempt's hold, is left as it is.
      *
      * @return true when the attempt's hold was removed.
      */

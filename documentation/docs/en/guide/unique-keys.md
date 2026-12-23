@@ -58,6 +58,11 @@ suspend fun onCommand(command: RenameBrand, scope: DecideScope): BrandRenamed? {
 }
 ```
 
+The two may be one key: here a new spelling of the same name. The brand compares them, but nothing is lost where a decision does not. When one decision both reserves and releases a key:
+
+- a key the aggregate held before the decision stays held, whichever of the two is called first;
+- a key the decision itself reserved first, and released after, is given up, as if it had never been reserved. A decision that takes several keys and finds the last one taken can so release the others and still commit an event.
+
 ## A deleted aggregate and its keys {#a-deleted-aggregate-and-its-keys}
 
 Deleting an aggregate releases none of its keys, by design. The built-in `DeleteAggregate` changes the aggregate's metadata and nothing else, so an aggregate the built-in `RestoreAggregate` brings back still holds its keys, and no other aggregate took them while it was deleted.
