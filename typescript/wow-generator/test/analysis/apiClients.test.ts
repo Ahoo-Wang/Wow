@@ -311,7 +311,7 @@ describe('API client analysis', () => {
     expect(method.body?.content).toMatchObject(content);
   });
 
-  it('reads a body through a request body reference, and none from one that points at nothing', () => {
+  it('reads a body through a request body reference, and refuses one that points at nothing', () => {
     const body = (reference: string) =>
       methodOf({
         paths: {
@@ -326,7 +326,9 @@ describe('API client analysis', () => {
     expect(body('#/components/requestBodies/Upload')?.content).toEqual({
       kind: 'formData',
     });
-    expect(body('#/components/requestBodies/Missing')).toBeUndefined();
+    expect(() => body('#/components/requestBodies/Missing')).toThrow(
+      'Unsupported request body reference: #/components/requestBodies/Missing.',
+    );
   });
 
   it.each([

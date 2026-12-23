@@ -61,6 +61,7 @@ import {
   sum,
   terms,
 } from './fixtures/wowTck.js';
+import { sourceFailure } from '../src/runtime/failure/sourceReason.js';
 
 describe('the aggregation TCK (SnapshotQueryBackendSpec), part two', () => {
   describe('metric filters', () => {
@@ -465,7 +466,10 @@ describe('the aggregation TCK (SnapshotQueryBackendSpec), part two', () => {
     });
 
     it('aggregation dense should count filled rows toward the limit', async () => {
-      const rows = await days({ limit: 5 });
+      const rows = await days({
+        sort: [{ field: 'day', direction: SortDirection.ASC }],
+        limit: 5,
+      });
       expect(rows.map(row => row.count)).toEqual([1, 2, 1, 0, 0]);
     });
 
@@ -578,14 +582,40 @@ describe('the aggregation TCK (SnapshotQueryBackendSpec), part two', () => {
     expect(rows[2].count).toBe(4);
   });
 
-  it('answers at most 100 groups unless the query asks for more, as Wow does', async () => {
-    const documents = Array.from({ length: 150 }, (_, index) => ({ index }));
-    const groups = {
+  it('refuses more groups than the limit, 100 by default, unless the query names a sort and a limit', async () => {
+    const grouped = {
       groupBy: [terms('index', 'index')],
       metrics: [count('count')],
     };
-    expect(await ask(groups, documents)).toHaveLength(100);
-    expect(await ask({ ...groups, limit: 150 }, documents)).toHaveLength(150);
+    const sorted = {
+      ...grouped,
+      sort: [{ field: 'index', direction: SortDirection.DESC }],
+    };
+    const documents = Array.from({ length: 101 }, (_, index) => ({ index }));
+    const cases: [Parameters<typeof ask>[0], number][] = [
+      [grouped, 100],
+      [sorted, 100],
+      [{ ...grouped, limit: 99 }, 99],
+    ];
+    for (const [query, limit] of cases) {
+      expect(await ask(query, documents.slice(0, limit))).toHaveLength(limit);
+      const failure = await ask(query, documents).catch(
+        (error: unknown) => error,
+      );
+      expect(await sourceFailure(failure)).toMatchObject({
+        status: 400,
+        code: 'wow.query.too-many-groups',
+        violation: { code: 'too-many-groups', path: 'limit' },
+      });
+    }
+    expect(await ask({ ...grouped, limit: 101 }, documents)).toHaveLength(101);
+    const top = await ask({ ...sorted, limit: 100 }, documents);
+    expect(top.map(row => row.index)).toEqual(
+      documents
+        .slice(1)
+        .map(document => document.index)
+        .reverse(),
+    );
   });
 });
 

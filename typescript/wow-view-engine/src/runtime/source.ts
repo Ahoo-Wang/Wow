@@ -60,10 +60,15 @@ export interface ViewSource {
    * always answers its one summary row, over no records too; and a bucket
    * with no records — that summary, or a bucket a `dense` group filled —
    * holds counts of 0 and null for every value metric
-   * (`EmptyAggregationValues`), while a sum over records with values is a
-   * number, at least 0 (ClickHouse answers null for a sum of nulls alone,
-   * where Mongo answers 0: read as 0, the two agree). So a null count or
-   * sum there is read as 0; any other null is no number (#7970).
+   * (`EmptyAggregationValues`). A sum over records that are there and hold no
+   * value is null too, so its null alone is no number: the engine asks how
+   * many records the sums under one condition read, by one count under it
+   * (`<alias>__records`, after the first of them) unless the question holds
+   * one itself, and reads the null as 0 where that count is 0 (#7970,
+   * #10469). Where the definition offers no count (`analysis.count`), or the
+   * question uses that alias itself or leaves no room for the count
+   * (`maxMetrics`, `maxQueryFilterNodes`), it asks none, and the null stays
+   * no number.
    * Wow's query TCK holds the summary row (`aggregation returns one empty
    * summary row`), and so does `/testing`'s `memorySource`
    * (`test/testingAggregationTck.test.ts`).

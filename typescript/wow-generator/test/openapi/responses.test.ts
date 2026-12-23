@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { extractResponseJsonSchema } from '../../src/openapi/responses';
-import { Response, Reference, Schema } from '@ahoo-wang/fetcher-openapi';
+import { Response, Schema } from '@ahoo-wang/fetcher-openapi';
 import { ContentTypeValues } from '@ahoo-wang/fetcher';
 
 describe('responses', () => {
@@ -32,11 +32,6 @@ describe('responses', () => {
 
     it('should return undefined if response is undefined', () => {
       expect(extractResponseJsonSchema(undefined)).toBeUndefined();
-    });
-
-    it('should return undefined if response is a reference', () => {
-      const reference: Reference = { $ref: '#/components/responses/OK' };
-      expect(extractResponseJsonSchema(reference)).toBeUndefined();
     });
 
     it('should return undefined if response has no content', () => {

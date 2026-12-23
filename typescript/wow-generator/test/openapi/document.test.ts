@@ -14,6 +14,7 @@
 import type { OpenAPI } from '@ahoo-wang/fetcher-openapi';
 import { describe, expect, it } from 'vitest';
 import { openApiDocument } from '../../src/openapi/document';
+import { extractParameters } from '../../src/openapi/operations';
 
 const spec = (): OpenAPI => ({
   openapi: '3.0.3',
@@ -56,15 +57,19 @@ describe('openApiDocument', () => {
   });
 
   it('merges the path item parameters into each operation', () => {
-    const [deleteItem, getItem] = openApiDocument(spec()).endpoints;
-    expect(deleteItem.operation.parameters).toEqual([
+    const { endpoints, components } = openApiDocument(spec());
+    const [deleteItem, getItem, listItems] = endpoints.map(endpoint =>
+      extractParameters(endpoint, components!),
+    );
+    expect(deleteItem).toEqual([
       { name: 'id', in: 'path', required: true, description: 'shared' },
-      { $ref: '#/components/parameters/Trace' },
+      { name: 'trace', in: 'header' },
     ]);
-    expect(getItem.operation.parameters).toEqual([
+    expect(getItem).toEqual([
       { name: 'id', in: 'path', required: true, description: 'own' },
-      { $ref: '#/components/parameters/Trace' },
+      { name: 'trace', in: 'header' },
     ]);
+    expect(listItems).toEqual([]);
   });
 
   it('leaves the document as it was', () => {

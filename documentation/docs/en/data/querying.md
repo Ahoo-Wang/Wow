@@ -26,7 +26,7 @@ Group with `terms` on a field, and compute metrics per group:
 }
 ```
 
-The answer holds one row per group under `rows`, each holding the group aliases and the metric aliases: `{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`. `limit` caps the groups, 100 by default. A `count` query counts the records without grouping them:
+The answer holds one row per group under `rows`, each holding the group aliases and the metric aliases: `{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`. `limit` is the most groups, 100 when the query names none: named with a `sort`, it asks for the first of them, a top-N; otherwise an answer that would leave groups out is refused, 400 `wow.query.too-many-groups` ([`aggregate`](../reference/query-language#aggregate)). A `count` query counts the records without grouping them:
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/count.json -->
 
@@ -121,7 +121,7 @@ A snapshot or event query reads one aggregate type of one service. An analysis t
 
 Every query runs under the budget of the service that serves it:
 
-- A filter holds at most 128 nodes and 1,000 values over HTTP, and an aggregation answers 100 groups unless its `limit` says otherwise.
+- A filter holds at most 128 nodes and 1,000 values over HTTP, and an aggregation at most as many groups as its `limit`, 100 when it names none. One with more is refused rather than cut, unless it names both a `sort` and a `limit`.
 - Some operators cannot use an index, such as `ne`, `not-in`, `contains` and `expression`. A service can refuse them (`wow.query.budgets.http.allow-expensive-operators: false`).
 - A query that runs longer than its budget is answered 504 `wow.query.timeout`, and one beyond the store's concurrent queries 429 `wow.query.busy`, with a `Retry-After`. Dataset queries have a bulkhead of their own (`wow.query.dataset.max-concurrent`, 8), so analyses never crowd out the service's own reads.
 

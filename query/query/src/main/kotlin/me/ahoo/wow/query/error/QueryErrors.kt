@@ -56,7 +56,7 @@ object QueryErrors {
     /** A dataset that is not served, or not to the caller. */
     const val DATASET_NOT_FOUND: String = FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
-    /** An aggregation that names no sort found more groups than its limit. */
+    /** An aggregation that does not name both a sort and a limit found more groups than its limit. */
     const val TOO_MANY_GROUPS: String = FrameworkCodes.QUERY_TOO_MANY_GROUPS
 
     /** A computed value went beyond a double's range on a backend that refuses the query for it. */

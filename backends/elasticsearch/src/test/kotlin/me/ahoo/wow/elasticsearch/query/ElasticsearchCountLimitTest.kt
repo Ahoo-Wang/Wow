@@ -50,7 +50,7 @@ internal class ElasticsearchCountLimitTest {
             CompletableFuture.completedFuture(response)
         val documents = object : ElasticsearchQueryDocuments {
             override val tieBreakers = emptyList<String>()
-            override val storeFields = emptyList<String>()
+            override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         }
         val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
