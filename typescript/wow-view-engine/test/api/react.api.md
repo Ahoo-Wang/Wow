@@ -1366,7 +1366,7 @@ type DashboardWidth = 'fixed' | 'full';
 
 // @public
 interface DatasetCatalog {
-    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    list(options?: ReadOptions): Promise<DatasetDirectoryList>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
@@ -1380,12 +1380,20 @@ interface DatasetDirectoryEntry {
     dataset: string;
     // (undocumented)
     description?: string;
+    path?: string;
     // (undocumented)
     tags?: readonly string[];
     // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
+}
+
+// @public
+interface DatasetDirectoryList {
+    // (undocumented)
+    datasets: readonly DatasetDirectoryEntry[];
+    missing?: readonly string[];
 }
 
 // @public
@@ -1398,12 +1406,21 @@ interface DatasetDuplicate {
 }
 
 // @public
+interface DatasetMissing {
+    catalog: number;
+    // (undocumented)
+    kind: 'upstream';
+    upstream: string;
+}
+
+// @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 interface DatasetRefresh {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
+    missing: readonly DatasetMissing[];
 }
 
 // @public
@@ -1448,6 +1465,7 @@ export interface DatasetsState {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
     error: Issue | null;
+    missing: readonly DatasetMissing[];
     refresh(): void;
     status: QueryStatus;
 }
@@ -3992,9 +4010,15 @@ export interface SurfaceExploreBridge {
 // @public
 export interface SurfaceHostContextData {
     readonly engine?: ViewEngine;
-    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
     readonly router?: ViewRouter;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+export interface SurfaceHostDatasetList {
+    readonly datasets: readonly SurfaceHostDatasetSummary[];
+    readonly missing?: readonly string[];
 }
 
 // @public

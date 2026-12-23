@@ -123,6 +123,7 @@ export interface UseDatasetsReturn {
     readonly datasets: readonly DatasetEntry[];
     readonly error: Error | undefined;
     readonly loading: boolean;
+    readonly missing: readonly string[];
     readonly problem: Problem | undefined;
     readonly reload: () => Promise<void>;
     readonly version: string | undefined;

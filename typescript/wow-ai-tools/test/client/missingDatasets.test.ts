@@ -60,6 +60,7 @@ function bff(listing: DatasetList) {
             total: 0,
             exact: true,
             count: 0,
+            nextCursor: null,
           },
     );
   });

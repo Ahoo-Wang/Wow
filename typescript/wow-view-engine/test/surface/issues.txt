@@ -1,4 +1,4 @@
-# Issue codes — 546.
+# Issue codes — 547.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -495,6 +495,7 @@ view.config.too-large
 view.create.forbidden
 view.definition.invalid
 view.definition.not-found
+view.definition.unlisted
 view.delete.failed
 view.delete.forbidden
 view.field.deprecated

@@ -487,6 +487,13 @@ export interface FormToolHandle {
 }
 
 // @public
+export interface HostDatasetList {
+    // (undocumented)
+    readonly datasets: readonly HostDatasetSummary[];
+    readonly missing?: readonly string[];
+}
+
+// @public
 export interface HostDatasetSummary {
     // (undocumented)
     readonly description?: string;
@@ -835,7 +842,7 @@ export interface ToolHostContext {
     // (undocumented)
     readonly engine?: ViewEngine;
     // (undocumented)
-    readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<HostDatasetList>;
     // (undocumented)
     readonly router?: ViewRouter;
     // (undocumented)

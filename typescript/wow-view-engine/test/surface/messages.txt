@@ -1,4 +1,4 @@
-# Message keys — 2343.
+# Message keys — 2345.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1283,6 +1283,7 @@ label.dataset.access.masked-column
 label.dataset.access.scoped
 label.dataset.access.scoped-and-masked
 label.dataset.loading
+label.dataset.missing
 label.dataset.no-match
 label.dataset.no-match-hint
 label.dataset.none
@@ -2292,6 +2293,7 @@ view.config.too-large
 view.create.forbidden
 view.definition.invalid
 view.definition.not-found
+view.definition.unlisted
 view.delete.failed
 view.delete.forbidden
 view.field.deprecated

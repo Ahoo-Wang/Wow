@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 126 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -95,6 +95,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 125 — with its kind 
 | `SurfaceDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |
 | `SurfaceExploreBridge` | interface | Bridge to a workbench's drill, follow-up, and navigation stack. | — |
 | `SurfaceHostContextData` | interface | Host-level context attached to a `ViewSurfaceHost`. | — |
+| `SurfaceHostDatasetList` | interface | The datasets a host serves, exposed through `SurfaceHostContextData`. | — |
 | `SurfaceHostDatasetSummary` | interface | Summary of a host-served dataset exposed through `SurfaceHostContextData`. | — |
 | `SurfaceHostRole` | type | Placement role of a mounted view surface. | — |
 | `SurfaceScope` | function | Scopes `ViewSurfaceHostContext` so inactive KeepAlive or hidden tabs unregister their mounted surfaces without unmounting React state. | — |

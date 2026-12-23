@@ -1172,7 +1172,7 @@ export function datasetBindings(served: readonly DatasetResource[], input: Datas
 
 // @public
 interface DatasetCatalog {
-    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    list(options?: ReadOptions): Promise<DatasetDirectoryList>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
@@ -1186,6 +1186,7 @@ interface DatasetDirectoryEntry {
     dataset: string;
     // (undocumented)
     description?: string;
+    path?: string;
     // (undocumented)
     tags?: readonly string[];
     // (undocumented)
@@ -1195,12 +1196,27 @@ interface DatasetDirectoryEntry {
 }
 
 // @public
+interface DatasetDirectoryList {
+    // (undocumented)
+    datasets: readonly DatasetDirectoryEntry[];
+    missing?: readonly string[];
+}
+
+// @public
 interface DatasetDuplicate {
     // (undocumented)
     dropped: number;
     entry: DatasetDirectoryEntry;
     id: string;
     kept: number;
+}
+
+// @public
+interface DatasetMissing {
+    catalog: number;
+    // (undocumented)
+    kind: 'upstream';
+    upstream: string;
 }
 
 // @public
@@ -1242,6 +1258,7 @@ export interface DatasetPlazaProps {
 interface DatasetRefresh {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
+    missing: readonly DatasetMissing[];
 }
 
 // @public
@@ -1286,6 +1303,7 @@ interface DatasetsState {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
     error: Issue | null;
+    missing: readonly DatasetMissing[];
     refresh(): void;
     status: QueryStatus;
 }
@@ -1841,6 +1859,7 @@ const enCatalogue: {
     'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
+    'label.dataset.missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -3272,6 +3291,7 @@ const enCatalogue: {
     'view.create.forbidden': string;
     'view.definition.invalid': string;
     'view.definition.not-found': string;
+    'view.definition.unlisted': string;
     'view.changeAudience.failed': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;
@@ -6190,9 +6210,15 @@ interface SurfaceExploreBridge {
 // @public
 interface SurfaceHostContextData {
     readonly engine?: ViewEngine;
-    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
     readonly router?: ViewRouter;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+interface SurfaceHostDatasetList {
+    readonly datasets: readonly SurfaceHostDatasetSummary[];
+    readonly missing?: readonly string[];
 }
 
 // @public

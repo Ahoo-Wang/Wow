@@ -673,6 +673,7 @@ interface DatasetJoinMaskDescriptor {
 export interface DatasetList {
     // (undocumented)
     readonly datasets: readonly DatasetEntry[];
+    readonly missing?: readonly string[];
 }
 
 // @public

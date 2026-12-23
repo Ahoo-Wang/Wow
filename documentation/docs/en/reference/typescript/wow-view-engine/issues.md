@@ -603,6 +603,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.create.forbidden` | You may not create views here. |
 | `view.definition.invalid` | The {id} definition has {issues} problem(s) and cannot be opened. |
 | `view.definition.not-found` | No definition named {id}. |
+| `view.definition.unlisted` | No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs. |
 | `view.delete.failed` | This view could not be deleted. |
 | `view.delete.forbidden` | You may not delete this view; ask whoever owns it to remove it. |
 | `view.field.deprecated` | This view uses {field}, which its data source deprecates. |
