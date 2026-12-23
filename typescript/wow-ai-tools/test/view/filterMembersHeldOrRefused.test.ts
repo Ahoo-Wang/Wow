@@ -1031,7 +1031,7 @@ describe('a filter given where none is read', () => {
         'filter of a derived metric',
         { metrics: [COUNT, { ...SHARE, filter: PAID }] },
         'filter',
-        'leave it out, since a derived metric reads none and it changes nothing',
+        'a derived metric reads none, so leave it out',
       ],
       [
         'filter inside the expression of a derived metric',

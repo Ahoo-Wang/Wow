@@ -91,6 +91,7 @@ const MANIFEST = {
           parameters: [
             { name: 'no', in: 'path', schema: TEXT, required: true },
             { name: 'after', in: 'query', schema: INT64, required: false },
+            { name: 'raw', in: 'query', schema: {}, required: false },
           ],
           request: { $ref: '#/$defs/Pay' },
           response: { type: 'array', items: { $ref: '#/$defs/Pay' } },
@@ -125,9 +126,25 @@ const MANIFEST = {
             { type: 'object', properties: { no: TEXT } },
           ],
         },
+        // As a schema written by hand may say it.
+        bare: { type: 'integer' },
+        bareOrText: { type: ['string', 'integer'] },
+        bareFirst: { anyOf: [{ type: 'integer' }, TEXT] },
+        // An unsigned number of 64 bits, its bound as the tools read it.
+        share: {
+          type: 'integer',
+          format: 'bigint',
+          minimum: 0,
+          maximum: '18446744073709551615',
+        },
         either: { ...DECIMAL, type: ['string', 'number'] },
         total: { ...DECIMAL, readOnly: true },
         meta: { type: 'object' },
+        closed: {
+          type: 'object',
+          properties: { no: INT64 },
+          additionalProperties: false,
+        },
       },
     },
     Address: {
@@ -205,8 +222,8 @@ const settle = (body: ToolJsonObject, host?: Partial<WowServiceEndpoint>) =>
 
 afterEach(() => vi.unstubAllGlobals());
 
-const roundedAt = (path: string, example = '19.90') =>
-  `Field "${path}" takes an exact number: pass its digits as a string, such as "${example}", since a JSON number may have lost some already.`;
+const roundedAt = (path: string, example = '19.90', what = 'an exact number') =>
+  `Field "${path}" takes ${what}: pass its digits as a string, such as "${example}", since a JSON number may have lost some already.`;
 
 describe.each([
   ['a command', pay],
@@ -241,6 +258,32 @@ describe.each([
       { textFirst: WIDE },
       `{"textFirst":"${WIDE}"}`,
     ],
+    [
+      'the digits of an integer without a format',
+      { bare: WIDE },
+      `{"bare":${WIDE}}`,
+    ],
+    ['a small integer without a format', { bare: 7 }, '{"bare":7}'],
+    [
+      'digits as text where a text may stand beside such an integer',
+      { bareOrText: '42' },
+      '{"bareOrText":"42"}',
+    ],
+    [
+      'digits as text where a text is the second alternative to one',
+      { bareFirst: '42' },
+      '{"bareFirst":"42"}',
+    ],
+    [
+      'the largest number its bound allows',
+      { share: '18446744073709551615' },
+      '{"share":18446744073709551615}',
+    ],
+    [
+      'a wide number where the service computes, as it is',
+      { total: Number(WIDE) },
+      `{"total":${Number(WIDE)}}`,
+    ],
     ['digits where a text may stand too', { either: '17' }, '{"either":17}'],
     ['a text where digits may stand too', { either: 'x' }, '{"either":"x"}'],
     ['what the service computes, as it is', { total: 19.5 }, '{"total":19.5}'],
@@ -251,20 +294,23 @@ describe.each([
     expect(request?.text).toBe(sent);
   });
 
-  it.each<[string, ToolJsonObject, string?]>([
+  it.each<[string, ToolJsonObject, string?, string?]>([
+    ['bareOrText', { bareOrText: Number(WIDE) }, '42'],
+    ['meta.size', { meta: { size: Number(WIDE) } }, '42', 'any value'],
     ['amount', { amount: 19.5 }],
     ['count', { count: Number(WIDE) }, '42'],
+    ['bare', { bare: Number(WIDE) }, '42'],
     ['either', { either: Number(WIDE) }],
     ['lines[0].no', { lines: [{ kind: 'card', no: Number(WIDE) }] }, '42'],
     ['pair[1].no', { pair: ['card', { no: Number(WIDE) }] }, '42'],
   ])(
     'is refused before the user is asked when %s is a number that may be rounded',
-    async (path, body, example) => {
+    async (path, body, example, what) => {
       const { precheck, output, request } = await send(body);
 
       expect(precheck).toEqual({
         allowed: false,
-        reason: roundedAt(path, example),
+        reason: roundedAt(path, example, what),
       });
       expect(output).toMatchObject({ ok: false, code: 'validation_failed' });
       expect(request).toBeUndefined();
@@ -310,7 +356,7 @@ describe.each([
       host({ amount: true, meta: { size: true, rate: true } }),
     );
     expect(rounded.precheck.reason).toBe(
-      `${roundedAt('amount')} ${roundedAt('meta.size', '42')} ${roundedAt('meta.rate')}`,
+      `${roundedAt('amount')} ${roundedAt('meta.size', '42', 'any value')} ${roundedAt('meta.rate')}`,
     );
   });
 });
@@ -374,6 +420,42 @@ it.each<[string, Tool, ToolJsonObject, ToolJsonObject]>([
   },
 );
 
+it.each<[string, string]>([
+  ['-5', 'must be >= 0'],
+  ['28446744073709551615', 'must be <= 18446744073709551615'],
+])('holds the digits %s to the bounds of the number', async (share, why) => {
+  const { precheck } = await pay({ share });
+  expect(precheck.reason).toBe(`Field "share" ${why}.`);
+});
+
+it('says of a wide number under a name the schema does not have that the name is unknown, and no more', async () => {
+  const { precheck } = await pay({ closed: { on: Number(WIDE) } });
+  expect(precheck.reason).toBe(
+    'Unknown property "closed.on" is not allowed. Allowed properties: no.',
+  );
+});
+
+it('shows the bound of a Manifest it reads with every digit', async () => {
+  const text = JSON.stringify({
+    ...MANIFEST,
+    $defs: { ...MANIFEST.$defs, Count: { type: 'object', bound: '#' } },
+  }).replace(
+    '"bound":"#"',
+    '"properties":{"no":{"type":"integer","format":"bigint","maximum":18446744073709551615}}',
+  );
+  stubFetch(answered(text));
+  const discover = createWowClientTools({
+    services: { crm: { fetcher: testFetcher() } },
+    includeCatalogTool: true,
+    commandPolicy: { enabled: true, allowedCommands: ['crm.customer.Count'] },
+  }).find(({ name }) => name === 'catalog_discover')!;
+  const shown = await discover.execute(
+    { action: 'command_schema', command: 'crm.customer.Count' },
+    { signal: new AbortController().signal },
+  );
+  expect(JSON.stringify(shown)).toContain('"maximum":"18446744073709551615"');
+});
+
 describe('a route', () => {
   /** The street is missing, which is the service's to say: a route's body is not checked. */
   it.each<[string, (address: ToolJsonObject) => ToolJsonObject, string]>([
@@ -412,6 +494,19 @@ describe('a route', () => {
     },
   );
 
+  it('gives a wide number of its answer that the Manifest does not name as its digits', async () => {
+    const { ask } = serve(
+      answered(
+        `[{"bare":${WIDE},"meta":{"size":${WIDE},"pages":7}},{"bare":7}]`,
+      ),
+    );
+    const { output } = await ask('wow_service_route', settleArgs({}));
+    expect(output.data).toEqual([
+      { bare: WIDE, meta: { size: WIDE, pages: 7 } },
+      { bare: 7 },
+    ]);
+  });
+
   it.each<[string, (string | number)[], string]>([
     [
       'pathParams.no',
@@ -436,6 +531,15 @@ describe('a route', () => {
       expect(request).toBeUndefined();
     },
   );
+
+  it('refuses a wide number of a parameter no schema describes', async () => {
+    const { ask } = serve(answered('[]'));
+    const { precheck } = await ask('wow_service_route', {
+      ...settleArgs({}),
+      query: { raw: Number(WIDE) },
+    });
+    expect(precheck.reason).toBe(roundedAt('query.raw', '42', 'any value'));
+  });
 
   it.each<[(string | number)[], string]>([
     [[WIDE, WIDE], `${WIDE}?after=${WIDE}`],

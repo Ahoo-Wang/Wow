@@ -68,7 +68,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind an
 | `drillFilter` | function | The filter a drilled view opens under: the analysis view's own conditions with the row's added, flattened into one "all of" group when the analysis filter was one — so the record view opens in simple mode wherever the analysis view was in it — and nested under it otherwise. | — |
 | `drillGap` | function | — | — |
 | `drillGroups` | function | The groups of one pressed row, dimension by dimension, in the config's order: what a menu names the group pressed by, where one dimension may read better as its value than as its conditions — a month is 「2026年9月」, not the two instants that bound it. | — |
-| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them; `null` over elements of elements, or over an array the definition does not let a condition match into. | — |
+| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its field takes it. | — |
 | `drillSpan` | function | Resolves the time span covered by a drilled analysis bucket. | — |
 | `epochUnitOf` | function | The unit this field's epoch numbers count in, where it is not the default milliseconds — `undefined` for milliseconds and for a field that keeps no epoch at all. | — |
 | `expressionFieldsOf` | function | Every field an expression reads, in the order it reads them. | — |

@@ -676,9 +676,9 @@ internal class PostgresLogGroupAppender(
 
     internal companion object {
         /**
-         * The target streams of one group commit statement: 19 parameters each in one partition
-         * ([AggregateLogTable.STREAM_PARAMETERS]) or 20 across partitions
-         * ([PostgresEventLogTables.ACROSS_STREAM_PARAMETERS]), well within the wire protocol's 65,535.
+         * The target streams of one group commit statement: [AggregateLogTable.STREAM_PARAMETERS] parameters each in one
+         * partition or [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] across partitions, well within the wire
+         * protocol's 65,535.
          */
         const val MAX_GROUP = 1000
 
@@ -687,8 +687,8 @@ internal class PostgresLogGroupAppender(
 
         /**
          * The most streams one group commit statement ever holds: keeps parameters within [PROTOCOL_MAX_PARAMETERS]
-         * at [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] (20) parameters a stream (and at 19 in one partition,
-         * #7916).
+         * at [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] a stream, and so at the fewer it has in one partition
+         * (#7916).
          */
         const val MAX_STATEMENT_STREAMS = PROTOCOL_MAX_PARAMETERS / PostgresEventLogTables.ACROSS_STREAM_PARAMETERS
 

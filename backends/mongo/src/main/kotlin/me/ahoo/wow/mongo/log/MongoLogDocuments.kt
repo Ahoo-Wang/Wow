@@ -32,6 +32,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMMIT_TIME
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CORRELATION_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.EVENTS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.HEADERS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.KEY_CHANGES
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.NAME
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.OPERATOR
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.OWNER_ID
@@ -46,6 +47,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import org.bson.Document
@@ -82,19 +84,19 @@ internal class MongoLogDocuments(private val context: String) {
             }
         }
         .append(HEADERS, Document(stream.headers))
+        .apply { stream.keyChanges?.let { append(KEY_CHANGES, it.text) } }
         .apply { MongoOperators.document(stream.operator)?.let { append(OPERATOR, it) } }
-        // The access attributes and the version they are of, its own: both absent when not stamped.
-        .apply {
-            stream.access?.let { access ->
-                append(ACCESS, MongoAccess.log(access))
-                MongoAccess.keys(
-                    stream.ref.tenantId,
-                    access
-                ).takeUnless { it.isEmpty() }?.let { append(ACCESS_KEY, it) }
-            }
-            stream.accessVersion?.let { append(ACCESS_VERSION, it) }
-        }
+        .apply { stamp(stream) }
         .apply { transport?.let { append(TRANSPORT, Binary(it)) } }
+
+    /** Adds [stream]'s access attributes and the version they are of, its own: both absent when not stamped. */
+    private fun Document.stamp(stream: EventStreamRecord) {
+        stream.access?.let { access ->
+            append(ACCESS, MongoAccess.log(access))
+            MongoAccess.keys(stream.ref.tenantId, access).takeUnless { it.isEmpty() }?.let { append(ACCESS_KEY, it) }
+        }
+        stream.accessVersion?.let { append(ACCESS_VERSION, it) }
+    }
 
     /** The transport bytes as stored: the driver reads generic binary data as a byte array, other subtypes as [Binary]. */
     fun transportOf(document: Document): ByteArray? = when (val stored = document[TRANSPORT]) {
@@ -139,5 +141,6 @@ internal class MongoLogDocuments(private val context: String) {
         operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
         access = MongoAccess.ofLog(document.get(ACCESS, Document::class.java)),
         accessVersion = document.getInteger(ACCESS_VERSION),
+        keyChanges = document.getString(KEY_CHANGES)?.let(KeyChanges::ofText),
     )
 }
