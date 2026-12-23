@@ -83,7 +83,7 @@ const ANALYSIS: ReadMembers = {
   having: true,
   top: isRecordObject,
   limit: isNumber,
-  totals: true,
+  totals: value => typeof value === 'boolean',
   layout: value => value === 'table' || value === 'chart',
   chart: isRecordObject,
 };
@@ -103,15 +103,25 @@ const INSTEAD: Readonly<Record<string, string>> = {
   keys: 'mode "clear" takes every row out; use "remove" for these alone',
 };
 
+/** What to write instead of `member` of the part `name`. */
+function insteadOf(
+  name: string,
+  member: string,
+  reads: ReadMembers,
+): string | undefined {
+  if (hasOwnKey(reads, member)) return 'its value is none that is taken there';
+  const ofCall = name.startsWith('record') ? ON_RECORD : ON_ANALYSIS;
+  return name !== '' && hasOwnKey(ofCall, member)
+    ? `give it as the "${member}" of the call itself`
+    : ownValue(INSTEAD, member);
+}
+
 function part(name: string, given: unknown, reads: ReadMembers): CallPart {
   return {
     name,
     given,
     reads: onlyMembers(reads),
-    instead: member =>
-      hasOwnKey(reads, member)
-        ? 'its value is none that is taken there'
-        : ownValue(INSTEAD, member),
+    instead: member => insteadOf(name, member, reads),
   };
 }
 

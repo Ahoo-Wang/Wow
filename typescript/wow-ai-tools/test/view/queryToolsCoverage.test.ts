@@ -309,7 +309,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       {
         targetId: 'rec-no-detail',
         record: {
-          selection: { mode: 'noop', keys: 'not-array' as unknown as string[] },
+          selection: { mode: 'noop', keys: ['o1'] },
         },
       },
       callCtx(),
@@ -318,21 +318,16 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     expect(unknownSelMode.code).toBe('invalid_arguments');
     expect(String(unknownSelMode.hint)).toContain('replace');
 
-    // Clear with non-array keys falls back to empty keys cleanly
-    const clearNonArrayKeys = (await query.execute(
+    // Clear takes no keys: with some it would take the others out as well
+    const cleared = (await query.execute(
       {
         targetId: 'rec-no-detail',
-        record: {
-          selection: {
-            mode: 'clear',
-            keys: 'not-array' as unknown as string[],
-          },
-        },
+        record: { selection: { mode: 'clear' } },
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(clearNonArrayKeys.ok).toBe(true);
-    expect(clearNonArrayKeys.selectionCount).toBe(0);
+    expect(cleared.ok).toBe(true);
+    expect(cleared.selectionCount).toBe(0);
 
     // 3. Cursor paging (string cursor and null cursor)
     const pageSpy = vi.spyOn(rt, 'page').mockImplementation(() => {});
@@ -622,7 +617,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     expect(res2.ok).toBe(false);
     expect(res2.code).toBe('validation_failed');
 
-    // 3. Patch top as non-object primitive (no-op branch) + valid elements without top
+    // 3. Valid elements, with the top taken off
     const res3 = (await query.execute(
       {
         targetId: 'ana-q',
@@ -635,7 +630,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
               alias: 'sku',
             },
           ],
-          top: 'ignored' as unknown as null,
+          top: null,
         },
       },
       callCtx(),
