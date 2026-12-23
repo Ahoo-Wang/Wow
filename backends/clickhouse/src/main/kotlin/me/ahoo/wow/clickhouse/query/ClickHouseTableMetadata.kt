@@ -28,10 +28,20 @@ import java.time.Duration
 internal class ClickHouseTableMetadata(
     private val ttl: Duration,
     private val clock: () -> Long = System::nanoTime,
+    private val missingTtl: Duration = DEFAULT_MISSING_TTL,
     private val load: suspend () -> ClickHouseTable,
 ) {
+    private val effectiveMissingTtl: Duration = if (ttl < missingTtl) ttl else missingTtl
+
     @Volatile
     private var cached: Pair<ClickHouseTable, Long>? = null
+
+    /**
+     * Short negative cache for [ClickHouseTableMissingException] so queries against an uncreated table do not hammer
+     * `system.tables` on every request. Never caches transient failures.
+     */
+    @Volatile
+    private var cachedMissing: Pair<ClickHouseTableMissingException, Long>? = null
 
     /**
      * The load the callers finding no fresh table wait for, completed with its table, its failure, or `null` when its
@@ -44,6 +54,7 @@ internal class ClickHouseTableMetadata(
         while (true) {
             val (pending, leads) = synchronized(this) {
                 fresh()?.let { return it }
+                freshMissing()?.let { throw it }
                 val running = loading
                 if (running != null) {
                     running to false
@@ -61,7 +72,24 @@ internal class ClickHouseTableMetadata(
     private fun fresh(): ClickHouseTable? =
         cached?.takeIf { (_, readAt) -> clock() - readAt < ttl.toNanos() }?.first
 
-    private suspend fun read(): ClickHouseTable = load().also { cached = it to clock() }
+    private fun freshMissing(): ClickHouseTableMissingException? {
+        if (effectiveMissingTtl.isZero || effectiveMissingTtl.isNegative) {
+            return null
+        }
+        return cachedMissing?.takeIf { (_, missedAt) -> clock() - missedAt < effectiveMissingTtl.toNanos() }?.first
+    }
+
+    private suspend fun read(): ClickHouseTable = try {
+        load().also {
+            cachedMissing = null
+            cached = it to clock()
+        }
+    } catch (missing: ClickHouseTableMissingException) {
+        if (!effectiveMissingTtl.isZero && !effectiveMissingTtl.isNegative) {
+            cachedMissing = missing to clock()
+        }
+        throw missing
+    }
 
     /** Loads the table for [pending]'s callers, and ends [pending] however the load ends. */
     @Suppress("TooGenericExceptionCaught") // Any failure ends the load its waiters share, then is rethrown.
@@ -86,5 +114,10 @@ internal class ClickHouseTableMetadata(
     ) {
         synchronized(this) { loading = null }
         end(pending)
+    }
+
+    companion object {
+        /** How long a missing-table result is negatively cached (capped by the positive [ttl]). */
+        val DEFAULT_MISSING_TTL: Duration = Duration.ofSeconds(15)
     }
 }

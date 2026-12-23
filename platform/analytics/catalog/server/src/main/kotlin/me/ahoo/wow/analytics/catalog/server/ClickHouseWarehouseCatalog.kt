@@ -38,10 +38,14 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 /**
  * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 `client`:
@@ -68,6 +72,7 @@ class ClickHouseWarehouseCatalog(
     override val databases: List<String>,
     private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
     private val clock: () -> Long = System::nanoTime,
+    private val columnReconcileInterval: Duration = DEFAULT_COLUMN_RECONCILE_INTERVAL,
 ) : WarehouseCatalog {
     private enum class CatalogState {
         ABSENT,
@@ -91,29 +96,133 @@ class ClickHouseWarehouseCatalog(
         val policyChecked: Boolean,
     )
 
+    private data class CachedSpreads(
+        val spreads: List<Spread>,
+        val checkedAtNanos: Long,
+    )
+
+    private data class CachedTableRow(
+        val name: String,
+        val uuid: String,
+        val engine: String,
+        val modified: String,
+        val columns: String,
+    )
+
+    private data class CachedDatabaseTables(
+        val tables: Map<String, CachedTableRow>,
+        val lastFullReconcileNanos: Long,
+        val lastPollServerTime: String,
+    )
+
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
     private val observedChanges = ConcurrentHashMap<String, Map<String, String>>()
     private val observedMaxWrittenAt = ConcurrentHashMap<String, String>()
+    private val cachedTables = ConcurrentHashMap<String, CachedDatabaseTables>()
+
+    @Volatile
+    private var cachedSpreads: CachedSpreads? = null
 
     /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
     private val unreadDefinitions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
+        require(!columnReconcileInterval.isNegative) { "The catalog column reconcile interval is never negative." }
     }
 
     override val engine: String = ENGINE
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> = rows(
-        "SELECT name, toString(uuid) AS uuid, engine, toString(metadata_modification_time) AS modified, " +
-            "toString(fingerprint) AS columns FROM system.tables " +
-            "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
-            "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
-            "ON columns.table = system.tables.name " +
-            "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
-        mapOf("database" to database),
-    ).map {
-        WarehouseTableInfo(it.text("name"), it.text("uuid"), it.text("engine"), it.text("modified"), it.text("columns"))
+    override suspend fun tables(database: String): List<WarehouseTableInfo> {
+        val tableRows = rows(
+            "SELECT name, toString(uuid) AS uuid, engine, toString(metadata_modification_time) AS modified, " +
+                "toString(now()) AS server_now FROM system.tables " +
+                "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
+            mapOf("database" to database),
+        )
+        val serverNow = tableRows.firstOrNull()?.text("server_now").orEmpty()
+        val nowNanos = clock()
+        val previous = if (metadataTtl.isZero) null else cachedTables[database]
+
+        if (distributedChanged(previous, tableRows)) {
+            cachedSpreads = null
+        }
+
+        val fullReconcile = shouldFullReconcile(previous, nowNanos)
+        val fingerprints = resolveFingerprints(database, tableRows, previous, fullReconcile)
+
+        val nextCached = LinkedHashMap<String, CachedTableRow>(tableRows.size)
+        val result = tableRows.map { row ->
+            val name = row.text("name")
+            val uuid = row.text("uuid")
+            val tableEngine = row.text("engine")
+            val modified = row.text("modified")
+            val columns = fingerprints[name].orEmpty()
+            nextCached[name] = CachedTableRow(name, uuid, tableEngine, modified, columns)
+            WarehouseTableInfo(name, uuid, tableEngine, modified, columns)
+        }
+
+        if (!metadataTtl.isZero) {
+            val reconcileAt = if (fullReconcile) nowNanos else checkNotNull(previous).lastFullReconcileNanos
+            cachedTables[database] = CachedDatabaseTables(nextCached, reconcileAt, serverNow)
+        }
+        return result
+    }
+
+    private fun shouldFullReconcile(previous: CachedDatabaseTables?, nowNanos: Long): Boolean =
+        metadataTtl.isZero ||
+            previous == null ||
+            columnReconcileInterval.isZero ||
+            nowNanos - previous.lastFullReconcileNanos >= columnReconcileInterval.toNanos()
+
+    private suspend fun resolveFingerprints(
+        database: String,
+        tableRows: List<JsonNode>,
+        previous: CachedDatabaseTables?,
+        fullReconcile: Boolean,
+    ): Map<String, String> {
+        if (tableRows.isEmpty()) {
+            return emptyMap()
+        }
+        if (fullReconcile || previous == null) {
+            return fetchColumnFingerprints(database, null)
+        }
+        val candidates = tableRows.mapNotNull { row ->
+            val name = row.text("name")
+            name.takeIf { needsColumnRefresh(row, previous.tables[name], previous.lastPollServerTime) }
+        }
+        val reused = previous.tables.mapValues { it.value.columns }
+        return if (candidates.isEmpty()) reused else reused + fetchColumnFingerprints(database, candidates)
+    }
+
+    private fun needsColumnRefresh(row: JsonNode, prev: CachedTableRow?, lastPollServerTime: String): Boolean =
+        prev == null ||
+            row.text("uuid") != prev.uuid ||
+            row.text("engine") != prev.engine ||
+            row.text("modified") != prev.modified ||
+            withinModificationGranularity(row.text("modified"), lastPollServerTime)
+
+    private fun distributedChanged(previous: CachedDatabaseTables?, current: List<JsonNode>): Boolean {
+        if (previous == null) return false
+        val prevDist = previous.tables.values.filter { it.engine == DISTRIBUTED }
+            .associate { it.name to "${it.uuid}|${it.modified}" }
+        val curDist = current.filter { it.text("engine") == DISTRIBUTED }
+            .associate { it.text("name") to "${it.text("uuid")}|${it.text("modified")}" }
+        return prevDist != curDist
+    }
+
+    private suspend fun fetchColumnFingerprints(database: String, tables: List<String>?): Map<String, String> {
+        val (sql, params) = if (tables == null) {
+            "SELECT table, toString(cityHash64(arraySort(groupArray((position, name, type))))) AS fingerprint " +
+                "FROM system.columns WHERE database = {database:String} GROUP BY table" to
+                mapOf<String, Any>("database" to database)
+        } else {
+            "SELECT table, toString(cityHash64(arraySort(groupArray((position, name, type))))) AS fingerprint " +
+                "FROM system.columns WHERE database = {database:String} AND table IN {tables:Array(String)} " +
+                "GROUP BY table" to
+                mapOf<String, Any>("database" to database, "tables" to tables)
+        }
+        return rows(sql, params).associate { it.text("table") to it.text("fingerprint") }
     }
 
     override suspend fun table(database: String, table: String): WarehouseTable? {
@@ -201,20 +310,39 @@ class ClickHouseWarehouseCatalog(
      */
     private data class Spread(val whole: WarehouseTableName, val local: WarehouseTableName)
 
-    private suspend fun spreads(): List<Spread> = rows(
-        "SELECT database, name, engine_full FROM system.tables " +
-            "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
-        mapOf("databases" to databases),
-    ).mapNotNull { row ->
-        val whole = WarehouseTableName(row.text("database"), row.text("name"))
-        val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
-        if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
-            logger.warn {
-                "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +
-                    "of either holds for that one alone. Its reviewer has to look."
-            }
+    private suspend fun spreads(): List<Spread> {
+        if (!metadataTtl.isZero) {
+            cachedSpreads?.takeIf { clock() - it.checkedAtNanos < metadataTtl.toNanos() }?.let { return it.spreads }
         }
-        local?.let { Spread(whole, it) }
+        return try {
+            val loaded = rows(
+                "SELECT database, name, engine_full FROM system.tables " +
+                    "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
+                mapOf("databases" to databases),
+            ).mapNotNull { row ->
+                val whole = WarehouseTableName(row.text("database"), row.text("name"))
+                val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
+                if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
+                    logger.warn {
+                        "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a " +
+                            "wow_catalog row says of either holds for that one alone. Its reviewer has to look."
+                    }
+                }
+                local?.let { Spread(whole, it) }
+            }
+            if (!metadataTtl.isZero) {
+                cachedSpreads = CachedSpreads(loaded, clock())
+            }
+            loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any warehouse error clears cached Distributed spreads.
+            failure: Exception,
+        ) {
+            cachedSpreads = null
+            throw failure
+        }
     }
 
     private suspend fun queryCatalogRows(
@@ -414,6 +542,40 @@ class ClickHouseWarehouseCatalog(
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
+
+        /** How often a database performs a full `system.columns` fingerprint reconcile as defense-in-depth. */
+        val DEFAULT_COLUMN_RECONCILE_INTERVAL: Duration = Duration.ofMinutes(10)
+
+        private const val DISTRIBUTED = "Distributed"
+        private const val TIMESTAMP_SECONDS_LENGTH = 19
+        private val CLICKHOUSE_SECOND: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+        /**
+         * `system.tables.metadata_modification_time` has 1-second granularity: an `ALTER` occurring in the same second
+         * as the previous poll leaves `modified` unchanged. Re-check columns whenever [modified] lies within 1 second
+         * of [lastPollServerTime] (or when timestamps cannot be compared cleanly).
+         */
+        internal fun withinModificationGranularity(modified: String, lastPollServerTime: String): Boolean {
+            if (lastPollServerTime.isBlank()) {
+                return true
+            }
+            val modifiedSec = parseEpochSecond(modified)
+            val pollSec = parseEpochSecond(lastPollServerTime)
+            if (modifiedSec == null || pollSec == null) {
+                return modified == lastPollServerTime
+            }
+            return abs(modifiedSec - pollSec) <= 1L
+        }
+
+        private fun parseEpochSecond(timestamp: String): Long? {
+            if (timestamp.length < TIMESTAMP_SECONDS_LENGTH) {
+                return null
+            }
+            return runCatching {
+                LocalDateTime.parse(timestamp.substring(0, TIMESTAMP_SECONDS_LENGTH), CLICKHOUSE_SECOND)
+                    .toEpochSecond(ZoneOffset.UTC)
+            }.getOrNull()
+        }
 
         /** Profile-hardening settings applied to every metadata and `wow_catalog` read. */
         internal val READ: Map<String, String> = ClickHouseCatalogProtocol.READ_SETTINGS

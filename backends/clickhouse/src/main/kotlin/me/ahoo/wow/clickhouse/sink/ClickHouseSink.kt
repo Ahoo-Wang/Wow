@@ -23,12 +23,15 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -36,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The [Sink] of one aggregate type into ClickHouse: each record one row of the
@@ -101,7 +105,19 @@ class ClickHouseSink internal constructor(
     private val includeClientFacts: Boolean = false,
     /** Whether the database's `wow_catalog` was guarded ([guardCatalog]): once a node. */
     private val catalogGuarded: AtomicBoolean = AtomicBoolean(false),
+    /** Initial backoff before re-probing ClickHouse after a schema/format refusal; zero disables refusal caching. */
+    private val refusalInitialBackoff: Duration = DEFAULT_REFUSAL_INITIAL_BACKOFF,
+    /** Upper bound for exponential backoff after repeated schema/format refusals. */
+    private val refusalMaxBackoff: Duration = DEFAULT_REFUSAL_MAX_BACKOFF,
 ) : Sink, AccessStamps, PreparableSink {
+    private data class CachedRefusal(
+        val failure: SchemaRefusalException,
+        val attempts: Int,
+        val nextCheckAt: Long,
+    )
+
+    private class EncodedRow(val record: StateEventRecord, val bytes: ByteArray)
+
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
     private val stampSeq = AtomicLong(0L)
@@ -110,6 +126,10 @@ class ClickHouseSink internal constructor(
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
     private var checkedAt: Long? = null
+
+    /** Cached schema/format refusal to prevent retry storms from hammering ClickHouse on every attempt. */
+    @Volatile
+    private var lastRefusal: CachedRefusal? = null
 
     /** Whether a newer writer's flat view was found at the last check: logged when it changes. */
     @Volatile
@@ -132,6 +152,9 @@ class ClickHouseSink internal constructor(
         require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(recheckEvery.isPositive()) { "The tables are checked again after a positive interval." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
+        require(!refusalInitialBackoff.isNegative() && refusalInitialBackoff <= refusalMaxBackoff) {
+            "The refusal backoff lies between zero and its maximum."
+        }
     }
 
     /** Held by the write that inserts: one insert at a time per sink. */
@@ -154,9 +177,24 @@ class ClickHouseSink internal constructor(
         val table = schema.qualified(schema.target)
         val history = schema.aggregate.history
         inserting.withLock {
-            forEachBatch(records, history) { chunk ->
-                insertChecked(table, tokenOf(chunk)) { output ->
-                    ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
+            if (records.size == 1) {
+                insertChecked(table, tokenOf(records)) { output ->
+                    ClickHouseRows.writeBody(records, output, history, includeClientFacts)
+                }
+                return@withLock
+            }
+            if (batchSize == 1) {
+                for (record in records) {
+                    val single = listOf(record)
+                    insertChecked(table, tokenOf(single)) { output ->
+                        ClickHouseRows.writeBody(single, output, history, includeClientFacts)
+                    }
+                }
+                return@withLock
+            }
+            forEachEncodedBatch(records, history) { chunk ->
+                insertChecked(table, tokenOfEncoded(chunk)) { output ->
+                    chunk.forEach { output.write(it.bytes) }
                 }
             }
         }
@@ -202,11 +240,12 @@ class ClickHouseSink internal constructor(
         } catch (unavailable: StorageUnavailableException) {
             unavailable
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Non-transient insert errors trigger immediate DDL recheck.
+            @Suppress("TooGenericExceptionCaught") // Schema-related insert errors trigger immediate DDL recheck.
             other: Exception,
         ) {
-            if (ddl.checks && !ClickHouseFailures.isUnavailable(other)) {
+            if (ddl.checks && isSchemaFailure(other)) {
                 checkedAt = null
+                lastRefusal = null
             }
             other
         }
@@ -214,41 +253,53 @@ class ClickHouseSink internal constructor(
     }
 
     /**
-     * Splits [records] into non-empty batches bounded by both [batchSize] records and [maxBatchBytes] UTF-8 bytes of
-     * `JSONEachRow` payload. A single record larger than [maxBatchBytes] flushes any already-buffered records first
-     * and goes in a one-record batch of its own.
+     * Whether an insert failure [other] may indicate missing or altered table/column schema rather than a transient
+     * transport, timeout, or query-execution failure.
      */
-    private suspend fun forEachBatch(
+    private fun isSchemaFailure(other: Throwable): Boolean {
+        if (ClickHouseFailures.isUnavailable(other) || other is IOException || other is StorageTimeoutException) {
+            return false
+        }
+        val code = ClickHouseFailures.codeOf(other) ?: return true
+        return code in SCHEMA_ERROR_CODES
+    }
+
+    /**
+     * Encodes each record in [records] once and splits them into non-empty batches bounded by both [batchSize] records
+     * and [maxBatchBytes] UTF-8 payload bytes. A single record larger than [maxBatchBytes] flushes any already-buffered
+     * rows first and goes in a one-record batch of its own.
+     */
+    private suspend fun forEachEncodedBatch(
         records: List<StateEventRecord>,
         history: Boolean,
-        action: suspend (List<StateEventRecord>) -> Unit,
+        action: suspend (List<EncodedRow>) -> Unit,
     ) {
-        if (records.size == 1) {
-            action(records)
-            return
-        }
-        if (batchSize == 1) {
-            for (record in records) {
-                action(listOf(record))
-            }
-            return
-        }
         val limit = maxBatchBytes.toLong()
-        var chunk = ArrayList<StateEventRecord>()
+        val buffer = ByteArrayOutputStream(ROW_BUFFER_INITIAL_BYTES)
+        var chunk = ArrayList<EncodedRow>()
         var chunkBytes = 0L
         for (record in records) {
-            val rowBytes = ClickHouseRows.rowBytes(record, history, includeClientFacts)
-            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + rowBytes > limit)) {
+            buffer.reset()
+            ClickHouseRows.writeRowLine(record, buffer, history, includeClientFacts)
+            val bytes = buffer.toByteArray()
+            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + bytes.size > limit)) {
                 action(chunk)
                 chunk = ArrayList()
                 chunkBytes = 0L
             }
-            chunk.add(record)
-            chunkBytes += rowBytes
+            chunk.add(EncodedRow(record, bytes))
+            chunkBytes += bytes.size
         }
         if (chunk.isNotEmpty()) {
             action(chunk)
         }
+    }
+
+    private fun tokenOfEncoded(chunk: List<EncodedRow>): String {
+        chunk.singleOrNull()?.let { return it.record.id }
+        val digest = MessageDigest.getInstance("SHA-256")
+        chunk.forEach { digest.update((it.record.id + "\n").toByteArray(Charsets.UTF_8)) }
+        return "batch:" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -259,36 +310,116 @@ class ClickHouseSink internal constructor(
         checkServerVersion()
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
-                if (!catalogTried && describe()) {
-                    catalogTried = true
+                if (!catalogTried) {
+                    val snap = snapshotStatements(includeFormer = false)
+                    if (describe(snap)) {
+                        catalogTried = true
+                    }
                 }
             }
         }
         if (!due()) {
             return
         }
+        activeRefusal()?.let { throw it }
         preparation.withLock {
             if (!due()) {
                 return
             }
+            activeRefusal()?.let { throw it }
+            val snap = snapshotStatements(includeFormer = !formerLooked)
             if (!formerLooked) {
-                warnOfFormer()
+                warnOfFormer(snap)
             }
-            val lineage = if (ddl.creates) create() else lineage()
-            validate(lineage)
-            describe()
-            guardCatalog()
+            try {
+                if (ddl.creates) {
+                    val existingLineage = alreadyValidLineage(snap)
+                    if (existingLineage != null) {
+                        recordSuperseded(existingLineage)
+                    } else {
+                        val lineage = create(snap)
+                        validate(lineage, snap)
+                    }
+                } else {
+                    validate(lineage(snap), snap)
+                }
+            } catch (refused: SchemaRefusalException) {
+                recordRefusal(refused)
+                throw refused
+            }
+            describe(snap)
+            guardCatalog(snap)
+            lastRefusal = null
             checkedAt = clock()
         }
+    }
+
+    private fun activeRefusal(): SchemaRefusalException? {
+        val cached = lastRefusal ?: return null
+        return if (clock() < cached.nextCheckAt) cached.failure else null
+    }
+
+    private fun recordRefusal(failure: SchemaRefusalException) {
+        if (!refusalInitialBackoff.isPositive()) {
+            return
+        }
+        val attempts = (lastRefusal?.attempts ?: 0) + 1
+        val baseMillis = refusalInitialBackoff.inWholeMilliseconds
+        val maxMillis = maxOf(refusalMaxBackoff.inWholeMilliseconds, baseMillis)
+        val shift = (attempts - 1).coerceAtMost(MAX_BACKOFF_SHIFT)
+        val factor = 1L shl shift
+        val delayMillis = if (baseMillis > maxMillis / factor) maxMillis else minOf(baseMillis * factor, maxMillis)
+        lastRefusal = CachedRefusal(failure, attempts, clock() + delayMillis)
+    }
+
+    private fun snapshotStatements(includeFormer: Boolean): SnapshotStatements {
+        val names = LinkedHashSet<String>()
+        schema.expected.forEach { names += it.name }
+        names += ClickHouseCatalog.TABLE
+        if (includeFormer) {
+            names += ClickHouseSinkSchema.formerNamesOf(schema.type).keys
+        }
+        return SnapshotStatements(statements, schema.database, names)
+    }
+
+    /**
+     * Checks whether all Sink objects and `wow_catalog` already exist and validate cleanly in [active], allowing
+     * `ddl=auto` to skip redundant `CREATE ... IF NOT EXISTS` DDL statements during steady-state rechecks and restarts.
+     * Returns the flat view's lineage when everything is already valid, or null when DDL creation/migration is needed.
+     */
+    private suspend fun alreadyValidLineage(active: ClickHouseStatements): FlatLineage? {
+        if (active.comment(schema.database, ClickHouseCatalog.TABLE) == null) {
+            return null
+        }
+        val catalogCols = active.columns(schema.database, ClickHouseCatalog.TABLE)
+        val isSinkCatalog = catalogCols.any { it.name == "format" } && catalogCols.any { it.name == "fingerprint" }
+        if (isSinkCatalog && ClickHouseCatalog.lacking(catalogCols).isNotEmpty()) {
+            return null
+        }
+        val lineage = lineage(active)
+        val fingerprint = schema.flatFingerprint
+        if (lineage.current != fingerprint && !lineage.supersedes(fingerprint)) {
+            return null
+        }
+        val newer = lineage.supersedes(fingerprint)
+        for (expected in schema.expected) {
+            if (expected.engine != null && active.engine(schema.database, expected.name) == null) {
+                return null
+            }
+            if (problemOf(expected, newer, active) != null) {
+                return null
+            }
+        }
+        return lineage
     }
 
     /**
      * Warns of the tables and views left under a release candidate's names ([FormerTables]), once: a failure to look
      * is only logged, and looked again at the next check, never failing the write.
      */
-    private suspend fun warnOfFormer() {
+    private suspend fun warnOfFormer(active: ClickHouseStatements) {
         try {
-            FormerTables.warningOf(schema, statements, ambiguousFormer)?.let { logger.warn { it } }
+            FormerTables.warningOf(schema, active, ambiguousFormer)?.let { logger.warn { it } }
             formerLooked = true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -306,7 +437,7 @@ class ClickHouseSink internal constructor(
      * warned of ([ClickHouseCatalog.keyWarningOf]). A look that fails, or no table yet, is taken again at the next check;
      * a constraint the account may not add is warned of with its statement. Neither fails the write.
      */
-    private suspend fun guardCatalog() {
+    private suspend fun guardCatalog(active: ClickHouseStatements) {
         if (catalogGuarded.get()) {
             return
         }
@@ -314,14 +445,14 @@ class ClickHouseSink internal constructor(
         val table = ClickHouseCatalog.TABLE
         var taken = false
         try {
-            val definition = statements.definition(database, table) ?: return
-            val engine = statements.engine(database, table) ?: return
+            val definition = active.definition(database, table) ?: return
+            val engine = active.engine(database, table) ?: return
             taken = catalogGuarded.compareAndSet(false, true)
             if (!taken || !ClickHouseCatalog.isCatalog(definition)) {
                 return
             }
             if (!ClickHouseCatalog.checksWriter(definition)) {
-                constrainWriter(ClickHouseCatalog.addWriterConstraint(database, engine))
+                constrainWriter(ClickHouseCatalog.addWriterConstraint(database, engine), active)
             }
             ClickHouseCatalog.keyWarningOf(database, engine)?.let { logger.warn { it } }
         } catch (cancelled: CancellationException) {
@@ -337,11 +468,11 @@ class ClickHouseSink internal constructor(
     }
 
     /** Runs [sql], which adds the constraint on a row's writer, as [ddl] lets it, or says to run it. */
-    private suspend fun constrainWriter(sql: String) {
+    private suspend fun constrainWriter(sql: String, active: ClickHouseStatements) {
         var refused: Exception? = null
         if (ddl.creates) {
             try {
-                statements.execute(sql)
+                active.execute(sql)
                 return
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -365,25 +496,33 @@ class ClickHouseSink internal constructor(
      * view replaced has another uuid); a failure is only logged, and tried again at the next check. Returns `true`
      * once the attempt completed without failing (or had no entries to describe), `false` when it failed.
      */
-    private suspend fun describe(): Boolean {
+    private suspend fun describe(active: ClickHouseStatements): Boolean {
         if (catalog.isEmpty()) {
             return true
         }
         return try {
-            val rows = catalog.mapNotNull { entry ->
-                val uuid = statements.uuid(schema.database, entry.table)
+            val resolved = catalog.mapNotNull { entry ->
+                val uuid = active.uuid(schema.database, entry.table)
                 if (uuid == null) {
                     logger.warn { "No uuid of ${schema.database}.${entry.table} is readable: wow_catalog gets no row of it." }
                 }
-                uuid?.let { ClickHouseCatalog.rowOf(schema.database, entry, it) }
+                uuid?.let { entry to it }
             }
+            val rows = resolved.map { (entry, uuid) -> ClickHouseCatalog.rowOf(schema.database, entry, uuid) }
             val text = rows.joinToString(separator = "\n", postfix = "\n")
             if (rows.isNotEmpty() && text != described) {
-                statements.insert(
+                val expected = resolved.associate { (entry, uuid) -> entry.table to (uuid to entry.fingerprint) }
+                if (described == null && active.catalogAlreadyDescribed(schema.database, expected)) {
+                    described = text
+                    return true
+                }
+                // Scoped to the ClickHouse writer account so different accounts never collide on a replicated table's
+                // deduplication window while pod restarts of the same service deduplicate cleanly.
+                val scope = active.writerAccount ?: instanceId
+                active.insert(
                     schema.qualified(ClickHouseCatalog.TABLE),
                     text.toByteArray(Charsets.UTF_8),
-                    // Of this instance: a replicated table drops a repeated token's rows whichever account sends them.
-                    "catalog:$instanceId:" + ClickHouseCatalog.sha256(text),
+                    "catalog:$scope:" + ClickHouseCatalog.sha256(text),
                 )
                 described = text
             }
@@ -408,40 +547,41 @@ class ClickHouseSink internal constructor(
     }
 
     /** The lineage of the flat view as its comment keeps it; empty when there is no view. */
-    private suspend fun lineage(): FlatLineage = FlatLineage.of(statements.comment(schema.database, schema.stateFlat))
+    private suspend fun lineage(active: ClickHouseStatements): FlatLineage =
+        FlatLineage.of(active.comment(schema.database, schema.stateFlat))
 
     /**
      * Creates what is missing, and the flat view unless its lineage has this writer's definition already or a newer
      * one ([FlatLineage.supersedes]). Returns the flat view's lineage.
      */
-    private suspend fun create(): FlatLineage {
+    private suspend fun create(active: ClickHouseStatements): FlatLineage {
         // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
         // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
-        val foreign = schema.expected.filter { it.name != schema.stateFlat }.mapNotNull { foreignProblemOf(it) }
+        val foreign = schema.expected.filter { it.name != schema.stateFlat }.mapNotNull { foreignProblemOf(it, active) }
         if (foreign.isNotEmpty()) {
             throw refusal(foreign)
         }
-        statements.execute(ClickHouseCatalog.ddl(schema.database))
-        addCatalogColumns()
+        active.execute(ClickHouseCatalog.ddl(schema.database))
+        addCatalogColumns(active)
         // Before the views are created: a view selects the columns a table made before them lacks.
-        addStored()
-        schema.ddl.forEach { statements.execute(it) }
-        addComputed()
-        changeTtl()
-        val lineage = lineage()
+        addStored(active)
+        schema.ddl.forEach { active.execute(it) }
+        addComputed(active)
+        changeTtl(active)
+        val lineage = lineage(active)
         val fingerprint = schema.flatFingerprint
         if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
             return lineage
         }
-        return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
+        return lineage.then(fingerprint).also { active.execute(schema.flatView(it)) }
     }
 
     /**
      * Adds additive columns introduced within `wow_catalog` format 1 that an existing catalog table lacks, leaving
      * existing and operator-defined columns untouched; a failure is logged and never fails the Sink's writes.
      */
-    private suspend fun addCatalogColumns() {
-        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE)
+    private suspend fun addCatalogColumns(active: ClickHouseStatements) {
+        val actual = active.columns(schema.database, ClickHouseCatalog.TABLE)
         if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
             return
         }
@@ -449,10 +589,10 @@ class ClickHouseSink internal constructor(
         if (lacking.isEmpty()) {
             return
         }
-        val engine = statements.engine(schema.database, ClickHouseCatalog.TABLE)
+        val engine = active.engine(schema.database, ClickHouseCatalog.TABLE)
         ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
             try {
-                statements.execute(sql)
+                active.execute(sql)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
@@ -469,14 +609,14 @@ class ClickHouseSink internal constructor(
      * default; only to a table that is the Sink's, of its format and no other mismatch ([ClickHouseObject.mismatch]).
      * Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun addStored() {
+    private suspend fun addStored(active: ClickHouseStatements) {
         schema.expected.filter { it.columns != null }.forEach { expected ->
-            if (!ClickHouseSinkSchema.hasFormat(statements.comment(schema.database, expected.name))) {
+            if (!ClickHouseSinkSchema.hasFormat(active.comment(schema.database, expected.name))) {
                 return@forEach
             }
-            val actual = statements.columns(schema.database, expected.name)
+            val actual = active.columns(schema.database, expected.name)
             if (expected.mismatch(actual) == null) {
-                schema.addStoredColumns(expected.name, expected.lacking(actual)).forEach { statements.execute(it) }
+                schema.addStoredColumns(expected.name, expected.lacking(actual)).forEach { active.execute(it) }
             }
         }
     }
@@ -486,14 +626,14 @@ class ClickHouseSink internal constructor(
      * before the flat view selects them; only to a `_state` that is the Sink's, of its format, its stored columns and
      * no computed column of another definition. Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun addComputed() {
+    private suspend fun addComputed(active: ClickHouseStatements) {
         val expected = schema.expected.first { it.name == schema.state }
-        if (!ClickHouseSinkSchema.hasFormat(statements.comment(schema.database, schema.state))) {
+        if (!ClickHouseSinkSchema.hasFormat(active.comment(schema.database, schema.state))) {
             return
         }
-        val actual = statements.columns(schema.database, schema.state)
+        val actual = active.columns(schema.database, schema.state)
         if (expected.mismatch(actual) == null) {
-            schema.addColumns(expected.missing(actual)).forEach { statements.execute(it) }
+            schema.addColumns(expected.missing(actual)).forEach { active.execute(it) }
         }
     }
 
@@ -502,26 +642,26 @@ class ClickHouseSink internal constructor(
      * ([ClickHouseSinkSchema.ttlStatement]); only to a table that is the Sink's, of its format, its columns and its
      * engine. Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun changeTtl() {
+    private suspend fun changeTtl(active: ClickHouseStatements) {
         schema.expected.filter { it.engine != null }.forEach { expected ->
-            val ttl = ttlStatementOf(expected) ?: return@forEach
-            if (foreignProblemOf(expected) == null) {
-                statements.execute(ttl)
+            val ttl = ttlStatementOf(expected, active) ?: return@forEach
+            if (foreignProblemOf(expected, active) == null) {
+                active.execute(ttl)
             }
         }
     }
 
     /** The statement that gives the table [expected] its TTL, or null when it has it or does not exist. */
-    private suspend fun ttlStatementOf(expected: ClickHouseObject): String? {
+    private suspend fun ttlStatementOf(expected: ClickHouseObject, active: ClickHouseStatements): String? {
         val engine = expected.engine ?: return null
-        val actual = statements.engine(schema.database, expected.name) ?: return null
+        val actual = active.engine(schema.database, expected.name) ?: return null
         return schema.ttlStatement(expected.name, engine, actual).takeIf { engine.ttlDiffers(actual) }
     }
 
     /** Why the table [expected] keeps its rows otherwise than the Sink's ([ClickHouseEngine.mismatch]), its TTL aside. */
-    private suspend fun engineProblemOf(expected: ClickHouseObject): String? {
+    private suspend fun engineProblemOf(expected: ClickHouseObject, active: ClickHouseStatements): String? {
         val engine = expected.engine ?: return null
-        val actual = statements.engine(schema.database, expected.name) ?: return null
+        val actual = active.engine(schema.database, expected.name) ?: return null
         return engine.mismatch(actual)?.let { "${expected.name} $it" }
     }
 
@@ -529,20 +669,20 @@ class ClickHouseSink internal constructor(
      * Why the materialized view [expected] differs from the Sink's ([ClickHouseMaterializedView.mismatch]), resolving
      * its source and target tables through any `Distributed` tables in front of local ones.
      */
-    private suspend fun viewProblemOf(expected: ClickHouseObject): String? {
+    private suspend fun viewProblemOf(expected: ClickHouseObject, active: ClickHouseStatements): String? {
         if (expected.view == null) return null
-        val actual = statements.view(schema.database, expected.name) ?: return "${expected.name} does not exist"
-        val source = resolvedTable(schema.stateEvents)
-        val target = resolvedTable(if (expected.name == schema.stateView) schema.state else schema.events)
+        val actual = active.view(schema.database, expected.name) ?: return "${expected.name} does not exist"
+        val source = resolvedTable(schema.stateEvents, active)
+        val target = resolvedTable(if (expected.name == schema.stateView) schema.state else schema.events, active)
         val expectedView = checkNotNull(schema.expectedView(expected.name, source, target))
         return expectedView.mismatch(actual)?.let { "${expected.name} $it" }
     }
 
     /** The physical table behind [name]: its local table when [name] is `Distributed`, else [name] in this database. */
-    private suspend fun resolvedTable(name: String): String =
-        statements.engine(schema.database, name)?.table ?: schema.qualified(name)
+    private suspend fun resolvedTable(name: String, active: ClickHouseStatements): String =
+        active.engine(schema.database, name)?.table ?: schema.qualified(name)
 
-    private suspend fun validate(lineage: FlatLineage) {
+    private fun recordSuperseded(lineage: FlatLineage): Boolean {
         val newer = lineage.supersedes(schema.flatFingerprint)
         if (newer != superseded) {
             superseded = newer
@@ -553,14 +693,19 @@ class ClickHouseSink internal constructor(
                 }
             }
         }
-        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer) }
+        return newer
+    }
+
+    private suspend fun validate(lineage: FlatLineage, active: ClickHouseStatements) {
+        val newer = recordSuperseded(lineage)
+        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer, active) }
         if (problems.isNotEmpty()) {
             throw refusal(problems)
         }
     }
 
     /** The refusal of the tables for [problems], which names the remedy. */
-    private fun refusal(problems: List<String>): IllegalStateException = IllegalStateException(
+    private fun refusal(problems: List<String>): SchemaRefusalException = SchemaRefusalException(
         "The ClickHouse tables of ${schema.type} in ${schema.database} are not the Sink's: " +
             "${problems.joinToString("; ")}. They hold nothing the log does not: drop them, and raise the Sink's " +
             "generation (wow.clickhouse.sink.generation, or its store's sink.generation), whose new subscriptions " +
@@ -573,15 +718,15 @@ class ClickHouseSink internal constructor(
      * another engine, target or query ([ClickHouseMaterializedView.mismatch]), or null when it does not exist or is the
      * Sink's, what it lacks of the format and its TTL being `auto`'s to add and change.
      */
-    private suspend fun foreignProblemOf(expected: ClickHouseObject): String? {
-        val comment = statements.comment(schema.database, expected.name) ?: return null
+    private suspend fun foreignProblemOf(expected: ClickHouseObject, active: ClickHouseStatements): String? {
+        val comment = active.comment(schema.database, expected.name) ?: return null
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "${expected.name} is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
-        expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }
+        expected.columns?.let { expected.mismatch(active.columns(schema.database, expected.name)) }
             ?.let { return it }
-        engineProblemOf(expected)?.let { return it }
-        return viewProblemOf(expected)
+        engineProblemOf(expected, active)?.let { return it }
+        return viewProblemOf(expected, active)
     }
 
     /**
@@ -593,20 +738,24 @@ class ClickHouseSink internal constructor(
      * lacks a stored column Wow added within the format or a computed column, which `auto` adds and `validate` names
      * with the statement that adds it. A flat view a [newer] writer replaced is checked by its comment alone.
      */
-    private suspend fun problemOf(expected: ClickHouseObject, newer: Boolean): String? {
+    private suspend fun problemOf(
+        expected: ClickHouseObject,
+        newer: Boolean,
+        active: ClickHouseStatements,
+    ): String? {
         val name = expected.name
-        val comment = statements.comment(schema.database, name) ?: return "$name does not exist"
+        val comment = active.comment(schema.database, name) ?: return "$name does not exist"
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "$name is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
-        viewProblemOf(expected)?.let { return it }
+        viewProblemOf(expected, active)?.let { return it }
         if (expected.columns == null || newer && name == schema.stateFlat) {
             return null
         }
-        val actual = statements.columns(schema.database, name)
+        val actual = active.columns(schema.database, name)
         expected.mismatch(actual)?.let { return it }
-        engineProblemOf(expected)?.let { return it }
-        ttlStatementOf(expected)?.let { statement ->
+        engineProblemOf(expected, active)?.let { return it }
+        ttlStatementOf(expected, active)?.let { statement ->
             return "$name keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
                 "changes: $statement"
         }
@@ -623,15 +772,37 @@ class ClickHouseSink internal constructor(
     override fun toString(): String =
         "ClickHouseSink(${schema.database}.${schema.target}, $INTERVAL_SETTING=$insertInterval)"
 
+    /** A schema or format refusal from [prepare], kept as an [IllegalStateException] and cached across retries. */
+    private class SchemaRefusalException(message: String) : IllegalStateException(message)
+
     @InternalWowApi
     companion object {
         /** The setting of [insertInterval], which a refusal of it names. */
         private val INTERVAL_SETTING = "${ClickHouseClients.PREFIX}.${ClickHouseSinkProvider.INSERT_INTERVAL.key}"
 
         /** How long the Sink writes before it checks its tables again. */
-        val DEFAULT_RECHECK: Duration = 15.minutes
+        val DEFAULT_RECHECK: Duration = ClickHouseSinkOptions.DEFAULT_RECHECK_INTERVAL
+
+        /** Initial backoff before re-probing ClickHouse after a schema/format refusal. */
+        val DEFAULT_REFUSAL_INITIAL_BACKOFF: Duration = 15.seconds
+
+        /** Maximum backoff between repeated schema/format refusal probes. */
+        val DEFAULT_REFUSAL_MAX_BACKOFF: Duration = 5.minutes
+
+        /** ClickHouse server error codes that indicate a missing or incompatible table/column schema. */
+        private val SCHEMA_ERROR_CODES: Set<Int> = setOf(
+            16, // NO_SUCH_COLUMN_IN_TABLE
+            47, // UNKNOWN_IDENTIFIER
+            53, // TYPE_MISMATCH
+            60, // UNKNOWN_TABLE
+            81, // UNKNOWN_DATABASE
+            117, // INCORRECT_DATA (e.g. Unknown field found while parsing JSONEachRow format)
+            390, // TABLE_IS_DROPPED
+        )
 
         private const val INSTANCE_ID_LENGTH = 8
+        private const val ROW_BUFFER_INITIAL_BYTES = 1024
+        private const val MAX_BACKOFF_SHIFT = 30
 
         private val logger = KotlinLogging.logger {}
 

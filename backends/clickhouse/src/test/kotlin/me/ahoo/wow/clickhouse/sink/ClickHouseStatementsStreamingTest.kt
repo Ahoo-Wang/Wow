@@ -167,4 +167,181 @@ class ClickHouseStatementsStreamingTest {
             }
         }
     }
+
+    @Test
+    fun `ClientStatements asyncInsert should always pair async_insert with wait_for_async_insert and deduplicate`():
+        Unit = runBlocking {
+        val queries = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.use { it.readAllBytes() }
+            queries += exchange.requestURI.rawQuery.orEmpty()
+            exchange.responseHeaders.add("X-ClickHouse-Summary", """{"written_rows":"1"}""")
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.close()
+        }
+        server.executor = Executors.newVirtualThreadPerTaskExecutor()
+        server.start()
+        try {
+            Client.Builder()
+                .addEndpoint("http://127.0.0.1:${server.address.port}")
+                .setUsername("iam_sink")
+                .setPassword("")
+                .compressClientRequest(false)
+                .compressServerResponse(false)
+                .build()
+                .use { client ->
+                    val sync = ClientStatements(client, asyncInsert = false)
+                    sync.writerAccount.assert().isEqualTo("iam_sink")
+                    sync.insert("`default`.`t`", "tok-sync") {
+                        ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), it)
+                    }
+                    queries.last().assert().doesNotContain("${ClientStatements.ASYNC_INSERT}=1")
+
+                    val async = ClientStatements(client, asyncInsert = true)
+                    async.insert("`default`.`t`", "tok-async") {
+                        ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), it)
+                    }
+                    queries.last().assert()
+                        .contains("${ClientStatements.ASYNC_INSERT}=1")
+                        .contains("${ClientStatements.WAIT_FOR_ASYNC_INSERT}=1")
+                        .contains("${ClientStatements.ASYNC_INSERT_DEDUPLICATE}=1")
+                }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `ClickHouseSink prepare should use 1 batched snapshot and skip DDL when tables already exist`(): Unit =
+        runBlocking {
+            val recording = RecordingStatements()
+            val sinks = ClickHouseSinks(recording, SinkFixtures.MANIFEST, ClickHouseSinkOptions())
+            val schema = sinks.schemaOf(SinkFixtures.ORDER)
+            var snapshotCalls = 0
+            var perTableCalls = 0
+            var catalogCheckCalls = 0
+            var catalogAlreadyExists = false
+
+            val batched = object : ClickHouseStatements by recording {
+                override val writerAccount: String = "shop_sink"
+
+                override suspend fun snapshot(database: String, names: Collection<String>): DatabaseMetadata {
+                    snapshotCalls++
+                    val tables = LinkedHashMap<String, TableSnapshot>()
+                    val cols = LinkedHashMap<String, List<ClickHouseColumn>>()
+                    val lineageComment =
+                        "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(schema.flatFingerprint)).comment}"
+                    schema.expected.forEach { expected ->
+                        if (expected.name !in names) return@forEach
+                        val engine = expected.engine
+                        val view = expected.view
+                        tables[expected.name] = TableSnapshot(
+                            name = expected.name,
+                            uuid = recording.uuidOf(expected.name),
+                            comment = if (expected.name == schema.stateFlat) lineageComment else ClickHouseSinkSchema.FORMAT_COMMENT,
+                            engine = engine?.engine ?: view?.engine ?: "View",
+                            engineFull = when {
+                                engine == null -> "View"
+                                engine.version != null -> "${engine.engine}(${engine.version})"
+                                else -> engine.engine
+                            },
+                            sortingKey = engine?.sortingKey.orEmpty(),
+                            partitionKey = engine?.partitionKey.orEmpty(),
+                            asSelect = view?.select.orEmpty(),
+                            createTableQuery = view?.let {
+                                "CREATE MATERIALIZED VIEW ${schema.qualified(expected.name)} TO ${it.target} AS (${it.select})"
+                            }.orEmpty(),
+                        )
+                        cols[expected.name] = expected.columns.orEmpty() +
+                            expected.computed.map { ClickHouseColumn(it.name, it.type, it.comment) }
+                    }
+                    if (ClickHouseCatalog.TABLE in names) {
+                        tables[ClickHouseCatalog.TABLE] = TableSnapshot(
+                            name = ClickHouseCatalog.TABLE,
+                            uuid = recording.uuidOf(ClickHouseCatalog.TABLE),
+                            comment = "",
+                            engine = "ReplacingMergeTree",
+                            engineFull = "ReplacingMergeTree(written_at)",
+                            sortingKey = "database, table, fingerprint, writer",
+                            partitionKey = "",
+                            asSelect = "",
+                            createTableQuery = ClickHouseCatalog.ddl(database),
+                        )
+                        cols[ClickHouseCatalog.TABLE] = ClickHouseCatalog.COLUMNS
+                    }
+                    return DatabaseMetadata(tables, cols)
+                }
+
+                override suspend fun catalogAlreadyDescribed(
+                    database: String,
+                    expected: Map<String, Pair<String, String>>,
+                ): Boolean {
+                    catalogCheckCalls++
+                    return catalogAlreadyExists
+                }
+
+                override suspend fun comment(database: String, name: String): String? {
+                    perTableCalls++
+                    return recording.comment(database, name)
+                }
+
+                override suspend fun columns(database: String, name: String): List<ClickHouseColumn> {
+                    perTableCalls++
+                    return recording.columns(database, name)
+                }
+
+                override suspend fun engine(database: String, name: String): ClickHouseEngine? {
+                    perTableCalls++
+                    return recording.engine(database, name)
+                }
+
+                override suspend fun uuid(database: String, name: String): String? {
+                    perTableCalls++
+                    return recording.uuid(database, name)
+                }
+
+                override suspend fun view(database: String, name: String): ClickHouseMaterializedView? {
+                    perTableCalls++
+                    return recording.view(database, name)
+                }
+            }
+
+            var now = 0L
+            val sink = ClickHouseSink(
+                schema = schema,
+                statements = batched,
+                ddl = Ddl.AUTO,
+                catalog = { sinks.catalogOf(SinkFixtures.ORDER) },
+                clock = { now },
+            )
+            // First prepare on already-valid tables: 1 batched snapshot (2 SQL queries), 0 per-table queries, 0 DDL!
+            sink.prepare()
+            snapshotCalls.assert().isEqualTo(1)
+            perTableCalls.assert().isEqualTo(0)
+            recording.executed.assert().isEmpty()
+            // Account-scoped dedup token (not ephemeral random instanceId).
+            recording.catalog.single().third.assert().startsWith("catalog:shop_sink:")
+            catalogCheckCalls.assert().isEqualTo(1)
+
+            // Periodic recheck after 1h: again 1 snapshot, 0 per-table queries, 0 DDL, 0 extra wow_catalog inserts.
+            now += ClickHouseSink.DEFAULT_RECHECK.inWholeMilliseconds
+            sink.prepare()
+            snapshotCalls.assert().isEqualTo(2)
+            perTableCalls.assert().isEqualTo(0)
+            recording.executed.assert().isEmpty()
+            recording.catalog.size.assert().isEqualTo(1)
+
+            // Restarted pod sees wow_catalog already described by currentUser(): skips redundant INSERT completely!
+            catalogAlreadyExists = true
+            val restarted = ClickHouseSink(
+                schema = schema,
+                statements = batched,
+                ddl = Ddl.AUTO,
+                catalog = { sinks.catalogOf(SinkFixtures.ORDER) },
+                clock = { now },
+            )
+            restarted.prepare()
+            recording.catalog.size.assert().isEqualTo(1)
+        }
 }

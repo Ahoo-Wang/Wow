@@ -581,4 +581,105 @@ class ClickHouseWarehouseCatalogCacheTest {
             catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:01:00.000")
             catalog.catalogRows("db", "t1").single().accessPolicyMode.assert().isEqualTo("delegated")
         }
+
+    @Test
+    fun `caches Distributed spreads across databases within TTL and invalidates on Distributed table change`():
+        Unit = runBlocking {
+        var nowNanos = 0L
+        var distModified = "2026-01-01 00:00:00"
+        val client = clientOf { sql, _ ->
+            when {
+                "engine = 'Distributed'" in sql -> responseOf(
+                    """{"database":"db1","name":"dist_orders","engine_full":"Distributed('c', 'db1', 'orders')"}""" + "\n",
+                )
+                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "max(written_at)" in sql -> responseOf("""{"table":"orders","written_at":"t1","rows":"7"}""" + "\n")
+                "metadata_modification_time" in sql -> responseOf(
+                    """{"name":"dist_orders","uuid":"u-d","engine":"Distributed",""" +
+                        """"modified":"$distModified","server_now":"2026-01-01 00:05:00"}""" + "\n",
+                )
+                "GROUP BY table" in sql -> responseOf("""{"table":"dist_orders","fingerprint":"fp-1"}""" + "\n")
+                else -> responseOf("")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db1", "db2", "db3"),
+            metadataTtl = Duration.ofMinutes(5),
+            clock = { nowNanos },
+        )
+
+        // Three databases calling catalogChanges + sameRows within TTL trigger ONLY 1 Distributed spreads query (not O(D^2)).
+        catalog.catalogChanges("db1")
+        catalog.catalogChanges("db2")
+        catalog.catalogChanges("db3")
+        catalog.sameRows("db1", "orders")
+        queries.count { (sql, _) -> "engine = 'Distributed'" in sql }.assert().isEqualTo(1)
+
+        // When tables() sees a Distributed table modified, spreads cache is invalidated immediately.
+        catalog.tables("db1")
+        distModified = "2026-01-01 00:01:00"
+        catalog.tables("db1")
+        catalog.catalogChanges("db1")
+        queries.count { (sql, _) -> "engine = 'Distributed'" in sql }.assert().isEqualTo(2)
+
+        // Expiry after metadataTtl also refreshes spreads once.
+        nowNanos += Duration.ofMinutes(5).toNanos()
+        catalog.catalogChanges("db1")
+        catalog.catalogChanges("db2")
+        queries.count { (sql, _) -> "engine = 'Distributed'" in sql }.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `tables skips system columns when unchanged outside 1s window, rechecks within 1s window, and reconciles periodically`():
+        Unit = runBlocking {
+        var nowNanos = 0L
+        var serverNow = "2026-10-20 10:00:00"
+        var modified = "2026-10-20 10:00:00"
+        var fingerprint = "fp-1"
+        val client = clientOf { sql, _ ->
+            when {
+                "metadata_modification_time" in sql -> responseOf(
+                    """{"name":"orders","uuid":"u-orders","engine":"MergeTree",""" +
+                        """"modified":"$modified","server_now":"$serverNow"}""" + "\n",
+                )
+                "GROUP BY table" in sql -> responseOf("""{"table":"orders","fingerprint":"$fingerprint"}""" + "\n")
+                else -> error("Unexpected SQL: $sql")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            metadataTtl = Duration.ofMinutes(5),
+            clock = { nowNanos },
+            columnReconcileInterval = Duration.ofMinutes(10),
+        )
+
+        // Poll 1 (cold): queries system.tables + system.columns.
+        catalog.tables("db").single().columns.assert().isEqualTo("fp-1")
+        queries.count { (sql, _) -> "FROM system.columns" in sql }.assert().isEqualTo(1)
+
+        // Poll 2: an ALTER occurred in the SAME second (10:00:00) as Poll 1's serverNow -> modified is within 1s of
+        // previous serverNow, so system.columns IS re-queried and detects fp-2!
+        fingerprint = "fp-2"
+        serverNow = "2026-10-20 10:02:00"
+        nowNanos += Duration.ofMinutes(2).toNanos()
+        catalog.tables("db").single().columns.assert().isEqualTo("fp-2")
+        queries.count { (sql, _) -> "FROM system.columns" in sql }.assert().isEqualTo(2)
+
+        // Poll 3: modified (10:00:00) is now 2 minutes older than Poll 2's serverNow (10:02:00) -> ZERO system.columns query!
+        serverNow = "2026-10-20 10:04:00"
+        nowNanos += Duration.ofMinutes(2).toNanos()
+        catalog.tables("db").single().columns.assert().isEqualTo("fp-2")
+        queries.count { (sql, _) -> "FROM system.columns" in sql }.assert().isEqualTo(2)
+
+        // Poll 4: once columnReconcileInterval (10m) elapses, full column reconcile runs as defense-in-depth.
+        fingerprint = "fp-3"
+        serverNow = "2026-10-20 10:12:00"
+        nowNanos += Duration.ofMinutes(8).toNanos()
+        catalog.tables("db").single().columns.assert().isEqualTo("fp-3")
+        queries.count { (sql, _) -> "FROM system.columns" in sql }.assert().isEqualTo(3)
+    }
 }
