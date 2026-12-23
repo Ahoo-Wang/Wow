@@ -23,6 +23,7 @@ import {
   type ViewInstance,
   type ViewPermissions,
 } from '../src/index.js';
+import { narrowsTo } from '../src/analysis/index.js';
 import { useWorkbench, type WorkbenchOptions } from '../src/react/index.js';
 import { usePanelFollowUps } from '../src/react/usePanelFollowUps.js';
 import {
@@ -245,6 +246,49 @@ describe('drilling from an analysis view', () => {
     const filter = JSON.stringify(navigate.mock.calls[0]?.[0]?.config?.filter);
     expect(filter).toContain('PENDING');
     expect(filter).not.toContain('SHIPPED');
+  });
+
+  it('keeps the group in a follow-up named by it, beside a stretch of the board inside it (#10512)', async () => {
+    const stretch = (from: string, to: string): FilterNode => ({
+      field: 'createdAt',
+      operator: FilterOperator.BETWEEN,
+      value: { type: 'absolute', from, to },
+    });
+    const month = stretch('2026-09-01T00:00:00Z', '2026-09-30T23:59:59.999Z');
+    const days = stretch('2026-09-10T00:00:00Z', '2026-09-20T23:59:59.999Z');
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store: new MemoryViewStore({ instances: [chart] }),
+    });
+    const runtime = await engine.open('orders-chart');
+    if (runtime.kind === 'dashboard') throw new Error('a data view');
+    const navigate = vi.fn();
+    const { result } = renderHook(() =>
+      usePanelFollowUps(runtime, {
+        navigate,
+        handOver: () => ({
+          scopeFilter: null,
+          filter: { op: 'and', children: [days] },
+        }),
+      }),
+    );
+
+    act(() => {
+      result.current.follow(
+        analysisConfig({ filter: { op: 'and', children: [month] } }),
+        'By day · September 2026',
+        [month],
+        'By day',
+      );
+    });
+
+    const to = navigate.mock.calls[0]?.[0];
+    expect(to.config.filter).toEqual({
+      op: 'and',
+      children: [days, { op: 'and', children: [month] }],
+    });
+    expect(to.config.filterMode).toBe('advanced');
+    expect(narrowsTo(to.config.filter, to.named.conditions)).toBe(true);
   });
 
   it('inherits the scope the origin ran under (H4)', async () => {
