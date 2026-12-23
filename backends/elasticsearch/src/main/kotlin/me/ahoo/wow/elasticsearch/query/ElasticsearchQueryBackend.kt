@@ -21,7 +21,6 @@ import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.CountRequest
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.Hit
-import co.elastic.clients.elasticsearch.core.search.SourceFilter
 import co.elastic.clients.elasticsearch.core.search.TrackHits
 import co.elastic.clients.util.ObjectBuilder
 import kotlinx.coroutines.flow.Flow
@@ -32,10 +31,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
-import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.api.query.isEmpty
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationCompiler
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
@@ -61,10 +58,10 @@ internal interface ElasticsearchQueryDocuments {
     /** The document fields that end a list's or an offset page's sort, in its last field's direction, so its order is total. */
     val tieBreakers: List<String>
 
-    /** The store's own fields, which no record shows: a search never fetches them. */
-    val storeFields: List<String>
+    /** The document field the domain's own values are stored in, the only one that may hold a decimal. */
+    val payload: String
 
-    /** The record of [source]; a field a source filter left out is absent. */
+    /** The record of [source], without the store's own fields; a field a source filter left out is absent. */
     fun record(source: ObjectNode): ObjectNode
 }
 
@@ -110,7 +107,7 @@ internal class ElasticsearchQueryBackend(
             queryPager.search(
                 limit = limit,
                 query = ElasticsearchFilterCompiler.compile(listQuery.filter, query),
-                sourceFilter = sourceFilter(listQuery.projection, query),
+                sourceFilter = ElasticsearchProjectionCompiler.compile(listQuery.projection, documents.payload, query),
                 sort = totalSort(query) + SHARD_DOC_SORT,
                 timeout = query.timeout,
             ).collect { emit(it.record(query)) }
@@ -203,20 +200,9 @@ internal class ElasticsearchQueryBackend(
             .query(ElasticsearchFilterCompiler.compile(queryable.filter, admitted))
             .withTimeout(admitted.timeout)
         if (sort.isNotEmpty()) it.sort(sort)
-        sourceFilter(queryable.projection, admitted)?.let { sourceFilter ->
-            it.source { source -> source.filter(sourceFilter) }
-        }
+        ElasticsearchProjectionCompiler.compile(queryable.projection, documents.payload, admitted)
+            ?.let { sourceFilter -> it.source { source -> source.filter(sourceFilter) } }
         window(it)
-    }
-
-    /** The projection's source filter, which never fetches the store's own fields. */
-    private fun sourceFilter(projection: Projection, admitted: AdmittedQuery<*>): SourceFilter? {
-        if (projection.isEmpty()) {
-            return if (documents.storeFields.isEmpty()) null else SourceFilter.of { it.excludes(documents.storeFields) }
-        }
-        val compiled = ElasticsearchProjectionCompiler.compile(projection, admitted)
-        if (compiled.includes().isNotEmpty()) return compiled
-        return SourceFilter.of { it.excludes(compiled.excludes() + documents.storeFields) }
     }
 
     /**

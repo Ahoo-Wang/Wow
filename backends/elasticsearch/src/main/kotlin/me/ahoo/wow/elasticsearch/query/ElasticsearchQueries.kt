@@ -202,7 +202,7 @@ internal class ElasticsearchSnapshotQueries(
             ElasticsearchSnapshotDocuments.AGGREGATE_ID,
         )
 
-        override val storeFields: List<String> = ElasticsearchSnapshotDocuments.STORE_FIELDS
+        override val payload: String = ElasticsearchSnapshotDocuments.STATE
 
         override fun record(source: ObjectNode): ObjectNode = ElasticsearchSnapshotDocuments.record(source)
     }

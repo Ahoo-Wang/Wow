@@ -275,6 +275,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun a body condition matches only the events that declare its path, at a revision the node knows ()V
 	public final fun a body field an upgraded event declares is not filtered ()V
 	public final fun a caller's exists reads a declared attribute's key, null or not, and a built-in's value ()V
+	public final fun a commit's numbers read as committed, whatever the projection keeps beside its events ()V
 	public final fun a condition that matches an absent field reads the path as absent on the events that do not declare it ()V
 	public final fun a cursor traverses every commit once by tenant, aggregate and version ()V
 	public final fun a policy's is null grants a stream stamped with the attribute null, not one stamped before it was declared ()V
@@ -579,6 +580,7 @@ protected final class me/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture {
 
 public abstract class me/ahoo/wow/query/tck/SnapshotRecordCases : me/ahoo/wow/query/tck/SnapshotFilterCases {
 	public final fun count is exact below its limit and bounded above it ()V
+	public final fun every read answers a number as it was written, whatever its projection keeps ()V
 	public final fun list sorts by several fields in either direction and honors the limit ()V
 	public final fun list without a limit streams every record ()V
 	public final fun paged bounded total stops at its limit and says it is not exact ()V

@@ -98,6 +98,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 `query.snapshot.store` 指向 Elasticsearch 存储的聚合，它的快照查询就从那里提供，使用与任何后端相同的[查询语言](../reference/query-language)和能力描述符。存储的查询在它的查询舱壁下运行：`wow.stores.<name>.query.max-concurrent`，默认为写连接池每个路由连接数的四分之一，至少为 2；有 `query-client` 时则是它的整个连接池。超出的查询会短暂等待，然后以 429 `wow.query.busy` 回答。
 
+**投影省下什么。** 记录里的数字按写入时的样子读回，小数位数也不变。Elasticsearch 只给出文档的一部分时，会把其中的小数变成双精度，所以投影只要保留状态的任何字段，查询就从它那里读取完整的快照，再由节点裁剪：一页 100 份、每份 8 KB 的快照，在这条连接上约为 860 KB，无论显示的字段多么少。只含状态以外字段的投影（例如 `aggregateId` 和 `version`）把状态留在 Elasticsearch 里，同样一页约 10 KB。`events` 查询对提交的事件也是如此。
+
 忽略大小写的 `contains`、`starts-with` 或 `ends-with` 以 `regexp` 发送，`value` 的每个字母成为与它折叠在一起的所有字符组成的字符类（`äR` 即 `[Ää][Rr]`），因为 Elasticsearch 自己的 `case_insensitive` 只折叠 ASCII 字母。它与每个后端的比较方式相同，都按 Unicode 的简单大小写折叠（[查询语言](../reference/query-language#strings)）。它的模式最多 1,000 个字符，即 Elasticsearch 默认的 `index.max_regex_length`，约合 `value` 的 250 个字母：更长的 `value` 在发出任何请求之前就被回答 `storage-unsupported`。调高索引设置不会调高这个上限。
 
 **`contains` 与 `ends-with` 的前导通配符代价。** 区分大小写的 `contains` 和 `ends-with` 过滤会翻译为 `keyword` 字段上的前导通配符 `wildcard` 查询（`*value*` 或 `*value`），忽略大小写的 `contains` 和 `ends-with` 则翻译为带前导通配符的 `regexp` 查询。与 `eq` 或区分大小写的 `starts-with`（编译为 `prefix` 查询）不同，前导通配符必须在每个分片上扫描该字段的整个词项字典，查询代价随字段不同取值的数量增长，在高基数字段和大索引上可能变慢或消耗大量 CPU。大规模场景下，精确匹配优先使用 `eq`，前缀匹配优先使用区分大小写的 `starts-with`，自然语言文本检索则优先在 `@QueryText` 字段上使用按词 `search`（[全文检索](#full-text-search)）。
