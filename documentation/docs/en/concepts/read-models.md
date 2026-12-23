@@ -47,7 +47,7 @@ Besides queries, a client can read one aggregate's state directly: the latest st
 
 ## Reading your own writes
 
-A command waits for its snapshot by default ([Waiting for outcomes](./waits)), so a query that follows sees the write. A read of one aggregate's state can also ask for a minimum version, the one a command result returned: the service catches a lagging snapshot up with the log, waits briefly if it must, and answers 409 `wow.query.min-version-not-reached` with the current version if the aggregate has still not reached it. Before an aggregate's first snapshot is written, a read of its state is answered from the log.
+A command waits for its snapshot by default ([Waiting for outcomes](./waits)), so a query that follows sees the write. A command that a service sends to another, through its command topic or to its internal port, returns at its commit instead, so a query that follows may not see the write yet. A read of one aggregate's state can also ask for a minimum version, the one a command result returned, whichever way the command went: the service catches a lagging snapshot up with the log, waits briefly if it must, and answers 409 `wow.query.min-version-not-reached` with the current version if the aggregate has still not reached it. Before an aggregate's first snapshot is written, a read of its state is answered from the log.
 
 ## Who sees what
 

@@ -21,7 +21,8 @@ package me.ahoo.wow.client
  *   and the request facts that propagate (the application, `app_id`). The peer takes that assertion from a service
  *   that names itself alone, its internal port being reachable by the platform's own pods only,
  *   and lets it call the commands and read the models its `wow.callers.<service>` entries permit. A command is
- *   answered once committed, whatever its wait plan: the internal port does not stream.
+ *   answered once committed, with that one result: the internal port neither streams nor waits longer, so a wait plan
+ *   past the commit is refused before the command is sent.
  * - [User]: on the peer's public routes ([Port.PUBLIC]), forwarding the end user's credential ([UserCredential]): the
  *   peer authenticates the user as its own edge would, and the caller a client was given ([me.ahoo.wow.api.client.
  *   CommandClient.of]) only chooses which credential to forward. Waits and streams are the public port's.

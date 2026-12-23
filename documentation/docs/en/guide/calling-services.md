@@ -24,9 +24,9 @@ A command names no path and no type name: the client finds the aggregate type fr
 
 | Call | Answers |
 | --- | --- |
-| `send(command, id)` | The result once the command is accepted; for a peer's command, once its topic acknowledged it |
-| `wait(command, id)` | The result of the command's wait plan, the server's default plan unless the request names one |
-| `stream(command, id)` | A flow of the results of each hop of the wait, the last one the result `wait` answers; collecting the flow sends the command |
+| `send(command, id)` | The result once the command is accepted; for a peer's command, once its topic acknowledged it, or once it is committed over HTTP in service mode |
+| `wait(command, id)` | The result of the command's wait plan. Without one, it returns once the snapshot holds the commit; for a peer's command, by default, at the commit ([How far a wait goes](#how-far-a-wait-goes)) |
+| `stream(command, id)` | A flow of the results of each hop of the wait, the last one the result `wait` answers; collecting the flow sends the command. Over HTTP in service mode, that one result |
 
 These calls are imported from the client package (`import me.ahoo.wow.api.client.wait`). A ref names the aggregate in place of its id, `wait(command, to = ref)`: its type, its id when assigned, and its tenant. A call takes an id or a ref, never both: they are two overloads, so naming both does not compile. Each takes a block, `wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`, which sets the rest of the request by the names of `CommandRequest.Builder`: `to(ref)`, and the aggregate `type` (a lifecycle command such as `DeleteAggregate`, which every aggregate takes, always names it), the `wait` plan and its `timeout`, the `requestId` that makes the command idempotent (a new one when left out), the `expectedVersion` of the aggregate, and, for a caller allowed to act in another scope, the `targetScope` (`TargetScope.of(tenant, scope)`: a scope left out keeps the caller's own) or, in one call, the `targetTenant` alone. The tenant and scope are otherwise the caller's: a target tenant that is the caller's own changes nothing, and a target that names only a tenant acts there in the caller's own scope, in process and over HTTP alike. Each call also takes a request built beforehand, passed as it is: `command.toCommandRequest(id) { … }` (`import me.ahoo.wow.api.client.toCommandRequest`), or `CommandRequest.builder(command)`; a request given with a block fails, since a request is no command.
 
@@ -57,14 +57,25 @@ A command sent through a peer's command topic is decided by the peer after `send
 
 The client knows a peer from the contract of its api module, which a service finds on its class path, so the application depends on the peer's `*-api` module and nothing more.
 
+### How far a wait goes
+
+| The command goes | Without a plan, it returns at | A plan may name |
+| --- | --- | --- |
+| In process | The snapshot, or the commit of an aggregate without one | Every stage, and a chain |
+| Through a peer's command topic | The peer's commit | `accepted` and `committed` |
+| Over HTTP in service mode, the default | The peer's commit | `accepted` and `committed`, both answered at the commit |
+| Over HTTP in user mode | The snapshot, or the commit of an aggregate without one | Every stage, and a chain |
+
+A plan that names more than its way allows, `snapshot`, `queryable`, `handled(…)` or a hop in another context than the command's, is refused before the command is sent: `wait` throws a `CommandRejectedException` with the code `wow.wait.invalid`, and `stream` emits the rejected result. To see the write of a command that returned at its commit, read the aggregate's state at the version the result returned, `state(id, minVersion)` ([Read your own write](./reading-state#read-your-own-write)); a list holds it once the peer has written its snapshot.
+
 ## Configure a peer over HTTP
 
 A peer listed under `wow.peers.<context>` is reached over HTTP, in one of two modes:
 
-| Mode | Reaches | As |
-| --- | --- | --- |
-| `service`, the default | The peer's internal port, at `url` | This service, naming itself, acting for the caller it sends as |
-| `user` | The peer's public routes, at `public-url` | The end user, forwarding the headers of the request being served (`wow.peer.forwarded-headers`, `Authorization` by default, and `CoSec-Identity` where the service [believes it](../operate/security#run-services-in-gateway-mode)) |
+| Mode | Reaches | As | Follows a wait |
+| --- | --- | --- | --- |
+| `service`, the default | The peer's internal port, at `url` | This service, naming itself, acting for the caller it sends as | To the commit; a plan past it is refused |
+| `user` | The peer's public routes, at `public-url` | The end user, forwarding the headers of the request being served (`wow.peer.forwarded-headers`, `Authorization` by default, and `CoSec-Identity` where the service [believes it](../operate/security#run-services-in-gateway-mode)) | To the plan's end |
 
 In service mode the client names this service, its `wow.service`, in the `Wow-Service` header. The internal port is reachable from the platform's own pods alone, so the peer takes the caller this service names; the commands and models the peer lists for this service under its `wow.callers`, if any, limit what it may call and read. The sagas' synchronous calls go to the same `url`, and `wow.peer.mode` (or a peer's own `mode`) picks the mode. Only service mode reaches a peer's internal commands (`@InternalCommand`, [Keep a command internal](./aggregates#keep-a-command-internal)): its public routes, which user mode calls, answer them `404`. The basket service reaches the ordering's internal port this way:
 

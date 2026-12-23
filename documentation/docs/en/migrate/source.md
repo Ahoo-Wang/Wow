@@ -225,7 +225,7 @@ Four differences come with every 9.x job ported to `@OnSchedule`, three of them 
 A 9.x scheduler that sent a command and waited for its processing before the next has no form as a job. A job derives its commands and waits for none: a derived request that names a wait or a timeout fails the handler for good, and the job's instance parks. The supported shapes:
 
 - **Commands to another context:** the job calls each in turn, `context.call(request)`, which returns once that context has committed it, declared in `@Sends(calls = [...])`. A call to the job's own context refuses the start.
-- **Commands to its own context, or a wait beyond the commit:** the scheduler stays outside the service, in one process that sends each command with a `CommandClient`'s `wait` and sends the next after its result. Run it in one place: Wow gives such a scheduler no lock, so one inside the service's nodes runs on every node.
+- **Commands to its own context, or a wait beyond the commit:** the scheduler stays outside the service, in one process that sends each command with a `CommandClient`'s `wait` and sends the next after its result. To wait beyond the commit it calls the service's public routes, in user mode: the internal port answers at the commit ([How far a wait goes](../guide/calling-services#how-far-a-wait-goes)). Run it in one place: Wow gives such a scheduler no lock, so one inside the service's nodes runs on every node.
 
 
 ## Reserved keys

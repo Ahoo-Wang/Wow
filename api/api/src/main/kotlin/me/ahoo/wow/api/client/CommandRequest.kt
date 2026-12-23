@@ -41,7 +41,8 @@ import kotlin.time.toKotlinDuration
  *   and its scope, else the caller's own ([TargetScope.scope] null; a saga's command keeps the commit's), on every
  *   path alike. It is the only source of the tenant and scope: a target tenant that is the caller's own changes
  *   nothing.
- * - [wait] (`Wow-Wait`; the server's default plan when null) within [timeout] when given (`Wow-Wait-Timeout`).
+ * - [wait] (`Wow-Wait`; the default plan when null, [WaitPlan.DEFAULT]) within [timeout] when given
+ *   (`Wow-Wait-Timeout`).
  * - [requestId], which makes the command idempotent (`Wow-Request-Id`). When null, each send takes a new one, which the
  *   client's own retries keep; a request sent again by the application is then another request. For an
  *   application-level retry, set [requestId] (or keep the one the first result reports) and send that request again.
