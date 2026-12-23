@@ -57,7 +57,7 @@ import {
   type FieldKindRegistry,
   type FilterCompileContext,
 } from '../filter/index.js';
-import { aggregationWeight, metricNodes } from '../filter/queryWeight.js';
+import { aggregationWeight } from '../filter/queryWeight.js';
 import {
   analysisScope,
   elementFilterFields,
@@ -257,12 +257,14 @@ function baseQuery(
     config,
     {
       left: maxQueryFilterNodes - aggregationWeight(own).nodes,
-      of: metric => metricNodes(compiled(metric)),
+      compileMetric: compiled,
+      compileTree,
+      prefix: inner,
     },
     groups,
   );
   return {
-    query: { ...own, metrics: [...own.metrics, ...metrics.map(compiled)] },
+    query: { ...own, metrics: [...own.metrics, ...metrics] },
     money,
     room,
   };

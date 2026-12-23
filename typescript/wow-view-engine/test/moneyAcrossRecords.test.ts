@@ -181,6 +181,7 @@ const hidden = (config: AnalysisViewConfig) => {
     ...config.metrics.map(metric => metric.alias),
     'total__currencies',
     'total__currency',
+    'total__currencyMissing',
   ]);
   return compileAnalysis(definition(), config, {
     kinds: builtinFieldKindRegistry,

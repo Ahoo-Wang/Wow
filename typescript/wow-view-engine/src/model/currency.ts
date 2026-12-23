@@ -101,19 +101,45 @@ export function joinCurrencies(
 }
 
 /**
+ * The companion metric aliases asked beside a money metric or summary `alias`:
+ * `count` (`DISTINCT_COUNT` of the currency field), `code` (`ANY`), and
+ * `missing` (`COUNT` of records with an amount and no currency).
+ */
+export function currencyCompanionAliases(alias: string): {
+  code: string;
+  count: string;
+  missing: string;
+} {
+  const code = `${alias}__currency`;
+  return {
+    code,
+    count: `${alias}__currencies`,
+    missing: `${code}Missing`,
+  };
+}
+
+/**
  * What an aggregate's companions say about its currency: `count`, the
- * distinct count of the currency field over the records it read, and
- * `code`, one of those currencies. Asked beside a sum of money whose
- * currency each record holds (the analysis's `currencyCompanions`, the
- * record totals' `summaryCurrency`).
+ * distinct count of the currency field over the records it read, `code`,
+ * one of those currencies, and `missing`, the count of records holding an
+ * amount and no currency. Asked beside a sum of money whose currency each
+ * record holds (the analysis's `currencyCompanions`, the record totals'
+ * `summaryCurrency`).
+ *
+ * Follows `mixed > unknown > one` as `currencyOfRows` does: more than one
+ * currency is mixed regardless of any uncurrencied record; one currency
+ * alongside any uncurrencied amount is unknown (`undefined`), never stamped
+ * with the other records' currency (#10776).
  */
 export function companionReading(
   row: RecordData | undefined,
-  companion: { code: string; count: string },
+  companion: { code: string; count: string; missing?: string },
 ): CurrencyReading | undefined {
   const count = row?.[companion.count];
   if (typeof count !== 'number' || count < 1) return undefined;
   if (count > 1) return { type: 'mixed', count };
+  const missing = row?.[companion.missing ?? `${companion.code}Missing`];
+  if (typeof missing === 'number' && missing > 0) return undefined;
   const code = row?.[companion.code];
   return isCurrencyCode(code)
     ? { type: 'one', code: code.toUpperCase() }
