@@ -148,23 +148,6 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
   },
 };
 
-const VALID_STATE_OPTION_KEYS: ReadonlySet<string> = new Set([
-  'version',
-  'at',
-  'minVersion',
-  'fromVersion',
-  'toVersion',
-  'limit',
-  'includeState',
-]);
-
-const VALID_PAGINATION_KEYS: ReadonlySet<string> = new Set([
-  'index',
-  'size',
-  'cursor',
-  'totalMode',
-]);
-
 const STATE_OPTIONS_HINT =
   'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1), includeState (boolean).';
 const PAGINATION_HINT =
@@ -184,14 +167,6 @@ export function validateStateOptionsInput(
     return {
       ok: false,
       message: '"stateOptions" must be a JSON object.',
-      hint: STATE_OPTIONS_HINT,
-    };
-  }
-  const unknown = Object.keys(raw).filter(k => !VALID_STATE_OPTION_KEYS.has(k));
-  if (unknown.length > 0) {
-    return {
-      ok: false,
-      message: `Unsupported stateOptions property "${unknown.join('", "')}".`,
       hint: STATE_OPTIONS_HINT,
     };
   }
@@ -251,14 +226,6 @@ export function validatePaginationInput(
     return {
       ok: false,
       message: '"pagination" must be a JSON object.',
-      hint: PAGINATION_HINT,
-    };
-  }
-  const unknown = Object.keys(raw).filter(k => !VALID_PAGINATION_KEYS.has(k));
-  if (unknown.length > 0) {
-    return {
-      ok: false,
-      message: `Unsupported pagination property "${unknown.join('", "')}".`,
       hint: PAGINATION_HINT,
     };
   }
