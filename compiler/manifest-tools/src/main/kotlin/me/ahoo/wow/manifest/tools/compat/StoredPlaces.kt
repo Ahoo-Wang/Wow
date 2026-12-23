@@ -17,15 +17,14 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.OBJECT
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.additionalPropertiesOf
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.types
 
 /** A property a body reads: its [schema], and the path [at] which the comparison reports it. */
 internal class LiveProperty(val schema: Any?, val at: String)
@@ -35,8 +34,14 @@ internal class LiveProperty(val schema: Any?, val at: String)
  * under, which names an alternative by its type id ([TombstoneAlternatives]); [at], the path the comparison reports,
  * which names one by its index; and its schema [resolved].
  */
-internal class StoredPlace(val key: String, val at: String, val resolved: Map<String, Any?>, defs: Map<String, Any?>) {
+internal class StoredPlace(
+    val key: String,
+    val at: String,
+    val resolved: Map<String, Any?>,
+    private val defs: Map<String, Any?>,
+) {
     val properties: Map<String, Any?> = objectProperties(resolved, defs)
+    val isObject: Boolean get() = StoredPlaces.isObject(resolved, defs)
 }
 
 /** The walk of what a stored body holds, through every reference, item, map value, position and alternative. */
@@ -54,12 +59,13 @@ internal object StoredPlaces {
         }
     }
 
-    /** Whether [resolved] describes an object, `null` beside it or not. */
-    fun isObject(resolved: Map<String, Any?>): Boolean = types(resolved)?.contains(OBJECT) ?: (PROPERTIES in resolved)
+    /** Whether [resolved] describes an object, `null` beside it or not, a subtype's across its `allOf` included. */
+    fun isObject(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
+        ownOrObjectTypes(resolved, defs)?.contains(OBJECT) ?: objectProperties(resolved, defs).isNotEmpty()
 
     /** Whether an object of [resolved] holds names beside its properties: a map, a free object, a class of more. */
     fun holdsOthers(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
-        isObject(resolved) && additionalPropertiesOf(resolved, defs) != false
+        isObject(resolved, defs) && additionalPropertiesOf(resolved, defs) != false
 
     private fun walk(
         root: Any?,

@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
+import me.ahoo.wow.manifest.tools.compat.StoredPlaces.holdsOthers
 import me.ahoo.wow.manifest.tools.compat.StoredPlaces.isObject
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
@@ -26,6 +27,8 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.covers
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.effectiveTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
@@ -53,9 +56,9 @@ internal data class EventTombstone(
  * Tracks, serializes and checks per-event removed-field tombstones in a service's [Baseline] (#8486): when a field is
  * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, which the
  * event's class has to answer for ([lostEventFields]); if a later release adds a field of the same name back at that
- * revision with an incompatible shape, older stored records still carry the previous value and fail to load. The walk that keeps and
- * checks the removed fields ([nextRemoved], [readded]) and the reading of an entry serve the body of a command timers
- * store as well ([StoredCommands], #8837).
+ * revision with an incompatible shape, older stored records still carry the previous value and fail to load. The walk
+ * that keeps and checks the removed fields ([nextRemoved], [readded]) and the reading of an entry serve the body of a
+ * command timers store as well ([StoredCommands], #8837).
  */
 internal object EventTombstones {
     private const val REVISION = "revision"
@@ -214,8 +217,8 @@ internal object EventTombstones {
      * key kept at a type's own path named by the alternative its values are read as where [newSchema] makes the type
      * a union ([OwnPathKeys.persisted], #8980), less each that [newSchema] holds again, with the sub-fields the re-added
      * object leaves out; then the `$defs` those schemas reach. Both sorted, either empty. A field [newSchema] computes
-     * and the old one stored is removed as well: nothing reads the stored value back. The objects that held other names
-     * and hold none now are added to [closed], by their path.
+     * and the old one stored is removed as well: nothing reads the stored value back. What is lost under no name a
+     * schema tells is added to [closed], by its path ([recordRemoved]).
      */
     fun nextRemoved(
         oldSchema: String,
@@ -228,7 +231,7 @@ internal object EventTombstones {
     ): Pair<Map<String, Any?>, Map<String, Any?>> {
         val fields = priorFields.toMutableMap()
         val defs = priorDefs.toMutableMap()
-        val liveCurrent = StoredPlaces.live(newSchema, currentDefs)
+        val liveCurrent by lazy { StoredPlaces.live(newSchema, currentDefs) }
         // A field re-added as a live (non-readOnly) property is now guarded by the current schema; preserve tombstones
         // for any sub-fields of a tombstoned object that the re-added object leaves out.
         val readded = { paths: List<String> ->
@@ -349,8 +352,9 @@ internal object EventTombstones {
     }
 
     /**
-     * Walks [oldRaw] and [newRaw] in parallel and snapshots every property removed from [oldRaw] into [fields], and adds
-     * the path of every object that no longer takes other names to [closed].
+     * Walks [oldRaw] and [newRaw] in parallel and snapshots every property removed from [oldRaw] into [fields]. The path
+     * of every object that no longer takes other names (`counts{}`), and of every alternative no type id tells that no
+     * alternative of [newRaw] reads whole (`payment.anyOf[0]`), is added to [closed].
      */
     fun recordRemoved(
         prefix: String,
@@ -371,7 +375,8 @@ internal object EventTombstones {
         val soleOld = TombstoneAlternatives.atOwnKey(resolvedOld, oldDefs, resolvedNew)
         val soleNew = TombstoneAlternatives.atOwnKey(resolvedNew, newDefs, resolvedOld)
         if (soleOld != null || soleNew != null) {
-            recordRemoved(prefix, soleOld ?: oldRaw, soleNew ?: newRaw, oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
+            val (old, new) = (soleOld ?: oldRaw) to (soleNew ?: newRaw)
+            recordRemoved(prefix, old, new, oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
         } else {
             // A type that has one subtype against a union, read as the comparison reads it: a union of that one.
             val old = asUnionAgainst(resolvedOld, resolvedNew)
@@ -424,9 +429,7 @@ internal object EventTombstones {
         closed: MutableSet<String>,
         seen: MutableSet<Pair<Any?, Any?>>,
     ) {
-        if (StoredPlaces.holdsOthers(old, oldDefs) && !StoredPlaces.holdsOthers(new, newDefs) && isObject(new)) {
-            closed += "$prefix{}"
-        }
+        if (holdsOthers(old, oldDefs) && !holdsOthers(new, newDefs) && isObject(new, newDefs)) closed += "$prefix{}"
         if (ITEMS in old && ITEMS in new) {
             recordRemoved("$prefix[]", old[ITEMS], new[ITEMS], oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
         }
@@ -457,7 +460,7 @@ internal object EventTombstones {
     /**
      * The alternatives of a polymorphic value both [old] and [new] hold ([TombstoneAlternatives.paired]), matched by type
      * id, walked in parallel; one [old] holds and [new] does not is removed whole, its fields walked against its type id
-     * alone. Nothing when [new]'s alternatives cannot be told apart, since none of them is known to be gone.
+     * alone. An alternative no type id tells is walked against each of [new]'s, and [closed] when none reads all of it.
      */
     private fun recordRemovedAlternatives(
         prefix: String,
@@ -472,13 +475,39 @@ internal object EventTombstones {
     ) {
         val (before, after) = TombstoneAlternatives.paired(old, oldDefs, new, newDefs)
         val current = after.associateBy { it.key }
-        if (current.isEmpty()) return
-        before.forEach { alternative ->
+        val told = before.takeIf { current.isNotEmpty() }.orEmpty()
+        told.forEach { alternative ->
             val now = current[alternative.key]?.schema ?: alternative.discriminator
             val path = join(prefix, alternative.key)
             recordRemoved(path, alternative.schema, now, oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
         }
+        (alternativesOf(old) - told.map { it.at }.toSet()).forEach { (at, alternative) ->
+            val held = kindsOf(alternative, oldDefs)
+            // One of no kind it holds reads none of it: with no other, the comparison refuses the alternative.
+            val readers = alternativesOf(new).values.filter { reader ->
+                val read = kindsOf(reader, newDefs)
+                held == null || read == null || held.any { covers(read, it) }
+            }
+            val whole = readers.any { reader ->
+                val lost = mutableMapOf<String, Any?>()
+                val defs = mutableMapOf<String, Any?>()
+                val shut = mutableSetOf<String>()
+                recordRemoved("", alternative, reader, oldDefs, newDefs, lost, defs, shut, seen.toMutableSet())
+                shut.isEmpty() && lost.values.all { isTold(it, defs) }
+            }
+            if (readers.isNotEmpty() && !whole) closed += join(prefix, at)
+        }
     }
+
+    /** The JSON types of [schema]'s values but `null`; null for any. */
+    private fun kindsOf(schema: Any?, defs: Map<String, Any?>): Set<String>? =
+        effectiveTypes(schema, defs)?.minus(SchemaShapes.NULL)
+
+    /** The alternatives of the union [resolved], each by the segment the comparison reports it at (`anyOf[0]`). */
+    private fun alternativesOf(resolved: Map<String, Any?>): Map<String, Any?> =
+        SchemaCompatibility.ALTERNATIVES.flatMap { keyword ->
+            requireList(resolved, keyword).orEmpty().mapIndexed { index, schema -> "$keyword[$index]" to schema }
+        }.toMap()
 
     /**
      * Snapshots [schema] and all `$defs` it transitively references from [sourceDefs] into [targetDefs], renaming any

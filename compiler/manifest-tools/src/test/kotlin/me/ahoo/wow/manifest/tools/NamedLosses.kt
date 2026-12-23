@@ -38,11 +38,16 @@ internal object NamedLosses {
         return manifest.copyWith(defs = manifest.defs.mapValues { (_, schema) -> givingUp(schema, names) })
     }
 
-    private fun givingUp(schema: Any?, names: List<String>): Any? = when (schema) {
-        is Map<*, *> -> schema.mapValues { (_, value) -> givingUp(value, names) }.let { inner ->
+    private fun givingUp(schema: Any?, names: List<String>, part: Boolean = false): Any? = when {
+        schema is List<*> -> schema.map { givingUp(it, names, part) }
+        // A part that holds a subtype's type id alone is the writer's, no class's.
+        schema !is Map<*, *> || part && isTypeId(schema) -> schema
+        else -> {
+            val inner = schema.mapValues { (keyword, value) -> givingUp(value, names, keyword == "allOf") }
             if (schema["properties"] is Map<*, *>) inner + ("x-wow-given-up" to names) else inner
         }
-        is List<*> -> schema.map { givingUp(it, names) }
-        else -> schema
     }
+
+    private fun isTypeId(part: Map<*, *>): Boolean =
+        ((part["properties"] as? Map<*, *>)?.values?.singleOrNull() as? Map<*, *>)?.keys == setOf("const")
 }

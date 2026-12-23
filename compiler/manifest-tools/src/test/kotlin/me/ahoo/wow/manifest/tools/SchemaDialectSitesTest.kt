@@ -45,6 +45,8 @@ class SchemaDialectSitesTest {
             "deprecated",
             "readOnly",
             "writeOnly",
+            "x-wow-given-up",
+            "x-wow-json-alias",
         )
         SchemaCompatibility.CONSTRAINTS.assert()
             .containsExactlyInAnyOrderElementsOf(

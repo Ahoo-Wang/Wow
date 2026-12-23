@@ -37,8 +37,8 @@ import java.io.File
 /**
  * Per-event removed-field tombstones in [Baseline] (#8486): a field removed at the same revision, which its class names
  * ([NamedLosses]), breaks only readers, so a major or `-Pwow.manifest.allowBreaking` records it, and the baseline
- * remembers the field's last schema at that revision. Re-adding the same name at that revision with an incompatible shape is [ChangeKind.UNREADABLE] on every
- * line and version; raising `@Revision` clears the event's tombstones.
+ * remembers the field's last schema at that revision. Re-adding the same name at that revision with an incompatible
+ * shape is [ChangeKind.UNREADABLE] on every line and version; raising `@Revision` clears the event's tombstones.
  */
 class EventTombstonesTest {
     private val owner = "project ':shop-server'"

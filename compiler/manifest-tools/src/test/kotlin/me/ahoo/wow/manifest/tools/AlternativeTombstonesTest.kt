@@ -494,7 +494,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: hand-written union with two distinct consts and no allOf type-id part is not entered (#8981)",
-                Member.EVENT,
+                Member.COMMAND,
                 handWrittenConstUnion(withSecondConst = true),
                 null,
             ),
@@ -553,7 +553,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: alternatives with no type id are not entered",
-                Member.EVENT,
+                Member.COMMAND,
                 lostAndBack { anyOf((it["allOf"] as List<*>).first(), mapOf("type" to "string")) },
                 null,
             ),

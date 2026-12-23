@@ -96,6 +96,31 @@ data class LostPaid(val pay: LostPay)
 data class LostPaidLess(val pay: LostPayLess)
 data class LostPaidNamed(val pay: LostPayNamed)
 
+enum class LostLeafTag { LEAF }
+enum class LostNodeTag { NODE }
+
+/** Subtypes that refer back to their type and hold a one-value enum each: no type id tells them in the schema. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+sealed interface LostTree {
+    @JsonTypeName("leaf")
+    data class Leaf(val tag: LostLeafTag, val of: LostTree?, val note: String = "") : LostTree
+
+    @JsonTypeName("node")
+    data class Node(val tag: LostNodeTag, val children: List<LostTree>) : LostTree
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+sealed interface LostTreeLess {
+    @JsonTypeName("leaf")
+    data class Leaf(val tag: LostLeafTag, val of: LostTreeLess?) : LostTreeLess
+
+    @JsonTypeName("node")
+    data class Node(val tag: LostNodeTag, val children: List<LostTreeLess>) : LostTreeLess
+}
+
+data class LostPlanted(val tree: LostTree)
+data class LostPlantedLess(val tree: LostTreeLess)
+
 /**
  * A field an event's class no longer reads at the same revision is refused, unless the class says what becomes of it
  * (#10338): the classes as an author writes them, through the generator to the comparison. [HistoryRows] holds the
@@ -139,6 +164,7 @@ class LostEventFieldsTest {
                 "pay.anyOf[0].holder",
                 LostPayLess.Card::class.java.name,
             ),
+            Triple(LostPlanted::class.java to LostPlantedLess::class.java, "tree.anyOf[0]", "no type id tells"),
         ).map { (types, at, said) ->
             val (before, after) = types
             dynamicTest("${before.simpleName} to ${after.simpleName}") {
@@ -160,6 +186,7 @@ class LostEventFieldsTest {
         // Nothing ever read a computed property back.
         LostNoteComputed::class.java to LostNoteGone::class.java,
         LostNoteGone::class.java to LostNote::class.java,
+        LostPlantedLess::class.java to LostPlanted::class.java,
     ).map { (before, after) ->
         dynamicTest("${before.simpleName} to ${after.simpleName}") { lost(before, after).assert().isEmpty() }
     }
@@ -173,20 +200,25 @@ class LostEventFieldsTest {
         WowJson.mapper.writeValueAsString(computed).assert().contains("\"note\":\"of s\"")
     }
 
-    @Test
-    fun `a field the baseline already records as removed should be refused until the class names it`() {
-        val before = completed(LostNote::class.java)
-        val unnamed = completed(LostNoteGone::class.java)
-        val recorded = EventTombstones.next(Baseline.of(before, 10), unnamed)
-        recorded.values.single().fields.keys.assert().containsExactly("note")
-        fun lost(built: Manifest) =
-            ManifestCompatibility.compare(unnamed, built, emptyList(), "baseline", "current", recorded).unreadable
-        lost(unnamed).map { it.path.substringAfter(".schema.") }.assert().containsExactly("note")
-        val named = completed(LostNoteNamed::class.java)
-        lost(named).assert().isEmpty()
-        // The name stays taken: it is not free for a value of another shape.
-        EventTombstones.next(Baseline.of(unnamed, 10, eventTombstones = recorded), named).assert().isEqualTo(recorded)
-    }
+    @TestFactory
+    fun `a field the baseline already records should be refused until the class names it`(): List<DynamicTest> =
+        // Removed in one release, or computed in one and removed in the next: the records hold it either way.
+        listOf(LostNoteGone::class.java, LostNoteComputedNamed::class.java).map { type ->
+            dynamicTest(type.simpleName) {
+                val last = completed(type)
+                val recorded = EventTombstones.next(Baseline.of(completed(LostNote::class.java), 10), last)
+                recorded.values.single().fields.keys.assert().containsExactly("note")
+                fun lost(built: Manifest) =
+                    ManifestCompatibility.compare(last, built, emptyList(), "baseline", "current", recorded).unreadable
+                val unnamed = completed(LostNoteGone::class.java)
+                lost(unnamed).map { it.path.substringAfter(".schema.") }.assert().containsExactly("note")
+                val named = completed(LostNoteNamed::class.java)
+                lost(named).assert().isEmpty()
+                // The name stays taken, by what was stored: it is not free for a value of another shape.
+                EventTombstones.next(Baseline.of(last, 10, eventTombstones = recorded), named).assert()
+                    .isEqualTo(recorded)
+            }
+        }
 
     private companion object {
         val WORDS = setOf("x-wow-given-up", "x-wow-json-alias")

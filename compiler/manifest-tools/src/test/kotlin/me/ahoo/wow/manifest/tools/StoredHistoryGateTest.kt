@@ -100,12 +100,17 @@ class StoredHistoryGateTest {
     fun `a field an event's class no longer reads and does not name should fail on every line, and no flag record it`() =
         table(LOST) { row, version ->
             given(row, version)
-            val told = arrayOf(" field(s) of its stored events that no class reads any more, ", "  - ${row.path}: ", row.fix)
-            assertThrows<IllegalStateException> { gate() }.message.assert().contains("The Manifest of $OWNER has ", *told)
-                .doesNotContain("discardHistory")
-            assertThrows<IllegalStateException> {
-                ManifestTools.recordBaseline(current, baseline, true, recordReport, OWNER, discardHistory = true)
-            }.message.assert().contains("$OWNER refuses to record ", *told).doesNotContain("discardHistory")
+            val lost = "field(s) of its stored events that no class reads any more, "
+            val refusals = listOf(
+                "The Manifest of $OWNER has " to { gate() },
+                "$OWNER refuses to record " to {
+                    ManifestTools.recordBaseline(current, baseline, true, recordReport, OWNER, discardHistory = true)
+                },
+            )
+            refusals.forEach { (lead, run) ->
+                assertThrows<IllegalStateException> { run() }.message.assert()
+                    .contains(lead, lost, "  - ${row.path}: ", row.fix).doesNotContain("discardHistory")
+            }
             Baseline.read(baseline).assert().isEqualTo(Baseline.of(row.baseline, 10))
         }
 

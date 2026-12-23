@@ -244,7 +244,7 @@ class AggregateCompatibilityTest {
     fun `the events query's clients should be named among an event's readers, whom a new revision does not keep`() {
         // The events query, which every aggregate lists, is a reader that a new revision does not keep.
         val queried = UNEXPOSED.cart { it.copyWith(queries = listOf(QueryManifest("events"))) }
-        ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", schema())).changes
+        ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", PRODUCT_GIVEN_UP)).changes
             .map { it.toString() }.assert().containsExactly(
                 "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the state trace's clients " +
                     "and the events query's clients read the event, which a new revision does not change",
@@ -368,13 +368,16 @@ class AggregateCompatibilityTest {
                 "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
                     "from revision 1, but the state trace's clients read the event at its current revision",
             )
-        changes(UNEXPOSED.def("shop.ItemAdded", schema())).assert().containsExactly(
+        changes(UNEXPOSED.def("shop.ItemAdded", PRODUCT_GIVEN_UP)).assert().containsExactly(
             "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the state trace's clients read " +
                 "the event, which a new revision does not change",
         )
     }
 
     private companion object {
+        /** `ItemAdded` without its field, which its class gives up, so that its readers' break stands alone (#10338). */
+        private val PRODUCT_GIVEN_UP = schema() + ("x-wow-given-up" to listOf("productId"))
+
         /**
          * The baseline of an aggregate whose state only the state read's clients read, and whose events only the state
          * trace's clients read: no query model, no published stream.

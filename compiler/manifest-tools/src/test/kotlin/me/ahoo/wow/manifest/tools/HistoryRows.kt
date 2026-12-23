@@ -98,6 +98,9 @@ internal object HistoryRows {
     private fun readAs(property: String, vararg names: String) =
         mapOf("x-wow-json-alias" to mapOf(property to names.toList()))
 
+    private fun listOrText(item: Map<String, Any?>) =
+        mapOf("anyOf" to listOf(mapOf("type" to "array", "items" to item), STRING))
+
     /** A payment told by its type id, `kind`, so that a field one of its subtypes loses is told as that subtype's. */
     private fun told(card: Map<String, Any?>): Manifest = HISTORY
         .def("shop.Card", card)
@@ -313,17 +316,24 @@ internal object HistoryRows {
             baseline = told(TOLD_CARD),
         ),
         Row(
+            "a constant removed, whose value the type told",
+            HISTORY,
+            "$EVENT.schema.channel",
+            "field removed",
+            baseline = HISTORY.event("channel" to mapOf("const" to "web")),
+        ),
+        Row(
+            "a field removed of a computed value, which nothing read back",
+            HISTORY.event("total" to schema("net" to INT64) + ("readOnly" to true)),
+            "$EVENT.schema.total.gross",
+            "field removed",
+            baseline = HISTORY.event("total" to schema("net" to INT64, "gross" to INT64) + ("readOnly" to true)),
+        ),
+        Row(
             "a field removed at a raised revision",
             HISTORY.itemAdded { it.copyWith(revision = 3) }.event("note" to null),
             "$EVENT.schema.note",
             "field removed",
-        ),
-        // A union whose subtypes no type id tells apart is not entered (#10491).
-        Row(
-            "a field removed of a subtype no type id tells",
-            HISTORY.def("shop.Card", schema("number" to STRING, required = listOf("number"))),
-            "$EVENT.schema.payment.anyOf[0]",
-            "alternative no longer accepted",
         ),
         Row(
             "a range narrowed at a raised revision",
@@ -375,7 +385,7 @@ internal object HistoryRows {
             "a field renamed, read as a property that does not take what was stored",
             HISTORY.event("note" to null, "remark" to INTEGER, names = readAs("remark", "note")),
             "$EVENT.schema.note",
-            "remark (@JsonAlias) reads field 'note'",
+            "remark (@JsonAlias) reads the field now, and not every value stored there",
         ),
         Row(
             "a field lost inside the value another property takes over",
@@ -398,17 +408,30 @@ internal object HistoryRows {
             baseline = told(TOLD_CARD),
         ),
         Row(
+            "a field removed of a subtype no type id tells",
+            HISTORY.def("shop.Card", schema("number" to STRING, required = listOf("number"))),
+            "$EVENT.schema.payment.anyOf[0]",
+            "no type id tells this alternative, each one there now lacks a field it held",
+        ),
+        Row(
+            "a field removed of the items of an alternative beside a string",
+            HISTORY.event("payment" to listOrText(schema("number" to STRING))),
+            "$EVENT.schema.payment.anyOf[0]",
+            REVISED,
+            baseline = HISTORY.event("payment" to listOrText(CARD)),
+        ),
+        Row(
             "an event's open object closed",
             HISTORY,
             "$EVENT.schema{}",
-            "only a new revision keeps them. $REVISED",
+            "the object held names beside its class's properties, which no schema tells",
             baseline = HISTORY.def("shop.ItemAdded", ITEM_ADDED + ("additionalProperties" to true)),
         ),
         Row(
             "a map turned into a class of properties",
             HISTORY.event("counts" to schema("total" to INT64)),
             "$EVENT.schema.counts{}",
-            "only a new revision keeps them. $REVISED",
+            REVISED,
         ),
     )
 

@@ -44,6 +44,8 @@
     "x-wow-money": "value",
     "x-wow-duration": "value",
     "x-wow-reference": "value",
+    "x-wow-given-up": "value",
+    "x-wow-json-alias": "value",
     "x-wow-alias": "value",
     "x-wow-text": "value",
     "x-wow-index": "value"

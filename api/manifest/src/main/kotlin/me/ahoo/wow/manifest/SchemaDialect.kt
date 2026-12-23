@@ -48,7 +48,7 @@ object SchemaDialect {
         /** The properties an object holds (`required`). */
         STRUCTURE,
 
-        /** What a value is said to be, which no rule of its values reads: a title, a description, `readOnly`. */
+        /** What a value is said to be, which no rule of its values reads: a title, `readOnly`, a stored name given up. */
         ANNOTATION,
 
         /** A bound a larger value of narrows: a raised one accepts fewer values. */
@@ -74,9 +74,6 @@ object SchemaDialect {
 
         /** How a read names or finds a value: its earlier paths, its words, the state's indexes. */
         WOW_QUERY,
-
-        /** Which stored names a class answers for that it has no property of: those it gives up, those it reads as one. */
-        WOW_STORED,
 
         /** A keyword of the document that holds definitions, never of a definition (`$schema`, `$id`, `$defs`). */
         DOCUMENT,
@@ -106,6 +103,8 @@ object SchemaDialect {
         "deprecated" to Role.ANNOTATION,
         "readOnly" to Role.ANNOTATION,
         "writeOnly" to Role.ANNOTATION,
+        "x-wow-given-up" to Role.ANNOTATION,
+        "x-wow-json-alias" to Role.ANNOTATION,
         "minLength" to Role.LOWER_BOUND,
         "minItems" to Role.LOWER_BOUND,
         "minProperties" to Role.LOWER_BOUND,
@@ -131,8 +130,6 @@ object SchemaDialect {
         "x-wow-alias" to Role.WOW_QUERY,
         "x-wow-text" to Role.WOW_QUERY,
         "x-wow-index" to Role.WOW_QUERY,
-        "x-wow-given-up" to Role.WOW_STORED,
-        "x-wow-json-alias" to Role.WOW_STORED,
         "\$schema" to Role.DOCUMENT,
         "\$id" to Role.DOCUMENT,
         "\$defs" to Role.DOCUMENT,

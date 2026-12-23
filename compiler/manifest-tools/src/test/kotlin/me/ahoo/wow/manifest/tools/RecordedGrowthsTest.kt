@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
+import me.ahoo.wow.manifest.tools.compat.Baseline
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -62,12 +63,16 @@ class RecordedGrowthsTest {
         ).forEach { (name, holder, version) ->
             val build = Build(File(directory, name))
             build.from(name, member)
-            val recorded = build.baseline.readBytes()
+            val kept = Baseline.read(build.baseline)
             build.write(member.manifest(holder, version))
+            // An event's class names a field it lost, which a baseline of before #10338 does not say.
+            if ("x-wow-given-up" in build.current.readText()) build.record()
+            val recorded = build.baseline.readBytes()
             build.check()
             // A reading at the check, not a key moved: the gate's own record of the build is the baseline as it is.
             build.record()
             build.baseline.readBytes().assert().isEqualTo(recorded)
+            Baseline.read(build.baseline).eventTombstones.assert().isEqualTo(kept.eventTombstones)
         }
     }
 
