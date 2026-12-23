@@ -22,7 +22,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 ## Opening a pull request
 
 **Scope: one concern.**
-- Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed. Broken for the third time, a rule gets [one home](.github/RULES.md) before its places are mended.
+- Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed. Broken again after two merged fixes, a rule gets [one home](.github/RULES.md) first.
 - Of the changes that make the rule hold, make the smallest. The rule is what the report shows broken. What only stands near it goes into an issue: another cause, another feature, a gap that needs machinery or a public signature of its own.
 - Small enough to read whole in one sitting, or split by layer, each part right on its own.
 - A pull request merges when what it changes is right and nothing is worse than on `main`: what worked before still works.
