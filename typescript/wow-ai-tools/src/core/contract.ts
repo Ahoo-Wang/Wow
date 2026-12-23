@@ -182,8 +182,8 @@ export interface ToolConfirmationPrompt {
  * what came of it: it may have been applied. `'aborted'` is one stopped before
  * it was sent, `'rejected'` one the service decided against. `'failed'` is
  * any other failure, which is not always a decision against the write: a
- * command that a subscription it waited for parked (`wow.subscription.parked`
- * in `details.errorCode`) has committed, or runs later.
+ * command that failed past its own commit may have been carried out, and says
+ * so (`details.mayBeCarriedOut`).
  */
 export type WowToolErrorCode =
   | 'invalid_arguments'

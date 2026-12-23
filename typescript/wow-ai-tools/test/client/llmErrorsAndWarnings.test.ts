@@ -458,7 +458,7 @@ describe('wow-client tools LLM error hints & structured warnings', () => {
           format: 1,
           commandId: 'cmd-1',
           requestId: req.headers.get('Wow-Request-Id') ?? 'req-1',
-          correlationId: 'corr-1',
+          correlationId: 'cmd-1',
           ref: {
             type: { context: 'crm', name: 'customer' },
             tenantId: 't1',

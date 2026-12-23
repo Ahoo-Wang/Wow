@@ -12,7 +12,10 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandFormOpener } from '../../src/core/contract.js';
+import type {
+  CommandFormOpener,
+  ToolJsonObject,
+} from '../../src/core/contract.js';
 import { WowHeaders } from '@ahoo-wang/wow-client';
 import { createWowClientTools } from '../../src/client.js';
 import { REDACTED_VALUE } from '../../src/client/redact.js';
@@ -26,7 +29,7 @@ function okCommandResult(overrides: Record<string, unknown> = {}) {
     format: 1,
     commandId: 'cmd-1',
     requestId: 'req-1',
-    correlationId: 'corr-1',
+    correlationId: 'cmd-1',
     ref: {
       type: { context: 'crm', name: 'customer' },
       tenantId: 't1',
@@ -731,6 +734,174 @@ describe('wow_command_execute', () => {
       }),
     ).toMatchObject({ ok: false, code: 'failed', message: 'Boom' });
   });
+});
+
+describe('a command that failed or was rejected past its own commit (#10464)', () => {
+  const own = { context: 'crm', name: 'customer', id: 'cust-1' };
+  const invoice = { context: 'billing', name: 'invoice', id: 'inv-9' };
+  const refOf = ({ context, name, id }: typeof own) => ({
+    type: { context, name },
+    tenantId: 't1',
+    id,
+  });
+
+  /** What the tool answers a command that the service answered with `result`. */
+  async function answered(status: number, result: Record<string, unknown>) {
+    const { code } = result.error as { code: string };
+    const { requests } = stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            status,
+            code,
+            detail: 'Said by the service',
+            result: okCommandResult(result),
+          }),
+          {
+            status,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
+        ),
+    );
+    const tool = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      commandPolicy: {
+        enabled: true,
+        allowedCommands: ['crm.customer.UpdateCustomer'],
+      },
+    }).find(({ name }) => name === 'wow_command_execute')!;
+    const args = {
+      command: 'crm.customer.UpdateCustomer',
+      aggregateId: 'cust-1',
+      body: { name: 'Acme' },
+    };
+    const ctx = { callId: 'c', signal: new AbortController().signal };
+    await tool.confirmation!(args, ctx);
+    const told = (await tool.execute(args, {
+      ...ctx,
+      confirmedAt: Date.now() + 1,
+    })) as ToolJsonObject;
+    return { told, sent: requests[0].headers.get('Wow-Request-Id') };
+  }
+
+  it.each<[string, number, Record<string, unknown>, typeof own, number | null]>(
+    [
+      [
+        'a subscription that parked after the commit',
+        500,
+        {
+          status: 'failed',
+          hop: { stage: 'handled', subscription: 'wow.snapshot' },
+          version: 7,
+          error: { code: 'wow.subscription.parked', message: 'parked' },
+        },
+        own,
+        7,
+      ],
+      [
+        'a command the intake holds back',
+        500,
+        {
+          status: 'failed',
+          hop: { stage: 'committed' },
+          version: null,
+          error: { code: 'wow.subscription.parked', message: 'held' },
+        },
+        own,
+        null,
+      ],
+      [
+        'a handler that rejected the commit',
+        422,
+        {
+          status: 'rejected',
+          hop: { stage: 'handled', subscription: 'Billing.onUpdated' },
+          version: 7,
+          error: { code: 'billing.no-account', message: 'No account' },
+        },
+        own,
+        7,
+      ],
+      [
+        'a command a saga derived, refused',
+        409,
+        {
+          status: 'rejected',
+          commandId: 'cmd-2',
+          ref: refOf(invoice),
+          version: 3,
+          error: { code: 'wow.aggregate.exists', message: 'Exists' },
+        },
+        invoice,
+        3,
+      ],
+    ],
+  )(
+    'tells %s as failed, with where to look and no advice to send it again',
+    async (_what, status, result, aggregate, version) => {
+      const { told, sent } = await answered(status, result);
+
+      expect(told).toMatchObject({
+        ok: false,
+        code: 'failed',
+        requestId: sent,
+        details: {
+          errorCode: (result.error as { code: string }).code,
+          hop: result.hop ?? { stage: 'committed' },
+          aggregate,
+          ...(version === null ? {} : { version }),
+        },
+      });
+      const { id, ...model } = aggregate;
+      expect(told.hints).toEqual([
+        expect.stringContaining('Do not send it again. Check first with '),
+      ]);
+      const [hint] = told.hints as string[];
+      expect(hint).toContain(
+        version === null
+          ? 'a state that does not show it proves nothing yet'
+          : `context: "${model.context}", name: "${model.name}" }, mode: "state", aggregateId: "${id}", stateOptions: { minVersion: ${version} }`,
+      );
+    },
+  );
+
+  it.each<[string, number, Record<string, unknown>, string]>([
+    [
+      'rejected at the door',
+      400,
+      {
+        status: 'rejected',
+        hop: { stage: 'accepted' },
+        error: { code: 'wow.command.invalid', message: 'Invalid' },
+      },
+      'rejected',
+    ],
+    [
+      'rejected by its aggregate',
+      422,
+      {
+        status: 'rejected',
+        error: { code: 'crm.name-taken', message: 'Name taken' },
+      },
+      'rejected',
+    ],
+    [
+      'failed by its aggregate',
+      500,
+      {
+        status: 'failed',
+        error: { code: 'wow.command.failed', message: 'Boom' },
+      },
+      'failed',
+    ],
+  ])(
+    'still tells a command %s as decided',
+    async (_what, status, result, code) => {
+      const { told } = await answered(status, result);
+      expect(told).toMatchObject({ ok: false, code });
+      expect(JSON.stringify(told)).not.toContain('may have been carried out');
+    },
+  );
 });
 
 describe('wow_service_route', () => {

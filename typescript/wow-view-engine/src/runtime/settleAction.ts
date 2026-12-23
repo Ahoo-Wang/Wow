@@ -24,13 +24,39 @@ export type SettledAction =
 const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
 
 /**
+ * Whether the command may have been carried out though its answer says
+ * failed or rejected: a subscription parked, which held it back or failed
+ * after it committed, or what failed lies past its own commit, a handler's
+ * hop or a command that a saga derived from it, whose `commandId` is not the
+ * `correlationId` (#10464). Read by shape, off a Wow client's error.
+ */
+function mayBeCarriedOut(error: unknown, code: string | undefined): boolean {
+  const { result } = (error ?? {}) as {
+    result?: {
+      status?: unknown;
+      hop?: { stage?: unknown } | null;
+      commandId?: unknown;
+      correlationId?: unknown;
+      error?: { code?: unknown } | null;
+    } | null;
+  };
+  if ((code ?? result?.error?.code) === 'wow.subscription.parked') return true;
+  return (
+    (result?.status === 'failed' || result?.status === 'rejected') &&
+    (result.hop?.stage === 'handled' ||
+      (result.correlationId ?? result.commandId) !== result.commandId)
+  );
+}
+
+/**
  * Whether a failure leaves the outcome unknown: the request may have
  * reached the service, and no answer came back — a timeout or an abort (by
  * name, on the error or what caused it), a request the network dropped
  * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
  * client's `wow.command.unknown` (an answer lost after the head) — or the
  * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
- * `http.<status>`, a peer's that the service passed on (#10539).
+ * `http.<status>`, a peer's that the service passed on (#10539) — or what it
+ * says failed came after the command (`mayBeCarriedOut`).
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
@@ -38,6 +64,7 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
   if (code === 'wow.command.unknown') return true;
   if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
     return true;
+  if (mayBeCarriedOut(error, code)) return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
     if (cause === null) return false;
