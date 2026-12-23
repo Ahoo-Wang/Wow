@@ -88,7 +88,11 @@ class OperatorRequestsTest {
         ),
         Row(LIST, """"limit":10""", "subscripton" to "\"$KEY\""),
         Row("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", ENTRY, "failedAt" to "$FAILED_AT"),
-        Row("${OpsPaths.PARKED}/${OpsPaths.MARK_RECOVERABLE}", """$ENTRY,"recoverable":"unrecoverable"""", "failed_at" to "1"),
+        Row(
+            "${OpsPaths.PARKED}/${OpsPaths.MARK_RECOVERABLE}",
+            """$ENTRY,"recoverable":"unrecoverable"""",
+            "failed_at" to "1",
+        ),
         Row("${OpsPaths.PARKED}/${OpsPaths.APPLY_RETRY_SPEC}", ENTRY, "maxRetry" to "0"),
         Row("${OpsPaths.PARKED}/${OpsPaths.RETRY}", ENTRY, "failedat" to "1"),
         Row("${OpsPaths.PARKED}/${OpsPaths.SKIP}", """$ENTRY,"failedAt":$FAILED_AT""", "recoverable" to "\"unknown\""),
@@ -127,7 +131,7 @@ class OperatorRequestsTest {
                     ProcessorBinding.schedule(
                         "Sweeper",
                         "sweep",
-                        ScheduleJob("sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM),
+                        ScheduleJob("sweep", ScheduleRule.Cron("0 0 6 1 1 *"), JobScope.SYSTEM),
                     ) { tick, _ ->
                         ran += tick.job
                         emptyList()
@@ -186,8 +190,8 @@ class OperatorRequestsTest {
             headers.set("X-Admin", "true")
             scope?.let { headers.set(WowHeaders.SCOPE, it) }
         }
-        val spec = row.members?.let { request.header("Content-Type", "application/json").bodyValue("{$it$more}") } ?: request
-        return spec.answer()
+        val body = row.members ?: return request.answer()
+        return request.header("Content-Type", "application/json").bodyValue("{$body$more}").answer()
     }
 
     @Test
