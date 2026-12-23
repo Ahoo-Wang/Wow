@@ -96,13 +96,14 @@ class SystemViewsTest {
             }
         }
 
-    /** The system views over the stored [rows], read as a store reads them: a list to its limit, a stream to its end. */
+    /** The system views over the stored [rows], read as a store reads them: a list and a stream stop at their limit. */
     private fun systemViews(rows: List<ObjectNode>, configured: List<SystemViewProperties> = emptyList()) =
         StoredSystemViews(ConfiguredSystemViews(configured)) {
             val queries = mockk<RowQueries<ObjectNode>> {
                 every { list(any()) } answers { rows.matching(firstArg()).take(firstArg<ListQuery>().limit!!).asFlow() }
                 every { stream(any(), any()) } answers {
-                    rows.matching(firstArg()).map { Positioned.of(it, null) }.asFlow()
+                    val limit = firstArg<ListQuery>().limit ?: rows.size
+                    rows.matching(firstArg()).take(limit).map { Positioned.of(it, null) }.asFlow()
                 }
             }
             mockk<NodeQueryApi> {
