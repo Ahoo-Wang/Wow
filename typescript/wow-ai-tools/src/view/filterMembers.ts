@@ -114,6 +114,14 @@ const DATE_VALUE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   preset: ['type', 'preset'],
 };
 
+/** The members of the time between two fields (`DurationFilterValue`). */
+const DURATION_MEMBERS: readonly string[] = [
+  'from',
+  'comparison',
+  'value',
+  'unit',
+];
+
 const NO_GROUP =
   'a condition is no group. Put it in one: { op, children: [ ... ] }';
 
@@ -173,6 +181,26 @@ export function dateValueRefusal(
   const type = value.type ?? ('from' in value ? 'absolute' : undefined);
   const members = ownValue(DATE_VALUE_MEMBERS, String(type));
   return members && beyondRefusal(value, members, where);
+}
+
+/**
+ * Why the time between two fields cannot be held as written. A value that
+ * compares nothing is no such time, and validation's to refuse.
+ */
+function durationRefusal(value: unknown, where: string): string | undefined {
+  if (!isRecordObject(value) || value.comparison === undefined)
+    return undefined;
+  // Elapsed time has no zone, so what `WHY` says of one does not hold here.
+  const beyond = Object.keys(value).find(
+    key => !DURATION_MEMBERS.includes(key) && !isNothing(value[key]),
+  );
+  return beyond === undefined
+    ? undefined
+    : unheld(
+        beyond,
+        where,
+        'the time between two fields reads from, comparison, value and unit alone, a day being 24 hours. For a second bound give a second condition',
+      );
 }
 
 /**
@@ -281,9 +309,11 @@ function conditionRefusal(
   if (refused || !field) return refused;
   if (op === FilterOperators.ELEMENT_MATCH)
     return nodeRefusal(given.predicate ?? given.value, elementFieldsOf(field));
-  return isDateField(field) && op !== FilterOperators.EXPRESSION
-    ? dateValueRefusal(given.value, `in the value ${on}`)
-    : undefined;
+  if (!isDateField(field)) return undefined;
+  const where = `in the value ${on}`;
+  return op === FilterOperators.EXPRESSION
+    ? durationRefusal(given.value, where)
+    : dateValueRefusal(given.value, where);
 }
 
 function conditionsOf(group: Given): readonly unknown[] {

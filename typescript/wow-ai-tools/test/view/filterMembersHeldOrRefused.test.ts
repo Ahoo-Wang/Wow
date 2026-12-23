@@ -319,6 +319,17 @@ function expectRefused({ out, asked, changed }: Outcome, member: string) {
 }
 
 const PAID = dsl.eq('status', 'PAID');
+/** More than two hours from created to shipped, as a view writes it. */
+const TWO_HOURS = {
+  from: 'createdAt',
+  comparison: 'gt',
+  value: 2,
+  unit: 'hour',
+};
+const tree = (field: string, operator: string, value: unknown) => ({
+  op: 'and',
+  children: [{ field, operator, value }],
+});
 const inLines = (predicate: unknown) => ({
   op: 'element-match',
   field: 'lines',
@@ -574,6 +585,16 @@ const REFUSED: readonly [string, unknown, string][] = [
     },
     'lines.at',
   ],
+  [
+    'a second bound in the value of a duration',
+    tree('shippedAt', 'expression', { ...TWO_HOURS, max: 5 }),
+    'max',
+  ],
+  [
+    'a time zone in the value of a duration',
+    tree('shippedAt', 'expression', { ...TWO_HOURS, timeZone: 'UTC' }),
+    'timeZone',
+  ],
 ];
 
 /** The neighbours: the same operators as a view holds them. */
@@ -595,26 +616,38 @@ const KEPT: readonly [string, unknown, FilterExpression][] = [
   ],
   [
     'a duration between two times',
-    {
-      op: 'and',
-      children: [
-        {
-          field: 'shippedAt',
-          operator: 'expression',
-          value: {
-            from: 'createdAt',
-            comparison: 'gt',
-            value: 2,
-            unit: 'hour',
-          },
-        },
-      ],
-    },
+    tree('shippedAt', 'expression', TWO_HOURS),
     dsl.expression(
       aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
       ComparisonOperator.GT,
       2,
     ),
+  ],
+  [
+    'a duration between two bounds, as two conditions',
+    {
+      op: 'and',
+      children: [
+        { field: 'shippedAt', operator: 'expression', value: TWO_HOURS },
+        {
+          field: 'shippedAt',
+          operator: 'expression',
+          value: { ...TWO_HOURS, comparison: 'lt', value: 5 },
+        },
+      ],
+    },
+    dsl.and([
+      dsl.expression(
+        aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+        ComparisonOperator.GT,
+        2,
+      ),
+      dsl.expression(
+        aggregation.dateDiff('createdAt', 'shippedAt', DateDiffUnit.HOUR),
+        ComparisonOperator.LT,
+        5,
+      ),
+    ]),
   ],
   [
     'all of, or any of, one condition',
