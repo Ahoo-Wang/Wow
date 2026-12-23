@@ -140,23 +140,28 @@ internal data class NineXStream(
         /**
          * Reads a stream from its JSON [node]; its id is `id`, or `_id` in a MongoDB document. A field the stream
          * needs and lacks fails with a [MigrationException] naming it; an aggregate id or a tenant it lacks reads as the
-         * empty one, which V10 refuses ([RefusedIds]), so the import can pass over an instance the map excludes.
+         * empty one, which V10 refuses ([RefusedIds]), so the import can pass over an instance the map excludes. A field
+         * it may lack fails when it holds what is no text: read as lacking, it would be lost without a word.
          */
         fun parse(node: JsonNode): NineXStream {
             require(node is ObjectNode) { "A 9.x event stream is a JSON object." }
             val id = node.textOf("_id") ?: node.requiredText("id")
+            val subject = "9.x stream $id"
             return NineXStream(
                 id = id,
                 aggregate = NineXAggregate(node.requiredText("contextName"), node.requiredText("aggregateName")),
-                aggregateId = NineXAggregateId(node.textOf("aggregateId").orEmpty(), node.textOf("tenantId").orEmpty()),
-                ownerId = node.textOf("ownerId").orEmpty(),
-                spaceId = node.textOf("spaceId").orEmpty(),
+                aggregateId = NineXAggregateId(
+                    node.optionalText("aggregateId", subject).orEmpty(),
+                    node.optionalText("tenantId", subject).orEmpty(),
+                ),
+                ownerId = node.optionalText("ownerId", subject).orEmpty(),
+                spaceId = node.optionalText("spaceId", subject).orEmpty(),
                 commandId = node.requiredText("commandId"),
-                requestId = node.textOf("requestId").orEmpty(),
-                version = node.requiredInt("version", "9.x stream $id"),
-                header = NineXHeaders.canonical(headerOf(node)),
+                requestId = node.optionalText("requestId", subject).orEmpty(),
+                version = node.requiredInt("version", subject),
+                header = NineXHeaders.canonical(headerOf(node, subject)),
                 events = eventsOf(node, id),
-                createTime = node.requiredLong("createTime", "9.x stream $id"),
+                createTime = node.requiredLong("createTime", subject),
             )
         }
 
@@ -167,7 +172,7 @@ internal data class NineXStream(
                 NineXEvent(
                     id = event.textOf("id").orEmpty(),
                     name = event.textOf("name") ?: throw MigrationException("An event of 9.x stream $id has no name."),
-                    revision = event.textOf("revision") ?: DEFAULT_REVISION,
+                    revision = event.optionalText("revision", "An event of 9.x stream $id") ?: DEFAULT_REVISION,
                     body = event.get("body") ?: WowJson.mapper.createObjectNode(),
                 )
             }
@@ -176,10 +181,18 @@ internal data class NineXStream(
         /** The revision of a 9.x event declared without one (9.x `DEFAULT_REVISION`). */
         const val DEFAULT_REVISION: String = "0.0.1"
 
-        private fun headerOf(node: JsonNode): Map<String, String> =
-            node.get("header")?.properties()?.associate { (key, value) -> key to value.asString() }.orEmpty()
+        /** The headers, a number or a boolean as its text; one without a text is refused, by its name and type alone. */
+        private fun headerOf(node: JsonNode, subject: String): Map<String, String> =
+            node.get("header")?.properties()?.associate { (key, value) ->
+                if (value.isContainer) throw noText(subject, "header $key", "(${value.nodeType})")
+                key to value.asString()
+            }.orEmpty()
 
         private fun JsonNode.textOf(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
+
+        /** The text at [field] of what [subject] names; null for none, or a null. */
+        private fun JsonNode.optionalText(field: String, subject: String): String? =
+            textOf(field) ?: get(field)?.takeUnless { it.isNull }?.let { throw noText(subject, field, "$it") }
 
         private fun JsonNode.requiredText(field: String): String = textOf(field)?.takeIf { it.isNotBlank() }
             ?: throw MigrationException("9.x stream ${textOf("_id") ?: textOf("id")} has no $field.")
@@ -270,6 +283,12 @@ internal object NineXHeaders {
         return canonical
     }
 }
+
+/** The refusal of [field], [shown] as its value, which 9.x writes as a text, in what [subject] names. */
+internal fun noText(subject: String, field: String, shown: String): MigrationException = MigrationException(
+    "$subject has $field $shown, which is no text, as 9.x writes it; correct it in the 9.x store, or exclude the " +
+        "instance.",
+)
 
 /** The migration cannot go on: a mapping, a stream or the target is not what the import needs. */
 internal class MigrationException(message: String) : IllegalStateException(message)

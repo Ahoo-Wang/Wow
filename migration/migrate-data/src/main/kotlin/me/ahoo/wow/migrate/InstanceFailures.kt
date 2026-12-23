@@ -22,8 +22,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * - A command that copies histories in order stops at it: `import` (its streams, then its keys and executions),
  *   `tail` and `export` print it as `FAILED` with the reason and exit 1, their checkpoints before it, so that the next
- *   run starts at it. A later stream cannot be appended over a missing one. `check --decode`, and into PostgreSQL
- *   `check` and the check before the import, list in one pass every stream that does not convert or read.
+ *   run starts at it. A later stream cannot be appended over a missing one. `check`, with `--decode` or without, and
+ *   the check before the import list in one pass every stream that does not convert.
  * - A command that judges or derives instances one by one goes on past it: `check --decode`, `compare` and `snapshot`
  *   print it as `FAILED` with the reason ([orFailed]) and count it apart, never as compared or written; `compare` and
  *   `snapshot` record it in their checkpoints ([recording]), and their next run takes it first. The command exits 1

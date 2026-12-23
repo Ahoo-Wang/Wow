@@ -308,6 +308,7 @@ internal class StreamConverter(
      * ([TagValues]), none when the event holds no such key: 9.x replaced the whole map.
      */
     private fun tagged(event: NineXEvent, mapping: EventMapping, aggregate: AggregatePlan, at: String): String {
+        requireObject(event, at, "which its tags are read from")
         val written = aggregate.mapping.tags.filter { it.written }
         val payload = renamed(event, mapping, at, written.associate { it.to!! to it.key })
         val tags = NineXTags.of(event.body.get(TAGS))
@@ -370,7 +371,17 @@ internal class StreamConverter(
         }
     }
 
+    private fun requireObject(event: NineXEvent, at: String, reason: String) {
+        if (event.body is ObjectNode) return
+        throw MigrationException(
+            "$at (${event.name}): its payload is no JSON object (${event.body.nodeType}), $reason; drop the event in " +
+                "the map, correct it in the 9.x store, or exclude the instance.",
+        )
+    }
+
+    /** [event]'s payload as V10 holds it. MongoDB's log stores an object alone, so any other value is refused for it. */
     private fun payload(event: NineXEvent, mapping: EventMapping, at: String): String {
+        if (plan.keepsNul) requireObject(event, at, "and V10's log on MongoDB stores no other")
         if (mapping.fields.isEmpty() || event.body !is ObjectNode) {
             return WowJson.mapper.writeValueAsString(event.body)
         }
