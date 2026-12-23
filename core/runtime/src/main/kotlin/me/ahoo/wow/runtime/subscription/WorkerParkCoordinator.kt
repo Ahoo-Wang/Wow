@@ -19,7 +19,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -225,7 +224,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
 
     /**
      * Replays the aggregates parked here that are due ([ParkStates.heldBack]) and whose ledger entry is gone, removed
-     * behind this worker. Concurrent replays share [SubscriptionWorker.retryPermits] with [ParkedRetries] (#8216).
+     * behind this worker. These replays share [SubscriptionWorker.retryPermits] with [ParkedRetries] (#8216).
      */
     suspend fun replayResolvedElsewhere() {
         val held = synchronized(worker) { if (worker.abandoned) emptyList() else worker.parking.heldBack() }
@@ -246,18 +245,22 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      * The ledger parks [ref] no more, its parking resolved behind this worker or by it: true once what was held back
      * behind it is done with. A retry handled it: the one that runs here, or else the replay of the parking this
      * worker still holds, started now. Or the worker holds none any more: its own retry handled it, its own skip
-     * discarded it. False when the retry left the aggregate parked, or a skip still runs. It takes one of the permits
-     * the replays and the retries share.
+     * discarded it. False when the retry left the aggregate parked, or a skip still runs.
+     *
+     * It takes no retry permit: a retry that holds one may wait for the checkpoint to pass what waits here (#8967), and
+     * the window it waits in bounds the replays. It replays whoever took the parking off, since the ledger does not
+     * say: a late retry handled what the ledger was told of, and a late skip was asked to discard it, but nobody did
+     * either behind an entry deleted by hand.
      */
-    suspend fun handledSinceGone(ref: AggregateRef): Boolean = worker.retryPermits.withPermit {
+    suspend fun handledSinceGone(ref: AggregateRef): Boolean {
         var replayed: ParkStates.Held? = null
         var dispatchAction: Any? = null
         val result = synchronized(worker) {
             worker.parking.running(ref) ?: run {
-                val held = worker.parking.heldOf(ref) ?: return@withPermit true
+                val held = worker.parking.heldOf(ref) ?: return true
                 // A worker that stops starts nothing: what waits is the next owner's.
                 val replaying = if (worker.abandoned) null else replayingLocked(held)
-                val (replay, action) = replaying ?: return@withPermit false
+                val (replay, action) = replaying ?: return false
                 replayed = held
                 dispatchAction = action
                 replay
@@ -265,7 +268,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         }
         worker.queued.dispatch(dispatchAction)
         replayed?.let(::toldReplayed)
-        result.await() == RetryOutcome.RESOLVED
+        return result.await() == RetryOutcome.RESOLVED
     }
 
     /** Checks one due aggregate holding a retry permit, handing the permit to its replay or releasing it. */

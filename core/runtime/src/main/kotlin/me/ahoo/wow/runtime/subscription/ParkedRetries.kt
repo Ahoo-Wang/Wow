@@ -57,14 +57,15 @@ import java.util.concurrent.ConcurrentHashMap
  * live entries never keeps a retry from starting, nor a recovery after an outage a live entry from being admitted:
  * a partition holds at most `maxInFlight` live entries and `maxInFlight` parked ones in hand. An entry due when no
  * retry permit is free is left as read, neither claimed nor its request taken, so no retry is spent and no claim
- * runs out while it waits; the next scan starts it once one is. The handler's attempts of both, live or retried, stay
- * under the one [PartitionThrottle], the bound on what runs in the handler at once.
+ * runs out while it waits; the next scan starts it once one is. The replay an entry held back starts
+ * ([WorkerParkCoordinator.handledSinceGone]) takes none: that entry's live permit bounds it. The handler's attempts of
+ * both, live or retried, stay under the one [PartitionThrottle], the bound on what runs in the handler at once.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
  * scan after they are handled starts it (#10759).
  *
- * Claims, takes and schedules apply only at the entry's revision read ([ParkedAggregate.revision]), so when an owner
+ * Claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), so when an owner
  * hands a partition off while it retries, the next owner neither claims the same retry again nor runs a request twice,
  * and a schedule never covers an operator's change or a repark made since the read: those clear the entry's schedule,
  * so the next scan reads it again. The next owner starts the next retry once its backoff and the last one's claim TTL
@@ -221,7 +222,7 @@ internal class ParkedRetries(
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (entry.skipOnly) {
             // What it asks can never run: the request is refused, taken off as read.
-            ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision, entry.failedAt))
+            amend(entry) { ParkedAmendment.TakeRequest(it, entry.failedAt) }
             return
         }
         if (worker.hasHandledTo(entry) && claim(entry)) {
@@ -239,11 +240,23 @@ internal class ParkedRetries(
      */
     private suspend fun claim(entry: ParkedAggregate): Boolean {
         val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
-        return ledger.amend(
-            entry.subscription,
-            entry.ref,
-            ParkedAmendment.ClaimRequest(entry.revision, until, entry.failedAt),
-        ) != null
+        return amend(entry) { ParkedAmendment.ClaimRequest(it, until, entry.failedAt) } != null
+    }
+
+    /**
+     * Applies the [amendment] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
+     * back behind the parking since the read changed that alone ([ParkedAmendment.Hold]). A busy aggregate's entries
+     * come one after another, and would put its retry or its request off as long. Null when anything else changed.
+     */
+    private suspend fun amend(entry: ParkedAggregate, amendment: (Long) -> ParkedAmendment): ParkedAggregate? {
+        var held: ParkedAggregate? = entry
+        while (held != null) {
+            val revision = held.revision
+            ledger.amend(entry.subscription, entry.ref, amendment(revision))?.let { return it }
+            held = ledger.parked(entry.subscription, entry.ref)
+                ?.takeIf { it.revision != revision && it.copyWith(revision = entry.revision) == entry }
+        }
+        return null
     }
 
     private suspend fun retry(worker: SubscriptionWorker, entry: ParkedAggregate) {
@@ -252,11 +265,7 @@ internal class ParkedRetries(
         }
         val spec = options.specOf(entry)
         val now = clock.millis()
-        val claimed = ledger.amend(
-            entry.subscription,
-            entry.ref,
-            ParkedAmendment.ClaimRetry(entry.revision, now, entry.failedAt),
-        ) ?: return
+        val claimed = amend(entry) { ParkedAmendment.ClaimRetry(it, now, entry.failedAt) } ?: return
         logger.info {
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }

@@ -41,7 +41,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * A parking whose ledger entry is removed behind its worker (#7309): by an old owner that stalled past its lease and
  * finished a skip late, which the ledger does not fence, or by hand. The worker, which holds the aggregate parked and
- * so passes its entries over, notices at its next scan and replays the parking, or clears one it cannot read again.
+ * so holds its entries back, notices as it next does, or at a scan, and replays the parking, or clears one it cannot
+ * read again.
  */
 class ParkedReplayTest {
     private val log = InMemoryEventLog(partitions = 2)
@@ -188,7 +189,7 @@ class ParkedReplayTest {
     }
 
     @Test
-    fun `a parking resolved behind its worker is replayed at the next scan, with what it held back, in order`(): Unit =
+    fun `a parking resolved behind its worker is replayed once it holds back an entry, all it held back in order`(): Unit =
         runBlocking {
             parked(runtime())
             failing.set(false)
@@ -297,6 +298,9 @@ class ParkedReplayTest {
         runtime.start(setOf(0, 1))
         eventually { inner.parked(ID, cart("x")) != null }
         failing.set(false)
+        // x2 held back, and the ledger told of it: it marks the parking, which a scan checks, now and at the re-check.
+        appender.append("x")
+        passed(runtime)
         val read = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
         // Held at the check's read, which finds the entry gone, as one resolved behind the worker would be.
@@ -305,8 +309,6 @@ class ParkedReplayTest {
             read.complete(Unit)
             proceed.await()
         }
-        // x2 held back: it marks the parking, which the next scan checks.
-        appender.append("x")
 
         // Ended either way: the check read the entry, or enough scans ran that it should have.
         untilOrScans(SCANS) { read.isCompleted }
@@ -504,6 +506,9 @@ class ParkedReplayTest {
             runtime.start(setOf(0, 1))
             eventually { inner.parked(ID, cart("x")) != null }
             failing.set(false)
+            // The ledger is told of x2 before a check finds the entry gone: at the next scan, or at the re-check.
+            appender.append("x")
+            passed(runtime)
             val read = CompletableDeferred<Unit>()
             val proceed = CompletableDeferred<Unit>()
             // Held at the check's read, which finds the entry gone.
@@ -512,7 +517,6 @@ class ParkedReplayTest {
                 read.complete(Unit)
                 proceed.await()
             }
-            appender.append("x")
             untilOrScans(SCANS) { read.isCompleted }
             read.isCompleted.assert().isTrue()
             // Meanwhile the partition stops here, as a hand-off stops it: its worker is done with it.

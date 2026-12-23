@@ -31,7 +31,7 @@ import java.time.Clock
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
  * retry of a parked aggregate ends, where the aggregate is parked now and why, when it did not handle all of it, else
  * its resolution. A park and a repark wait for the partition to run again ([PartitionPause]) and are retried until they
- * are stored.
+ * are stored. So is that the worker holds an entry back ([holds]), which waits for no pause to end.
  *
  * Each is fenced by the partition the retry read the entry in ([FailureLedger.repark], [FailureLedger.resolve]): an
  * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
@@ -123,6 +123,9 @@ internal class ParkWrites(
      * Whether the ledger parks [ref], told in the same write that this worker holds an entry back behind that parking
      * ([ParkedAmendment.Hold]): whoever resolves it then reads that entry first ([resolve]), so the checkpoint may pass
      * it. False when the ledger parks it no more: nothing but this worker knows of the entry (#10760).
+     *
+     * Unlike a park, it does not wait for a paused partition to run: the entry keeps its place in the window until the
+     * ledger is told, and a window full of such entries would let none in whose handling ends the pause.
      */
     suspend fun holds(ref: AggregateRef): Boolean = retryForever(readRetry, { "hold back $ref for $subscription" }) {
         ledger.amend(subscription, ref, ParkedAmendment.Hold) != null

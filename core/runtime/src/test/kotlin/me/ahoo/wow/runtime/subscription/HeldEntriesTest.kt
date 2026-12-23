@@ -18,7 +18,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.result.FunctionKind
@@ -40,6 +42,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The checkpoint passes an entry held back behind a parked aggregate only while the ledger parks it, and whoever takes
@@ -256,6 +259,47 @@ class HeldEntriesTest {
         passed(runtime)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
+
+    @Test
+    fun `a retry that waits for the checkpoint to pass an entry it handled does not hold that entry back`(): Unit =
+        runBlocking {
+            failing += 1
+            val handled = Handled()
+            val x1 = appender.append("x")
+            val tail = CompletableDeferred<Unit>()
+            val reading = CompletableDeferred<Unit>()
+            // Behind a backlog: the retry reads x2 and x3 from the store before the tail brings them.
+            val behind = object : EventLog by log {
+                override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
+                    log.tail(partition, after).onEach { if (it.position.sequence > x1) tail.await() }
+
+                override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+                    log.readEntries(ref, fromVersion, toVersion)
+                        .onEach { if (it.stream.version == 3) reading.complete(Unit) }
+            }
+            val runtime = runtime(
+                Subscription.saga(NAME, SubscriptionFilter("shop")) { entry ->
+                    if (entry.version in failing) error("x-1 is broken")
+                    handled.record(entry)
+                    HandledEntry.UNRECORDED
+                },
+                behind,
+            )
+            runtime.start(setOf(0))
+            eventually { parked() != null }
+            passed(runtime)
+            failing.clear()
+            repeat(2) { appender.append("x") }
+            val retrying = async { runtime.retry(NAME, cart("x")) }
+            // It takes x3 only once the checkpoint stored is past x2 (#8967), whose parking goes before the tail is there.
+            reading.await()
+            resolvedElsewhere()
+            tail.complete(Unit)
+
+            withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.RESOLVED)
+            passed(runtime)
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
 
     @Test
     fun `a replay that fails again parks what it held back, and the checkpoint passes it`(): Unit = runBlocking {
