@@ -267,6 +267,14 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         private val positionAliases: List<String> = sort.indices.map { table.ownName("__position$it") }
         private val totalAlias: String = table.ownName("__total")
 
+        /** The selected columns of a float type, a keyset page's positions among them ([ClickHouseStatement.floats]). */
+        private val floats: Set<String> = buildSet {
+            columns.filterTo(this) { plan.effectiveTable.columns[it]?.family == ClickHouseTypeFamily.FLOAT }
+            sort.forEachIndexed { index, (column, _) ->
+                if (column.family == ClickHouseTypeFamily.FLOAT) add(positionAliases[index])
+            }
+        }
+
         /** The one column a statement selects when the projection keeps none: a `SELECT` lists at least one. */
         private val placeholder: String? = if (columns.isEmpty()) table.ownName("__record") else null
 
@@ -301,8 +309,15 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
 
         fun total(row: ObjectNode): Long = row.get(totalAlias).longValue()
 
-        fun position(row: ObjectNode): CursorPosition =
-            CursorPosition(positionAliases.map { alias -> row.get(alias).positionValue() })
+        fun position(row: ObjectNode): CursorPosition = CursorPosition(
+            sort.mapIndexed { index, (column, _) ->
+                val value = row.path(positionAliases[index])
+                if (value.isDouble && !value.doubleValue().isFinite()) {
+                    throw QueryExecutionException("Query result [${column.name}] must be finite.")
+                }
+                value.positionValue()
+            },
+        )
 
         private fun statement(
             where: String,
@@ -333,7 +348,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 limit?.let { append(" LIMIT ").append(it) }
                 if (offset > 0) append(" OFFSET ").append(offset)
             }
-            return parameters.statement(sql)
+            return parameters.statement(sql, floats)
         }
 
         /** Rows strictly after [values] in the sort: the first differing field decides, as a tuple comparison would. */
@@ -344,7 +359,10 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 }
                 val (column, direction) = sort[index]
                 val operator = if (direction == Sort.Direction.ASC) ">" else "<"
-                add("${column.compared} $operator ${bound(index, values[index])}")
+                val next = "${column.compared} $operator ${bound(index, values[index])}"
+                // A descending order ends with NaN, for which no comparison holds: the walk comes to it, and fails there.
+                val endsWithNaN = direction == Sort.Direction.DESC && column.family == ClickHouseTypeFamily.FLOAT
+                add(if (endsWithNaN) "($next OR isNaN(${column.compared}))" else next)
             }.joinToString(" AND ", "(", ")")
         }
 
