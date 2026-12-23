@@ -726,6 +726,12 @@ describe('describeFilter parts', () => {
       said: '2026-09-01T10:00 ~ 2026-09-01T03:59:59.999Z',
     },
     {
+      of: 'the last instant there is, past which that clock cannot be read',
+      from: '2026-09-01T01:00:00.000Z',
+      to: '+275760-09-13T00:00:00.000Z',
+      said: '2026-09-01T09:00+08:00 ~ +275760-09-13T00:00:00.000Z (Asia/Shanghai)',
+    },
+    {
       of: 'text that names no moment',
       operator: FilterOperator.GTE,
       from: 'soon',

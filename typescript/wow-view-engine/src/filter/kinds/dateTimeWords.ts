@@ -120,9 +120,10 @@ function storedEdge(value: AbsoluteDateTimeValue, edge: RangeEdge): string {
 /** An instant on a zone's clock, `2026-09-01T11:59:59.999+08:00`. */
 function onClock(instant: string, timeZone: string): string {
   const ms = Date.parse(instant);
-  // Text that names no moment is the validator's to report.
-  if (Number.isNaN(ms)) return instant;
-  const wall = wallIn(ms, timeZone);
+  const wall = Number.isNaN(ms) ? undefined : wallIn(ms, timeZone);
+  // Text that names no moment is the validator's to report, and the last
+  // instants a `Date` holds have no time on a clock ahead of theirs.
+  if (!wall?.isValid()) return instant;
   const offset = wall.valueOf() - ms;
   const clock = wall.toISOString().replace(/(?:(?::00)?\.000)?Z$/, '');
   const ahead = new Date(Math.abs(offset)).toISOString().slice(11, 16);
