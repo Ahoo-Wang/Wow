@@ -211,6 +211,10 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
     const first = await tab().create(board('First'), context);
     const second = await tab().create(board('Second'), context);
     expect(stored().instances).toEqual([first, second]);
+    expect([first.id, second.id]).toEqual([
+      `${first.definitionId}-save-1`,
+      `${first.definitionId}-save-1-1`,
+    ]);
 
     // Deleted here, neither names the next view.
     const page = tab();
@@ -219,16 +223,6 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
     const third = await page.create(board('Third'), context);
     expect([first.id, second.id]).not.toContain(third.id);
   });
-
-  it.each(['', '.', '..', 'system:x', 'x'.repeat(257)])(
-    'refuses a create whose request id %j names no view to open or show',
-    async requestId => {
-      await expect(tab().create(board(), { requestId })).rejects.toMatchObject({
-        code: 'INVALID',
-      });
-      expect(localStorage.getItem(KEY)).toBeNull();
-    },
-  );
 
   it("refuses tab B's stale save as a conflict carrying tab A's version", async () => {
     const a = tab();

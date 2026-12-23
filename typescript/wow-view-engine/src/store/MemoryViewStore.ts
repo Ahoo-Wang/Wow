@@ -28,10 +28,10 @@ import {
   configRefusal,
   definitionRefusal,
   isConfigObject,
-  newIdRefusal,
   nextRevision,
   preferencesRefusal,
   preferencesRevisionRefusal,
+  reservedRefusal,
   readCursor,
   reasonOf,
   revisionRefusal,
@@ -273,15 +273,15 @@ export class MemoryViewStore implements ViewStore {
     if (refused) return Promise.reject(refused);
     this.reload();
 
-    // A snapshot outlives the count, so a view kept in one is named after its
-    // create; the count names it where a view had that request id before.
-    let id = this.snapshot ? context.requestId : undefined;
-    while (id === undefined || this.places.has(id)) {
+    // A snapshot outlives the count, so its views are named by their request.
+    const request = this.snapshot ? `-${context.requestId}` : '';
+    let id = `${input.definitionId}${request}`;
+    while (id === input.definitionId || this.places.has(id)) {
       this.sequence += 1;
-      id = `${input.definitionId}-${this.sequence}`;
+      id = `${input.definitionId}${request}-${this.sequence}`;
     }
-    const unfit = newIdRefusal(id, context.requestId);
-    if (unfit) return Promise.reject(unfit);
+    const reserved = reservedRefusal(id);
+    if (reserved) return Promise.reject(reserved);
 
     // `stored` is the store's to say, never the caller's: a system view
     // created here is one it keeps, and nothing else is one.

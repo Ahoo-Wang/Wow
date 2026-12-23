@@ -85,21 +85,10 @@ export function unservedRefusal(id: string): ViewStoreError | undefined {
     : undefined;
 }
 
-/**
- * Why no new view can have `id`: the service never serves it
- * (`unservedRefusal`), or it is the create's `requestId` itself, too long for
- * a board or the preferences to name.
- */
-export function newIdRefusal(
-  id: string,
-  requestId: string,
-): ViewStoreError | undefined {
-  if (unservedRefusal(id))
-    return invalid(`No view can have this id: ${JSON.stringify(id)}`);
-  return id === requestId && id.length > MAX_VIEW_ID_LENGTH
-    ? invalid(
-        `A view is named after its request id, which is longer than ${MAX_VIEW_ID_LENGTH} characters.`,
-      )
+/** Why no view can be created under `id`: the namespace of system views. */
+export function reservedRefusal(id: string): ViewStoreError | undefined {
+  return isSystemInstanceId(id)
+    ? invalid(`Reserved id namespace: ${id}`)
     : undefined;
 }
 
