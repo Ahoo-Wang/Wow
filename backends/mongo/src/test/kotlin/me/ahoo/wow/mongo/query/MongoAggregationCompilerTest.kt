@@ -404,6 +404,20 @@ class MongoAggregationCompilerTest {
             .contains("""{"${'$'}numberDecimal": "1.2345678901234568E+36"}""")
     }
 
+    @Test
+    fun `a plain field's sum and average evaluate the field's value once for a record`() {
+        listOf(AggregationFunction.SUM, AggregationFunction.AVG).forEach { function ->
+            val query = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                metrics = listOf(AggregationMetric.Numeric(function, AggregationExpression.Field(QUANTITY), "metric")),
+            )
+            val group = pipeline(query).map { it.toBsonDocument() }.first { "\$group" in it }.getDocument("\$group")
+            // The value of a field that may hold an array filters it: one filter is one evaluation.
+            group.getDocument("metric").toJson().split("\$filter").size.dec().assert()
+                .describedAs(function.name).isEqualTo(1)
+        }
+    }
+
     private companion object {
         val NAME = QueryField("state.name")
         val STATUS = QueryField("state.status")
