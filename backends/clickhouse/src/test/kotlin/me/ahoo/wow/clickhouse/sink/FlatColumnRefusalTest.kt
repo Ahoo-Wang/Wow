@@ -72,6 +72,8 @@ class FlatColumnRefusalTest {
         val unbounded = listOf(
             // What is no exact number's column takes what a double holds.
             Triple("rate", "1.7976931348623157E308", "a double"),
+            Triple("rate", "\"NaN\"", "a double that is not-a-number"),
+            Triple("rate", "0.${"1".repeat(1001)}", "more digits than Jackson reads of a number by default"),
             Triple("lines", "[1E+300,{\"amount\":1E-300}]", "a list"),
             Triple("maybeAmount", "null", "nothing"),
             Triple("unknown", "1E+300", "no property of the schema"),

@@ -58,14 +58,11 @@ class FlatColumnsTest {
     }
 
     @Test
-    fun `the sum of 2^32 of the greatest number a column holds should stay within 256 bits`() {
+    fun `the sum of 2^32 of the greatest decimal a column holds should stay within 256 bits`() {
         // ClickHouse wraps a sum past them around, without an error.
-        listOf("Decimal(76, 38)" to 38, "Int256" to 0).forEach { (type, scale) ->
-            val column = FlatColumn("n", type, "")
-            val greatest = (1..80).map { BigDecimal("9".repeat(it)) }.last(column::holds)
-            val sum = greatest.movePointRight(scale).toBigInteger().shiftLeft(32)
-            sum.bitLength().assert().describedAs(type).isLessThanOrEqualTo(255)
-        }
+        val greatest = (1..80).map { BigDecimal("9".repeat(it)) }.last(FlatColumns::holds)
+        val sum = greatest.movePointRight(FlatColumns.DECIMAL_SCALE).toBigInteger().shiftLeft(32)
+        sum.bitLength().assert().isLessThanOrEqualTo(255)
     }
 
     @Test

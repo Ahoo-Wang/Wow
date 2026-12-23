@@ -30,24 +30,7 @@ data class FlatColumn(
     val expression: String,
     val property: String = name,
     val writeOnly: Boolean = false,
-) {
-    /**
-     * Whether the column, an exact number's, holds [number] with its every digit, and the sum of 2^32 such numbers too.
-     * ClickHouse does not say when it does not: it cuts what is past a decimal's scale, reads a decimal of too many
-     * whole digits as 0 or `NULL`, and wraps a sum past 256 bits around. The Manifest bounds the other columns' numbers.
-     */
-    internal fun holds(number: BigDecimal): Boolean {
-        val exact = number.stripTrailingZeros()
-        val whole = exact.precision().toLong() - exact.scale()
-        return when {
-            FlatColumns.DECIMAL in type ->
-                whole <= FlatColumns.DECIMAL_WHOLE_DIGITS && exact.scale() <= FlatColumns.DECIMAL_SCALE
-            // Its text is an integer's, or ClickHouse reads it as 0.
-            FlatColumns.BIG_INTEGER in type -> number.scale() <= 0 && whole <= FlatColumns.BIG_INTEGER_DIGITS
-            else -> true
-        }
-    }
-}
+)
 
 /**
  * The flat columns of the state, computed on `<ctx>__<agg>__state` and selected by `<ctx>__<agg>__state_flat`: one per
@@ -72,7 +55,7 @@ data class FlatColumn(
  *
  * An exact number's column follows its `format` alone, never the scale it is shown with (`x-wow-decimal`,
  * `x-wow-money`), and is read from the record's `state_numbers`, the exact text of each top-level number: ClickHouse's
- * JSON functions parse numbers as `Float64` (27 digits become `1.23e26`). The Sink writes no number its column does not
+ * JSON functions parse numbers as `Float64` (27 digits become `1.23e26`). The Sink writes no value its column does not
  * hold ([HeldNumbers]), so its 0 is a 0, or a property left out.
  *
  * **Its name** is the property's, with the prefix `state_` exactly when the name is Wow's ([isWows]) or would be without
@@ -89,14 +72,10 @@ internal object FlatColumns {
     const val DECIMAL: String = "Decimal(76, $DECIMAL_SCALE)"
     const val DECIMAL_WHOLE_DIGITS: Int = 29
 
-    /** The widest signed integer. Of its 77 digits the Sink fills 67, for a sum of 2^32 numbers to fit too. */
+    /** The widest signed integer: far wider than what arrives ([HeldNumbers]), so taking more later refills no table. */
     const val BIG_INTEGER: String = "Int256"
-    const val BIG_INTEGER_DIGITS: Int = 67
     private const val PREFIX = "state_"
     private const val FORMAT = "format"
-
-    /** The `format` of the integers a `Long` holds. */
-    private val LONG_FORMATS = setOf("int32", "int64")
 
     /** What every column Wow adds to `_state` from now on starts with, so that none takes a property's name. */
     private const val WOW_PREFIX = "wow_"
@@ -108,6 +87,16 @@ internal object FlatColumns {
     /** The flat columns of the state [schema] describes, its references into [defs]. */
     fun of(schema: Map<String, Any?>?, defs: Map<String, Any?>): List<FlatColumn> =
         schema?.let { SchemaProperties.of(it, defs) }.orEmpty().mapNotNull(::columnOf)
+
+    /**
+     * Whether a [DECIMAL] column holds [number] with its every digit, and the sum of 2^32 such numbers too. ClickHouse
+     * does not say when it does not: it cuts what is past the scale, reads a number of too many whole digits as 0 or
+     * `NULL`, and wraps a sum past 256 bits around.
+     */
+    fun holds(number: BigDecimal): Boolean {
+        val exact = number.stripTrailingZeros()
+        return exact.scale() <= DECIMAL_SCALE && exact.precision().toLong() - exact.scale() <= DECIMAL_WHOLE_DIGITS
+    }
 
     /** The name of the column of [property]. */
     private fun nameOf(property: String): String {
@@ -130,7 +119,7 @@ internal object FlatColumns {
             }
 
             "string" -> if (nullable) extracted(key, "String", true) else "String" to "JSONExtractString(state, $key)"
-            "integer" -> if (property[FORMAT] in LONG_FORMATS) {
+            "integer" -> if (property[FORMAT] in SchemaProperties.LONG_FORMATS) {
                 extracted(key, "Int64", nullable)
             } else {
                 BIG_INTEGER to "toInt256${absent(nullable)}(state_numbers[$key])"

@@ -29,6 +29,9 @@ import me.ahoo.wow.manifest.SensitiveSchemas.list
  */
 @InternalWowApi
 object SchemaProperties {
+    /** The `format` of the integers a `Long` holds: one of another, or of none, may be past it. */
+    val LONG_FORMATS: Set<String> = setOf("int32", "int64")
+
     /**
      * The properties of the object [schema] describes, its references into [defs]: its own first, then its reference's
      * and its parts', each in the order written. Empty for an object that lists none, null for a schema that says no

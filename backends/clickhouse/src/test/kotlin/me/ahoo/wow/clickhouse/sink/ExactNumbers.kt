@@ -63,8 +63,15 @@ object ExactNumbers {
         Triple("maybeAmount", "1E+400", "past a double"),
         Triple("maybeAmount", "1E-400", "below a double"),
         Triple("amount", "1E+2147483647", "the greatest exponent"),
-        Triple("supply", "1E+67", "a digit too many"),
+        // More digits than Jackson reads of a number by default, which Wow's JSON writes and reads.
+        Triple("amount", "${"9".repeat(1001)}.5", "1,002 digits"),
+        Triple("unknown", """{"deep":${"9".repeat(1001)}}""", "1,001 digits, deep in what is no property"),
+        Triple("supply", "1E+2", "an integer Wow's JSON never writes"),
         Triple("maybeSupply", "1.5", "no integer"),
+        // What Wow's JSON writes of a double that is no finite number, in a property of type `Number`.
+        Triple("amount", "\"NaN\"", "not-a-number"),
+        Triple("maybeAmount", "\"-Infinity\"", "an infinity"),
+        Triple("supply", "\"NaN\"", "not-a-number"),
         // What ClickHouse's JSON functions read nothing of the state for, wherever it is.
         Triple("supply", "18446744073709551616", "2^64"),
         Triple("maybeSupply", "-9223372036854775809", "one below -2^63"),

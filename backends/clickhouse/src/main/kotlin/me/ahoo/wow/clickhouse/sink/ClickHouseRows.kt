@@ -22,7 +22,6 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonToken
-import tools.jackson.core.ObjectReadContext
 import tools.jackson.core.ObjectWriteContext
 import tools.jackson.core.StreamWriteFeature
 import tools.jackson.core.json.JsonFactory
@@ -213,7 +212,7 @@ internal object ClickHouseRows {
 
     private fun topLevelNumbersOf(text: String): Map<String, String> {
         val numbers = LinkedHashMap<String, String>()
-        STREAMING_FACTORY.createParser(ObjectReadContext.empty(), text).use { parser ->
+        WowJson.mapper.createParser(text).use { parser ->
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return emptyMap()
             }

@@ -14,11 +14,10 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
-import tools.jackson.core.ObjectReadContext
-import tools.jackson.core.json.JsonFactory
 import java.math.BigInteger
 
 /**
@@ -31,12 +30,11 @@ internal class UnheldNumberException(val property: String) :
 /**
  * The numbers of a state the flat columns are right with. ClickHouse gives no error for the others:
  *
- * - one its own column does not hold ([FlatColumn.holds]) is written as another number;
+ * - one its own column does not hold ([fits]) is written as another number;
  * - a whole number below -2^63 or from 2^64 on, or a number past the range of a double, wherever in the state it is:
  *   ClickHouse's JSON functions then read nothing of the whole text, and each column read from `state` is empty.
  */
 internal object HeldNumbers {
-    private val FACTORY = JsonFactory()
     private val LEAST: BigInteger = Long.MIN_VALUE.toBigInteger()
     private val PAST: BigInteger = BigInteger.ONE.shiftLeft(ULong.SIZE_BITS)
 
@@ -51,9 +49,9 @@ internal object HeldNumbers {
             val property = record.state?.let { unheld(ClickHouseRows.textOf(it), byProperty) } ?: return@forEach
             throw StorageRefusedException(
                 "The commit ${record.id} is not written to ClickHouse: its state's $property has a number ClickHouse " +
-                    "does not hold, and would change without an error. A decimal has at most " +
-                    "${FlatColumns.DECIMAL_WHOLE_DIGITS} whole and ${FlatColumns.DECIMAL_SCALE} fraction digits there, and " +
-                    "a number without a fraction 64 bits, wherever in the state it is.",
+                    "does not hold, and would change without an error. A decimal is finite there, of at most " +
+                    "${FlatColumns.DECIMAL_WHOLE_DIGITS} whole and ${FlatColumns.DECIMAL_SCALE} fraction digits, and a " +
+                    "number without a fraction has at most 64 bits, wherever in the state it is.",
                 UnheldNumberException(property),
             )
         }
@@ -61,7 +59,8 @@ internal object HeldNumbers {
 
     /** The top-level property of [state] that is, or holds, the first number ClickHouse does not hold; null for none. */
     private fun unheld(state: String, columns: Map<String, FlatColumn>): String? {
-        FACTORY.createParser(ObjectReadContext.empty(), state).use { parser ->
+        // Wow's own: Jackson's default refuses a number of more than 1,000 digits, naming nothing.
+        WowJson.mapper.createParser(state).use { parser ->
             var depth = 0
             var property = ""
             while (true) {
@@ -70,12 +69,25 @@ internal object HeldNumbers {
                     token.isStructStart -> depth++
                     token.isStructEnd -> depth--
                     token == JsonToken.PROPERTY_NAME -> if (depth == 1) property = parser.currentName()
-                    token.isNumeric -> {
-                        val column = columns[property].takeIf { depth == 1 }
-                        if (!parser.isReadable() || column?.holds(parser.decimalValue) == false) return property
-                    }
+                    token.isNumeric && !parser.isReadable() -> return property
+                    depth == 1 && columns[property]?.let { parser.fits(it) } == false -> return property
                 }
             }
+        }
+    }
+
+    /**
+     * Whether [column] is right with the value the parser is at. An exact number's is read from the numbers of the state
+     * alone, so a text would be 0 there: Wow's JSON writes the `NaN` or the infinity of a property of type `Number` as
+     * one. The Manifest bounds what the other columns hold.
+     */
+    private fun JsonParser.fits(column: FlatColumn): Boolean {
+        val token = currentToken()
+        return when {
+            token == JsonToken.VALUE_NULL -> true
+            FlatColumns.BIG_INTEGER in column.type -> token == JsonToken.VALUE_NUMBER_INT
+            FlatColumns.DECIMAL in column.type -> token.isNumeric && FlatColumns.holds(decimalValue)
+            else -> true
         }
     }
 
