@@ -1189,6 +1189,11 @@ export interface DatasetDuplicate {
 }
 
 // @public
+export interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
@@ -1324,7 +1329,7 @@ export function defineDataset(descriptor: QueryModelDescriptor, spec: DefineData
 // @public
 export interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
