@@ -109,18 +109,3 @@ export function filterShapeRefusal(input: unknown): string | undefined {
   }
   return undefined;
 }
-
-/** Why the filters of analysis elements or metrics cannot be read, if so. */
-export function entryFiltersShapeRefusal(
-  ...lists: readonly unknown[]
-): string | undefined {
-  for (const list of lists) {
-    if (!Array.isArray(list)) continue;
-    for (const entry of list as unknown[]) {
-      if (!isRecordObject(entry)) continue;
-      const refused = filterShapeRefusal(entry.filter);
-      if (refused) return refused;
-    }
-  }
-  return undefined;
-}

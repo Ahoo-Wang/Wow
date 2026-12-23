@@ -48,7 +48,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { entryFiltersShapeRefusal } from './filterInputShape.js';
+import { configFiltersRefusal, entryFilterFields } from './filterMembers.js';
 import { blankConditionRefusal, filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '@ahoo-wang/wow-view-engine';
 import { withheldPaths } from './withheldConditions.js';
@@ -117,24 +117,21 @@ function patchAnalysisFields(
       readonly questionChanged: boolean;
     }
   | { readonly ok: false; readonly error: ToolJsonObject } {
-  const shape = entryFiltersShapeRefusal(
-    analysisArg.elements,
-    analysisArg.metrics,
+  const fields = entryFilterFields(
+    def,
+    Array.isArray(analysisArg.elements)
+      ? analysisArg.elements
+      : current.elements,
   );
-  if (shape) return { ok: false, error: toolError('invalid_arguments', shape) };
+  const { elements, metrics } = analysisArg;
+  const unheld = configFiltersRefusal(def, { elements, metrics }, fields);
+  if (unheld)
+    return { ok: false, error: toolError('invalid_arguments', unheld) };
   let nextConfig = current;
   let configChanged = false;
   let questionChanged = false;
 
   if (Array.isArray(analysisArg.elements)) {
-    const preliminaryScope = def.analysis
-      ? analysisScope(def, def.analysis, {
-          elements: analysisArg.elements.filter(
-            (e: unknown): e is { path: string } =>
-              isRecordObject(e) && typeof e.path === 'string',
-          ),
-        })
-      : null;
     const normalizedElements = analysisArg.elements.map(
       (entry: unknown, idx) =>
         isRecordObject(entry) &&
@@ -142,12 +139,7 @@ function patchAnalysisFields(
         entry.filter !== undefined
           ? {
               ...entry,
-              filter: normalizeFilterInput(
-                entry.filter,
-                preliminaryScope?.elements[idx]
-                  ? [...preliminaryScope.elements[idx].fields.values()]
-                  : [],
-              ),
+              filter: normalizeFilterInput(entry.filter, fields.element(idx)),
             }
           : entry,
     );
@@ -167,20 +159,17 @@ function patchAnalysisFields(
     questionChanged = true;
   }
   if (Array.isArray(analysisArg.metrics)) {
-    const metricScope = def.analysis
-      ? analysisScope(def, def.analysis, nextConfig)
-      : null;
-    const metricFields = metricScope
-      ? [...metricScope.fields.values()]
-      : def.fields;
     const normalizedMetrics = analysisArg.metrics.map((entry: unknown) =>
       isRecordObject(entry) && entry.filter !== undefined
-        ? { ...entry, filter: normalizeFilterInput(entry.filter, metricFields) }
+        ? {
+            ...entry,
+            filter: normalizeFilterInput(entry.filter, fields.metrics),
+          }
         : entry,
     );
     for (const entry of normalizedMetrics) {
       const blank = isRecordObject(entry)
-        ? blankConditionRefusal(entry.filter, metricFields, kinds)
+        ? blankConditionRefusal(entry.filter, fields.metrics, kinds)
         : undefined;
       if (blank)
         return { ok: false, error: toolError('invalid_arguments', blank) };

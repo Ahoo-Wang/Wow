@@ -521,6 +521,8 @@ export const analysisMessages = {
   // query; refused, every series is drawn and colours repeat (D42).
   'analysis.split.whole-failed':
     'Could not fold the smaller series into “Other”, so colours repeat: {reason}',
+  'analysis.sort.direction-invalid':
+    'The sort on {alias} reads neither ascending nor descending.',
   'analysis.sort.duplicate': 'The sort already orders by {alias}.',
   'analysis.sort.root-group-first':
     'The sort orders by {alias} ahead of a dimension over the record itself; those dimensions must come first.',

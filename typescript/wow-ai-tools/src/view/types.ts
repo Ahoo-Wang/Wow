@@ -37,6 +37,15 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { RecordActions } from '@ahoo-wang/wow-view-engine';
 import type { ViewRouter } from '@ahoo-wang/wow-view-engine';
+import type {
+  FormSubmitResult,
+  WorkbenchActionRunResult,
+} from './writeResults.js';
+
+export type {
+  FormSubmitResult,
+  WorkbenchActionRunResult,
+} from './writeResults.js';
 
 /** Polymorphic view surface kind tracked by {@link ViewToolRegistry}. */
 export type SurfaceKind = 'record' | 'analysis' | 'dashboard';
@@ -116,31 +125,6 @@ export interface WorkbenchActionRunInput {
   /** Abort signal cancelled on timeout or user abort. */
   readonly signal: AbortSignal;
 }
-
-/** Outcome returned by {@link WorkbenchActionProvider.runAction}. */
-export type WorkbenchActionRunResult =
-  | {
-      readonly ok: true;
-      readonly kind: 'completed';
-      readonly message?: string;
-      readonly succeededKeys?: readonly RecordKey[];
-      readonly failed?: readonly {
-        readonly key: RecordKey;
-        readonly reason: string;
-      }[];
-    }
-  | {
-      readonly ok: true;
-      readonly kind: 'opened_form';
-      readonly formId: string;
-      readonly title: string;
-      readonly message?: string;
-    }
-  | {
-      readonly ok: false;
-      readonly code: 'not_found' | 'disabled' | 'refused' | 'failed';
-      readonly message: string;
-    };
 
 /** Host-provided action adapter exposing custom and declared actions on a record surface. */
 export interface WorkbenchActionProvider {
@@ -445,30 +429,6 @@ export interface FormOptionSearchResult {
   readonly items: readonly FormOptionCandidate[];
   readonly nextCursor: string | null;
 }
-
-/** Structured outcome returned by {@link FormToolHandle.submit}. */
-export type FormSubmitResult =
-  | {
-      readonly ok: true;
-      readonly commandId?: string;
-      readonly aggregateId?: string;
-      readonly message?: string;
-      readonly data?: ToolJsonValue;
-    }
-  | {
-      readonly ok: false;
-      readonly code:
-        | 'validation_failed'
-        | 'conflict'
-        | 'forbidden'
-        | 'not_found'
-        | 'rejected'
-        | 'aborted'
-        | 'failed';
-      readonly message: string;
-      readonly fieldErrors?: Readonly<Record<string, string>>;
-      readonly formErrors?: readonly string[];
-    };
 
 /** Headless handle bridging a command form or action dialog into {@link ViewToolRegistry}. */
 export interface FormToolHandle {

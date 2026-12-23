@@ -109,7 +109,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
         config: {
           type: 'object',
           description:
-            'Partial or complete RecordViewConfig / AnalysisViewConfig (including wow_aggregate visualSuggestion.suggestedAnalysisConfig). Omitted defaults (filter, filterMode: "simple", refresh: { interval: null }, table, sort, limit, chart slots) are filled automatically. filter accepts either a FilterTree ({ op: "and" | "or", children: [{ field, operator, value }] }) or a Wow DSL FilterExpression. On date/datetime fields, values accept DateTimeFilterValue ({ type: "absolute", from, to? } | { type: "relative", amount, unit, direction? } | { type: "preset", preset }) as well as ISO-8601 strings, epoch ms, or [from, to] tuples.',
+            'Partial or complete RecordViewConfig / AnalysisViewConfig (including wow_aggregate visualSuggestion.suggestedAnalysisConfig). Omitted defaults (filter, filterMode: "simple", refresh: { interval: null }, table, sort, limit, chart slots) are filled automatically. filter accepts either a FilterTree ({ op: "and" | "or", children: [{ field, operator, value }] }) or a Wow DSL FilterExpression, and is refused where the view cannot hold it as written: leave timeZone, stringComparison, and the fields and mode of a search out to take the view\'s own. On date/datetime fields, values accept DateTimeFilterValue ({ type: "absolute", from, to? } | { type: "relative", amount, unit, direction? } | { type: "preset", preset }) as well as ISO-8601 strings, epoch ms, or [from, to] tuples.',
         },
         showInWorkbench: {
           type: 'boolean',

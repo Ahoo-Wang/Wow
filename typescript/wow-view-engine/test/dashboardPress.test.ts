@@ -57,6 +57,7 @@ function orders(): DataViewDefinition {
     fields: [
       ...base.fields,
       { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      { name: 'tags', label: 'Tags', kind: 'array' },
     ],
     analysis: {
       count: true,
@@ -67,6 +68,11 @@ function orders(): DataViewDefinition {
           groups: [AggregationGroupType.DATE_HISTOGRAM],
           functions: [],
           dateUnits: [AggregationDateUnit.DAY],
+        },
+        {
+          field: 'tags',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
         },
       ],
     },
@@ -100,6 +106,22 @@ const views: ViewInstance[] = [
       chart: {
         type: 'bar',
         cartesian: { x: 'createdAt', series: [{ metric: 'orders' }] },
+      },
+    }),
+  },
+  {
+    id: 'by-tag',
+    definitionId: 'orders',
+    title: 'By tag',
+    scope: 'shared',
+    revision: '1',
+    config: analysisConfig({
+      groups: [
+        { alias: 'tags', field: 'tags', type: AggregationGroupType.TERMS },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'tags', series: [{ metric: 'orders' }] },
       },
     }),
   },
@@ -284,6 +306,19 @@ describe('cross-filtering (D22 I)', () => {
     expect(runtime.crossFilter('list', { warehouse: 'CN' }).kind).toBe('none');
     expect(runtime.crossFilter('nope', { warehouse: 'CN' }).kind).toBe('none');
     expect(runtime.getSnapshot().filters).toEqual({ values: {} });
+  });
+
+  it('fills an address with nothing for the records without a value, a list’s too', async () => {
+    const { runtime } = await harness(
+      board(
+        view('tags', 'by-tag', { click: { kind: 'url', url: '/t/{{tags}}' } }),
+      ),
+    );
+    const url = async (tags: string | null) =>
+      runtime.destination('tags', { tags });
+
+    expect(await url(null)).toEqual({ to: { kind: 'url', url: '/t/' } });
+    expect(await url('new')).toEqual({ to: { kind: 'url', url: '/t/new' } });
   });
 
   it('holds each panel’s click in force, and none where admission warned', async () => {

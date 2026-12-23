@@ -11,11 +11,12 @@
  * limitations under the License.
  */
 
-import type {
-  AnalysisCapability,
-  AnalysisViewConfig,
-  Issue,
-  IssuePath,
+import {
+  SortDirections,
+  type AnalysisCapability,
+  type AnalysisViewConfig,
+  type Issue,
+  type IssuePath,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import { aliasesOf } from './validateAliases.js';
@@ -51,6 +52,17 @@ export function validateSortAndColumns(
         issue('analysis.sort.duplicate', path, { alias: sort.alias }),
       );
     sorted.add(sort.alias);
+    // A word this engine does not know, or none, is not guessed at: read as
+    // ascending, a top 10 would be the ten smallest groups.
+    if (
+      sort.direction !== SortDirections.ASC &&
+      sort.direction !== SortDirections.DESC
+    )
+      issues.push(
+        issue('analysis.sort.direction-invalid', ['sort', index, 'direction'], {
+          alias: sort.alias,
+        }),
+      );
   });
 
   const seen = new Set<string>();
