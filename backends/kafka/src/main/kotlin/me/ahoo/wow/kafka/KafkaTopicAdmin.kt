@@ -19,10 +19,13 @@ import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.config.TopicConfig
@@ -45,6 +48,7 @@ import kotlin.time.toJavaDuration
  *   null) and the topic [configs] (`retention.ms`, `min.insync.replicas`, ...); a topic that exists already is left
  *   as it is. It then waits, at most [visibleWithin], until every topic can be described, as metadata reaches the
  *   brokers a moment after the controller created it.
+ * - [topicId] and [offsets] read, for [KafkaPartitionedSource], a topic's incarnation and how far its partitions reach.
  * - [durability] reads what a topic's writes survive: its replication factor and its
  *   `min.insync.replicas`, which an `acks=all` producer's acknowledgement rests on.
  *
@@ -166,6 +170,25 @@ class KafkaTopicAdmin(
         } catch (failure: ExecutionException) {
             throw KafkaFailures.translate(failure.cause ?: failure)
         }
+    }
+
+    /**
+     * What each of [partitions] of [topic] holds now, by partition: in two requests to each of their leaders, however
+     * many there are. No call waits for another's, unlike a consumer's.
+     */
+    internal suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+        runInterruptible(dispatcher) {
+            val starts = listed(topic, partitions, OffsetSpec.earliest())
+            // After the starts, which only grow: never an end before its start.
+            val ends = listed(topic, partitions, OffsetSpec.latest())
+            starts.mapValues { (partition, start) -> PartitionOffsets.of(start, ends.getValue(partition)) }
+        }
+
+    private fun listed(topic: String, partitions: Collection<Int>, spec: OffsetSpec): Map<Int, Long> = try {
+        admin.listOffsets(partitions.associate { TopicPartition(topic, it) to spec }).all().get()
+            .entries.associate { (partition, listed) -> partition.partition() to listed.offset() }
+    } catch (failure: ExecutionException) {
+        throw KafkaFailures.translate(failure.cause ?: failure)
     }
 
     override suspend fun create(topics: Map<String, Int>) {

@@ -17,9 +17,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.EntrySource
+import me.ahoo.wow.runtime.subscription.PassedOverMessage
 import me.ahoo.wow.runtime.subscription.RetiredOnly
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import java.util.concurrent.ConcurrentHashMap
@@ -90,7 +91,7 @@ internal class TopicEntries(
         require(partition in 0 until partitions) { "Topic $topic has $partitions partitions." }
 
     override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
-        source.read(topic, partition, after ?: 0L).mapNotNull { entryOf(partition, it) }
+        source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.Beginning -> 0L
@@ -105,6 +106,9 @@ internal class TopicEntries(
     }
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
+
+    override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+        source.offsets(topic, partitions)
 
     /**
      * None: a record names its partition (`wow-partitions`), which no ref alone gives, since the topic's partitions need
@@ -138,14 +142,14 @@ internal class TopicEntries(
         val key = ref.toString()
         return source.read(topic, partition, fromPosition, offsets.end)
             .filter { it.key == key }
-            .mapNotNull { entryOf(partition, it) }
+            .map { entryOf(partition, it) }
             .filter { it.stream.ref == ref && (UndecodableMessage.isUndecodable(it) || it.stream.version >= fromVersion) }
     }
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = null
 
     @Suppress("TooGenericExceptionCaught") // Whatever cannot be decoded is parked, or passed over.
-    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry? {
+    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry {
         // A state event that is no stream (an event stream checks more) cannot be decoded either. One that holds no
         // event, a commit its model retired every event of, stands for its version alone.
         val (record, stream) = try {
@@ -195,22 +199,18 @@ internal class TopicEntries(
         null
     }
 
-    /** The entry of an undecodable [message] when its key names an aggregate; null when it is passed over. */
-    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry? {
+    /** The entry of an undecodable [message]: its aggregate's when its key names one, else a [PassedOverMessage]'s. */
+    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry {
         val ref = UndecodableMessage.refOf(message.key)
         observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
         val at = "offset ${message.offset} of partition $partition of $topic"
+        val position = LogPosition(partition, message.offset + 1)
         if (ref == null) {
             logger.error(failure) { "Passing over $at: it holds no state event this version reads, nor a key." }
-            return null
+            return PassedOverMessage.entryOf(position, message.leaderEpoch)
         }
         logger.error(failure) { "Parking $ref at $at: it holds no state event this version reads." }
-        return UndecodableMessage.entryOf(
-            ref,
-            LogPosition(partition, message.offset + 1),
-            failure,
-            leaderEpoch = message.leaderEpoch,
-        )
+        return UndecodableMessage.entryOf(ref, position, failure, leaderEpoch = message.leaderEpoch)
     }
 
     internal companion object {

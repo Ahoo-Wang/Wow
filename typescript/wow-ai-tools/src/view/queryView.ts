@@ -21,6 +21,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { filterRefusal } from './filterShape.js';
+import { misplacedFilterRefusal, type FilterPlace } from './misplacedFilter.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import {
@@ -38,7 +39,9 @@ import {
   waitFailureError,
   waitForRuntimeQueryOutcome,
 } from './wait.js';
+import { withheldPaths } from './withheldConditions.js';
 import { switchedTitle } from './withheldTitles.js';
+import { withHeldParts } from './withheldToken.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -232,6 +235,23 @@ export interface QueryViewDeps {
   readonly textWords?: TextWords;
 }
 
+/**
+ * The `analysis` of a call with its withheld conditions put back, and the
+ * metrics the view holds: what tells a filter the view shows from a new one.
+ */
+function analysisGiven(
+  binding: RecordSurfaceBinding | AnalysisSurfaceBinding,
+  given: unknown,
+): Pick<FilterPlace, 'given' | 'held'> {
+  if (binding.kind !== 'analysis' || !isRecordObject(given)) return { given };
+  const { runtime } = binding;
+  const { draft } = runtime.getSnapshot();
+  return {
+    given: withHeldParts(given, draft, withheldPaths(runtime.definition)),
+    held: draft.metrics,
+  };
+}
+
 /** Creates the polymorphic `view_query` tool for driving record and analysis views without modifying `scopeFilter`. */
 export function createViewQueryTool(deps: QueryViewDeps): WowTool {
   return {
@@ -267,6 +287,15 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       const { entry } = resolved;
       const binding = entry.binding as
         RecordSurfaceBinding | AnalysisSurfaceBinding;
+      const misplaced = misplacedFilterRefusal(
+        `give the view's filter as the "filter" of the call itself`,
+        [{ name: 'the call', given: args, isRead: true }],
+        [
+          { name: 'record', given: args.record },
+          { name: 'analysis', ...analysisGiven(binding, args.analysis) },
+        ],
+      );
+      if (misplaced) return misplaced;
       const hostWords = deps.registry.getHostContext().textWords;
       const resolver = buildTextResolver(
         binding.textWords ?? deps.textWords,

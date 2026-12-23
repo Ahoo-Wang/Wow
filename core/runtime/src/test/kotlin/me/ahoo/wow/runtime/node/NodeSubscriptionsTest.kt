@@ -125,7 +125,7 @@ class NodeSubscriptionsTest {
             val failing = byName.getValue(SubscriptionId(BANK, FAILING))
             failing.parked.assert().isEqualTo(1)
             failing.partitions.map { it.partition }.assert().isEqualTo((0 until PARTITIONS).toList())
-            failing.partitions.all { it.runs && it.head == sample.heads[RUNS_IN to it.partition] }.assert().isTrue()
+            failing.partitions.all { it.runs && it.head == sample.heads[RUNS_IN to it.partition]!!.end }.assert().isTrue()
             val behind = byName.getValue(SubscriptionId(BANK, SLOW)).partitions.single { it.partition == partition }
             behind.head.assert().isEqualTo(1L)
             behind.lag.assert().isEqualTo(1L)

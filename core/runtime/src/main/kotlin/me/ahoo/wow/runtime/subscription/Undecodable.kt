@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.spi.log.EventRecord
@@ -26,7 +27,8 @@ import me.ahoo.wow.spi.log.LogPosition
  * hands it to the subscriptions as the entry [entryOf] makes, in the aggregate's lane at the message's position; a
  * subscription that takes the aggregate fails on it ([UndecodableEntryException]) and parks the aggregate there, so an
  * operator sees it and decides: retry it once a version reads it, or skip it. A message whose key names no aggregate
- * cannot be parked: its source passes over it, counted ([me.ahoo.wow.spi.observation.ObservedEvent.Undecodable]).
+ * cannot be parked: its source passes over it ([PassedOverMessage]), counted
+ * ([me.ahoo.wow.spi.observation.ObservedEvent.Undecodable]).
  */
 internal class UndecodableMessage(val failure: Throwable) {
     companion object {
@@ -77,6 +79,34 @@ internal class UndecodableMessage(val failure: Throwable) {
 
         private const val UNDECODABLE = "(undecodable)"
     }
+}
+
+/**
+ * An undecodable message whose key names no aggregate, for which nothing can be parked. Its entry stands for its
+ * position alone: every subscription passes over it ([Subscription.takes]), and its checkpoint moves past it as past any
+ * entry it does not take, so that one that has read up to such a message has caught up.
+ */
+internal object PassedOverMessage {
+    /** The entry of such a message at [position]. */
+    fun entryOf(position: LogPosition, leaderEpoch: Int?): SourcedEntry =
+        SourcedEntry(position, STREAM, null, leaderEpoch = leaderEpoch)
+
+    /** Whether [stream] is that of such a message's entry: one comparison of references. */
+    fun isPassedOver(stream: EventStreamRecord): Boolean = stream === STREAM
+
+    private const val PASSED_OVER = "passed-over"
+
+    /** The stream of every such entry: of no aggregate, so of a ref nothing has. */
+    private val STREAM = EventStreamRecord(
+        ref = AggregateType("wow", PASSED_OVER).ref(PASSED_OVER, PASSED_OVER),
+        version = 1,
+        commandId = PASSED_OVER,
+        requestId = PASSED_OVER,
+        commandType = PASSED_OVER,
+        commitTime = 0L,
+        events = listOf(EventRecord("wow.$PASSED_OVER", 1, "{}")),
+        scope = Scope.NONE,
+    )
 }
 
 /**

@@ -461,7 +461,7 @@ shutdown:
 | 信号 | 含义 |
 | --- | --- |
 | CPU | 命令与查询的工作量，适用于处理函数做计算的服务 |
-| `wow.subscription.backlog` | 订阅落后于日志：投影、Saga、Sink |
+| `wow.subscription.backlog` | 订阅落后于它的日志或主题：投影、Saga、Sink、命令摄入 |
 | `wow.command.duration` | 命令的延迟，前提是存储能及时应答 |
 
 `autoscaling.hpa` 创建一个按 CPU（以及你自己的指标）伸缩的 HorizontalPodAutoscaler：
@@ -491,12 +491,14 @@ hpa:
           periodSeconds: 300
 ```
 
-它的行为是每分钟至多增加一个节点，安静十分钟后每五分钟至多减少一个，免得一阵突发让分区来回迁移。装了 [KEDA](https://keda.sh) 时，`autoscaling.keda` 改为经 Prometheus 按积压伸缩；两者互斥。它的 `minReplicas` 至少是 1，和 HPA 的一样：积压是服务自己的 Pod 上报的序列，服务缩到零个节点时就没有积压可以据此扩容，schema 拒绝 0：
+它的行为是每分钟至多增加一个节点，安静十分钟后每五分钟至多减少一个，免得一阵突发让分区来回迁移。装了 [KEDA](https://keda.sh) 时，`autoscaling.keda` 改为经 Prometheus 按积压伸缩；两者互斥。它的 `minReplicas` 至少是 1，和 HPA 的一样：积压是服务自己的 Pod 上报的序列，服务缩到零个节点时就没有积压可以据此扩容，schema 拒绝 0。积压既算服务日志里等着的，也算它读取的主题里等着的，所以只按日志选的阈值可能要再看一看；停在[偏移量缺口](./kafka#reading-other-contexts-streams)上的分区，积压一直算在总和里，增加节点也没有用：
 
 <!-- sample: deploy/helm/wow-service/values.yaml#keda -->
 
 ```yaml
 # A KEDA ScaledObject on the subscriptions' backlog, through Prometheus; needs KEDA installed. Exclusive with hpa.
+# The query sums what the service has yet to handle, of its logs and of the topics it reads. A partition stopped at an
+# offset gap keeps its backlog in the sum, and more nodes do not help it.
 keda:
   enabled: false
   # At least 1, as the HPA's: the only trigger is the backlog the service's own pods report, so nothing would scale
@@ -509,7 +511,7 @@ keda:
     serverAddress: ""
     # sum(wow_subscription_backlog{namespace="<namespace>", pod=~"<name>-[a-z0-9]+-[a-z0-9]{5}"}) when empty.
     query: ""
-    # The backlog per node above which a node is added.
+    # The backlog per node above which a node is added. Look at it again for a service that reads topics.
     threshold: 1000
   behavior:
     scaleUp:

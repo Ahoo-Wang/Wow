@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
 import me.ahoo.wow.runtime.subscription.RunEntry
@@ -106,9 +107,6 @@ internal class SinkSubscription(
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
-    private val stateFingerprint: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        codec.stateSchemaFingerprint(model)
-    }
     private val stateMask: ((JsonNode) -> JsonNode?)? = masks?.state
     private val stateConforms: Boolean =
         stateMask != null && checkNotNull(masks).stateConforms(model.stateType, codec.mapper)
@@ -232,7 +230,7 @@ internal class SinkSubscription(
             commandType = stream.commandType,
             commitTime = stream.commitTime,
             events = payloadsOf(events, entry.imported, view.hasLocalEvents(stream.events)),
-            state = if (includeState) stateOf(view.version, view.state, view.stateEncodedByCodec) else null,
+            state = if (includeState) stateOf(view) else null,
             scope = stream.scope,
             deleted = view.deleted,
             access = access,
@@ -265,15 +263,18 @@ internal class SinkSubscription(
     }
 
     /**
-     * The published state of [text] at [version]: the view's text is the codec's own, written as it is and parsed only
-     * by a sink that reads the tree, unless the type's states are masked, which parses it to mask it. When [fromCodec]
-     * proves [text] came from this node's [codec] for the model's current state class and [stateConforms] proves the
-     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes.
+     * The published state of [view]: its text is the codec's own, written as it is and parsed only by a sink that reads
+     * the tree, unless the type's states are masked, which parses it to mask it. When [SerializedState.stateEncodedByCodec]
+     * proves the text came from this node's [codec] for the model's current state class and [stateConforms] proves the
+     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes. Its fingerprint
+     * tells the fields the state was computed without, as its snapshot's does.
      */
-    private fun stateOf(version: Int, text: String, fromCodec: Boolean): PublishedState {
-        val fingerprint = stateFingerprint
+    private fun stateOf(view: SerializedState): PublishedState {
+        val version = view.version
+        val text = view.state
+        val fingerprint = codec.stateSchemaFingerprint(model, view.leftOut)
         val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text)
-        if (fromCodec && stateConforms) {
+        if (view.stateEncodedByCodec && stateConforms) {
             return PublishedState.ofText(version, fingerprint, text)
         }
         val masked = mask(TREE_READER.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
