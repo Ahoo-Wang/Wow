@@ -148,7 +148,8 @@ private class FieldWalk(private val mapper: JsonMapper) {
      */
     private fun followSubtypes(typed: TypeDeserializer?, type: JavaType, member: AnnotatedMember? = null): Boolean {
         if (typed == null) return true
-        if (typed.typeIdResolver?.javaClass !in NAMES) return false
+        val ids: Class<*> = typed.typeIdResolver?.javaClass ?: return false
+        if (ids !in NAMES) return false
         typed.propertyName?.let(fields::add)
         typed.defaultImpl?.let { meet(mapper.constructType(it)) }
         val config = reading.config
