@@ -50,7 +50,6 @@ import type { CommandManifest } from './manifestTypes.js';
 import {
   CommandFailedError,
   CommandRejectedError,
-  FrameworkErrorCodes,
   WowProblemError,
 } from './problem.js';
 import { sanitizeCause } from './sanitizeError.js';
@@ -702,7 +701,7 @@ export class CommandClient {
  * The result a command was answered with, when it succeeded; else the error
  * that says why it did not, as Kotlin's `HttpCommandClient` settles one: a
  * rejected result rejects with a {@link CommandRejectedError}, a status this
- * client does not know (a newer service's) with a {@link WowProblemError}.
+ * client does not know (a newer service's) as an unknown outcome (#10379).
  */
 function settled<R>(
   result: CommandResult<R>,
@@ -722,14 +721,13 @@ function settled<R>(
     throw new CommandFailedError(result as RefusedResult);
   }
   if (!KNOWN_STATUSES.has(result.status)) {
-    throw new WowProblemError({
-      type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_FAILED}`,
-      title: 'Unknown command status',
-      status: 200,
-      code: FrameworkErrorCodes.COMMAND_FAILED,
-      detail: `The command was answered with the status ${result.status}, which this client does not know: the service is newer than this client, so upgrade it.`,
-      result: result as RefusedResult,
-    });
+    // Not known to have failed: said so, a caller would send it again as a new command.
+    throw unknownOutcome(
+      `The command was answered with the status ${result.status}, which this client does not know, so whether it committed is unknown: the service is newer than this client, so upgrade it.`,
+      requestId,
+      undefined,
+      result as RefusedResult,
+    );
   }
   return result;
 }

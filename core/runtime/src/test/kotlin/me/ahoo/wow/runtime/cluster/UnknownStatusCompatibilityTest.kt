@@ -69,8 +69,8 @@ import kotlin.time.Duration.Companion.seconds
  * - M1: unknown [CommandResult.Status] from a newer owner is never success or terminal failure across all runtime
  *   command sources (`Settlement`, `DerivedCommands`, `CommandIntake`, `ContextTimerFirer`, `ScheduleJobRuntime`,
  *   `SagaCalls`, `WaitState`, `PartitionedRouter`).
- * - M2 & T1: [InProcessCommandClient] answers 502 non-retryable on unknown status with no error and 500 non-retryable
- *   on unknown framework error codes.
+ * - M2 & T1: [InProcessCommandClient] answers `wow.command.unknown` on unknown status with no error and 500
+ *   non-retryable on unknown framework error codes.
  * - T2: unknown forward refusal degrades locally before deadline; forwarded system commands ignore unknown null
  *   members and safely refuse unknown non-null members.
  */
@@ -312,14 +312,18 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
     // --- 2. M2 & T1: InProcessCommandClient unknown status and unknown framework code ---
 
     @Test
-    fun `InProcessCommandClient answers 502 non-retryable on unknown status with no error, matching HttpCommandClient (M2)`() {
+    fun `InProcessCommandClient should say that the outcome is unknown on an unknown status, as HttpCommandClient does (#10379)`() {
         val unknown = unknownStatusResult(Command("c-1", "r-1", accountRef, Deposit(1)))
 
         val settledFailure = assertThrows<WowProblemException> { InProcessCommandClient.settled(unknown) }
-        settledFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        settledFailure.status.assert().isEqualTo(502)
-        settledFailure.retry.assert().isEqualTo(RetryAdvice.NONE)
+        settledFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        settledFailure.status.assert().isEqualTo(503)
+        settledFailure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        settledFailure.message.assert().contains("a peer is newer than this node")
         settledFailure.result.assert().isEqualTo(unknown)
+        // The status the host sets for the code, as the edge answers it.
+        InProcessCommandClient.problemOf(unknown) { code, _ -> 520.takeIf { code == FrameworkCodes.COMMAND_UNKNOWN } }
+            .status.assert().isEqualTo(520)
 
         // Internal problemOf used by DerivedCommands and CommandIntake maps unknown status to wow.command.unknown.
         val internalFailure = InProcessCommandClient.problemOf(unknown, "outcome unknown")

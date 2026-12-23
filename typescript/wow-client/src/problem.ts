@@ -257,7 +257,7 @@ export class WowProblemError extends Error {
  * - a rejected result: a {@link CommandRejectedError}, its `problem` set
  *   where the service answered one, as for a refusal at admission;
  * - a result of a status this client does not know, a newer service's: a
- *   {@link WowProblemError} `wow.command.failed`, not retryable;
+ *   {@link WowProblemError} `wow.command.unknown`, its outcome not known;
  * - any other problem, refused before admission (a body that does not
  *   parse), a technical failure (a busy or closing node, a store or a broker
  *   that is down, a wait that timed out) or a failed result: a

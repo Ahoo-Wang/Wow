@@ -90,8 +90,8 @@ import kotlin.time.Duration.Companion.seconds
  * - Golden raw-JSON shapes for `GET /wow/internal/members`, `GET /wow/node/standby`, `POST /wow/node/activate`.
  * - Unknown `Wow-` headers accepted on the internal port, call routes and peer read routes (while unknown `Wow-Reveal`
  *   value fails closed with 400).
- * - M2: unknown [CommandResult.Status] with no error answered 502 non-retryable (matching `HttpCommandClient`), both
- *   from a forward reply and from a wait signal.
+ * - M2: unknown [CommandResult.Status] with no error answered as `wow.command.unknown` (as `HttpCommandClient` does),
+ *   both from a forward reply and from a wait signal.
  * - T1: unknown framework code answered 500 with `retry: none`.
  * - T3: HTTP 404 from an unknown internal route — forward fails with `unsent = true` (sender runs locally), signal is
  *   dropped without retry, and members lookup moves to the next seed.
@@ -321,7 +321,7 @@ class InternalWireCompatibilityTest {
     // --- 2. M2 & T1: ErrorStatuses and CommandHandler on unknown CommandResult.Status and unknown framework code ---
 
     @Test
-    fun `ErrorStatuses answers 502 non-retryable on unknown status with no error and 500 non-retryable on unknown framework code (M2, T1)`() {
+    fun `ErrorStatuses should say that the outcome is unknown on an unknown status, and answer 500 on an unknown framework code (#10379, T1)`() {
         val statuses = ErrorStatuses(Manifest())
         val ref = AggregateType("bank", "account").ref("t1", "acc-1")
         val unknown = CommandResult(
@@ -336,9 +336,9 @@ class InternalWireCompatibilityTest {
         )
 
         val problem = statuses.problemOf(unknown)
-        problem.status.assert().isEqualTo(HttpStatus.BAD_GATEWAY.value())
-        problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        problem.retry.assert().isEqualTo(RetryAdvice.NONE)
+        problem.status.assert().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE.value())
+        problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        problem.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         problem.result.assert().isEqualTo(unknown)
         problem.version.assert().isNull()
 
@@ -355,7 +355,7 @@ class InternalWireCompatibilityTest {
     }
 
     @Test
-    fun `CommandHandler answers 502 problem+json when a forward reply carries an unknown status with no error (M2)`() {
+    fun `CommandHandler should say that the outcome is unknown when a forward reply carries an unknown status (#10379)`() {
         val executor = Executor(Kernel(InMemoryEventLog()))
         val forwardCoordinator = WaitCoordinator(
             executor,
@@ -395,18 +395,18 @@ class InternalWireCompatibilityTest {
             .header("X-Tenant", TENANT)
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
-            .expectStatus().isEqualTo(502)
+            .expectStatus().isEqualTo(503)
             .expectBody()
             .returnResult()
             .responseBody!!
         val forwardProblem = WowJson.mapper.readTree(forwardBytes)
-        forwardProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        forwardProblem["retry"].asString().assert().isEqualTo("none")
+        forwardProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        forwardProblem["retry"].asString().assert().isEqualTo("same-request")
         forwardProblem["result"]["status"].asString().assert().isEqualTo("unknown")
     }
 
     @Test
-    fun `CommandHandler answers 502 problem+json when a wait signal carries an unknown status with no error (M2)`() {
+    fun `CommandHandler should say that the outcome is unknown when a wait signal carries an unknown status (#10379)`() {
         val executor = Executor(Kernel(InMemoryEventLog()))
         val signalRegistry = WaitRegistry()
         val signalDirectory = object : SubscriptionDirectory {
@@ -461,13 +461,13 @@ class InternalWireCompatibilityTest {
             .header(WowHeaders.WAIT, "handled(audit)")
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
-            .expectStatus().isEqualTo(502)
+            .expectStatus().isEqualTo(503)
             .expectBody()
             .returnResult()
             .responseBody!!
         val signalProblem = WowJson.mapper.readTree(signalBytes)
-        signalProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        signalProblem["retry"].asString().assert().isEqualTo("none")
+        signalProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        signalProblem["retry"].asString().assert().isEqualTo("same-request")
         signalProblem["result"]["status"].asString().assert().isEqualTo("unknown")
     }
 

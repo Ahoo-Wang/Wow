@@ -15,7 +15,6 @@ package me.ahoo.wow.http.problem
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -92,15 +91,15 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
         check(result.status != CommandResult.Status.SUCCEEDED) { "Only a result that did not succeed is a problem." }
         val context = result.ref.type.context
         if (result.status == CommandResult.Status.UNKNOWN) {
-            val status = HttpStatus.BAD_GATEWAY.value()
+            // Not known to have failed: said so, a caller would send the command again as a new one (#10379).
+            val status = status(FrameworkCodes.COMMAND_UNKNOWN, context)
             return Problem(
                 status = status,
-                title = title(FrameworkCodes.COMMAND_FAILED, context, status),
+                title = title(FrameworkCodes.COMMAND_UNKNOWN, context, status),
                 detail = "The command ${result.commandId} on ${result.ref} was answered with a status this node " +
-                    "does not know: a peer is newer than this node, so upgrade it.",
-                code = FrameworkCodes.COMMAND_FAILED,
+                    "does not know, so whether it committed is unknown: a peer is newer than this node, so upgrade it.",
+                code = FrameworkCodes.COMMAND_UNKNOWN,
                 result = result,
-                retry = RetryAdvice.NONE,
             )
         }
         val error = checkNotNull(result.error) { "Only a result that did not succeed is a problem." }
