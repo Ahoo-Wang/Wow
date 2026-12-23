@@ -170,6 +170,7 @@ class DatasetCompilerTest {
                 SourceColumn("first", "SimpleAggregateFunction(any, String)"),
                 SourceColumn("any", "Dynamic"),
                 SourceColumn("either", "Variant(Int64, String)"),
+                SourceColumn("doc", "JSON"),
             ),
             tenant = "tenant",
         )
@@ -180,7 +181,11 @@ class DatasetCompilerTest {
                 DatasetRollup(
                     alias = "r",
                     sourceId = "notes",
-                    groupBy = listOf(DatasetRollupKey("tenant", "r.tenant"), DatasetRollupKey("key", "r.note")),
+                    groupBy = listOf(
+                        DatasetRollupKey("tenant", "r.tenant"),
+                        DatasetRollupKey("key", "r.note"),
+                        DatasetRollupKey("city", "r.doc.city"),
+                    ),
                     metrics = listOf(
                         DatasetRollupMetric("total", DatasetRollupFunction.SUM, "r.b"),
                         DatasetRollupMetric("least", DatasetRollupFunction.MIN, "r.a"),
@@ -222,17 +227,21 @@ class DatasetCompilerTest {
             "not contains(n.note, 'x')" to "(NOT ifNull((position(`n`.`note`, 'x') > 0), 0))",
             // In parentheses, since ClickHouse would deny all that follows a bare NOT.
             "(not (n.note = 'x')) * n.a = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * `n`.`a`) = 1)",
-            "(not (n.note = 'x')) != true" to
-                "(((NOT ifNull((`n`.`note` = 'x'), 0)) != true) OR isNull((NOT ifNull((`n`.`note` = 'x'), 0))))",
+            "(not (n.note = 'x')) != true" to "((NOT ifNull((`n`.`note` = 'x'), 0)) != true)",
             // What is computed, by a call, arithmetic or a comparison, can be null.
-            "lower(n.note) not in ('x')" to "(lower(`n`.`note`) NOT IN ('x') OR isNull(lower(`n`.`note`)))",
-            "lower(n.note) != 'x'" to "((lower(`n`.`note`) != 'x') OR isNull(lower(`n`.`note`)))",
-            "'x' != lower(n.note)" to "(('x' != lower(`n`.`note`)) OR isNull(lower(`n`.`note`)))",
-            "n.b + 1 != 2" to "(((`n`.`b` + 1) != 2) OR isNull((`n`.`b` + 1)))",
-            "(n.b > 1) != true" to "(((`n`.`b` > 1) != true) OR isNull((`n`.`b` > 1)))",
+            "lower(n.note) not in ('x')" to "ifNull(lower(`n`.`note`) NOT IN ('x'), 1)",
+            "lower(n.note) != 'x'" to "ifNull((lower(`n`.`note`) != 'x'), 1)",
+            "'x' != lower(n.note)" to "ifNull(('x' != lower(`n`.`note`)), 1)",
+            "n.b + 1 != 2" to "ifNull(((`n`.`b` + 1) != 2), 1)",
+            "(n.b > 1) != true" to "ifNull(((`n`.`b` > 1) != true), 1)",
+            // Written once at each level, not twice.
+            "((n.b != 1) != 1) != 1" to
+                "ifNull((ifNull((((`n`.`b` != 1) OR isNull(`n`.`b`)) != 1), 1) != 1), 1)",
+            "n.a != -1" to "(`n`.`a` != -(1))",
+            "-n.b != 1" to "ifNull((-(`n`.`b`) != 1), 1)",
             "n.note != lower(n.note)" to
                 "ifNull((`n`.`note` != lower(`n`.`note`)), (isNull(`n`.`note`) != isNull(lower(`n`.`note`))))",
-            "null not in ('x')" to "(NULL NOT IN ('x') OR isNull(NULL))",
+            "null not in ('x')" to "ifNull(NULL NOT IN ('x'), 1)",
             "n.latest != 'x'" to "((`n`.`latest` != 'x') OR isNull(`n`.`latest`))",
             "n.grouped not in ('x')" to "(`n`.`grouped` NOT IN ('x') OR isNull(`n`.`grouped`))",
             "n.any != 'x'" to "((`n`.`any` != 'x') OR isNull(`n`.`any`))",
@@ -240,6 +249,7 @@ class DatasetCompilerTest {
             "n.first != 'x'" to "(`n`.`first` != 'x')",
             // A rollup's key or metric can be null when the column it reads can; a count never is.
             "r.key != 'x'" to "((`r`.`key` != 'x') OR isNull(`r`.`key`))",
+            "r.city != 'x'" to "((`r`.`city` != 'x') OR isNull(`r`.`city`))",
             "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",
             "r.tenant != 'x'" to "(`r`.`tenant` != 'x')",
             "r.least not in (0)" to "`r`.`least` NOT IN (0)",

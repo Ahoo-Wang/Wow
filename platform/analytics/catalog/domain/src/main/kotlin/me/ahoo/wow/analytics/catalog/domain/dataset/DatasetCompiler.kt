@@ -417,7 +417,7 @@ object DatasetCompiler {
         is DatasetExpression.Call -> call(expression, dataset)
 
         // A NOR of one, as the query protocol's: an operand that is null does not hold, so NOT holds for it. In
-        // parentheses, as NOT binds looser than every operator it can be an operand of.
+        // parentheses, as NOT binds looser than a comparison, arithmetic and IS NULL, which it can be an operand of.
         is DatasetExpression.Unary -> if (expression.operator == "NOT") {
             "(NOT ifNull(${expression(expression.operand, dataset)}, 0))"
         } else {
@@ -445,7 +445,7 @@ object DatasetCompiler {
 
     /** The types a null can stand in, a state of an aggregating table's (`SimpleAggregateFunction(f, T)`) by its `T`. */
     private val NULLABLE_TYPE =
-        Regex("^(SimpleAggregateFunction\\(\\w+(\\([^)]*\\))?, ?)?(LowCardinality\\()?(Nullable\\(|Dynamic|Variant\\()")
+        Regex("^(SimpleAggregateFunction\\(\\w+, ?)?(LowCardinality\\()?(Nullable\\(|Dynamic|Variant\\()")
     private val JSON_TYPE = Regex("^(Nullable\\()?(JSON|Object\\()")
 
     /** The text types: `String` and `FixedString`, maybe `Nullable` or `LowCardinality`. */
@@ -516,8 +516,8 @@ object DatasetCompiler {
         val rightNullable = isNullable(expression.right, dataset)
         return when {
             leftNullable && rightNullable -> "ifNull($predicate, (isNull($left) != isNull($right)))"
-            leftNullable -> "($predicate OR isNull($left))"
-            rightNullable -> "($predicate OR isNull($right))"
+            leftNullable -> orNull(expression.left, left, predicate)
+            rightNullable -> orNull(expression.right, right, predicate)
             else -> predicate
         }
     }
@@ -527,18 +527,29 @@ object DatasetCompiler {
 
     /** [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are. */
     private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
-        if (isNullable(operand, dataset)) "($predicate OR isNull(${expression(operand, dataset)}))" else predicate
+        if (isNullable(operand, dataset)) orNull(operand, expression(operand, dataset), predicate) else predicate
+
+    /**
+     * [predicate], which is null where [operand] is and nowhere else, true there. What is computed is written once, not
+     * again as its [sql]: the text would double with each `!=` inside another.
+     */
+    private fun orNull(operand: DatasetExpression, sql: String, predicate: String): String =
+        if (operand is DatasetExpression.Ref) "($predicate OR isNull($sql))" else "ifNull($predicate, 1)"
 
     /**
      * Whether [operand] may be null: any value of a source or a rollup a left join brings in (`join_use_nulls`), a
      * column of a type a null can stand in ([NULLABLE_TYPE]), a value inside a `JSON` column, a rollup's key or
      * metric that reads one of these (a count is never null), and whatever is computed: a call, arithmetic or a
-     * comparison is null where what it reads is, or where the function says so. For one that never is, the `isNull`
-     * this adds is false.
+     * comparison is null where what it reads is, or where the function says so. A `not` and an `is null` never are.
      */
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean {
-        val ref = operand as? DatasetExpression.Ref
-            ?: return operand !is DatasetExpression.Literal || isNullLiteral(operand)
+        val ref = when (operand) {
+            is DatasetExpression.Ref -> operand
+            is DatasetExpression.Literal -> return isNullLiteral(operand)
+            is DatasetExpression.IsNull -> return false
+            is DatasetExpression.Unary -> return operand.operator != "NOT" && isNullable(operand.operand, dataset)
+            else -> return true
+        }
         val unnest = dataset.unnestsByAlias[ref.alias]
         val source = unnest?.rootSourceAlias ?: ref.alias
         if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == source }) return true
