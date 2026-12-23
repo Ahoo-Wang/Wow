@@ -74,6 +74,11 @@ class UpPassedText(val sku: String, @param:JsonUnwrapped note: String) {
     val size: Int = note.length
 }
 
+/** One that is no property either, of a type that requires nothing: its word is written, and set by its own name. */
+class UpPassedNote(val sku: String, @param:JsonUnwrapped note: UpNote) {
+    val word: String? = note.text
+}
+
 data class UpTwoPrefixes(
     val sku: String,
     @get:JsonUnwrapped(prefix = "a_") @param:JsonUnwrapped(prefix = "b_") val home: UpHome,
@@ -83,6 +88,52 @@ data class UpOffForParameter(
     val sku: String,
     @get:JsonUnwrapped @param:JsonUnwrapped(enabled = false) val home: UpHome,
 )
+
+// Read through a builder, whose own marks say where.
+
+@JsonDeserialize(builder = UpBuilt.Builder::class)
+class UpBuilt(val sku: String, @get:JsonUnwrapped val home: UpHome) {
+    class Builder {
+        private var sku = ""
+        private var home = UpHome("", "")
+
+        fun withSku(sku: String) = apply { this.sku = sku }
+
+        @JsonUnwrapped
+        fun withHome(home: UpHome) = apply { this.home = home }
+
+        fun build() = UpBuilt(sku, home)
+    }
+}
+
+@JsonDeserialize(builder = UpBuiltByName.Builder::class)
+class UpBuiltByName(val sku: String, @get:JsonUnwrapped val home: UpHome) {
+    class Builder {
+        private var sku = ""
+        private var home = UpHome("", "")
+
+        fun withSku(sku: String) = apply { this.sku = sku }
+
+        fun withHome(home: UpHome) = apply { this.home = home }
+
+        fun build() = UpBuiltByName(sku, home)
+    }
+}
+
+@JsonDeserialize(builder = UpBuiltInPlace.Builder::class)
+class UpBuiltInPlace(val sku: String, val home: UpHome) {
+    class Builder {
+        private var sku = ""
+        private var home = UpHome("", "")
+
+        fun withSku(sku: String) = apply { this.sku = sku }
+
+        @JsonUnwrapped
+        fun withHome(home: UpHome) = apply { this.home = home }
+
+        fun build() = UpBuiltInPlace(sku, home)
+    }
+}
 
 // Of a kind Jackson does not unwrap: written under its name, and given to no marked parameter.
 

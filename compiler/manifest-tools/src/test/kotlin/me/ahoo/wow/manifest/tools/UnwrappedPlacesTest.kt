@@ -26,11 +26,11 @@ import java.util.Optional
 
 /**
  * A member marked `@JsonUnwrapped` is written in one place and read in another where its mark, its kind or a reader or
- * a writer of its own makes the two sides differ, and its value is lost (#10530). Each row holds the build's answer, for
- * a state, an event and a command, to the round trip of its values themselves.
+ * a writer of its own makes the two sides differ, and its value is lost (#10530). Each row holds the build's answer,
+ * for a state, an event and a command, to the round trip of its values themselves.
  */
 class UnwrappedPlacesTest {
-    /** Payloads of one class, a given value and an absent one where it takes both, whose marked [member] is in question. */
+    /** Payloads of one class, a given value and an absent one where it takes both, of the marked [member]. */
     class Row(
         val member: String,
         val comesBack: Boolean?,
@@ -65,7 +65,8 @@ class UnwrappedPlacesTest {
             if (comesBack) {
                 refusal.assert().isNull()
             } else {
-                refusal.assert().isNotNull().contains("writes in one place and reads in another", "(${row.member}): written")
+                refusal.assert().isNotNull()
+                    .contains("writes in one place and reads in another", "(${row.member}): written")
             }
         }
     }
@@ -73,11 +74,12 @@ class UnwrappedPlacesTest {
     @Test
     fun `the refusal says where it is written, where it is read and the ways out`() {
         refusalOf(eventFragment(UpParameter::class.java)).assert().isNotNull()
-            .contains("written under its name, read in its owner's place by the constructor and under its name after it")
-            .contains("@JsonUnwrapped with no use-site target, or @field:", "Leave it off what is not unwrapped")
+            .contains("written under its name")
+            .contains("read in its owner's place by the constructor and under its name after it")
+            .contains("Under its name: leave the mark off", "@JsonUnwrapped with no use-site target, or @field:")
         refusalOf(eventFragment(UpNullableOwnReader::class.java)).assert().isNotNull()
             .contains("written in its owner's place, read nowhere by the constructor and under its name after it")
-            .contains("unwrappingSerializer, unwrappingDeserializer")
+            .contains("In its owner's place: mark what reads it the same way", "(unwrappingDeserializer)")
         refusalOf(eventFragment(UpTwoPrefixes::class.java)).assert().isNotNull()
             .contains("written in its owner's place, each name as a_*")
             .contains("each name as b_*")
@@ -119,6 +121,8 @@ class UnwrappedPlacesTest {
             lost(UpPassedText("s", "t"), "note"),
             lost(UpTwoPrefixes("s", home), "home"),
             lost(UpOffForParameter("s", home), "home"),
+            lost(UpBuiltByName("s", home), "home"),
+            lost(UpBuiltInPlace("s", home), "home"),
             lost(UpDeep("i", listOf(mapOf("k" to UpParameter("s", home)))), "home", holder = UpParameter::class.java),
         )
 
@@ -159,6 +163,8 @@ class UnwrappedPlacesTest {
             kept(UpGetter("s", home)),
             kept(UpVar("s").also { it.note = note }),
             kept(UpOptionalParameter("s", note)),
+            kept(UpPassedNote("s", note)),
+            kept(UpBuilt("s", home)),
             kept(UpNullableText("s", "t"), UpNullableText("s", null), declared = listOf(UpNullableText::class.java)),
             kept(UpGetterText("s", "t"), declared = listOf(UpGetterText::class.java)),
             kept(UpComputed("s")),

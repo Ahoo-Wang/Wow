@@ -14,8 +14,10 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
+import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
 import tools.jackson.databind.deser.impl.UnwrappedPropertyHandler
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedParameter
@@ -43,38 +45,63 @@ internal class UnwrappedPlaces(reader: JsonMapper) {
 
     /** The marked members of [type] that do not read back, by name, each with where it is written and read. */
     fun apart(type: JavaType): Map<String, String> {
-        // Jackson makes a property of its own of a parameter that carries the mark itself, beside the member's.
-        val marked = attempt { reading.introspectBeanDescription(type).findProperties() }.orEmpty()
-            .groupBy { it.internalName }.filterValues { it.flatMap(::membersOf).any { member -> transformerOf(member) != null } }
-        if (marked.isEmpty()) return emptyMap()
+        val own = propertiesOf { reading.introspectBeanDescription(type) }
+        val writes = propertiesOf { writing.introspectBeanDescription(type) }
         val deserializer = attempt { reading.findRootValueDeserializer(type) } as? BeanDeserializerBase
+        // A builder's marks are those of its own methods, whatever the class it builds is marked with.
+        val reads = if (deserializer !is BuilderBasedDeserializer) own else propertiesOf {
+            reading.introspectBeanDescriptionForBuilder(deserializer.valueType, reading.introspectBeanDescription(type))
+        }
+        val marked = (writes + reads).filter { membersOf(it).any { member -> transformerOf(member) != null } }
+            .mapTo(LinkedHashSet()) { it.internalName }
+        if (marked.isEmpty()) return emptyMap()
         val serializer = attempt { writing.findValueSerializer(type) } as? BeanSerializerBase
         if (deserializer == null || serializer == null) return emptyMap()
-        val writes = writing.introspectBeanDescription(type).findProperties()
         val writers = serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
             .associateBy { WrittenModelWalkHelpers.definitionOf(it, writes)?.internalName }
-        val reads = Reads(deserializer)
-        return marked.mapNotNull { (name, member) ->
-            val read = reads.placesOf(member)
+        val places = Reads(deserializer)
+        return marked.map { name ->
             val writer = writers[name]
-            val written = if (writer == null) NOWHERE else writtenOf(writer)
-            val lost = when {
-                // Nothing reads it back, or a type id keeps Jackson from writing any value of it.
-                read.isEmpty() || writer?.typeSerializer != null -> false
-                // A parameter that is no property: another may write what it reads. A write-only one is written apart.
-                writer == null -> member.none { it.hasField() || it.hasGetter() } && !readsBack(type)
-                written !in read || writer.type.isReferenceType && written != UNDER_ITS_NAME -> true
-                else -> read.any { it != written } && !readsBack(type, name, writer)
-            }
-            if (lost) name to "written $written, read ${whereRead(written, read)}" else null
-        }.toMap()
+            Member(
+                name,
+                writer,
+                written = if (writer == null) NOWHERE else writtenOf(writer),
+                // Jackson makes a property of its own of a parameter that carries the mark itself, beside the member's.
+                read = places.placesOf(reads.filter { it.internalName == name }),
+                held = own.any { it.internalName == name && (it.hasField() || it.hasGetter()) },
+            )
+        }.filter { isLost(type, it) }.associate { it.name to it.where }
     }
 
-    private fun whereRead(written: String, read: List<String>): String = when {
-        read.first() != read.last() -> "${read.first()} by the constructor and ${read.last()} after it"
-        // Only a reference is told of then: an empty one is written as nothing.
-        read.first() == written && written != NOWHERE -> "there as a value where it is empty"
-        else -> read.first()
+    private fun propertiesOf(description: () -> BeanDescription): List<BeanPropertyDefinition> =
+        attempt { description().findProperties() }.orEmpty()
+
+    /** A marked member: its [writer], where its value is [written] and [read], and whether its class [held] it. */
+    private class Member(
+        val name: String,
+        val writer: BeanPropertyWriter?,
+        val written: String,
+        val read: List<String>,
+        val held: Boolean,
+    ) {
+        val where: String get() = "written $written, read " + when {
+            read.first() != read.last() -> "${read.first()} by the constructor and ${read.last()} after it"
+            // Only a reference is told of then: an empty one is written as nothing.
+            read.first() == written && written != NOWHERE -> "there as a value where it is empty"
+            else -> read.first()
+        }
+    }
+
+    private fun isLost(type: JavaType, member: Member): Boolean = when {
+        // Nothing reads it back.
+        member.read.isEmpty() -> false
+        // A parameter that is no property: another may write what it reads. A write-only one is another rule's.
+        member.writer == null -> !member.held && !readsBack(type)
+        // Jackson writes no value of it beside a type id, and says so.
+        member.writer.typeSerializer != null -> false
+        member.written !in member.read -> true
+        member.writer.type.isReferenceType && member.written != UNDER_ITS_NAME -> true
+        else -> member.read.any { it != member.written } && !readsBack(type, member.name, member.writer)
     }
 
     /** Where [writer] writes its value. */
@@ -119,7 +146,7 @@ internal class UnwrappedPlaces(reader: JsonMapper) {
         return if (name == "*") "in its owner's place" else "in its owner's place, each name as $name"
     }
 
-    /** Whether the value given as the constructor's parameter [name] comes back in an instance of [type] the build makes. */
+    /** Whether the value given as the parameter [name] comes back in an instance of [type] the build makes. */
     private fun readsBack(type: JavaType, name: String, writer: BeanPropertyWriter): Boolean =
         StateSnapshotProbe.roundTripsGiven(type, name, writer::get) == true
 
@@ -135,10 +162,13 @@ internal class UnwrappedPlaces(reader: JsonMapper) {
         fun problem(apart: List<String>): String =
             "Members marked @JsonUnwrapped that Wow's JSON writes in one place and reads in another: " +
                 "${apart.joinToString("; ")}. Such a value fails to read, or is not there, whatever schema is " +
-                "declared. Put the mark on the field or the getter as well as on a constructor's parameter " +
-                "(@JsonUnwrapped with no use-site target, or @field:). Leave it off what is not unwrapped: text, a " +
-                "number, a list, a map, an Optional. Where a serializer or a deserializer of its own writes or reads " +
-                "the value, give it its unwrapping form (unwrappingSerializer, unwrappingDeserializer), or leave the " +
-                "mark off."
+                "declared. Have both sides agree, by where it is written, since that is where stored ones are. Under " +
+                "its name: leave the mark off, or, with nothing stored yet, mark the field or the getter as well as " +
+                "the constructor's parameter (@JsonUnwrapped with no use-site target, or @field:) and give a " +
+                "serializer of its own its unwrapping form (unwrappingSerializer); text, a number, a list or a map " +
+                "is never unwrapped. In its owner's place: mark what reads it the same way, prefix and suffix too, " +
+                "and give a deserializer of its own its unwrapping form (unwrappingDeserializer), or give the class " +
+                "that holds it a reader of its own; instead of an Optional, hold what it refers to. Nowhere: take " +
+                "the names it reads as parameters of their own."
     }
 }
