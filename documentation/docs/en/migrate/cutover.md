@@ -271,7 +271,7 @@ A 9.x service that consumes no other service's events, sends no other service co
 
 2. **Take and verify the backup** of the 9.x stores.
 3. **Import:** `check`, then `import`.
-4. **Gate:** `compare` shows only the signed-off kinds of difference, and no unexplained unresolved key or execution. Otherwise stop here and restart 9.x: V10 has written nothing.
+4. **Gate:** `compare` shows only the signed-off kinds of difference, and no unexplained unresolved key or execution. Otherwise stop here and restart 9.x: V10 has written nothing. The next window runs these steps again over the same target and checkpoint: `import` brings in the streams 9.x committed since. It does not walk the reserved keys and the unresolved executions again: when `compare` names some that changed, run `import --restart`.
 5. **Prepare the read side:** `snapshot`.
 6. **Start the V10 services** and probe the critical paths: a command on a migrated aggregate, a read, a query, a subscription, the parked entries.
 7. **Move the external consumers** of the 9.x bus to V10's published streams.

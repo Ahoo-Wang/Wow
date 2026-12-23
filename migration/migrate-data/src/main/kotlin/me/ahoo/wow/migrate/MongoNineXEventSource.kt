@@ -436,6 +436,9 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         )
     }
 
+    override fun changedSince(aggregate: NineXAggregate, from: Long, excludes: (NineXAggregateId) -> Boolean) =
+        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excludes)
+
     override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? = collectionOf(aggregate)
         .find(Filters.eq(CONTEXT_NAME, aggregate.context))
         .sort(Sorts.descending(CREATE_TIME, ID))

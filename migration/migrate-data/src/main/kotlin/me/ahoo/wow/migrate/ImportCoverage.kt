@@ -84,7 +84,8 @@ internal data class CoverageReport(
  * Its position is kept in its own checkpoint ([CoverageCheckpoint]) when nothing is missing, so the
  * next check reads only what 9.x committed since, less the look-back: the cut-over's `compare` costs what the dual
  * run's writes cost since the last one. A check that finds a stream missing reads the same streams again next time.
- * An aggregate the tail never followed is not checked: its full import, the final pass then, walked every stream.
+ * An aggregate the tail never followed is checked up to the last stream 9.x holds, in one read of the store that needs
+ * no index, and keeps no position: 9.x may have served on or again after its full import (#10402).
  */
 internal class ImportCoverage(
     private val source: NineXEventSource,
@@ -99,7 +100,7 @@ internal class ImportCoverage(
     suspend fun check(aggregate: NineXAggregate): CoverageReport {
         val checkpoint = checkpoints.load().of(aggregate)
         val tailedTo = checkpoint?.tailedTo
-            ?: return CoverageReport(aggregate, unchecked = "the tail never followed it").also { report(it.render()) }
+            ?: return checkToEnd(aggregate, checkNotNull(checkpoint) { "compare needs the import first" }.startedAt)
         val checked = checkpoints.load().coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
         val from = (checked ?: checkpoint.startedAt) - options.lookbackMillis
         val to = tailedTo - options.marginMillis
@@ -118,6 +119,22 @@ internal class ImportCoverage(
             from,
             to,
             streams,
+            latest.size.toLong(),
+            missing.size.toLong(),
+        ).also { report(it.render()) }
+    }
+
+    /** Checks that the log holds every stream 9.x committed to [aggregate] since [startedAt], less the look-back. */
+    private suspend fun checkToEnd(aggregate: NineXAggregate, startedAt: Long): CoverageReport {
+        val from = startedAt - options.lookbackMillis
+        val changed = blocking { source.changedSince(aggregate, from) { plan.excludes(aggregate, it.id) } }.values
+        val latest = changed.map { it.latest }
+        val missing = checkLatest(aggregate, logOf(plan.of(aggregate).target.context), from, latest)
+        return CoverageReport(
+            aggregate,
+            from,
+            maxOf(from, latest.maxOfOrNull { it.createTime } ?: from),
+            changed.sumOf { it.streams },
             latest.size.toLong(),
             missing.size.toLong(),
         ).also { report(it.render()) }

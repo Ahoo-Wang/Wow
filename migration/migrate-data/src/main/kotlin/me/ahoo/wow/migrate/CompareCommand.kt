@@ -209,8 +209,9 @@ internal class CompareCommand(
         if (missing.isNotEmpty()) {
             out.println(
                 "Comparison done: ${missing.sumOf { it.missing }} instances of ${missing.map { it.aggregate }} miss " +
-                    "the latest stream 9.x committed to them since the import: before the cut-over, import them with " +
-                    "one tail --once whose lookbackMillis reaches back to the earliest MISSING, or import $RESTART.",
+                    "the latest stream 9.x committed to them since the import: before the cut-over, import them, " +
+                    "with import where the tail never ran, else with one tail --once whose lookbackMillis reaches " +
+                    "back to the earliest MISSING, or import $RESTART.",
             )
         }
     }

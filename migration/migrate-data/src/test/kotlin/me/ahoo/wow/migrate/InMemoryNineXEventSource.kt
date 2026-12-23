@@ -112,6 +112,16 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         .sortedWith(compareBy({ it.createTime }, { it.id }))
         .take(limit)
 
+    override fun changedSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        excludes: (NineXAggregateId) -> Boolean,
+    ): Map<NineXAggregateId, NineXChange> = streams.filter { it.aggregate == aggregate && it.createTime >= from }
+        .groupBy { it.aggregateId }.filterKeys { !excludes(it) }.mapValues { (_, held) ->
+            val latest = LatestStream(held.maxBy { it.version })
+            NineXChange(held.minOf { it.version }, held.size.toLong(), latest)
+        }
+
     override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? =
         streams.filter { it.aggregate == aggregate }.map { it.position }.maxWithOrNull(BY_COMMIT)
 

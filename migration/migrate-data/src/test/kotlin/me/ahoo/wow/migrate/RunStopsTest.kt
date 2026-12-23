@@ -172,13 +172,14 @@ internal class RunStopsTest : MigrateDataFixtures() {
         return config
     }
 
-    /** A comparison completed, then two instances 9.x committed since: a comparison again of two pages. */
+    /** A comparison completed, then two instances 9.x committed since, imported too: a comparison again of two pages. */
     private fun comparedThenChanged(): String {
         val config = imported()
         run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         val now = System.currentTimeMillis()
         committed("0VZchanged0001", 1, now)
         committed("0VZchanged0002", 1, now)
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         val snapshots = nineXSnapshots
         nineXSnapshots = object : NineXSnapshotSource by snapshots {
             override fun snapshot(aggregate: NineXAggregate, aggregateId: String): NineXSnapshot? {

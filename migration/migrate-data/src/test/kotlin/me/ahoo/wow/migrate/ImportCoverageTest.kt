@@ -147,12 +147,12 @@ class ImportCoverageTest {
     }
 
     @Test
-    fun `an excluded instance, the margin, and an aggregate the tail never followed are not checked`() = runTest {
+    fun `an excluded instance and the margin are not checked, and to the end where the tail never ran`() = runTest {
         importer().importAll(order)
         coverage().check(order).also {
             it.passed.assert().isTrue()
-            it.render().assert()
-                .isEqualTo("example-service.order imported streams not checked: the tail never followed it")
+            // Neither of its two streams was committed since the import started, less the look-back.
+            it.streams.assert().isEqualTo(0)
         }
         streams.drop(2).forEach(source::add)
         importer().tailOnce(order)
