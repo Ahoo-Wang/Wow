@@ -34,10 +34,10 @@ import kotlin.time.Duration.Companion.seconds
  * the subscription lost, a gap for the transport to stop at, whether it had handled any or not: only a partition
  * without a checkpoint is asked for here, and a checkpoint of 0 is one like any other.
  *
- * An offset that cannot be read within [READ_WITHIN], a partition without a leader say, does not hold the partition's
- * start up: an intake's is started with its log's, whose commands and subscriptions do not wait for a broker. The
- * subscription then starts at 0, as on a topic that lost nothing. Should the partition have lost its first records after
- * all, its read stops there as at a gap: too early, never past a record unseen.
+ * When that offset cannot be read within [READ_WITHIN], for want of a leader say, the subscription starts at 0, and a
+ * warning says so: a start that failed instead would release the partition, and an intake's is its log's, whose
+ * commands and subscriptions do not wait for a broker. A partition that lost its first records then stops at a gap,
+ * for an operator to see, rather than have the loss pass.
  */
 internal class TopicBeginnings(
     private val topic: String,
@@ -52,9 +52,9 @@ internal class TopicBeginnings(
         val start = firstRetainedIn(partition) ?: return 0L
         if (start > 0L && told.add(partition)) {
             logger.warn {
-                "Partition $partition of $topic is read from offset $start, the first it still retains: the records " +
-                    "before it were deleted before this service first read the partition. It starts from the " +
-                    "beginning, so this is no offset gap."
+                "Partition $partition of $topic is read from offset $start, the first it still retains, by the " +
+                    "subscriptions that start from its beginning: the records before it were deleted before they " +
+                    "first read it, which is no offset gap."
             }
             observer.observed(TrimmedStart(topic, partition, start))
         }
@@ -87,7 +87,10 @@ internal class TopicBeginnings(
     companion object {
         private val logger = KotlinLogging.logger {}
 
-        /** How long a partition's start waits for its offsets: longer than a broker's fail-over usually takes. */
+        /**
+         * How long a partition's start waits for its first offset: past Kafka's fail-over of a lost broker (its session
+         * lasts 9 seconds by default), and well within the reconcile timeout that fences the partition's lease group.
+         */
         val READ_WITHIN: Duration = 10.seconds
     }
 }
