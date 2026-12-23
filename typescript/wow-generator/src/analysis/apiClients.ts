@@ -351,7 +351,7 @@ class ApiClientAnalysis {
         resolveReferenceModelInfo(eventStreamSchema);
         const schema = extractSchema(
           eventStreamSchema,
-          this.document.components ?? {},
+          this.document.components!,
         );
         if (schema && isArray(schema) && isReference(schema.items)) {
           const modelInfo = resolveReferenceModelInfo(

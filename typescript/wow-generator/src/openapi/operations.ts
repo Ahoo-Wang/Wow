@@ -71,7 +71,7 @@ function mergeParameters(
   const parameters = new Map<string, Parameter | Reference>();
   for (const parameter of [...inherited, ...own]) {
     const resolved = isReference(parameter)
-      ? extractParameter(parameter, components ?? {})
+      ? components && extractParameter(parameter, components)
       : parameter;
     const key = resolved
       ? `${resolved.in}:${resolved.name}`
