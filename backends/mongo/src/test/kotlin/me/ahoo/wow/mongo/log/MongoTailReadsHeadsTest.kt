@@ -351,34 +351,53 @@ class MongoTailReadsHeadsTest {
     }
 
     @Test
-    fun `concurrent headsOf calls for the same partition set coalesce into one sweep`() {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
+    fun `headsOf starting after leader entered readCounters runs a fresh wave and coalesces later arrivals`() {
+        val wave1Entered = CountDownLatch(1)
+        val wave2Queued = CountDownLatch(1)
+        val wave2FollowerJoined = CountDownLatch(1)
+        val releaseWave1 = CountDownLatch(1)
+        val counterCalls = java.util.concurrent.atomic.AtomicInteger()
         val harness = Harness(
             count = 1,
             onCounterFind = {
-                entered.countDown()
-                release.await(5, TimeUnit.SECONDS).assert().isTrue()
+                if (counterCalls.incrementAndGet() == 1) {
+                    wave1Entered.countDown()
+                    releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
+                }
             },
         )
+        harness.reads.activePartitions.onWaveQueued = { wave2Queued.countDown() }
+        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
+        // Wave 1 sees head 10; commit 15 happens while wave 1 is in flight -> wave 2 must run fresh and see 15!
         harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
+        harness.registryResponses.add(emptyList())
         harness.registryResponses.add(emptyList())
         harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
+        )
 
-        val executor = Executors.newFixedThreadPool(2)
+        val executor = Executors.newFixedThreadPool(3)
         try {
             val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            // Second arrives after wave 1 entered readCounters -> queues wave 2 rather than joining stale wave 1.
             val second = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            Thread.sleep(30)
-            release.countDown()
+            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
+            // Third arrives while wave 2 has not started yet -> coalesces into wave 2.
+            val third = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            releaseWave1.countDown()
             first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
-            second.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
+            second.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
+            third.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
         } finally {
             executor.shutdownNow()
         }
-        harness.counterFinds.assert().hasSize(1)
+        // Exactly 2 sweeps for 3 concurrent callers: wave 2 ran fresh (linearizable) and coalesced second + third.
+        harness.counterFinds.assert().hasSize(2)
         harness.distinctCalls.assert().hasSize(1)
     }
 
@@ -417,33 +436,102 @@ class MongoTailReadsHeadsTest {
 
     @Test
     fun `leader interruption during coalesced headsOf lets uncancelled waiter recompute and succeed`() {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
+        val wave1Entered = CountDownLatch(1)
+        val wave2Queued = CountDownLatch(1)
+        val wave2FollowerJoined = CountDownLatch(1)
+        val releaseWave1 = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val harness = Harness(
+            count = 1,
+            onCounterFind = {
+                when (calls.incrementAndGet()) {
+                    1 -> {
+                        wave1Entered.countDown()
+                        releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    }
+                    2 -> throw MongoInterruptedException("leader timed out", InterruptedException("timeout"))
+                }
+            },
+        )
+        harness.reads.activePartitions.onWaveQueued = { wave2Queued.countDown() }
+        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
+        harness.registryResponses.add(emptyList())
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
+        )
+
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val wave2Leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val wave2Waiter = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            releaseWave1.countDown()
+            first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
+            runCatching { wave2Leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
+            wave2Waiter.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
+        } finally {
+            executor.shutdownNow()
+        }
+        calls.get().assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `interrupting wave2 leader while waiting for wave1 fails leader and lets follower recover`() {
+        val wave1Entered = CountDownLatch(1)
+        val wave2Queued = CountDownLatch(1)
+        val wave2FollowerJoined = CountDownLatch(1)
+        val releaseWave1 = CountDownLatch(1)
+        val leaderThread = java.util.concurrent.atomic.AtomicReference<Thread>()
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val harness = Harness(
             count = 1,
             onCounterFind = {
                 if (calls.incrementAndGet() == 1) {
-                    entered.countDown()
-                    release.await(5, TimeUnit.SECONDS).assert().isTrue()
-                    throw MongoInterruptedException("leader timed out", InterruptedException("timeout"))
+                    wave1Entered.countDown()
+                    releaseWave1.await(5, TimeUnit.SECONDS).assert().isTrue()
                 }
             },
         )
+        harness.reads.activePartitions.onWaveQueued = {
+            leaderThread.set(Thread.currentThread())
+            wave2Queued.countDown()
+        }
+        harness.reads.activePartitions.onFollowerJoined = { wave2FollowerJoined.countDown() }
         harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 15L))
+        harness.registryResponses.add(emptyList())
         harness.registryResponses.add(emptyList())
         harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)),
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 15L)),
+        )
 
-        val executor = Executors.newFixedThreadPool(2)
+        val executor = Executors.newFixedThreadPool(3)
         try {
-            val leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
-            val waiter = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
-            Thread.sleep(30)
-            release.countDown()
-            runCatching { leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
-            waiter.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
+            val first = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave1Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val wave2Leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave2Queued.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val wave2Follower = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            wave2FollowerJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val target = checkNotNull(leaderThread.get())
+            while (target.state != Thread.State.WAITING) {
+                Thread.onSpinWait()
+            }
+            target.interrupt()
+            runCatching { wave2Leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
+            releaseWave1.countDown()
+            first.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
+            wave2Follower.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 15L))
         } finally {
             executor.shutdownNow()
         }

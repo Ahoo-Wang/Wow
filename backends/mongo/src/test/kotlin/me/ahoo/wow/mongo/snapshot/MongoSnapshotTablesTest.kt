@@ -204,7 +204,7 @@ class MongoSnapshotTablesTest {
     }
 
     @Test
-    fun `checked caches listIndexes with progressive TTL, invalidates on error or generation change, and detects drops`() {
+    fun `checked caches listIndexes with progressive TTL, resets on generation change, and detects drops after TTL`() {
         val time = TestTimeSource()
         val db = database(
             records = listOf(
@@ -260,12 +260,12 @@ class MongoSnapshotTablesTest {
         registry.checked(STRUCTURE)!!.removed.assert().isFalse()
         verify(exactly = 3) { collection.listIndexes() }
 
-        // Generation change bypasses cache immediately.
+        // Generation change bypasses cache immediately (resets streak to 1 -> 5s TTL).
         registry.checked(STRUCTURE)!!.generation.assert().isEqualTo(2)
         verify(exactly = 4) { collection.listIndexes() }
 
-        // Invalidation bypasses cache immediately and detects a dropped owner index.
-        registry.invalidateIndexCheck(STRUCTURE)
+        // After verification window elapses, re-checks listIndexes and detects a dropped owner index.
+        time += 6.seconds
         registry.checked(STRUCTURE)!!.removed.assert().isTrue()
         verify(exactly = 5) { collection.listIndexes() }
     }

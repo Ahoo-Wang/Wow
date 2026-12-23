@@ -31,6 +31,7 @@ internal class SnapshotStatements(
     private val delegate: ClickHouseStatements,
     private val database: String,
     private val names: Set<String>,
+    private val includeColumns: Boolean = true,
 ) : ClickHouseStatements {
     private var snapshotLoaded = false
     private var metadata: DatabaseMetadata? = null
@@ -46,7 +47,7 @@ internal class SnapshotStatements(
 
     private suspend fun snapshot(): DatabaseMetadata? {
         if (!snapshotLoaded) {
-            metadata = delegate.snapshot(database, names)
+            metadata = delegate.snapshot(database, names, includeColumns)
             snapshotLoaded = true
         }
         return metadata
@@ -80,7 +81,7 @@ internal class SnapshotStatements(
     ): Boolean = delegate.catalogAlreadyDescribed(database, expected)
 
     override suspend fun columns(database: String, name: String): List<ClickHouseColumn> {
-        if (database == this.database && name in names) {
+        if (includeColumns && database == this.database && name in names) {
             snapshot()?.let { return it.columns[name].orEmpty() }
         }
         val key = database to name

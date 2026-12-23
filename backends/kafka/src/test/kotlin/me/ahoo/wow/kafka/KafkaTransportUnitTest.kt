@@ -641,7 +641,7 @@ class KafkaTransportUnitTest {
         )
         val reader = checkNotNull(leavingShared.join(0, 0L))
         withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForLeave.await() } }
-        delay(20)
+        eventually { leavingShared.isBackingOff() }
         withTimeout(1.seconds) { leavingShared.leave(reader) }
         leavingMock.closed().assert().isTrue()
         leavingShared.close()
@@ -664,7 +664,7 @@ class KafkaTransportUnitTest {
         )
         checkNotNull(closingShared.join(0, 0L))
         withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForClose.await() } }
-        delay(20)
+        eventually { closingShared.isBackingOff() }
         withTimeout(1.seconds) { runInterruptible(Dispatchers.IO) { closingShared.close() } }
         closingMock.closed().assert().isTrue()
     }
@@ -695,8 +695,7 @@ class KafkaTransportUnitTest {
             val first = async(Dispatchers.Default) { source.offsets(topic, 0) }
             withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { firstStarted.await() } }
             val rest = (1 until 8).map { partition -> async(Dispatchers.Default) { source.offsets(topic, partition) } }
-            // Give the 7 callers time to register in the pending batch before releasing the first RPC.
-            delay(30)
+            eventually { source.pendingOffsetRequests() == 7 }
             gate.countDown()
             val results = listOf(first.await()) + rest.map { it.await() }
             results.forEachIndexed { index, offsets ->
@@ -705,6 +704,52 @@ class KafkaTransportUnitTest {
             // All 8 calls should have completed in far fewer than 8 assign RPCs, with a multi-partition batch.
             assignCalls.get().assert().isLessThanOrEqualTo(3)
             maxBatchSize.get().assert().isGreaterThan(1)
+            source.close()
+        }
+
+    @Test
+    fun `multi-topic offsets batch should isolate a failing topic from concurrent healthy topics`(): Unit =
+        runBlocking {
+            val healthy = "wow.healthy.events"
+            val broken = "wow.broken.events"
+            val gate = CountDownLatch(1)
+            val holderEntered = CountDownLatch(1)
+            val holdFirst = java.util.concurrent.atomic.AtomicBoolean(true)
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun assign(partitions: Collection<TopicPartition>) {
+                    super.assign(partitions)
+                    if (holdFirst.compareAndSet(true, false)) {
+                        holderEntered.countDown()
+                        gate.await()
+                    }
+                }
+
+                override fun beginningOffsets(partitions: Collection<TopicPartition>): MutableMap<TopicPartition, Long> {
+                    if (partitions.any { it.topic() == broken }) {
+                        throw org.apache.kafka.common.errors.TopicAuthorizationException("denied: $broken")
+                    }
+                    return super.beginningOffsets(partitions)
+                }
+            }
+            val p0 = TopicPartition(healthy, 0)
+            val p1 = TopicPartition(healthy, 1)
+            mock.updateBeginningOffsets(mapOf(p0 to 2L, p1 to 5L))
+            mock.updateEndOffsets(mapOf(p0 to 20L, p1 to 50L))
+            val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
+
+            // Hold metadata on p0 while both broken(0) and healthy(1) queue into the same multi-topic batch.
+            val holder = async(Dispatchers.Default) { source.offsets(healthy, 0) }
+            withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { holderEntered.await() } }
+            val failing = async(Dispatchers.Default) { runCatching { source.offsets(broken, 0) } }
+            val peerHealthy = async(Dispatchers.Default) { source.offsets(healthy, 1) }
+            eventually { source.pendingOffsetRequests() == 2 }
+            gate.countDown()
+
+            holder.await().assert().isEqualTo(PartitionOffsets.of(2L, 20L))
+            peerHealthy.await().assert().isEqualTo(PartitionOffsets.of(5L, 50L))
+            val thrown = failing.await().exceptionOrNull()
+            thrown.assert().isInstanceOf(me.ahoo.wow.spi.transport.TransportUnavailableException::class.java)
+            thrown?.message.assert().contains("TopicAuthorizationException", broken)
             source.close()
         }
 }

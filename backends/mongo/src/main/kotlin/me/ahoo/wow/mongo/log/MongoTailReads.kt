@@ -84,8 +84,8 @@ internal class MongoTailReads(
     /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
     private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
 
-    /** Active-partition discovery cache and single-flight coalescer for [headsOf]. */
-    private val activePartitions = MongoActivePartitions(inactiveCacheTtl, time)
+    /** Active-partition discovery cache and two-wave linearizable coalescer for [headsOf]. */
+    internal val activePartitions = MongoActivePartitions(inactiveCacheTtl, time)
 
     /** Records that [collectionName] now holds a committed stream in [partition], skipping future `distinct` probes. */
     fun markActive(collectionName: String, partition: Int) {

@@ -274,6 +274,9 @@ internal class SharedTopicConsumer(
         }
     }
 
+    /** Whether the active session is currently waiting in [backoffRetriable]; used by unit tests as a gate. */
+    internal fun isBackingOff(): Boolean = synchronized(lock) { session?.sleeping != null }
+
     /**
      * Retries [retriable] in place with bounded backoff while [failures] stays below [maxRetriableFailures],
      * rethrowing once the threshold is reached. Returns false when [session] ended while waiting.

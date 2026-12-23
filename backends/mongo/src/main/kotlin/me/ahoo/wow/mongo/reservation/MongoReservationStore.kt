@@ -63,7 +63,6 @@ import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import java.time.Clock
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 
 /**
  * The [ReservationStore] on MongoDB (documentation/designs/01-programming-model.md §7): one collection
@@ -118,14 +117,7 @@ class MongoReservationStore(
     /** The collections whose format and indexes this store has made sure of, by aggregate type, each once. */
     private val ensured = EnsuredOnce<String, MongoCollection<Document>>()
 
-    private val coalescer = MongoReservationCoalescer()
-
-    /** Monotonic time source for settled-operation cache expiration; replaceable in unit tests. */
-    internal var timeSource: TimeSource
-        get() = coalescer.timeSource
-        set(value) {
-            coalescer.timeSource = value
-        }
+    internal val coalescer = MongoReservationCoalescer()
 
     /** Bounded jittered backoff between contention retries; replaceable in unit tests. */
     @Volatile
@@ -162,42 +154,37 @@ class MongoReservationStore(
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
-        coalescer.invalidate(scope, key)
-        return try {
-            dispatcher.mongo {
-                val reservations = reservationsOf(scope.type)
-                val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
-                // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
-                repeat(WRITE_ATTEMPTS) { retry ->
-                    if (retry > 0) {
-                        retryBackoff(retry)
-                    }
-                    val now = clock.millis()
-                    val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
-                    val taken = conditionalUpsert { upsert ->
-                        reservations.findOneAndUpdate(
-                            Filters.and(keyFilter(scope, key), ownerFilter(owner)),
-                            take,
-                            options.upsert(upsert),
-                        )?.let { reservationOf(scope, key, it) }
-                    }
-                    if (taken != null) {
-                        return@mongo ReserveOutcome.Reserved(taken)
-                    }
-                    val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
-                    if (holder != null && holder.owner != owner) {
-                        val outcome = if (holder.isLive(now)) {
-                            ReserveOutcome.Held(holder)
-                        } else {
-                            ReserveOutcome.Expired(holder)
-                        }
-                        return@mongo outcome
-                    }
+        return dispatcher.mongo {
+            val reservations = reservationsOf(scope.type)
+            val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
+            // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
+            repeat(WRITE_ATTEMPTS) { retry ->
+                if (retry > 0) {
+                    retryBackoff(retry)
                 }
-                error("Reserving a key in $scope for $owner kept racing other writers.")
+                val now = clock.millis()
+                val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
+                val taken = conditionalUpsert { upsert ->
+                    reservations.findOneAndUpdate(
+                        Filters.and(keyFilter(scope, key), ownerFilter(owner)),
+                        take,
+                        options.upsert(upsert),
+                    )?.let { reservationOf(scope, key, it) }
+                }
+                if (taken != null) {
+                    return@mongo ReserveOutcome.Reserved(taken)
+                }
+                val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+                if (holder != null && holder.owner != owner) {
+                    val outcome = if (holder.isLive(now)) {
+                        ReserveOutcome.Held(holder)
+                    } else {
+                        ReserveOutcome.Expired(holder)
+                    }
+                    return@mongo outcome
+                }
             }
-        } finally {
-            coalescer.invalidate(scope, key)
+            error("Reserving a key in $scope for $owner kept racing other writers.")
         }
     }
 
@@ -212,31 +199,26 @@ class MongoReservationStore(
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
         val expiresAt = expired.expiresAt ?: return null
-        coalescer.invalidate(scope, key)
-        return try {
-            dispatcher.mongo {
-                val now = clock.millis()
-                if (expiresAt > now) {
-                    return@mongo null
-                }
-                // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
-                // (ignoring any extra fields a later version added to a hold).
-                val stillExpired = Filters.and(
-                    keyFilter(scope, key),
-                    ownerFilter(expired.owner),
-                    Filters.eq(EXPIRES_AT, expiresAt),
-                    knownHoldsFilter(expired.holds),
-                )
-                val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
-                val take = takeOverPipeline(owner, expired, hold)
-                reservationsOf(scope.type).findOneAndUpdate(
-                    stillExpired,
-                    take,
-                    FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-                )?.let { reservationOf(scope, key, it) }
+        return dispatcher.mongo {
+            val now = clock.millis()
+            if (expiresAt > now) {
+                return@mongo null
             }
-        } finally {
-            coalescer.invalidate(scope, key)
+            // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
+            // (ignoring any extra fields a later version added to a hold).
+            val stillExpired = Filters.and(
+                keyFilter(scope, key),
+                ownerFilter(expired.owner),
+                Filters.eq(EXPIRES_AT, expiresAt),
+                knownHoldsFilter(expired.holds),
+            )
+            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+            val take = takeOverPipeline(owner, expired, hold)
+            reservationsOf(scope.type).findOneAndUpdate(
+                stillExpired,
+                take,
+                FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+            )?.let { reservationOf(scope, key, it) }
         }
     }
 
@@ -245,25 +227,18 @@ class MongoReservationStore(
         key: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
-    ): Boolean {
-        coalescer.invalidate(scope, key)
-        return try {
-            dispatcher.mongo {
-                val reservations = reservationsOf(scope.type)
-                val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
-                val pulled = reservations.updateOne(
-                    Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
-                    Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
-                ).modifiedCount == 1L
-                if (pulled) {
-                    // A pending reservation left without holds is freed; a confirmed one stays.
-                    reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
-                }
-                pulled
-            }
-        } finally {
-            coalescer.invalidate(scope, key)
+    ): Boolean = dispatcher.mongo {
+        val reservations = reservationsOf(scope.type)
+        val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
+        val pulled = reservations.updateOne(
+            Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
+            Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
+        ).modifiedCount == 1L
+        if (pulled) {
+            // A pending reservation left without holds is freed; a confirmed one stays.
+            reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
         }
+        pulled
     }
 
     override suspend fun confirm(

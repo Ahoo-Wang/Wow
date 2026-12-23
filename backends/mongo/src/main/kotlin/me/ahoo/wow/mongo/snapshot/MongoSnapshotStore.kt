@@ -15,7 +15,6 @@ package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
-import com.mongodb.MongoException
 import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -206,12 +205,7 @@ class MongoSnapshotStore(
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
-        try {
-            MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
-        } catch (failure: MongoException) {
-            tables.invalidateIndexCheck(collectionName(context, snapshot.ref.type.name))
-            throw failure
-        }
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
     }
 
     /** The version-guarded save of [snapshot]; a refused one marks a higher state revision stale. */
@@ -274,12 +268,7 @@ class MongoSnapshotStore(
                         if (collection == null) {
                             indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
                         } else {
-                            try {
-                                saveRound(collection, indexes, snapshots, outcomes, marks)
-                            } catch (failure: MongoException) {
-                                tables.invalidateIndexCheck(collectionName(context, aggregate))
-                                throw failure
-                            }
+                            saveRound(collection, indexes, snapshots, outcomes, marks)
                         }
                     }
                 }
@@ -430,8 +419,8 @@ class MongoSnapshotStore(
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
         require(type.context == context) { "$type is not in context $context." }
-        // Each round reads whether the collection is still there: an insert recreates a dropped one, without its index.
-        // And whether it was renewed, here or by another node: then it is served again.
+        // Re-verifies the collection's owner index within the bounded check window (5m steady-state) or on generation
+        // change, detecting drops even if an insert recreated the collection without its index, and picking up renewals.
         tables.checked(collectionName(context, type.name))?.also {
             if (it.removed) removed += type.name else removed -= type.name
         }
@@ -479,12 +468,7 @@ class MongoSnapshotStore(
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        try {
-            collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
-        } catch (failure: MongoException) {
-            tables.invalidateIndexCheck(collectionName(context, ref.type.name))
-            throw failure
-        }
+        collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
     }
 
     /**
@@ -499,14 +483,9 @@ class MongoSnapshotStore(
                 require(type.context == context) { "$type is not in context $context." }
                 val collection = collectionOf(type.name) ?: return@forEach
                 val asked = theirs.toSet()
-                try {
-                    collection.find(loadAllFilter(theirs)).forEachClosing { document ->
-                        val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
-                        if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
-                    }
-                } catch (failure: MongoException) {
-                    tables.invalidateIndexCheck(collectionName(context, type.name))
-                    throw failure
+                collection.find(loadAllFilter(theirs)).forEachClosing { document ->
+                    val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
+                    if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
                 }
             }
             found

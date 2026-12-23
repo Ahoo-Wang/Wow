@@ -164,11 +164,15 @@ class KafkaPartitionedSource(
         }
     }
 
+    /** Number of callers currently queued waiting for the next coalesced [offsets] drain; used as a test gate. */
+    internal fun pendingOffsetRequests(): Int = synchronized(offsetRequestsLock) { offsetRequests.size }
+
     /**
      * Drains all pending [offsets] requests under [metadata] in one `assign` + `beginningOffsets` + `endOffsets`
-     * round trip, avoiding per-partition serialization across the shared metadata consumer.
+     * round trip, avoiding per-partition serialization across the shared metadata consumer. If a multi-topic batch
+     * fails, falls back to per-topic queries so one missing or unauthorized topic never fails healthy topics.
      */
-    @Suppress("TooGenericExceptionCaught") // Every failure is propagated to every waiter in the batch.
+    @Suppress("TooGenericExceptionCaught") // Every failure is propagated to the affected waiters in the batch.
     private suspend fun runOffsetBatch() {
         var batch: List<OffsetRequest> = emptyList()
         try {
@@ -177,30 +181,69 @@ class KafkaPartitionedSource(
                     offsetDrainScheduled = false
                     offsetRequests.toList().also { offsetRequests.clear() }
                 }
-                if (batch.isEmpty()) {
-                    return@metadata
-                }
-                val targets = batch.map { it.partition }.distinct()
-                // Assigned while it asks: the client takes the reply's offsets for assigned partitions, and
-                // logs a warning for each one it does not hold.
-                consumer.assign(targets)
-                val starts = consumer.beginningOffsets(targets)
-                val ends = consumer.endOffsets(targets)
-                batch.forEach { req ->
-                    req.result.complete(
-                        PartitionOffsets.of(starts.getValue(req.partition), ends.getValue(req.partition)),
-                    )
+                if (batch.isNotEmpty()) {
+                    queryBatchOrByTopic(consumer, batch)
                 }
             }
         } catch (cancelled: CancellationException) {
             val remaining = releaseUnclaimedBatch(batch)
             (batch + remaining).forEach { it.result.complete(null) }
             throw cancelled
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             val remaining = releaseUnclaimedBatch(batch)
             (batch + remaining).forEach { it.result.completeExceptionally(failure) }
-            throw failure
+        } catch (error: Error) {
+            val remaining = releaseUnclaimedBatch(batch)
+            (batch + remaining).forEach { it.result.completeExceptionally(error) }
+            throw error
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Falls back per topic when a multi-topic batch fails.
+    private fun queryBatchOrByTopic(consumer: Consumer<String, ByteArray>, batch: List<OffsetRequest>) {
+        val byTopic = batch.groupBy { it.partition.topic() }
+        try {
+            queryOffsets(consumer, batch)
+        } catch (woken: WakeupException) {
+            throw woken
+        } catch (failure: Exception) {
+            if (byTopic.size == 1) {
+                throw failure
+            }
+            queryOffsetsByTopic(consumer, byTopic.values)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Isolates per-topic failures after a multi-topic batch failure.
+    private fun queryOffsetsByTopic(
+        consumer: Consumer<String, ByteArray>,
+        groups: Collection<List<OffsetRequest>>,
+    ) {
+        for (topicBatch in groups) {
+            try {
+                queryOffsets(consumer, topicBatch)
+            } catch (woken: WakeupException) {
+                throw woken
+            } catch (topicFailure: KafkaException) {
+                val translated = KafkaFailures.translate(topicFailure)
+                topicBatch.forEach { it.result.completeExceptionally(translated) }
+            } catch (topicFailure: Exception) {
+                topicBatch.forEach { it.result.completeExceptionally(topicFailure) }
+            }
+        }
+    }
+
+    private fun queryOffsets(consumer: Consumer<String, ByteArray>, requests: List<OffsetRequest>) {
+        val targets = requests.map { it.partition }.distinct()
+        // Assigned while it asks: the client takes the reply's offsets for assigned partitions, and
+        // logs a warning for each one it does not hold.
+        consumer.assign(targets)
+        val starts = consumer.beginningOffsets(targets)
+        val ends = consumer.endOffsets(targets)
+        val resolved = requests.map { req ->
+            req to PartitionOffsets.of(starts.getValue(req.partition), ends.getValue(req.partition))
+        }
+        resolved.forEach { (req, offsets) -> req.result.complete(offsets) }
     }
 
     private fun releaseUnclaimedBatch(batch: List<OffsetRequest>): List<OffsetRequest> =

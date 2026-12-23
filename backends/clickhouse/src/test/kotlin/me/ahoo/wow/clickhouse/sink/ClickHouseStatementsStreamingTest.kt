@@ -226,7 +226,11 @@ class ClickHouseStatementsStreamingTest {
             val batched = object : ClickHouseStatements by recording {
                 override val writerAccount: String = "shop_sink"
 
-                override suspend fun snapshot(database: String, names: Collection<String>): DatabaseMetadata {
+                override suspend fun snapshot(
+                    database: String,
+                    names: Collection<String>,
+                    includeColumns: Boolean,
+                ): DatabaseMetadata {
                     snapshotCalls++
                     val tables = LinkedHashMap<String, TableSnapshot>()
                     val cols = LinkedHashMap<String, List<ClickHouseColumn>>()
@@ -320,7 +324,7 @@ class ClickHouseStatementsStreamingTest {
             snapshotCalls.assert().isEqualTo(1)
             perTableCalls.assert().isEqualTo(0)
             recording.executed.assert().isEmpty()
-            // Account-scoped dedup token (not ephemeral random instanceId).
+            // Dedup token includes writerAccount + instanceId so rollbacks are never silently dropped.
             recording.catalog.single().third.assert().startsWith("catalog:shop_sink:")
             catalogCheckCalls.assert().isEqualTo(1)
 
@@ -344,4 +348,125 @@ class ClickHouseStatementsStreamingTest {
             restarted.prepare()
             recording.catalog.size.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `ClickHouseSink describe uses distinct dedup token on v1 to v2 to v1 rollback and skips columns under ddl NONE`():
+        Unit = runBlocking {
+        val recording = RecordingStatements()
+        val sinks = ClickHouseSinks(recording, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
+        val schema = sinks.schemaOf(SinkFixtures.ORDER)
+        val includeColumnsSeen = CopyOnWriteArrayList<Boolean>()
+        val batched = object : ClickHouseStatements by recording {
+            override val writerAccount: String = "shop_sink"
+
+            override suspend fun snapshot(
+                database: String,
+                names: Collection<String>,
+                includeColumns: Boolean,
+            ): DatabaseMetadata {
+                includeColumnsSeen += includeColumns
+                val tables = names.associateWith { name ->
+                    TableSnapshot(name, recording.uuidOf(name), "", "", "", "", "", "", "")
+                }
+                return DatabaseMetadata(tables, emptyMap())
+            }
+
+            override suspend fun catalogAlreadyDescribed(
+                database: String,
+                expected: Map<String, Pair<String, String>>,
+            ): Boolean = false
+        }
+
+        // Deploy v1 -> deploy v2 -> roll back to v1: the rolled-back v1 pod MUST emit a distinct dedup token so
+        // ClickHouse's replicated_deduplication_window does not drop the rollback row.
+        val v1Catalog = sinks.catalogOf(SinkFixtures.ORDER)
+        val v2Catalog = v1Catalog.map { it.copy(columnsHash = "${it.columnsHash}-v2") }
+        val podV1 = ClickHouseSink(schema = schema, statements = batched, ddl = Ddl.NONE, catalog = { v1Catalog })
+        val podV2 = ClickHouseSink(schema = schema, statements = batched, ddl = Ddl.NONE, catalog = { v2Catalog })
+        val podRollbackV1 =
+            ClickHouseSink(schema = schema, statements = batched, ddl = Ddl.NONE, catalog = { v1Catalog })
+
+        podV1.prepare()
+        podV2.prepare()
+        podRollbackV1.prepare()
+
+        includeColumnsSeen.toList().assert().containsExactly(false, false, false)
+        recording.catalog.size.assert().isEqualTo(3)
+        val tokenV1 = recording.catalog[0].third
+        val tokenRollbackV1 = recording.catalog[2].third
+        tokenV1.assert().isNotEqualTo(tokenRollbackV1)
+    }
+
+    @Test
+    fun `ClientStatements writerAccount returns null when USER is unset or blank`() {
+        val unset = io.mockk.mockk<Client> { io.mockk.every { configuration } returns emptyMap() }
+        ClientStatements(unset).writerAccount.assert().isNull()
+
+        val blank = io.mockk.mockk<Client> {
+            io.mockk.every { configuration } returns mapOf(
+                com.clickhouse.client.api.ClientConfigProperties.USER.key to "  ",
+            )
+        }
+        ClientStatements(blank).writerAccount.assert().isNull()
+    }
+
+    @Test
+    fun `SnapshotStatements caches per-table fallback lookups and invalidates on execute`(): Unit = runBlocking {
+        val recording = RecordingStatements()
+        var columnCalls = 0
+        var uuidCalls = 0
+        var commentCalls = 0
+        var engineCalls = 0
+        var definitionCalls = 0
+        var viewCalls = 0
+        val delegate = object : ClickHouseStatements by recording {
+            override suspend fun columns(database: String, name: String): List<ClickHouseColumn> {
+                columnCalls++
+                return recording.columns(database, name)
+            }
+
+            override suspend fun uuid(database: String, name: String): String? {
+                uuidCalls++
+                return recording.uuid(database, name)
+            }
+
+            override suspend fun comment(database: String, name: String): String? {
+                commentCalls++
+                return recording.comment(database, name)
+            }
+
+            override suspend fun engine(database: String, name: String): ClickHouseEngine? {
+                engineCalls++
+                return recording.engine(database, name)
+            }
+
+            override suspend fun definition(database: String, name: String): String? {
+                definitionCalls++
+                return recording.definition(database, name)
+            }
+
+            override suspend fun view(database: String, name: String): ClickHouseMaterializedView? {
+                viewCalls++
+                return recording.view(database, name)
+            }
+        }
+        val snap = SnapshotStatements(delegate, "default", setOf("t1"))
+        repeat(2) {
+            snap.columns("default", "t1")
+            snap.uuid("default", "t1")
+            snap.comment("default", "t1")
+            snap.engine("default", "t1")
+            snap.definition("default", "t1")
+            snap.view("default", "t1")
+        }
+        listOf(columnCalls, uuidCalls, commentCalls, engineCalls, definitionCalls, viewCalls)
+            .assert().containsExactly(1, 1, 1, 1, 1, 1)
+
+        snap.catalogOwner("default", "t1").assert().isNull()
+        snap.serverVersion().assert().isNull()
+        snap.stateRows("default", "t1", emptyList()).assert().isEmpty()
+        snap.execute("CREATE TABLE IF NOT EXISTS t1 (id Int64) ENGINE = Memory")
+        snap.comment("default", "t1")
+        commentCalls.assert().isEqualTo(2)
+    }
 }

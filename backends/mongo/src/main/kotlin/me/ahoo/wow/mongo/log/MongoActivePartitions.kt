@@ -59,16 +59,36 @@ internal class CounterHead(val sequence: Long?, val openBlockCollections: Set<St
  *   ONLY while the partition counter's `sequence` is unchanged AND the collection is not listed in any open block of
  *   that counter (`blocks[].collections`). If another node commits into a pre-reserved block, its collection is listed
  *   in `blocks`, so `distinct` is never skipped and `head()`/`heads()` stay linearizable.
- * - **Cancellation-safe single-flight**: concurrent callers asking for the exact same sorted partition set share one
- *   sweep; if the leader is cancelled or interrupted, uncancelled waiters retry instead of inheriting the failure.
+ * - **Linearizable two-wave coalescing**: concurrent callers asking for the exact same sorted partition set never join
+ *   a sweep that has already started reading counters; instead they queue into the next pending wave, which detaches
+ *   before its leader begins [compute], so every caller observes commits completed before its call started. If a
+ *   wave's leader is cancelled or interrupted, uncancelled followers retry cleanly.
  */
 internal class MongoActivePartitions(
     private val inactiveCacheTtl: Duration = DEFAULT_INACTIVE_CACHE_TTL,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
+    private class Wave {
+        val result = CompletableFuture<Map<Int, Long?>>()
+    }
+
+    private class KeyQueue {
+        var running = false
+        var pending: Wave? = null
+        var retired = false
+    }
+
     private val knownActive = ConcurrentHashMap<String, MutableSet<Int>>()
     private val recentlyInactive = ConcurrentHashMap<Pair<String, Int>, InactiveCheck>()
-    private val inFlightHeads = ConcurrentHashMap<List<Int>, CompletableFuture<Map<Int, Long?>>>()
+    private val queues = ConcurrentHashMap<List<Int>, KeyQueue>()
+
+    /** Invoked right after a caller creates the next pending wave; used by concurrency tests as a deterministic gate. */
+    @Volatile
+    internal var onWaveQueued: () -> Unit = {}
+
+    /** Invoked right before a follower awaits a pending wave; used by concurrency tests as a deterministic gate. */
+    @Volatile
+    internal var onFollowerJoined: () -> Unit = {}
 
     private class InactiveCheck(val counterSequence: Long, val at: TimeMark)
 
@@ -78,7 +98,10 @@ internal class MongoActivePartitions(
         recentlyInactive.remove(collectionName to partition)
     }
 
-    /** Coalesces concurrent [compute] sweeps for [requested] partitions, surviving leader interruption/cancellation. */
+    /**
+     * Coalesces concurrent [compute] sweeps for [requested] partitions into linearizable waves: callers arriving while
+     * a sweep is already running share the next pending wave, which detaches before its own [compute] starts.
+     */
     fun coalesce(
         uniquePartitions: List<Int>,
         requested: Collection<Int>,
@@ -86,35 +109,98 @@ internal class MongoActivePartitions(
     ): Map<Int, Long?> {
         val key = uniquePartitions.sorted()
         while (true) {
-            val existing = inFlightHeads[key]
-            if (existing != null) {
-                @Suppress("TooGenericExceptionCaught")
-                val result = try {
-                    awaitHeads(existing)
-                } catch (failure: Throwable) {
-                    if (isLeaderCancellation(failure) && !Thread.currentThread().isInterrupted) {
-                        continue
+            val queue = queues.computeIfAbsent(key) { KeyQueue() }
+            var follow: Wave? = null
+            var myWave: Wave? = null
+            var runNow = false
+            synchronized(queue) {
+                if (!queue.retired) {
+                    if (!queue.running && queue.pending == null) {
+                        queue.running = true
+                        runNow = true
+                    } else if (queue.pending == null) {
+                        val wave = Wave()
+                        queue.pending = wave
+                        myWave = wave
+                    } else {
+                        follow = queue.pending
                     }
-                    throw failure
                 }
-                return requested.associateWithTo(LinkedHashMap<Int, Long?>(uniquePartitions.size)) { result[it] }
             }
-            val flight = CompletableFuture<Map<Int, Long?>>()
-            if (inFlightHeads.putIfAbsent(key, flight) != null) {
+            if (!runNow && myWave == null && follow == null) {
                 continue
             }
-            @Suppress("TooGenericExceptionCaught")
-            return try {
-                val computed = compute()
-                inFlightHeads.remove(key, flight)
-                flight.complete(computed)
-                computed
-            } catch (failure: Throwable) {
-                inFlightHeads.remove(key, flight)
-                flight.completeExceptionally(failure)
-                throw failure
-            } finally {
-                inFlightHeads.remove(key, flight)
+            if (follow != null) {
+                onFollowerJoined()
+                val result = awaitWave(follow) ?: continue
+                return requested.associateWithTo(LinkedHashMap(uniquePartitions.size)) { result[it] }
+            }
+            if (myWave != null) {
+                onWaveQueued()
+                awaitTurn(key, queue, myWave)
+            }
+            return runWave(key, queue, myWave, compute)
+        }
+    }
+
+    private fun awaitWave(wave: Wave): Map<Int, Long?>? = try {
+        awaitHeads(wave.result)
+    } catch (
+        @Suppress("TooGenericExceptionCaught")
+        failure: Throwable,
+    ) {
+        if (isLeaderCancellation(failure) && !Thread.currentThread().isInterrupted) {
+            null
+        } else {
+            throw failure
+        }
+    }
+
+    private fun awaitTurn(key: List<Int>, queue: KeyQueue, wave: Wave) {
+        synchronized(queue) {
+            try {
+                while (queue.running) {
+                    (queue as Object).wait()
+                }
+                // Detach this wave before compute() starts so later callers enter a fresh wave.
+                queue.running = true
+                queue.pending = null
+            } catch (interrupted: InterruptedException) {
+                if (queue.pending === wave) {
+                    queue.pending = null
+                }
+                if (!queue.running && queue.pending == null) {
+                    queue.retired = true
+                    queues.remove(key, queue)
+                }
+                wave.result.completeExceptionally(interrupted)
+                Thread.currentThread().interrupt()
+                throw interrupted
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun runWave(
+        key: List<Int>,
+        queue: KeyQueue,
+        wave: Wave?,
+        compute: () -> Map<Int, Long?>,
+    ): Map<Int, Long?> = try {
+        val computed = compute()
+        wave?.result?.complete(computed)
+        computed
+    } catch (failure: Throwable) {
+        wave?.result?.completeExceptionally(failure)
+        throw failure
+    } finally {
+        synchronized(queue) {
+            queue.running = false
+            if (queue.pending == null) {
+                queue.retired = true
+                queues.remove(key, queue)
+            } else {
+                (queue as Object).notifyAll()
             }
         }
     }

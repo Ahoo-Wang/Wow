@@ -88,10 +88,15 @@ internal interface ClickHouseStatements {
     val writerAccount: String? get() = null
 
     /**
-     * Reads `system.tables` and `system.columns` for [names] in [database] in a batched pair of queries.
-     * Returns null when batched snapshots are not implemented, falling back to per-table calls.
+     * Reads `system.tables` (and `system.columns` plus `Distributed` local targets when [includeColumns] is true) for
+     * [names] in [database] in a batched query set. Returns null when batched snapshots are not implemented, falling
+     * back to per-table calls.
      */
-    suspend fun snapshot(database: String, names: Collection<String>): DatabaseMetadata? = null
+    suspend fun snapshot(
+        database: String,
+        names: Collection<String>,
+        includeColumns: Boolean = true,
+    ): DatabaseMetadata? = null
 
     /**
      * Returns true when [database]'s `wow_catalog` already holds a latest row written by the current account
@@ -172,10 +177,14 @@ internal class ClientStatements(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val asyncInsert: Boolean = false,
 ) : ClickHouseStatements {
-    override val writerAccount: String
-        get() = client.configuration[ClientConfigProperties.USER.key]?.takeIf { it.isNotBlank() } ?: "default"
+    override val writerAccount: String?
+        get() = client.configuration[ClientConfigProperties.USER.key]?.takeIf { it.isNotBlank() }
 
-    override suspend fun snapshot(database: String, names: Collection<String>): DatabaseMetadata {
+    override suspend fun snapshot(
+        database: String,
+        names: Collection<String>,
+        includeColumns: Boolean,
+    ): DatabaseMetadata {
         val distinct = names.distinct()
         if (distinct.isEmpty()) {
             return DatabaseMetadata(emptyMap(), emptyMap())
@@ -200,6 +209,9 @@ internal class ClientStatements(
                     asSelect = it.getString("as_select").orEmpty(),
                     createTableQuery = it.getString("create_table_query").orEmpty(),
                 )
+            }
+            if (!includeColumns) {
+                return@clickhouse DatabaseMetadata(tables, emptyMap())
             }
             val columns = LinkedHashMap<String, MutableList<ClickHouseColumn>>()
             client.queryAll(

@@ -190,7 +190,7 @@ class ClickHouseSink internal constructor(
                 return@withLock
             }
             forEachEncodedBatch(records, history) { chunk ->
-                insertChecked(table, tokenOfEncoded(chunk)) { output ->
+                insertChecked(table, tokenOf(chunk) { it.record.id }) { output ->
                     chunk.forEach { output.write(it.bytes) }
                 }
             }
@@ -292,13 +292,6 @@ class ClickHouseSink internal constructor(
         }
     }
 
-    private fun tokenOfEncoded(chunk: List<EncodedRow>): String {
-        chunk.singleOrNull()?.let { return it.record.id }
-        val digest = MessageDigest.getInstance("SHA-256")
-        chunk.forEach { digest.update((it.record.id + "\n").toByteArray(Charsets.UTF_8)) }
-        return "batch:" + digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
     /**
      * Creates or validates the tables as [ddl] says, before the first write and again once [recheckEvery] has passed
      * since the last time.
@@ -308,7 +301,7 @@ class ClickHouseSink internal constructor(
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
                 if (!catalogTried) {
-                    val snap = snapshotStatements(includeFormer = false)
+                    val snap = snapshotStatements(includeFormer = false, includeColumns = false)
                     if (describe(snap)) {
                         catalogTried = true
                     }
@@ -369,14 +362,14 @@ class ClickHouseSink internal constructor(
         lastRefusal = CachedRefusal(failure, attempts, clock() + delayMillis)
     }
 
-    private fun snapshotStatements(includeFormer: Boolean): SnapshotStatements {
+    private fun snapshotStatements(includeFormer: Boolean, includeColumns: Boolean = true): SnapshotStatements {
         val names = LinkedHashSet<String>()
         schema.expected.forEach { names += it.name }
         names += ClickHouseCatalog.TABLE
         if (includeFormer) {
             names += ClickHouseSinkSchema.formerNamesOf(schema.type).keys
         }
-        return SnapshotStatements(statements, schema.database, names)
+        return SnapshotStatements(statements, schema.database, names, includeColumns)
     }
 
     /**
@@ -482,9 +475,9 @@ class ClickHouseSink internal constructor(
                     described = text
                     return true
                 }
-                // Scoped to the ClickHouse writer account so different accounts never collide on a replicated table's
-                // deduplication window while pod restarts of the same service deduplicate cleanly.
-                val scope = active.writerAccount ?: instanceId
+                // Retains instanceId so v1 -> v2 -> v1 rollbacks within replicated_deduplication_window are never
+                // dropped as duplicates, while catalogAlreadyDescribed avoids redundant inserts on unchanged restarts.
+                val scope = active.writerAccount?.let { "$it:$instanceId" } ?: instanceId
                 active.insert(
                     schema.qualified(ClickHouseCatalog.TABLE),
                     text.toByteArray(Charsets.UTF_8),
@@ -531,10 +524,14 @@ class ClickHouseSink internal constructor(
 
         /** ClickHouse server error codes that indicate a missing or incompatible table/column schema. */
         private val SCHEMA_ERROR_CODES: Set<Int> = setOf(
+            6, // CANNOT_PARSE_TEXT
             16, // NO_SUCH_COLUMN_IN_TABLE
+            27, // CANNOT_PARSE_INPUT_ASSERTION_FAILED
+            44, // ILLEGAL_COLUMN
             47, // UNKNOWN_IDENTIFIER
             53, // TYPE_MISMATCH
             60, // UNKNOWN_TABLE
+            72, // CANNOT_PARSE_NUMBER
             81, // UNKNOWN_DATABASE
             117, // INCORRECT_DATA (e.g. Unknown field found while parsing JSONEachRow format)
             390, // TABLE_IS_DROPPED
@@ -547,10 +544,12 @@ class ClickHouseSink internal constructor(
         private val logger = KotlinLogging.logger {}
 
         /** The deduplication token of [batch]: its record's `ref@version`, or a digest of its records' ids. */
-        fun tokenOf(batch: List<StateEventRecord>): String {
-            batch.singleOrNull()?.let { return it.id }
+        fun tokenOf(batch: List<StateEventRecord>): String = tokenOf(batch, StateEventRecord::id)
+
+        private fun <T> tokenOf(batch: List<T>, idOf: (T) -> String): String {
+            batch.singleOrNull()?.let { return idOf(it) }
             val digest = MessageDigest.getInstance("SHA-256")
-            batch.forEach { digest.update((it.id + "\n").toByteArray(Charsets.UTF_8)) }
+            batch.forEach { digest.update((idOf(it) + "\n").toByteArray(Charsets.UTF_8)) }
             return "batch:" + digest.digest().joinToString("") { "%02x".format(it) }
         }
     }

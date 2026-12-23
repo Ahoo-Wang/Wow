@@ -72,11 +72,6 @@ internal class MongoSnapshotTables(
 
     private class Verified(val generation: Int, val at: TimeMark, val streak: Int)
 
-    /** Clears the cached `listIndexes()` verification for [structure] so the next [checked] re-verifies immediately. */
-    fun invalidateIndexCheck(structure: String) {
-        verified.remove(structure)
-    }
-
     /**
      * The registry, its format record claimed before this store first reads or writes it: a revision's claim may come
      * before any snapshot collection is made sure of, and its insert would create the registry without its record.
@@ -93,7 +88,9 @@ internal class MongoSnapshotTables(
      * which makes the structure before it raises the record's generation, or another node's mark), and the record read
      * again is checked again. A mark that missed a record still at the generation it was read at, and not removed,
      * cannot land on it at all: that fails, naming the record, rather than marking it again. The generation only rises,
-     * so the checks end. One index listing a check, which the maintenance makes once a round.
+     * so the checks end. A healthy collection's `listIndexes()` check is cached per generation with a short initial
+     * ramp (`5s`, `30s`) settling to [indexCheckInterval] (`5m` default), so steady-state maintenance rounds stay
+     * bounded while still detecting dropped collections within that window.
      */
     fun checked(structure: String): SnapshotTable? {
         var table = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
