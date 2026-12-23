@@ -16,8 +16,11 @@ import type { NewPanel } from '@ahoo-wang/wow-view-engine';
 import type { OwnedView } from '@ahoo-wang/wow-view-engine';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
-import { configFiltersRefusal, entryFilterFields } from './filterMembers.js';
-import { blankConditionRefusal } from './filterShape.js';
+import {
+  configBlankRefusal,
+  configFiltersRefusal,
+  entryFilterFields,
+} from './filterMembers.js';
 import { ownedLaneRefusal } from './inspectRecord.js';
 import { normalizeAdHocConfig } from './normalizeConfig.js';
 import { buildAdHocValidationError } from './normalizeDateValue.js';
@@ -56,15 +59,12 @@ function readOwnedFilters(
     raw,
   );
   // What admission takes for no condition is refused, as elsewhere.
-  const blank = [
-    blankConditionRefusal(read.filter, definition.fields, engine.kinds),
-    ...filtersOf(read, 'metrics').map(filter =>
-      blankConditionRefusal(filter, fields.metrics, engine.kinds),
-    ),
-    ...filtersOf(read, 'elements').map((filter, at) =>
-      blankConditionRefusal(filter, fields.element(at), engine.kinds),
-    ),
-  ].find(found => found !== undefined);
+  const blank = configBlankRefusal(
+    definition,
+    { ...read },
+    engine.kinds,
+    fields,
+  );
   if (blank) return { error: toolError('invalid_arguments', blank) };
   const refused = validateDataConfig(
     { definition, kinds: engine.kinds, limits: engine.limits },
@@ -98,14 +98,4 @@ export function readOwnedPanel(
   if ('error' in read) return read;
   const lane = ownedLaneRefusal(engine, read.panel);
   return lane ? { error: lane } : read;
-}
-
-/** Each entry's filter, of the elements or the metrics `view` has; by place. */
-function filtersOf(view: unknown, member: 'elements' | 'metrics'): unknown[] {
-  const entries = isRecordObject(view) ? view[member] : undefined;
-  return Array.isArray(entries)
-    ? entries.map((entry: unknown) =>
-        isRecordObject(entry) ? entry.filter : undefined,
-      )
-    : [];
 }

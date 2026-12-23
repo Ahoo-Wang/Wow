@@ -23,16 +23,19 @@
 import type {
   DataViewDefinition,
   FieldDefinition,
+  FieldKindRegistry,
 } from '@ahoo-wang/wow-view-engine';
 import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
+import { elementFieldsOf } from './definitionFields.js';
 import {
   filterShapeRefusal,
   GROUP_OPS,
   lowerGroupOps,
   NESTS,
 } from './filterInputShape.js';
+import { blankConditionRefusal } from './filterShape.js';
 import { CALENDAR_OP_TO_PRESET, isDateField } from './normalizeDateValue.js';
 import {
   LIST_VALUE_OPERATORS,
@@ -277,13 +280,7 @@ function conditionRefusal(
   // A field the view has not is validation's to refuse.
   if (refused || !field) return refused;
   if (op === FilterOperators.ELEMENT_MATCH)
-    return nodeRefusal(
-      given.predicate ?? given.value,
-      (field.elements ?? []).map(element => ({
-        ...element,
-        name: `${field.name}.${element.name}`,
-      })),
-    );
+    return nodeRefusal(given.predicate ?? given.value, elementFieldsOf(field));
   return isDateField(field) && op !== FilterOperators.EXPRESSION
     ? dateValueRefusal(given.value, `in the value ${on}`)
     : undefined;
@@ -380,24 +377,46 @@ export function entryFilterFields(
   };
 }
 
+type EntryFields = ReturnType<typeof entryFilterFields>;
+
 /**
- * Why a filter of a view's configuration cannot be put in force as written:
- * the view's own, one of its elements' or of its metrics'.
+ * What `judge` first refuses of the filters a view's configuration holds:
+ * the view's own, its elements' and its metrics'.
  */
+function filtersRefusal(
+  definition: DataViewDefinition,
+  config: Given,
+  entryFields: EntryFields,
+  judge: (filter: unknown, fields: Fields) => string | undefined,
+): string | undefined {
+  const entries = (list: unknown, on: (at: number) => Fields) =>
+    (Array.isArray(list) ? list : []).map((entry: unknown, at) =>
+      isRecordObject(entry) ? judge(entry.filter, on(at)) : undefined,
+    );
+  return [
+    judge(config.filter, definition.fields),
+    ...entries(config.elements, entryFields.element),
+    ...entries(config.metrics, () => entryFields.metrics),
+  ].find(refused => refused !== undefined);
+}
+
+/** Why a filter of a view's configuration cannot be put in force as written. */
 export function configFiltersRefusal(
   definition: DataViewDefinition,
   config: Given,
   entryFields = entryFilterFields(definition, config.elements),
 ): string | undefined {
-  const entries = (list: unknown, on: (at: number) => Fields) =>
-    (Array.isArray(list) ? list : []).map((entry: unknown, at) =>
-      isRecordObject(entry)
-        ? filterInputRefusal(entry.filter, on(at))
-        : undefined,
-    );
-  return [
-    filterInputRefusal(config.filter, definition.fields),
-    ...entries(config.elements, entryFields.element),
-    ...entries(config.metrics, () => entryFields.metrics),
-  ].find(refused => refused !== undefined);
+  return filtersRefusal(definition, config, entryFields, filterInputRefusal);
+}
+
+/** Why a filter of a view's configuration, as normalized, holds a blank condition. */
+export function configBlankRefusal(
+  definition: DataViewDefinition,
+  config: Given,
+  kinds: FieldKindRegistry,
+  entryFields = entryFilterFields(definition, config.elements),
+): string | undefined {
+  return filtersRefusal(definition, config, entryFields, (filter, fields) =>
+    blankConditionRefusal(filter, fields, kinds),
+  );
 }

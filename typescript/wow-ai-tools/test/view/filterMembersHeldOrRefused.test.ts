@@ -80,7 +80,20 @@ function orders(): DataViewDefinition {
         searchFields: ['status', 'warehouse'],
       },
       { name: 'lines', label: 'Lines', kind: 'elementMatch', elements: LINE },
-      { name: 'items', label: 'Items', kind: 'array', elements: LINE },
+      {
+        name: 'items',
+        label: 'Items',
+        kind: 'array',
+        elements: [
+          ...LINE,
+          {
+            name: 'parts',
+            label: 'Parts',
+            kind: 'elementMatch',
+            elements: LINE,
+          },
+        ],
+      },
     ],
     analysis: {
       ...base.analysis!,
@@ -530,6 +543,37 @@ const REFUSED: readonly [string, unknown, string][] = [
     },
     'match-all',
   ],
+  [
+    'a condition with no value inside an element match',
+    inLines({
+      op: 'and',
+      operands: [
+        dsl.eq('lines.sku', 'a'),
+        { op: 'gte', field: 'lines.at', value: '' },
+      ],
+    }),
+    'lines.at',
+  ],
+  [
+    'a condition with no value inside the element match of a tree',
+    {
+      op: 'and',
+      children: [
+        {
+          field: 'lines',
+          operator: 'element-match',
+          value: {
+            op: 'and',
+            children: [
+              { field: 'lines.sku', operator: 'eq', value: 'a' },
+              { field: 'lines.at', operator: 'gte', value: null },
+            ],
+          },
+        },
+      ],
+    },
+    'lines.at',
+  ],
 ];
 
 /** The neighbours: the same operators as a view holds them. */
@@ -734,6 +778,24 @@ describe.each(TOOLS)('%s', (_name, ask) => {
     });
   });
 });
+
+it.each(TOOLS)(
+  '%s refuses a condition with no value inside an element match of an analysis’s element',
+  async (_n, ask) => {
+    const filter = {
+      op: 'element-match',
+      field: 'items.parts',
+      predicate: {
+        op: 'and',
+        operands: [
+          dsl.eq('items.parts.sku', 'a'),
+          { op: 'gte', field: 'items.parts.at', value: '' },
+        ],
+      },
+    };
+    expectRefused(await ask('element', filter), 'items.parts.at');
+  },
+);
 
 describe('what the refusal of a time zone says to write instead', () => {
   const DAY = Date.parse('2026-09-17T00:00:00+08:00');
