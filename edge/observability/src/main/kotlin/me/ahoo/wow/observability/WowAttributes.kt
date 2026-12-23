@@ -397,19 +397,19 @@ object WowMetrics {
 
     val POSITION: MetricSpec = MetricSpec.gauge(
         "wow.subscription.position",
-        "A subscription's watermark in a partition of the log.",
+        "A subscription's watermark in a partition of the log or topic it reads.",
         tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )
 
     val BACKLOG: MetricSpec = MetricSpec.gauge(
         "wow.subscription.backlog",
-        "The entries of a partition of the log after a subscription's watermark.",
+        "The entries of a partition of its log or topic after a subscription's watermark.",
         tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )
 
     val PROGRESS: MetricSpec = MetricSpec.gauge(
         "wow.subscription.progress",
-        "How far a subscription has come in a partition of the log, its watermark over the log's head, from 0 to 1: " +
+        "How far a subscription has come in a partition, its watermark over the log's or topic's head, from 0 to 1: " +
             "a rebuild's progress.",
         tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )

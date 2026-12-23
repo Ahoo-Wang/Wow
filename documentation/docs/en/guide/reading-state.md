@@ -48,7 +48,7 @@ A client that sent a command and wants to see its effect reads with the version 
 - A latest state that hides the aggregate from the caller and is a snapshot behind the version is caught up with the log once, without waiting, and the caller is checked on the state reached: a write that lets the caller see the aggregate, such as a transfer of it to the caller, is seen at once. A caller that state still hides, one hidden on a latest state that has reached the version or that is the log already (no snapshot), and one whose catch-up would replay more than `wow.query.state.max-replay` are answered `404 wow.aggregate.not-found` at once: they never wait, and are never told how far the log runs.
 - A caller who may see a state behind the version waits for it, and is checked on the state the wait ends at. A version not committed within `wow.query.state.min-version-wait` answers `409 wow.query.min-version-not-reached`, with that state's `version` and `Retry-After`, or `404` when that state hides the aggregate from the caller. An aggregate with no commit yet is waited for by every caller, so response time can distinguish a missing aggregate from a hidden one ([above](#who-sees-a-state)).
 
-A command that waits for its snapshot, the default wait, already returns after the snapshot holds its commit, so a read right after it sees it ([Waiting for Outcomes](../concepts/waits)).
+A command that waits for its snapshot, the default wait, already returns after the snapshot holds its commit, so a read right after it sees it ([Waiting for Outcomes](../concepts/waits)). A command that goes to another service through its command topic or to its internal port returns at its commit ([How far a wait goes](./calling-services#how-far-a-wait-goes)): read its state with `minVersion`, and expect a list to hold it only once its snapshot is written.
 
 ## Replaying is bounded
 
@@ -71,8 +71,9 @@ val state = checkNotNull(orders.state("client-alice-1"))
 state.scope.ownerId.assert().isEqualTo("alice")
 state.state.items.single().productId.assert().isEqualTo("mug")
 state.state.totalAmount.assert().isEqualByComparingTo("17.00")
-// The ordering on the memory backend serves its snapshot queries too: alice lists her one order.
-orders.list(ListQuery.of(MatchAllFilter)).toList().size.assert().isEqualTo(1)
+// The ordering on the memory backend serves its snapshot queries too: alice lists her one order. The submission
+// was answered at its commit, so the list holds the order once its snapshot is written: the test polls for it.
+eventually("alice's order listed") { orders.list(ListQuery.of(MatchAllFilter)).toList().size == 1 }
 // A projection leaves out fields the view requires: it reads the rows as JSON.
 val statuses = listQuery { projection { include(EshopOrderingContract.Order.STATE__STATUS) } }
 val projected = orders.dynamic<ObjectNode>().list(statuses).toList().single()["state"]

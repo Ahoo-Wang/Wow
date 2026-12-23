@@ -97,7 +97,7 @@ class HealthExecutorProperties {
 /** The node's subscriptions, never a reason to take it out of service. */
 @InternalWowApi
 class HealthSubscriptionsProperties {
-    /** The entries a subscription may be behind the log's head before it is degraded. */
+    /** The entries a subscription may be behind the head of its log or topic before it is degraded. */
     var lagDegradedAt: Long = DEFAULT_HEALTH.lagDegradedAt
 
     /** The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). */

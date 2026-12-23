@@ -48,7 +48,7 @@ ID 即所有者 ID 的聚合的每种读取，包括 `?version=`、`?at=`、`?mi
 - 对调用方隐藏聚合、且是落后于这个版本的快照的最新状态，用日志追赶一次，不等待，再在追上的状态上检查调用方：让调用方得以看到聚合的写入（例如把聚合转让给调用方）立即可见。追上的状态仍对其隐藏的调用方、在已达到这个版本或本身就是日志（没有快照）的最新状态上被隐藏的调用方，以及追赶会重放超过 `wow.query.state.max-replay` 次提交的调用方，立即得到 `404 wow.aggregate.not-found`：他们从不等待，也从不得知日志有多长。
 - 能看到落后于这个版本的状态的调用方，等待这个版本，并在等待结束时的状态上受检。在 `wow.query.state.min-version-wait` 之内没有提交到这个版本时，返回 `409 wow.query.min-version-not-reached`，带上那个状态的 `version` 和 `Retry-After`；那个状态对调用方隐藏聚合时，返回 `404`。还没有任何提交的聚合，每个调用方都要等待，因此响应时间可以区分不存在的聚合与被隐藏的聚合（[见上文](#who-sees-a-state)）。
 
-等待快照的命令（即默认的等待）在快照包含它的提交之后才返回，所以紧接着的读取就能看到它（[等待结果](../concepts/waits)）。
+等待快照的命令（即默认的等待）在快照包含它的提交之后才返回，所以紧接着的读取就能看到它（[等待结果](../concepts/waits)）。经命令主题或内部端口发往其他服务的命令，在提交时就返回（[等待能跟到哪里](./calling-services#how-far-a-wait-goes)）：用 `minVersion` 读它的状态；列表要等它的快照写入之后才包含它。
 
 ## 重放有上限 {#replaying-is-bounded}
 
@@ -71,8 +71,9 @@ val state = checkNotNull(orders.state("client-alice-1"))
 state.scope.ownerId.assert().isEqualTo("alice")
 state.state.items.single().productId.assert().isEqualTo("mug")
 state.state.totalAmount.assert().isEqualByComparingTo("17.00")
-// The ordering on the memory backend serves its snapshot queries too: alice lists her one order.
-orders.list(ListQuery.of(MatchAllFilter)).toList().size.assert().isEqualTo(1)
+// The ordering on the memory backend serves its snapshot queries too: alice lists her one order. The submission
+// was answered at its commit, so the list holds the order once its snapshot is written: the test polls for it.
+eventually("alice's order listed") { orders.list(ListQuery.of(MatchAllFilter)).toList().size == 1 }
 // A projection leaves out fields the view requires: it reads the rows as JSON.
 val statuses = listQuery { projection { include(EshopOrderingContract.Order.STATE__STATUS) } }
 val projected = orders.dynamic<ObjectNode>().list(statuses).toList().single()["state"]

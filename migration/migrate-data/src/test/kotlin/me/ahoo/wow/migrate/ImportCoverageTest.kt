@@ -286,7 +286,8 @@ class ImportCoverageTest {
                 after: NineXPosition?,
                 limit: Int,
                 until: NineXPosition?,
-            ): List<NineXStream> = source.committedSince(aggregate, from, after, limit, until)
+                excluded: Set<String>,
+            ): List<NineXStream> = source.committedSince(aggregate, from, after, limit, until, excluded)
                 .map { stream ->
                     stream.copy(events = stream.events.toList()).also {
                         read += WeakReference(it)

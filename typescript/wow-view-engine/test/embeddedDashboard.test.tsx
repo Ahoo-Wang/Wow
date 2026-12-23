@@ -247,6 +247,45 @@ describe('EmbeddedDashboard', () => {
     ).toBeDefined();
   });
 
+  it.each([
+    [
+      'en',
+      undefined,
+      'What a press opens cannot be limited by Region as this board is here, and may show more than the board does; it is not opened.',
+    ],
+    [
+      'zh-CN',
+      zhCN,
+      '点击时要打开的内容无法像这块仪表盘这样按 Region 限定，可能看到比仪表盘更多的数据，所以不打开。',
+    ],
+  ])(
+    'opens no other board over more than the page holds, and says which filter (%s)',
+    async (locale, messages, said) => {
+      const config = board();
+      const onNavigate = vi.fn();
+      embed({
+        engine: engineOf({
+          ...config,
+          panels: [
+            panel('chart', 'by-warehouse', 'By warehouse', {
+              click: { kind: 'dashboard', instanceId: 'board', values: {} },
+            }),
+          ],
+        }),
+        interaction: 'interactive',
+        filterModes: { filters: { region: 'locked' } },
+        pageValues: { values: { region: ['CN'] } },
+        onNavigate,
+        locale,
+        ...(messages ? { messages } : {}),
+      });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      await user.click(await chartRow('CN'));
+      expect(await screen.findByText(said)).toBeDefined();
+      expect(onNavigate).not.toHaveBeenCalled();
+    },
+  );
+
   it('puts the titles where the host outline wants them: the board’s, and its panels one under', async () => {
     const engine = engineOf(dashboardConfig({ panels: [note('# Hello')] }));
     const { rerender } = embed({ engine, headingLevel: 4 });

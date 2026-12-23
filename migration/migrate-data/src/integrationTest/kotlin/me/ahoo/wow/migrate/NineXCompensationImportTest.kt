@@ -47,6 +47,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.postgresql.ds.PGSimpleDataSource
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -107,6 +109,34 @@ class NineXCompensationImportTest {
     private fun run(vararg args: String): Int = MigrateData(PrintStream(output, true)).run(args.toList())
 
     private val printed: String get() = output.toString()
+
+    /** #10410: the import comes to the executions after every stream, and stopped there at what the check had passed. */
+    @Test
+    fun `an unresolved execution that does not read ends the check by its name, into MongoDB too`() {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.unset("state.retryState.retryAt"))
+        val config = config("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$TARGET" }""")
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("Conversion check passed: every 9.x stream converts.")
+            .contains("FAILED 9.x execution 0VYC0mp1nA0002 has no retryState.retryAt.")
+    }
+
+    /** #10623: a 9.x before v8.9.8 stored whatever retry spec it was sent. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "retrySpec.maxRetries", "retrySpec.minBackoff", "retrySpec.executionTimeout", "retryState.retries",
+            "eventId.version", "eventId.aggregateId.tenantId", "eventId.aggregateId.aggregateId",
+        ],
+    )
+    fun `an unresolved execution V10 cannot park ends the check by its name`(field: String) {
+        val value: Any = if (field.endsWith("Id")) "" else -1
+        compensation.getCollection("execution_failed_snapshot")
+            .updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.set("state.$field", value))
+        val config = config("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$TARGET" }""")
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED 9.x execution 0VYC0mp1nA0002 holds what V10 cannot park: ")
+    }
 
     @Test
     @Suppress("LongMethod") // One import, then the ledger and the ops API over it, in the order an operator meets them.

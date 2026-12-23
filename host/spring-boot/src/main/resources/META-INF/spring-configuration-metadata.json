@@ -719,7 +719,7 @@
   }, {
     "name" : "wow.health.subscriptions.lag-degraded-at",
     "type" : "java.lang.Long",
-    "description" : "The entries a subscription may be behind the log's head before it is degraded.",
+    "description" : "The entries a subscription may be behind the head of its log or topic before it is degraded.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthSubscriptionsProperties",
     "defaultValue" : 10000
   }, {

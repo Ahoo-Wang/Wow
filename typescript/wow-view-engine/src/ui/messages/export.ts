@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { fileWords } from '../../runtime/reading/words.js';
+
 /**
  * The export window: the two scopes it offers, what the file will hold, how
  * far it has got, and how it ended.
@@ -23,7 +25,7 @@
  */
 export const exportMessages = {
   'label.export.title': 'Export',
-  'label.export.currency-column': '{field} (currency)',
+  'label.export.currency-column': fileWords.en['label.export.currency-column'],
   // The analysis's export menu (D25 Q28, D33 Q58): the groups as a file,
   // or the chart as a picture — its title, legend and conditions drawn in —
   // named after the view (or 「图表」 when it has no title) and the day.

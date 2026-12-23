@@ -26,7 +26,7 @@ import { IconButton, IconTooltip } from '../kit/IconButton.js';
 import { cn } from '../lib/utils.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { summaryText } from '../kit/summary.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import { ControlFrame } from '../kit/frames.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 

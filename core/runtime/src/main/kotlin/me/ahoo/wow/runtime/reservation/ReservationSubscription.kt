@@ -54,9 +54,9 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   parking cannot get it back. A pending reservation's expiry never causes it: a taker voids the holder's request
  *   before it takes the key, so an append of it still in flight then commits nothing (#8491). It takes two committed
  *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
- * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
- *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
- *   committed, takes it over.
+ * - **Expiry**: a pending reservation that no entry carries is never confirmed: the attempt crashed before appending,
+ *   or committed without the key, which its decision released again, and crashed before giving it up. It expires in the
+ *   store, and the next reservation of the key, finding that its request did not commit with the key, takes it over.
  */
 @InternalWowApi
 class ReservationSubscription(

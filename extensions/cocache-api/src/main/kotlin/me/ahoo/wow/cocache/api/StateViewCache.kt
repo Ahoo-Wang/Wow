@@ -18,10 +18,15 @@ package me.ahoo.wow.cocache.api
  * the context's api module): what a Saga, a name lookup or an internal computation reads instead of querying the
  * context on every call.
  *
- * - **Kept by the context that owns the aggregate.** The owner writes each state into the cache after its own
- *   commit, in version order, so the cache follows the aggregate; a deleted aggregate reads as `null`. A state the
- *   cache does not hold is read from the owner (its typed query, in process or over HTTP as this service) and cached,
- *   an absent one too, for a while.
+ * - **Kept by the context that owns the aggregate.** An owner that publishes the type (`wow.cocache.publish`) writes
+ *   each state into the cache after its own commit, in version order, so the cache follows the aggregate; a deleted
+ *   aggregate reads as `null`. A state the cache does not hold is read from the owner (its typed query, in process or
+ *   over HTTP as this service) and cached, an absent one too, for ten seconds at most.
+ * - **How far a read may lag.** Nothing here tells whether the owner publishes the type. Where it does, a read lags by
+ *   the delivery of its commits; where it does not, by the ten seconds what a reader cached may live, whatever lifetime
+ *   the application's settings give the cache. Two cases lag longer: a local copy that missed the invalidation of a
+ *   write, until its `local-max-age` ends; and an owner's sink that is behind or replays, which may put back the state
+ *   after the commit it is at, until it has caught up.
  * - **Declared by no one.** A service injects `StateViewCache<OrderStateView>`: everything else (the cache's name,
  *   its keys, the view's JSON) follows from the view, on the owner and on every reader alike.
  * - **When it cannot serve.** A state the cache does not hold, whose owner cannot be read now, is a

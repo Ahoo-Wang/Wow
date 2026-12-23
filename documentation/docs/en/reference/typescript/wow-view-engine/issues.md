@@ -283,7 +283,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.click.filter-unknown` | The filter this panel’s click sets is no longer on the dashboard; pressing it opens the follow-up menu. |
 | `dashboard.click.filter-unwired` | “{filter}” is not wired to this panel, so a press cannot set it; pressing it opens the follow-up menu. |
 | `dashboard.click.invalid` | This panel’s click setting cannot be read; pressing it opens the follow-up menu. |
-| `dashboard.click.scope-not-carried` | The view a press goes to cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened. |
+| `dashboard.click.scope-not-carried` | What a press opens cannot be limited by {fields} as this board is here, and may show more than the board does; it is not opened. |
 | `dashboard.click.unpressable` | This panel has no groups to press — a record view, or an analysis over expanded elements — so its click setting does nothing. |
 | `dashboard.click.url-unknown-field` | The click’s address names {field}, which this panel does not group by; pressing it opens the follow-up menu. |
 | `dashboard.click.url-unsafe` | The click’s address is not http, https, mailto or inside this application; pressing it opens the follow-up menu. |
