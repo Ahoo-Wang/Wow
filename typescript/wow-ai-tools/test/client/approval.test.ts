@@ -598,7 +598,7 @@ describe('runWowToolWithApproval', () => {
         format: 1,
         commandId: 'cmd-1',
         requestId: 'req-1',
-        correlationId: 'corr-1',
+        correlationId: 'cmd-1',
         ref: {
           type: { context: 'crm', name: 'customer' },
           tenantId: 't1',
