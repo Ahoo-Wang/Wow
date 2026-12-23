@@ -251,6 +251,7 @@ class ClickHouseRollupAccessIntegrationTest {
             "a prefix" to StartsWithFilter(region, "ea") to setOf("east"),
             "not" to NorFilter(listOf(EqualFilter(region, "west"))) to setOf("east"),
             "not, of a value one record lacks" to NorFilter(listOf(EqualFilter(level, 2L))) to setOf("east", "mixed"),
+            "a value no record of one order has" to EqualFilter(level, 1L) to setOf("east"),
             "null" to IsNullFilter(level) to setOf("mixed"),
             "a null the record holds" to AndFilter(listOf(ExistsFilter(level), IsNullFilter(level))) to emptySet(),
             "not null" to IsNotNullFilter(level) to setOf("east"),

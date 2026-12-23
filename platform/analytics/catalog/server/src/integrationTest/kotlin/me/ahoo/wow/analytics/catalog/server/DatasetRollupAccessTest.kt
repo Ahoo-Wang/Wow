@@ -162,6 +162,26 @@ class DatasetRollupAccessTest {
         }
     }
 
+    /**
+     * A node of the version before looks up the raw access column its publication names, whatever the policy says, and
+     * refuses the query without it. Under that name the records would pass for one row's access: they are never null, so
+     * an order without payments would count as matched.
+     */
+    @Test
+    fun `the view has no column by which a node that knows no access records would read them`() {
+        val published = publish("former_node", JoinAccessMode.RESTRICT)
+        val access = published.accessSources.single()
+        val read = listOf(access.rawAccessColumn) + access.attributes.map { "${access.accessColumnPrefix}${it.name}" }
+        read.assert().containsExactly(
+            "__access_pay__raw",
+            "__access_pay_owner",
+            "__access_pay_region",
+            "__access_pay_teams",
+        )
+        published.columns.map { it.name }.assert()
+            .containsExactly("tenant_id", "order_id", "amount", "paid", "payments", "__access_pay__records")
+    }
+
     /** A server may be set to name the parts of a tuple itself, and a cast then pairs them by name, not by position. */
     @Test
     fun `the access records are the same under every server's settings of a tuple's names`() {
