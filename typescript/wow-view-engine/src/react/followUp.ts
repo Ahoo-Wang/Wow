@@ -204,6 +204,7 @@ export function followUpOf(
   // Over elements only the records: 「只显示这一组」 and 「按…拆开」 would
   // narrow the range the elements are counted under, which is the
   // expansion's gate and not the view's conditions — not offered yet.
+  if (expanded && !workbench.canDrill) return null;
   if (expanded || !conditions) return { groups: heading, actions };
   // Groupable fields the result is not already grouped by — the list the
   // tray adds a dimension from (`groupableFields`) — read off the config
