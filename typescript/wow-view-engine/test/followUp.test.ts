@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  FilterOperator,
+} from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import { builtinFieldKindRegistry } from '../src/filter/index.js';
 import type {
@@ -113,5 +116,24 @@ describe('followUpOf', () => {
     expect(
       followUpOf(source({ expanded: true, workbench }), { customer: 'c-1' }),
     ).toBeNull();
+  });
+
+  it('still names a group its field takes no condition for, and offers nothing on it (#10512)', () => {
+    const cut = {
+      ...runtime,
+      fields: FIELDS.map(field => ({
+        ...field,
+        operators: [FilterOperator.IS_NULL],
+      })),
+    } as unknown as ViewRuntime<AnalysisViewConfig>;
+    const followUp = followUpOf(source({ runtime: cut }), { customer: 'c-1' });
+    expect(followUp?.groups[0]?.conditions).toHaveLength(1);
+    expect(followUp?.actions).toEqual([]);
+    // The group without a value is one it takes.
+    expect(
+      followUpOf(source({ runtime: cut }), { customer: null })?.actions.map(
+        action => action.kind,
+      ),
+    ).toEqual(['records', 'focus']);
   });
 });
