@@ -282,20 +282,29 @@ internal class HttpCommandClient(
             // longer, whatever the transport's timeout. wow.peer.timeout bounds what has no wait.
             timeout = plan?.timeout?.let { it + RESPONSE_GRACE },
         )
-        val refused = refusalOf(type, id?.takeIf { byId }, plan)?.let { refusal ->
-            val tenant = targetTenant ?: caller.tenantId
-            val commandId = ids.next()
-            HttpTransport.refusedCommand(
-                commandId,
-                requestId ?: commandId,
-                if (id == null) type.unassigned(tenant) else type.ref(tenant, id),
-                nameOf(command),
-                refusal.message,
-                System.currentTimeMillis(),
-                refusal.code,
-            )
-        }
+        val refused = refusalOf(type, id?.takeIf { byId }, plan)
+            ?.let { refusedOf(request, type, targetTenant ?: caller.tenantId, requestId, it) }
         return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}", refused)
+    }
+
+    /** The answer to [request], whose request id is [requestId] when it has one, refused for [refusal] with nothing sent. */
+    private fun refusedOf(
+        request: CommandRequest<*>,
+        type: AggregateType,
+        tenant: String,
+        requestId: String?,
+        refusal: ErrorInfo,
+    ): CommandResult {
+        val commandId = ids.next()
+        return HttpTransport.refusedCommand(
+            commandId,
+            requestId ?: commandId,
+            request.aggregateId?.let { type.ref(tenant, it) } ?: type.unassigned(tenant),
+            nameOf(request.command),
+            refusal.message,
+            System.currentTimeMillis(),
+            refusal.code,
+        )
     }
 
     /**
