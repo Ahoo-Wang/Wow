@@ -12,7 +12,6 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { pieSummary } from '../../src/view/inspectDashboard.js';
 import { extractChartInsights } from '../../src/view/insights.js';
 
 describe('a pie’s insights (#9933)', () => {
@@ -22,34 +21,16 @@ describe('a pie’s insights (#9933)', () => {
       extractChartInsights({
         type: 'pie',
         slices: [{ category: 'A', value: 100 }],
+        omitted: 1,
         notAboveZero: 1,
       }),
     ).toEqual({
       type: 'pie',
       sliceCount: 1,
       total: 100,
-      omitted: 0,
-      notAboveZero: 1,
-      topSlices: [{ category: 'A', value: 100, share: 1, other: false }],
-    });
-  });
-
-  it('are said on a dashboard panel too, with the groups left out counted', () => {
-    expect(
-      pieSummary({
-        type: 'pie',
-        slices: [{ category: 'A', value: 100 }],
-        omitted: 1,
-        notAboveZero: 1,
-      }),
-    ).toEqual({
-      kind: 'analysis',
-      chartType: 'pie',
-      sliceCount: 1,
-      total: 100,
       omitted: 1,
       notAboveZero: 1,
-      topSlices: [{ category: 'A', value: 100 }],
+      topSlices: [{ category: 'A', value: 100, share: 1, other: false }],
     });
   });
 });

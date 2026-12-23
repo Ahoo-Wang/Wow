@@ -165,6 +165,7 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
   readonly insights?: ToolJsonObject;
   readonly result?: {
     readonly columns: readonly ToolJsonObject[];
+    /** The groups the answer holds, those cut from `rows` included. */
     readonly rowCount: number;
     readonly truncated: boolean;
     readonly atLimit: number | null;

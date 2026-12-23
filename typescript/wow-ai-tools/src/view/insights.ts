@@ -31,6 +31,7 @@ function extractCartesianInsights(chart: CartesianData): ToolJsonObject {
     chart: chart.chart,
     pointCount: chart.points.length,
     timeline: chart.timeline ?? false,
+    seriesCount: chart.series.length,
     series: chart.series.slice(0, MAX_ITEMS).map(series => ({
       key: series.key,
       label: maskMetricLabel(series.label),
@@ -84,14 +85,32 @@ function extractHeatmapInsights(chart: HeatmapData): ToolJsonObject {
   });
 }
 
+/** What the engine marks a chart with where it is not the whole answer. */
+const MARKS = [
+  'omitted',
+  'unmeasured',
+  'uncertain',
+  'unfinished',
+  'totalUnmeasured',
+] as const;
+
 /**
  * Extracts a compact, token-efficient insight summary from a shaped
- * `ChartData` object without duplicating raw `rows` or full `chart.points`.
+ * `ChartData` object without duplicating raw `rows` or full `chart.points`,
+ * with every mark of {@link MARKS} the chart carries, whatever its family.
  */
 export function extractChartInsights(
   chart: ChartData | undefined,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
+  const marked = chart as Partial<Record<(typeof MARKS)[number], unknown>>;
+  return toToolJsonObject({
+    ...Object.fromEntries(MARKS.map(mark => [mark, marked[mark]])),
+    ...familyInsights(chart),
+  });
+}
+
+function familyInsights(chart: ChartData): ToolJsonObject {
   switch (chart.type) {
     case 'metric':
       return toToolJsonObject({
@@ -118,6 +137,7 @@ export function extractChartInsights(
             ? maskMetricLabel(chart.stages[chart.largestDrop]?.label ?? '') ||
               null
             : null,
+        stageCount: chart.stages.length,
         stages: chart.stages.slice(0, MAX_ITEMS).map(stage => ({
           label: maskMetricLabel(stage.label),
           value: stageValue(stage),
@@ -273,17 +293,23 @@ export function extractChartInsights(
 /**
  * The insights a tool may show of an analysis's chart: none, only that they
  * are withheld, where a group or metric of the chart is over a withheld field,
- * since categories, series and values would show it.
+ * since categories, series and values would show it. A card's period tells the
+ * dates asked for: it is `null` where a board withholds a condition on the
+ * panel (`withheldScope`, by `withheldOnPanel`).
  */
 export function chartInsightsShown(
   chart: ChartData | undefined,
   config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
+  withheldScope?: ReadonlySet<string>,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
-  return chartShowsSensitive(config, withholdsAlias)
-    ? toToolJsonObject({ type: chart.type, withheld: WITHHELD })
-    : extractChartInsights(chart);
+  if (chartShowsSensitive(config, withholdsAlias))
+    return toToolJsonObject({ type: chart.type, withheld: WITHHELD });
+  const insights = extractChartInsights(chart);
+  return insights?.period && withheldScope?.size
+    ? { ...insights, period: null }
+    : insights;
 }
 
 /** Why a chart's figures are not shown. */

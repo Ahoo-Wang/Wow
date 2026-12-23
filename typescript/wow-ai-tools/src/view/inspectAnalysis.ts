@@ -23,6 +23,8 @@ import {
 } from '@ahoo-wang/wow-view-engine/spi';
 import { drawnResultIssues } from '@ahoo-wang/wow-view-engine/spi';
 import type {
+  AnalysisColumnView,
+  AnalysisProjection,
   AnalysisViewRuntime,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
@@ -30,6 +32,7 @@ import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import { chartInsightsShown } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
+import type { WithholdsPath } from './withheldConditions.js';
 import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
@@ -82,6 +85,44 @@ function isEstimated(
     (column.function !== undefined &&
       estimated?.includes(column.function) === true)
   );
+}
+
+/**
+ * The key of a date column's period still under way: none where the column is
+ * withheld, as the key is one of its values.
+ */
+function unfinishedOf(
+  column: AnalysisColumnView,
+  withholdsAlias: WithholdsPath,
+): unknown {
+  return withholdsAlias(column.alias) ? undefined : column.unfinished;
+}
+
+/**
+ * In what an analysis's answer is not whole or not exact, for a summary that
+ * lists no columns: the estimated metrics by alias, and each date's period
+ * still under way.
+ */
+export function analysisMarks(
+  view: AnalysisProjection,
+  withholdsAlias: WithholdsPath,
+): ToolJsonObject {
+  const approximate = view.columns
+    .filter(column => isEstimated(column, view.approximate))
+    .map(column => column.alias);
+  const unfinished = view.columns.flatMap(column => {
+    const key = unfinishedOf(column, withholdsAlias);
+    return key === undefined ? [] : [[column.alias, key] as const];
+  });
+  return toToolJsonObject({
+    truncated: view.truncated,
+    atLimit: view.atLimit ?? null,
+    ...(view.narrowed ? { narrowed: true } : {}),
+    ...(approximate.length > 0 ? { approximate } : {}),
+    ...(unfinished.length > 0
+      ? { unfinished: Object.fromEntries(unfinished) }
+      : {}),
+  });
 }
 
 function collectAnalysisWarnings(params: {
@@ -274,16 +315,15 @@ export function buildAnalysisInspect({
       }
     : undefined;
 
-  const drawn =
+  const insights =
     include.has('insights') && resultView?.chart
       ? chartInsightsShown(
           resultView.chart,
           snap.applied,
           projected.withholdsAlias,
+          withheldScope,
         )
       : undefined;
-  const insights =
-    drawn?.period && withheldScope?.size ? { ...drawn, period: null } : drawn;
 
   const drawnIssues = drawnResultIssues(snap);
   const result =
@@ -298,6 +338,7 @@ export function buildAnalysisInspect({
                 col.role === 'metric'
                   ? isEstimated(col, resultView.approximate)
                   : undefined,
+              unfinished: unfinishedOf(col, projected.withholdsAlias),
             }),
           ),
           rowCount: resultView.rows.length,

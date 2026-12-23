@@ -1104,10 +1104,15 @@ describe('dashboard view_inspect batch panel summaries, editability, malformed g
     });
     const summariesObj = recSummary.summaries as Record<string, ToolJsonObject>;
     expect(summariesObj).toEqual({
-      amount: { function: AggregationFunction.SUM, value: 350 },
+      amount: {
+        function: AggregationFunction.SUM,
+        value: 350,
+        scope: 'total',
+      },
       secretAmount: {
         function: AggregationFunction.SUM,
         value: REDACTED_VALUE,
+        scope: 'total',
       },
     });
     const sampleRows = recSummary.sampleRows as ToolJsonObject[];

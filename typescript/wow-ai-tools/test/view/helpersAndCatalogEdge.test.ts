@@ -70,6 +70,8 @@ describe('budget, wait, registry, and insights edge cases', () => {
     expect(
       ((shrunkRows.result as ToolJsonObject).rows as unknown[]).length,
     ).toBeLessThan(40);
+    // The count is of the rows there were, not of those the limit left.
+    expect(shrunkRows.result).toMatchObject({ rowCount: 40, truncated: true });
 
     const bigList = Array.from(
       { length: 40 },

@@ -263,7 +263,6 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
       result: {
         ...resObj,
         rows: nextRows,
-        rowCount: nextRows.length,
         truncated: true,
       },
     };
