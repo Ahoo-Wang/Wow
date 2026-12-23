@@ -63,19 +63,19 @@ internal class TopicBeginnings(
 
     @Suppress("TooGenericExceptionCaught") // Whatever the read fails with, the partition starts.
     private suspend fun firstRetainedIn(partition: Int): Long? {
-        val offsets = try {
+        val start = try {
             // Asked as the node's sampler asks it: no partition waits for one whose broker does not answer.
-            withTimeoutOrNull(READ_WITHIN) { source.offsets(topic, listOf(partition)) }
+            withTimeoutOrNull(READ_WITHIN) { source.offsets(topic, listOf(partition)).getValue(partition).start }
         } catch (failure: Exception) {
             // The start's own cancellation ends it; one the read ended with is a failure of the read.
             currentCoroutineContext().ensureActive()
             unread(partition, failure)
             return null
         }
-        if (offsets == null) {
+        if (start == null) {
             unread(partition, null)
         }
-        return offsets?.getValue(partition)?.start
+        return start
     }
 
     private fun unread(partition: Int, failure: Exception?) = logger.warn(failure) {

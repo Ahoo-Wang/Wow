@@ -249,7 +249,8 @@ class TopicBeginningsTest {
         handled.assert().isEmpty()
         checkpoint().assert().isEqualTo(first)
         // Told as where the first start began, when it was past records deleted; the second start is none.
-        observed.assert().isEqualTo(if (first == 0L) emptyList() else listOf(TrimmedStart(TOPIC, 0, first)))
+        val told = if (first == 0L) emptyList<ObservedEvent>() else listOf(TrimmedStart(TOPIC, 0, first))
+        observed.toList().assert().isEqualTo(told)
     }
 
     @ParameterizedTest

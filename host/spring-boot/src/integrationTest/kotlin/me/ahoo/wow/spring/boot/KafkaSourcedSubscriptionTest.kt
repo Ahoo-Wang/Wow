@@ -73,6 +73,7 @@ class KafkaSourcedSubscriptionTest {
     private val admin = Admin.create(
         mapOf<String, Any>(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)
     )
+    private val topicAdmin = KafkaTopicAdmin.create(options)
     private val producer = KafkaTopicProducer.create(options)
     private val topics = AtomicInteger()
     private val started = CopyOnWriteArrayList<Pair<TopicSubscriptions, KafkaPartitionedSource>>()
@@ -101,6 +102,7 @@ class KafkaSourcedSubscriptionTest {
     @AfterAll
     fun close() {
         producer.close()
+        topicAdmin.close()
         admin.close()
         kafka.stop()
     }
@@ -267,27 +269,25 @@ class KafkaSourcedSubscriptionTest {
     @Test
     fun `a new subscription should read a topic from the first record retained, and stop at what is deleted later`():
         Unit = runBlocking {
-        KafkaTopicAdmin.create(options).use { topicAdmin ->
-            val topic = newTopic(1)
-            val refs = (0 until 8).map { ORDER.ref("t", "o-$it") }
-            publish(topic, *refs.take(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
-            deleteBefore(topic, 3)
+        val topic = newTopic(1)
+        val refs = (0 until 8).map { ORDER.ref("t", "o-$it") }
+        publish(topic, *refs.take(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
+        deleteBefore(topic, 3)
 
-            val first = start("node-1", topic, admin = topicAdmin)
-            val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
-            eventually { checkpoints.load(group, BOARD, 0) == 5L }
-            handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
-            started.last().second.offsetGaps.assert().isZero()
-            first.stop()
+        val first = start("node-1", topic, admin = topicAdmin)
+        val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
+        eventually { checkpoints.load(group, BOARD, 0) == 5L }
+        handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
+        started.last().second.offsetGaps.assert().isZero()
+        first.stop()
 
-            publish(topic, *refs.drop(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
-            deleteBefore(topic, 7)
-            start("node-1", topic, admin = topicAdmin)
-            val again = started.last().second
-            eventually { again.offsetGaps >= 2 }
-            handled.size.assert().isEqualTo(2)
-            checkpoints.load(group, BOARD, 0).assert().isEqualTo(5L)
-        }
+        publish(topic, *refs.drop(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
+        deleteBefore(topic, 7)
+        start("node-1", topic, admin = topicAdmin)
+        val again = started.last().second
+        eventually { again.offsetGaps >= 2 }
+        handled.size.assert().isEqualTo(2)
+        checkpoints.load(group, BOARD, 0).assert().isEqualTo(5L)
     }
 
     /** Deletes the records of partition 0 of [topic] before [offset], as its retention does. */
