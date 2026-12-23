@@ -27,9 +27,6 @@ const KAFKA = ['en', 'zh'].map(
 const BACKUP = ['en', 'zh'].map(
   locale => `documentation/docs/${locale}/operate/backup.md`,
 );
-const CLICKHOUSE = ['en', 'zh'].map(
-  locale => `documentation/docs/${locale}/operate/clickhouse.md`,
-);
 
 /** The fourth entry of documentation/designs/exceptions.md: these go with it. */
 export const READ_POSITION =
@@ -73,14 +70,6 @@ export const ALLOWED = [
     ],
     why: READ_POSITION,
     writes: ['reset the checkpoints'],
-  },
-  {
-    places: CLICKHOUSE,
-    why: 'moves the schema of a catalog a pre-release created: ClickHouse changes no key in place, and the rows are copied as they are, none changed',
-    writes: [
-      'INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1',
-      'EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new',
-    ],
   },
 ];
 
