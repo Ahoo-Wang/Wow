@@ -199,7 +199,7 @@ synchronous_commit = on
 
 **What it costs a commit.** Each commit waits at least one round trip to its synchronous standbys, longer with `remote_apply`, and holds its locks meanwhile. Keep the standbys close to the primary. A commit waits for as long as its standbys are missing, so with one standby named, a stopped standby stops every commit. Name one more than a commit waits for (`ANY 1` of two, or `FIRST 1` of two). The node's calls wait at most `wow.postgres.operation-timeout`, then fail ([Size the pools](#size-the-pools)).
 
-**The covered snapshots.** A context's log, its snapshot subscription's checkpoints and its snapshots are on one store by default, and its snapshot saves then commit with `synchronous_commit = off`: they wait for neither the local flush nor a standby. This leaves no gap. The checkpoint that covers those snapshots commits after them and waits for the standbys, and the WAL reaches a standby in order, so a standby that has the checkpoint has the snapshots. A snapshot it lacks is past its last checkpoint, and the subscription writes it again from the log.
+**The covered snapshots.** A context's log, its snapshot subscription's checkpoints and its snapshots are on one store by default, and its snapshot saves then commit with `synchronous_commit = off`: they wait for neither the local flush nor a standby. This leaves no gap. The checkpoint that covers those snapshots commits after them and waits for the standbys, and the WAL reaches a standby in order, so a standby that has the checkpoint has the snapshots. A snapshot it lacks is past its last checkpoint, and the subscription writes it again from the log. A context with one type's log, snapshots or query copy on another store has no covered snapshots, for any of its types: each snapshot save then waits as every other commit does.
 
 **On a managed service.**
 
@@ -262,9 +262,19 @@ wow:
     "[shop.invoice]":
       log:
         store: archive
+      snapshot:
+        store: archive
 ```
 
-Each store runs on the `DataSource` bean it names, and two log stores may not share one database. An aggregate type placed on another store keeps its log, its subscriptions' checkpoints, its failure ledger, its timers and its reservations there; the leases stay on the default log store.
+Each store runs on the `DataSource` bean it names, and two log stores may not share one database. An aggregate type whose `log.store` names another store keeps its log, its subscriptions' checkpoints, its failure ledger, its timers and its reservations there; the leases stay on the default log store. Its snapshots do not follow the log: without a `snapshot.store` of its own they stay on the default snapshot store.
+
+**One aggregate type's log stays in one database.** A log is placed whole: Wow does not spread the partitions of one type over several PostgreSQL databases. When [one database is not enough](./performance#scaleout-ceiling):
+
+- place other aggregate types, their logs and their snapshots, on databases of other servers, since the databases of one PostgreSQL server share its CPU and its WAL. A context split so has no [covered snapshots](#failover) any more;
+- give a type that still fills its server a faster one, or move its snapshots to a store on another server ([how](./replay#a-new-snapshot-store));
+- place a type that needs more than one server on a sharded MongoDB cluster, which spreads its log [by partition](./mongodb#sharded-clusters). Measure that cluster at your own rate first: Wow has measured no sharded one, and on the same kind of store VM one MongoDB carried about half of what one PostgreSQL did (<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> against <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->, [three nodes](./performance#round-robin-yield)).
+
+**Choose a type's log store before its first commit.** Changing `log.store`, the type's own or the default, once there are commits is not supported, and the start does not check it ([#10783](https://github.com/Ahoo-Wang/Wow/issues/10783)): the node reads the new, empty log, every existing aggregate loads as absent, a command sent again is carried out again, and new commits begin a second history. Wow has no tool that moves a 10.x log to another store ([#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) asks for one), so a type that already has a log is left with a faster or less shared server, or with its snapshots on another server.
 
 ## Backups
 
