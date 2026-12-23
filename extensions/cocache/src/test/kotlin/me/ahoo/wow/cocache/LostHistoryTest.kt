@@ -29,6 +29,10 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -53,7 +57,17 @@ class LostHistoryTest {
 
     private val order = aggregate<Order>("shop", "order") {
         initial { Order() }
-        evolve<Placed>("shop.order.Placed") { item = it.item }
+        evolve<Placed> { item = it.item }
+    }
+
+    /** The shop's Manifest with what [order] names: a node starts on no other. */
+    private val manifest: Manifest = shopManifest().let { shop ->
+        val context = shop.contexts.single()
+        val listed = context.aggregates.single().copyWith(
+            commands = Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle("shop", "order", it) },
+            events = listOf(EventManifest("Placed", schema = Manifest.schemaRef("shop.Placed"))),
+        )
+        shop.copyWith(contexts = listOf(context.copyWith(aggregates = listOf(listed))))
     }
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
     private val nodes = ArrayList<ServiceNode>()
@@ -81,14 +95,14 @@ class LostHistoryTest {
         "node-${nodes.size + 1}",
         "node.internal:9090",
         listOf(order),
-        shopManifest(),
+        manifest,
         backends,
         LoopbackClusterChannel(),
         options = fastNodeOptions(),
         subscriptions = WowCoCacheAutoConfiguration.sinksOf(
             listOf("shop.order"),
             HOUR,
-            shopManifest(),
+            manifest,
             mapOf(ORDER to OrderView::class.java),
             caches,
             NO_MASKS,
