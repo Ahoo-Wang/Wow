@@ -141,7 +141,11 @@ class SchemaIntrospectorTest {
         )
         val items = (defOf(completed, CartState::class.java)["properties"] as Map<*, *>)["items"]
         items.assert().isEqualTo(
-            mapOf("type" to "object", "additionalProperties" to mapOf("type" to "integer", "format" to "int32")),
+            mapOf(
+                "type" to "object",
+                "additionalProperties" to mapOf("type" to "integer", "format" to "int32"),
+                "propertyNames" to mapOf("type" to "string"),
+            ),
         )
         completed.defs.keys.assert().containsExactly(
             "shop.SchemaIntrospectorTest.Tag",

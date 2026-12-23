@@ -22,14 +22,31 @@ import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.schema.MapKeys
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.OffsetTime
+import java.time.Period
+import java.time.Year
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Calendar
+import java.util.Date
+import java.util.GregorianCalendar
+import java.util.TimeZone
 import java.util.UUID
 
 enum class KeyDepot { A, B, C }
@@ -59,6 +76,24 @@ data class KeyedByLong(val counts: Map<Long, Int>)
 data class KeyedByBoolean(val counts: Map<Boolean, Int>)
 data class KeyedByUuid(val counts: Map<UUID, Int>)
 data class KeyedByDate(val counts: Map<LocalDate, Int>)
+data class KeyedByInstant(val counts: Map<Instant, Int>)
+data class KeyedByOffsetDateTime(val counts: Map<OffsetDateTime, Int>)
+data class KeyedByZonedDateTime(val counts: Map<ZonedDateTime, Int>)
+data class KeyedByUtilDate(val counts: Map<Date, Int>)
+data class KeyedByCalendar(val counts: Map<Calendar, Int>)
+data class KeyedByLocalTime(val counts: Map<LocalTime, Int>)
+data class KeyedByOffsetTime(val counts: Map<OffsetTime, Int>)
+data class KeyedByDuration(val counts: Map<Duration, Int>)
+data class KeyedByPeriod(val counts: Map<Period, Int>)
+data class KeyedByShort(val counts: Map<Short, Int>)
+data class KeyedByYear(val counts: Map<Year, Int>)
+data class KeyedByFloat(val counts: Map<Float, Int>)
+data class KeyedByDouble(val counts: Map<Double, Int>)
+data class KeyedByAuthor(
+    @field:JsonSerialize(keyUsing = TimeZoneIdKeySerializer::class)
+    @field:JsonDeserialize(keyUsing = TimeZoneIdKeyDeserializer::class)
+    val counts: Map<TimeZone, Int>,
+)
 data class KeyedByCode(val counts: Map<KeyCode, Int>)
 data class KeyedByNumber(val counts: Map<KeyNumber, Int>)
 data class KeyedByJsonKey(val counts: Map<ReadableJsonKey, Int>)
@@ -105,6 +140,44 @@ class MapKeySchemasTest {
             dynamicTest("${before.simpleName} to ${after.simpleName}") {
                 gate(completed(eventFragment(before)), completed(eventFragment(after))).assert()
                     .contains("leave the service's own stored history unreadable", "{key}: $reason")
+            }
+        }
+
+    /** Keys of one class, a holder of a map of them, and the shapes their text takes. */
+    private class Keys(val type: Class<*>, val holder: Class<*>, vararg val samples: Any)
+
+    /** What tells one key from another: the moment of a class of moments, the number of a class of numbers. */
+    private fun told(key: Any?): Any? = when (key) {
+        is OffsetDateTime -> key.toInstant()
+        is ZonedDateTime -> key.toInstant()
+        is Date -> key.toInstant()
+        is Calendar -> key.toInstant()
+        is Year -> key.value.toBigDecimal()
+        is Number -> key.toString().toBigDecimal().stripTrailingZeros()
+        else -> key
+    }
+
+    private fun reads(written: Keys, reader: Keys): Boolean = written.samples.all { key ->
+        val text = StateJson.mapper.writeValueAsString(mapOf(key to 1))
+        val type = StateJson.mapper.typeFactory
+            .constructMapType(Map::class.java, reader.type, Int::class.javaObjectType)
+        runCatching { StateJson.mapper.readValue<Map<Any, Int>>(text, type).keys.single() }
+            .fold({ told(it) == told(key) }, { false })
+    }
+
+    @TestFactory
+    fun `a key's class changed is refused just where Wow's JSON does not read the text as the same key`(): List<DynamicTest> =
+        listOf(MOMENTS, TIMES, LENGTHS, NUMBERS).flatMap { group ->
+            group.flatMap { written ->
+                group.filter { it !== written }.map { reader ->
+                    dynamicTest("${written.type.simpleName} to ${reader.type.simpleName}") {
+                        val message = gate(
+                            completed(eventFragment(written.holder)),
+                            completed(eventFragment(reader.holder)),
+                        )
+                        message.contains("unreadable").assert().describedAs(message).isEqualTo(!reads(written, reader))
+                    }
+                }
             }
         }
 
@@ -161,6 +234,41 @@ class MapKeySchemasTest {
         fun parsed(name: String) = TEXT + ("x-wow-class" to name)
         val DEPOTS = TEXT + ("enum" to listOf("A", "B", "C"))
 
+        private val WHOLE = Instant.parse("2026-01-01T00:00:00Z")
+        private val EXACT = Instant.parse("2026-01-01T00:00:01.123456789Z")
+        private val EAST = ZoneOffset.ofHours(8)
+
+        private fun calendarOf(moment: Instant): Calendar = GregorianCalendar.from(moment.atZone(ZoneOffset.UTC))
+
+        private val MOMENTS = listOf(
+            Keys(Instant::class.java, KeyedByInstant::class.java, WHOLE, EXACT),
+            Keys(
+                OffsetDateTime::class.java,
+                KeyedByOffsetDateTime::class.java,
+                WHOLE.atOffset(EAST),
+                EXACT.atOffset(EAST),
+            ),
+            Keys(ZonedDateTime::class.java, KeyedByZonedDateTime::class.java, WHOLE.atZone(EAST), EXACT.atZone(EAST)),
+            Keys(Date::class.java, KeyedByUtilDate::class.java, Date.from(WHOLE), Date.from(EXACT)),
+            Keys(Calendar::class.java, KeyedByCalendar::class.java, calendarOf(WHOLE), calendarOf(EXACT)),
+        )
+        private val TIMES = listOf(
+            Keys(LocalTime::class.java, KeyedByLocalTime::class.java, LocalTime.of(8, 0), LocalTime.of(8, 0, 1)),
+            Keys(OffsetTime::class.java, KeyedByOffsetTime::class.java, OffsetTime.of(8, 0, 0, 0, EAST)),
+        )
+        private val LENGTHS = listOf(
+            Keys(Duration::class.java, KeyedByDuration::class.java, Duration.ofHours(1)),
+            Keys(Period::class.java, KeyedByPeriod::class.java, Period.ofDays(1), Period.of(1, 2, 3)),
+        )
+        private val NUMBERS = listOf(
+            Keys(Short::class.javaObjectType, KeyedByShort::class.java, Short.MIN_VALUE),
+            Keys(Year::class.java, KeyedByYear::class.java, Year.of(2026), Year.of(Year.MAX_VALUE)),
+            Keys(Int::class.javaObjectType, KeyedByInt::class.java, Int.MIN_VALUE, Int.MAX_VALUE),
+            Keys(Long::class.javaObjectType, KeyedByLong::class.java, Long.MAX_VALUE),
+            Keys(Float::class.javaObjectType, KeyedByFloat::class.java, 0.1f),
+            Keys(Double::class.javaObjectType, KeyedByDouble::class.java, Double.MAX_VALUE),
+        )
+
         val KEYS: List<Pair<Class<*>, Map<String, Any?>>> = listOf(
             KeyedByEnum::class.java to DEPOTS,
             KeyedByRenamed::class.java to TEXT + ("enum" to listOf("A", "b-2", "C")),
@@ -170,6 +278,9 @@ class MapKeySchemasTest {
             KeyedByBoolean::class.java to parsed("java.lang.Boolean"),
             KeyedByUuid::class.java to TEXT + ("format" to "uuid"),
             KeyedByDate::class.java to TEXT + ("format" to "date"),
+            KeyedByInstant::class.java to parsed("java.time.Instant") + ("format" to "date-time"),
+            KeyedByOffsetDateTime::class.java to parsed("java.time.OffsetDateTime") + ("format" to "date-time"),
+            KeyedByAuthor::class.java to TEXT + ("\$comment" to MapKeys.AUTHORED),
             KeyedByCode::class.java to TEXT,
             KeyedByNumber::class.java to parsed("java.lang.Long"),
             KeyedByJsonKey::class.java to TEXT,
@@ -184,6 +295,11 @@ class MapKeySchemasTest {
             Triple(KeyedByString::class.java, KeyedByUuid::class.java, "format uuid imposed"),
             Triple(KeyedByString::class.java, KeyedByEnum::class.java, "values restricted to the enum"),
             Triple(KeyedByEnum::class.java, KeyedByLong::class.java, "read as java.lang.Long"),
+            Triple(
+                KeyedByOffsetDateTime::class.java,
+                KeyedByInstant::class.java,
+                "read as java.time.Instant, where java.time.OffsetDateTime was written",
+            ),
             Triple(KeyedByCode::class.java, KeyedByNumber::class.java, "read as java.lang.Long"),
             Triple(KeyedNested::class.java, KeyedNestedLess::class.java, "enum value B removed"),
             Triple(KeyedInList::class.java, KeyedInListLess::class.java, "enum value B removed"),
