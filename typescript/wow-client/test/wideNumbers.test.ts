@@ -20,6 +20,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  CommandClient,
   EventQueryClient,
   OwnStateClient,
   type RequestOptions,
@@ -30,7 +31,8 @@ import {
 import { filter } from '../src/dsl.js';
 import { ServiceRoutes } from '../src/routes.js';
 import { sseResponse, stubFetch } from './fixtures/fetchStub';
-import { client } from './fixtures/clients';
+import { client, result } from './fixtures/clients';
+import { TEST_MANIFEST } from './fixtures/manifest';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -138,6 +140,35 @@ describe('a wide number no mark names', () => {
         ...(other as object),
       });
       expect(await read({})).toEqual({ ...ROUNDED, ...(other as object) });
+    },
+  );
+
+  it.each(['wait', 'stream'] as const)(
+    'comes so in the results of a command, by %s',
+    async how => {
+      const text = JSON.stringify({ ...result(), results: '#' }).replace(
+        '"#"',
+        STORED,
+      );
+      stubFetch(
+        how === 'wait'
+          ? json(text)
+          : () =>
+              sseResponse(
+                `event: committed\ndata: ${text}\n\nevent: end\ndata: {"reason":"complete"}\n\n`,
+              ),
+      );
+      const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+      const request = {
+        command: 'c.a.X',
+        aggregateId: '1',
+        wideNumbersAsText: true,
+      };
+      const { results } =
+        how === 'wait'
+          ? await commands.wait(request)
+          : (await (await commands.stream(request)).getReader().read()).value!;
+      expect(results).toEqual({ ...DIGITS, marked: 5 });
     },
   );
 

@@ -94,10 +94,7 @@ import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
  *   only a timeout is given, and the server's default without either.
  * - `requestId` (`Wow-Request-Id`) and `expectedVersion` (`If-Match`).
  */
-export interface CommandRequest extends Omit<
-  RequestOptions,
-  'scope' | 'wideNumbersAsText'
-> {
+export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
   /** The command's full type name, or a system command's. */
   readonly command: string;
   /** The command's body; `{}` when absent. */
@@ -607,7 +604,6 @@ export class CommandClient {
         declared.routes,
         idProperty === undefined ? request.aggregateId : undefined,
       );
-      const scope = request.targetScope;
       const bodyNumbers = this.textNumbers.get(request.command);
       const body =
         route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
@@ -620,14 +616,11 @@ export class CommandClient {
         // service's own, which the Manifest gives no schema.
         numbers: { body: bodyNumbers },
         options: {
-          ...(scope === undefined ? {} : { scope }),
-          ...(request.space === undefined ? {} : { space: request.space }),
-          ...(request.headers === undefined
-            ? {}
-            : { headers: request.headers }),
-          ...(request.attributes === undefined
-            ? {}
-            : { attributes: request.attributes }),
+          scope: request.targetScope,
+          space: request.space,
+          headers: request.headers,
+          attributes: request.attributes,
+          wideNumbersAsText: request.wideNumbersAsText,
           ...('signal' in bound.sending ? bound.sending : {}),
         },
         ...('abortController' in bound.sending ? bound.sending : {}),

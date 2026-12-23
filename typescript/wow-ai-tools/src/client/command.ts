@@ -36,6 +36,7 @@ import { validateAndResolveCommand } from './commandValidation.js';
 import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
 import { sentText } from './exactNumbers.js';
+import { readOptions } from './readOptions.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
 import { SentWrites } from './sentWrites.js';
@@ -411,7 +412,7 @@ export function createWowCommandTool(
               wait: waitPlan,
               requestId,
               throwOnFailed: true,
-              signal: ctx.signal,
+              ...readOptions(ctx.signal),
             });
 
             const redactedResults = redactToolValue(
