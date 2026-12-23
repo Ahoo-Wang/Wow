@@ -212,7 +212,9 @@ internal class TopicIncarnations(
 
     /**
      * What a join of [incarnation] tells of the checkpoints kept under the topic's other incarnations
-     * ([earlier]), which nothing reads any more, [left] being the one read until now; null when none is kept.
+     * ([earlier]), which nothing reads any more, [left] being the one read until now; null when none is kept. They
+     * are harmless, and left alone: no read is placed from one, and that a subscription has them is what tells a
+     * `JOIN` one that it read the topic before ([earlierReaders]), so without them it could start at the end.
      */
     suspend fun earlierReport(incarnation: String?, left: String?): String? {
         val earlier = earlier(incarnation).takeIf { it.isNotEmpty() } ?: return null
@@ -224,7 +226,7 @@ internal class TopicIncarnations(
         return (left?.let { "Topic $topic was created again: its subscriptions leave its incarnation $it and " } ?: "") +
             "${if (left == null) "Its subscriptions read topic $topic" else "read"} at its incarnation " +
             "$incarnation, each from where its start says. $count checkpoints of its earlier incarnations are " +
-            "kept and no longer read, by incarnation: $kept."
+            "kept and no longer read, by incarnation: $kept. They are harmless: leave them."
     }
 
     private class Guarded(
