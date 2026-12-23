@@ -662,7 +662,7 @@ export const TotalCoversThisPageOnly: Story = {
  * 打开」——经宿主的路由，带着页面的收窄。没有保存、没有条件编辑器：改的都是这一
  * 次看的样子。
  *
- * 默认一档是 `static`：上面那几条故事里表头按不动、没有分页。页面还开了 `expandable`：首行最后一颗「铺满屏幕」。两档都不存任何东西（D36）。
+ * 默认一档是 `static`：上面那几条故事里表头按不动、只写共几条而不能翻页。页面还开了 `expandable`：首行最后一颗「铺满屏幕」。两档都不存任何东西（D36）。
  */
 export const Interactive: Story = {
   name: '可交互',
