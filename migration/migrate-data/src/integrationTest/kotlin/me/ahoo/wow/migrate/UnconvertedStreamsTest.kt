@@ -185,7 +185,11 @@ class UnconvertedStreamsTest {
               "map": "migration-map.json",
               "manifests": ["manifest.json"],
               "checkpoint": "checkpoint-$run.json",
-              "source": { "uri": "${WowContainers.mongoUrl}", "database": "${database.name}" },
+              "source": {
+                "uri": "${WowContainers.mongoUrl}",
+                "database": "${database.name}",
+                "createCommitTimeIndex": true
+              },
               "target": { "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "wow_v10_unconverted_$run" },
               "partitions": { "${NineXExample.CONTEXT}": 4 }
             }
