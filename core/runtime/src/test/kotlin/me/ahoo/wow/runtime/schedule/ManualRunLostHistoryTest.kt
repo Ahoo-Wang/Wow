@@ -146,6 +146,23 @@ class ManualRunLostHistoryTest {
         }
 
     @Test
+    fun `an instance that cannot read the ticks before it fails alone, and the job's others run`(): Unit = runBlocking {
+        val node = started()
+        log.failure = IllegalStateException("The ticks cannot be read.")
+        // Its state is read from version 1 on: only the look for the ticks before it fails.
+        log.failFrom = 2
+        log.broken = setOf(shards[1])
+        val run = node.run()
+        run.status.assert().isEqualTo(TriggerStatus.FAILED)
+        run.reason.assert().startsWith(
+            "1 of 4 instances of job 'sharded' (${shards[1].id}) failed, the first with: " +
+                IllegalStateException::class.java.name,
+        )
+        ran.assert().containsExactly(0, 2, 3)
+        run.stock().assert().containsExactly("p-0", "p-2", "p-3")
+    }
+
+    @Test
     fun `a store that is out ends the run, which says what was sent before and what was not run, unless nothing was`():
         Unit = runBlocking {
         val node = started()
