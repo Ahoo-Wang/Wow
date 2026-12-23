@@ -58,6 +58,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | 某个 topic 中当前版本无法解码的消息，被停放（`wow.outcome=parked`）或跳过（`wow.outcome=skipped`） |
 | `wow.timer.delay` | Timer | `wow.context` | 定时器在到期时间之后多晚触发 |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | 读取 topic 时要从分区已不再保留的 offset 开始的次数：消息因保留期而丢失 |
+| `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | 第一次从头读 topic 时，最初的记录已被删除、因而从最早保留的一条读起的分区数：没有订阅因此丢失消息 |
 
 ### 访问属性 {#access-attributes}
 
