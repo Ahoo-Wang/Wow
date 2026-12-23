@@ -22,6 +22,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.util.StdConverter
 
 // The payloads of [UnwrappedMembersTest] with an unwrapped member that may be null (#10409), and those let through.
 
@@ -120,6 +121,74 @@ class NuHolderReader : ValueDeserializer<NuHandRead>() {
     }
 }
 
+/** What a converter reads is read by the properties of the class it converts from, before the converter runs. */
+class NuGetterTidied : StdConverter<NuGetter, NuGetter>() {
+    override fun convert(value: NuGetter): NuGetter = value.copy(sku = value.sku.trim())
+}
+
+data class NuPropertyConverted(val id: String, @JsonDeserialize(converter = NuGetterTidied::class) val held: NuGetter)
+
+data class NuElementConverted(
+    val id: String,
+    @JsonDeserialize(contentConverter = NuGetterTidied::class) val held: List<NuGetter>,
+)
+
+/** Of a class whose converter's input holds one. */
+@JsonDeserialize(converter = NuHolderFrom::class)
+data class NuHolderConverted(val id: String, val held: NuGetter)
+
+data class NuHolderInput(val id: String, val held: NuGetter)
+
+class NuHolderFrom : StdConverter<NuHolderInput, NuHolderConverted>() {
+    override fun convert(value: NuHolderInput) = NuHolderConverted(value.id, value.held)
+}
+
+/** Of a class whose converter's input has one itself. */
+@JsonDeserialize(converter = NuSelfFrom::class)
+data class NuSelfConverted(val sku: String, @get:JsonUnwrapped val home: NuHome?)
+
+class NuSelfFrom : StdConverter<NuGetter, NuSelfConverted>() {
+    override fun convert(value: NuGetter) = NuSelfConverted(value.sku, value.home)
+}
+
+/** One whose own class a converter reads, a value of nulls when it is given nothing. */
+data class NuPlaceHolder(val sku: String, @get:JsonUnwrapped val place: NuPlace?)
+
+@JsonDeserialize(converter = NuPlaceFrom::class)
+data class NuPlace(val text: String?, val author: String?)
+
+class NuPlaceFrom : StdConverter<NuNote, NuPlace>() {
+    override fun convert(value: NuNote) = NuPlace(value.text, value.author)
+}
+
+/** One with a converter of its own beside the mark. */
+data class NuMemberConverted(
+    val sku: String,
+    @JsonUnwrapped @JsonDeserialize(converter = NuHomeTidied::class) val home: NuHome?,
+)
+
+class NuHomeTidied : StdConverter<NuHome, NuHome>() {
+    override fun convert(value: NuHome): NuHome = value.copy(street = value.street.trim())
+}
+
+/** Converters that lose none: one reads the names flat and nullable, one is given a value that is never null. */
+@JsonDeserialize(converter = NuFlatFrom::class)
+data class NuFlatConverted(val sku: String, @get:JsonUnwrapped val home: NuHome?)
+
+data class NuFlatInput(val sku: String, val street: String?, val zip: String?)
+
+class NuFlatFrom : StdConverter<NuFlatInput, NuFlatConverted>() {
+    override fun convert(value: NuFlatInput) =
+        NuFlatConverted(value.sku, value.street?.let { NuHome(it, value.zip.orEmpty()) })
+}
+
+@JsonDeserialize(converter = NuGivenFrom::class)
+data class NuGivenConverted(val sku: String, @get:JsonUnwrapped val home: NuHome)
+
+class NuGivenFrom : StdConverter<NuGetter, NuGivenConverted>() {
+    override fun convert(value: NuGetter) = NuGivenConverted(value.sku, value.home ?: NuHome("", ""))
+}
+
 /** Held by a computed property, which nothing reads back. */
 data class NuComputedHolder(val id: String) {
     val held: NuGetter get() = NuGetter(id, null)
@@ -127,6 +196,11 @@ data class NuComputedHolder(val id: String) {
 
 /** Marked members Jackson does not unwrap: it writes and reads each under its own name. */
 data class NuMap(val sku: String, @get:JsonUnwrapped val notes: Map<String, String>?)
+
+data class NuMapConverted(
+    val sku: String,
+    @JsonUnwrapped @JsonDeserialize(contentConverter = NuHomeTidied::class) val homes: Map<String, NuHome>?,
+)
 
 data class NuText(val sku: String, @get:JsonUnwrapped val note: String?)
 

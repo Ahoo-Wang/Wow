@@ -23,6 +23,7 @@ import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.impl.NullsAsEmptyProvider
 import tools.jackson.databind.deser.impl.NullsConstantProvider
 import tools.jackson.databind.deser.impl.ObjectIdValueProperty
+import tools.jackson.databind.deser.std.StdConvertingDeserializer
 import tools.jackson.databind.util.IgnorePropertiesUtil
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
 
@@ -35,6 +36,10 @@ internal fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase
     readsProperties(bean) -> Node.ReaderKind.PROPERTIES
     else -> Node.ReaderKind.DELEGATING
 }
+
+/** The class [raw], a converter's deserializer, reads by its properties before it converts; null for any other. */
+internal fun convertedFrom(raw: ValueDeserializer<*>?): JavaType? =
+    ((raw as? StdConvertingDeserializer<*>)?.delegatee as? BeanDeserializerBase)?.valueType
 
 /** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
 internal fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =

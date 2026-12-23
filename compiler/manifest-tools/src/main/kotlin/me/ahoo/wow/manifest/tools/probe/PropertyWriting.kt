@@ -87,6 +87,23 @@ internal fun isReadWhole(reading: DeserializationContext, member: AnnotatedMembe
     } != null
 
 /**
+ * The type the converter that the property [member] names, for its value or its elements, reads before it converts;
+ * null where a deserializer of the property's own reads it, or nothing of its own does.
+ */
+internal fun convertedFrom(reading: DeserializationContext, member: AnnotatedMember?): JavaType? = member?.let {
+    attempt {
+        val introspector = reading.annotationIntrospector
+        val config = reading.config
+        val own = introspector.findDeserializer(config, member)
+            ?: introspector.findContentDeserializer(config, member)
+        val converter = introspector.findDeserializationConverter(config, member)
+            ?: introspector.findDeserializationContentConverter(config, member)
+        converter?.takeIf { own == null }
+            ?.let { reading.converterInstance(member, it).getInputType(reading.typeFactory) }
+    }
+}
+
+/**
  * Whether [writing]'s writer writes the content of a container [property] writes as its declared type, as Jackson
  * decides there: where the property's writer has a serialization type (`PropertyBuilder`: the property's or its class's
  * `typing`, an `as`), each container in it with it; and under `USE_STATIC_TYPING`, which builds every container's

@@ -112,11 +112,12 @@ class UnwrappedMembersTest {
      */
     private fun requestSchemaOf(type: Class<*>): Map<String, Any?> = routeSchemaOf(type, request = type)
 
-    /** The schema of [type], which a service route of [request] and [response] holds. */
+    /** The schema of [type], which a service route of [request] and [response] holds beside what [payloads] holds. */
     private fun routeSchemaOf(
         type: Class<*>,
         request: Class<*>? = null,
         response: Class<*>? = null,
+        payloads: Manifest = stateFragment(PrefixedHome::class.java),
     ): Map<String, Any?> {
         val route = ServiceRouteManifest(
             name = "move",
@@ -124,7 +125,7 @@ class UnwrappedMembersTest {
             request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
             response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
         )
-        val fragment = stateFragment(PrefixedHome::class.java).let { manifest ->
+        val fragment = payloads.let { manifest ->
             manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = listOf(route)) })
         }
         return defOf(SchemaIntrospector(javaClass.classLoader).complete(fragment), type)
@@ -310,6 +311,16 @@ class UnwrappedMembersTest {
             .containsExactlyInAnyOrder("sku", "street", "zip")
     }
 
+    @Test
+    fun `a response's names stay required in a class a state, an event or a command holds too`() {
+        val type = NuComputed::class.java
+        required(routeSchemaOf(type, response = type)).assert().containsExactly("sku")
+        listOf(stateFragment(type), eventFragment(type), commandFragment(type)).forEach { payloads ->
+            required(routeSchemaOf(type, response = type, payloads = payloads)).assert()
+                .containsExactlyInAnyOrder("sku", "street", "zip")
+        }
+    }
+
     /** A payload of [type] that holds the [member] named by its class, with the schemas the module [declared]. */
     class Nullable(val type: Class<*>, val member: String, val declared: Map<String, String> = emptyMap()) {
         override fun toString(): String = type.simpleName + if (declared.isEmpty()) "" else ", ${declared.keys} declared"
@@ -318,7 +329,7 @@ class UnwrappedMembersTest {
     private companion object {
         const val ANY_OBJECT = """{"type":"object"}"""
 
-        /** Payloads that hold a null one, each with whether its class's schema has to be declared. */
+        /** Payloads that read back, a null one but for the given, with whether the class's schema has to be declared. */
         @JvmStatic
         fun readBack(): List<Arguments> {
             val held = NuGetter("s", null)
@@ -329,7 +340,10 @@ class UnwrappedMembersTest {
                 Arguments.of(NuElementReader("i", listOf(held)), false),
                 Arguments.of(NuHandRead("i", held), false),
                 Arguments.of(NuComputedHolder("i"), false),
+                Arguments.of(NuFlatConverted("s", null), false),
+                Arguments.of(NuGivenConverted("s", NuHome("a", "b")), false),
                 Arguments.of(NuMap("s", null), false),
+                Arguments.of(NuMapConverted("s", null), false),
                 Arguments.of(NuText("s", null), true),
                 Arguments.of(NuList("s", null), true),
                 Arguments.of(NuNumber("s", null), true),
@@ -362,6 +376,13 @@ class UnwrappedMembersTest {
                 row(NuHolder::class.java, getter, declared = arrayOf(NuHolder::class.java.name)),
                 row(NuHolder::class.java, getter, declared = arrayOf("${NuHolder::class.java.name}#held")),
                 row(NuReadAs::class.java, name = "name", declared = arrayOf(NuName::class.java.name)),
+                // Read by a converter, of the class it converts from.
+                row(NuPropertyConverted::class.java, getter),
+                row(NuElementConverted::class.java, getter),
+                row(NuHolderConverted::class.java, getter),
+                row(NuSelfConverted::class.java, getter),
+                row(NuPlaceHolder::class.java, name = "place"),
+                row(NuMemberConverted::class.java),
             )
         }
     }
