@@ -140,6 +140,121 @@ describe('problems', () => {
     },
   );
 
+  // Shared rows with Kotlin `ProblemsTest`, by name: the answer's status and
+  // body, the code and the advice both clients read, and whether a client asks
+  // again itself.
+  it.each<
+    [
+      name: string,
+      status: number,
+      body: string,
+      code: string | undefined,
+      RetryAdvice,
+      again: boolean,
+    ]
+  >([
+    [
+      "a gateway's 502 with a code of its own",
+      502,
+      '{"status":502,"code":"BAD_GATEWAY","message":"upstream reset"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      'the same without a status',
+      502,
+      '{"code":"BAD_GATEWAY"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      "a gateway's 503 with a code of its own",
+      503,
+      '{"status":503,"code":"NO_UPSTREAM"}',
+      undefined,
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 429 with a code of its own",
+      429,
+      '{"code":"TOO_MANY"}',
+      undefined,
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 403 with a code of its own",
+      403,
+      '{"status":403,"code":"BLOCKED"}',
+      'BLOCKED',
+      'none',
+      false,
+    ],
+    [
+      "a domain's 503",
+      503,
+      '{"status":503,"code":"shop.cart.busy","retry":"none"}',
+      'shop.cart.busy',
+      'none',
+      false,
+    ],
+    [
+      "a domain's 503 a retry may get past",
+      503,
+      '{"code":"shop.cart.busy","retry":"same-request"}',
+      'shop.cart.busy',
+      'same-request',
+      true,
+    ],
+    [
+      "a domain's 503 with an advice of a later release",
+      503,
+      '{"code":"shop.cart.busy","retry":"elsewhere"}',
+      'shop.cart.busy',
+      'none',
+      false,
+    ],
+    [
+      'a framework code without an advice',
+      503,
+      '{"code":"wow.node.closing"}',
+      'wow.node.closing',
+      'same-request',
+      true,
+    ],
+    [
+      'a code only the type names',
+      503,
+      '{"type":"urn:wow:error:wow.node.closing"}',
+      'wow.node.closing',
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 502 whose type names nothing of Wow's",
+      502,
+      '{"type":"https://gateway.example/reset"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    ['an advice alone', 502, '{"retry":"none"}', undefined, 'none', false],
+  ])(
+    "reads a code as the service's only beside what every Wow problem carries (#10541): %s",
+    async (_name, status, body, code, retry, again) => {
+      const error = new WowProblemError(
+        await readProblem(new Response(body, { status })),
+      );
+      expect(error.status).toBe(status);
+      expect(error.code).toBe(code);
+      expect(error.retry).toBe(retry);
+      expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
+    },
+  );
+
   it('reads Retry-After as seconds or a date', () => {
     expect(parseRetryAfter('2')).toBe(2000);
     expect(

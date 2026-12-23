@@ -410,8 +410,23 @@ describe('an outcome nobody knows', () => {
     ],
     [
       'a service’s own code that only begins as a relayed one',
-      new Response('{"status":502,"code":"http.upstream-refused"}', {
+      new Response(
+        '{"status":502,"code":"http.upstream-refused","retry":"none"}',
+        { status: 502 },
+      ),
+      'failed',
+    ],
+    [
+      'a gateway’s 502 with a code of its own (#10541)',
+      new Response('{"status":502,"code":"BAD_GATEWAY","message":"reset"}', {
         status: 502,
+      }),
+      'unknown',
+    ],
+    [
+      'a domain’s own 503 (#10541)',
+      new Response('{"status":503,"code":"shop.cart.busy","retry":"none"}', {
+        status: 503,
       }),
       'failed',
     ],

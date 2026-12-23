@@ -652,6 +652,24 @@ describe('a write the service did decide, or that never left', () => {
     },
   );
 
+  it.each([COMMAND, ROUTE])(
+    'is unknown when a gateway answered a 502 with a code of its own (#10541) (%#)',
+    async call => {
+      const service = serve();
+      expect(
+        await service.ask(call, {
+          answer: () =>
+            new Response('{"status":502,"code":"BAD_GATEWAY"}', {
+              status: 502,
+            }),
+        }),
+      ).toMatchObject({
+        code: 'outcome_unknown',
+        requestId: service.sent[0],
+      });
+    },
+  );
+
   it('is unknown when its wait timed out', async () => {
     const service = serve();
     expect(
