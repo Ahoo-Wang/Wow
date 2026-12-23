@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.runtime.subscription.Subscription
 
@@ -29,7 +32,9 @@ internal object RestoredLogs {
      */
     suspend fun requireNoneBehind(subscriptions: Map<ContextNode, List<Subscription>>) {
         subscriptions.keys.forEach { context -> context.logGroups.forEach { it.subscriptions.checkCheckpoints() } }
-        val lost = subscriptions.values.flatten().mapNotNull { it.externalSink?.history }.flatMap { it.lost() }
+        val histories = subscriptions.values.flatten().mapNotNull { it.externalSink?.history }
+        // A destination away answers after its client's timeout: asked together, the start waits one timeout.
+        val lost = coroutineScope { histories.map { async { it.lost() } }.awaitAll() }.flatten()
         if (lost.isNotEmpty()) {
             throw LostHistoryException.of(lost).also { refused -> logger.error { refused.message } }
         }

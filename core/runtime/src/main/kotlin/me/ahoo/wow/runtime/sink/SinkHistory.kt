@@ -94,8 +94,9 @@ internal class SinkHistory(private val name: String, private val sink: MarkingSi
 internal data class LostHistory(val sink: String, val mark: CommitMark, val remedy: String)
 
 /**
- * The destinations of one or more sinks hold a history the log no longer has: it was restored to an earlier point
- * without clearing them. At the start of a node it refuses the start; on a sink's write it is systemic.
+ * The destinations of one or more sinks hold a history the log does not have: it was restored to an earlier point
+ * without clearing them, or they hold another log's, which this check cannot tell apart. At the start of a node it
+ * refuses the start; on a sink's write it is systemic.
  */
 internal class LostHistoryException private constructor(message: String, val remedy: String) :
     IllegalStateException(message) {
@@ -108,8 +109,9 @@ internal class LostHistoryException private constructor(message: String, val rem
             }
             val remedy = lost.map { it.remedy }.distinct().sorted().joinToString(" ")
             return LostHistoryException(
-                "What a sink wrote comes from commits the log does not hold: $listed. The log was restored to an " +
-                    "earlier point, and what the sink wrote was not cleared. $remedy",
+                "What a sink wrote comes from commits the log does not hold: $listed. Either the log was restored to " +
+                    "an earlier point, or emptied, and what the sink wrote was not cleared; or another deployment, " +
+                    "with a log of its own, writes to the same place. $remedy",
                 remedy,
             )
         }
