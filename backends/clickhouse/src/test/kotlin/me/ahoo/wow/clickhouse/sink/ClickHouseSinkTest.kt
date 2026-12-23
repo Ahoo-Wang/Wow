@@ -54,9 +54,9 @@ class ClickHouseSinkTest {
             ClickHouseRows.bodyOf(listOf(recordOf())).toString(Charsets.UTF_8)
         )
         sink.toString().assert()
-            .isEqualTo("ClickHouseSink(default.shop__order__state_events, wow.clickhouse.sink.insert-interval=3s)")
-        // Paced: its subscription starts an insert no sooner than 3 seconds after the last one started.
-        sink.minWriteInterval.assert().isEqualTo(3.seconds)
+            .isEqualTo("ClickHouseSink(default.shop__order__state_events, wow.clickhouse.sink.insert-interval=1s)")
+        // Paced: its subscription starts an insert no sooner than a second after the last one started.
+        sink.minWriteInterval.assert().isEqualTo(1.seconds)
         sinks(ClickHouseSinkOptions(insertInterval = Duration.ZERO)).sinkOf("shop", "order").minWriteInterval
             .assert().isEqualTo(Duration.ZERO)
     }
@@ -140,13 +140,7 @@ class ClickHouseSinkTest {
 
     @Test
     fun `validate should name what is missing or different and write nothing`(): Unit = runTest {
-        var now = 0L
-        val sink = ClickHouseSink(
-            sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).schemaOf(ORDER),
-            statements,
-            Ddl.VALIDATE,
-            clock = { now },
-        )
+        val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
         statements.create(sink.schema)
         statements.tables.remove("default.shop__order__events_mv")
         statements.tables.remove("default.shop__order__events")
@@ -158,9 +152,8 @@ class ClickHouseSinkTest {
             .contains("shop__order__events_mv does not exist")
             .contains("shop__order__state has no tenant_id String; no aggregate_id String;")
         statements.inserts.assert().isEmpty()
-        // Once the tables are there and the refusal backoff elapses, the next write prepares again and succeeds.
+        // Once the tables are there, the next write prepares again and succeeds.
         statements.create(sink.schema)
-        now += ClickHouseSink.DEFAULT_REFUSAL_INITIAL_BACKOFF.inWholeMilliseconds
         sink.write(listOf(recordOf()))
         statements.inserts.size.assert().isEqualTo(1)
     }
@@ -345,8 +338,6 @@ class ClickHouseSinkTest {
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(maxBatchBytes = -1) }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(deduplicationWindow = 0) }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(insertInterval = (-1).seconds) }
-        assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(recheckInterval = Duration.ZERO) }
-        assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(recheckInterval = (-1).seconds) }
         assertThrows<IllegalArgumentException> {
             ClickHouseSink(sinks().schemaOf(ORDER), statements, Ddl.NONE, insertInterval = (-1).seconds)
         }

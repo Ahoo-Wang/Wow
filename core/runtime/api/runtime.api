@@ -520,7 +520,6 @@ public final class me/ahoo/wow/runtime/node/ServiceNode {
 	public final fun getService ()Ljava/lang/String;
 	public final fun getState ()Lme/ahoo/wow/runtime/node/ServiceNode$State;
 	public final fun isReady ()Z
-	public final fun ownedPartitions (Ljava/lang/String;)Ljava/util/Set;
 	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

@@ -104,28 +104,8 @@ internal class SinkWrites(
             currentCoroutineContext().ensureActive()
             when {
                 NodeFatals.isFatal(failure) -> batch.forEach { it.end(Written(0, failure)) }
-                batch.size > 1 -> failByRun(batch, failure)
+                batch.size > 1 -> batch.forEach { it.end(alone(it.records)) }
                 else -> batch.single().end(recordByRecord(batch.single().records, failure))
-            }
-        }
-    }
-
-    /**
-     * Isolates [batch] run by run; if a run throws the exact same failure instance ([failure], such as a cached
-     * sink-wide preparation/schema refusal), ends all remaining runs immediately without repeating the refusal N times.
-     */
-    private suspend fun failByRun(batch: List<Run>, failure: Throwable) {
-        var index = 0
-        while (index < batch.size) {
-            val written = alone(batch[index].records, failure)
-            batch[index].end(written)
-            index++
-            if (written.done == 0 && written.failure === failure) {
-                while (index < batch.size) {
-                    batch[index].end(Written(0, failure))
-                    index++
-                }
-                return
             }
         }
     }
@@ -147,7 +127,7 @@ internal class SinkWrites(
 
     /** [records], one run's, written alone after its batch failed: the failure is then the run's own. */
     @Suppress("TooGenericExceptionCaught") // Any failure of one run's write is that run's.
-    private suspend fun alone(records: List<StateEventRecord>, batchFailure: Throwable): Written = try {
+    private suspend fun alone(records: List<StateEventRecord>): Written = try {
         sink.write(records)
         Written(records.size, null)
     } catch (unavailable: StorageUnavailableException) {
@@ -158,11 +138,7 @@ internal class SinkWrites(
         Written(0, unavailable)
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
-        when {
-            NodeFatals.isFatal(failure) -> Written(0, failure)
-            failure === batchFailure -> Written(0, failure)
-            else -> recordByRecord(records, failure)
-        }
+        if (NodeFatals.isFatal(failure)) Written(0, failure) else recordByRecord(records, failure)
     }
 
     /**

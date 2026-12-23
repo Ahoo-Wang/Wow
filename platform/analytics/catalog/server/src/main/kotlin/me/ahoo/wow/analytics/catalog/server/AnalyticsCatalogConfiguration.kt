@@ -41,7 +41,6 @@ import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
-import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
@@ -186,12 +185,10 @@ class AnalyticsCatalogConfiguration {
         client: ObjectProvider<Client>,
         catalog: WarehouseCatalog,
         properties: AnalyticsCatalogProperties,
-        node: ObjectProvider<ServiceNode>,
     ): CatalogInserterWatcher = CatalogInserterWatcher(
         client.getObject(),
         catalog.databases,
         properties.trustedWriters.filterValues { it.isNotEmpty() }.keys.toSet(),
-        isLeader = watcherLeaderOf(node),
     )
 
     @Bean
@@ -309,25 +306,12 @@ class AnalyticsCatalogConfiguration {
         commands: ObjectProvider<CommandClient>,
         properties: AnalyticsCatalogProperties,
         queries: ObjectProvider<NodeQueryApi>,
-        node: ObjectProvider<ServiceNode>,
     ): CatalogWatcher = CatalogWatcher(
         catalog,
         { commands.getObject() },
         properties.refreshInterval,
         QueriedCatalogSources { queries.getObject() },
-        isLeader = watcherLeaderOf(node),
     )
-
-    /**
-     * Elects a single active watcher across multi-replica deployments by gating warehouse polling on partition 0
-     * ownership of `analytics-catalog`; single-node deployments and standalone tests without a context node stay active.
-     */
-    private fun watcherLeaderOf(node: ObjectProvider<ServiceNode>): () -> Boolean = {
-        val serviceNode = node.ifAvailable
-        serviceNode == null ||
-            AnalyticsCatalogContext.NAME !in serviceNode.hostedContexts ||
-            0 in serviceNode.ownedPartitions(AnalyticsCatalogContext.NAME)
-    }
 
     /** The settings under `wow.clickhouse`, keys relative to it, as the Sink and the dataset backend read them. */
     private fun clickHouseSettings(environment: Environment): Map<String, String> =

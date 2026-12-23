@@ -281,28 +281,16 @@ class ClickHouseDatasetWarehouseCancellationTest {
                     .hasMessage("refused")
             }
 
-            val rowJson =
-                """{"name":"orders","uuid":"u-1","engine":"MergeTree","modified":"2026-01-01 00:00:00","server_now":"2026-01-01 00:05:00"}"""
-            val tablesResponse = mockk<QueryResponse>(relaxed = true) {
+            val rowJson = """{"name":"orders","uuid":"u-1","engine":"MergeTree","modified":"2026-01-01","columns":"42"}"""
+            val catalogResponse = mockk<QueryResponse>(relaxed = true) {
                 every { inputStream } returns ByteArrayInputStream("$rowJson\n".toByteArray())
-            }
-            val fingerprintResponse = mockk<QueryResponse>(relaxed = true) {
-                every { inputStream } returns ByteArrayInputStream(
-                    ("""{"table":"orders","fingerprint":"42"}""" + "\n").toByteArray(),
-                )
             }
             every {
                 client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
-            } answers {
-                val sql = firstArg<String>()
-                CompletableFuture.completedFuture(
-                    if ("FROM system.columns" in sql) fingerprintResponse else tablesResponse,
-                )
-            }
+            } returns CompletableFuture.completedFuture(catalogResponse)
             val tables = ClickHouseWarehouseCatalog(client, "default", listOf("analytics")).tables("analytics")
             tables.map { it.name }.assert().containsExactly("orders")
-            verify(exactly = 1) { tablesResponse.close() }
-            verify(exactly = 1) { fingerprintResponse.close() }
+            verify(exactly = 1) { catalogResponse.close() }
         }
 
     private fun columnsResponse(vararg columns: Pair<String, String>): CompletableFuture<QueryResponse> {
