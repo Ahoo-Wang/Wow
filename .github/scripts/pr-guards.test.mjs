@@ -1,0 +1,249 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  changedDurations,
+  changedKeys,
+  droppedAssertions,
+  saysSince,
+  unexplainedBreaks,
+  unreadLines,
+  unsaidLimits,
+} from './pr-guards.mjs';
+import { ROOT } from './project-version.mjs';
+
+const file = (filename, ...patch) => ({
+  filename,
+  patch: ['@@ -1,3 +1,3 @@', ...patch].join('\n'),
+});
+const SINK =
+  'backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSink.kt';
+const OPTIONS = SINK.replace('Sink.kt', 'SinkOptions.kt');
+const PAGE = 'documentation/docs/en/reference/configuration.md';
+const row = (key, value, words = 'x') =>
+  `| \`${key}\` | \`Duration\` | ${value && `\`${value}\``} | ${words} |`;
+
+test('a duration that main code names is told when its value, its name or itself goes', () => {
+  for (const [files, names] of [
+    // The three of #10628: a constant that hands its value on under another name, a property, a constant.
+    [
+      [
+        file(
+          SINK,
+          '-        val DEFAULT_RECHECK: Duration = 15.minutes',
+          '+        val DEFAULT_RECHECK: Duration = ClickHouseSinkOptions.DEFAULT_RECHECK_INTERVAL',
+        ),
+        file(OPTIONS, '+        val DEFAULT_RECHECK_INTERVAL = 1.hours'),
+      ],
+      ['DEFAULT_RECHECK'],
+    ],
+    [
+      [
+        file(
+          OPTIONS,
+          '-    val metadataTtl: Duration = Duration.ofMinutes(1),',
+          '+    val metadataTtl: Duration = Duration.ofMinutes(5),',
+        ),
+      ],
+      ['metadataTtl'],
+    ],
+    [
+      [file(SINK, '-    private const val A = 1', '-  val B = 5.seconds')],
+      ['B'],
+    ],
+    // One occurrence of two goes.
+    [
+      [
+        file(
+          SINK,
+          '-val A = 5.seconds',
+          '-val A = 5.seconds',
+          '+val A = 5.seconds',
+        ),
+      ],
+      ['A'],
+    ],
+    // Moved, in the file or to another, and indented anew.
+    [
+      [
+        file(SINK, '-        val DEFAULT_RECHECK: Duration = 15.minutes'),
+        file(OPTIONS, '+val DEFAULT_RECHECK = 15.minutes // moved'),
+      ],
+      [],
+    ],
+    // New ones, a comment, a test, a file nobody publishes, one without a patch.
+    [[file(SINK, '+    val NEW = 5.seconds')], []],
+    [[file(SINK, '- * val OLD = 5.seconds', '-// val OLD = 5.seconds')], []],
+    [[file(SINK.replace('/main/', '/test/'), '-val A = 5.seconds')], []],
+    [[file('test/simulation/src/main/kotlin/A.kt', '-val A = 5.seconds')], []],
+    [[{ filename: SINK }], []],
+  ])
+    assert.deepEqual(
+      changedDurations(files).map(({ name }) => name),
+      names,
+    );
+});
+
+test('a key is new or has another default; other words of its row are none', () => {
+  const files = [
+    file(
+      PAGE,
+      `-${row('wow.a', 'PT1S')}`,
+      `+${row('wow.a', 'PT3S')}`,
+      `-${row('wow.b', 'PT1S', 'old')}`,
+      `+${row('wow.b', 'PT1S', 'new | words')}`,
+      `-${row('wow.c', '')}`,
+      `+${row('wow.c', 'PT1H')}`,
+      `-${row('wow.gone', 'PT1S')}`,
+      `+${row('wow.stores.<name>.new', '')}`,
+    ),
+    // Its Chinese twin says the same again.
+    file(PAGE.replace('/en/', '/zh/'), `+${row('wow.zh', 'PT1S')}`),
+  ];
+  assert.deepEqual(changedKeys(files), {
+    added: ['wow.stores.<name>.new'],
+    defaults: [
+      { name: 'wow.a', was: 'PT1S' },
+      { name: 'wow.c', was: 'none' },
+    ],
+  });
+  // As the page writes them.
+  const page = readFileSync(join(ROOT, PAGE), 'utf8').match(/^\| `wow\..*$/gm);
+  assert.ok(page.length > 300);
+  assert.equal(
+    changedKeys([file(PAGE, ...page.map(line => `+${line}`))]).added.length,
+    page.length,
+  );
+});
+
+test('the body says of each limit what it guards, and of each key where its gain is', () => {
+  const files = [
+    file(SINK, '-val DEFAULT_RECHECK = 15.minutes'),
+    file(PAGE, `+${row('wow.x', 'PT1S')}`),
+  ];
+  const key = 'Key: `wow.x`; #10433';
+  for (const [body, left] of [
+    [null, 2],
+    ['Limit: DEFAULT_RECHECK\nKey: wow.x', 2],
+    [
+      'Limit: `DEFAULT_RECHECK` 15 min -> 1 h; guards against a dropped view; Owner: 2026-12-23, in chat\n' +
+        key,
+      0,
+    ],
+    [
+      `- **Limit:** DEFAULT_RECHECK: guards nothing, only renamed\r\n- ${key}\r\n`,
+      0,
+    ],
+    // One line may name several.
+    [`Limit: OTHER, DEFAULT_RECHECK; Owner: #10433\n${key}`, 0],
+    // Not of this one, not a word why, not filled in, not seen.
+    [`Limit: DEFAULT_RECHECK_INTERVAL; Owner: #10433\n${key}`, 1],
+    [`Limit: DEFAULT_RECHECK guards nothing\n${key}`, 1],
+    [`Limit: DEFAULT_RECHECK; Owner: <link>\n${key}`, 1],
+    [`<!-- Limit: DEFAULT_RECHECK; Owner: #10433 -->\n${key}`, 1],
+    [`\`\`\`\nLimit: DEFAULT_RECHECK; Owner: #10433\n\`\`\`\n${key}`, 1],
+    [`The Limit: DEFAULT_RECHECK; Owner: #10433\n${key}`, 1],
+  ])
+    assert.equal(unsaidLimits(files, body).length, left, body);
+  // What is asked for, copied and filled in, is enough.
+  const asked = unsaidLimits(files, '')
+    .join('\n')
+    .replace('<now>', '1 h')
+    .replace('<against what>', 'against a dropped view')
+    .replace(/<link.*?>/, '#1')
+    .replace(/#<.*?>/, '#2');
+  assert.deepEqual(unsaidLimits(files, asked), []);
+});
+
+test('an assertion or a test that goes is told, and one that moves is not', () => {
+  const kt = SINK.replace('/main/', '/test/').replace('.kt', 'Test.kt');
+  assert.deepEqual(
+    droppedAssertions([
+      file(
+        kt,
+        '-    fun `default recheck interval should be 15 minutes`(): Unit =',
+        '-            ClickHouseSink.DEFAULT_RECHECK.assert().isEqualTo(15.minutes)',
+        '-            assertThrownBy<IllegalStateException> { sink.write() }',
+        '-        val sink = sink()',
+        '-        moved.assert().isTrue()',
+      ),
+      file(
+        kt.replace('/test/', '/integrationTest/'),
+        '+ moved.assert().isTrue()',
+      ),
+      file(
+        'typescript/wow-client/test/a.test.ts',
+        "-  it('x', () => {",
+        '-  expect(a).toBe(1);',
+      ),
+      file(SINK, '-  x.assert().isTrue()'),
+    ]).map(({ line }) => line),
+    [
+      'fun `default recheck interval should be 15 minutes`(): Unit =',
+      'ClickHouseSink.DEFAULT_RECHECK.assert().isEqualTo(15.minutes)',
+      'assertThrownBy<IllegalStateException> { sink.write() }',
+      "it('x', () => {",
+      'expect(a).toBe(1);',
+    ],
+  );
+});
+
+test('a surface that loses a line does not go with a bare "None."', () => {
+  const dump = [file('core/spi/api/spi.api', '-\tpublic fun gone ()V')];
+  const template = readFileSync(
+    join(ROOT, '.github/PULL_REQUEST_TEMPLATE'),
+    'utf8',
+  );
+  for (const [body, found] of [
+    [template, 1],
+    ['## Breaking\n\nNone.\n\n## Review\n', 1],
+    ['## Breaking\r\n\r\n_None_\r\n', 1],
+    ['## Breaking\n\nNone. Only a synthetic constructor goes.', 0],
+    ['## Breaking\n\nNone.\n\nOnly a synthetic constructor goes.', 0],
+    [
+      template.replace(
+        /(## Breaking\s+)None\./,
+        '$1None. Only a synthetic constructor goes.',
+      ),
+      0,
+    ],
+    ['## Breaking\n\n`gone` goes.', 0],
+    // A body without the section is not the matter of this check.
+    ['', 0],
+  ])
+    assert.equal(unexplainedBreaks(dump, body).length, found, body);
+  assert.deepEqual(unexplainedBreaks([file(SINK, '-a')], template), []);
+});
+
+test('what changed after the read commit counts, and a merge of the base does not', () => {
+  const read = [file(SINK, ' a', '-b', '+c')];
+  const count = (...now) => unreadLines(now, read);
+  assert.equal(count(...read), 0);
+  // The base moved the lines around it.
+  assert.equal(
+    count({ filename: SINK, patch: '@@ -90,3 +91,3 @@\n x\n-b\n+c\n y' }),
+    0,
+  );
+  assert.equal(count(file(SINK, '-b', '+d')), 2);
+  assert.equal(count(...read, file(OPTIONS, '+x')), 1);
+  // Taken back since: nothing of it is left to read.
+  assert.equal(count(), 0);
+
+  const head = '4da60260d9e68f5f7893a62d6fd71113c22c4519';
+  for (const [body, said] of [
+    ['Since: 4da60260d9 repairs of findings 1 and 3', true],
+    [`- **Since:** \`${head}\`: words only`, true],
+    ['Since: 4da60260d9', false],
+    ['Since: 4da60260d9 <what the commits after the read one do>', false],
+    ['Since: bb61cef281 repairs', false],
+    ['Since: 4da602 repairs', false],
+    [null, false],
+  ])
+    assert.equal(saysSince(body, head), said, body);
+});

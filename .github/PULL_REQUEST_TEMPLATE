@@ -10,7 +10,12 @@ Fixes #ISSUE_ID
 
 ## Changes
 
-<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`. -->
+<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`.
+A line for each named duration or default of a key that changes, and for each new key:
+Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>
+Limit: <name> <old> -> <new>; guards nothing, <why>
+Key: <key>; #<issue with its gain>
+-->
 
 ## Verification
 
@@ -32,7 +37,7 @@ None.
 
 None.
 
-<!-- Or: who is affected, which signatures or formats changed, and what to do. The title then has `!`. Anything but "None." here labels the pull request `breaking-change`, and so does the box: it stays out of patch releases, and the next x.Y.0 release notes must name it. The reviewer adds the label when the author did not. From 10.0.0 on, a break waits for the next major, unless what it changes was marked as going to change, or a recompile is all it takes. -->
+<!-- When a line of the public surface goes and breaks nobody: None., and why. Or: who is affected, which signatures or formats changed, and what to do. The title then has `!`. Anything but "None." here labels the pull request `breaking-change`, and so does the box: it stays out of patch releases, and the next x.Y.0 release notes must name it. The reviewer adds the label when the author did not. From 10.0.0 on, a break waits for the next major, unless what it changes was marked as going to change, or a recompile is all it takes. -->
 
 - [ ] **Breaking**: something a user has must change: code that calls or implements Wow, a REST answer, a configuration key or its default, a metric name, stored or sent data.
 
@@ -46,6 +51,8 @@ Only a pure move, a rename or comments may go below the table, in these words:
 Review: none only a move
 Review: none only a rename
 Review: none only comments
+When commits followed the one that was read, and only repair its findings:
+Since: <head> <what they do>
 -->
 
 Review:

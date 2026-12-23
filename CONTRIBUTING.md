@@ -23,7 +23,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 **Scope: one concern.**
 - Fix a defect as a rule, not as one case. Before writing, read every place the rule must hold; fix them together, under one table of tests with a row for each, and list the places nobody had filed.
-- Of the changes that make the rule hold, make the smallest. The rule is what the report shows broken. What only stands near it goes into an issue: another cause, another feature, a gap that needs machinery or a public signature of its own. So does a place found once the review has begun.
+- Of the changes that make the rule hold, make the smallest. The rule is what the report shows broken. What only stands near it goes into an issue: another cause, another feature, a gap that needs machinery or a public signature of its own.
 - Small enough to read whole in one sitting, or split by layer, each part right on its own.
 - A pull request merges when what it changes is right and nothing is worse than on `main`: what worked before still works.
 - `severity: low` defects, and medium ones of wording or display only, may share a pull request per module: a commit each, at most about ten fixes or 300 lines outside tests.
@@ -38,7 +38,8 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `Fixes #N` for each issue this fixes, and for no other: GitHub closes any issue named after "closes", "fixes" or "resolves", whatever the sentence says. For the rest write "see #N";
 - whether the structure of REST or of stored data changes, and where the owner agreed to it;
 - what a new refusal would stop in real services, in numbers;
-- `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`. What is visible but breaks nobody goes under `## Behaviour changes`.
+- for each named duration or default of a key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or `guards nothing, <why>`, which the reader confirms; for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
+- `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`, with why when a line of the public surface goes. What is visible but breaks nobody goes under `## Behaviour changes`.
 
 **Runs that CI does not make on a pull request.** Start them on your branch, link them in the body, and read the result before merging: auto-merge does not wait for them.
 - MongoDB collections, indexes or shard keys: `mongo-cluster.yml`. Otherwise only the nightly meets a sharded cluster.
@@ -51,7 +52,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 | Level | Change | Review |
 |---|---|---|
 | deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed and what can go, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers four questions: is the rule right; which place was missed and what can go; would the tests turn red; what does it loosen, delay, cache or bound, which assertion that stood before does it change (PR Safety lists them), what mechanism, key or public name does it add, and where is the owner's word, or the issue with its measure? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
@@ -68,7 +69,7 @@ The body carries `Review: deep <commit> <findings of medium or above> <link>`, `
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
 - Post the report on the pull request or in its body, with what was read and found sound, and a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. The line of a deep review, or one that counts a finding, ends with the link to it, or "below".
-- `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again.
+- `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again. When they do not, the body says so for the head, `Since: <head> <what they do>`: PR Safety asks for it at every push, so that no head merges unread.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 
 ## What a review holds a change to
