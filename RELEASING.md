@@ -38,7 +38,7 @@ On the very commit that is released:
 | Breaking changes | allowed | none | each named in the notes |
 | Release notes | from a template, completed afterwards | written before | written before |
 | Up and back between it and the previous minor | no | no | from 10.1.0 on † |
-| The patrol is not overdue ([CONTRIBUTING.md](CONTRIBUTING.md#how-the-rules-correct-themselves)) | for a candidate | no | yes, with the nightly and the read-through |
+| The patrol is not overdue ([its rules](.github/RULES.md)) | for a candidate | no | yes, with the nightly and the read-through |
 
 - **A full run** is one that was dispatched. A run after a push tests only what that push changed. The nightly's counts when it ran on this commit. Admission starts the runs that are missing on the tag and waits up to 90 minutes for all. Of `ci.yml` it wants `ci-gate` and every JVM shard on both JDKs, by name.
 - **The four** cover: faults and hand-over under load; MongoDB sharded and failing over; the chart behind the gateway; the import from 9.x. They count with their default inputs only. A run that leaves a case out or writes new baselines has not passed. Which of them a patch needs, admission reads from the directories it changed (`LONG_RUNS` in `release-admission.mjs`).

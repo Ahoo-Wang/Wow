@@ -10,11 +10,11 @@ import { readProjectVersion } from './project-version.mjs';
 import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 // Opens the patrol's issue when one is due, with the pull requests it has to
-// read (CONTRIBUTING.md, "How the rules correct themselves"). Which paths hold
-// a check or a limit, and which review a change asks for, only pr-rules.mjs
-// says. The issue names pull requests by number alone: their titles are text
-// that others wrote. Its table says what came of the changes since the last
-// patrol, under the rows of the patrols before.
+// read (.github/RULES.md). Which paths hold a check or a limit, and which
+// review a change asks for, only pr-rules.mjs says. The issue names pull
+// requests by number alone: their titles are text that others wrote. Its table
+// says what came of the changes since the last patrol, under the rows of the
+// patrols before.
 //
 //   [GH_REPO=<owner/repo>] node .github/scripts/patrol.mjs [--dry-run]
 //
@@ -37,7 +37,7 @@ export const RESULTS = {
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
-  /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
+  /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|RULES|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
 
 /** Limits, the scripts that hold most of them, and the lists of exceptions from a check. */
 const LIMIT =
@@ -219,7 +219,7 @@ export function patrol({
     '```bash',
     `gh pr list --state merged --base main --limit 1000 --search '${merged} fix in:title'`,
     '```\n',
-    'What to do with them is in CONTRIBUTING.md, "How the rules correct themselves". Answer each question in its place here, in this text and not in a comment. What the owner has to decide goes into "Ask the owner" issues, at most three, linked here at the top. Then close this as completed: it is the record, and the next patrol counts from the day this was opened.',
+    'What to do with them is in .github/RULES.md. Answer each question in its place here, in this text and not in a comment. What the owner has to decide goes into "Ask the owner" issues, at most three, linked here at the top. Then close this as completed: it is the record, and the next patrol counts from the day this was opened.',
     ...answering(done.slice(-2), since).map(
       (how, n) =>
         `\n## ${PATROL.questions[n]}\n\n${how}\n\n${PATROL.unanswered}`,

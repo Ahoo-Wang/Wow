@@ -42,7 +42,9 @@ function callCtx(): ToolCallContext {
   return { signal: new AbortController().signal };
 }
 
-function makeRichOrdersDef(): DataViewDefinition {
+function makeRichOrdersDef(
+  ...more: NonNullable<DataViewDefinition['views']>
+): DataViewDefinition {
   return ordersDefinition({
     fields: [
       ...ordersDefinition().fields.map(field =>
@@ -96,6 +98,7 @@ function makeRichOrdersDef(): DataViewDefinition {
         title: 'By Warehouse',
         config: analysisConfig({ layout: 'chart' }),
       },
+      ...more,
     ],
   });
 }
@@ -482,4 +485,114 @@ describe('view_inspect and view_query', () => {
 
     engine.dispose();
   });
+
+  // Each lane says its own count; the view and the panel say no total, and
+  // nothing calls one approximate.
+  it.each([
+    {
+      name: 'lanes of different totals',
+      statuses: ['NEW', 'NEW', 'NEW', 'PAID'],
+      counts: [3, 1, 0],
+    },
+    {
+      name: 'an empty first lane',
+      statuses: ['PAID', 'PAID', 'PAID'],
+      counts: [0, 3, 0],
+    },
+  ])(
+    'gives no lane’s count as that of a kanban, viewed or on a board: $name',
+    async ({ statuses, counts }) => {
+      const engine = new ViewEngine({
+        resources: [
+          {
+            definition: makeRichOrdersDef({
+              id: 'by-status',
+              title: 'By status',
+              config: recordConfig({
+                layout: 'kanban',
+                kanban: { lane: 'status' },
+                pageSize: 2,
+              }),
+            }),
+            source: memorySource(
+              statuses.map((status, at) => ({ id: `o${at + 1}`, status })),
+            ),
+          },
+          {
+            definition: {
+              id: 'board-def',
+              title: 'Sales Board',
+              kind: 'dashboard',
+              views: [
+                {
+                  id: 'main',
+                  title: 'Main Board',
+                  config: emptyDashboardConfig(),
+                },
+              ],
+            },
+          },
+        ],
+        store: new MemoryViewStore(),
+      });
+      const kanban = await engine.open('system:orders:by-status');
+      const board = await engine.open('system:board-def:main');
+      if (kanban.kind !== 'record') throw new Error('expected record');
+      if (board.kind !== 'dashboard') throw new Error('expected dashboard');
+      board.setBuilding(true);
+      const panelId = board.addPanel({
+        kind: 'view',
+        instanceId: 'system:orders:by-status',
+        title: 'By status',
+      })!;
+      await vi.waitFor(() => {
+        expect(kanban.getSnapshot().query.status).toBe('success');
+        expect(board.panelRuntime(panelId)?.getSnapshot().query.status).toBe(
+          'success',
+        );
+      });
+      const registry = createViewToolRegistry();
+      registry.registerSurface({
+        kind: 'record',
+        targetId: 'rec-1',
+        surfaceRole: 'workbench',
+        engine,
+        runtime: kanban,
+      });
+      registry.registerSurface({
+        kind: 'dashboard',
+        targetId: 'dash-1',
+        surfaceRole: 'workbench',
+        engine,
+        runtime: board,
+      });
+      const inspect = createViewEngineTools({
+        registry,
+        profile: 'readonly',
+      }).find(tool => tool.name === 'view_inspect')!;
+
+      const viewed = (await inspect.execute(
+        { targetId: 'rec-1' },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(viewed.query).toMatchObject({
+        paging: { total: null, pages: null, hasNext: true },
+        kanban: { lanes: counts.map(count => ({ count })) },
+      });
+      expect(JSON.stringify(viewed.warnings ?? [])).not.toContain(
+        'Total row count',
+      );
+
+      const boarded = (await inspect.execute(
+        { targetId: 'dash-1', include: ['panels', 'data'] },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(boarded.panels).toMatchObject([
+        {
+          dataSummary: { total: null, lanes: counts.map(count => ({ count })) },
+        },
+      ]);
+      engine.dispose();
+    },
+  );
 });

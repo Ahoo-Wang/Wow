@@ -7,7 +7,7 @@
 | 页 | 写什么 | 上限 |
 |---|---|---|
 | [宪法](constitution.md) | 目标、价值与条文，高于一切；只有所有者能改 | 6 KB |
-| [准则](principles.md) | 拿一份代码就能判对错的要求，各由哪个测试守；意思只有所有者能改，“守”与“缺”随代码改 | 26 KB |
+| [准则](principles.md) | 拿一份代码就能判对错的要求，各由哪个测试守；意思连同“解”只有所有者能改，“守”与“缺”随代码改 | 26 KB |
 | [例外](exceptions.md) | 守不住哪句、为什么、何时结束；只有所有者能改 | 4 KB |
 | [00 架构](00-architecture.md) | 总图，和换掉它要动好几页的决定 | 20 KB |
 | [01 编程模型](01-programming-model.md)、[01 事件的演进与定时](01-events-and-schedules.md)、[02 写平面](02-write-path.md)、[02 路由与租约](02-routing-and-leases.md)、[03 日志与快照](03-log-and-snapshot.md)、[03 日志的两种存储](03-stores.md)、[04 订阅](04-subscriptions.md)、[04 上下文之间与等待](04-contexts-and-waits.md)、[05 契约](05-read-and-contract.md)、[05 查询与客户端](05-queries.md)、[06 模块](06-modules.md)、[06 构建与配置](06-build-and-configuration.md)、[07 迁移](07-migration.md)、[08 数据协议](08-data-protocols.md)、[08 JSON 与数字](08-json.md)、[08 ClickHouse 的表](08-clickhouse-tables.md)、[10 安全](10-security.md)、[10 数据权限与敏感值](10-data-access.md)、[11 数据集与平台](11-datasets-and-platform.md)、[11 AI 助手的工具](11-ai-tools.md) | 各管一块；改哪个目录先读哪页，见 AGENTS.md 的“Read this first” | 各 15 KB |

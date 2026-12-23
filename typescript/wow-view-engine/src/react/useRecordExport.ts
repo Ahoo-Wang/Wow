@@ -48,8 +48,9 @@ export interface RecordExportExtents {
   selected?: number;
   /**
    * Rows the applied conditions match, or `null` when nobody can say: a
-   * cursor source reports no total, and neither does a paged one that
-   * withholds it. The export still runs; only the count is unknown.
+   * cursor source reports no total, neither does a paged one that withholds
+   * it, and a kanban's totals are each one lane's. The export still runs;
+   * only the count is unknown.
    */
   all: number | null;
 }

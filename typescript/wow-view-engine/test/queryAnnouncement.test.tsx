@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { PagedList } from '@ahoo-wang/wow-client/dsl';
 import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import type { RecordData } from '../src/index.js';
+import { memorySource } from '../src/testing/index.js';
 import { DataWorkbench, zhCN } from '../src/ui/index.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import { querySentence } from '../src/ui/record/queryAnnouncement.js';
@@ -35,6 +36,11 @@ import {
   resourcesOf,
 } from './fixtures.js';
 import { formattersFor } from './fixtures/columns.js';
+import {
+  dealsKanban,
+  LANE_TOTALS,
+  pagedDealsDefinition,
+} from './fixtures/kanban.js';
 import { recordTableController } from './fixtures/ui.js';
 import { cursorPaging, pagedPaging } from '../src/record/index.js';
 
@@ -166,6 +172,34 @@ describe('what a record query says out loud', () => {
 
     await waitFor(() => expect(announced()).toBe('2 on this page'));
   });
+
+  // Each lane counts its own; none of them is how many there are in all.
+  it.each(LANE_TOTALS)(
+    'counts the cards of a kanban that arrived: %s',
+    async (_name, documents, cards) => {
+      render(
+        <DataWorkbench
+          engine={
+            new ViewEngine({
+              resources: resourcesOf([pagedDealsDefinition()], () =>
+                memorySource(documents),
+              ),
+              store: new MemoryViewStore({ instances: [dealsKanban] }),
+            })
+          }
+          definitionId="deals"
+          instanceId={dealsKanban.id}
+        />,
+      );
+
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="record-kanban"]'),
+        ).not.toBeNull(),
+      );
+      expect(announced()).toBe(`${cards} on this page`);
+    },
+  );
 
   /**
    * Wow's default `BOUNDED` count stops at its budget, and says so

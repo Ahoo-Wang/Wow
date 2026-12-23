@@ -76,6 +76,10 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes
  * Kotlin's (`me.ahoo.wow.api.aggregate.Ownership`, `kotlin.String`): an aggregate object nested in the contract (an
  * aggregate `ownership` is an object `Ownership`), a copied class nested in a view, or a domain class of the package
  * hides only a simple name. A declaration named as a root package (`kotlin`, `me`, `java`) still hides it.
+ *
+ * They name nothing of Wow that the previous minor lacks, since a peer on it uses this contract jar: a new entry point
+ * goes into `contract-entry-points.txt` one minor before it is generated here (documentation/designs/06-modules.md,
+ * section 7).
  */
 internal object ContractSources {
     /**

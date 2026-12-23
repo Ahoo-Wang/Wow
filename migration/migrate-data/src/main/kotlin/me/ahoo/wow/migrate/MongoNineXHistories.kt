@@ -40,7 +40,7 @@ internal class MongoNineXHistories(
     /**
      * Each broken instance, per aggregate, those whose streams record no tenant or a blank one left out
      * ([NineXInventory.tenantless] counts them). One 9.x completed between the two reads is whole and left out, and one
-     * with no id is [NineXInventory.refusedIds]'s alone.
+     * with no id, or one that is no text, is [NineXInventory.refusedIds]'s or [NineXInventory.unseenIds]'s alone.
      */
     fun broken(): Map<NineXAggregate, Map<NineXAggregateId, NineXBreak>> {
         val counted = counted()
@@ -85,18 +85,18 @@ internal class MongoNineXHistories(
             )
         }
         return collection.aggregate(
-            listOf(Aggregates.match(Filters.regex(TENANT_ID, "\\S"))) + groups + Aggregates.match(Filters.expr(BROKEN)),
+            listOf(Aggregates.match(READ)) + groups + Aggregates.match(Filters.expr(BROKEN)),
         ).allowDiskUse(true).associate { group ->
             instanceOf(group.get(ID, Document::class.java)) to (group["streams"] as Number).toLong()
         }
     }
 
-    private fun holdsVersionsOnce(): Boolean = collection.listIndexes().any(::isUniqueVersions)
+    private fun holdsVersionsOnce(): Boolean = collection.listIndexes().any(MongoNineXIndexes::isUniqueVersions)
 
     /** The versions of the streams of [ids], in every tenant, each instance's in order. */
     private fun versionsOf(ids: List<String>): Iterable<Document> = collection.aggregate(
         listOf(
-            Aggregates.match(Filters.and(Filters.`in`(AGGREGATE_ID, ids), Filters.regex(TENANT_ID, "\\S"))),
+            Aggregates.match(Filters.and(Filters.`in`(AGGREGATE_ID, ids), READ)),
             Aggregates.sort(Sorts.ascending(AGGREGATE_ID, VERSION)),
             Aggregates.project(Projections.include(CONTEXT_NAME, AGGREGATE_NAME, AGGREGATE_ID, TENANT_ID, VERSION)),
         ),
@@ -104,32 +104,25 @@ internal class MongoNineXHistories(
 
     private fun instanceOf(fields: Document): Pair<NineXAggregate, NineXAggregateId> =
         NineXAggregate(fields.getString(CONTEXT_NAME), fields.getString(AGGREGATE_NAME)) to
-            NineXAggregateId(idOf(fields[AGGREGATE_ID]), fields.getString(TENANT_ID))
+            NineXAggregateId(fields.getString(AGGREGATE_ID), fields.getString(TENANT_ID))
 
-    private fun idOf(id: Any?): String = id as? String ?: throw MigrationException(
-        "The 9.x collection ${collection.namespace.collectionName} holds streams of the aggregate id $id " +
-            "(${id?.javaClass?.simpleName}), not a text, as 9.x writes it: correct it in the 9.x store.",
-    )
-
-    companion object {
-        /**
-         * Whether [index], as `listIndexes` gives it, holds each version of an id once, as 9.x's unique `{aggregateId: 1,
-         * version: 1}` does; one that covers some documents alone does not.
-         */
-        fun isUniqueVersions(index: Document): Boolean =
-            index.getBoolean("unique", false) && "partialFilterExpression" !in index &&
-                index.get("key", Document::class.java)?.keys?.toList() == listOf(AGGREGATE_ID, VERSION)
-
+    private companion object {
         /** The ids one read names, so that its filter stays small. */
-        private const val IDS_PER_READ = 1000
+        const val IDS_PER_READ = 1000
 
-        private val INSTANCE: Document = Document(CONTEXT_NAME, "\$$CONTEXT_NAME")
+        /** The streams whose histories are read: of an id that is a text, which no index is asked for, and a tenant. */
+        val READ: Bson = Filters.and(
+            Filters.expr(Document("\$eq", listOf(Document("\$type", "\$$AGGREGATE_ID"), "string"))),
+            Filters.regex(TENANT_ID, "\\S"),
+        )
+
+        val INSTANCE: Document = Document(CONTEXT_NAME, "\$$CONTEXT_NAME")
             .append(AGGREGATE_NAME, "\$$AGGREGATE_NAME")
-            .append(AGGREGATE_ID, Document("\$ifNull", listOf("\$$AGGREGATE_ID", "")))
+            .append(AGGREGATE_ID, "\$$AGGREGATE_ID")
             .append(TENANT_ID, "\$$TENANT_ID")
 
         /** The stage that groups by [instance]: its [streams], how many have a whole [version], the lowest and highest. */
-        private fun versionsOfInstance(instance: Any, version: String, streams: Any): Document {
+        fun versionsOfInstance(instance: Any, version: String, streams: Any): Document {
             val types = listOf("int", "long", "double", "decimal")
             val number = Document("\$in", listOf(Document("\$type", version), types))
             val whole = Document("\$eq", listOf(version, Document("\$trunc", version)))
@@ -143,7 +136,7 @@ internal class MongoNineXHistories(
         }
 
         /** Whether the versions [versionsOfInstance] counts are not 1 to the number of the instance's streams. */
-        private val BROKEN: Bson = Document(
+        val BROKEN: Bson = Document(
             "\$or",
             listOf(
                 Document("\$ne", listOf("\$first", 1)),

@@ -18,6 +18,9 @@ import {
   defaultRecordConfig,
   validateDefinition,
   validateRecord,
+  type DataViewDefinition,
+  type RecordPaging,
+  type RecordProjection,
   type RecordViewConfig,
 } from '../src/index.js';
 import { MAX_KANBAN_LANES } from '../src/model/record.js';
@@ -34,7 +37,11 @@ import {
 import { recordProjection } from '../src/record/compile.js';
 import { deprecatedUses } from '../src/runtime/deprecated.js';
 import { NOW, ordersDefinition, recordConfig } from './fixtures.js';
-import { dealsDefinition, kanbanConfig } from './fixtures/kanban.js';
+import {
+  dealsDefinition,
+  kanbanConfig,
+  pagedDealsDefinition,
+} from './fixtures/kanban.js';
 import { AggregationFunction, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
 const kinds = builtinFieldKindRegistry;
@@ -283,6 +290,136 @@ describe('appendLane', () => {
         1,
       ),
     ).toBe(view);
+  });
+});
+
+/**
+ * The lanes count and page on their own, so nothing the whole kanban says of
+ * its paging may be one lane's (#10466).
+ */
+describe("a kanban's paging", () => {
+  const paged = pagedDealsDefinition();
+  const cursored = dealsDefinition();
+  const config = kanbanConfig({ pageSize: 2 });
+  const lanes = kanbanLanes(paged, config);
+  const cards = (count: number, from: string) =>
+    Array.from({ length: count }, (_, at) => ({ id: `${from}-${at + 1}` }));
+  const counted = (count: number, from: string, total: number) => ({
+    list: cards(count, from),
+    total,
+    exact: true,
+  });
+  const read = (count: number, from: string, nextCursor: string | null) => ({
+    list: cards(count, from),
+    nextCursor,
+  });
+  type Pages = Parameters<typeof projectKanban>[2];
+  const board = (
+    definition: DataViewDefinition,
+    pages: readonly Pages[number]['page'][],
+  ) =>
+    projectKanban(
+      definition,
+      config,
+      pages.map((page, at) => ({ lane: lanes[at]!, page, index: 1 })),
+      null,
+    );
+
+  it.each<
+    [
+      string,
+      DataViewDefinition,
+      Pages[number]['page'][],
+      (number | null)[],
+      RecordPaging,
+    ]
+  >([
+    [
+      'two lanes of different totals',
+      paged,
+      [counted(2, 'a', 3), counted(2, 'b', 90)],
+      [3, 90],
+      { mode: 'paged', index: 1, size: 2, hasNext: true },
+    ],
+    [
+      'an empty first lane',
+      paged,
+      [counted(0, 'a', 0), counted(2, 'b', 90)],
+      [0, 90],
+      { mode: 'paged', index: 1, size: 2, hasNext: true },
+    ],
+    [
+      'a first lane alone with more',
+      paged,
+      [counted(2, 'a', 3), counted(1, 'b', 1)],
+      [3, 1],
+      { mode: 'paged', index: 1, size: 2, hasNext: true },
+    ],
+    [
+      'every lane here whole',
+      paged,
+      [counted(2, 'a', 2), counted(1, 'b', 1)],
+      [2, 1],
+      { mode: 'paged', index: 1, size: 2, hasNext: false },
+    ],
+    [
+      'a first lane counted to a bound',
+      paged,
+      [{ ...counted(2, 'a', 1000), exact: false }, counted(1, 'b', 1)],
+      [null, 1],
+      { mode: 'paged', index: 1, size: 2, hasNext: true },
+    ],
+    [
+      'a first lane past the window',
+      { ...paged, record: { ...paged.record!, maxWindow: 2 } },
+      [counted(2, 'a', 90), counted(1, 'b', 1)],
+      [90, 1],
+      { mode: 'paged', index: 1, size: 2, hasNext: false },
+    ],
+    [
+      'cursors, the first lane read to its end',
+      cursored,
+      [read(1, 'a', null), read(2, 'b', 'b-2')],
+      [null, null],
+      { mode: 'cursor', nextCursor: null, hasNext: true },
+    ],
+    [
+      'cursors, the first lane alone with more',
+      cursored,
+      [read(2, 'a', 'a-2'), read(1, 'b', null)],
+      [null, null],
+      { mode: 'cursor', nextCursor: null, hasNext: true },
+    ],
+  ])(
+    'holds no number of one lane: %s',
+    (_name, definition, pages, totals, paging) => {
+      const view = board(definition, pages);
+      expect(view.paging).toEqual(paging);
+      expect(view.lanes!.map(lane => lane.total)).toEqual(totals);
+    },
+  );
+
+  it("follows a lane's next page: there is more while some lane has more", () => {
+    const start = board(paged, [counted(2, 'a', 3), counted(2, 'b', 3)]);
+    const more = (view: RecordProjection, at: number, from: string) =>
+      appendLane(
+        paged,
+        config,
+        view,
+        lanes[at]!.id,
+        { list: [{ id: `${from}-3` }], total: 3, exact: true },
+        2,
+      );
+    const one = more(start, 0, 'a');
+    expect(one.paging.hasNext).toBe(true);
+    const both = more(one, 1, 'b');
+    expect(both.paging).toEqual({
+      mode: 'paged',
+      index: 1,
+      size: 2,
+      hasNext: false,
+    });
+    expect(both.lanes!.map(lane => lane.total)).toEqual([3, 3]);
   });
 });
 

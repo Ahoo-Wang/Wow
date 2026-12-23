@@ -236,6 +236,16 @@ internal interface NineXEventSource {
         until: NineXPosition? = null,
     ): List<NineXStream>
 
+    /**
+     * The instances of [aggregate] 9.x committed to at or after [from], but those [excludes] names: one read of the
+     * store, in no order, so it needs no index by commit time, however much changed.
+     */
+    fun changedSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        excludes: (NineXAggregateId) -> Boolean,
+    ): Map<NineXAggregateId, NineXChange>
+
     /** Where [aggregate]'s latest committed stream stands, by commit time; null when it has none. */
     fun lastCommitted(aggregate: NineXAggregate): NineXPosition?
 
@@ -315,3 +325,6 @@ private const val BOUNDARY_PAGE = 1000
 
 /** The ids [NineXEventSource]'s own tag counts read at once. */
 private const val TAG_PAGE = 500
+
+/** What 9.x committed to one instance since a moment: [streams] streams, from [fromVersion] on, up to [latest]. */
+internal data class NineXChange(val fromVersion: Int, val streams: Long, val latest: LatestStream)

@@ -105,7 +105,7 @@ internal class CompareCommand(
         }
         out.println(
             "Comparison done: $stateSummary, the log holds every stream 9.x " +
-                "committed since the import up to where the tail has read, every confirmed 9.x key is " +
+                "committed since the import, up to where the tail has read while it follows 9.x, every confirmed 9.x key is " +
                 "reserved for its owner, and every unresolved 9.x execution imported is parked; nothing " +
                 "imported was released or resolved in 9.x since.",
         )
@@ -198,6 +198,7 @@ internal class CompareCommand(
                 lookbackMillis = config.lookbackMillis,
                 marginMillis = config.final.lookbackMillis,
                 restart = restart,
+                maxTailAgeMillis = config.final.maxTailAgeMillis,
             ),
             report = out::println,
             running = running,
@@ -209,8 +210,10 @@ internal class CompareCommand(
         if (missing.isNotEmpty()) {
             out.println(
                 "Comparison done: ${missing.sumOf { it.missing }} instances of ${missing.map { it.aggregate }} miss " +
-                    "the latest stream 9.x committed to them since the import: before the cut-over, import them with " +
-                    "one tail --once whose lookbackMillis reaches back to the earliest MISSING, or import $RESTART.",
+                    "the latest stream 9.x committed to them since the import: before the cut-over, run import, " +
+                    "which brings in what 9.x committed since the tail last read, or since the import where none ran; " +
+                    "one committed before that needs one tail --once whose lookbackMillis reaches back to the " +
+                    "earliest MISSING, or import $RESTART.",
             )
         }
     }
