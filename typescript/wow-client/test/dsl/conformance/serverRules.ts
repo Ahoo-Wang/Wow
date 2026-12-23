@@ -78,7 +78,7 @@ export const serverRules: ConformanceRule[] = [
     serverOnly: 'Needs the schema and the caller’s permissions.',
   },
   {
-    wow: 'Aggregation has more than [$limit] groups and does not name both a sort and a limit: name both for a top-N, or raise the limit.',
+    wow: 'Aggregation has more than [$limit] groups: name a sort and a limit for a top-N, or raise the limit.',
     source: 'wow-query QueryViolation.kt TooManyGroups',
     serverOnly:
       'Only the server knows how many groups there are. A query that names no limit is sent without one, so that the server can tell.',
