@@ -248,7 +248,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `headers` | 命令携带的请求事实，默认不含 `remote_ip` 与 `user_agent`（审计需要时设置 `wow.clickhouse.sink.include-client-facts: true` 保留）；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
-| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹；不发布状态的聚合为空 |
+| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；不发布状态的聚合为空 |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |

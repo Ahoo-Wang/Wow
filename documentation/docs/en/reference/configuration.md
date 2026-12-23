@@ -237,7 +237,7 @@ The node's subscriptions, never a reason to take it out of service.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the log's head before it is degraded. |
+| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the head of its log or topic before it is degraded. |
 | `wow.health.subscriptions.parked-degraded-at` | `Integer` | `100` | The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). |
 
 ## `wow.health.topics`

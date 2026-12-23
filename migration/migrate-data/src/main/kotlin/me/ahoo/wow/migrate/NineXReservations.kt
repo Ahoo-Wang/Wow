@@ -15,10 +15,12 @@ package me.ahoo.wow.migrate
 
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import tools.jackson.databind.JsonNode
+import java.util.Date
 
 /**
  * One key of a 9.x `PrepareKey` named [name], as 9.x's `MongoPrepareKey` stores it in the collection
@@ -47,11 +49,18 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
     fun holdingNul(): String? =
         "it holds \\u0000, which PostgreSQL keeps in no text".takeIf { NineXBson.NUL in key }
 
-    override fun toString(): String = "$name/${RefusedIds.shown(key)}"
+    override fun toString(): String = shown(name, key)
 
     companion object {
         /** 9.x's `PreparedValue.TTL_FOREVER`: 6666-06-06, the expiry of a key prepared forever. */
         const val TTL_FOREVER: Long = 148_204_944_000_000L
+
+        /** What to do about a `ttlAt` that is no date, a number never read as one: MongoDB expires no key by it. */
+        const val MEND_TTL: String = "in the 9.x store set it to the date the key expires at, new Date($TTL_FOREVER) " +
+            "for one held forever"
+
+        /** The key [key] of the `PrepareKey` [name], as a message names it. */
+        fun shown(name: String, key: String): String = "$name/${RefusedIds.shown(key)}"
     }
 }
 
@@ -65,6 +74,12 @@ internal interface NineXReservationSource {
 
     /** At most [limit] keys of the `PrepareKey` [name] after the key [after] (from the first when null), in key order. */
     fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey>
+
+    /**
+     * The keys of the `PrepareKey` [name] whose `ttlAt` is no date, each with the type it has: [keys] and [key] refuse
+     * them. One read of the store.
+     */
+    fun undated(name: String): Map<String, String>
 
     /** The key [key] of the `PrepareKey` [name]; null when 9.x does not hold it (never prepared, or rolled back). */
     fun key(name: String, key: String): NineXPreparedKey?
@@ -88,6 +103,10 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
             .map { keyOf(name, it) }
             .toList()
 
+    override fun undated(name: String): Map<String, String> =
+        database.getCollection(PREFIX + name).find(Filters.expr(UNDATED)).projection(Projections.include(TTL_AT))
+            .associate { it.get(ID).toString() to typeOf(it.getValue(TTL_AT)) }
+
     override fun key(name: String, key: String): NineXPreparedKey? =
         database.getCollection(PREFIX + name).find(Filters.eq(ID, key)).first()?.let { keyOf(name, it) }
 
@@ -95,8 +114,17 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
         name = name,
         key = document.get(ID).toString(),
         value = NineXBson.toNode(document[VALUE]),
-        ttlAt = document.getDate(TTL_AT)?.time,
+        ttlAt = when (val ttlAt = document[TTL_AT]) {
+            null -> null
+            is Date -> ttlAt.time
+            else -> throw MigrationException(
+                "The 9.x PrepareKey ${NineXPreparedKey.shown(name, document.get(ID).toString())} has a ttlAt of the " +
+                    "type ${typeOf(ttlAt)}, no date: ${NineXPreparedKey.MEND_TTL}.",
+            )
+        },
     )
+
+    private fun typeOf(ttlAt: Any): String = ttlAt.javaClass.simpleName
 
     companion object {
         /** The prefix of a 9.x `PrepareKey`'s collection. */
@@ -104,5 +132,11 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
         private const val ID = "_id"
         private const val VALUE = "value"
         private const val TTL_AT = "ttlAt"
+
+        /** A `ttlAt` that is there and no date: its type itself, as a query by type matches an array's members too. */
+        private val UNDATED: Document = Document(
+            "\$not",
+            listOf(Document("\$in", listOf(Document("\$type", "\$$TTL_AT"), listOf("date", "null", "missing")))),
+        )
     }
 }

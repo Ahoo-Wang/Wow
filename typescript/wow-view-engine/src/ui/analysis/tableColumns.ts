@@ -21,13 +21,12 @@ import {
 import type { RecordColumnView } from '../../record/index.js';
 import type { CsvCell } from '../../record/export.js';
 import { bandText } from '../kit/band.js';
+import { missingText, valueText } from '../kit/display.js';
 import {
   displayValue,
-  missingText,
-  valueText,
   type DisplayContext,
-} from '../kit/display.js';
-import { currencyText } from '../kit/currency.js';
+} from '../../runtime/reading/display.js';
+import { currencyText } from '../../runtime/reading/currency.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
 /**

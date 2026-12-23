@@ -15,18 +15,19 @@ import type * as React from 'react';
 import { cn } from 'cn';
 import { isSafeContentUrl } from '../../dashboard/index.js';
 import { CopyButton } from '../kit/CopyButton.js';
-import { badgeEntries, optionLabel, type BadgeEntry } from '../kit/badges.js';
+import { badgeEntries, type BadgeEntry } from '../kit/badges.js';
 import {
-  cellText,
-  displayValue,
   effectiveOptions,
-  heldReading,
-  labelsOf,
+  optionLabel,
+} from '../../runtime/reading/options.js';
+import { cellText, heldReading, labelsOf } from '../kit/display.js';
+import {
+  displayValue,
   type DisplayContext,
   type DisplayField,
-} from '../kit/display.js';
+} from '../../runtime/reading/display.js';
 import { tableTime } from '../kit/displayTime.js';
-import { formatNumber } from '../kit/numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import { isExactNumberText, type FieldOption } from '../../model/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { ToneBadge } from '../kit/variants.js';

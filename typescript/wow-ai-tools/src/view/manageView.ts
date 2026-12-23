@@ -26,7 +26,11 @@ import {
   MAX_VIEW_TITLE_LENGTH,
   type ViewAudience,
 } from '@ahoo-wang/wow-view-engine';
-import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import {
+  isViewCommandError,
+  isViewWriteError,
+  type ViewEngine,
+} from '@ahoo-wang/wow-view-engine';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
@@ -103,6 +107,11 @@ const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
       type: 'string',
       enum: ['reload', 'overwrite', 'retry', 'abandon'],
       description: 'Resolution strategy when action="resolve_conflict".',
+    },
+    writeId: {
+      type: 'string',
+      description:
+        'For action="resolve_conflict": the requestId an answer with an unknown outcome gave, to settle that write. Left out, the pending write of the targeted view.',
     },
   },
 };
@@ -320,6 +329,48 @@ interface ResolvedManagePlan {
   readonly engine: ViewEngine;
 }
 
+/**
+ * What a write the store gave no answer to tells the assistant, or `null` for
+ * any other failure. The engine holds such a write and sends it again under
+ * its own request id. It refuses the same change meanwhile; a copy asked for
+ * under another title is another write, which only the words here prevent.
+ */
+function unknownWrite(error: unknown): ToolJsonObject | null {
+  if (isViewCommandError(error)) {
+    if (error.issue.code !== 'view.write.unknown-pending') return null;
+    // The write that is held: the engine refuses this one for it.
+    const requestId = String(error.issue.params?.requestId);
+    return toolError(
+      'refused',
+      'An earlier write to this view has an unknown outcome: nothing new was sent.',
+      { requestId, hint: settleWith(requestId) },
+    );
+  }
+  if (!isViewWriteError(error) || error.state.kind !== 'unknown') return null;
+  const { requestId, issue } = error.state;
+  const reason = issue?.params?.reason;
+  const said = typeof reason === 'string' ? ` (${reason})` : '';
+  // The browser's own storage that is full, or off, says so: nothing is kept.
+  return issue?.code === 'view.write.storage'
+    ? toolError('failed', `The browser did not keep this write${said}.`, {
+        requestId,
+        hint: `Nothing was saved: tell the user. ${settleWith(requestId)}`,
+      })
+    : toolError(
+        'outcome_unknown',
+        `The view store did not say what came of this write${said}: whether it was saved is unknown.`,
+        {
+          requestId,
+          hint: `Check first with view_inspect(include: ["views"]); do not repeat the action itself, which would be a new write. ${settleWith(requestId)}`,
+        },
+      );
+}
+
+/** How the write held under `writeId` is sent again, or given up. */
+function settleWith(writeId: string): string {
+  return `To send the same write again under its request id, call view_manage(action: "resolve_conflict", conflictResolution: "retry", writeId: "${writeId}"); to give it up, conflictResolution: "abandon".`;
+}
+
 /** Creates the fail-closed P2 `view_manage` tool with static user confirmation and anti-TOCTOU verification. */
 export function createViewManageTool(deps: ManageViewDeps): WowTool {
   const locale = deps.locale ?? 'en';
@@ -458,6 +509,8 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        const unknown = unknownWrite(error);
+        if (unknown) return unknown;
         return toolError('failed', message, {
           hint: /conflict|revision/i.test(message)
             ? 'A save conflict occurred. Use view_manage(action: "resolve_conflict", conflictResolution: "reload" | "overwrite" | "retry" | "abandon") to resolve it.'

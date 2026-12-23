@@ -340,15 +340,20 @@ internal class OutageWarnings(private val until: String) {
 
 /**
  * The state [snapshot] holds, decoded, or null when it does not fit: written at another state revision
- * or for another state schema, or not decodable.
+ * or for another state schema, computed without a field of its events this node reads ([EventCodec.lacksFields]), or not
+ * decodable.
  */
 internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: SnapshotRecord): S? {
     if (snapshot.stateRevision != model.stateRevision) {
         logger.debug { "The snapshot of ${snapshot.ref} is of state revision ${snapshot.stateRevision}; replaying its log." }
         return null
     }
-    if (snapshot.schemaFingerprint != stateSchemaFingerprint(model)) {
+    if (LeftOutFields.fingerprintOf(snapshot.schemaFingerprint) != stateSchemaFingerprint(model)) {
         logger.debug { "The snapshot of ${snapshot.ref} has another state schema; replaying its log." }
+        return null
+    }
+    if (lacksFields(model, snapshot)) {
+        logger.debug { "The snapshot of ${snapshot.ref} is ${snapshot.schemaFingerprint}; replaying its log." }
         return null
     }
     return try {

@@ -37,9 +37,10 @@ import {
   type RecordExportController,
   type RecordExportOutcome,
 } from '../../react/index.js';
-import { columnTitle, type DisplayContext } from '../kit/display.js';
+import { columnTitle } from '../kit/display.js';
+import { type DisplayContext } from '../../runtime/reading/display.js';
 import { isoDay } from '../kit/displayTime.js';
-import { currencyCsvText } from '../kit/currency.js';
+import { currencyCsvText } from '../../runtime/reading/currency.js';
 import { downloadFile, fileName } from '../kit/download.js';
 import type { ExportWindowOptions } from '../kit/ExportDialog.js';
 import {

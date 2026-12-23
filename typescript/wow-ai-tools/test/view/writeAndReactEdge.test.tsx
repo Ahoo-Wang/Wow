@@ -957,7 +957,7 @@ describe('React hooks & PendingActionForm edge cases', () => {
     expect(preAbort.ok).toBe(false);
     if (!preAbort.ok) expect(preAbort.code).toBe('aborted');
 
-    // Mid-flight abort calls controller.stop() and resolves aborted
+    // Mid-flight abort calls controller.stop(): what was sent is unknown
     const ac = new AbortController();
     let p!: ReturnType<NonNullable<typeof handle.submit>>;
     act(() => {
@@ -975,7 +975,7 @@ describe('React hooks & PendingActionForm edge cases', () => {
     });
     const abortedRes = await p;
     expect(abortedRes.ok).toBe(false);
-    if (!abortedRes.ok) expect(abortedRes.code).toBe('aborted');
+    if (!abortedRes.ok) expect(abortedRes.code).toBe('outcome_unknown');
 
     unmount();
     expect(registry.getSnapshot().surfaces).toHaveLength(0);

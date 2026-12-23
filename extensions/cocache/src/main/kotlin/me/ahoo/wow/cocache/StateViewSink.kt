@@ -40,16 +40,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [me.ahoo.wow.spi.state.PublishedState.schemaFingerprint] different from this node's [schemaFingerprint]. Applying an
  * older node's [mask] or view to a newer minor's state could strip additive fields or write a newly `@Sensitive` field
  * unmasked and lock that version in Redis. Instead, the sink evicts the key ([StateViewWriter.evict]) and logs once at
- * WARN, letting readers load the complete masked JSON from a matching owner.
+ * WARN, letting readers load the complete masked JSON from a matching owner. So it does with a state computed without
+ * fields of its events, whose fingerprint names them: another node may compute another state.
  *
  * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
  * still masked), holds a value the mask left out that the view requires: either a write-only property the view
  * requires (which no read answers: drop the field from the view), or a stored value Wow's JSON writes otherwise than
  * the schema describes. A read of the owner leaves the same value out, so a miss fails as that read does. The sink
- * evicts the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then loads
- * from the owner, never an earlier state, which the evicted version fences out. One WARN line says so for the view;
- * each read that misses fails at the owner, and for an undescribed value the masks' own WARN line names the path once.
- * Any other failure to read the view fails the write as before, a value the view cannot hold once masked among them.
+ * evicts the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then
+ * loads from the owner, never an earlier state, which the evicted version fences out ([StateViewWriter.evict] says how
+ * long). One WARN line says so for the view; each read that misses fails at the owner, and for an undescribed value
+ * the masks' own WARN line names the path once. Any other failure to read the view fails the write as before, a value
+ * the view cannot hold once masked among them.
  */
 internal class StateViewSink<V : Any>(
     private val viewType: Class<V>,

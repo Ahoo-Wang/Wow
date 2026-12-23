@@ -76,6 +76,7 @@ object QueryFixtures {
                 property("sku") { types(QueryValueType.STRING) }
                 property("price") { types(QueryValueType.DECIMAL) }
                 property("quantity") { types(QueryValueType.INTEGER) }
+                property("marks") { items { types(QueryValueType.INTEGER) } }
                 property("parts") {
                     items {
                         kind(QueryValueKind.OBJECT)
@@ -125,7 +126,7 @@ object QueryFixtures {
             """{"name":"Ärger","status":"PAID","amount":10.50,"quantity":1,"flag":true,"note":null,""" +
                 """"createdAt":$T0,"createdSeconds":${T0 / 1000},"createdMicros":${T0 * 1000},"code":"2026-01-05",""" +
                 """"keywords":["x","y_1"],"scores":[1,5],"mixed":"one",""" +
-                """"lines":[{"sku":"A","price":5,"quantity":1,"parts":[{"name":"bolt"}]}]}""",
+                """"lines":[{"sku":"A","price":5,"quantity":1,"marks":[1,4],"parts":[{"name":"bolt"}]}]}""",
             access = mapOf("region" to listOf("east", "west")),
         ),
         snapshot(
@@ -143,7 +144,7 @@ object QueryFixtures {
             type,
             "c",
             """{"status":null,"amount":30,"quantity":2,"flag":true,"createdAt":${T0 + 2 * DAY + 20 * HOUR},""" +
-                """"keywords":[],"lines":{"sku":"Z","price":1,"quantity":9}}""",
+                """"keywords":[],"lines":{"sku":"Z","price":1,"quantity":9,"marks":[2,9]}}""",
             version = 3,
             lastEventTime = T0 + 2 * DAY,
         ),
@@ -151,7 +152,7 @@ object QueryFixtures {
             type,
             "d",
             """{"name":"Delta","status":"NEW","amount":40,"quantity":4,"keywords":"z","scores":[2,9],""" +
-                """"lines":[{"sku":"B","price":10,"quantity":2},{"sku":"C","price":1,"quantity":3,""" +
+                """"lines":[{"sku":"B","price":10,"quantity":2,"marks":[2,9]},{"sku":"C","price":1,"quantity":3,""" +
                 """"parts":[{"name":"nut"},{"name":"bolt"}]}]}""",
             scope = Scope.NONE,
             version = 4,

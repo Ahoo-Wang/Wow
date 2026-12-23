@@ -18,7 +18,6 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -32,12 +31,12 @@ import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
-import me.ahoo.wow.mongo.reservation.MongoReservationQueries.ATTEMPT
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.EXPIRES_AT
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.HOLDS
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.HOLD_ATTEMPT
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.PREFIX
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.VERSION
+import me.ahoo.wow.mongo.reservation.MongoReservationQueries.abandonPipeline
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.alreadyConfirmed
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.confirmPipeline
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.keyFilter
@@ -85,10 +84,11 @@ import kotlin.time.Duration
  * another owner's reservation, live or expired, is read and reported, never changed ([takeOver] replaces exactly the
  * expired one it names, its holds included). A confirm is a conditional upsert whose filter admits the key's owner or
  * an expired pending reservation (a null expiry never passes `$lte`). Of concurrent reservations of a free key exactly
- * one inserts it; the others hit the `_id` and then find it held. An abandon pulls its hold, then deletes the
- * reservation only while it is pending, the owner's and without holds, so a hold added between the two keeps it. A
- * release is one update, which keeps the holds of later attempts or marks the reservation without holds pending and
- * expired, then the same delete. A hold is a subdocument of its fields, `{attempt, request_id, version, expires_at}`.
+ * one inserts it; the others hit the `_id` and then find it held. An abandon removes its hold in one update, which puts
+ * a pending reservation's expiry back to that of the holds left, then deletes the reservation only while it is pending,
+ * the owner's and without holds, so a hold added between the two keeps it. A release is one update, which keeps the
+ * holds of later attempts or marks the reservation without holds pending and expired, then the same delete. A hold is a
+ * subdocument of its fields, `{attempt, request_id, version, expires_at}`.
  * Expiry is judged by [clock], not by the database's clock, so it behaves the same in memory and here.
  *
  * Calls run on [dispatcher], virtual threads by default.
@@ -230,15 +230,17 @@ class MongoReservationStore(
     ): Boolean = dispatcher.mongo {
         val reservations = reservationsOf(scope.type)
         val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
-        val pulled = reservations.updateOne(
+        // One update, so that no hold is added between the removal and the expiry: a pending reservation expires
+        // when the latest of the holds left does; a confirmed one has no expiry, and one without holds goes next.
+        val removed = reservations.updateOne(
             Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
-            Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
+            abandonPipeline(attempt),
         ).modifiedCount == 1L
-        if (pulled) {
+        if (removed) {
             // A pending reservation left without holds is freed; a confirmed one stays.
             reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
         }
-        pulled
+        removed
     }
 
     override suspend fun confirm(

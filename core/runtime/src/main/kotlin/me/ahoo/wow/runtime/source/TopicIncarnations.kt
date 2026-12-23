@@ -323,6 +323,18 @@ internal class TopicIncarnations(
                 throw failure
             }
         }
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            check(topic)
+            return try {
+                source.offsets(topic, partitions)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                invalidate(topic)
+                throw failure
+            }
+        }
     }
 
     companion object {

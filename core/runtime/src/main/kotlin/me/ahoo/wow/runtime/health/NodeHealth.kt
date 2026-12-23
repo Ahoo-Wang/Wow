@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.runtimes
 import me.ahoo.wow.runtime.source.InvalidTopicPartitionsException
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
@@ -71,10 +72,10 @@ import kotlin.time.Duration.Companion.seconds
  *   `DOWN` while it is joining when [HealthOptions.topicsRequired], `DEGRADED` otherwise; `UP`, marked `standby`, while
  *   a node on standby has not joined it.
  * - `subscriptions`: each subscription of each runtime, by its group and name, from the node's last sample
- *   ([NodeSampler]): its lag behind the log's head in the partitions it runs here, its parked entries (the service's,
- *   from the ledgers: each context's `snapshot` its own), the partitions it has paused
- *   ([SubscriptionPauses], each runtime's systemic pauses), and those it stalled in ([SubscriptionsHealth]). Never
- *   `DOWN`: a subscription that falls behind does not stop the node from serving.
+ *   ([NodeSampler]): its lag behind the head of its log or topic in the partitions it runs here, its parked entries
+ *   (the service's, from the ledgers: each context's `snapshot` its own), the partitions it has paused
+ *   ([SubscriptionPauses], each runtime's systemic pauses), those it stalled in, and those it cannot read
+ *   ([SubscriptionsHealth]). Never `DOWN`: a subscription that falls behind does not stop the node from serving.
  * - `executor`: the commands in flight against `wow.executor.max-in-flight`, and per context the
  *   executor's commands and the appends queued; `DEGRADED` at [HealthOptions.executorSaturation].
  * - `liveness`: see [liveness].
@@ -492,7 +493,7 @@ class NodeHealth(
         },
     )
 
-    private fun subscriptions(): ComponentHealth = subscriptionsHealth.of(runtimes(), lastSample)
+    private fun subscriptions(): ComponentHealth = subscriptionsHealth.of(node.runtimes, lastSample)
 
     private fun executor(): ComponentHealth {
         val limit = node.inFlight
@@ -512,11 +513,6 @@ class NodeHealth(
             ),
         )
     }
-
-    /** Every subscription runtime of the node: each context's log groups' and intake's, each topic's once it reads. */
-    private fun runtimes(): List<SubscriptionRuntime> = node.contexts.values.flatMap { context ->
-        context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)
-    } + node.topicSubscriptions.values.mapNotNull { it.runtime }
 
     /** Calls a store with [call] as a probe, recorded in its [activity]: a probe without an answer is a failure. */
     @Suppress("TooGenericExceptionCaught") // A failed probe is recorded by the store's record; the next one follows.

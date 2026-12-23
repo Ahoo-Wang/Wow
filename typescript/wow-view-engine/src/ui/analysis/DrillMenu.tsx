@@ -32,7 +32,7 @@ import {
 } from '../components/dropdown-menu.js';
 import type { PickAnchor } from '../kit/anchor.js';
 import { useSurfaceAnnouncer } from '../kit/Announcer.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import {
   useViewMessages,
   type MessageFormatters,

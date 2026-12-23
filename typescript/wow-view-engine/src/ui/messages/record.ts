@@ -15,6 +15,7 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../../model/index.js';
+import { fileWords } from '../../runtime/reading/words.js';
 import { wireKey } from './wireKey.js';
 
 /** The record view: its layouts, toolbar, paging, rows and summaries. */
@@ -178,7 +179,7 @@ export const recordMessages = {
   'label.value.fields-one': '1 field',
   // An aggregate of money whose records are in several currencies: no
   // amount, so it says what it is instead of a number.
-  'label.value.mixed-currencies': 'Mixed currencies',
+  'label.value.mixed-currencies': fileWords.en['label.value.mixed-currencies'],
   // An element whose title field is empty: still an element, still counted.
   'label.value.untitled': 'Untitled',
   // How many elements a table cell leaves to its title and the card.

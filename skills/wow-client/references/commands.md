@@ -69,6 +69,7 @@ if (error instanceof CommandRejectedError) {
 ```
 
 - The two errors are mapped by the result's status, as Kotlin's: a rejected result (the aggregate's refusal, or an admission refusal: unknown, invalid or forbidden) is a `CommandRejectedError` with its `code`, its `error`, its `violations`, its `result` (`ref.id` `null` when no id was decided) and the `problem` when one came; anything else (refused before admission, a technical failure, a failed result) is a `WowProblemError` with the RFC 9457 `problem`, its `status`, the Wow `code`, `violations` (field-level reasons, `path` and `message`), `retry`, and the `result` when the service sent one.
+- Either error may speak of what came after the command, a handler of its commit or a command a saga derived: `error.result.hop.stage` is `handled`, or `error.result.commandId` is not its `correlationId`. The command itself has then committed. `wow.subscription.parked` is never a refusal either: at `committed` the command is held and runs later. Tell the user it may be done and read the state; send it again only under the id you sent it with (a derived command's result names its own).
 - A domain rejection's code is `<context>.<aggregate>.<code>`, listed in the generated `<Context>Contract.<Aggregate>.Errors` (the same object as `<Aggregate>Aggregate.Errors`; context-level codes in `<Context>Contract.Errors`); show the problem's `detail` for a code the screen does not handle.
 - A stream that fails midway errors with the same error, so a `for await` throws it.
 

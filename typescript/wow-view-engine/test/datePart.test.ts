@@ -46,7 +46,8 @@ import { drillGroups } from '../src/analysis/drill.js';
 import { groupFacts, groupOfType } from '../src/analysis/defaults.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
-import { columnTitle, displayValue } from '../src/ui/kit/display.js';
+import { columnTitle } from '../src/ui/kit/display.js';
+import { displayValue } from '../src/runtime/reading/display.js';
 import { en as enMessages } from '../src/ui/messages/en.js';
 import { zhCN as zhCNMessages } from '../src/ui/messages/zh-CN.js';
 import {

@@ -26,7 +26,10 @@ import { TimeOfDay } from './time.js';
 import { Popover, PopoverTrigger } from '../../components/popover.js';
 import { PopoverContent } from '../../kit/popups.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
-import { displayValue, type DisplayContext } from '../../kit/display.js';
+import {
+  displayValue,
+  type DisplayContext,
+} from '../../../runtime/reading/display.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 
 /**

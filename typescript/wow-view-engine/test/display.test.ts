@@ -20,14 +20,16 @@ import {
   cellText,
   csvCell,
   csvCellText,
-  displayValue,
   heldReading,
   valueText,
-  type DisplayField,
   columnTitle,
 } from '../src/ui/kit/display.js';
+import {
+  displayValue,
+  type DisplayField,
+} from '../src/runtime/reading/display.js';
 import { isoDay } from '../src/ui/kit/displayTime.js';
-import { formatNumber } from '../src/ui/kit/numbers.js';
+import { formatNumber } from '../src/runtime/reading/numbers.js';
 import { badgeEntries } from '../src/ui/kit/badges.js';
 import { summaryText } from '../src/ui/kit/summary.js';
 import { en } from '../src/ui/messages/en.js';

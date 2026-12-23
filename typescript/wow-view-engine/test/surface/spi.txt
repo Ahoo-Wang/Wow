@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/spi — 114 names, from src/spi.ts.
+# @ahoo-wang/wow-view-engine/spi — 117 names, from src/spi.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AbsoluteDateTimeValue
@@ -32,6 +32,7 @@ type  QueryFailureReporter
 type  QueryReadOperation
 type  RecordSource
 type  RelativeDateTimeValue
+type  SettledAction
 type  SettledWriteOutcome
 type  TextWords
 value URL_PLACEHOLDER
@@ -50,6 +51,7 @@ value confirmOf
 value countLeaves
 value describeFilter
 value drawnResultIssues
+value drillFilter
 value drillGap
 value drillGroups
 value drillRecordConditions
@@ -99,6 +101,7 @@ value say
 value scopeHandedOn
 value scopeRefusal
 value searchFieldOf
+value settleAction
 value splitBy
 value splitFor
 value stageValue

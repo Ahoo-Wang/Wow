@@ -195,6 +195,38 @@ internal object MongoReservationQueries {
     }
 
     /**
+     * Removes [attempt]'s hold and puts a pending reservation's expiry back to that of the holds left in one atomic
+     * update; a confirmed reservation keeps no expiry, and one left without holds is deleted next.
+     */
+    fun abandonPipeline(attempt: ReservationAttempt): List<Document> {
+        val left = Document(
+            "\$filter",
+            Document("input", "$$HOLDS")
+                .append("cond", Document("\$ne", listOf("\$\$this.$ATTEMPT", literal(attempt.id)))),
+        )
+        return listOf(
+            Document("\$set", Document(HOLDS, left)),
+            Document(
+                "\$set",
+                Document(
+                    EXPIRES_AT,
+                    cond(
+                        Document(
+                            "\$or",
+                            listOf(
+                                Document("\$eq", listOf("$$EXPIRES_AT", null)),
+                                Document("\$eq", listOf(Document("\$size", "$$HOLDS"), 0)),
+                            ),
+                        ),
+                        "$$EXPIRES_AT",
+                        Document("\$max", "$$HOLDS.$EXPIRES_AT"),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    /**
      * The owner's reservation confirmed at the greater of its version and [version]: of the owner's own, the holds of
      * attempts at later versions stay; another owner's expired pending one is taken without holds.
      */

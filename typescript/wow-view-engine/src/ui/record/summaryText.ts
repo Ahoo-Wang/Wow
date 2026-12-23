@@ -13,7 +13,8 @@
 
 import type { SummaryCell } from '../../record/index.js';
 import { inCurrency } from '../../model/currency.js';
-import { cellText, type DisplayContext } from '../kit/display.js';
+import { cellText } from '../kit/display.js';
+import { type DisplayContext } from '../../runtime/reading/display.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
 /**

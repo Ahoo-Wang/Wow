@@ -1136,6 +1136,9 @@ export interface DrilledGroup {
 }
 
 // @public
+export function drillFilter(applied: FilterTree, conditions: readonly FilterNode[]): FilterTree;
+
+// @public
 export type DrillGap = 'nested-elements';
 
 // @public (undocumented)
@@ -2080,7 +2083,8 @@ type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';
@@ -2704,6 +2708,23 @@ type SeriesExtremes = Record<string, {
     high: number;
     low: number;
 }>;
+
+// @public
+export function settleAction(send: (options: {
+    signal: AbortSignal;
+}) => Promise<unknown>, options: {
+    timeout?: number;
+    signal: AbortSignal;
+    onError?: (error: unknown) => void;
+}): Promise<SettledAction>;
+
+// @public
+export type SettledAction = {
+    kind: 'done';
+} | {
+    kind: 'failed' | 'refused' | 'unknown';
+    reason: string;
+};
 
 // @public
 export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';

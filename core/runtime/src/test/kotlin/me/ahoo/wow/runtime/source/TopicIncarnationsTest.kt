@@ -98,6 +98,7 @@ class TopicIncarnationsTest {
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
+            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
         }
 
     @Test
@@ -146,6 +147,7 @@ class TopicIncarnationsTest {
         // The topic is another incarnation now: a read of another topic of the source is not its concern.
         told.incarnation = B
         guarded.offsets(OTHER, 0).end.assert().isEqualTo(1L)
+        guarded.offsets(OTHER, listOf(0)).getValue(0).end.assert().isEqualTo(1L)
         guarded.read(OTHER, 0, 0, 1).toList().map { it.offset }.assert().containsExactly(0L)
     }
 
@@ -429,6 +431,7 @@ class TopicIncarnationsTest {
                 incarnationCacheTtl = 5.seconds,
             )
             var failNextOffset = false
+            var failNextBatchOffsets = false
             val flaky = object : PartitionedSource by told {
                 override suspend fun offsets(topic: String, partition: Int) =
                     if (failNextOffset) {
@@ -437,10 +440,19 @@ class TopicIncarnationsTest {
                     } else {
                         told.offsets(topic, partition)
                     }
+
+                override suspend fun offsets(topic: String, partitions: Collection<Int>) =
+                    if (failNextBatchOffsets) {
+                        failNextBatchOffsets = false
+                        throw IllegalStateException("batch broker blip")
+                    } else {
+                        told.offsets(topic, partitions)
+                    }
             }
             val guarded = cachedIncarnations.guarded(flaky, A)
             // 8 consecutive offsets() calls within TTL issue only 1 incarnation() RPC.
             repeat(8) { guarded.offsets(TOPIC, 0) }
+            guarded.offsets(TOPIC, listOf(0))
             told.asked.get().assert().isEqualTo(1)
             // Advancing past TTL refreshes the incarnation once.
             now.addAndGet(5_000L)
@@ -452,6 +464,15 @@ class TopicIncarnationsTest {
             told.incarnation = B
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
             told.asked.get().assert().isEqualTo(3)
+            // A multi-partition offsets() error also invalidates the cache immediately.
+            told.incarnation = A
+            guarded.offsets(TOPIC, listOf(0))
+            told.asked.get().assert().isEqualTo(4)
+            failNextBatchOffsets = true
+            assertThrownBy<IllegalStateException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
+            told.incarnation = B
+            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
+            told.asked.get().assert().isEqualTo(5)
         }
 
     private companion object {

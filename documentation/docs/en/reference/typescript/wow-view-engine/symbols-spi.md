@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports — 117 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -46,6 +46,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind an
 | `QueryReadOperation` | type | A query whose failure a query reporter tells; `labels` says its remote. | — |
 | `RecordSource` | interface | A source as the engine reads it: the same reads, their rows as records. | — |
 | `RelativeDateTimeValue` | interface | A window measured from the evaluation moment: "the last 7 days", or "the next 7 days". | — |
+| `SettledAction` | type | How one record's command came out, and why where it was not done. | — |
 | `SettledWriteOutcome` | type | How a pending write was settled in the ledger (#8179). | — |
 | `TextWords` | type | The words keys are said in: a resolver, or a catalogue by key. | — |
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
@@ -64,6 +65,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind an
 | `countLeaves` | function | Counts the leaf conditions in a filter tree. | — |
 | `describeFilter` | function | The conditions in force, one item per child of the root, so the summary keeps the tree's logic: a group under the root is one item that reads out its own conditions joined by its own operator, with a group inside it in parentheses. | — |
 | `drawnResultIssues` | function | Collects rendering issues detected on an executed analysis result. | — |
+| `drillFilter` | function | The filter a drilled view opens under: the analysis view's own conditions with the row's added, flattened into one "all of" group when the analysis filter was one — so the record view opens in simple mode wherever the analysis view was in it — and nested under it otherwise. | — |
 | `drillGap` | function | — | — |
 | `drillGroups` | function | The groups of one pressed row, dimension by dimension, in the config's order: what a menu names the group pressed by, where one dimension may read better as its value than as its conditions — a month is 「2026年9月」, not the two instants that bound it. | — |
 | `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them; `null` over elements of elements, or over an array the definition does not let a condition match into. | — |
@@ -113,6 +115,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 114 — with its kind an
 | `scopeHandedOn` | function | The scope a view is held by, or the one in force: what is opened from it runs under, so that nothing opened from a held view is wider than its page. | — |
 | `scopeRefusal` | function | Returns the refusal reason when a requested scope filter is disallowed. | — |
 | `searchFieldOf` | function | The definition's search field — the first, where it declares several — that still searches: one narrowed to no operator (its source offers no search it can use, capabilities.md 4.2, G15) draws no search box. | — |
+| `settleAction` | function | Sends one record's command and says how it came out: the one judgement of every caller that runs an action, the surface's runner and an assistant's tools alike. | — |
 | `splitBy` | function | Splits an analysis query by `field` for breakdown exploration. | — |
 | `splitFor` | function | `keys` split by whether each takes the action now — a record the engine does not hold is refused (`UNSEEN`), since its state is not known and `run` is handed the record. | — |
 | `stageValue` | function | A stage's number, or none where nothing measured it (`unmeasured`): the one way the package reads a stage's value, so the placeholder a stage with no number carries is never read as one (#7900). | — |

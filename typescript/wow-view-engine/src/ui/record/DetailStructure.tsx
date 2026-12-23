@@ -16,11 +16,11 @@ import { cn } from 'cn';
 import type { RecordData } from '../../model/index.js';
 import { recordValue } from '../../record/index.js';
 import { CopyButton } from '../kit/CopyButton.js';
+import { heldReading } from '../kit/display.js';
 import {
-  heldReading,
   type DisplayContext,
   type DisplayField,
-} from '../kit/display.js';
+} from '../../runtime/reading/display.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { ToneBadge } from '../kit/variants.js';
 import { LongText } from '../kit/frames.js';

@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -78,7 +79,7 @@ class IntakeShownGroupTest : CommandIntakeFixtures() {
             eventually { intake.positions().isNotEmpty() }
             val log = context.logGroups.single().subscriptions
             // The log's heads far ahead of anything the intake read of its topic.
-            val heads = (0 until PARTITIONS).associate { (log.group to it) to 50_000L }
+            val heads = (0 until PARTITIONS).associate { (log.group to it) to PartitionOffsets.of(0, 50_000) }
             val sample = NodeSample(1L, heads, emptyMap(), null, emptySet(), emptySet())
             val health = SubscriptionsHealth(HealthOptions(lagDegradedAt = 1_000), Clock.systemUTC(), {
                 2L

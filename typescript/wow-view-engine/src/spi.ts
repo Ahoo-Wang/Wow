@@ -39,6 +39,7 @@ export {
   groupFor,
   splitBy,
 } from './analysis/drill.js';
+export { drillFilter } from './analysis/drillFilter.js';
 export { type ChartShape, fitCharts } from './analysis/fitCharts.js';
 export { wordReferences } from './analysis/formula.js';
 export { stageValue } from './analysis/funnel.js';
@@ -124,6 +125,7 @@ export {
   runOne,
   splitFor,
 } from './runtime/actions.js';
+export { type SettledAction, settleAction } from './runtime/settleAction.js';
 export { actionsOver } from './runtime/actionNeeds.js';
 export {
   type KernelContext,

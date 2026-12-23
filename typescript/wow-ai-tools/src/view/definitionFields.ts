@@ -34,6 +34,19 @@ export function collectDefinitionFields(
   }
 }
 
+/**
+ * The fields of one element of `field`, named as a condition of an element
+ * match names them: from outside, `lines.sku`.
+ */
+export function elementFieldsOf(
+  field: FieldDefinition,
+): readonly FieldDefinition[] {
+  return (field.elements ?? []).map(element => ({
+    ...element,
+    name: `${field.name}.${element.name}`,
+  }));
+}
+
 /** Collects metric aliases referenced by a derived metric expression. */
 export function collectDerivedMetricRefs(
   expression: AnalysisDerivedExpression,
