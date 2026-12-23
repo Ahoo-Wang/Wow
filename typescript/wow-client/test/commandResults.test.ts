@@ -140,7 +140,7 @@ describe('CommandClient', () => {
       expect(fromProblem).toBeInstanceOf(WowProblemError);
       expect(fromProblem).not.toBeInstanceOf(CommandRejectedError);
       expect((fromProblem as WowProblemError).code).toBe('wow.command.invalid');
-      expect(requestIdOf(fromProblem)).toBe('r1');
+      expect(requestIdOf(fromProblem)).toBe('req-prob');
 
       // 2xx JSON body with a malformed rejected result becomes wow.command.unknown.
       stubFetch(() => jsonResponse(broken));
