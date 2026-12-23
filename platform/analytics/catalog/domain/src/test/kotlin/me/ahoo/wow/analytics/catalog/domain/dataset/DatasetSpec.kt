@@ -69,18 +69,24 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     val dropped = mutableListOf<String>()
     var failing: String? = null
 
+    /** The columns a view it creates has, by default [COLUMNS], and those each view it created was given. */
+    var columns = COLUMNS
+    private val given = mutableMapOf<String, List<SourceColumn>>()
+
     /** The columns a recompiled view would give; [COLUMNS] unless a test changes them, none when it cannot tell. */
     var described: List<SourceColumn>? = COLUMNS
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         failing?.let { throw DatasetWarehouseException(it) }
         created["${artifact.database}.${artifact.view}"] = artifact
-        return COLUMNS
+        given["${artifact.database}.${artifact.view}"] = columns
+        return columns
     }
 
     override suspend fun describe(select: String): List<SourceColumn>? = if (select.startsWith("SELECT * FROM ")) {
         // A published view gives its columns while it is there.
-        COLUMNS.takeIf { select.removePrefix("SELECT * FROM ").replace("`", "") in created }
+        val view = select.removePrefix("SELECT * FROM ").replace("`", "")
+        (given[view] ?: columns).takeIf { view in created }
     } else {
         described
     }

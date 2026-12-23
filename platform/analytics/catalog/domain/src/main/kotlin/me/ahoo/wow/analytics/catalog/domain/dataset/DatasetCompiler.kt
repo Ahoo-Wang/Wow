@@ -30,7 +30,8 @@ import java.util.HexFormat
 
 /** What compiling a dataset's definition gives: its [Compiled] artifact, or why it does not compile. */
 sealed interface DatasetCompilation {
-    data class Compiled(val artifact: DatasetArtifact) : DatasetCompilation
+    /** What it compiles to; [wide] names the columns that are a number wider than a double or 64 bits, by its type. */
+    data class Compiled(val artifact: DatasetArtifact, val wide: Map<String, String> = emptyMap()) : DatasetCompilation
 
     /**
      * Why it does not compile; [absent] when nothing is wrong but a source gone or under review, or a value its source no
@@ -97,8 +98,10 @@ object DatasetCompiler {
         approvedOnly: Boolean = false,
     ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
         is DatasetBinder.Result.Invalid -> DatasetCompilation.Invalid(bound.problems, bound.absent)
-        is DatasetBinder.Result.Bound ->
-            DatasetCompilation.Compiled(compile(bound.dataset, context, name, version, database, title))
+        is DatasetBinder.Result.Bound -> DatasetCompilation.Compiled(
+            compile(bound.dataset, context, name, version, database, title),
+            DatasetValueTypes.wideColumns(bound.dataset),
+        )
     }
 
     internal fun compile(
@@ -398,14 +401,11 @@ object DatasetCompiler {
 
                 expression.path.isEmpty() -> ref(expression)
 
-                else -> {
-                    val type = DatasetCompilerSql.typeOf(expression.alias, expression.column, dataset)
-                    if (JSON_TYPE.containsMatchIn(type)) {
-                        (listOf(ref(expression)) + expression.path.map(::quote)).joinToString(".")
-                    } else {
-                        "JSONExtractString(${ref(expression)}, ${expression.path.joinToString(", ") { literal(it) }})"
-                    }
-                }
+                DatasetValueTypes.isJson(DatasetValueTypes.of(expression.alias, expression.column, dataset)) ->
+                    (listOf(ref(expression)) + expression.path.map(::quote)).joinToString(".")
+
+                else ->
+                    "JSONExtractString(${ref(expression)}, ${expression.path.joinToString(", ") { literal(it) }})"
             }
         }
 
@@ -468,14 +468,6 @@ object DatasetCompiler {
     private val ARITHMETIC = setOf("+", "-", "*", "/", "%")
     private val LOGIC = setOf("AND", "OR")
 
-    /** The types a null can stand in, a state of an aggregating table's (`SimpleAggregateFunction(f, T)`) by its `T`. */
-    private val NULLABLE_TYPE =
-        Regex("^(SimpleAggregateFunction\\(\\w+, ?)?(LowCardinality\\()?(Nullable\\(|Dynamic|Variant\\()")
-    private val JSON_TYPE = Regex("^(Nullable\\()?(JSON|Object\\()")
-
-    /** The text types: `String` and `FixedString`, maybe `Nullable` or `LowCardinality`. */
-    private val TEXT_TYPE = Regex("^(LowCardinality\\()?(Nullable\\()?(String|FixedString\\(\\d+\\))\\)*$")
-
     /**
      * [column]'s value in the view: a sensitive value is masked as text, so one that is not text already (a number, a
      * date, a value computed or inside a `JSON` column) is shown by its text, `toString(...)`.
@@ -485,21 +477,7 @@ object DatasetCompiler {
 
     private fun shown(expression: DatasetExpression, sensitive: Boolean, dataset: BoundDataset): String {
         val sql = expression(expression, dataset)
-        return if (!sensitive || text(expression, dataset)) sql else "toString($sql)"
-    }
-
-    /** Whether [expression] is text already: a column of a text type, or a value read out of JSON text. */
-    private fun text(expression: DatasetExpression, dataset: BoundDataset): Boolean {
-        val ref = expression as? DatasetExpression.Ref ?: return false
-        if (ref.alias in dataset.unnestsByAlias) return true
-        val rollup = dataset.rollupsByAlias[ref.alias]
-        if (rollup != null) {
-            val keyRef = rollup.keyByName(ref.column)?.ref ?: return false
-            val type = rollup.source.state.columns.first { it.name == keyRef.column }.type
-            return if (keyRef.path.isEmpty()) TEXT_TYPE.matches(type) else !JSON_TYPE.containsMatchIn(type)
-        }
-        val type = DatasetCompilerSql.typeOf(ref.alias, ref.column, dataset)
-        return if (ref.path.isEmpty()) TEXT_TYPE.matches(type) else !JSON_TYPE.containsMatchIn(type)
+        return if (!sensitive || DatasetValueTypes.isText(expression, dataset)) sql else "toString($sql)"
     }
 
     /**
@@ -544,28 +522,16 @@ object DatasetCompiler {
         if (operand is DatasetExpression.Ref) "($predicate OR isNull($sql))" else "ifNull($predicate, 1)"
 
     /**
-     * Whether [operand] may be null: any value of a source or a rollup a left join brings in (`join_use_nulls`), a
-     * column of a type a null can stand in ([NULLABLE_TYPE]), a value inside a `JSON` column, a rollup's key or
-     * metric that reads one of these (a count is never null), and whatever is computed: a call, arithmetic or a
-     * comparison is null where what it reads is, or where the function says so. A `not` and an `is null` never are.
+     * Whether [operand] may be null: a value as [DatasetValueTypes.isNullable] says (a count is never null), and
+     * whatever is computed: a call, arithmetic or a comparison is null where what it reads is, or where the function
+     * says so. A `not` and an `is null` never are.
      */
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean = when (operand) {
-        is DatasetExpression.Ref -> isNullable(operand, dataset)
+        is DatasetExpression.Ref -> DatasetValueTypes.isNullable(operand, dataset)
         is DatasetExpression.Literal -> operand.isNull
         is DatasetExpression.IsNull -> false
         is DatasetExpression.Unary -> operand.operator != "NOT" && isNullable(operand.operand, dataset)
         else -> true
-    }
-
-    private fun isNullable(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
-        val unnest = dataset.unnestsByAlias[ref.alias]
-        val source = unnest?.rootSourceAlias ?: ref.alias
-        if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == source }) return true
-        if (unnest != null) return false
-        val rollup = dataset.rollupsByAlias[ref.alias]
-        val read = if (rollup == null) ref else rollup.nullFrom(ref.column) ?: return false
-        val type = DatasetCompilerSql.typeOf(source, read.column, dataset)
-        return NULLABLE_TYPE.containsMatchIn(type) || read.path.isNotEmpty() && JSON_TYPE.containsMatchIn(type)
     }
 
     /**
@@ -576,7 +542,12 @@ object DatasetCompiler {
      */
     @OptIn(WowSpi::class)
     private fun call(call: DatasetExpression.Call, dataset: BoundDataset): String {
-        val arguments = call.arguments.map { if (call.converts) expression(it, dataset) else value(it, dataset) }
+        val exact = when {
+            call.converts -> call.arguments
+            DatasetValueTypes.wideScale(call, dataset) != null -> call.choices
+            else -> emptyList()
+        }
+        val arguments = call.arguments.map { if (it in exact) expression(it, dataset) else value(it, dataset) }
         if (call.function.endsWith(DatasetExpression.IGNORE_CASE)) {
             val pattern = CaseFolding.pattern((call.arguments[1] as DatasetExpression.Literal).text)
             val anchored = when (call.function.removeSuffix(DatasetExpression.IGNORE_CASE)) {

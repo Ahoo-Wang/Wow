@@ -16,7 +16,10 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 
-/** SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`) and pre-aggregated `rollup` subqueries. */
+/**
+ * SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`), pre-aggregated `rollup` subqueries, and the values
+ * an expression computes with.
+ */
 internal object DatasetCompilerSql {
     fun unnestClause(unnest: BoundUnnest, dataset: BoundDataset): String {
         val parentExpr = if (unnest.parentAlias in dataset.unnestsByAlias) {
@@ -34,36 +37,21 @@ internal object DatasetCompilerSql {
     }
 
     /**
-     * A `Decimal` of 39 to 76 digits, as a Wow table's of a `BigDecimal` is, or a state of one in an aggregating table
-     * (`SimpleAggregateFunction(f, T)`).
-     */
-    private val WIDE_DECIMAL = Regex("^(SimpleAggregateFunction\\(\\w+, ?)?(Nullable\\()?Decimal\\((39|[4-7]\\d),")
-
-    /**
-     * [sql], the text of [expression], as an operator or a function computes with it: a [WIDE_DECIMAL] as the double
-     * nearest it, as every value the query language computes is. ClickHouse itself multiplies and divides two such
-     * decimals past their 256 bits without an error (10.5 * 2 of `Decimal(76, 38)`s is -2.16), and turns one into
-     * another double than its nearest. Read as JSON, as a state's number is, its text is the nearest; with an exponent,
-     * as the JSON functions read a whole number past 64 bits as 0.
+     * [sql], the text of [expression], as an operator or a function computes with it: a decimal of more than 38 digits
+     * ([DatasetValueTypes.wideScale]) as the double nearest it, as every value the query language computes is.
+     * ClickHouse itself multiplies and divides two such decimals past their 256 bits without an error (10.5 * 2 of
+     * `Decimal(76, 38)`s is -2.16), and turns one into another double than its nearest. Read as JSON, as a state's
+     * number is, its text is the nearest; with an exponent, as the JSON functions read a whole number past 64 bits as 0.
      */
     fun value(expression: DatasetExpression, sql: String, dataset: BoundDataset): String =
-        if (expression is DatasetExpression.Ref && isWideDecimal(expression, dataset)) {
-            "JSONExtractFloat(concat(toString($sql), 'e0'))"
-        } else {
-            sql
-        }
+        if (DatasetValueTypes.wideScale(expression, dataset) == null) sql else "$DOUBLE$sql$DOUBLE_END"
 
-    /** Whether [ref] is a source's column of a [WIDE_DECIMAL], or a rollup's key, total or edge of one. */
-    private fun isWideDecimal(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
-        if (ref.alias in dataset.unnestsByAlias) return false
-        val rollup = dataset.rollupsByAlias[ref.alias]
-        val read = if (rollup == null) ref else rollup.nullFrom(ref.column) ?: return false
-        return read.path.isEmpty() && WIDE_DECIMAL.containsMatchIn(typeOf(ref.alias, read.column, dataset))
-    }
+    /** What [sql] reads as a double ([value]). */
+    fun doublesOf(sql: String): Set<String> =
+        sql.split(DOUBLE).drop(1).mapTo(HashSet()) { it.substringBefore(DOUBLE_END) }
 
-    /** The ClickHouse type of [column] of the source [alias], a rollup's source by the rollup's alias. */
-    fun typeOf(alias: String, column: String, dataset: BoundDataset): String =
-        dataset.sources.first { it.alias == alias }.state.columns.first { it.name == column }.type
+    private const val DOUBLE = "JSONExtractFloat(concat(toString("
+    private const val DOUBLE_END = "), 'e0'))"
 
     fun rollupSource(
         rollup: BoundRollup,

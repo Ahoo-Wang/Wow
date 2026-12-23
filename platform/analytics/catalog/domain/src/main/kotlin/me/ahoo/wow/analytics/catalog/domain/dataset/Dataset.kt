@@ -129,15 +129,16 @@ class Dataset(private val state: DatasetState) {
         scope: DecideScope,
     ): Decision {
         val definition = checkNotNull(state.definition)
-        val artifact = when (val compiled = compiled(definition, sources, policy)) {
+        val compiled = when (val compiled = compiled(definition, sources, policy)) {
             is DatasetCompilation.Invalid ->
                 return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
 
-            is DatasetCompilation.Compiled -> compiled.artifact
+            is DatasetCompilation.Compiled -> compiled
         }
+        val artifact = compiled.artifact
         val published = state.published()
         if (state.status == DatasetStatus.PUBLISHED && published?.definition == definition &&
-            same(published.artifact, artifact)
+            DatasetExposure.same(published.artifact, compiled)
         ) {
             return eventsOf(pinsHeld(published, sources, policy))
         }
@@ -362,9 +363,9 @@ class Dataset(private val state: DatasetState) {
      * contract holds: the view gives the same columns, by name and type, as the published one, and it takes no new
      * approval, so only its masking or its rendering differs. Anything else (a definition that no longer compiles,
      * columns that would change, a new approval) marks the dataset as needing revision; the published version goes on
-     * serving while its view still gives the columns it was published with and it protects no less than its definition
-     * would today ([DatasetExposure.exposed]), and is refused otherwise. The versions its channels and overrides give
-     * are held to their sources too ([pinsHeld]).
+     * serving while its view still gives the columns it was published with, reads the numbers of its sources right, and
+     * protects no less than its definition would today ([DatasetExposure.exposed]), and is refused otherwise. The
+     * versions its channels and overrides give are held to their sources too ([pinsHeld]).
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -402,8 +403,7 @@ class Dataset(private val state: DatasetState) {
     ): Any? {
         val current = published.artifact
         val compiled = compiled(published.definition, sources, policy, title = current.title)
-        val artifact = (compiled as? DatasetCompilation.Compiled)?.artifact
-        if (artifact != null && same(current, artifact)) {
+        if (compiled is DatasetCompilation.Compiled && DatasetExposure.same(current, compiled)) {
             return DatasetRevisionCleared(current.version).takeIf { state.status == DatasetStatus.NEEDS_REVISION }
         }
         // What ends the serving is said beside what the recompilation cannot publish.
@@ -413,7 +413,10 @@ class Dataset(private val state: DatasetState) {
             val unsaid = exposing.filterNot { reason -> problems.any { it.startsWith(reason) } }
             return needsRevision(problems + unsaid, !exposed && holds(current, warehouse))
         }
-        if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems)
+        val artifact = when (compiled) {
+            is DatasetCompilation.Invalid -> return needsRevision(compiled.problems)
+            is DatasetCompilation.Compiled -> compiled.artifact
+        }
         val problems = incompatibility(current, artifact, warehouse)
         if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {
@@ -517,19 +520,20 @@ class Dataset(private val state: DatasetState) {
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
             return eventsOf(pinsHeld(version, sources, policy))
         }
-        val artifact = when (
+        val compiled = when (
             val compiled = compiled(version.definition, sources, policy, title = version.artifact.title)
         ) {
             is DatasetCompilation.Invalid ->
                 return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
 
-            is DatasetCompilation.Compiled -> compiled.artifact
+            is DatasetCompilation.Compiled -> compiled
         }
+        val artifact = compiled.artifact
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
         if (reasons.isNotEmpty()) {
             return requested(version.definition, reasons)
         }
-        if (!same(version.artifact, artifact)) {
+        if (!DatasetExposure.same(version.artifact, compiled)) {
             return served(published(artifact, version.definition, warehouse, scope), sources, policy)
         }
         try {
@@ -574,15 +578,6 @@ class Dataset(private val state: DatasetState) {
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
     private inline fun failedView(artifact: DatasetArtifact, failed: DatasetWarehouseException): Nothing =
         reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: ${failed.message}")
-
-    /** Whether [next] compiles to what [serving] is, but for its version. */
-    private fun same(serving: DatasetArtifact, next: DatasetArtifact): Boolean =
-        next.copy(
-            version = serving.version,
-            view = serving.view,
-            ddl = next.ddl.replace(next.view, serving.view),
-            columns = serving.columns,
-        ) == serving
 
     /** Rejects [definition] when it does not hold against the catalog's [sources] as they are now. */
     private suspend fun rejectUnbound(definition: DatasetDefinition, sources: DatasetSources) {

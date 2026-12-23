@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.GenericRecord
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
@@ -263,8 +264,51 @@ class DatasetViewIntegrationTest {
     /** Two `Decimal(76, 38)`, as a Wow table holds an exact decimal: ClickHouse's own 10.5 * 2 is -2.16 (#10400). */
     @Test
     fun `a view should compute with wide decimals, a source's or a rollup's, and keep their digits`() {
+        val rows = pricesOf(
+            "computed_prices",
+            DatasetColumn("total", from = "sold.total"),
+            DatasetColumn("product", expression = "p.price * p.rate"),
+            DatasetColumn("quotient", expression = "sold.total / p.rate"),
+            DatasetColumn("tenth", expression = "p.price = 0.1"),
+            DatasetColumn("shown", expression = "toString(toDecimal64(p.rate, 2))"),
+        )
+        rows.map { it.getDouble("price") to it.getDouble("total") }.assert()
+            .containsExactly(GREAT to GREAT, 10.5 to 10.5, 0.1 to 0.1)
+        rows.take(2).map { it.getDouble("product") }.assert().containsExactly(GREAT * 4.35, 21.0)
+        rows.take(2).map { it.getDouble("quotient") }.assert().containsExactly(GREAT / 4.35, 5.25)
+        rows[2].hasValue("product").assert().isFalse()
+        rows.map { it.getBoolean("tenth") }.assert().containsExactly(false, false, true)
+        rows.map { it.getString("shown") }.assert().containsExactly("4.35", "2", null)
+    }
+
+    /** `ifNull(p.rate, 0)` is how a nullable amount is written: as a double, 0.1 and 0.2 add up to 0.30000000000000004. */
+    @Test
+    fun `a call that gives one of its wide decimals should keep its digits, and be computed with as its double`() {
+        val rows = pricesOf(
+            "chosen_prices",
+            DatasetColumn("known", expression = "ifNull(p.rate, 0)"),
+            DatasetColumn("greatest", expression = "greatest(p.price, if(p.id = 'p1', sold.total, 1), 0)"),
+            DatasetColumn("text", expression = "toString(greatest(p.price, 0))"),
+            DatasetColumn("tripled", expression = "ifNull(p.rate, 0) * 3"),
+            DatasetColumn("label", expression = "concat(p.price, ' CNY')"),
+        )
+        val types = client.queryAll("DESCRIBE TABLE $DATABASE.chosen_prices")
+            .associate { it.getString("name") to it.getString("type") }
+        types["known"].assert().isEqualTo("Decimal(76, 38)")
+        // The rollup is joined, so its total may be null.
+        types["greatest"].assert().isEqualTo("Nullable(Decimal(76, 38))")
+        rows.map { it.getDouble("greatest") }.assert().containsExactly(GREAT, 10.5, 1.0)
+        rows.map { it.getString("text") }.assert().containsExactly("36893488147419103232", "10.5", "0.1")
+        rows.map { it.getDouble("tripled") }.assert().containsExactly(4.35 * 3, 6.0, 0.0)
+        rows.map { it.getString("label") }.assert()
+            .containsExactly("36893488147419103232 CNY", "10.5 CNY", "0.1 CNY")
+    }
+
+    /** The rows of a view of three prices, the greatest first, over a rollup of them: the price, then [columns]. */
+    private fun pricesOf(view: String, vararg columns: DatasetColumn): List<GenericRecord> {
         execute(
-            "CREATE TABLE $DATABASE.prices (tenant String, id String, price Decimal(76, 38), rate Nullable(Decimal(76, 38))) " +
+            "CREATE OR REPLACE TABLE $DATABASE.prices " +
+                "(tenant String, id String, price Decimal(76, 38), rate Nullable(Decimal(76, 38))) " +
                 "ENGINE = MergeTree ORDER BY (tenant, id)",
         )
         // A whole number past 64 bits, which ClickHouse's JSON functions read as 0, and a rate whose double is below 4.35.
@@ -273,12 +317,6 @@ class DatasetViewIntegrationTest {
                 "('t1', 'p1', 10.5, 2), ('t1', 'p2', 0.1, NULL), ('t1', 'p3', '36893488147419103232', 4.35)",
         )
         val prices = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "prices")
-        val columns = listOf(
-            SourceColumn("tenant", "String"),
-            SourceColumn("id", "String"),
-            SourceColumn("price", "Decimal(76, 38)"),
-            SourceColumn("rate", "Nullable(Decimal(76, 38))"),
-        )
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("p", prices)),
             subject = "p",
@@ -297,28 +335,18 @@ class DatasetViewIntegrationTest {
                     on = listOf(DatasetJoinKey("p.tenant", "sold.tenant"), DatasetJoinKey("p.id", "sold.id")),
                 ),
             ),
-            columns = listOf(
-                DatasetColumn("price", from = "p.price"),
-                DatasetColumn("total", from = "sold.total"),
-                DatasetColumn("product", expression = "p.price * p.rate"),
-                DatasetColumn("quotient", expression = "sold.total / p.rate"),
-                DatasetColumn("tenth", expression = "p.price = 0.1"),
-                DatasetColumn("shown", expression = "toString(toDecimal64(p.rate, 2))"),
-            ),
+            columns = listOf(DatasetColumn("price", from = "p.price")) + columns,
         )
-        val sources = mapOf(prices to analyst("prices", columns, tenant = "tenant"))
-        val compiled = DatasetCompiler.compile(definition, sources, "shop", "prices", 1)
-        val artifact = (compiled as DatasetCompilation.Compiled).artifact
-        execute(artifact.ddl)
-        val rows = client.queryAll("SELECT * FROM ${artifact.database}.${artifact.view} ORDER BY price DESC")
-        val great = 36893488147419103232.0
-        rows.map { it.getDouble("price") to it.getDouble("total") }.assert()
-            .containsExactly(great to great, 10.5 to 10.5, 0.1 to 0.1)
-        rows.take(2).map { it.getDouble("product") }.assert().containsExactly(great * 4.35, 21.0)
-        rows.take(2).map { it.getDouble("quotient") }.assert().containsExactly(great / 4.35, 5.25)
-        rows[2].hasValue("product").assert().isFalse()
-        rows.map { it.getBoolean("tenth") }.assert().containsExactly(false, false, true)
-        rows.map { it.getString("shown") }.assert().containsExactly("4.35", "2", null)
+        val source = listOf(
+            SourceColumn("tenant", "String"),
+            SourceColumn("id", "String"),
+            SourceColumn("price", "Decimal(76, 38)"),
+            SourceColumn("rate", "Nullable(Decimal(76, 38))"),
+        )
+        val sources = mapOf(prices to analyst("prices", source, tenant = "tenant"))
+        val compiled = DatasetCompiler.compile(definition, sources, "shop", "prices", 1) as DatasetCompilation.Compiled
+        execute("CREATE OR REPLACE VIEW $DATABASE.$view AS ${compiled.artifact.select}")
+        return client.queryAll("SELECT * FROM $DATABASE.$view ORDER BY price DESC")
     }
 
     private fun prepareNestedJoinKeySources(): Map<String, SourceState> {
@@ -473,6 +501,7 @@ class DatasetViewIntegrationTest {
 
     private companion object {
         const val DATABASE = "wow_dataset_it"
+        const val GREAT = 36893488147419103232.0
         val MEMBERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__member__state")
         val ORDERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "orders")
         val REGIONS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "regions")

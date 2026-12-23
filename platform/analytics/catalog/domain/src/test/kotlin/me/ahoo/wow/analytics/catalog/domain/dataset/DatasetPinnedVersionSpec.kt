@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
@@ -239,6 +240,36 @@ class DatasetPinnedVersionSpec {
         whenCommand(PromoteDatasetChannel("stable", 1)) {
             expectRejected(DatasetRejections.DEFINITION_INVALID) {
                 message.assert().contains("reads its sources otherwise now")
+            }
+        }
+    }
+
+    /** The first version's view would multiply two decimals past their bits, 10.5 * 2 as -2.16 (#10400). */
+    @Test
+    fun `a pin to a version that computes with a number its source holds in more digits now should move`() = spec {
+        fun orders(amount: String) = DatasetFixtures.analyst(
+            "orders",
+            DatasetFixtures.ORDERS.columns.map { if (it.name == "amount") it.copy(type = amount) else it },
+            tenant = "tenant",
+            owner = "owner",
+            sensitivity = DatasetFixtures.ORDERS.sensitivity,
+        )
+        catalog[ORDERS_ID] = orders("Float64")
+        val shown = DEFINITION.copy(filters = emptyList())
+        val doubled = shown.copy(columns = shown.columns + DatasetColumn("doubled", expression = "o.amount * 2"))
+        givenCommands(DraftDataset("shop", "orders", doubled, title = "Orders"), PublishDataset)
+        givenCommands(ConfigureDatasetDistribution(pinnedToFirst), ReviseDataset(shown), PublishDataset)
+        catalog[ORDERS_ID] = orders("Decimal(76, 38)")
+        whenCommand(RecompileDataset) {
+            expectEvents(
+                DatasetDistributionConfigured(
+                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                ),
+            )
+        }
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains("computes with `o`.`amount`, which its source holds in more digits now")
             }
         }
     }

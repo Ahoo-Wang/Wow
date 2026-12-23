@@ -23,6 +23,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
@@ -34,6 +36,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
@@ -52,13 +55,15 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import kotlin.time.Duration.Companion.days
 
 /**
  * A dataset that needs revision goes on serving its published version, whose view holds in every row here, only while
- * that version protects no less than its definition would today: what a source protects more now, or reads or scopes
- * otherwise, ends it at once, and a source gone or under review, or a value protected less, does not.
+ * that version protects no less than its definition would today and reads the numbers right: what a source protects more
+ * now, or reads or scopes otherwise, or holds in more digits, ends it at once, and a source gone or under review, or a
+ * value protected less, does not.
  */
 class DatasetRevisionServingTest {
     private class Row(
@@ -68,6 +73,8 @@ class DatasetRevisionServingTest {
         val before: Map<String, SourceState?> = emptyMap(),
         /** Whether the recompiled view would give other columns. */
         val retyped: Boolean = false,
+        /** The type the published view gives the amount with, shown or computed, when the row is about it. */
+        val given: String? = null,
         val now: Map<String, SourceState?>,
     )
 
@@ -77,10 +84,12 @@ class DatasetRevisionServingTest {
         tenant: String = "tenant",
         reviewed: Boolean = true,
         document: SensitivityLevel? = null,
+        amountType: String = "Decimal(18, 2)",
         columns: (String) -> Boolean = { true },
     ): SourceState = DatasetFixtures.analyst(
         "orders",
-        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) },
+        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) }
+            .map { if (it.name == "amount") it.copy(type = amountType) else it },
         tenant = tenant,
         owner = "owner",
         sensitivity = listOf(
@@ -119,6 +128,15 @@ class DatasetRevisionServingTest {
     private val labelled = DEFINITION.copy(
         columns = DEFINITION.columns + DatasetColumn("label", expression = "upper(r.name)"),
     )
+
+    /** Reads the amount in its columns alone: the one that shows it, and those [computed] from it. */
+    private fun amounts(vararg computed: String, shown: Boolean = false) = DEFINITION.copy(
+        columns = DEFINITION.columns.filter { shown || it.name != "amount" } +
+            computed.map { DatasetColumn("computed", expression = it) },
+        filters = emptyList(),
+    )
+    private val doubles = mapOf(ORDERS_ID to orders(amountType = "Float64"))
+    private val decimals = mapOf(ORDERS_ID to orders(amountType = WIDE))
     private val measured = DEFINITION.copy(
         metrics = listOf(DatasetMetric("total", DatasetMetricKind.SUM, field = "amount")),
     )
@@ -302,6 +320,90 @@ class DatasetRevisionServingTest {
             retyped = true,
             now = mapOf(MEMBERS_ID to nativeMembers()),
         ),
+        Row("a number multiplied, in more digits now", false, amounts("o.amount * 2"), doubles, true, now = decimals),
+        Row("a number compared, in more digits now", false, amounts("o.amount = 0.1"), doubles, true, now = decimals),
+        Row(
+            "a number chosen, in more digits now",
+            false,
+            amounts("ifNull(o.amount, 0)"),
+            doubles,
+            true,
+            given = "Float64",
+            now = decimals,
+        ),
+        Row(
+            "a number shown, in more digits now",
+            false,
+            amounts(shown = true),
+            doubles,
+            true,
+            given = "Float64",
+            now = decimals,
+        ),
+        Row(
+            "a number shown, in more digits than its scale now",
+            false,
+            amounts(shown = true),
+            mapOf(ORDERS_ID to orders()),
+            true,
+            given = "Decimal(18, 2)",
+            now = decimals,
+        ),
+        Row(
+            "a whole number shown, past 64 bits now",
+            false,
+            amounts(shown = true),
+            mapOf(ORDERS_ID to orders(amountType = "Int64")),
+            true,
+            given = "Int64",
+            now = mapOf(ORDERS_ID to orders(amountType = "Nullable(Int256)")),
+        ),
+        Row(
+            "a number read as text, in more digits now",
+            true,
+            amounts("toString(o.amount)"),
+            doubles,
+            true,
+            given = "String",
+            now = decimals + (MEMBERS_ID to nativeMembers()),
+        ),
+        Row(
+            "a number shown, cut to fewer fraction digits now",
+            false,
+            amounts(shown = true),
+            decimals,
+            true,
+            given = WIDE,
+            now = mapOf(ORDERS_ID to orders(amountType = "Decimal(76, 2)")),
+        ),
+        // What a view gives of it, ClickHouse's sum of a `Decimal(40, 2)` a `Decimal(76, 2)`, is of its digits.
+        Row(
+            "a number in as many digits as before, added up",
+            true,
+            amounts(shown = true),
+            mapOf(ORDERS_ID to orders(amountType = "Decimal(40, 2)")),
+            true,
+            given = "Nullable(Decimal(76, 2))",
+            now = mapOf(ORDERS_ID to orders(amountType = "Decimal(40, 2)"), MEMBERS_ID to nativeMembers()),
+        ),
+        Row(
+            "a whole number a call gives in place of another",
+            true,
+            amounts("nullIf(0, o.amount)"),
+            decimals,
+            true,
+            given = "Nullable(UInt8)",
+            now = decimals + (MEMBERS_ID to nativeMembers()),
+        ),
+        Row(
+            "a number in as many digits as before, computed with and shown",
+            true,
+            amounts("o.amount * 2", shown = true),
+            decimals,
+            true,
+            given = WIDE,
+            now = decimals + (MEMBERS_ID to nativeMembers()),
+        ),
         Row(
             "a shown value unmarked since",
             true,
@@ -335,6 +437,7 @@ class DatasetRevisionServingTest {
             id = "shop.orders",
             tenantId = AnalyticsCatalogContext.TENANT_ID,
         ) {
+            row.given?.let { type -> warehouse.columns = listOf("amount", "computed").map { SourceColumn(it, type) } }
             givenCommands(DraftDataset("shop", "orders", row.definition), PublishDataset)
             if (warehouse.created.isEmpty()) givenCommands(ApproveDatasetPublication)
             catalog += row.now
@@ -347,5 +450,42 @@ class DatasetRevisionServingTest {
                 }
             }
         }
+    }
+
+    /** ClickHouse casts what the view takes to the type the view has, 0.1 to 0.09999999999999999 (#10400). */
+    @Test
+    fun `a number shown that its source holds in more digits now should be published again, by a rollback too`() {
+        val catalog = (SOURCES + doubles).toMutableMap<String, SourceState?>()
+        val warehouse = MemoryDatasetWarehouse()
+        aggregateSpec(
+            datasetModel(
+                datasetSources = DatasetSources { catalog[it] },
+                knownAggregates = KnownAggregates { _, _ -> false },
+                datasetWarehouse = warehouse,
+                datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+            ),
+            id = "shop.orders",
+            tenantId = AnalyticsCatalogContext.TENANT_ID,
+        ) {
+            warehouse.columns = listOf(SourceColumn("amount", "Float64"))
+            givenCommands(DraftDataset("shop", "orders", amounts(shown = true)), PublishDataset)
+            // The definition compiles to the same text: only the view's column is another now.
+            catalog += decimals
+            warehouse.columns = listOf(SourceColumn("amount", WIDE))
+            whenCommand(PublishDataset) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { current.assert().isEqualTo(2) }
+            }
+            whenCommand(PublishDataset) { expectUnchanged() }
+            whenCommand(RollbackDataset(1)) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { current.assert().isEqualTo(3) }
+            }
+            whenCommand(RollbackDataset(2)) { expectEventTypes(DatasetRolledBack::class) }
+        }
+    }
+
+    private companion object {
+        const val WIDE = "Decimal(76, 38)"
     }
 }

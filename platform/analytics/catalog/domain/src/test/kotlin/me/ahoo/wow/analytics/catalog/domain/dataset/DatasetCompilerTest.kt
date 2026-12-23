@@ -318,6 +318,7 @@ class DatasetCompilerTest {
                 SourceColumn("rate", "Nullable(Decimal(76, 38))"),
                 SourceColumn("paid", "Decimal(38, 2)"),
                 SourceColumn("sum", "SimpleAggregateFunction(sum, Decimal(76, 38))"),
+                SourceColumn("fine", "Decimal(76, 40)"),
             ),
             tenant = "tenant",
         )
@@ -337,6 +338,23 @@ class DatasetCompilerTest {
             "toDecimal64(p.total, 2)" to "toDecimal64(`p`.`total`, 2)",
             "toString(p.total)" to "toString(`p`.`total`)",
             "toFloat64(p.total)" to "toFloat64($total)",
+            "concat(p.total, ' CNY')" to "concat(`p`.`total`, ' CNY')",
+            // Nor does a call that gives one of its arguments, each such a decimal, a whole number or null.
+            "ifNull(p.rate, 0)" to "ifNull(`p`.`rate`, 0)",
+            "ifNull(p.rate, -1)" to "ifNull(`p`.`rate`, -(1))",
+            "coalesce(p.rate, p.total, 0)" to "coalesce(`p`.`rate`, `p`.`total`, 0)",
+            "nullIf(p.total, 0)" to "nullIf(`p`.`total`, 0)",
+            "greatest(p.total, least(p.rate, 1))" to "greatest(`p`.`total`, least(`p`.`rate`, 1))",
+            "if(p.rate > 1, p.total, null)" to "if(($rate > 1), `p`.`total`, NULL)",
+            "multiIf(p.rate > 1, p.total, p.rate > 0, p.rate, 0)" to
+                "multiIf(($rate > 1), `p`.`total`, ($rate > 0), `p`.`rate`, 0)",
+            // What computes with it reads its double all the same.
+            "ifNull(p.rate, 0) * 2" to "(JSONExtractFloat(concat(toString(ifNull(`p`.`rate`, 0)), 'e0')) * 2)",
+            // ClickHouse has no common type of it and a fraction, a double, a number past 64 bits or another scale.
+            "ifNull(p.rate, 0.5)" to "ifNull($rate, 0.5)",
+            "if(p.paid > 1, p.total, p.total * p.rate)" to "if((`p`.`paid` > 1), $total, ($total * $rate))",
+            "ifNull(p.rate, 1000000000000000000000)" to "ifNull($rate, 1000000000000000000000)",
+            "ifNull(p.rate, p.fine)" to "ifNull($rate, JSONExtractFloat(concat(toString(`p`.`fine`), 'e0')))",
         ).forEach { (expression, sql) ->
             val definition = DatasetDefinition(
                 sources = listOf(DatasetSource("p", "prices")),
