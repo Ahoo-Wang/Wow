@@ -52,10 +52,13 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import java.time.OffsetDateTime
 import java.util.ArrayDeque
+import java.util.Collections
 import java.util.Date
 import java.util.LinkedList
+import java.util.Queue
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.properties.Delegates
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -361,7 +364,8 @@ class UnheldStateMembersTest {
     /**
      * Backing properties: a private member behind a getter-only val. Wow's JSON (Jackson 3) uses no getter as a setter
      * (`USE_GETTERS_AS_SETTERS` is off), so it writes the val and reads none of it back, a collection's no more than a
-     * scalar's: the var is refused, the val is not (the build cannot tell an evolve fills it) and loses as much.
+     * scalar's: the var is refused, the val of a mutable collection is not, since a snapshot of one that is filled does
+     * not write back as it was and the kernel replays the log.
      */
     class BackedList(val id: String = "i") {
         private var backing: MutableList<Line> = mutableListOf()
@@ -409,10 +413,119 @@ class UnheldStateMembersTest {
         }
     }
 
-    /** A val holding a mutable list Wow's JSON ignores: an evolve may fill it, and the build cannot tell. */
+    /** Vals of a mutable collection, map or array that takes an element Wow's JSON does not show (#10405). */
     class IgnoredMutableList(val id: String = "i") {
         @JsonIgnore
         val seen: MutableList<Int> = mutableListOf()
+    }
+
+    open class HiddenSet(val id: String = "i") {
+        private val refunded = mutableSetOf<String>()
+
+        fun refund(line: String) {
+            refunded += line
+        }
+
+        fun refundedOf(): Set<String> = refunded.toSet()
+    }
+
+    class HiddenInBase : HiddenSet()
+
+    class HoldsHiddenSet(val held: HiddenSet = HiddenSet())
+
+    class HiddenMap(val id: String = "i") {
+        private val counts = hashMapOf<Region, MutableList<Line>>()
+
+        fun count(region: Region, line: Line) {
+            counts.getOrPut(region) { mutableListOf() } += line
+        }
+
+        fun countsOf(): Map<Region, List<Line>> = counts.toMap()
+    }
+
+    enum class Region { EU, US }
+
+    class HiddenArray(val id: String = "i") {
+        private val slots = LongArray(2)
+
+        fun fill(index: Int, value: Long) {
+            slots[index] = value
+        }
+
+        fun slotsOf(): List<Long> = slots.toList()
+    }
+
+    open class HiddenQueue(val id: String = "i") {
+        protected val waiting: Queue<Line> = LinkedList()
+
+        fun wait(line: Line) {
+            waiting += line
+        }
+
+        fun waitingOf(): List<Line> = waiting.toList()
+    }
+
+    class ShownSet(val id: String = "i") {
+        val seen: MutableSet<String> = mutableSetOf()
+    }
+
+    class HolderIgnoresSet(@field:JsonIgnoreProperties("seen") val held: ShownSet = ShownSet())
+
+    /** The ways out, and vals that are no such collection. */
+    class ShownCollections(val id: String = "i") {
+        val lines: MutableList<Line> = mutableListOf()
+        var tags: MutableSet<String> = mutableSetOf()
+            private set
+    }
+
+    class NotFilled(val id: String = "i") {
+        private val names: Set<String> = linkedSetOf("a", "b")
+        private val none = emptyArray<String>()
+        private val upper: MutableList<String> by lazy { mutableListOf(id.uppercase()) }
+
+        /** Made anew by a computed property, so no snapshot has to hold it. */
+        val view: HiddenSet get() = HiddenSet(id)
+
+        fun allOf(): List<String> = names.toList() + none + upper
+    }
+
+    /** One the constructor derives from what is written: what is added to it alone shows nowhere either. */
+    class DerivedIndex(val lines: MutableList<Line> = mutableListOf()) {
+        private val bySku = lines.associateBy { it.sku }.toMutableMap()
+
+        fun lineOf(sku: String): Line? = bySku[sku]
+    }
+
+    /** Collections the build cannot tell a sourcing function fills: in another object, or of a type Kotlin infers. */
+    class HeldInReference(val id: String = "i") {
+        private val refunded = AtomicReference(mutableSetOf<String>())
+
+        fun refund(line: String) {
+            refunded.get() += line
+        }
+
+        fun refundedOf(): Set<String> = refunded.get().toSet()
+    }
+
+    class TypedByJava(val id: String = "i") {
+        private val refunded = Collections.synchronizedSet(mutableSetOf<String>())
+
+        fun refund(line: String) {
+            refunded += line
+        }
+
+        fun refundedOf(): Set<String> = refunded.toSet()
+    }
+
+    /** One the build makes no instance of. */
+    class UnbuiltHiddenSet(val id: String) {
+        init {
+            require(id.startsWith("order-"))
+        }
+
+        private val refunded = mutableSetOf<String>()
+
+        fun refundedOf(): Set<String> = refunded.toSet()
     }
 
     private fun fragment(state: Class<*>) = Manifest(
@@ -465,18 +578,46 @@ class UnheldStateMembersTest {
     }
 
     @Test
-    fun `a private val list behind a getter-only val should build, though its snapshot loses what an evolve adds`() {
+    fun `a private val list behind a getter-only val should build, since its snapshot does not write back as it was`() {
         complete(BackedValList::class.java).exceptionOrNull().assert().isNull()
         val state = BackedValList().also { it.add(Line("a")) }
-        StateJson.mapper.writeValueAsString(state).assert().contains("\"items\":[{\"sku\":\"a\"}]")
-        (roundTrip(state) as BackedValList).items.assert().isEmpty()
+        val snapshot = StateJson.mapper.writeValueAsString(state)
+        snapshot.assert().contains("\"items\":[{\"sku\":\"a\"}]")
+        // What the kernel compares before it takes a snapshot, and replays the log on.
+        StateJson.mapper.writeValueAsString(roundTrip(state)).assert().isNotEqualTo(snapshot)
     }
 
     @Test
-    fun `a val holding a mutable list Wow's JSON ignores should build, though its snapshot loses what an evolve adds`() {
-        complete(IgnoredMutableList::class.java).exceptionOrNull().assert().isNull()
-        val state = IgnoredMutableList().also { it.seen += 1 }
-        (roundTrip(state) as IgnoredMutableList).seen.assert().isEmpty()
+    fun `a val holding a mutable collection should be refused with the two ways out`() {
+        complete(HiddenSet::class.java).exceptionOrNull()?.message.assert().isNotNull()
+            .contains("${HiddenSet::class.java.name}#refunded")
+            .contains("make it a public val that is not ignored, or a var with a private setter")
+        complete(DerivedIndex::class.java).exceptionOrNull()?.message.assert().isNotNull()
+            .contains("${DerivedIndex::class.java.name}#bySku")
+    }
+
+    @Test
+    fun `a collection the build cannot tell is filled should build, though a snapshot loses what is added`() {
+        val states = mapOf<Any, (Any) -> Set<String>>(
+            JavaHiddenSet().also { it.refund("a") } to { (it as JavaHiddenSet).refundedOf() },
+            HeldInReference().also { it.refund("a") } to { (it as HeldInReference).refundedOf() },
+            TypedByJava().also { it.refund("a") } to { (it as TypedByJava).refundedOf() },
+        )
+        states.forEach { (state, refundedOf) ->
+            val name = state.javaClass.simpleName
+            complete(state.javaClass).exceptionOrNull().assert().describedAs(name).isNull()
+            refundedOf(state).assert().describedAs(name).containsExactly("a")
+            refundedOf(roundTrip(state)).assert().describedAs(name).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a val of a class the build makes no instance of should build with a warning`() {
+        val warnings = mutableListOf<String>()
+        val type = UnbuiltHiddenSet::class.java
+        UnheldStateMembers.problems("shop.plan state", type, WrittenModels(), warnings::add).assert().isEmpty()
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains("The build could not probe ${type.name}")
     }
 
     /** A back reference, which its reader sets from its holder: a forward one, a managed reference, is written and read. */
@@ -1315,7 +1456,29 @@ class UnheldStateMembersTest {
         ) = Arguments.of(state.javaClass.simpleName, state, valueOf, "${owner.name}#$member (${why.text})")
 
         @JvmStatic
-        fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held()
+        fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held() + filled()
+
+        /** Vals a sourcing function fills, what is added showing nowhere in Wow's JSON (#10405). */
+        private fun filled(): List<Arguments> = listOf(
+            row(IgnoredMutableList().also { it.seen += 1 }, "seen", Why.COLLECTION) { (it as IgnoredMutableList).seen },
+            row(HiddenSet().also { it.refund("a") }, "refunded", Why.COLLECTION) { (it as HiddenSet).refundedOf() },
+            row(HiddenInBase().also { it.refund("a") }, "refunded", Why.COLLECTION, HiddenSet::class.java) {
+                (it as HiddenSet).refundedOf()
+            },
+            row(HoldsHiddenSet().also { it.held.refund("a") }, "refunded", Why.COLLECTION, HiddenSet::class.java) {
+                (it as HoldsHiddenSet).held.refundedOf()
+            },
+            row(HiddenMap().also { it.count(Region.US, Line("a")) }, "counts", Why.COLLECTION) {
+                (it as HiddenMap).countsOf()
+            },
+            row(HiddenArray().also { it.fill(1, 3) }, "slots", Why.COLLECTION) { (it as HiddenArray).slotsOf() },
+            row(HiddenQueue().also { it.wait(Line("a")) }, "waiting", Why.COLLECTION) {
+                (it as HiddenQueue).waitingOf()
+            },
+            row(HolderIgnoresSet().also { it.held.seen += "a" }, "seen", Why.COLLECTION, ShownSet::class.java) {
+                (it as HolderIgnoresSet).held.seen
+            },
+        )
 
         /** Members Jackson ignores, by each mark. */
         private fun ignored(): List<Arguments> = listOf(
@@ -1407,6 +1570,15 @@ class UnheldStateMembersTest {
                 (it as JavaHeldState).let { held -> held.owner to held.label }
             },
             accepted(PrivateSetList().also { it.add(Line("a")) }) { (it as PrivateSetList).items },
+            accepted(
+                ShownCollections().also {
+                    it.lines += Line("a")
+                    it.tags += "a"
+                },
+            ) {
+                (it as ShownCollections).let { shown -> shown.lines to shown.tags }
+            },
+            accepted(NotFilled()) { (it as NotFilled).allOf() },
             accepted(InternalAlone().also { it.region = "eu" }) { (it as InternalAlone).region },
         )
 

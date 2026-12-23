@@ -79,6 +79,11 @@ internal object UnheldStateMembers {
         ),
         PARTIAL_INCLUDE("omitted for some values by @JsonInclude, whose snapshot reads back its construction value"),
         NULLS_HANDLING("skips or replaces null via @JsonSetter(nulls), whose snapshot reads back another value"),
+        COLLECTION(
+            "a val whose mutable collection, map or array takes an element without a change in what Wow's JSON writes: " +
+                "make it a public val that is not ignored, or a var with a private setter, or type it read-only " +
+                "where nothing fills it"
+        ),
     }
 
     /**
@@ -120,10 +125,13 @@ internal object UnheldStateMembers {
     /**
      * The members of [state], labelled [label], and of each object its JSON holds, that no snapshot holds: each object
      * at each position the model writes it (a holder's `@JsonIgnoreProperties` or `@JsonIncludeProperties` drops
-     * properties there, a type argument of an ignored type there).
+     * properties there, a type argument of an ignored type there). With them, the vals of a mutable collection an
+     * element is added to unseen ([UnheldCollections]).
      */
     fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
-        return unheldOf(label, models.of(state, StateJson.mapper, StateJson.mapper), partly = true, warn)
+        val model = models.of(state, StateJson.mapper, StateJson.mapper)
+        return unheldOf(label, model, partly = true, warn) +
+            UnheldCollections.of(model, warn).map { (type, name) -> Found(label, type, name, Why.COLLECTION) }
     }
 
     /**
@@ -575,5 +583,5 @@ internal object UnheldStateMembers {
             }
     }
 
-    private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
+    internal fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }
