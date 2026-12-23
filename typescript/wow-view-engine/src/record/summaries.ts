@@ -25,8 +25,10 @@ import type { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 import { readPath } from './path.js';
 import {
   compareNumbers,
+  exactDecimalSum,
   isDateCell,
   isExactNumberText,
+  settleExact,
   currencyPathOf,
   numberFormatOf,
   AggregationFunctions,
@@ -167,9 +169,12 @@ function reduceRows(
   )
     return reduceInstants(rows, field, fn);
   // A number a source sent as its exact text (a `Long`, a `BigDecimal`) is
-  // the number it is (#6904): added as a double, so a sum past fifteen
-  // significant digits rounds as any sum of doubles does; the least and the
-  // most are the values as they came, compared as exact decimals (#9031).
+  // the number it is (#6904): `SUM` adds every value in exact decimal
+  // arithmetic so neither decimal fractions nor integers past 2^53 round,
+  // settling to a `number` where a double holds it and keeping its exact text
+  // otherwise (#10669); `AVG` divides that exact sum once and stays a
+  // `number`, matching the service; `MIN` and `MAX` keep the values as they
+  // came, compared as exact decimals (#9031).
   const values = rows
     .map(row => recordValue(row, field))
     .filter(
@@ -179,12 +184,11 @@ function reduceRows(
   if (values.length === 0) return null;
   switch (fn) {
     case AggregationFunctions.SUM:
-      return values.reduce<number>((total, value) => total + Number(value), 0);
-    case AggregationFunctions.AVG:
-      return (
-        values.reduce<number>((total, value) => total + Number(value), 0) /
-        values.length
-      );
+      return settleExact(exactDecimalSum(values));
+    case AggregationFunctions.AVG: {
+      const sum = exactDecimalSum(values);
+      return sum === null ? null : Number(sum) / values.length;
+    }
     case AggregationFunctions.MIN:
       return values.reduce((best, value) =>
         compareNumbers(value, best) < 0 ? value : best,

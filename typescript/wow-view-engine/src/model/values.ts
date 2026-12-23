@@ -186,6 +186,20 @@ export function exactDecimalDiff(
   return exactDecimalSum([a, negated]);
 }
 
+/**
+ * Settles a canonical decimal text from exact arithmetic (`exactDecimalSum`,
+ * `exactDecimalDiff`) to a `number` when a double holds it without losing
+ * digits (`doubleHolds`), else its exact text where `isExactNumberText`
+ * admits it, or `null`.
+ */
+export function settleExact(
+  text: `${number}` | null,
+): number | `${number}` | null {
+  if (text === null) return null;
+  if (doubleHolds(text)) return Number(text);
+  return isExactNumberText(text) ? text : null;
+}
+
 function formatScaledDecimal(scaled: bigint, exponent: number): `${number}` {
   if (scaled === 0n) return '0';
   const sign = scaled < 0n ? '-' : '';
