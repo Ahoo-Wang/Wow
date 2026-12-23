@@ -105,8 +105,14 @@ class ComputedPropertiesTest {
         val entryRef = mapOf("\$ref" to schemaRef("shop.ComputedPropertiesTest.Entry"))
         properties["multiples"].assert()
             .isEqualTo(mapOf("type" to "array", "items" to entryRef, "readOnly" to true))
-        properties["bySku"].assert()
-            .isEqualTo(mapOf("type" to "object", "additionalProperties" to entryRef, "readOnly" to true))
+        properties["bySku"].assert().isEqualTo(
+            mapOf(
+                "type" to "object",
+                "additionalProperties" to entryRef,
+                "propertyNames" to mapOf("type" to "string"),
+                "readOnly" to true,
+            ),
+        )
         // Its query keywords, as a field's: a sensitive one is masked.
         (properties["contact"] as Map<*, *>)["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
         // Written always, so required unless nullable.

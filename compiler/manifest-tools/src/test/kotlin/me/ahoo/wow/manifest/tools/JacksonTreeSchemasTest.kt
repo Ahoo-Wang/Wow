@@ -97,7 +97,9 @@ class JacksonTreeSchemasTest {
         state["label"].assert().isEqualTo(any)
         state["extra"].assert().isEqualTo(mapOf("type" to listOf("object", "null")))
         state["pages"].assert().isEqualTo(mapOf("type" to "array", "items" to obj))
-        state["byKey"].assert().isEqualTo(mapOf("type" to "object", "additionalProperties" to any))
+        state["byKey"].assert().isEqualTo(
+            mapOf("type" to "object", "additionalProperties" to any, "propertyNames" to mapOf("type" to "string")),
+        )
         val command = properties(completed, Attach::class.java)
         command["payload"].assert().isEqualTo(obj)
         command["rows"].assert().isEqualTo(mapOf("type" to listOf("array", "null")))
