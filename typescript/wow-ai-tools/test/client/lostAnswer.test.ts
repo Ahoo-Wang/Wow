@@ -459,6 +459,7 @@ describe('a write the service did decide, or that never left', () => {
     ['answered 408 by a proxy', page(408)],
     ['answered 413 by a proxy', page(413)],
     ['answered by a proxy with a code of its own', coded(400, 'BAD_REQUEST')],
+    ['answered by a proxy with a dotted one', coded(400, 'Request.Invalid')],
     [
       'stopped before it is sent',
       () => {
@@ -503,6 +504,10 @@ describe('a write the service did decide, or that never left', () => {
             error: { code: 'crm.name-taken', message: 'Name taken' },
           },
         }),
+    ],
+    [
+      'refuses it with a code of its own',
+      () => problemOf(422, { code: 'crm.name-taken', retry: 'none' }),
     ],
   ])(
     'closes the lost one before it when the service %s',

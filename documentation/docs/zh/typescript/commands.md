@@ -180,7 +180,7 @@ for (;;) {
 没有成功的调用会 reject，按结果的状态区分，与 Kotlin 的 `CommandClient` 一致：
 
 - 被拒绝的命令，无论是聚合拒绝的（领域的错误码），还是在准入时拒绝的（未知的命令、无效的命令、授权方禁止的调用方），以 `CommandRejectedError` reject：它的 `code`、它的 `error`（`ErrorInfo`）、它的 `violations`、它的 `result`（尚未决定聚合 ID 时 `ref.id` 为 `null`），以及服务回答了 problem 时的 `problem`。用同一个请求 ID 再次发送，仍会被拒绝。等待越过提交时，处理函数或派生的命令被拒绝，也以它 reject，而命令本身已经提交：[由 `result` 区分](../guide/calling-services#when-what-failed-came-after-the-command)。
-- 其他情况以 `WowProblemError` reject：在准入之前被拒绝的请求（无法解析的请求体、边缘拒绝的调用方）、技术性故障（繁忙或正在关闭的节点、宕掉的存储、用完时间的等待）、失败的结果。它带着 RFC 9457 problem、它的 `status`、Wow `code`、`violations`，服务发送了结果时的 `result`，以及 `retry`。
+- 其他情况以 `WowProblemError` reject：在准入之前被拒绝的请求（无法解析的请求体、边缘拒绝的调用方）、技术性故障（繁忙或正在关闭的节点、宕掉的存储、用完时间的等待）、失败的结果。它带着 RFC 9457 problem、它的 `status`、Wow `code`（4xx 上可能是网关自己的码，例如它不提供的路由的 404；这时没有 `serviceCode`）、`violations`，服务发送了结果时的 `result`，以及 `retry`。
 
 领域的拒绝与生成的契约中的 `<Context>Contract.<Aggregate>.Errors` 比较，框架的拒绝与 `FrameworkErrorCodes` 比较：
 

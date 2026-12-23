@@ -78,10 +78,9 @@ const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
  * runs again for the second attempt, and what it meets says nothing of the
  * first. For a command the service looks for the id before it decides, so
  * its own word closes it, a command's result or a code. A page of a proxy
- * says nothing of the attempt before, and neither does an answer at the
- * door, to the caller (401, 403) or to one too many (any `retry`). A proxy's
- * own code has no dot, as `BAD_REQUEST`; an id left open for want of one
- * costs nothing.
+ * says nothing of the attempt before, whatever code it has of its own (it is
+ * no `serviceCode`), and neither does an answer at the door, to the caller
+ * (401, 403) or to one too many (any `retry`). An id left open costs nothing.
  */
 function closes(error: unknown, kind: SentWrite['kind']): boolean {
   if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
@@ -89,12 +88,9 @@ function closes(error: unknown, kind: SentWrite['kind']): boolean {
   const status = httpStatusOf(error);
   if (status === 401 || status === 403) return false;
   if (!isWowProblemError(error)) return isAnswer(error);
-  const { code, retry } = error;
+  const { serviceCode, retry } = error;
   return (
-    retry === 'none' &&
-    code !== undefined &&
-    code.includes('.') &&
-    !isRelayed(code)
+    retry === 'none' && serviceCode !== undefined && !isRelayed(serviceCode)
   );
 }
 

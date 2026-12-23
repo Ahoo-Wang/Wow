@@ -206,7 +206,7 @@ Every rejection is a [`ViewStoreError`](../../reference/typescript/wow-view-engi
 | `FORBIDDEN` | `wow.auth.*`, `wow.aggregate.forbidden`, a read-only system view; 401, 403 | Not this caller's to change |
 | `INVALID` | The view store's validation, a missing application; 400, 422 | The request is wrong as built |
 | `UNAVAILABLE` | A retryable problem, a timeout, no answer | Unknown outcome: a retry with the same request id is safe |
-| `UNSUPPORTED` | A 404 with no error code | The server offers no view store |
+| `UNSUPPORTED` | A 404 with no error code of the service's; a gateway's own is none | The server offers no view store |
 
 The service's own code stays in `detail.code`; `WowViewStoreErrorCodes` names the view store's codes. The engine handles all of these; do not wrap them.
 

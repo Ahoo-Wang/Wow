@@ -206,7 +206,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 | `FORBIDDEN` | `wow.auth.*`、`wow.aggregate.forbidden`、只读的系统视图；401、403 | 调用方无权修改 |
 | `INVALID` | 视图存储的校验、缺少应用；400、422 | 请求本身构造有误 |
 | `UNAVAILABLE` | 可重试的问题、超时、没有回答 | 结果未知：用同一请求 ID 重试是安全的 |
-| `UNSUPPORTED` | 没有错误码的 404 | 服务端不提供视图存储 |
+| `UNSUPPORTED` | 没有服务错误码的 404；网关自己的码不算 | 服务端不提供视图存储 |
 
 服务自己的错误码保存在 `detail.code` 里；`WowViewStoreErrorCodes` 列出了视图存储的错误码。引擎会处理所有这些错误；不要包装它们。
 
