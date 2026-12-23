@@ -461,7 +461,7 @@ So scale on a signal that lasts, and slowly. A node beyond the number of partiti
 | Signal | Means |
 | --- | --- |
 | CPU | Command and query work, for a service whose handlers compute |
-| `wow.subscription.backlog` | Subscriptions falling behind the log: projections, sagas, Sinks |
+| `wow.subscription.backlog` | Subscriptions falling behind their log or topic: projections, sagas, Sinks, the command intake |
 | `wow.command.duration` | The commands' latency, when the stores answer in time |
 
 `autoscaling.hpa` makes a HorizontalPodAutoscaler on CPU, and metrics of your own:

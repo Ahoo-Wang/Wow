@@ -461,7 +461,7 @@ shutdown:
 | 信号 | 含义 |
 | --- | --- |
 | CPU | 命令与查询的工作量，适用于处理函数做计算的服务 |
-| `wow.subscription.backlog` | 订阅落后于日志：投影、Saga、Sink |
+| `wow.subscription.backlog` | 订阅落后于它的日志或主题：投影、Saga、Sink、命令摄入 |
 | `wow.command.duration` | 命令的延迟，前提是存储能及时应答 |
 
 `autoscaling.hpa` 创建一个按 CPU（以及你自己的指标）伸缩的 HorizontalPodAutoscaler：

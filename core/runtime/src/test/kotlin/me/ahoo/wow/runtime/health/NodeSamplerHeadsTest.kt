@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -67,7 +68,7 @@ class NodeSamplerHeadsTest : NodeHealthFixtures() {
             val sample = sampler.sample()
             counted.calls.map { it.toSet() }.assert().containsExactly(positions)
             sample.heads.keys.map { it.second }.toSet().assert().isEqualTo(positions)
-            sample.heads.values.assert().allMatch { it == 0L }
+            sample.heads.values.assert().allMatch { it == PartitionOffsets.of(0, 0) }
             sampler.close()
         }
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.health
 
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.ParkedSubscription
+import me.ahoo.wow.runtime.subscription.FailingPartition
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -23,9 +24,11 @@ import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * The `subscriptions` component of a node's health ([NodeHealth]): each subscription of each runtime, by its group and
- * name, from the node's last sample: its lag, its parked entries, the partitions it has paused ([pausedOf]), and those
- * it has stalled in ([stalledOf]: an attempt that has run its `stalled-after` or longer, under `stalled`, with how
- * long, never the aggregate, whose id may carry data and is in the log). Each of them degrades it.
+ * name, from the node's last sample: its lag, its parked entries, the partitions it has paused ([pausedOf]), those it
+ * has stalled in ([stalledOf]: an attempt that has run its `stalled-after` or longer, under `stalled`, with how long,
+ * never the aggregate, whose id may carry data and is in the log), and those whose reads fail
+ * ([SubscriptionRuntime.progressOf], under `failing`, with how long and the failure's class). Each of them degrades it. So
+ * does a log or a topic whose heads the sample could not read: the subscription is marked `unread`, without a lag.
  */
 internal class SubscriptionsHealth(
     private val options: HealthOptions,
@@ -41,10 +44,15 @@ internal class SubscriptionsHealth(
         runtimes.map { runtime ->
             val paused = pausedOf(runtime).groupBy { it.subscription }
             val stalled = stalledOf(runtime).groupBy { it.subscription }
+            val failing = runtime.progressOf.failing().groupBy { it.subscription }
             ComponentHealth.of(
                 runtime.shown().display,
                 runtime.subscriptionIds.map { it.name }.sorted().map { subscription ->
-                    val held = Held(paused[subscription].orEmpty(), stalled[subscription].orEmpty())
+                    val held = Held(
+                        paused[subscription].orEmpty(),
+                        stalled[subscription].orEmpty(),
+                        failing[subscription].orEmpty(),
+                    )
                     subscriptionHealth(runtime, subscription, sample, held)
                 },
             )
@@ -56,8 +64,14 @@ internal class SubscriptionsHealth(
         },
     )
 
-    /** What holds a subscription's partitions back: those it paused, and those it stalled in. */
-    private data class Held(val paused: List<PausedPartition>, val stalled: List<StalledPartition>)
+    /** What holds a subscription's partitions back: those it paused, those it stalled in, and those it cannot read. */
+    private class Held(
+        val paused: List<PausedPartition>,
+        val stalled: List<StalledPartition>,
+        val failing: List<FailingPartition>,
+    ) {
+        val any: Boolean get() = paused.isNotEmpty() || stalled.isNotEmpty() || failing.isNotEmpty()
+    }
 
     private fun subscriptionHealth(
         runtime: SubscriptionRuntime,
@@ -65,19 +79,22 @@ internal class SubscriptionsHealth(
         sample: NodeSample,
         held: Held,
     ): ComponentHealth {
-        val (paused, stalled) = held
         val lag = lagOf(runtime, subscription, sample)
+        val unread = runtime.shown() in sample.unreadHeads
         val key = ParkedSubscription(runtime.shown(), subscription)
         val parked = sample.parked[key]
         val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
         val status = when {
-            paused.isNotEmpty() || stalled.isNotEmpty() -> HealthStatus.DEGRADED
+            held.any || unread -> HealthStatus.DEGRADED
             lag != null && lag >= options.lagDegradedAt -> HealthStatus.DEGRADED
             parked != null && (parked >= options.parkedDegradedAt || growing) -> HealthStatus.DEGRADED
             else -> HealthStatus.UP
         }
         val details = linkedMapOf<String, Any?>("partitions" to runtime.partitions.size)
         lag?.let { details["lag"] = it }
+        if (unread) {
+            details["unread"] = true
+        }
         parked?.let {
             details["parked"] = it
             details["parkedGrowing"] = growing
@@ -86,12 +103,11 @@ internal class SubscriptionsHealth(
         return ComponentHealth(subscription, status, details)
     }
 
-    /** The details of what holds a subscription's partitions back: `paused` and `stalled`, each only when not empty. */
+    /** The details of what holds a subscription's partitions back, each of `paused`, `stalled` and `failing` if any. */
     private fun heldDetails(held: Held): Map<String, Any?> {
-        val (paused, stalled) = held
         val details = linkedMapOf<String, Any?>()
-        if (paused.isNotEmpty()) {
-            details["paused"] = paused.map {
+        if (held.paused.isNotEmpty()) {
+            details["paused"] = held.paused.map {
                 mapOf(
                     "partition" to it.partition,
                     "pausedMillis" to (clock.millis() - it.since).coerceAtLeast(0),
@@ -100,24 +116,31 @@ internal class SubscriptionsHealth(
                 )
             }
         }
-        if (stalled.isNotEmpty()) {
+        if (held.stalled.isNotEmpty()) {
             // How long alone: the aggregate's id may carry data, and is in the log.
-            details["stalled"] = stalled.sortedBy { it.partition }.map {
+            details["stalled"] = held.stalled.sortedBy { it.partition }.map {
                 mapOf("partition" to it.partition, "stalledMillis" to it.stalledFor.inWholeMilliseconds)
+            }
+        }
+        if (held.failing.isNotEmpty()) {
+            details["failing"] = held.failing.sortedBy { it.partition }.map {
+                mapOf(
+                    "partition" to it.partition,
+                    "failingMillis" to it.failingFor.inWholeMilliseconds,
+                    "failure" to it.failure,
+                )
             }
         }
         return details
     }
 
     /**
-     * The entries of the log after [subscription]'s watermark in the partitions [runtime] runs here, to the heads
-     * [sample] read, by the group it is shown under; null for a runtime whose heads it did not read (an intake, shown under
-     * its own group, another context's topic).
+     * The entries [subscription] has yet to handle in the partitions [runtime] runs here, to the heads [sample] read, by
+     * the group it is shown under; null when it read none of them. A partition taken since is not counted.
      */
     private fun lagOf(runtime: SubscriptionRuntime, subscription: String, sample: NodeSample): Long? {
         val behind = runtime.positions().filter { it.subscription == subscription }.mapNotNull { position ->
-            sample.heads[runtime.shown() to position.partition]
-                ?.let { (it - position.watermark).coerceAtLeast(0) }
+            sample.remaining(runtime.shown(), position)?.let { it.end - it.start }
         }
         return if (behind.isEmpty()) null else behind.sum()
     }

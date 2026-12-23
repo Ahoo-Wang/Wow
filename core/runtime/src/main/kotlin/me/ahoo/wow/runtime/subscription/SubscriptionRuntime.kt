@@ -93,7 +93,7 @@ class SubscriptionRuntime internal constructor(
     /** Whether its first start warns of the group's [orphans]: false for a context's command intake. */
     private val tellsOrphans: Boolean = true,
     /** The group its views, notices and metrics name it by, at each read: [group]; an intake's under its incarnation. */
-    internal val shown: () -> CheckpointGroup = { group },
+    val shown: () -> CheckpointGroup = { group },
     /**
      * The checkpoint group of the log's import cut-over ([ImportCutover.groupOf]): the entries up to it are handed
      * over as imported ([SubscribedEntry.imported]). Null for a runtime that reads a topic; a context that was never
@@ -189,7 +189,7 @@ class SubscriptionRuntime internal constructor(
         ledger,
         directory,
         ::subscriptionNameOf,
-    ) { running?.workers }
+    ) { running }
 
     /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
     private val stalls = StalledPartitions(shown, options)

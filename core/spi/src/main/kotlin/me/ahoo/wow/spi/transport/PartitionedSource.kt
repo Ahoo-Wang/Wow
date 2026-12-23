@@ -124,6 +124,15 @@ interface PartitionedSource {
 
     suspend fun offsets(topic: String, partition: Int): PartitionOffsets
 
+    /**
+     * The [offsets] of each of [partitions], by partition: it fails when one of them cannot be read. A node asks it of
+     * every partition it reads, every few seconds. One read after the other by default; Wow's Kafka source asks its
+     * broker for them together.
+     */
+    @InternalWowApi
+    suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+        partitions.associateWith { offsets(topic, it) }
+
     fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage>
 
     /**
