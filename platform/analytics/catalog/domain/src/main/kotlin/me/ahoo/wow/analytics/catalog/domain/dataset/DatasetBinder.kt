@@ -24,7 +24,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
-import me.ahoo.wow.analytics.catalog.domain.dataset.SourceReview.DONE
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
@@ -125,9 +124,9 @@ internal object DatasetBinder {
         data class Invalid(val problems: List<String>, val absent: Boolean = false) : Result
     }
 
-    /** [definition] over [sources], each by its id as the catalog has it now, null when it has none, after its [review]. */
+    /** [definition] over [sources], each source it names by id as the catalog has it now, or null when it has none. */
     @Suppress("CyclomaticComplexMethod", "LongMethod") // One check after another, each adding its problem.
-    fun bind(definition: DatasetDefinition, sources: Map<String, SourceState?>, review: SourceReview = DONE): Result {
+    fun bind(definition: DatasetDefinition, sources: Map<String, SourceState?>, approvedOnly: Boolean = false): Result {
         val problems = DatasetProblems()
         var forbidden = false
         val aliases = linkedMapOf<String, BoundSource>()
@@ -139,7 +138,7 @@ internal object DatasetBinder {
             } else {
                 val state = sources[source.sourceId]
                 forbidden = forbidden || state != null && unbindableGoverned(state)
-                val unusable = unusable(source.sourceId, state, review)
+                val unusable = unusable(source.sourceId, state, approvedOnly)
                 if (unusable != null) {
                     problems.absent(unusable)
                 } else {
@@ -154,9 +153,10 @@ internal object DatasetBinder {
             definition.rollups,
             sources,
             aliases,
+            approvedOnly,
             problems,
             approvals,
-            unusable = { id, state -> unusable(id, state, review) },
+            ::unusable,
             onSensitive = sensitiveRollups::add,
         ) { state -> forbidden = forbidden || unbindableGoverned(state) }
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
@@ -526,15 +526,15 @@ internal object DatasetBinder {
     }
 
     /**
-     * Why the catalog's source [id] ([state]) is not one a dataset reads, the [review] it must have missing among
-     * others, or null when it is.
+     * Why the catalog's source [id] ([state]) is not one a dataset reads, or null when it is; with [approvedOnly], one
+     * an approver has not approved is not either.
      */
-    private fun unusable(id: String, state: SourceState?, review: SourceReview): String? = when {
+    private fun unusable(id: String, state: SourceState?, approvedOnly: Boolean): String? = when {
         state == null || !state.exists -> "The catalog has no source $id."
         state.missing -> "The source $id's table is gone."
         state.governedUntrusted() -> governed(id, state)
-        state.status == SourceStatus.DRAFT && review != SourceReview.NONE -> "The source $id is a draft: it is reviewed first."
-        review == SourceReview.APPROVED && !state.approved -> "The source $id awaits an approver's approval."
+        state.status == SourceStatus.DRAFT -> "The source $id is a draft: it is reviewed first."
+        approvedOnly && !state.approved -> "The source $id awaits an approver's approval."
         unbindableGoverned(state) -> governed(id, state)
         else -> null
     }

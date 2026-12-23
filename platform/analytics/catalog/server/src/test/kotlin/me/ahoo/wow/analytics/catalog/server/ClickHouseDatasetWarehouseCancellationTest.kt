@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.command.CommandResponse
 import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
@@ -48,7 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class ClickHouseDatasetWarehouseCancellationTest {
     @Test
-    fun `describe propagates CancellationException, and gives null for a refusal alone`(): Unit = runBlocking {
+    fun `describe propagates CancellationException and maps warehouse errors to null`(): Unit = runBlocking {
         val client = mockk<Client>()
         val cancelled = CompletableFuture<QueryResponse>().apply { cancel(true) }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns cancelled
@@ -58,24 +57,11 @@ class ClickHouseDatasetWarehouseCancellationTest {
             runBlocking { warehouse.describe("SELECT 1") }
         }
 
-        fun failing(failure: Exception) {
-            val failed = CompletableFuture<QueryResponse>().apply { completeExceptionally(failure) }
-            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns failed
+        val failed = CompletableFuture<QueryResponse>().apply {
+            completeExceptionally(IllegalStateException("syntax error"))
         }
-        // UNKNOWN_IDENTIFIER: a column the text reads is gone.
-        failing(ServerException(47, "Unknown expression identifier", 404, "q"))
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns failed
         warehouse.describe("SELECT 1").assert().isNull()
-        // Without an answer nothing is known of the text: no connection, too many queries, a timeout, a proxy's page.
-        listOf(
-            IllegalStateException("Connection refused"),
-            ServerException(202, "Too many simultaneous queries", 500, "q"),
-            ServerException(ServerException.EXECUTION_TIMEOUT, "Timeout exceeded", 500, "q"),
-            ServerException(ServerException.CODE_UNKNOWN, "Bad Gateway", 502, "q"),
-        ).forEach { failure ->
-            failing(failure)
-            assertThrows<DatasetWarehouseException> { runBlocking { warehouse.describe("SELECT 1") } }
-                .message.assert().isEqualTo(failure.message)
-        }
     }
 
     @Test

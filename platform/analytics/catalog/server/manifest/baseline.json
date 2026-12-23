@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "cd50984596bb495d"
+        "fingerprint" : "a2130bd965e555f3"
       },
       "snapshot" : {
         "enabled" : true
@@ -1153,6 +1153,12 @@
         },
         "select" : {
           "type" : "string"
+        },
+        "sourceColumns" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
         },
         "sources" : {
           "type" : "array",

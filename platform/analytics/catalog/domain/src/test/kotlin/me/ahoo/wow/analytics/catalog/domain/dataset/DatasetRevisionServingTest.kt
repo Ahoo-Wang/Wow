@@ -24,7 +24,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
@@ -34,12 +34,14 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -60,7 +62,7 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * A dataset that needs revision goes on serving its published version, whose view holds in every row here, only while
- * that version protects no less than its definition would today and gives the numbers and times its sources hold: what a
+ * that version protects no less than its definition would today and its source columns have the types they had: what a
  * source protects more now, or reads or scopes otherwise, or holds in another type, ends it at once, and a source gone or
  * under review, or a value protected less, does not.
  */
@@ -72,15 +74,7 @@ class DatasetRevisionServingTest {
         val before: Map<String, SourceState?> = emptyMap(),
         /** Whether the recompiled view would give other columns. */
         val retyped: Boolean = false,
-        /** The type the published view has for the amount, shown or computed, when the row is about it. */
-        val given: String? = null,
-        /** The type the published view's own text gives the amount today. */
-        val gives: String? = given,
-        /** Whether the warehouse refuses the published view's text today. */
-        val refused: Boolean = false,
-        /** What the problems say among others. */
-        val says: String = "",
-        val now: Map<String, SourceState?> = emptyMap(),
+        val now: Map<String, SourceState?>,
     )
 
     private fun orders(
@@ -89,12 +83,12 @@ class DatasetRevisionServingTest {
         tenant: String = "tenant",
         reviewed: Boolean = true,
         document: SensitivityLevel? = null,
-        amountType: String = "Decimal(18, 2)",
+        amounts: String = "Decimal(18, 2)",
         columns: (String) -> Boolean = { true },
     ): SourceState = DatasetFixtures.analyst(
         "orders",
-        (ORDERS.columns + HELD).filter { columns(it.name) }
-            .map { if (it.name == "amount") it.copy(type = amountType) else it },
+        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) }
+            .map { if (it.name == "amount") it.copy(type = amounts) else it },
         tenant = tenant,
         owner = "owner",
         sensitivity = listOf(
@@ -130,19 +124,15 @@ class DatasetRevisionServingTest {
         onSourcing(SourceTableChanged(tableUuid, tableEngine, native))
     }
 
+    /** The members, their schema declaring no value inside their state any more. */
+    private fun undeclaredMembers(): SourceState =
+        DatasetFixtures.members().apply { onSourcing(WowEnrichmentLost(emptyList())) }
+
+    private val exact = mapOf(ORDERS_ID to orders(amounts = WIDE))
+    private val floating = mapOf(ORDERS_ID to orders(amounts = "Float64"))
     private val labelled = DEFINITION.copy(
         columns = DEFINITION.columns + DatasetColumn("label", expression = "upper(r.name)"),
     )
-
-    /** Reads the amount in its columns alone: the one that shows it, and those [computed] from it. */
-    private fun amounts(vararg computed: String, shown: Boolean = false) = DEFINITION.copy(
-        columns = DEFINITION.columns.filter { shown || it.name != "amount" } +
-            computed.map { DatasetColumn("computed", expression = it) },
-        filters = emptyList(),
-    )
-    private val doubles = mapOf(ORDERS_ID to orders(amountType = "Float64"))
-    private val decimals = mapOf(ORDERS_ID to orders(amountType = WIDE))
-    private val unreviewed = mapOf(REGIONS_ID to regions(reviewed = false))
     private val measured = DEFINITION.copy(
         metrics = listOf(DatasetMetric("total", DatasetMetricKind.SUM, field = "amount")),
     )
@@ -320,139 +310,22 @@ class DatasetRevisionServingTest {
             measured.copy(filters = emptyList()),
             now = mapOf(ORDERS_ID to orders { it != "amount" }),
         ),
+        Row("a column of another type, marked as before", false, now = mapOf(MEMBERS_ID to nativeMembers())),
+        Row("a filtered number of another type", false, filtered, mapOf(ORDERS_ID to orders()), now = floating),
+        Row("a number that may be null now", false, now = mapOf(ORDERS_ID to orders(amounts = "Nullable(Decimal(18, 2))"))),
         Row(
-            "a value read another way, marked as before",
-            true,
-            retyped = true,
-            now = mapOf(MEMBERS_ID to nativeMembers()),
-        ),
-        Row(
-            "a number multiplied, in more digits now",
+            "a number of another type, another source under review",
             false,
-            amounts("o.amount * 2"),
-            doubles,
-            given = "Float64",
-            gives = WIDE,
-            now = decimals,
+            before = floating,
+            now = exact + (REGIONS_ID to regions(reviewed = false)),
         ),
         Row(
-            "a number multiplied, in more digits now, another source under review",
+            "a number of another type, a value its source no longer declares beside it",
             false,
-            amounts("o.amount * 2"),
-            doubles,
-            given = "Float64",
-            gives = WIDE,
-            now = decimals + unreviewed,
+            before = exact,
+            now = floating + (MEMBERS_ID to undeclaredMembers()),
         ),
-        Row(
-            "a number compared, in more digits now",
-            false,
-            amounts("o.amount = 0.1"),
-            doubles,
-            true,
-            given = "UInt8",
-            now = decimals,
-        ),
-        Row(
-            "a number compared, in more digits now, another source under review",
-            false,
-            amounts("o.amount = 0.1"),
-            doubles,
-            given = "UInt8",
-            says = "It computes with `o`.`amount`, a decimal of more than 38 digits now.",
-            now = decimals + unreviewed,
-        ),
-        Row(
-            "a number compared, in as many digits as before, another source under review",
-            true,
-            amounts("o.amount = 0.1"),
-            decimals,
-            given = "UInt8",
-            now = decimals + unreviewed,
-        ),
-        Row(
-            "a number chosen on a condition as another one was, in more digits now",
-            false,
-            amounts("if(o.rate > 1, o.paid, 0) * 2 > 5 or if(o.rate > 1, o.amount, 0) * 2 > 5"),
-            doubles,
-            true,
-            given = "UInt8",
-            says = "It computes with if((`o`.`rate` > 1), `o`.`amount`, 0), a decimal of more than 38 digits now.",
-            now = decimals,
-        ),
-        Row(
-            "a number chosen, in more digits now",
-            false,
-            amounts("ifNull(o.amount, 0)"),
-            doubles,
-            given = "Float64",
-            gives = WIDE,
-            now = decimals,
-        ),
-        Row(
-            "a number shown, in more digits now",
-            false,
-            amounts(shown = true),
-            doubles,
-            given = "Float64",
-            gives = WIDE,
-            now = decimals,
-        ),
-        Row("a whole number shown, past 64 bits now", false, given = "Int64", gives = "Nullable(Int256)"),
-        Row("a whole number raised, past 64 bits", false, amounts("o.amount + 1"), given = "Int64", gives = "Int256"),
-        Row(
-            "a whole number shown, a fraction now",
-            false,
-            given = "Int64",
-            gives = "Float64",
-            says = "The field amount is Float64 now, and the view gives it as Int64.",
-        ),
-        Row("a number shown, of more fraction digits now", false, given = "Decimal(18, 2)", gives = "Decimal(18, 4)"),
-        Row("a number shown, of fewer fraction digits now", false, given = WIDE, gives = "Decimal(76, 2)"),
-        Row("numbers in an array, fractions now", false, given = "Array(Int64)", gives = "Array(Float64)"),
-        Row("a time shown, to the millisecond now", false, given = "DateTime('UTC')", gives = "DateTime64(3, 'UTC')"),
-        Row(
-            "a time shown, of another zone now",
-            true,
-            given = "DateTime('UTC')",
-            gives = "DateTime('Asia/Tokyo')",
-            now = mapOf(MEMBERS_ID to nativeMembers()),
-        ),
-        Row(
-            "a number shown, that may be null now",
-            true,
-            given = "Float64",
-            gives = "Nullable(Float64)",
-            now = mapOf(MEMBERS_ID to nativeMembers()),
-        ),
-        Row(
-            "a number read as text, in more digits now",
-            true,
-            amounts("toString(o.amount)"),
-            doubles,
-            true,
-            given = "String",
-            now = decimals + (MEMBERS_ID to nativeMembers()),
-        ),
-        Row(
-            "a number in as many digits as before, computed with and shown",
-            true,
-            amounts("o.amount * 2", shown = true),
-            decimals,
-            true,
-            given = WIDE,
-            now = decimals + (MEMBERS_ID to nativeMembers()),
-        ),
-        Row(
-            "a whole number a call gives in place of a decimal",
-            true,
-            amounts("ifNull(0, o.amount)"),
-            decimals,
-            true,
-            given = "UInt8",
-            now = decimals + (MEMBERS_ID to nativeMembers()),
-        ),
-        Row("a text the warehouse refuses now", false, refused = true, says = "The warehouse cannot describe"),
+        Row("a value its source no longer declares", true, now = mapOf(MEMBERS_ID to undeclaredMembers())),
         Row(
             "a shown value unmarked since",
             true,
@@ -486,72 +359,76 @@ class DatasetRevisionServingTest {
             id = "shop.orders",
             tenantId = AnalyticsCatalogContext.TENANT_ID,
         ) {
-            row.given?.let { warehouse.columns = typed(it) }
             givenCommands(DraftDataset("shop", "orders", row.definition), PublishDataset)
             if (warehouse.created.isEmpty()) givenCommands(ApproveDatasetPublication)
             catalog += row.now
-            val other = if (row.retyped) listOf(SourceColumn("other", "String")) else emptyList()
-            warehouse.described = if (row.refused) null else row.gives?.let(::typed) ?: warehouse.columns
-            warehouse.described = warehouse.described?.plus(other)
+            if (row.retyped) warehouse.described = emptyList()
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetNeedsRevision::class)
                 expectState {
                     stillServing.assert().describedAs("$problems").isEqualTo(row.serves)
                     (serving() != null).assert().isEqualTo(row.serves)
-                    problems.joinToString(" ").assert().contains(row.says)
                 }
             }
         }
     }
 
-    /** The amount's columns, shown and computed, of [type]. */
-    private fun typed(type: String) = listOf("amount", "computed").map { SourceColumn(it, type) }
-
-    /** ClickHouse casts what the view's text gives to the type the view has, 2.75 to 2, without an error (#10400). */
+    /** Which of them the former view reads wrong is not guessed: ClickHouse casts most without an error (#10400). */
     @TestFactory
-    fun `a number the view gives in another type than today should be published again, by a rollback too`() = listOf(
-        Row("in more digits", false, amounts(shown = true), doubles, given = "Float64", gives = WIDE, now = decimals),
-        Row("past 64 bits", false, amounts("o.amount + 1"), given = "Int64", gives = "Int256"),
-        Row("a fraction", false, given = "Int64", gives = "Float64"),
-    ).map { row -> dynamicTest(row.name) { republished(row) } }
+    fun `a source column of another type should end the serving until its type is back or the dataset is published`() =
+        listOf("Float64" to WIDE, WIDE to "Float64", "Int64" to "Nullable(Int64)", "Decimal(9, 2)" to "Decimal(9, 4)")
+            .map { (was, now) -> dynamicTest("$was to $now") { retyped(was, now) } }
 
-    private fun republished(row: Row) {
-        val catalog = (SOURCES + row.before).toMutableMap<String, SourceState?>()
-        val warehouse = MemoryDatasetWarehouse()
+    private fun retyped(was: String, now: String) {
+        val catalog = SOURCES.toMutableMap<String, SourceState?>()
+        fun becomes(type: String) = catalog.put(ORDERS_ID, orders(amounts = type))
+        val problem = "The source column $ORDERS_ID/amount was $was when version 1 was published and is $now now: " +
+            "publish the dataset again."
+        becomes(was)
         aggregateSpec(
             datasetModel(
                 datasetSources = DatasetSources { catalog[it] },
                 knownAggregates = KnownAggregates { _, _ -> false },
-                datasetWarehouse = warehouse,
+                datasetWarehouse = MemoryDatasetWarehouse(),
                 datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
             ),
             id = "shop.orders",
             tenantId = AnalyticsCatalogContext.TENANT_ID,
         ) {
-            warehouse.columns = typed(row.given!!)
-            givenCommands(DraftDataset("shop", "orders", row.definition), PublishDataset)
-            // The definition compiles to the same text: only what the text gives is another now.
-            catalog += row.now
-            warehouse.columns = typed(row.gives!!)
-            warehouse.described = warehouse.columns
+            givenCommands(DraftDataset("shop", "orders", DEFINITION), PublishDataset)
+            whenCommand(PublishDataset) { expectUnchanged() }
+            becomes(now)
+            // The view's own columns are the same: only what it reads is of another type.
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState {
+                    problems.first().assert().isEqualTo(problem)
+                    serving().assert().isNull()
+                }
+            }
+            whenCommand(RecompileDataset) { expectUnchanged() }
+            becomes(was)
+            whenCommand(RecompileDataset) {
+                expectEvents(DatasetRevisionCleared(1))
+                expectState { serving()!!.version.assert().isEqualTo(1) }
+            }
+            becomes(now)
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublished::class)
-                expectState { current.assert().isEqualTo(2) }
+                expectState { serving()!!.version.assert().isEqualTo(2) }
             }
-            whenCommand(PublishDataset) { expectUnchanged() }
+            whenCommand(RecompileDataset) { expectUnchanged() }
+            whenCommand(PromoteDatasetChannel("canary", 1)) {
+                expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().contains(problem) }
+            }
             whenCommand(RollbackDataset(1)) {
                 expectEventTypes(DatasetPublished::class)
-                expectState { current.assert().isEqualTo(3) }
+                expectState { serving()!!.version.assert().isEqualTo(3) }
             }
-            whenCommand(RollbackDataset(2)) { expectEventTypes(DatasetRolledBack::class) }
         }
     }
 
     private companion object {
         const val WIDE = "Decimal(76, 38)"
-
-        /** What [orders] holds beside the columns of [ORDERS]. */
-        val HELD =
-            listOf(SourceColumn("document", "String"), SourceColumn("rate", WIDE), SourceColumn("paid", WIDE))
     }
 }

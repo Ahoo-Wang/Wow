@@ -151,7 +151,7 @@ class DatasetExposureTest {
     fun `a published version should be exposed by what its sources protect more now, and by nothing else`() =
         rows.map { row ->
             dynamicTest(row.name) {
-                DatasetExposure.of(row.was, DatasetCompilation.Compiled(row.now), emptyList()).isNotEmpty().assert()
+                DatasetExposure.of(row.was, DatasetCompilation.Compiled(row.now)).isNotEmpty().assert()
                     .isEqualTo(row.exposes)
             }
         }
@@ -236,8 +236,8 @@ class DatasetExposureTest {
                 is DatasetCompilation.Invalid -> error(compiled.problems)
             }
             today.approvals.size.assert().describedAs("%s", today.approvals).isEqualTo(row.reasons.size)
-            val published = today.copy(approvals = row.reasons.toList())
-            DatasetExposure.of(published, DatasetCompilation.Compiled(today), emptyList()).assert().isEmpty()
+            DatasetExposure.of(today.copy(approvals = row.reasons.toList()), DatasetCompilation.Compiled(today))
+                .assert().isEmpty()
         }
     }
 

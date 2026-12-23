@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.server
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
@@ -176,6 +177,7 @@ class PublishedDatasetDescriptorsTest {
             scope = DatasetScope(tenant = "tenant_id"),
             fields = listOf(DatasetField("note")),
             sources = listOf("s"),
+            sourceColumns = listOf(SourceColumn("s/note", "String")),
         )
         val needsRevision = DatasetState().apply {
             onSourcing(DatasetDrafted("shop", "orders", definition, listOf("s")))
@@ -185,6 +187,18 @@ class PublishedDatasetDescriptorsTest {
         val revDesc = PublishedDatasetDescriptors.fromState(needsRevision)!!
         revDesc.status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
         revDesc.unavailable.assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+
+        // A pinned version that does not say which types it read is served to no one, whatever the current one says.
+        val pinned = DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "orders", definition, listOf("s")))
+            onSourcing(DatasetPublished(artifact.copy(sourceColumns = null), definition))
+            onSourcing(DatasetPublished(artifact.copy(version = 2), definition))
+            onSourcing(DatasetChannelPromoted("canary", 1))
+            onSourcing(DatasetChannelPromoted("stable", 2))
+        }
+        fun unavailable(channel: String) = PublishedDatasetDescriptors.fromState(pinned, channel = channel)!!.unavailable
+        unavailable("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        unavailable("stable").assert().isNull()
 
         // Canary-only channel returns null when queried for stable.
         val canaryOnly = DatasetState().apply {

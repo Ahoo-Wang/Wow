@@ -19,7 +19,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
@@ -38,12 +37,11 @@ import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
-import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
-import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
@@ -246,71 +244,40 @@ class DatasetPinnedVersionSpec {
         }
     }
 
-    /** The first version's view would multiply two decimals past their bits, 10.5 * 2 as -2.16 (#10400). */
     @Test
-    fun `a pin to a version that computes with a number its source holds in more digits now should move`() = spec {
-        fun orders(amount: String) = DatasetFixtures.analyst(
-            "orders",
-            DatasetFixtures.ORDERS.columns.map { if (it.name == "amount") it.copy(type = amount) else it },
-            tenant = "tenant",
-            owner = "owner",
-            sensitivity = DatasetFixtures.ORDERS.sensitivity,
-        )
-        catalog[ORDERS_ID] = orders("Float64")
-        val shown = DEFINITION.copy(filters = emptyList())
-        val doubled = shown.copy(columns = shown.columns + DatasetColumn("doubled", expression = "o.amount * 2"))
-        givenCommands(DraftDataset("shop", "orders", doubled, title = "Orders"), PublishDataset)
-        givenCommands(ConfigureDatasetDistribution(pinnedToFirst), ReviseDataset(shown), PublishDataset)
-        catalog[ORDERS_ID] = orders("Decimal(76, 38)")
+    fun `a pin to a version that reads a source column of another type now should move`() = spec {
+        firstVersionPinned()
+        givenCommands(ReviseDataset(fewer(members = false)), PublishDataset)
+        // Only the first version reads the members' state.
+        catalog[MEMBERS_ID] = DatasetFixtures.members().apply {
+            onSourcing(SourceTableChanged(tableUuid, tableEngine, columns.map { if (it.name == "state") it.copy(type = "JSON") else it }))
+        }
         whenCommand(RecompileDataset) {
             expectEvents(
                 DatasetDistributionConfigured(
                     pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
                 ),
             )
-        }
-        whenCommand(PromoteDatasetChannel("stable", 1)) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("It computes with `o`.`amount`, a decimal of more than 38 digits now.")
-            }
         }
     }
 
-    /** ClickHouse casts what the first version's text gives today to the type its view has, 2.75 to 2 (#10400). */
+    /** What an earlier release candidate published says nothing of the types: it is never taken for a match (#10400). */
     @Test
-    fun `a pin to a version that gives a number in another type now should move, though a source is under review`() = spec {
-        fun regions(reviewed: Boolean) = DatasetFixtures.analyst(
-            "regions",
-            DatasetFixtures.REGIONS.columns,
-            sensitivity = DatasetFixtures.REGIONS.sensitivity,
-            tenantless = true,
-            reviewed = reviewed,
-        )
-        val alone = DEFINITION.copy(
-            sources = DEFINITION.sources.filter { it.alias != "r" },
-            joins = DEFINITION.joins.filter { it.alias != "r" },
-            columns = DEFINITION.columns.filter { it.name != "region" },
-        )
-        warehouse.columns = listOf(SourceColumn("amount", "Int64"))
-        warehouse.described = warehouse.columns
-        firstVersionPinned()
-        givenCommands(ReviseDataset(alone), PublishDataset)
-        catalog[REGIONS_ID] = regions(reviewed = false)
-        whenCommand(RecompileDataset) { expectUnchanged() }
-        val first = warehouse.created.values.first { it.version == 1 }
-        warehouse.reads[first.select] = listOf(SourceColumn("amount", "Float64"))
-        whenCommand(RecompileDataset) {
-            expectEvents(
-                DatasetDistributionConfigured(
-                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
-                ),
-            )
+    fun `a version that does not say which types it read should be served to no one until it is published again`() = spec {
+        givenState(version = 3) {
+            onSourcing(DatasetDrafted("shop", "orders", DEFINITION, listOf(ORDERS_ID), title = "Orders"))
+            onSourcing(DatasetPublished(artifact(1).copy(sourceColumns = null), DEFINITION))
+            serving().assert().isNull()
         }
-        catalog[REGIONS_ID] = regions(reviewed = true)
-        whenCommand(PromoteDatasetChannel("stable", 1)) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("The field amount is Float64 now, and the view gives it as Int64.")
-            }
+        whenCommand(RecompileDataset) {
+            expectEvents(DatasetNeedsRevision(listOf(UNRECORDED), serving = false))
+        }
+        whenCommand(PublishDataset) {
+            expectEventTypes(DatasetPublished::class)
+            expectState { serving()!!.version.assert().isEqualTo(2) }
+        }
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().endsWith(UNRECORDED) }
         }
     }
 

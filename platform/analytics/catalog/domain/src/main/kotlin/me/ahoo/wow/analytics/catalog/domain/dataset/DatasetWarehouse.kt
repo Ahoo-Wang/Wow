@@ -31,7 +31,7 @@ interface DatasetWarehouse {
 
     /**
      * The columns [select] gives now, in order, as the warehouse describes it without running it; null when the
-     * warehouse refuses it (a column it reads is gone, say). A [DatasetWarehouseException] says that it did not answer.
+     * warehouse cannot (a column it reads is gone, say).
      */
     suspend fun describe(select: String): List<SourceColumn>?
 

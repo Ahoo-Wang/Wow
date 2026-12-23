@@ -28,6 +28,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.analytics.catalog.domain.dataset.UNRECORDED
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -148,8 +149,8 @@ class DatasetPublicationWatcher(
                 false
             }
         }
-        // Needing revision, a dataset that serves its published version no more is served unavailable.
-        val revision = state.status == DatasetStatus.NEEDS_REVISION && state.serving() == null
+        // A dataset not retired that serves its published version no more is served unavailable.
+        val revision = state.status != DatasetStatus.RETIRED && state.serving() == null
         val serving = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
         // A dataset that needs revision is served unavailable: a version of its own, never one a publication has.
@@ -172,7 +173,7 @@ class DatasetPublicationWatcher(
                 serving = serving,
                 target = checkNotNull(target),
                 revision = revision,
-                problems = state.problems,
+                problems = if (serving.sourceColumns == null) listOf(UNRECORDED) else state.problems,
                 eventTime = row.lastEventTime,
                 now = now,
                 measured = measured,

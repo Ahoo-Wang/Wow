@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CaseFolding
@@ -36,13 +37,12 @@ sealed interface DatasetCompilation {
      * Why it does not compile; [absent] when nothing is wrong but a source gone or under review, or a value its source no
      * longer has, so a version of it may go on being served. Anything else (a source the catalog may not read at all, a
      * value too sensitive now for where it is read, a join that no longer keeps the tenants apart) ends that, whatever
-     * its view still gives. [unreviewed] is what it compiles to when it waits for nothing but its sources' review: how
-     * it would read tables that are there, and nothing of how their values are protected.
+     * its view still gives. [sourceColumns] are the columns its sources have now, named as [DatasetArtifact.sourceColumns].
      */
     data class Invalid(
         val problems: List<String>,
         val absent: Boolean = false,
-        val unreviewed: DatasetArtifact? = null,
+        val sourceColumns: List<SourceColumn> = emptyList(),
     ) : DatasetCompilation
 }
 
@@ -100,18 +100,16 @@ object DatasetCompiler {
         database: String = DEFAULT_DATABASE,
         title: String? = null,
         approvedOnly: Boolean = false,
-    ): DatasetCompilation {
-        fun bound(review: SourceReview) = DatasetBinder.bind(definition, sources, review)
-        fun artifact(bound: DatasetBinder.Result.Bound) =
-            compile(bound.dataset, context, name, version, database, title)
-        return when (val bound = bound(if (approvedOnly) SourceReview.APPROVED else SourceReview.DONE)) {
-            is DatasetBinder.Result.Bound -> DatasetCompilation.Compiled(artifact(bound))
-            is DatasetBinder.Result.Invalid -> {
-                val unreviewed = if (bound.absent) bound(SourceReview.NONE) as? DatasetBinder.Result.Bound else null
-                DatasetCompilation.Invalid(bound.problems, bound.absent, unreviewed?.let(::artifact))
-            }
-        }
+    ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
+        is DatasetBinder.Result.Invalid ->
+            DatasetCompilation.Invalid(bound.problems, bound.absent, sources.flatMap { (id, state) -> columnsOf(id, state) })
+        is DatasetBinder.Result.Bound ->
+            DatasetCompilation.Compiled(compile(bound.dataset, context, name, version, database, title))
     }
+
+    /** The columns the source [id] has now, those [of] it, each named `<source id>/<column>`. */
+    private fun columnsOf(id: String, state: SourceState?, of: (String) -> Boolean = { true }): List<SourceColumn> =
+        state?.columns.orEmpty().filter { of(it.name) }.map { SourceColumn("$id/${it.name}", it.type) }
 
     internal fun compile(
         dataset: BoundDataset,
@@ -159,6 +157,8 @@ object DatasetCompiler {
             accessSources = accessSources,
             description = dataset.description,
             metrics = dataset.metrics,
+            sourceColumns = dataset.sources.flatMap { columnsOf(it.id, it.state, read.getValue(it.alias)::contains) }
+                .distinct().sortedBy { it.name },
         )
     }
 

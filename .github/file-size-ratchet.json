@@ -44,6 +44,7 @@
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrationConfig.kt": 706,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/ReservationImporter.kt": 693,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/StateComparison.kt": 750,
+    "platform/analytics/catalog/domain/src/main/kotlin/me/ahoo/wow/analytics/catalog/domain/dataset/Dataset.kt": 619,
     "platform/analytics/catalog/domain/src/main/kotlin/me/ahoo/wow/analytics/catalog/domain/dataset/DatasetBinder.kt": 695,
     "platform/ops/console/src/pages/TopologyPage.tsx": 1356,
     "platform/ops/console/src/topology/TopologyInspector.tsx": 840,

@@ -56,6 +56,7 @@ export interface DatasetArtifact {
   name: string;
   scope: { owner?: string | null; space?: string | null; tenant?: string | null; tenantless?: boolean; };
   select?: string;
+  sourceColumns?: SourceColumn[] | null;
   sources: string[];
   title?: string | null;
   version: number;

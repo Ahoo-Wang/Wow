@@ -38,7 +38,6 @@ import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
-import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
 
@@ -49,7 +48,7 @@ import org.junit.jupiter.api.Test
 class DatasetCompilerTest {
     private fun bound(
         definition: DatasetDefinition,
-        sources: Map<String, SourceState> = SOURCES
+        sources: Map<String, me.ahoo.wow.analytics.catalog.domain.source.SourceState> = SOURCES
     ) =
         (DatasetBinder.bind(definition, sources) as DatasetBinder.Result.Bound).dataset
 
@@ -368,27 +367,37 @@ class DatasetCompilerTest {
     }
 
     @Test
-    fun `a definition that waits for a review alone should say what it compiles to after it`() {
-        fun compiled(regions: SourceState?, approvedOnly: Boolean = false) = DatasetCompiler.compile(
-            DEFINITION,
-            SOURCES + mapOf(REGIONS_ID to regions),
-            "shop",
-            "orders",
-            1,
-            approvedOnly = approvedOnly,
+    fun `a version should name the columns it reads of its sources, once each, with their types`() {
+        val definition = DEFINITION.copy(
+            rollups = listOf(
+                DatasetRollup(
+                    "w",
+                    ORDERS_ID,
+                    groupBy = listOf(DatasetRollupKey("tenant", "w.tenant"), DatasetRollupKey("member", "w.member_id")),
+                    metrics = listOf(DatasetRollupMetric("total", DatasetRollupFunction.SUM, "w.amount")),
+                ),
+            ),
+            joins = DEFINITION.joins + DatasetJoin(
+                "w",
+                on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.member")),
+            ),
+            columns = DEFINITION.columns.filter { it.name != "phone" },
         )
-        val reviewed = (compiled(DatasetFixtures.REGIONS) as DatasetCompilation.Compiled).artifact
-        val draft =
-            DatasetFixtures.analyst("regions", DatasetFixtures.REGIONS.columns, tenantless = true, reviewed = false)
-        listOf(
-            compiled(draft) to reviewed,
-            compiled(DatasetFixtures.REGIONS, approvedOnly = true) to reviewed,
-            compiled(null) to null,
-        ).forEach { (compiled, artifact) ->
-            compiled as DatasetCompilation.Invalid
-            compiled.absent.assert().describedAs("%s", compiled.problems).isTrue()
-            compiled.unreviewed.assert().isEqualTo(artifact)
-        }
+        DatasetCompiler.compile(bound(definition), "shop", "orders", 1).sourceColumns.assert().isEqualTo(
+            listOf(
+                SourceColumn("$ORDERS_ID/amount", "Decimal(18, 2)"),
+                SourceColumn("$ORDERS_ID/member_id", "String"),
+                SourceColumn("$ORDERS_ID/owner", "String"),
+                SourceColumn("$ORDERS_ID/placed_at", "DateTime64(3, 'UTC')"),
+                SourceColumn("$ORDERS_ID/region", "String"),
+                SourceColumn("$ORDERS_ID/tenant", "String"),
+                SourceColumn("$REGIONS_ID/code", "String"),
+                SourceColumn("$REGIONS_ID/name", "String"),
+                SourceColumn("$MEMBERS_ID/id", "String"),
+                SourceColumn("$MEMBERS_ID/state", "String"),
+                SourceColumn("$MEMBERS_ID/tenant_id", "String"),
+            ),
+        )
     }
 
     @Test
