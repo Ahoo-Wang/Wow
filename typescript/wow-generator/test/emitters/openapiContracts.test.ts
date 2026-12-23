@@ -17,7 +17,7 @@ import { extractSchema } from '../../src/openapi/components';
 import {
   extractOperationEndpoints,
   extractOperationOkResponseJsonSchema,
-  extractPathParameters,
+  extractParameters,
 } from '../../src/openapi/operations';
 import { emitDocument, openAPIDocument } from '../support/emission';
 
@@ -149,7 +149,7 @@ describe('OpenAPI contracts the generated code keeps', () => {
         get: { responses: {} },
       },
     });
-    expect(extractPathParameters(endpoint.operation, {})).toEqual([
+    expect(extractParameters(endpoint, {})).toEqual([
       { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
     ]);
     const [overridden] = extractOperationEndpoints({
@@ -161,7 +161,7 @@ describe('OpenAPI contracts the generated code keeps', () => {
         },
       },
     });
-    expect(extractPathParameters(overridden.operation, {})).toEqual([
+    expect(extractParameters(overridden, {})).toEqual([
       { name: 'id', in: 'path', schema: { type: 'integer' } },
     ]);
   });

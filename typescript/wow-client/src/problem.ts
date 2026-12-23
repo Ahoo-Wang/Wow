@@ -21,7 +21,7 @@ import {
   FRAMEWORK_ERROR_PREFIX,
   serviceCodeOf,
 } from './problemCode.js';
-import { parseProblem } from './recordNumbers.js';
+import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -82,21 +82,6 @@ export interface Problem {
    */
   readonly extensions?: Readonly<Record<string, unknown>>;
 }
-
-/** The members of a problem that are not extension members. */
-const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
-  'type',
-  'title',
-  'status',
-  'detail',
-  'instance',
-  'code',
-  'retry',
-  'violations',
-  'result',
-  'version',
-  'extensions',
-]);
 
 /**
  * `problem` with its extension members gathered as `extensions` (internal):
@@ -271,7 +256,7 @@ export class WowProblemError extends Error {
  * - a rejected result: a {@link CommandRejectedError}, its `problem` set
  *   where the service answered one, as for a refusal at admission;
  * - a result of a status this client does not know, a newer service's: a
- *   {@link WowProblemError} `wow.command.failed`, not retryable;
+ *   {@link WowProblemError} `wow.command.unknown`, its outcome not known;
  * - any other problem, refused before admission (a body that does not
  *   parse), a technical failure (a busy or closing node, a store or a broker
  *   that is down, a wait that timed out) or a failed result: a

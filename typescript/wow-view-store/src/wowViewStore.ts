@@ -476,9 +476,10 @@ export class WowViewStore implements ViewStore {
     id: string,
     signal: AbortSignal | undefined,
   ): Promise<{ place: Place; instance: ViewInstance }> {
-    // Ids in `system:` are the views a host declares in code; the service
-    // never issues or serves one. Nor does it issue an empty id, `.` or
-    // `..`, which a path cannot carry: the URL resolves them away (#6889).
+    // Ids in `system:` are the views a host declares in code: the service
+    // issues none, and the engine drops one an import brought. Nor does it
+    // issue an empty id, `.` or `..`, which a path cannot carry: the URL
+    // resolves them away (#6889).
     if (isSystemInstanceId(id) || id === '' || id === '.' || id === '..')
       throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
     const entry = await request(() => this.routes.view(id, { signal }));

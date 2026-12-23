@@ -22,14 +22,16 @@ import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.transport.TopicProducer
 
 /**
  * The built-in sink subscriptions of a node: one [SinkSubscription] per stream a context publishes
  * ([published], by context: the Manifest's `published`), named `<processor>.<aggregate>`, each
  * writing to the sink [sinkOf] gives its stream, with or without the state as the stream says
- * ([PublishedManifest.includeState]).
+ * ([PublishedManifest.includeState]), and always with it to a sink that asks for it ([StateSink]).
  *
  * [masks] are what each record is masked by before its sink writes it, its state and each event's body. The transport
  * sink, which publishes the records to other contexts, takes the node's masks ([PublicationMasks]): every `CONFIDENTIAL`
@@ -82,7 +84,7 @@ class PublishedSinks @InternalWowApi constructor(
                     type = type,
                     sink = sink,
                     reader = context.stateReader(name),
-                    includeState = stream.includeState,
+                    includeState = stream.includeState || sink is StateSink,
                     masks = masks?.let { RecordMasks(it.masks, type, it.revealsDisplay(stream)) },
                     // The transport sink publishes every commit: an aggregate's versions on its topic are contiguous.
                     everyCommit = publishing,
@@ -90,6 +92,9 @@ class PublishedSinks @InternalWowApi constructor(
                     // wait only while a reader of the stream may answer it, its deadline by the node's clock.
                     published = publishing,
                     clock = context.coordinator.clock,
+                    history = (sink as? MarkingSink)?.let { marking ->
+                        SinkHistory(name, marking, context.logGroups.first { type in it.types }.log)
+                    },
                 ).subscription
             }
 

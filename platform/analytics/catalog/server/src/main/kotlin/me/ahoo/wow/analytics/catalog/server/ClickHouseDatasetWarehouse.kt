@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.spi.json.WowJson
@@ -37,8 +38,9 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
         execute("CREATE DATABASE IF NOT EXISTS ${quote(artifact.database)}")
         execute(artifact.ddl)
         val columns = columns(artifact.database, artifact.view)
-        val hiddenAccess = hiddenAccessColumns(artifact)
-        val unserved = columns.filterNot { it.name in hiddenAccess || ClickHouseDatasetColumns.servable(it.type) }
+        val unserved = columns.filterNot {
+            DatasetCompiler.isHiddenAccess(it.name) || ClickHouseDatasetColumns.servable(it.type)
+        }
         if (unserved.isNotEmpty()) {
             drop(artifact.database, listOf(artifact.view))
             throw DatasetWarehouseException(
@@ -46,19 +48,6 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
             )
         }
         return columns
-    }
-
-    /**
-     * Hidden access columns projected by the dataset's view (`rawAccessColumn` and `<accessColumnPrefix><attr>`):
-     * they carry typed ClickHouse access projections (including `Array(Int64)` and `Array(Bool)` for multi-valued
-     * numeric or boolean attributes) enforced by query-node access predicates rather than exposed as dataset fields.
-     */
-    private fun hiddenAccessColumns(artifact: DatasetArtifact): Set<String> = buildSet {
-        artifact.accessSources.forEach { source ->
-            source.rawAccessColumn?.let(::add)
-            val prefix = source.accessColumnPrefix ?: return@forEach
-            source.attributes.forEach { add("$prefix${it.name}") }
-        }
     }
 
     /**

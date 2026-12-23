@@ -465,7 +465,7 @@ class SubscriptionRuntime internal constructor(
      * at another time, #8996).
      *
      * @return what it came to; [RetryOutcome.NOT_HERE] when the runtime does not run the aggregate's partition here
-     * (now), whose owner retries it on a request.
+     * (now), or has not read it up to the parked version: its owner retries it on a request, once it has.
      */
     suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome {
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
@@ -493,8 +493,8 @@ class SubscriptionRuntime internal constructor(
     val subscriptionIds: Set<SubscriptionId> get() = directory.values.mapTo(HashSet()) { it.id }
 
     /**
-     * Whether the runtime runs [subscription] in [ref]'s partition here now: [retry] and [skip] act on the aggregate
-     * at once. Otherwise its owner is another node, which takes an operator's request from the ledger.
+     * Whether the runtime runs [subscription] in [ref]'s partition here now: [skip] acts on the aggregate at once, and
+     * [retry] once the partition is read up to it. Otherwise its owner, another node, takes a request from the ledger.
      */
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 

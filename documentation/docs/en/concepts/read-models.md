@@ -27,9 +27,9 @@ An aggregate that is only written and never queried, with a large state, can tur
 
 A snapshot is derived, not a fact. The write side never needs to rebuild one: a snapshot that does not fit is simply not used, and the state is replayed from the log. Only reads need snapshots to be right, and Wow rebuilds them when they are not:
 
-- **The state's structure changed in a way old snapshots cannot express**, for example an evolve function whose meaning changed, or a new field that must be computed from history: raise the aggregate's state revision. The new deployment rebuilds the stored snapshots from the log, in place and in the background. Adding an optional field needs no new revision.
+- **The state's structure changed in a way old snapshots cannot express**, for example an evolve function whose meaning changed, or a new field that must be computed from history: raise the aggregate's state revision. The new deployment rebuilds the stored snapshots from the log, in place and in the background. Adding an optional field needs no new revision for the service to run, but the stored snapshots lack the field until their aggregates commit again: each load past the cache replays the log from version 1, and a query by the field's value can miss them; the build says so where it can tell ([Evolve Events](../guide/event-evolution#change-the-state-s-structure)).
 - **A few snapshots are wrong**: a system command rebuilds the snapshots of given aggregates.
-- **Snapshots move to another store**: the new store is filled from the start of the log, while the type's snapshot queries answer `rebuilding`.
+- **Snapshots move to a store that never held them** ([how](../operate/replay#a-new-snapshot-store)): the new store is filled from the start of the log, while the type's snapshot queries answer `rebuilding`.
 
 While a rebuild runs, queries keep answering, and their responses say that the data is being rebuilt.
 

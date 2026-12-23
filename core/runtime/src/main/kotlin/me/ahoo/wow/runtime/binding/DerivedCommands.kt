@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.runtime.binding
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
@@ -74,11 +76,11 @@ import me.ahoo.wow.spi.wait.WaitContext
  * - **Creations without an id**: a command of its own context that names no aggregate
  *   ([me.ahoo.wow.api.aggregate.AggregateRef.isAssigned]) takes its id from the context's creation ids ([admission]) before it runs: the id its
  *   request already created or claimed, else a new one from its aggregate type's generator, claimed. One to another
- *   context takes it
- *   there, at the target's intake. One to an aggregate whose id is its owner's takes its owner's, and is rejected
- *   without one, as [FrameworkCodes.COMMAND_MALFORMED] ([AdmissionIdentity.unaddressed]), the answer admission gives
- *   its request: no aggregate decides it, and it is not retried. So is one that names no aggregate and does not create
- *   one, a schedule's included: "`<command type>` needs an aggregate id.", as the gateway refuses its request.
+ *   context takes it there, at the target's intake. One to an aggregate whose id is its owner's, of any context, has
+ *   its owner's before it is executed or sent ([addressed]), and is rejected without one, as
+ *   [FrameworkCodes.COMMAND_MALFORMED] ([AdmissionIdentity.unaddressed]), the answer admission gives its request: no
+ *   aggregate decides it, and it is not retried. So is one that names no aggregate and does not create one, a
+ *   schedule's included: "`<command type>` needs an aggregate id.", as the gateway refuses its request.
  * - **Other contexts**: the commands to aggregates of contexts outside the saga's own are sent
  *   to their contexts' command topics through the sender ([CommandSender.sendAll]), those of one topic as one batch, and
  *   are done once the broker has acknowledged them, a durable ACCEPTED; its outcome is the target's, and a rejection comes back as a receipt to the [ReplyTo] the caller gives
@@ -111,6 +113,22 @@ internal class DerivedCommands(
     fun decides(type: AggregateType): Boolean = models[type] != null
 
     /**
+     * [command] to the aggregate it goes to, as far as that is known before it runs: one that names none, of a type
+     * whose id is its owner's as its model or its contract says, takes its owner's ([AdmissionIdentity.toItsOwners]).
+     * The one place that decides it for a derived command, before anything groups, filters
+     * ([me.ahoo.wow.runtime.node.ScheduleOps]), keys or partitions ([CommandSender.sendAll]) it by its aggregate:
+     * later, it would lose its place among the others to that aggregate (#10653). Its request id, derived before,
+     * stays. One that still names none is a creation given its id as it runs, or is refused then
+     * ([AdmissionIdentity.unaddressed]).
+     */
+    fun addressed(command: Command<*>): Command<*> {
+        val type = command.ref.type
+        val owned = !command.ref.isAssigned &&
+            (models[type]?.idSource ?: sender?.idSourceOf(type)) == AggregateIdSource.OWNER
+        return if (owned) AdmissionIdentity.toItsOwners(command) ?: command else command
+    }
+
+    /**
      * Executes every one of [commands], derived by an execution of the [acting] tenant (its commit's, its receipt's or
      * its job instance's), with [wait] when the saga's hop is waited for; returns the ids of those it executed, in the
      * order they were derived, those that were rejected and those of its own context it committed. A command to another
@@ -123,7 +141,7 @@ internal class DerivedCommands(
         replyTo: (Command<*>) -> ReplyTo? = { null },
     ): Executed {
         // The kernel derives each command in its chain: it carries the causation of the commit it answers.
-        val derived = commands.map(::withDecidedAt)
+        val derived = commands.map { withDecidedAt(addressed(it)) }
         val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
         val outcomes = arrayOfNulls<Outcome>(derived.size)
         coroutineScope {
@@ -133,18 +151,7 @@ internal class DerivedCommands(
                     remote.forEach { outcomes[it] = Outcome(derived[it].id) }
                 }
             }
-            val targets = Semaphore(MAX_CONCURRENT_TARGETS)
-            // One target's commands in turn, in the tenant each is sent in: a creation without an id is a target of
-            // its own until it has one, and so is one refused for its tenant.
-            local.groupBy {
-                admission.targetOf(derived[it], acting)?.takeIf { ref -> ref.isAssigned } ?: it
-            }.values.forEach { indices ->
-                launch {
-                    targets.withPermit {
-                        indices.forEach { outcomes[it] = executeHere(derived[it], acting, wait) }
-                    }
-                }
-            }
+            inTurn(derived, local, acting) { outcomes[it] = executeHere(derived[it], acting, wait) }
         }
         val settled = outcomes.map { checkNotNull(it) }
         return Executed(
@@ -163,7 +170,7 @@ internal class DerivedCommands(
         acting: String,
         replyTo: (Command<*>) -> ReplyTo? = { null },
     ): DetailedExecuted {
-        val derived = commands.map(::withDecidedAt)
+        val derived = commands.map { withDecidedAt(addressed(it)) }
         val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
         val results = arrayOfNulls<DetailedOutcome>(derived.size)
         coroutineScope {
@@ -196,16 +203,7 @@ internal class DerivedCommands(
                     }
                 }
             }
-            val targets = Semaphore(MAX_CONCURRENT_TARGETS)
-            local.groupBy {
-                admission.targetOf(derived[it], acting)?.takeIf { ref -> ref.isAssigned } ?: it
-            }.values.forEach { indices ->
-                launch {
-                    targets.withPermit {
-                        indices.forEach { results[it] = executeHereDetailed(derived[it], acting) }
-                    }
-                }
-            }
+            inTurn(derived, local, acting) { results[it] = executeHereDetailed(derived[it], acting) }
         }
         val settled = results.map { checkNotNull(it) }
         return DetailedExecuted(
@@ -213,6 +211,22 @@ internal class DerivedCommands(
             rejected = settled.mapNotNull { it.rejected },
             committed = settled.mapNotNull { it.committed },
         )
+    }
+
+    /**
+     * Launches [execute] for each of [local], the indices of the commands of [derived] to the context's own aggregates:
+     * those to one aggregate in turn, in the tenant each is sent in, in the order they were derived. A creation without
+     * an id is a target of its own until it has one, and so is one refused for its tenant.
+     */
+    private fun CoroutineScope.inTurn(
+        derived: List<Command<*>>,
+        local: List<Int>,
+        acting: String,
+        execute: suspend (Int) -> Unit,
+    ) {
+        val targets = Semaphore(MAX_CONCURRENT_TARGETS)
+        local.groupBy { admission.targetOf(derived[it], acting)?.takeIf { ref -> ref.isAssigned } ?: it }
+            .values.forEach { indices -> launch { targets.withPermit { indices.forEach { execute(it) } } } }
     }
 
     private suspend fun executeHereDetailed(derived: Command<*>, acting: String): DetailedOutcome {
@@ -226,8 +240,9 @@ internal class DerivedCommands(
             )
         }
         if (settlement.failed) {
-            val error = settlement.committed.error
-                ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, "Command failed with status ${settlement.committed.status}.")
+            // What a newer owner's status says is not known, whatever error came with it (#10379).
+            val error = settlement.committed.error.takeIf { settlement.committed.status == CommandResult.Status.FAILED }
+                ?: ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, unknownStatusOf(command))
             return DetailedOutcome(
                 TriggeredCommand(
                     command.id,
@@ -356,8 +371,7 @@ internal class DerivedCommands(
         settlement.busyOf(command)?.let { return it }
         val error = settlement.committed.error
         val message = if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
-            "The derived command ${command.id} on ${command.ref} ended with a status this node does not know: " +
-                "whether it committed is unknown."
+            unknownStatusOf(command)
         } else {
             "The derived command ${command.id} on ${command.ref} failed: ${error?.code} ${error?.message}" +
                 settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
@@ -367,6 +381,10 @@ internal class DerivedCommands(
         // cause's own message may carry the values it failed on (#6796); the cause itself goes with it, to the log.
         return InProcessCommandClient.problemOf(settlement.committed, message, settlement.failure)
     }
+
+    private fun unknownStatusOf(command: Command<*>): String =
+        "The derived command ${command.id} on ${command.ref} ended with a status this node does not know: " +
+            "whether it committed is unknown."
 
     /**
      * What [execute] did: the ids of the commands it [executed], every one, in the order they were derived; those that

@@ -49,6 +49,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.published
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
+import me.ahoo.wow.manifest.tools.compat.snapshotsStay
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -354,7 +355,7 @@ class ManifestCompatibilityTest {
                     "shop.CartState",
                     schema("items" to mapOf("type" to "array", "items" to STRING), "total" to STRING)
                 ),
-                "ADDITIVE $CART.state.total: optional field added",
+                "ADDITIVE $CART.state.total: optional field added: ${snapshotsStay(2)}",
             ),
             row(
                 "snapshots disabled",

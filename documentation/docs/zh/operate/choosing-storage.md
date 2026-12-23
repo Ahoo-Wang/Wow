@@ -84,4 +84,4 @@ PostgreSQL 保存 MongoDB 保存的一切，保证也相同，所以选择取决
 - 你希望数据在 SQL 里：表有文档说明，每个聚合类型一张（[PostgreSQL](./postgresql#the-tables)）。
 - 状态未被缓存的命令，在快照位于日志所在数据库时，一次往返读出快照和其后的日志；MongoDB 则分开读取。
 
-PostgreSQL 不做文本检索：需要检索的类型加一份 Elasticsearch 副本，如上面的规则 2。为每个节点规划它的连接（[规划连接池](./postgresql#size-the-pools)）。
+PostgreSQL 把一个聚合类型的日志放在一个数据库里，分片的 MongoDB 集群则把它分散到各分片（[多个数据库](./postgresql#several-databases)）。它不做文本检索：需要检索的类型加一份 Elasticsearch 副本，如上面的规则 2。为每个节点规划它的连接（[规划连接池](./postgresql#size-the-pools)）。

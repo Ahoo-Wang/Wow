@@ -27,6 +27,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.snapshotsStay
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -347,7 +348,7 @@ class CommandRolloutCompatibilityTest {
             "ADDITIVE $TRANSFER.payment.anyOf[1].note: optional field added",
             "ADDITIVE $ACCOUNT.events[Transferred].schema.payee.priority: optional field added",
             "ADDITIVE $ACCOUNT.events[Transferred].schema.payees[].priority: optional field added",
-            "ADDITIVE $ACCOUNT.state.payee.priority: optional field added",
+            "ADDITIVE $ACCOUNT.state.payee.priority: optional field added: ${snapshotsStay(2)}",
         )
     }
 

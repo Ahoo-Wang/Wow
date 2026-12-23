@@ -48,7 +48,7 @@
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].log.store",
     "type" : "java.lang.String",
-    "description" : "The store of `wow.stores` the type's log is on, over `wow.log.store`.",
+    "description" : "The store of `wow.stores` the type's log is on, over `wow.log.store`. Choose it before the type's first commit. A later change is not supported, and the start does not check it: the type's aggregates then load as absent from the new, empty log, and new commits begin a second history.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateStoreProperties"
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].query.events.store",

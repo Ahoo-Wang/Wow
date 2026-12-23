@@ -15,7 +15,6 @@ package me.ahoo.wow.http.problem
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -92,15 +91,15 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
         check(result.status != CommandResult.Status.SUCCEEDED) { "Only a result that did not succeed is a problem." }
         val context = result.ref.type.context
         if (result.status == CommandResult.Status.UNKNOWN) {
-            val status = HttpStatus.BAD_GATEWAY.value()
+            // Not known to have failed: said so, a caller would send the command again as a new one (#10379).
+            val status = status(FrameworkCodes.COMMAND_UNKNOWN, context)
             return Problem(
                 status = status,
-                title = title(FrameworkCodes.COMMAND_FAILED, context, status),
+                title = title(FrameworkCodes.COMMAND_UNKNOWN, context, status),
                 detail = "The command ${result.commandId} on ${result.ref} was answered with a status this node " +
-                    "does not know: a peer is newer than this node, so upgrade it.",
-                code = FrameworkCodes.COMMAND_FAILED,
+                    "does not know, so whether it committed is unknown: a peer is newer than this node, so upgrade it.",
+                code = FrameworkCodes.COMMAND_UNKNOWN,
                 result = result,
-                retry = RetryAdvice.NONE,
             )
         }
         val error = checkNotNull(result.error) { "Only a result that did not succeed is a problem." }
@@ -122,11 +121,18 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
      * The problem of [failure], answered as it is wherever it is thrown (an application route, a service route relaying
      * another service's answer): its status, its code and its result, what a retry may do with its `Retry-After`,
      * in whole seconds rounded up, as the failure says, not as the catalog would for its code, which may not even know
-     * it, and its violations, else its result's. Its title is the code's in [context].
+     * it, and its violations, else its result's. Its title is the code's in [context]. A result of a status this node
+     * does not know leaves the failure's own code beside its own status and advice (#10379).
      */
     fun problemOf(failure: WowProblemException, context: String? = null): Problem {
-        val answered = failure.result?.let(::problemOf)
-            ?: Problem(failure.status, title(failure.code, context, failure.status), failure.message, failure.code)
+        val answered = failure.result?.takeIf { it.status != CommandResult.Status.UNKNOWN }?.let(::problemOf)
+            ?: Problem(
+                failure.status,
+                title(failure.code, context, failure.status),
+                failure.message,
+                failure.code,
+                result = failure.result,
+            )
         return answered.copyWith(
             status = failure.status,
             retry = failure.retry,

@@ -15,10 +15,12 @@
  * The nulls the projection writes itself, over a histogram the source
  * filled (`dense`), through `projectAnalysis` (#7900): a sum of several
  * currencies (`settleRow`) and a metric out of the question's dates
- * (`withoutOutOfReach`). Each is a bucket with records nobody measured, so
- * no chart reads it as the known 0 of a bucket the source answered empty —
- * which, in the same rows, still is one. The family table over such a
- * histogram is test/chartUnmeasuredDense.test.ts.
+ * (`withoutOutOfReach`). Nobody measured either, so no chart reads it as the
+ * known 0 of a bucket the source answered empty — which, in the same rows,
+ * still is one. A sum out of the question's dates read no records, as an
+ * empty bucket's did: only the projection's mark tells the two apart, and a
+ * copy of its row turns it into a filled 0 here. The family table over such
+ * a histogram is test/chartUnmeasuredDense.test.ts.
  *
  * And a group the rows lack after the projection's cut and its one move —
  * the group with no date put last (`undatedLast`): no known 0 where the
@@ -50,6 +52,7 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 const D1 = '2026-09-01T00:00:00.000Z';
 const D2 = '2026-09-02T00:00:00.000Z';
@@ -122,6 +125,13 @@ const AUGUST: AnalysisMetric = {
   filter: { op: 'and', children: [between('2026-08-01', '2026-08-31')] },
 };
 
+/** The sales of those orders: the source answers null, over no records. */
+const AUGUST_SALES: AnalysisMetric = {
+  ...TOTAL,
+  alias: 'august',
+  filter: AUGUST.filter,
+};
+
 const ORDERS: AnalysisMetric = {
   type: AggregationMetricType.COUNT,
   alias: 'orders',
@@ -166,9 +176,24 @@ describe('a sum of several currencies, in a bucket the source filled', () => {
   // As Wow answers: the second day's orders are in two currencies, and the
   // third day had none, so the source filled it (counts 0, values null).
   const rows: RecordData[] = [
-    { day: D1, total: 4, total__currencies: 1, total__currency: 'USD' },
-    { day: D2, total: 1234.5, total__currencies: 2, total__currency: 'JPY' },
-    { day: D3, total: null, total__currencies: 0, total__currency: null },
+    {
+      day: D1,
+      total: 4,
+      total__currencies: 1,
+      total__currency: 'USD',
+      total__records: 1,
+    },
+    {
+      day: D2,
+      total: 1234.5,
+      total__currencies: 2,
+      total__currency: 'JPY',
+      total__records: 2,
+    },
+    overNoRecords(
+      { day: D3, total__currencies: 0, total__currency: null },
+      'total',
+    ),
   ];
 
   it('is a gap on a line, beside the known 0 of the empty day', () => {
@@ -209,42 +234,48 @@ describe('a sum of several currencies, in a bucket the source filled', () => {
   });
 });
 
-describe('a metric out of the question’s dates, in a bucket the source filled', () => {
-  // The second day had no orders, so the source filled it: counts 0.
-  const rows: RecordData[] = [
-    { day: D1, orders: 3, august: 0 },
-    { day: D2, orders: 0, august: 0 },
-    { day: D3, orders: 2, august: 0 },
-  ];
+describe.each<[string, AnalysisMetric, RecordData]>([
+  ['count', AUGUST, { august: 0 }],
+  ['sum', AUGUST_SALES, overNoRecords({}, 'august')],
+])(
+  'a %s out of the question’s dates, in a bucket the source filled',
+  (_what, metric, answered) => {
+    // The second day had no orders, so the source filled it: counts 0.
+    const rows: RecordData[] = [
+      { day: D1, orders: 3, ...answered },
+      { day: D2, orders: 0, ...answered },
+      { day: D3, orders: 2, ...answered },
+    ];
 
-  it('is a gap on every day of a line, the count beside it measured', () => {
-    expect(
-      (
-        project(
-          [ORDERS, AUGUST],
-          line('orders', 'august'),
-          rows,
-        ) as CartesianData
-      ).points,
-    ).toEqual([
-      { x: D1, values: { orders: 3, august: null } },
-      { x: D2, values: { orders: 0, august: null } },
-      { x: D3, values: { orders: 2, august: null } },
-    ]);
-  });
+    it('is a gap on every day of a line, the count beside it measured', () => {
+      expect(
+        (
+          project(
+            [ORDERS, metric],
+            line('orders', 'august'),
+            rows,
+          ) as CartesianData
+        ).points,
+      ).toEqual([
+        { x: D1, values: { orders: 3, august: null } },
+        { x: D2, values: { orders: 0, august: null } },
+        { x: D3, values: { orders: 2, august: null } },
+      ]);
+    });
 
-  it('leaves the card’s last period with no number and no change', () => {
-    const data = project(
-      [ORDERS, AUGUST],
-      card('august'),
-      rows,
-    ) as MetricCardData;
-    expect(data.value).toBeNull();
-    expect(data.period?.change ?? null).toBeNull();
-    expect(data.trend?.map(point => point.value)).toEqual([null, null, null]);
-    expect(data.trend?.some(point => point.filled)).toBe(false);
-  });
-});
+    it('leaves the card’s last period with no number and no change', () => {
+      const data = project(
+        [ORDERS, metric],
+        card('august'),
+        rows,
+      ) as MetricCardData;
+      expect(data.value).toBeNull();
+      expect(data.period?.change ?? null).toBeNull();
+      expect(data.trend?.map(point => point.value)).toEqual([null, null, null]);
+      expect(data.trend?.some(point => point.filled)).toBe(false);
+    });
+  },
+);
 
 describe('a bucket the projection nulls twice', () => {
   it('keeps both nulls apart from a known 0', () => {
@@ -252,21 +283,27 @@ describe('a bucket the projection nulls twice', () => {
     // copy carries the first one's mark.
     expect(
       (
-        project([TOTAL, AUGUST], line('total', 'august'), [
-          {
-            day: D1,
-            total: 4,
-            total__currencies: 1,
-            total__currency: 'USD',
-            august: 0,
-          },
-          {
-            day: D2,
-            total: 9,
-            total__currencies: 2,
-            total__currency: 'JPY',
-            august: 0,
-          },
+        project([TOTAL, AUGUST_SALES], line('total', 'august'), [
+          overNoRecords(
+            {
+              day: D1,
+              total: 4,
+              total__currencies: 1,
+              total__currency: 'USD',
+              total__records: 1,
+            },
+            'august',
+          ),
+          overNoRecords(
+            {
+              day: D2,
+              total: 9,
+              total__currencies: 2,
+              total__currency: 'JPY',
+              total__records: 2,
+            },
+            'august',
+          ),
         ]) as CartesianData
       ).points,
     ).toEqual([

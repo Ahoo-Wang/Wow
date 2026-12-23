@@ -15,7 +15,7 @@ outline: deep
 | 设置 | 效果 |
 | --- | --- |
 | `published = false` | 不发布这个聚合 |
-| `publishState = false` | 发布它的事件，但不带状态，用于状态太大不便发送的情况 |
+| `publishState = false` | 发布它的事件，但不带状态，用于状态太大不便发送的情况。服务自己的[数仓](../operate/clickhouse)里仍有状态 |
 | `topic = "…"` | 另一个主题名 |
 
 ordering 原样发布它的订单，主题是 `wow.eshop-ordering.order.state`。发布的事件流是上下文契约的一部分：它的事件和状态的字段就是对端读取的东西，Manifest 的兼容检查把删除字段或改变字段类型视为破坏性变更。

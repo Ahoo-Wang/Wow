@@ -170,7 +170,7 @@ const HINT_PROTECTED_FIELD =
 const HINT_TEMPORAL_FIELD =
   'Temporal filters/groups require a date/epoch field (e.g. firstEventTime); check model_descriptor.';
 const HINT_TOO_MANY_GROUPS =
-  'Unsorted aggregation exceeded limit; add sort ([{ "field": "<metricAlias>", "direction": "desc" }]), narrow filter, or raise limit.';
+  'Aggregation has more groups than its limit and does not name both sort and limit; name both for a top N (sort: [{ "field": "<metricAlias>", "direction": "desc" }]), narrow filter, or raise limit.';
 const HINT_CURSOR_RESET =
   'Restart cursor pagination from page 1 (omit cursor) with unique cursor-sortable fields, or use mode: "paged".';
 const HINT_ROUTE_SCHEMA =

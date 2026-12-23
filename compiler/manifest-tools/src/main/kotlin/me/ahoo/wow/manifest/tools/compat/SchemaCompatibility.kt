@@ -146,7 +146,9 @@ internal class SchemaCompatibility(
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
      * the schema is an aggregate state: its properties are query fields at `state.<name>`, and a property whose
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
-     * [commandBody], it is a command's body, which a node of the release before reads during a rollout.
+     * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
+     * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
+     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]).
      */
     fun compare(
         path: String,
@@ -155,8 +157,9 @@ internal class SchemaCompatibility(
         queryRoot: Boolean = false,
         direction: SchemaDirection = SchemaDirection.INPUT,
         commandBody: Boolean = false,
+        rewriteRevision: Int? = null,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction, commandBody)
+        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision)
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
         return comparison.reported
     }
@@ -179,15 +182,16 @@ internal class SchemaCompatibility(
     private fun refSchema(ref: String): Map<String, Any?> = mapOf(REF to ref)
 
     /**
-     * One comparison in [direction], of a command's body and the value types it reaches when [commandBody]. [comparing]
-     * holds the pairs of references being compared, each as written (a nullable reference is another pair than the
-     * bare one), so a recursive type ends the comparison instead of looping; a trial of one alternative starts with the
-     * pairs its enclosing comparison holds.
+     * One comparison in [direction], of a command's body and the value types it reaches when [commandBody], of a state
+     * whose stored snapshots stay when a [rewriteRevision] is given. [comparing] holds the pairs of references being
+     * compared, each as written (a nullable reference is another pair than the bare one), so a recursive type ends the
+     * comparison instead of looping; a trial of one alternative starts with the pairs its enclosing comparison holds.
      */
     inner class Comparison(
         val direction: SchemaDirection,
         val commandBody: Boolean,
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
+        val rewriteRevision: Int? = null,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -402,10 +406,15 @@ internal class SchemaCompatibility(
             }
         }
 
-        /** A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. */
+        /**
+         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. Snapshots that
+         * stay without a required one are told of as of an optional one: most states are classes whose body declares their
+         * properties, and the schema requires each of those that is never null (#7706, #10332).
+         */
         private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
             !required -> rollout(path, property, unwrapped)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
+            rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
         }
 
@@ -442,10 +451,15 @@ internal class SchemaCompatibility(
             ) { !isReadOnly(properties[it], defs, source = source, path = "$path.$it") }
         }
 
-        /** Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534). */
+        /**
+         * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534).
+         * Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null there,
+         * as only a nullable field nobody has set is (#10332).
+         */
         private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
-            if (commandBody && !isReadOnly(property, currentDefs, source = currentSource, path = path)) {
-                when {
+            val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
+            when {
+                commandBody && !computed() -> when {
                     unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
                     !admitsNull(
                         path,
@@ -453,8 +467,9 @@ internal class SchemaCompatibility(
                     ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
                     else -> additive(path, "optional field added")
                 }
-            } else {
-                additive(path, "optional field added")
+                rewriteRevision != null && (computed() || !admitsNull(path, property)) ->
+                    additive(path, "optional field added: ${snapshotsStay(rewriteRevision)}")
+                else -> additive(path, "optional field added")
             }
         }
 

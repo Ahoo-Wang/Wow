@@ -226,6 +226,9 @@ internal class AggregateLanes<I : Any>(
         return SPAWN_WORKER
     }
 
+    /** Called under [monitor]: whether [ref] has a lane, an item of it queued or running. */
+    fun busyLocked(ref: AggregateRef): Boolean = ref in active
+
     /** Completes the wake or spawn returned by [enqueueLocked]; must be called OUTSIDE [monitor]. */
     @Suppress("UNCHECKED_CAST")
     fun dispatch(action: Any?) {

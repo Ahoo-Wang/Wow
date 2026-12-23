@@ -204,6 +204,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;
@@ -5396,6 +5397,7 @@ interface MountedSurfaceBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => Pick<ViewListState, 'status' | 'error' | 'cut'>;
 }
 
 // @public

@@ -13,13 +13,13 @@
 
 /**
  * One number has one reading everywhere (#7978 d). Every chart reads a
- * metric through one reader (`rowReader`, `wholeReader` for the totals
- * row): a null the source answered for a bucket with no records, in a
- * metric that adds, is its known 0 (`answeredEmpty`); a null the
- * projection wrote — a sum of several currencies, a metric out of the
- * question's dates — and a metric that does not add have no number. The
- * result table, its totals row and the file it exports read the same row
- * the same way, and the chart beside the table draws what the table says.
+ * metric through one reader (`rowReader`): a sum the source answered null
+ * over no records is its known 0 (`answeredEmpty`); one over records that
+ * hold no value (#10469), a null the projection wrote — a sum of several
+ * currencies, a metric out of the question's dates — and a metric that does
+ * not add have no number. The result table, its totals row and the file it
+ * exports read the same row the same way, and the chart beside the table
+ * draws what the table says.
  */
 
 import {
@@ -28,6 +28,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,6 +39,7 @@ import {
   type AnalysisProjection,
   type AnalysisViewConfig,
   type DataViewDefinition,
+  type FilterTree,
   type RecordData,
 } from '../src/index.js';
 import { AnalysisTable } from '../src/ui/index.js';
@@ -49,6 +51,7 @@ import {
 } from '../src/ui/kit/messages.js';
 import type { MessageFormatters } from '../src/ui/kit/MessagesProvider.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 afterEach(cleanup);
 
@@ -138,6 +141,23 @@ function money(): DataViewDefinition {
   });
 }
 
+const between = (from: string, to: string): FilterTree => ({
+  op: 'and',
+  children: [
+    {
+      field: 'createdAt',
+      operator: FilterOperator.BETWEEN,
+      value: { type: 'absolute', from, to },
+    },
+  ],
+});
+
+/** December's sum, asked of two days in January. */
+const LAST_MONTH = {
+  ...TOTAL,
+  filter: between('2025-12-01', '2025-12-31'),
+} as AnalysisMetric;
+
 const D1 = '2026-01-01T00:00:00.000Z';
 const D2 = '2026-01-02T00:00:00.000Z';
 
@@ -161,7 +181,7 @@ const CASES: Case[] = [
   {
     name: 'an ungrouped question over no records: a sum is its known 0',
     config: { groups: [], metrics: [TOTAL] },
-    result: [{ total: null }],
+    result: [overNoRecords({}, 'total')],
     alias: 'total',
     table: { rows: ['0'] },
     file: { rows: ['0'] },
@@ -185,10 +205,7 @@ const CASES: Case[] = [
         cartesian: { x: 'day', series: [{ metric: 'total' }] },
       },
     },
-    result: [
-      { day: D1, total: 5 },
-      { day: D2, total: null },
-    ],
+    result: [{ day: D1, total: 5 }, overNoRecords({ day: D2 }, 'total')],
     alias: 'total',
     table: { rows: ['5', '0'] },
     file: { rows: ['5', '0'] },
@@ -234,10 +251,10 @@ const CASES: Case[] = [
       table: { columns: [], totals: true },
     },
     result: [
-      { day: D1, total: null, some: null },
-      { day: D2, total: null, some: null },
+      overNoRecords({ day: D1, some: null }, 'total'),
+      overNoRecords({ day: D2, some: null }, 'total'),
     ],
-    totals: [{ total: null, some: null }],
+    totals: [overNoRecords({ some: null }, 'total')],
     alias: 'total',
     table: { rows: ['0', '0'], totals: '0' },
     file: { rows: ['0', '0'], totals: '0' },
@@ -253,10 +270,27 @@ const CASES: Case[] = [
       { warehouse: 'A', total: 5 },
       { warehouse: 'B', total: null },
     ],
-    totals: [{ total: null }],
+    totals: [overNoRecords({}, 'total')],
     alias: 'total',
     table: { rows: ['5', ''], totals: '0' },
     file: { rows: ['5', ''], totals: '0' },
+  },
+  {
+    name: 'a sum out of the question’s dates has no number, in the totals row either, beside an ANY it leaves out',
+    config: {
+      filter: between('2026-01-01', '2026-01-02'),
+      groups: [DAY],
+      metrics: [LAST_MONTH, ANY_WAREHOUSE],
+      table: { columns: [], totals: true },
+    },
+    result: [
+      overNoRecords({ day: D1, some: 'A' }, 'total'),
+      overNoRecords({ day: D2, some: 'B' }, 'total'),
+    ],
+    totals: [overNoRecords({ some: 'A' }, 'total')],
+    alias: 'total',
+    table: { rows: ['', ''], totals: '' },
+    file: { rows: ['', ''], totals: '' },
   },
   {
     name: 'a dense bucket whose records mix currencies has no amount, never a 0',
@@ -343,7 +377,10 @@ describe('the table, its totals row and its file read a number as the chart does
       one.definition ?? ordersDefinition(),
       analysisConfig(one.config),
       one.result,
-      { totals: one.totals, context: { timeZone: 'UTC' } },
+      {
+        totals: one.totals,
+        context: { timeZone: 'UTC', now: new Date('2026-01-03T00:00:00.000Z') },
+      },
     );
     expect(tableCells(view, one.alias)).toEqual(one.table);
     expect(fileCells(view, one.alias, one.table.totals !== undefined)).toEqual(

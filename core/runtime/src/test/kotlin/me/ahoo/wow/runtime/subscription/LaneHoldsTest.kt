@@ -123,16 +123,5 @@ class LaneHoldsTest {
             holds.holdWhileRunning(ref, 5, stop).assert().isFalse()
             saves.awaitStored(5, stop).assert().isFalse()
             asked.get().assert().isEqualTo(2)
-
-            // Wake signal completes while waiting (and already completed): returns false without waiting for stop.
-            val runningStop = CompletableDeferred<Unit>()
-            val wake = CompletableDeferred<Unit>()
-            val woken = async(start = CoroutineStart.UNDISPATCHED) {
-                holds.holdWhileRunning(ref, 6, runningStop, wake)
-            }
-            wake.complete(Unit)
-            woken.await().assert().isFalse()
-            holds.holdWhileRunning(ref, 6, runningStop, wake).assert().isFalse()
-            saves.awaitStored(6, runningStop, wake).assert().isFalse()
         }
 }

@@ -93,12 +93,14 @@ class StateEventPayload private constructor(
  *   stream's facts; [events] are its events at their current revision, none when the model retired every event of
  *   the commit: the transport sink publishes every commit, so an aggregate's versions on its state topic are
  *   contiguous from its first record.
- * - [state] is the aggregate's state after the stream; null when the sink publishes the aggregate type without it
- *   (`PublishedManifest.includeState`). [deleted] is the aggregate's after the stream, as the kernel evolved it, and
- *   [access] its access attributes, the built-in owner and space among them, in their stored form
- *   ([me.ahoo.wow.spi.access.AccessValues]): the stream's, which a stamp keeps current; null when the stream has none
- *   and the state is not at hand. Both are published either way, [access] with [accessVersion], the version it is of
- *   (the stream's own by default; a later one's when a stamp wrote them), null with it.
+ * - [state] is the aggregate's state after the stream; null when the sink is given the stream without it and does
+ *   not ask for it (the warehouse's does): the aggregate type is published so (`PublishedManifest.includeState`), or
+ *   the sink writes a store's event search, which takes the events alone however the type is published. [deleted] is
+ *   the aggregate's after the stream, as the kernel evolved it, and [access] its access attributes, the built-in owner
+ *   and space among them, in their stored form ([me.ahoo.wow.spi.access.AccessValues]): the stream's, which a stamp
+ *   keeps current; null when the stream has none and the state is not at hand. Both are published either way,
+ *   [access] with [accessVersion], the version it is of (the stream's own by default; a later one's when a stamp
+ *   wrote them), null with it.
  * - [transport] is the stream's transport metadata: the wait context and the trace. It is not a fact:
  *   the envelope carries it beside the record ([me.ahoo.wow.spi.transport.Envelope.transport]), never inside it. A
  *   record the transport sink publishes carries the wait context only while a reader of the stream may answer it:

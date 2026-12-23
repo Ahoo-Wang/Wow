@@ -68,6 +68,14 @@ fun interface Sink {
 }
 
 /**
+ * A [Sink] that is handed each record with its state, also where the aggregate's published stream leaves the state out
+ * (`@AggregateRoot(publishState = false)`): a store of the service's own that computes values from it, which would
+ * read as zero or empty without. What the stream carries to other contexts is not its concern.
+ */
+@InternalWowApi
+interface StateSink
+
+/**
  * A [Sink] whose destination tables or catalog metadata should be prepared eagerly on host startup
  * (for example, migrating `wow_catalog` and recording metadata for idle aggregates that receive no new events).
  */

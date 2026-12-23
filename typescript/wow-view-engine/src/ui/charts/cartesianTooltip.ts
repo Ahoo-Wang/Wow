@@ -55,7 +55,7 @@ export function cartesianTooltip(
     // that came back (D23, Q14).
     const value =
       plan.filledAt(entry, index) && context.filled
-        ? context.filled(cartesian?.x, read)
+        ? context.filled(cartesian?.x, read, entry.metric)
         : read;
     // Stacked to 100%, the mark is a share and the tooltip says both: what
     // the part is, and what part of its stack.
