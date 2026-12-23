@@ -165,6 +165,11 @@ class DatasetCompilerTest {
                 SourceColumn("a", "Int64"),
                 SourceColumn("b", "Nullable(Int64)"),
                 SourceColumn("note", "Nullable(String)"),
+                SourceColumn("latest", "SimpleAggregateFunction(anyLast, Nullable(String))"),
+                SourceColumn("grouped", "SimpleAggregateFunction(anyLast, LowCardinality(Nullable(String)))"),
+                SourceColumn("first", "SimpleAggregateFunction(any, String)"),
+                SourceColumn("any", "Dynamic"),
+                SourceColumn("either", "Variant(Int64, String)"),
             ),
             tenant = "tenant",
         )
@@ -211,10 +216,14 @@ class DatasetCompilerTest {
             "endsWith(n.note, 'x')" to "endsWith(`n`.`note`, 'x')",
             "endsWithIgnoreCase(n.note, 'x')" to "match(`n`.`note`, '[Xx]$')",
             // not is a NOR of one: what a null leaves undecided does not hold, so not holds (#10444).
-            "not (n.note = 'x')" to "NOT ifNull((`n`.`note` = 'x'), 0)",
-            "not n.note in ('x')" to "NOT ifNull(`n`.`note` IN ('x'), 0)",
-            "not n.note between 'x' and 'y'" to "NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0)",
-            "not contains(n.note, 'x')" to "NOT ifNull((position(`n`.`note`, 'x') > 0), 0)",
+            "not (n.note = 'x')" to "(NOT ifNull((`n`.`note` = 'x'), 0))",
+            "not n.note in ('x')" to "(NOT ifNull(`n`.`note` IN ('x'), 0))",
+            "not n.note between 'x' and 'y'" to "(NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0))",
+            "not contains(n.note, 'x')" to "(NOT ifNull((position(`n`.`note`, 'x') > 0), 0))",
+            // In parentheses, since ClickHouse would deny all that follows a bare NOT.
+            "(not (n.note = 'x')) * n.a = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * `n`.`a`) = 1)",
+            "(not (n.note = 'x')) != true" to
+                "(((NOT ifNull((`n`.`note` = 'x'), 0)) != true) OR isNull((NOT ifNull((`n`.`note` = 'x'), 0))))",
             // What is computed, by a call, arithmetic or a comparison, can be null.
             "lower(n.note) not in ('x')" to "(lower(`n`.`note`) NOT IN ('x') OR isNull(lower(`n`.`note`)))",
             "lower(n.note) != 'x'" to "((lower(`n`.`note`) != 'x') OR isNull(lower(`n`.`note`)))",
@@ -224,6 +233,11 @@ class DatasetCompilerTest {
             "n.note != lower(n.note)" to
                 "ifNull((`n`.`note` != lower(`n`.`note`)), (isNull(`n`.`note`) != isNull(lower(`n`.`note`))))",
             "null not in ('x')" to "(NULL NOT IN ('x') OR isNull(NULL))",
+            "n.latest != 'x'" to "((`n`.`latest` != 'x') OR isNull(`n`.`latest`))",
+            "n.grouped not in ('x')" to "(`n`.`grouped` NOT IN ('x') OR isNull(`n`.`grouped`))",
+            "n.any != 'x'" to "((`n`.`any` != 'x') OR isNull(`n`.`any`))",
+            "n.either != 'x'" to "((`n`.`either` != 'x') OR isNull(`n`.`either`))",
+            "n.first != 'x'" to "(`n`.`first` != 'x')",
             // A rollup's key or metric can be null when the column it reads can; a count never is.
             "r.key != 'x'" to "((`r`.`key` != 'x') OR isNull(`r`.`key`))",
             "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",

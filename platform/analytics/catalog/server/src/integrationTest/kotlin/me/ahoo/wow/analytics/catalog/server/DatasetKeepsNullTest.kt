@@ -86,12 +86,12 @@ class DatasetKeepsNullTest {
         execute("DROP DATABASE IF EXISTS $DATABASE")
         execute("CREATE DATABASE $DATABASE")
         execute(
-            "CREATE TABLE $DATABASE.orders (tenant String, id String, channel Nullable(String), amount Nullable(Int64)) " +
-                "ENGINE = MergeTree ORDER BY (tenant, id)",
+            "CREATE TABLE $DATABASE.orders (tenant String, id String, channel Nullable(String), amount Nullable(Int64), " +
+                "latest SimpleAggregateFunction(anyLast, Nullable(String))) ENGINE = MergeTree ORDER BY (tenant, id)",
         )
         execute(
-            "INSERT INTO $DATABASE.orders VALUES ('t1', 'none', NULL, NULL), ('t1', 'equal', 'TEST', 0), " +
-                "('t1', 'other', 'shop', 5)",
+            "INSERT INTO $DATABASE.orders VALUES ('t1', 'none', NULL, NULL, NULL), " +
+                "('t1', 'equal', 'TEST', 0, 'TEST'), ('t1', 'other', 'shop', 5, 'shop')",
         )
     }
 
@@ -135,6 +135,7 @@ class DatasetKeepsNullTest {
                 DatasetColumn("rolled_channel", from = "r.channel"),
                 DatasetColumn("rolled_total", from = "r.total"),
                 DatasetColumn("not_test", expression = "not (o.channel = 'TEST')"),
+                DatasetColumn("not_test_and_ten", expression = "(not (o.channel = 'TEST')) + 10"),
             ),
             filters = filters,
             identity = "order_id",
@@ -192,6 +193,20 @@ class DatasetKeepsNullTest {
         rows(published, "not_test = 0").assert().containsExactly("equal")
     }
 
+    @Test
+    fun `not denies its own operand alone, inside another expression`() {
+        val published = publish()
+        rows(published, "not_test_and_ten = 11").assert().isEqualTo(KEPT)
+        rows(published, "not_test_and_ten = 10").assert().containsExactly("equal")
+    }
+
+    @Test
+    fun `an aggregating table's column keeps its nulls too`() {
+        listOf("o.latest != 'TEST'", "o.latest not in ('TEST')").forEach { filter ->
+            rows(publish(filters = listOf(filter))).assert().describedAs(filter).isEqualTo(KEPT)
+        }
+    }
+
     private companion object {
         const val DATABASE = "wow_dataset_keeps_null"
         const val MAX_LIST = 10
@@ -225,6 +240,7 @@ class DatasetKeepsNullTest {
                 SourceColumn("id", "String"),
                 SourceColumn("channel", "Nullable(String)"),
                 SourceColumn("amount", "Nullable(Int64)"),
+                SourceColumn("latest", "SimpleAggregateFunction(anyLast, Nullable(String))"),
             )
             onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, "orders", "u", "MergeTree", columns))
             onSourcing(SourceRevised("tenant", tenantless = false))
