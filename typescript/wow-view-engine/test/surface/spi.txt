@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/spi — 116 names, from src/spi.ts.
+# @ahoo-wang/wow-view-engine/spi — 117 names, from src/spi.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AbsoluteDateTimeValue
@@ -51,6 +51,7 @@ value confirmOf
 value countLeaves
 value describeFilter
 value drawnResultIssues
+value drillFilter
 value drillGap
 value drillGroups
 value drillRecordConditions

@@ -39,6 +39,7 @@ export {
   groupFor,
   splitBy,
 } from './analysis/drill.js';
+export { drillFilter } from './analysis/drillFilter.js';
 export { type ChartShape, fitCharts } from './analysis/fitCharts.js';
 export { wordReferences } from './analysis/formula.js';
 export { stageValue } from './analysis/funnel.js';

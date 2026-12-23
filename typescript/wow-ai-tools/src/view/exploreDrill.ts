@@ -24,10 +24,12 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   analysisScope,
+  drillFilter,
   drillGroups,
   focusOn,
   groupFieldsOf,
   groupFor,
+  isSimpleTree,
   momentMetrics,
   splitBy,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -152,16 +154,16 @@ function handleCrossDatasetDrill(
   // named, and the host's scope, carried whole or the drill is refused.
   const carried = carryFilterAndScope(analysisRuntime, targetDef);
   if ('error' in carried) return carried.error;
-  const baseRecord = defaultRecordConfig(targetDef);
+  // Joined as every followed-up group is: a group on a field the filter is
+  // on already is a second question, which one group may not ask (#10512).
+  const filter = drillFilter(
+    carried.filter ?? { op: FilterOperators.AND, children: [] },
+    mapped.conditions,
+  );
   const drilledConfig: RecordViewConfig = {
-    ...baseRecord,
-    filter: {
-      op: FilterOperators.AND,
-      children: [
-        ...mapped.conditions,
-        ...(carried.filter ? [carried.filter] : []),
-      ],
-    },
+    ...defaultRecordConfig(targetDef),
+    filter,
+    ...(isSimpleTree(filter) ? {} : { filterMode: 'advanced' as const }),
   };
   // Admitted on the target as the runtime will admit it, which asks
   // nothing where it refuses a scope.
