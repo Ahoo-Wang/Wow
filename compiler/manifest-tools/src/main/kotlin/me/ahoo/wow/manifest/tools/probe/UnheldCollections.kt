@@ -75,13 +75,14 @@ internal object UnheldCollections {
         val held = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         fun walk(node: Node) {
             when (node) {
-                is Node.Bean -> walk(model.objectOf(node))
-                is Node.Object -> if (held.add(node)) node.properties.forEach { if (it.read != null) walk(it.node) }
                 is Node.Array -> walk(node.element)
                 is Node.Map -> walk(node.value)
                 is Node.Reference -> walk(node.content)
                 is Node.Union -> node.branches.forEach { walk(it.node) }
-                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                else -> {
+                    val owner = model.objectOf(node) ?: return
+                    if (held.add(owner)) owner.properties.filter { it.read != null }.forEach { walk(it.node) }
+                }
             }
         }
         walk(model.root)
@@ -112,18 +113,18 @@ internal object UnheldCollections {
         member.field.isAccessible = true
         val held = member.field.get(instance) ?: return true
         if (held.javaClass.isArray && JvmArray.getLength(held) == 0) return true
-        val before = jsonOf(owner, instance) ?: return null
+        val before = jsonOf(owner, instance)
         if (!change(held, member.held)) return null
-        attempt { jsonOf(owner, instance) }?.let { it != before } ?: true
+        attempt { jsonOf(owner, instance) } != before
     }
 
     /** What Wow's JSON writes of [instance] where [owner] stands, whose holder may leave names out. */
-    private fun jsonOf(owner: Node.Object, instance: Any): JsonNode? {
-        val json = StateJson.mapper.readTree(StateJson.mapper.writerFor(owner.type).writeValueAsString(instance))
-        return (json as? ObjectNode)?.apply {
-            remove(owner.holderWriteIgnored)
-            owner.holderIncluded?.let { retain(it) }
-        }
+    private fun jsonOf(owner: Node.Object, instance: Any): JsonNode {
+        val text = StateJson.mapper.writerFor(owner.type).writeValueAsString(instance)
+        val json = StateJson.mapper.readTree(text) as ObjectNode
+        json.remove(owner.holderWriteIgnored)
+        owner.holderIncluded?.let { json.retain(it) }
+        return json
     }
 
     /**
@@ -131,27 +132,33 @@ internal object UnheldCollections {
      * none (a set that is full): whether either was done. An element the build has no sample of is one of another
      * class, which the JVM lets into a collection.
      */
-    @Suppress("UNCHECKED_CAST")
     private fun change(held: Any, type: JavaType): Boolean = when (held) {
-        is Collection<*> -> {
-            val current = held.firstOrNull()
-            val elements = held as MutableCollection<Any?>
-            attempt { elements.add(elementOf(type, current) ?: anyBut(current)) } == true ||
-                elements.isNotEmpty() && attempt { elements.clear() } != null
-        }
-        is Map<*, *> -> {
-            val key = StateSnapshotProbe.mapKeyFor(type.keyType)
-            val entries = held as MutableMap<Any?, Any?>
-            attempt { entries[key] = elementOf(type, entries[key]) ?: anyBut(entries[key]) } != null ||
-                entries.isNotEmpty() && attempt { entries.clear() } != null
-        }
-        else -> {
-            val current = JvmArray.get(held, 0)
-            val other = elementOf(type, current)
-            val emptied = other == null && current != null && !held.javaClass.componentType.isPrimitive
-            if (other != null || emptied) JvmArray.set(held, 0, other)
-            other != null || emptied
-        }
+        is Collection<*> -> changeCollection(held, type)
+        is Map<*, *> -> changeMap(held, type)
+        else -> changeArray(held, type)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun changeCollection(held: Collection<*>, type: JavaType): Boolean {
+        val elements = held as MutableCollection<Any?>
+        val current = held.firstOrNull()
+        return attempt { elements.add(elementOf(type, current) ?: anyBut(current)) } == true ||
+            attempt { elements.removeIf { true } } == true
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun changeMap(held: Map<*, *>, type: JavaType): Boolean {
+        val key = StateSnapshotProbe.mapKeyFor(type.keyType)
+        val value = elementOf(type, held[key]) ?: anyBut(held[key])
+        return attempt { (held as MutableMap<Any?, Any?>).putAll(mapOf(key to value)) } != null
+    }
+
+    private fun changeArray(held: Any, type: JavaType): Boolean {
+        val current = JvmArray.get(held, 0)
+        val other = elementOf(type, current)
+        if (other == null && current == null) return false
+        JvmArray.set(held, 0, other)
+        return true
     }
 
     /** An element of the container [type] other than [current]; none where the build can make no such value. */

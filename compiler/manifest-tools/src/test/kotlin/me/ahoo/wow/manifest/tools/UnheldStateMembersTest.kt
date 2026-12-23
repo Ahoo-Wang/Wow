@@ -56,6 +56,7 @@ import java.util.Collections
 import java.util.Date
 import java.util.EnumSet
 import java.util.LinkedList
+import java.util.Optional
 import java.util.Queue
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
@@ -489,6 +490,64 @@ class UnheldStateMembersTest {
         val ids: MutableSet<LineId> = mutableSetOf()
     }
 
+    class HiddenIdMap(val id: String = "i") {
+        private val refunded = mutableMapOf<String, LineId>()
+
+        fun refund(line: LineId) {
+            refunded[line.value] = line
+        }
+
+        fun refundedOf(): Map<String, LineId> = refunded.toMap()
+    }
+
+    /** Shown by a getter that takes an element of its class alone: the writer looks at what is added. */
+    class ShownFirstId(val id: String = "i") {
+        private val refunded = mutableSetOf<LineId>()
+        val first: String? get() = refunded.firstOrNull()?.value
+    }
+
+    /** What the build can neither add to nor take from. */
+    class Unchangeable(val id: String = "i") {
+        private val fixed: MutableSet<String> = Collections.emptySet()
+        private val index: MutableMap<String, String> = Collections.emptyMap()
+        private val slots = arrayOfNulls<LineId>(2)
+
+        fun sizeOf(): Int = fixed.size + index.size + slots.size
+    }
+
+    class HiddenInList(val held: List<HiddenSet> = listOf(HiddenSet()))
+
+    class HiddenInMap(val held: Map<String, HiddenSet> = mapOf("a" to HiddenSet()))
+
+    class HiddenInOptional(val held: Optional<HiddenSet> = Optional.of(HiddenSet()))
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    @JsonSubTypes(JsonSubTypes.Type(HiddenKind.Filled::class, name = "filled"))
+    sealed interface HiddenKind {
+        class Filled(val id: String = "i") : HiddenKind {
+            private val seen = mutableSetOf<String>()
+
+            fun see(name: String) {
+                seen += name
+            }
+
+            fun seenOf(): Set<String> = seen.toSet()
+        }
+    }
+
+    class HiddenInUnion(val held: HiddenKind = HiddenKind.Filled())
+
+    /** Held at every level of a type that holds itself. */
+    class HiddenTree(val id: String = "i", val children: List<HiddenTree> = emptyList()) {
+        private val seen = mutableSetOf<String>()
+
+        fun see(name: String) {
+            seen += name
+        }
+
+        fun seenOf(): Set<String> = seen.toSet()
+    }
+
     class HiddenFullSet(val id: String = "i") {
         private val open: MutableSet<Region> = EnumSet.allOf(Region::class.java)
 
@@ -559,12 +618,13 @@ class UnheldStateMembersTest {
     class NotFilled(val id: String = "i") {
         private val names: Set<String> = linkedSetOf("a", "b")
         private val none = emptyArray<String>()
+        private val never: MutableSet<String>? = null
         private val upper: MutableList<String> by lazy { mutableListOf(id.uppercase()) }
 
         /** Made anew by a computed property, so no snapshot has to hold it. */
         val view: HiddenSet get() = HiddenSet(id)
 
-        fun allOf(): List<String> = names.toList() + none + upper
+        fun allOf(): List<String> = names.toList() + none + never.orEmpty() + upper
     }
 
     /** One the constructor derives from what is written: what is added to it alone shows nowhere either. */
@@ -602,6 +662,9 @@ class UnheldStateMembersTest {
         }
 
         private val refunded = mutableSetOf<String>()
+
+        /** Written under its name, so it is told of no more than any other. */
+        val lines: MutableList<Line> = mutableListOf()
 
         fun refundedOf(): Set<String> = refunded.toSet()
     }
@@ -700,6 +763,21 @@ class UnheldStateMembersTest {
             refundedOf(state).assert().describedAs(name).containsExactly("a")
             refundedOf(roundTrip(state)).assert().describedAs(name).isEmpty()
         }
+    }
+
+    @Test
+    fun `a collection a getter reads an element of should build, whatever the build puts into it`() {
+        complete(ShownFirstId::class.java).exceptionOrNull().assert().isNull()
+    }
+
+    @Test
+    fun `a val the build can neither add to nor take from should build with a warning that names it`() {
+        val warnings = mutableListOf<String>()
+        val type = Unchangeable::class.java
+        UnheldStateMembers.problems("shop.plan state", type, WrittenModels(), warnings::add).assert().isEmpty()
+        warnings.map { it.substringAfter("${type.name}#").substringBefore(" ") }.assert()
+            .containsExactlyInAnyOrder("fixed", "index", "slots")
+        warnings.forEach { it.assert().startsWith("The build could neither add an element to ") }
     }
 
     @Test
@@ -1551,7 +1629,9 @@ class UnheldStateMembersTest {
 
         /** Vals a sourcing function fills, what is added showing nowhere in Wow's JSON (#10405). */
         @JvmStatic
-        fun filled(): List<Arguments> = listOf(
+        fun filled(): List<Arguments> = filledKinds() + filledWithoutSample() + filledWhereHeld()
+
+        private fun filledKinds(): List<Arguments> = listOf(
             row(IgnoredMutableList().also { it.seen += 1 }, "seen", Why.COLLECTION) { (it as IgnoredMutableList).seen },
             row(HiddenSet().also { it.refund("a") }, "refunded", Why.COLLECTION) { (it as HiddenSet).refundedOf() },
             row(HiddenInBase().also { it.refund("a") }, "refunded", Why.COLLECTION, HiddenSet::class.java) {
@@ -1567,6 +1647,13 @@ class UnheldStateMembersTest {
             row(HiddenQueue().also { it.wait(Line("a")) }, "waiting", Why.COLLECTION) {
                 (it as HiddenQueue).waitingOf()
             },
+        )
+
+        /** Of elements the build has no sample of, full, of equal samples, or of a type that hides what it is. */
+        private fun filledWithoutSample(): List<Arguments> = listOf(
+            row(HiddenIdMap().also { it.refund(LineId("line-1")) }, "refunded", Why.COLLECTION) {
+                (it as HiddenIdMap).refundedOf()
+            },
             row(HiddenIds().also { it.refund(LineId("line-1")) }, "refunded", Why.COLLECTION) {
                 (it as HiddenIds).refundedOf()
             },
@@ -1580,6 +1667,38 @@ class UnheldStateMembersTest {
             row(HiddenBound().also { it.refund("a") }, "refunded", Why.COLLECTION, HiddenOfBound::class.java) {
                 (it as HiddenBound).refundedOf()
             },
+        )
+
+        /** Wherever a state holds the object they are in, and whatever its holder leaves out. */
+        private fun filledWhereHeld(): List<Arguments> = listOf(
+            row(HiddenInList().also { it.held[0].refund("a") }, "refunded", Why.COLLECTION, HiddenSet::class.java) {
+                (it as HiddenInList).held[0].refundedOf()
+            },
+            row(
+                HiddenInMap().also { it.held.getValue("a").refund("a") },
+                "refunded",
+                Why.COLLECTION,
+                HiddenSet::class.java,
+            ) {
+                (it as HiddenInMap).held.getValue("a").refundedOf()
+            },
+            row(
+                HiddenInOptional().also { it.held.get().refund("a") },
+                "refunded",
+                Why.COLLECTION,
+                HiddenSet::class.java,
+            ) {
+                (it as HiddenInOptional).held.get().refundedOf()
+            },
+            row(
+                HiddenInUnion().also { (it.held as HiddenKind.Filled).see("a") },
+                "seen",
+                Why.COLLECTION,
+                HiddenKind.Filled::class.java,
+            ) {
+                ((it as HiddenInUnion).held as HiddenKind.Filled).seenOf()
+            },
+            row(HiddenTree().also { it.see("a") }, "seen", Why.COLLECTION) { (it as HiddenTree).seenOf() },
             row(HolderIncludesId().also { it.held.seen += "a" }, "seen", Why.COLLECTION, ShownSet::class.java) {
                 (it as HolderIncludesId).held.seen
             },
@@ -1657,7 +1776,22 @@ class UnheldStateMembersTest {
             Arguments.of(state.javaClass.simpleName, state, valueOf)
 
         @JvmStatic
-        fun accepted(): List<Arguments> = ownMembers() + throughAccessors()
+        fun accepted(): List<Arguments> = ownMembers() + collections() + throughAccessors()
+
+        /** Vals of a collection Wow's JSON shows and reads back, and those no snapshot has to hold. */
+        private fun collections(): List<Arguments> = listOf(
+            accepted(
+                ShownCollections().also {
+                    it.lines += Line("a")
+                    it.tags += "a"
+                },
+            ) {
+                (it as ShownCollections).let { shown -> shown.lines to shown.tags }
+            },
+            accepted(NotFilled()) { (it as NotFilled).allOf() },
+            accepted(ShownIds().also { it.ids += LineId("line-1") }) { (it as ShownIds).ids },
+            accepted(OverridingSet().also { it.seen += "a" }) { (it as OverridingSet).seen },
+        )
 
         /** Members Wow's JSON writes and reads back through their own field, getter, setter or parameter. */
         private fun ownMembers(): List<Arguments> = listOf(
@@ -1678,17 +1812,6 @@ class UnheldStateMembersTest {
                 (it as JavaHeldState).let { held -> held.owner to held.label }
             },
             accepted(PrivateSetList().also { it.add(Line("a")) }) { (it as PrivateSetList).items },
-            accepted(
-                ShownCollections().also {
-                    it.lines += Line("a")
-                    it.tags += "a"
-                },
-            ) {
-                (it as ShownCollections).let { shown -> shown.lines to shown.tags }
-            },
-            accepted(NotFilled()) { (it as NotFilled).allOf() },
-            accepted(ShownIds().also { it.ids += LineId("line-1") }) { (it as ShownIds).ids },
-            accepted(OverridingSet().also { it.seen += "a" }) { (it as OverridingSet).seen },
             accepted(InternalAlone().also { it.region = "eu" }) { (it as InternalAlone).region },
         )
 
