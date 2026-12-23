@@ -788,7 +788,7 @@ export function fakeViewStore(
   ): Response {
     const admitted = admit('view', command, caller, headers, id);
     if (admitted.duplicate) return duplicateOf(admitted.duplicate);
-    const { requestId, expected } = admitted;
+    const { requestId } = admitted;
     const waitsForMove = (headers.get(WowHeaders.WAIT) ?? '').includes(SAGA);
     if (command === 'CreateView') {
       const viewId = id || `view-${++sequence}`;
@@ -798,7 +798,13 @@ export function fakeViewStore(
         id: viewId,
       };
       if (aggregates.has(keyOf('view', caller.tenantId, viewId)))
-        fail(409, 'wow.aggregate.exists', `view-store.view/${viewId} exists.`);
+        reject(
+          409,
+          'wow.aggregate.exists',
+          `view-store.view/${viewId} exists.`,
+          ref,
+          requestId,
+        );
       const app = appOf(caller, ref, requestId);
       if (!caller.ownerId)
         reject(

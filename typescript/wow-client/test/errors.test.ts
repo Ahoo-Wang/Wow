@@ -18,7 +18,7 @@ import * as errorsEntry from '../src/errors.js';
 import * as rootEntry from '../src/index.js';
 import { rememberRequestId } from '../src/problem.js';
 import { commandResultOf } from '../src/testing.js';
-import { CommandResultStatus, Stage, type RefusedResult } from '../src/wire.js';
+import { CommandResultStatus, type RefusedResult } from '../src/wire.js';
 
 describe('@ahoo-wang/wow-client/errors', () => {
   it('shares the exact class and function identities with the root entry', () => {

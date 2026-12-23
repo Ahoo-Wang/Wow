@@ -336,10 +336,10 @@ function trimSlash(path: string): string {
 /**
  * HTTP onto the port's five codes.
  *
- * The distinction that matters is the last one: a request that was refused is
- * settled, while one that never arrived or whose answer was lost is not, and
- * the engine keeps the second kind open for a retry rather than reporting a
- * failure the user cannot act on.
+ * The distinction that matters is the last one: a request refused once its
+ * key was looked up is settled, while one that never arrived or whose answer
+ * was lost is not, and the engine keeps the second kind open for a retry
+ * rather than reporting a failure the user cannot act on.
  */
 async function toStoreError(error: unknown): Promise<ViewStoreError> {
   const response = responseOf(error);
