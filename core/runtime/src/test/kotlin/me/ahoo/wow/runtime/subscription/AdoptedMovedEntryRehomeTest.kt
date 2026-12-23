@@ -180,14 +180,17 @@ class AdoptedMovedEntryRehomeTest {
                 ),
             )
 
-            eventually(BOUND) { ledger.parked(sharedId, moved)?.partition == 1 }
+            // A scan re-homed it, then told partition 1's worker, then scheduled it: the ledger shows the entry in its
+            // new partition before the worker holds the aggregate, and only the schedule says that it does (#10534).
+            eventually(BOUND) { ledger.parked(sharedId, moved)?.nextAttemptAt != null }
             ledger.parked(memberId, moved).assert().isNull()
             val rehomed = ledger.parked(sharedId, moved)!!
+            rehomed.partition.assert().isEqualTo(1)
             rehomed.skipOnly.assert().isTrue()
             rehomed.fromPosition.assert().isNull()
             rehomed.reason.assert().contains("partition 0 from offset 11", "partition 1")
 
-            // Partition 1's worker was notified via parkedExternally and holds back `moved`'s later records.
+            // Partition 1's worker holds back `moved`'s later records.
             publishReceipt(moved, "c-later")
             publishReceipt(other, "c-other")
             eventually(BOUND) { "${other.id}:c-other" in handled }
