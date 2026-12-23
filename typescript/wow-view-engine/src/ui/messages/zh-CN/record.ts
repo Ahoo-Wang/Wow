@@ -15,6 +15,7 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../../../model/index.js';
+import { fileWords } from '../../../runtime/reading/words.js';
 import { wireKey } from '../wireKey.js';
 import type { recordMessages } from '../record.js';
 
@@ -120,7 +121,8 @@ export const recordZhCN = {
   'label.value.items-one': '1 项',
   'label.value.fields': '{count} 个字段',
   'label.value.fields-one': '1 个字段',
-  'label.value.mixed-currencies': '多种货币',
+  'label.value.mixed-currencies':
+    fileWords['zh-CN']['label.value.mixed-currencies'],
   'label.value.untitled': '未命名',
   'label.value.more': '+{count}',
   // The column's label leads, set off by a comma, so a word segmenter never merges it with the verb before it:
