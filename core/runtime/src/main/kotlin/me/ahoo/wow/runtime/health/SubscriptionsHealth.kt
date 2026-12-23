@@ -92,12 +92,13 @@ internal class SubscriptionsHealth(
         val details = linkedMapOf<String, Any?>()
         if (paused.isNotEmpty()) {
             details["paused"] = paused.map {
-                mapOf(
-                    "partition" to it.partition,
-                    "pausedMillis" to (clock.millis() - it.since).coerceAtLeast(0),
-                    // The class name alone: a failure's message may carry data.
-                    "failure" to it.failure,
-                )
+                buildMap {
+                    put("partition", it.partition)
+                    put("pausedMillis", (clock.millis() - it.since).coerceAtLeast(0))
+                    // The class name alone: a failure's message may carry data. A remedy names none.
+                    put("failure", it.failure)
+                    it.remedy?.let { remedy -> put("remedy", remedy) }
+                }
             }
         }
         if (stalled.isNotEmpty()) {

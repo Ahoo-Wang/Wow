@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
+import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -102,7 +103,7 @@ internal class PartitionPause(
     /** The pause now, null when the partition runs. */
     val state: PausedPartition?
         get() = synchronized(this) {
-            pause?.let { PausedPartition(group, subscription, partition, it.since, it.reason, it.failure) }
+            pause?.let { PausedPartition(group, subscription, partition, it.since, it.reason, it.failure, it.remedy) }
         }
 
     /**
@@ -243,7 +244,12 @@ internal class PartitionPause(
                 return true
             }
             val reason = pausing(ref, kind, failure) ?: return false
-            pause = Pause(clock.millis(), reason, failure.javaClass.name)
+            pause = Pause(
+                clock.millis(),
+                reason,
+                failure.javaClass.name,
+                (failure as? LostHistoryException)?.remedy,
+            )
             failing.clear()
             clean = false
             reason
@@ -319,7 +325,7 @@ internal class PartitionPause(
     }
 
     /** A pause since [since], held from [heldSince] on by its failures classified systemic. Guarded by the monitor. */
-    private class Pause(val since: Long, val reason: String, val failure: String) {
+    private class Pause(val since: Long, val reason: String, val failure: String, val remedy: String?) {
         val resumed = CompletableDeferred<Unit>()
         var probes = 0
 

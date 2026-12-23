@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.launchWorker
+import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -180,6 +181,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             }
             if (!standby) {
                 requireCheckpointsWithinHead()
+                requireHeldHistories()
             }
             // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
             // subscriptions registered. A member of its access walks first, so a node of another schema reads it
@@ -238,6 +240,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
         try {
             requireCheckpointsWithinHead()
+            requireHeldHistories()
             // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
             // a command of a partition the node does not own yet going where any node's goes, so its own handlers are
             // not refused as their partitions start.
@@ -319,6 +322,17 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      */
     private suspend fun requireCheckpointsWithinHead() {
         contexts.values.forEach { context -> context.logGroups.forEach { it.subscriptions.checkCheckpoints() } }
+    }
+
+    /**
+     * Refuses the start or activation, as [requireCheckpointsWithinHead] does, when what a sink wrote comes from a
+     * commit its log no longer holds (#10449): every such sink and partition named, for the operator to clear in one stop.
+     */
+    private suspend fun requireHeldHistories() {
+        val lost = applicationSubscriptions.values.flatten().mapNotNull { it.history }.flatMap { it.lost() }
+        if (lost.isNotEmpty()) {
+            throw LostHistoryException.of(lost).also { refused -> logger.error { refused.message } }
+        }
     }
 
     /**

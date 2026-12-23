@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.StartFrom
+import me.ahoo.wow.runtime.sink.SinkHistory
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.wait.subscriptionFunction
@@ -142,6 +143,11 @@ class Subscription private constructor(
      * subscriptions catch up, so a slow external sink never starves other partitions' store-bound catch-ups (#7953).
      */
     internal val externalSink: Boolean = false,
+    /**
+     * What checks a sink's destination against the log it was written from before the node starts; null for a
+     * subscription whose destination names no commit.
+     */
+    internal val history: SinkHistory? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -354,6 +360,7 @@ class Subscription private constructor(
             startFrom: StartFrom,
             decoder: EntryDecoder,
             takesEventless: Boolean,
+            history: SinkHistory? = null,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -366,6 +373,7 @@ class Subscription private constructor(
             unitHandler = handler,
             takesEventless = takesEventless,
             externalSink = true,
+            history = history,
         )
 
         /**
