@@ -46,7 +46,7 @@ The stores create their tables on first use. Names derive from the context and t
 | `wow_timer_aggregate` | Which timer tables each context has; the due read unions them in one statement |
 | `wow_checkpoint`, `wow_topic_incarnation`, `wow_lease`, `wow_lease_member` | Where each subscription stands, the incarnations of each topic its subscriptions have read, and which node owns which partition |
 | `wow_failure_ledger` | The parked aggregates |
-| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, key), with its owner |
+| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, `key_digest`), with its owner; [the key itself is not stored](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | The format version of each structure |
 
 A log table's keys are the position (`partition`, `sequence`), the version (`tenant_id`, `aggregate_id`, `version`) and the request (`tenant_id`, `request_id`): the database itself refuses a second commit of the same version or the same request.

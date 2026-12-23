@@ -116,7 +116,7 @@ const resultOf = (requestId: string) => ({
   format: 1,
   commandId: 'cmd-1',
   requestId,
-  correlationId: 'corr-1',
+  correlationId: 'cmd-1',
   ref: {
     type: { context: 'crm', name: 'customer' },
     tenantId: 't',
@@ -562,6 +562,28 @@ describe('a write the service did decide, or that never left', () => {
     expect(service.sent.slice(2)).toEqual([first, first, second]);
   });
 
+  it('answers with the request id it was sent with, past a saga too, and with every digit', async () => {
+    const service = serve();
+    const answer = JSON.stringify({
+      ...resultOf('of-the-saga'),
+      commandId: 'cmd-2',
+      hop: { stage: 'handled' },
+      status: 'succeeded',
+      version: '#',
+    }).replace('"#"', '9007199254740993');
+    const told = await service.ask(COMMAND, {
+      answer: () =>
+        new Response(answer, {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    expect(told).toMatchObject({
+      ok: true,
+      requestId: service.sent[0],
+      version: '9007199254740993',
+    });
+  });
+
   it('is not said to be settled when the second attempt was only accepted', async () => {
     const service = serve();
     await service.ask(COMMAND, { answer: cut });
@@ -613,27 +635,94 @@ describe('a write the service did decide, or that never left', () => {
     ).toMatchObject({ code: 'failed' });
   });
 
-  it('goes out under its request id again after its subscription parked', async () => {
-    const service = serve();
-    const parked = await service.ask(COMMAND, {
-      answer: request =>
-        problemOf(500, {
-          code: 'wow.subscription.parked',
-          result: {
-            ...resultOf(requestIdOf(request)),
-            hop: { stage: 'handled' },
-            status: 'failed',
-            error: { code: 'wow.subscription.parked', message: 'parked' },
-          },
-        }),
-    });
-    expect(parked).toMatchObject({ ok: false, code: 'failed' });
+  it.each<[string, object]>([
+    ['a handler past its commit', { hop: { stage: 'handled' } }],
+    ['a command a saga derived from it', { commandId: 'cmd-2' }],
+  ])(
+    'is of unknown outcome when the wait ran out at %s',
+    async (_at, reached) => {
+      const service = serve();
+      const told = await service.ask(COMMAND, {
+        answer: request =>
+          problemOf(504, {
+            code: 'wow.wait.timeout',
+            retry: 'same-request',
+            result: {
+              ...resultOf(requestIdOf(request)),
+              ...reached,
+              status: 'failed',
+              error: { code: 'wow.wait.timeout', message: 'Out of time' },
+            },
+          }),
+      });
 
-    const again = await service.ask(COMMAND);
+      expect(told).toMatchObject({
+        code: 'outcome_unknown',
+        requestId: service.sent[0],
+        details: { status: 504, problemCode: 'wow.wait.timeout' },
+        hints: [expect.stringContaining('under the same request id')],
+      });
+      expect((await service.ask(COMMAND)).requestId).toBe(service.sent[0]);
+    },
+  );
 
-    expect(service.applied).toEqual([service.sent[0]]);
-    expect((again.warnings as string[])[0]).toContain('nothing further');
-  });
+  it.each<[string, number, object]>([
+    [
+      'its subscription parked',
+      500,
+      {
+        hop: { stage: 'handled' },
+        status: 'failed',
+        error: { code: 'wow.subscription.parked', message: 'parked' },
+      },
+    ],
+    [
+      'a handler of its commit rejected it',
+      403,
+      {
+        hop: { stage: 'handled' },
+        status: 'rejected',
+        error: { code: 'billing.no-account', message: 'No account' },
+      },
+    ],
+    [
+      'a command a saga derived from it was rejected',
+      409,
+      {
+        commandId: 'cmd-2',
+        requestId: 'of-the-saga',
+        status: 'rejected',
+        error: { code: 'wow.aggregate.exists', message: 'Exists' },
+      },
+    ],
+  ])(
+    'goes out under its request id again after %s',
+    async (_what, status, ended) => {
+      const service = serve();
+      const past: Answer = request =>
+        problemOf(status, {
+          code: (ended as { error: { code: string } }).error.code,
+          result: { ...resultOf(requestIdOf(request)), ...ended },
+        });
+      const first = await service.ask(COMMAND, { answer: past });
+      // Answered alike again: it says so itself, nothing of an earlier attempt.
+      const second = await service.ask(COMMAND, { answer: past });
+
+      for (const told of [first, second]) {
+        expect(told).toMatchObject({
+          ok: false,
+          code: 'failed',
+          requestId: service.sent[0],
+        });
+        expect(told.hints).toHaveLength(1);
+      }
+
+      const again = await service.ask(COMMAND);
+
+      expect(service.applied).toEqual([service.sent[0]]);
+      expect((again.warnings as string[])[0]).toContain('nothing further');
+    },
+  );
 
   it.each([COMMAND, ROUTE])(
     'is unknown when a gateway behind the service was the one to answer (%#)',

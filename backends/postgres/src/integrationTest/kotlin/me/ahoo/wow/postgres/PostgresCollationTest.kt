@@ -125,7 +125,7 @@ class PostgresCollationTest {
         )
         PostgresReservationStore(icu).reserve(
             ReservationScope.of(type, "t", "name"),
-            "k",
+            ReservationScope.of(type, "t", "name").digestOf("k"),
             owner,
             ReservationAttempt.of("h", "r-h", 1),
             1.minutes,

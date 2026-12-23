@@ -65,7 +65,7 @@ Measure each step's duration on a copy of production's size: it sets the cut-ove
 
 ## Checkpoints
 
-The checkpoint file keeps where every pass stands; `<checkpoint>.reservations.jsonl` beside it records the keys the import reserved. Keep the two together, per environment: a checkpoint from the rehearsal must never be used against production. Commands may run at once over one checkpoint (the tail beside `compare`), and `--restart` walks a pass from the first instance again. The checkpoint also records when each aggregate's tail last ended, which `import --final` checks.
+The checkpoint file keeps where every pass stands; `<checkpoint>.reservations.jsonl` beside it records the keys the import reserved. Keep the two together, per environment: a checkpoint from the rehearsal must never be used against production. Both hold 9.x data as text, the keys among it (a checkpoint kept in the target holds them in `wow_migrate_checkpoint` and `wow_migrate_imported_key`): never commit or share them, and delete them once the cut-over is final (`cutover-evidence.md`). Commands may run at once over one checkpoint (the tail beside `compare`), and `--restart` walks a pass from the first instance again. The checkpoint also records when each aggregate's tail last ended, which `import --final` checks.
 
 ## Limits to report
 

@@ -53,6 +53,7 @@ import {
   FrameworkErrorCodes,
   WowProblemError,
 } from './problem.js';
+import { RESULT_NUMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   commandResults,
@@ -135,7 +136,7 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
    * client generates one ({@link newRequestId}), which a failure carries
    * ({@link requestIdOf}). A request sent again without one is another
    * request: for an application-level retry, set it (or keep the one the
-   * failure or the first result carries) and send that request again.
+   * failure carries) and send that request again.
    */
   readonly requestId?: string;
   /** The version the aggregate must be at (`If-Match`). */
@@ -604,7 +605,6 @@ export class CommandClient {
         declared.routes,
         idProperty === undefined ? request.aggregateId : undefined,
       );
-      const scope = request.targetScope;
       const bodyNumbers = this.textNumbers.get(request.command);
       const body =
         route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
@@ -613,18 +613,13 @@ export class CommandClient {
         path: route.path,
         headers: commandHeaders(request, plan, requestId, accept),
         ...body,
-        // A result's numbers are the framework's; its `results` are the
-        // service's own, which the Manifest gives no schema.
-        numbers: { body: bodyNumbers },
+        numbers: { body: bodyNumbers, answer: RESULT_NUMBERS },
         options: {
-          ...(scope === undefined ? {} : { scope }),
-          ...(request.space === undefined ? {} : { space: request.space }),
-          ...(request.headers === undefined
-            ? {}
-            : { headers: request.headers }),
-          ...(request.attributes === undefined
-            ? {}
-            : { attributes: request.attributes }),
+          scope: request.targetScope,
+          space: request.space,
+          headers: request.headers,
+          attributes: request.attributes,
+          wideNumbersAsText: request.wideNumbersAsText,
           ...('signal' in bound.sending ? bound.sending : {}),
         },
         ...('abortController' in bound.sending ? bound.sending : {}),

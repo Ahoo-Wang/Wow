@@ -45,3 +45,6 @@ data class FreezeAccount(val reason: String)
  * about 2 KB per command).
  */
 data class Annotate(val notes: List<String>)
+
+/** Gives the account its [number], unique in its tenant: the benchmark's command that reserves a key. */
+data class NumberAccount(val number: String)
