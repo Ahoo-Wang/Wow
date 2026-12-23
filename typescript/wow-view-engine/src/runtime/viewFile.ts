@@ -23,7 +23,6 @@ import { rowCurrency, type AnalysisColumnView } from '../analysis/index.js';
 import { analysisCellValue } from '../analysis/chartRows.js';
 import {
   isExactNumberText,
-  sameJson,
   type Issue,
   type RecordData,
 } from '../model/index.js';
@@ -219,6 +218,9 @@ export function plainFile(
       ),
   };
   const shownAs = new Map(rows.map((row, at) => [row, shown[at]]));
+  /** What the file may hold of a row's column: a moment as its text. */
+  const mayHold = (row: RecordData, column: FileColumn) =>
+    storedAt(shownAs.get(row) ?? {}, column);
   const formatted = (value: unknown, column: FileColumn) =>
     typeof value === 'number' ||
     typeof value === 'bigint' ||
@@ -237,26 +239,33 @@ export function plainFile(
       cell(value, column, row) {
         const read =
           'field' in column
-            ? valueCell(value, column, context)
+            ? valueCell(mayHold(row, column), column, context)
             : (amountCell(value, column, row, words, context.locale) ??
               shownCell(value, column, context));
         return (
           read ??
           formatted(value, column) ?? {
             value,
-            text: other(value, column),
+            text: other(mayHold(row, column), column),
             numeric: false,
           }
         );
       },
       withheld(row, column) {
-        const may = storedAt(shownAs.get(row) ?? {}, column);
-        return sameJson(storedAt(row, column) ?? null, may ?? null)
+        const may = mayHold(row, column);
+        return written(storedAt(row, column)) === written(may)
           ? undefined
           : other(may, column);
       },
     },
     options,
+  );
+}
+
+/** A value as JSON writes it, by which a moment and its text are the same. */
+function written(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, each: unknown) =>
+    typeof each === 'bigint' ? String(each) : each,
   );
 }
 
