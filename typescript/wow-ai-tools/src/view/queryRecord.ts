@@ -53,6 +53,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { unknownColumns, unknownLane, unselectedKeys } from './passedOver.js';
 import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 export { buildNextFilter } from './normalizeConfig.js';
@@ -502,8 +503,11 @@ export async function handleRecordQuery(
     if (failure) return failure;
   }
 
+  const passedOver = unknownColumns(recordArg?.columns, validFields);
+
   if (loadMoreLaneId !== null) {
     const laneId = loadMoreLaneId;
+    passedOver.push(...unknownLane(runtime, laneId));
     const outcome = await waitForRuntimeQueryOutcome(
       runtime,
       () => runtime.loadLane(laneId),
@@ -533,6 +537,8 @@ export async function handleRecordQuery(
       );
     }
     applySelectionPatch(binding, recordArg.selection);
+    if (mode === 'replace' || mode === 'add')
+      passedOver.push(...unselectedKeys(runtime, recordArg.selection.keys));
   }
 
   let detailResult: ToolJsonObject | undefined;
@@ -567,7 +573,7 @@ export async function handleRecordQuery(
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
     ...withheldChanges(snap.draft, finalState.draft, withholds, {
-      said: filterWarnings,
+      said: [...filterWarnings, ...passedOver],
       given: [args.filter, args.search !== undefined && searched],
     }),
   });

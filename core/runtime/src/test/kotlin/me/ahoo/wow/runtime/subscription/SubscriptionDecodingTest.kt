@@ -22,7 +22,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.reservation.ReservationKey
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -88,7 +87,7 @@ class SubscriptionDecodingTest {
     fun `a handler receives the transport appended with the stream`(): Unit = runBlocking {
         val received = CopyOnWriteArrayList<SubscribedEntry>()
         val runtime = runtime(Subscription("transport", SubscriptionFilter("shop")) { received += it })
-        val transport = Transport(reservations = listOf(ReservationKey("user.name", "ahoo")))
+        val transport = Transport(trace = mapOf("traceparent" to "t"))
         appender.append("a", transport = transport)
         runtime.start(setOf(0))
         eventually { received.size == 1 }

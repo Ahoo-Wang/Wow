@@ -33,7 +33,13 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.bson.Document
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The registry of a [MongoSnapshotStore]'s collections, [TABLES] in [database]: one record a collection, keyed by its
@@ -53,7 +59,19 @@ internal class MongoSnapshotTables(
     private val ddl: Ddl,
     /** The store's configured name, which its warning names. */
     private val store: String,
+    /**
+     * Steady-state interval between `listIndexes()` checks of a healthy collection under [checked]: starts short
+     * (`5s`, `30s`) after startup, renewal, or invalidation, then settles to this cap (`5m` by default) so steady-state
+     * maintenance rounds do not flood `mongos`/shards with `listIndexes()` every 5 seconds while preserving bounded
+     * dropped-collection detection.
+     */
+    private val indexCheckInterval: Duration = DEFAULT_INDEX_CHECK_INTERVAL,
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
+    private val verified = ConcurrentHashMap<String, Verified>()
+
+    private class Verified(val generation: Int, val at: TimeMark, val streak: Int)
+
     /**
      * The registry, its format record claimed before this store first reads or writes it: a revision's claim may come
      * before any snapshot collection is made sure of, and its insert would create the registry without its record.
@@ -70,11 +88,18 @@ internal class MongoSnapshotTables(
      * which makes the structure before it raises the record's generation, or another node's mark), and the record read
      * again is checked again. A mark that missed a record still at the generation it was read at, and not removed,
      * cannot land on it at all: that fails, naming the record, rather than marking it again. The generation only rises,
-     * so the checks end. One index listing a check, which the maintenance makes once a round.
+     * so the checks end. A healthy collection's `listIndexes()` check is cached per generation with a short initial
+     * ramp (`5s`, `30s`) settling to [indexCheckInterval] (`5m` default), so steady-state maintenance rounds stay
+     * bounded while still detecting dropped collections within that window.
      */
     fun checked(structure: String): SnapshotTable? {
         var table = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
-        while (!table.removed && ddl.checks && !indexed(database, structure)) {
+        while (!table.removed && ddl.checks && !isVerified(structure, table.generation)) {
+            if (indexed(database, structure)) {
+                recordVerified(structure, table.generation)
+                return table
+            }
+            verified.remove(structure)
             markRemoved(structure, table)?.let { return it }
             val read = tables.find(Filters.eq(ID, structure)).first() ?: return null
             val again = tableOf(read, store)
@@ -86,6 +111,36 @@ internal class MongoSnapshotTables(
             table = again
         }
         return table
+    }
+
+    private fun isVerified(structure: String, generation: Int): Boolean {
+        if (!indexCheckInterval.isPositive()) {
+            return false
+        }
+        val cached = verified[structure] ?: return false
+        if (cached.generation != generation) {
+            return false
+        }
+        val ttl = verificationTtl(cached.streak)
+        return cached.at.elapsedNow() < ttl
+    }
+
+    private fun recordVerified(structure: String, generation: Int) {
+        if (!indexCheckInterval.isPositive()) {
+            return
+        }
+        val previous = verified[structure]
+        val streak = if (previous != null && previous.generation == generation) previous.streak + 1 else 1
+        verified[structure] = Verified(generation, time.markNow(), streak)
+    }
+
+    private fun verificationTtl(streak: Int): Duration {
+        val step = when (streak) {
+            1 -> FIRST_VERIFY_TTL
+            2 -> SECOND_VERIFY_TTL
+            else -> indexCheckInterval
+        }
+        return minOf(step, indexCheckInterval)
     }
 
     /**
@@ -140,6 +195,7 @@ internal class MongoSnapshotTables(
             return recorded
         }
         // The collection before the record: a reset record never stands over a missing collection.
+        verified.remove(structure)
         make()
         tables.updateOne(
             Filters.and(Filters.eq(ID, structure), Filters.lt(GENERATION, generation)),
@@ -236,6 +292,11 @@ internal class MongoSnapshotTables(
         /** Whether [structure]'s collection has its owner index, which the store creates with it. */
         private fun indexed(database: MongoDatabase, structure: String): Boolean =
             database.getCollection(structure).listIndexes().anyClosing { it.getString(NAME) == OWNER_INDEX }
+
+        /** Default steady-state interval between `listIndexes()` checks of a healthy snapshot collection. */
+        val DEFAULT_INDEX_CHECK_INTERVAL: Duration = 5.minutes
+        private val FIRST_VERIFY_TTL: Duration = 5.seconds
+        private val SECOND_VERIFY_TTL: Duration = 30.seconds
 
         private const val NAME = "name"
         private const val REVISION = "revision"

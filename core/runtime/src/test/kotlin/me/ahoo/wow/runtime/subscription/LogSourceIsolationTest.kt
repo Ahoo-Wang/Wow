@@ -26,8 +26,11 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.runtime.reservation.ReservationSubscription
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -35,8 +38,11 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -45,7 +51,8 @@ import java.time.Duration
 /**
  * Single-entry decode isolation on [LogSource]: a log entry whose transport bytes cannot be decoded by this version
  * (such as a newer minor's incompatible shape) becomes an [UndecodableMessage] at that entry's version, parking only
- * its aggregate rather than stalling the shared partition tail for every other aggregate.
+ * its aggregate rather than stalling the shared partition tail for every other aggregate. Changed keys it cannot read
+ * are read by the `reservation` subscription alone, which parks the aggregate for itself.
  */
 class LogSourceIsolationTest {
     private val log = InMemoryEventLog(partitions = 1)
@@ -67,7 +74,7 @@ class LogSourceIsolationTest {
     @Test
     fun `LogSource tail and retryEntries should isolate undecodable transport entries at their own version`(): Unit =
         runBlocking {
-            val badTransport = """{"reservations":[{"namespace":"n","key":"k","system":null}]}""".toByteArray()
+            val badTransport = """{"trace":{"traceparent":null}}""".toByteArray()
             log.append(record("a", 1))
             log.append(record("a", 2), transport = badTransport)
             log.append(record("b", 1))
@@ -139,6 +146,69 @@ class LogSourceIsolationTest {
                 runtime.skip("CartView.onEvent", cart("bad-1")).assert().isTrue()
                 log.append(record("bad-1", 4))
                 eventually { handled.versionsOf("bad-1") == listOf(1, 4) }
+            } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
+    fun `changed keys that cannot be read should park their aggregate for the reservation subscription alone`(): Unit =
+        runBlocking {
+            val handled = Handled()
+            val reservations = InMemoryReservationStore()
+            val reservation = SubscriptionId("shop", SystemSubscriptions.RESERVATION)
+            val runtime = SubscriptionRuntime(
+                group = testGroup("shop"),
+                source = LogSource(log),
+                checkpoints = checkpoints,
+                ledger = ledger,
+                subscriptions = listOf(
+                    ReservationSubscription("shop", reservations).subscription,
+                    Subscription("CartView.onEvent", SubscriptionFilter("shop", setOf("cart"))) { entry ->
+                        handled.record(entry)
+                    },
+                ),
+                signals = SignalSender.NONE,
+                options = testOptions(),
+            )
+            val scope = ReservationScope.of(cart("good").type, cart("good").tenantId, "name")
+
+            fun reserving(id: String, version: Int, key: String): EventStreamRecord {
+                val reserved = ReservationKey("name", scope.digestOf(key))
+                return record(id, version).copyWith(keyChanges = KeyChanges.of(listOf(reserved)))
+            }
+            try {
+                runtime.start()
+                runtime.startPartition(0)
+                val unreadable = listOf(
+                    """{"reserved":[{"namespace":"name","digest":"k","system":null}]}""",
+                    """{"reserved":[{"namespace":"name","digest":"k"}]}""",
+                    """{"released":"bad"}""",
+                    "{not-json",
+                )
+                // Four aggregates' keys cannot be read: none pauses the partition, whose next entry is served.
+                unreadable.forEachIndexed { n, text ->
+                    log.append(record("bad-$n", 1).copyWith(keyChanges = KeyChanges.ofText(text)))
+                }
+                log.append(reserving("good", 1, "kept"))
+
+                eventually { reservations.find(scope, scope.digestOf("kept"))?.confirmed == true }
+                unreadable.indices.forEach { n ->
+                    eventually { ledger.parked(reservation, cart("bad-$n")) != null }
+                    eventually { handled.versionsOf("bad-$n") == listOf(1) }
+                    ledger.parked(subscriptionId, cart("bad-$n")).assert().isNull()
+                }
+                ledger.parked(reservation, cart("bad-1"))!!.reason.assert().startsWith(
+                    "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                        "caused by ",
+                )
+                runtime.paused().assert().isEmpty()
+
+                // Still unreadable, it stays parked; skipped, the aggregate's later keys are confirmed.
+                runtime.retry(SystemSubscriptions.RESERVATION, cart("bad-1")).assert().isEqualTo(RetryOutcome.PARKED)
+                runtime.skip(SystemSubscriptions.RESERVATION, cart("bad-1")).assert().isTrue()
+                log.append(reserving("bad-1", 2, "later"))
+                eventually { reservations.find(scope, scope.digestOf("later"))?.owner == cart("bad-1") }
             } finally {
                 runtime.stop()
             }

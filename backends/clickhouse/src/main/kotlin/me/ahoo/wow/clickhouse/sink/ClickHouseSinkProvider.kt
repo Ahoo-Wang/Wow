@@ -61,6 +61,8 @@ class ClickHouseSinkProvider : SinkProvider {
         DEDUPLICATION_WINDOW,
         GENERATION,
         INCLUDE_CLIENT_FACTS,
+        RECHECK_INTERVAL,
+        ASYNC_INSERT,
         AGGREGATES,
     )
 
@@ -79,7 +81,13 @@ class ClickHouseSinkProvider : SinkProvider {
             val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
                 ?.let { config.resources.resource(it, null, config.key) }
             val processor = processorOf(config)
-            val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
+            val sinkOptions = options(config)
+            val sinks = ClickHouseSinks(
+                ClientStatements(client.client, asyncInsert = sinkOptions.asyncInsert),
+                manifest,
+                sinkOptions,
+                governed,
+            )
             object : StreamSinks {
                 override val processor: String = processor
 
@@ -190,6 +198,26 @@ class ClickHouseSinkProvider : SinkProvider {
             false,
         )
 
+        /** How long the Sink writes before re-checking its tables under `auto` or `validate`. */
+        @JvmField
+        val RECHECK_INTERVAL: ProviderOption.Defaulted<Duration> = ProviderOption.duration(
+            "sink.recheck-interval",
+            "how long the Sink writes before re-checking its tables under ddl auto or validate.",
+            ClickHouseSinkOptions.DEFAULT_RECHECK_INTERVAL,
+        )
+
+        /**
+         * Whether ClickHouse server-side `async_insert` is enabled for the Sink's inserts, always paired with
+         * `wait_for_async_insert=1` so checkpoints never advance before durability.
+         */
+        @JvmField
+        val ASYNC_INSERT: ProviderOption.Defaulted<Boolean> = ProviderOption.boolean(
+            "sink.async-insert.enabled",
+            "whether ClickHouse server-side async_insert is enabled for the Sink's inserts, always with " +
+                "wait_for_async_insert=1 so checkpoints never advance before rows are flushed; false by default.",
+            false,
+        )
+
         /** Each aggregate type's history, which the host gives the Sink; not set under `wow.clickhouse`. */
         @JvmField
         val AGGREGATES: ProviderOption<Map<String, String>> = ProviderOption.map(
@@ -230,6 +258,15 @@ class ClickHouseSinkProvider : SinkProvider {
                 deduplicationWindow = atLeast(config, DEDUPLICATION_WINDOW, 1),
                 aggregates = aggregates(config),
                 includeClientFacts = config.settings.option(INCLUDE_CLIENT_FACTS),
+                recheckInterval = config.settings.option(RECHECK_INTERVAL).also { recheck ->
+                    configCheck(
+                        recheck.isPositive(),
+                        "${config.key}.${RECHECK_INTERVAL.key}",
+                        recheck,
+                        "Set it to a positive duration.",
+                    ) { "The recheck interval of the ClickHouse Sink cannot be $recheck." }
+                },
+                asyncInsert = config.settings.option(ASYNC_INSERT),
             )
         }
 

@@ -148,26 +148,26 @@ class MongoShardingTest {
         }
 
     @Test
-    fun `a new reservation collection is sharded by tenant and the key's hash, a key read on one shard`(): Unit =
+    fun `a new reservation collection is sharded by tenant and the hash of the key's digest, a key read on one shard`(): Unit =
         runBlocking {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val store = MongoReservationStore(client, MongoLogFixture.DATABASE)
             val scope = ReservationScope.of(type, "tenant", "name")
             store.reserve(
                 scope,
-                "ahoo",
+                scope.digestOf("ahoo"),
                 type.ref("tenant", "u-1"),
                 ReservationAttempt.of("h", "r-h", 1),
                 TTL
             ).assert().isNotNull()
             val name = MongoNames.of("wow_reservation", type.context, type.name)
             keyOf("${MongoLogFixture.DATABASE}.$name").assert()
-                .isEqualTo(Document("tenant_id", 1).append("key", "hashed"))
+                .isEqualTo(Document("tenant_id", 1).append("key_digest", "hashed"))
             val collection = client.getDatabase(MongoLogFixture.DATABASE).getCollection(name)
             val byKey = Filters.and(
-                Filters.eq("_id", Document("t", "tenant").append("n", "name").append("k", "ahoo")),
+                Filters.eq("_id", Document("t", "tenant").append("n", "name").append("k", scope.digestOf("ahoo"))),
                 Filters.eq("tenant_id", "tenant"),
-                Filters.eq("key", "ahoo"),
+                Filters.eq("key_digest", scope.digestOf("ahoo")),
             )
             shardsOf(collection.find(byKey).explain()).assert().hasSize(1)
         }
@@ -181,7 +181,7 @@ class MongoShardingTest {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val stores = routers.map { MongoReservationStore(it, MongoLogFixture.DATABASE) }
             val scope = ReservationScope.of(type, "tenant", "name")
-            val keys = (1..KEYS).map { "key-$it" }
+            val keys = (1..KEYS).map { scope.digestOf("key-$it") }
             val won = keys.flatMap { key ->
                 (1..OWNERS).map { owner ->
                     async(Dispatchers.IO) {

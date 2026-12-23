@@ -45,7 +45,8 @@ import kotlin.time.toKotlinDuration
  *   (`Wow-Wait-Timeout`).
  * - [requestId], which makes the command idempotent (`Wow-Request-Id`). When null, each send takes a new one, which the
  *   client's own retries keep; a request sent again by the application is then another request. For an
- *   application-level retry, set [requestId] (or keep the one the first result reports) and send that request again.
+ *   application-level retry, set [requestId] and send that request again. A result reports one too, but past a saga it
+ *   is that of the command the saga derived, and a request sent under it is a new one.
  * - [expectedVersion] of the aggregate (`If-Match`; 0 for one never written).
  *
  * Build it with [toCommandRequest] (`PayOrder(amount).toCommandRequest(orderId) { wait(WaitPlan.COMMITTED) }`), which

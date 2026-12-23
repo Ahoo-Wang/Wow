@@ -134,7 +134,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         val METADATA_TTL: ProviderOption.Defaulted<kotlin.time.Duration> = ProviderOption.duration(
             "query.metadata-ttl",
             "how long a dataset table's columns and engine are reused before system.columns is read again.",
-            1.minutes,
+            5.minutes,
         )
 
         /**

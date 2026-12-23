@@ -43,6 +43,9 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * The registry of the snapshot collections (#7867): a record is read as it is stored, by every call that reads it,
@@ -198,6 +201,73 @@ class MongoSnapshotTablesTest {
     fun `a record deleted after a missed mark should answer none`() {
         snapshotTables(record(generation = 1), null).checked(STRUCTURE).assert().isNull()
         verify(exactly = 1) { tables.findOneAndUpdate(any<Bson>(), any<Bson>(), any<FindOneAndUpdateOptions>()) }
+    }
+
+    @Test
+    fun `checked caches listIndexes with progressive TTL, resets on generation change, and detects drops after TTL`() {
+        val time = TestTimeSource()
+        val db = database(
+            records = listOf(
+                record(generation = 1),
+                record(generation = 1),
+                record(generation = 1),
+                record(generation = 1),
+                record(generation = 1),
+                record(generation = 1),
+                record(generation = 2),
+                record(generation = 2),
+            ),
+            indexes = listOf(
+                listOf(OWNER_INDEX),
+                listOf(OWNER_INDEX),
+                listOf(OWNER_INDEX),
+                listOf(OWNER_INDEX),
+                emptyList(),
+            ),
+        )
+        val collection = db.getCollection(STRUCTURE)
+        every {
+            tables.findOneAndUpdate(any<Bson>(), any<Bson>(), any<FindOneAndUpdateOptions>())
+        } returns record(generation = 2, removed = true)
+
+        val registry = MongoSnapshotTables(db, Ddl.VALIDATE, STORE, indexCheckInterval = 5.minutes, time = time)
+        // 1st check runs listIndexes immediately (streak 1 -> 5s TTL).
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 1) { collection.listIndexes() }
+
+        // Within 5s: cached, skips listIndexes.
+        time += 4.seconds
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 1) { collection.listIndexes() }
+
+        // After 5s: 2nd check runs listIndexes (streak 2 -> 30s TTL).
+        time += 2.seconds
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 2) { collection.listIndexes() }
+
+        // Within 30s: cached, skips listIndexes.
+        time += 25.seconds
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 2) { collection.listIndexes() }
+
+        // After 30s: 3rd check runs listIndexes (streak 3 -> 5m steady-state TTL).
+        time += 6.seconds
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 3) { collection.listIndexes() }
+
+        // Within 5 minutes: cached, skips listIndexes.
+        time += 4.minutes
+        registry.checked(STRUCTURE)!!.removed.assert().isFalse()
+        verify(exactly = 3) { collection.listIndexes() }
+
+        // Generation change bypasses cache immediately (resets streak to 1 -> 5s TTL).
+        registry.checked(STRUCTURE)!!.generation.assert().isEqualTo(2)
+        verify(exactly = 4) { collection.listIndexes() }
+
+        // After verification window elapses, re-checks listIndexes and detects a dropped owner index.
+        time += 6.seconds
+        registry.checked(STRUCTURE)!!.removed.assert().isTrue()
+        verify(exactly = 5) { collection.listIndexes() }
     }
 
     companion object {

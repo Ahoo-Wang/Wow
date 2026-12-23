@@ -131,16 +131,25 @@ describe('view_query keeps the user’s unsaved draft', () => {
     expect(out.ok).toBe(true);
   });
 
-  it.each([
-    ['without a discard argument', {}],
-    ['with forceDiscardDirty: true', { forceDiscardDirty: true }],
-  ])('switches no view over unsaved changes %s', async (_n, extra) => {
+  it('switches no view over unsaved changes with forceDiscardDirty: true, which is no argument', async () => {
     const { runtime, run, edit, switchView } = await recordSurface();
     edit();
     const out = await run('view_query', {
       targetId: 'orders',
       presetId: 'system:orders:by-status',
-      ...extra,
+      forceDiscardDirty: true,
+    });
+    expect(out.code).toBe('invalid_arguments');
+    expect(switchView).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().draft.pageSize).toBe(7);
+  });
+
+  it('switches no view over unsaved changes', async () => {
+    const { runtime, run, edit, switchView } = await recordSurface();
+    edit();
+    const out = await run('view_query', {
+      targetId: 'orders',
+      presetId: 'system:orders:by-status',
     });
     expect(out.code).toBe('blocked_dirty');
     expect(out.hint).toBe(UNSAVED_WORK_HINT);

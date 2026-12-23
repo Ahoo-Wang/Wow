@@ -23,7 +23,6 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -77,6 +76,9 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  *   from the headers under [REJECTION_PREFIX] (`wow.rejection.code`, `.message`, `.extensions`); null for a commit.
  *   Its events are ordinary events of the aggregate, which projections and sagas handle as any; a retry of the
  *   command is answered with the same rejection.
+ * - [keyChanges] are the keys its decision reserved and released ([me.ahoo.wow.spi.reservation.ReservationStore]);
+ *   null when it changed none, and on a stream that records a [rejection], whose decision keeps none of its keys.
+ *   They are for the log alone: no query and no published record shows them.
  *
  * It is the committed answer of a request's lookup ([RequestLookup]) as it is.
  *
@@ -98,6 +100,7 @@ class EventStreamRecord @InternalWowApi constructor(
     val operator: Operator? = null,
     val access: Map<String, Any?>? = null,
     val accessVersion: Int? = if (access == null) null else version,
+    val keyChanges: KeyChanges? = null,
 ) : RequestLookup {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
@@ -124,6 +127,7 @@ class EventStreamRecord @InternalWowApi constructor(
         operator: Operator? = this.operator,
         access: Map<String, Any?>? = this.access,
         accessVersion: Int? = this.accessVersion,
+        keyChanges: KeyChanges? = this.keyChanges,
     ): EventStreamRecord =
         EventStreamRecord(
             ref,
@@ -139,13 +143,15 @@ class EventStreamRecord @InternalWowApi constructor(
             operator,
             access,
             accessVersion,
+            keyChanges,
         )
 
     // The access attributes by name: their values are the domain's.
     override fun toString(): String =
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
-            "headers=$headers, operator=$operator, access=${access?.keys}, accessVersion=$accessVersion)"
+            "headers=$headers, operator=$operator, access=${access?.keys}, accessVersion=$accessVersion, " +
+            "keyChanges=$keyChanges)"
 
     /**
      * When this stream was actually written (epoch milliseconds): [commitTime], unless its creation command declared
@@ -219,6 +225,7 @@ class EventStreamRecord @InternalWowApi constructor(
             operator: Operator? = null,
             access: Map<String, Any?>? = null,
             accessVersion: Int? = if (access == null) null else version,
+            keyChanges: KeyChanges? = null,
         ): EventStreamRecord =
             EventStreamRecord(
                 ref,
@@ -234,6 +241,7 @@ class EventStreamRecord @InternalWowApi constructor(
                 operator,
                 access,
                 accessVersion,
+                keyChanges,
             )
     }
 }
@@ -287,7 +295,7 @@ class LogEntry @InternalWowApi constructor(
 
     override fun hashCode(): Int = 31 * (31 * position.hashCode() + stream.hashCode()) + transport.contentHashCode()
 
-    // The transport bytes may hold reserved keys: print their size, never their decoded text (#8125).
+    // The transport is opaque bytes: its size, not its content.
     override fun toString(): String =
         "LogEntry(position=$position, stream=$stream, transport=${transport?.let { "${it.size} bytes" }})"
 
@@ -301,19 +309,15 @@ class LogEntry @InternalWowApi constructor(
 }
 
 /**
- * What an append carries for delivery, not as fact (§4): domain code and queries never
- * see it, and a migration or a replay drops it. The runtime appends it encoded ([TransportCodec]), and a backend stores
- * those bytes apart from the stream (its own column or field), never reading them.
+ * What an append carries for delivery, not as fact (§4): domain code and queries never see it, and nothing correct
+ * depends on it. A migration or a replay drops it, and so may any copy of the log: at most an open wait then times out.
+ * What a commit decides for good is in its stream, the keys it reserved and released included
+ * ([EventStreamRecord.keyChanges]). The runtime appends it encoded ([TransportCodec]), and a backend stores those
+ * bytes apart from the stream (its own column or field), never reading them.
  *
  * - [wait] is the wait context of a command whose caller waits beyond COMMITTED: the subscription named
  *   by its next hop signals the waiting node once it has handled the entry.
- * - [reservations] are the keys this attempt reserved, held already or not, and did not release again: the
- *   `reservation` subscription confirms them from the log, so a key is confirmed even when the after-append fast path
- *   never ran.
  * - [trace] is tracing context such as the W3C `traceparent`.
- * - [releases] are the keys this attempt released and did not reserve: the kernel releases them once the append
- *   commits, and the `reservation` subscription releases them again from the log, after the keys of [reservations] are
- *   confirmed, so a release is not lost to a crash after the append.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -321,19 +325,12 @@ class LogEntry @InternalWowApi constructor(
 @Poko
 class Transport @InternalWowApi constructor(
     val wait: WaitContext? = null,
-    val reservations: List<ReservationKey> = emptyList(),
     val trace: Map<String, String> = emptyMap(),
-    val releases: List<ReservationKey> = emptyList(),
 ) {
     companion object {
         /** A Transport of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        fun of(
-            wait: WaitContext? = null,
-            reservations: List<ReservationKey> = emptyList(),
-            trace: Map<String, String> = emptyMap(),
-            releases: List<ReservationKey> = emptyList(),
-        ): Transport = Transport(wait, reservations, trace, releases)
+        fun of(wait: WaitContext? = null, trace: Map<String, String> = emptyMap()): Transport = Transport(wait, trace)
     }
 }

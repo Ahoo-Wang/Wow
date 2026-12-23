@@ -12,7 +12,7 @@ The JSON examples are written by Wow itself: a test encodes each one and fails w
 
 ## Principles
 
-- **Facts, views and transport data are kept apart.** A fact, the event stream of a commit, is written once and never changed. A view, such as a state or a snapshot, is derived from facts and can be rebuilt. Transport data, such as an open wait or trace context, only helps delivery: domain code and queries never see it, and migration and replay drop it.
+- **Facts, views and transport data are kept apart.** A fact, the event stream of a commit, is written once and never changed. A view, such as a state or a snapshot, is derived from facts and can be rebuilt. Transport data, an open wait or trace context, only helps delivery, and nothing correct depends on it: domain code and queries never see it, and migration and replay drop it.
 - **Names, not classes.** Commands, events and error codes are identified by the model's stable names. Classes can be renamed or moved without affecting history.
 - **JSON on the wire.** Payloads are JSON, and their schemas are in the Manifest. Numbers keep their exact value and scale: `2.50` stays `2.50`.
 - **Every structure has a format version.** See [Format versions](#format-versions).
@@ -73,10 +73,11 @@ The event stream is the fact: the events one command produced, committed by one 
 | `causation` | The chain the command belongs to, if a saga sent it. |
 | `headers` | The request facts admission recorded, such as `app_id`. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
+| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`: each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key), and an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
-Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, reservations to confirm and to release, trace context.
+Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 
-Transport data has one form wherever it goes, the JSON object `{wait, reservations, trace, releases}` the envelope and the cluster channel embed; an absent wait, an empty list and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
+Transport data has one form wherever it goes, the JSON object `{wait, trace}` the envelope and the cluster channel embed; an absent wait and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
 
 ## State event
 

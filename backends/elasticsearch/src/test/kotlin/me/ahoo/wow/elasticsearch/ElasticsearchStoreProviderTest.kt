@@ -49,11 +49,15 @@ import kotlin.time.Duration.Companion.seconds
 class ElasticsearchStoreProviderTest {
     private val restClient: Rest5Client = Rest5Client.builder(HttpHost.create("http://localhost:1")).build()
 
-    private fun config(options: Map<String, String> = emptyMap()) = StoreConfig.of(
+    private fun config(
+        options: Map<String, String> = emptyMap(),
+        development: Boolean = false,
+    ) = StoreConfig.of(
         name = "search",
         type = ElasticsearchStoreProvider.TYPE,
         options = options,
         resources = StoreResources.of(mapOf("elasticsearch" to restClient)),
+        development = development,
     )
 
     @Test
@@ -144,6 +148,66 @@ class ElasticsearchStoreProviderTest {
         assertThrownBy<WowConfigurationException> { refresh.parse("wait_for", "refresh") }
         val store = ElasticsearchStoreProvider().open(config(mapOf(refresh.key to "immediate")))
         (store as ElasticsearchStore).refresh.assert().isEqualTo(Refresh.True)
+    }
+
+    @Test
+    fun `index creation settings default cleanly, set 0 replicas in development, and refuse invalid values`() {
+        val provider = ElasticsearchStoreProvider()
+        val shards = ElasticsearchStoreProvider.NUMBER_OF_SHARDS
+        val replicas = ElasticsearchStoreProvider.NUMBER_OF_REPLICAS
+        val refreshInterval = ElasticsearchStoreProvider.REFRESH_INTERVAL
+        provider.options.assert().contains(shards, replicas, refreshInterval)
+
+        val prodDefault = (provider.open(config()) as ElasticsearchStore).indexSettings
+        prodDefault.assert().isEqualTo(ElasticsearchIndexSettings.DEFAULT)
+        prodDefault.isEmpty.assert().isTrue()
+
+        val devDefault = (provider.open(config(development = true)) as ElasticsearchStore).indexSettings
+        devDefault.assert().isEqualTo(ElasticsearchIndexSettings(numberOfReplicas = 0))
+
+        val devExplicit = (
+            provider.open(config(mapOf(replicas.key to "2"), development = true)) as ElasticsearchStore
+            ).indexSettings
+        devExplicit.numberOfReplicas.assert().isEqualTo(2)
+
+        val configured = (
+            provider.open(
+                config(
+                    mapOf(
+                        shards.key to "3",
+                        replicas.key to "0",
+                        refreshInterval.key to "5s",
+                    ),
+                ),
+            ) as ElasticsearchStore
+            ).indexSettings
+        configured.assert().isEqualTo(
+            ElasticsearchIndexSettings(numberOfShards = 3, numberOfReplicas = 0, refreshInterval = "5s"),
+        )
+
+        val subSecond = (
+            provider.open(config(mapOf(refreshInterval.key to "500ms"))) as ElasticsearchStore
+            ).indexSettings
+        subSecond.refreshInterval.assert().isEqualTo("500ms")
+
+        val disabledRefresh = (
+            provider.open(config(mapOf(refreshInterval.key to "0s"))) as ElasticsearchStore
+            ).indexSettings
+        disabledRefresh.refreshInterval.assert().isEqualTo("-1")
+
+        listOf("0", "-1").forEach { refused ->
+            assertThrows<WowConfigurationException> {
+                provider.open(config(mapOf(shards.key to refused)))
+            }.key.assert().isEqualTo("wow.stores.search.number-of-shards")
+        }
+        assertThrows<WowConfigurationException> {
+            provider.open(config(mapOf(replicas.key to "-1")))
+        }.key.assert().isEqualTo("wow.stores.search.number-of-replicas")
+        listOf("-1s", "500us").forEach { refused ->
+            assertThrows<WowConfigurationException> {
+                provider.open(config(mapOf(refreshInterval.key to refused)))
+            }.key.assert().isEqualTo("wow.stores.search.refresh-interval")
+        }
     }
 
     @Test
