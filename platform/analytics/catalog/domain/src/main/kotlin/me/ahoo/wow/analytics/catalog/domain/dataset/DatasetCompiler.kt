@@ -427,7 +427,7 @@ object DatasetCompiler {
         is DatasetExpression.Binary -> binary(expression, dataset)
 
         is DatasetExpression.In -> {
-            val operand = expression(expression.operand, dataset)
+            val operand = operand(expression.operand, dataset)
             val values = expression.values.joinToString(", ") { expression(it, dataset) }
             if (expression.negated) {
                 keepingNull(expression.operand, "$operand NOT IN ($values)", dataset)
@@ -436,11 +436,26 @@ object DatasetCompiler {
             }
         }
 
-        is DatasetExpression.Between -> "(${expression(expression.operand, dataset)} BETWEEN " +
-            "${expression(expression.lower, dataset)} AND ${expression(expression.upper, dataset)})"
+        is DatasetExpression.Between -> "(${operand(expression.operand, dataset)} BETWEEN " +
+            "${operand(expression.lower, dataset)} AND ${operand(expression.upper, dataset)})"
 
         is DatasetExpression.IsNull ->
             "${expression(expression.operand, dataset)} ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
+    }
+
+    /**
+     * [expression] as an operand of a comparison, arithmetic, `IN` or `BETWEEN`, any of which would take part of a bare
+     * `IS NULL` or `IN` for its own operand: these two stand in parentheses there. Elsewhere they need none.
+     */
+    private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
+        val sql = expression(expression, dataset)
+        val bare = when (expression) {
+            is DatasetExpression.IsNull -> true
+            is DatasetExpression.In -> !expression.negated || !isNullable(expression.operand, dataset)
+            is DatasetExpression.Binary -> expression.asIsNull() != null
+            else -> false
+        }
+        return if (bare) "($sql)" else sql
     }
 
     /** The types a null can stand in, a state of an aggregating table's (`SimpleAggregateFunction(f, T)`) by its `T`. */
@@ -483,26 +498,14 @@ object DatasetCompiler {
      */
     private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
         val operator = expression.operator
-        nullComparison(operator, expression.left, expression.right, dataset)?.let { return it }
-        val left = expression(expression.left, dataset)
-        val right = expression(expression.right, dataset)
+        expression.asIsNull()?.let { return expression(it, dataset) }
+        // AND and OR bind looser than any form an operand has.
+        fun side(side: DatasetExpression) =
+            if (operator == "AND" || operator == "OR") expression(side, dataset) else operand(side, dataset)
+        val left = side(expression.left)
+        val right = side(expression.right)
         val sql = "($left $operator $right)"
         return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
-    }
-
-    private fun nullComparison(
-        operator: String,
-        left: DatasetExpression,
-        right: DatasetExpression,
-        dataset: BoundDataset,
-    ): String? {
-        if (operator != "=" && operator != "!=") return null
-        val target = when {
-            isNullLiteral(right) -> left
-            isNullLiteral(left) -> right
-            else -> return null
-        }
-        return "${expression(target, dataset)} ${if (operator == "=") "IS NULL" else "IS NOT NULL"}"
     }
 
     private fun keepingNotEqual(
@@ -521,9 +524,6 @@ object DatasetCompiler {
             else -> predicate
         }
     }
-
-    private fun isNullLiteral(expression: DatasetExpression): Boolean =
-        (expression as? DatasetExpression.Literal)?.kind == DatasetExpression.Literal.Kind.NULL
 
     /** [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are. */
     private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
@@ -544,7 +544,7 @@ object DatasetCompiler {
      */
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean = when (operand) {
         is DatasetExpression.Ref -> isNullable(operand, dataset)
-        is DatasetExpression.Literal -> isNullLiteral(operand)
+        is DatasetExpression.Literal -> operand.isNull
         is DatasetExpression.IsNull -> false
         is DatasetExpression.Unary -> operand.operator != "NOT" && isNullable(operand.operand, dataset)
         else -> true
