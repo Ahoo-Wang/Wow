@@ -23,16 +23,17 @@ import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 /**
  * What came of the changes, by which the rules are judged. The first row is
- * the three days before the constitution (#10305), counted by this script;
+ * the three days before the constitution (#10305), counted by this script. The
+ * lines are the net of every change but a bot's;
  * until #10362 no body said whether somebody else had read the change.
  */
 export const RESULTS = {
   heading: 'What came of it',
   head: [
-    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again |',
-    '|---|---|---|---|---|---|',
+    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again | Published main code grew by | Pages grew by |',
+    '|---|---|---|---|---|---|---|---|',
   ],
-  first: '| 2026-12-19 | 209 | - | - | 66% | 32% |',
+  first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -5,082 |',
 };
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
@@ -52,7 +53,7 @@ const answering = (before, since) => [
   'Run the search that was written down for each.',
   'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
   `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
-  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
+  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?`,
   'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
 ];
 
@@ -68,6 +69,10 @@ export const isCode = title =>
  * cancelled is not seen.
  */
 export function results(since, changes, runs) {
+  const lines = of => {
+    const sum = changes.reduce((all, change) => all + (change[of] ?? 0), 0);
+    return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
+  };
   const code = changes.filter(({ title }) => isCode(title));
   const read = code.filter(({ findings }) => findings !== undefined);
   const heads = new Map(
@@ -100,6 +105,8 @@ export function results(since, changes, runs) {
       seen.filter(commits => [...commits.values()].includes(true)),
       seen,
     ),
+    lines('grown'),
+    lines('pages'),
   ].join(' | ')} |`;
 }
 
@@ -172,6 +179,9 @@ export function patrol({
         title,
         headRefName,
         ...review({ files, body, bot: false }, version),
+        pages: files
+          .filter(file => /\.mdx?$/.test(file.filename))
+          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
         breaking: labels.some(({ name }) => name === 'breaking-change'),
         touches: pattern => files.some(file => pattern.test(file.filename)),
       };

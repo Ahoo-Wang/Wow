@@ -93,6 +93,7 @@ export function review({ files, body, bot }, version) {
     : files;
   const main = matching([MAIN], judged);
   const lines = main.reduce((sum, f) => sum + f.additions + f.deletions, 0);
+  const grown = main.reduce((sum, f) => sum + f.additions - f.deletions, 0);
   const asks = [
     [
       lines > 300 ? 'deep' : lines > 100 ? 'quick' : 'none',
@@ -190,7 +191,7 @@ export function review({ files, body, bot }, version) {
           ],
   }[verdict].join('\n');
   // `findings` is undefined when nobody else read it.
-  return { level, lines, verdict, message, findings };
+  return { level, lines, grown, verdict, message, findings };
 }
 
 /** KiB a rule file or a design page may have; the first that matches counts. */
