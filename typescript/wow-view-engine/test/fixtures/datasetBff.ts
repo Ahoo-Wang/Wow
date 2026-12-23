@@ -27,8 +27,9 @@ function json(body: unknown, status = 200): Response {
  * A federated dataset BFF over `upstreams`, each with the datasets it serves,
  * in configuration order. It answers as Wow's: the first upstream that lists a
  * name wins it, an entry's path names its upstream, `missing` names the
- * upstreams that are `down`, and none left is a 503. A dataset's one column
- * says which upstream it was described by, and a path of no upstream is a 404.
+ * upstreams that are `down`, and none left is a 503. A dataset's one column and
+ * its version say which upstream it was described by, and a path of no upstream
+ * is a 404.
  */
 export function datasetBff(upstreams: Record<string, string[]>) {
   const down = new Set<string>();
@@ -48,6 +49,7 @@ export function datasetBff(upstreams: Record<string, string[]>) {
             context,
             dataset,
             title: `${dataset} of ${upstream}`,
+            version: `sha256:${upstream}`,
             path: `/api/datasets/${upstream}/wow/dataset/${context}/${dataset}/query`,
           });
       }

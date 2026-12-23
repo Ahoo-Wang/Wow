@@ -315,7 +315,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.link.label-empty` | 链接需要一个标签。 |
 | `dashboard.links.too-many` | 链接面板最多放 {max} 个链接。 |
 | `dashboard.markdown.too-long` | 一段文字最多 {max} 个字符。 |
-| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据已经不可用了。 |
+| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据，这里现在没有提供。 |
 | `dashboard.panel.failed` | 这个面板显示的视图没能打开。 |
 | `dashboard.panel.id-duplicate` | 两个面板共用了 id {id}。 |
 | `dashboard.panel.id-empty` | 面板需要一个 id。 |
@@ -334,7 +334,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.panel.unavailable` | 这个面板显示的视图已被删除，或者你没有查看权限。 |
 | `dashboard.panel.unknown-kind` | 这种面板类型不可用。 |
 | `dashboard.panel.view-undeclared` | 「{definition}」里没有这个面板要显示的视图。 |
-| `dashboard.panel.view-unknown` | 这个面板要显示的视图在这个应用里找不到。 |
+| `dashboard.panel.view-unknown` | 这个面板显示的视图所用的数据，这里现在没有提供。 |
 | `dashboard.panels.too-many` | 一个仪表盘最多放 {max} 个面板。 |
 | `dashboard.scope.unsupported` | 仪表盘不接受外部条件：请改为锁定或隐藏它的筛选。 |
 | `dashboard.shape.invalid` | 仪表盘的这一部分不是预期的结构。 |

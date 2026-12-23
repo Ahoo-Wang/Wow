@@ -65,6 +65,16 @@ const OUTAGES: Readonly<Record<string, readonly [MessageKey, MessageKey]>> = {
     'label.panel.out.failed',
     'label.panel.way-out.maintainer',
   ],
+  // Gone, or its service only gave no listing: the engine cannot say which,
+  // and a dataset that registers brings the panel back (`retryReferences`).
+  'dashboard.panel.definition-unknown': [
+    'dashboard.panel.definition-unknown',
+    'label.panel.way-out.unserved',
+  ],
+  'dashboard.panel.view-unknown': [
+    'dashboard.panel.view-unknown',
+    'label.panel.way-out.unserved',
+  ],
   'dashboard.panel.kind-unsupported': [
     'label.panel.out.kind',
     'label.panel.way-out.maintainer',

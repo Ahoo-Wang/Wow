@@ -153,6 +153,8 @@ export const dashboardZhCN = {
   'label.panel.way-out.author':
     '请视图的所有者打开它修正，或者请这个仪表盘的维护者替换这个面板。',
   'label.panel.way-out.dashboard': '仪表盘修正之后，这个面板会重新运行。',
+  'label.panel.way-out.unserved':
+    '那份数据重新提供之后，这个面板会重新运行；一直没有的话，请联系这个仪表盘的维护者。',
   'label.panel.way-out.retry':
     '请重新加载；一直打不开的话，请联系这个仪表盘的维护者。',
   'label.panel.retry': '重新加载',
@@ -349,7 +351,7 @@ export const dashboardZhCN = {
   'dashboard.links.too-many': '链接面板最多放 {max} 个链接。',
   'dashboard.markdown.too-long': '一段文字最多 {max} 个字符。',
   'dashboard.panel.definition-unknown':
-    '这个面板里的分析所用的数据已经不可用了。',
+    '这个面板里的分析所用的数据，这里现在没有提供。',
   'dashboard.panel.failed': '这个面板显示的视图没能打开。',
   'dashboard.panel.id-duplicate': '两个面板共用了 id {id}。',
   'dashboard.panel.id-empty': '面板需要一个 id。',
@@ -358,7 +360,8 @@ export const dashboardZhCN = {
   'dashboard.panel.not-referenced':
     '这个面板显示的不是你打开着的已保存视图，没有可复制的东西。',
   'dashboard.panel.owned-invalid': '这个面板里的分析不是预期的结构。',
-  'dashboard.panel.view-unknown': '这个面板要显示的视图在这个应用里找不到。',
+  'dashboard.panel.view-unknown':
+    '这个面板显示的视图所用的数据，这里现在没有提供。',
   'dashboard.panel.view-undeclared':
     '「{definition}」里没有这个面板要显示的视图。',
   'dashboard.panel.opens-unknown':

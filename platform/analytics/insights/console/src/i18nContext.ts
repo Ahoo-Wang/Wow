@@ -66,6 +66,8 @@ export interface PortalMessages {
     readonly guideColumnsLabel: string;
     readonly countSummary: (shown: number, total: number) => string;
   };
+  /** Whose datasets a page may miss, `{services}`. */
+  readonly missingDatasets: string;
   readonly explore: {
     readonly heading: string;
     readonly subtitle: string;
@@ -84,8 +86,6 @@ export interface PortalMessages {
     readonly subtitle: string;
     readonly datasetLabel: string;
     readonly noDatasets: string;
-    /** Whose datasets the list may miss, `{services}`. */
-    readonly missingDatasets: string;
     readonly modeLabel: string;
     readonly modes: {
       readonly quickAnalysis: { readonly label: string; readonly desc: string };

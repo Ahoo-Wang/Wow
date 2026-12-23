@@ -20,40 +20,14 @@ import type { ReadOptions, WriteOptions } from '../store/ViewStore.js';
 import type { ViewDefinition } from '../model/index.js';
 import type { ViewSource } from './source.js';
 import type { ViewResource } from './viewEngineOptions.js';
-import { datasetIdOf, standingEntries } from './datasetListing.js';
+import {
+  type DatasetDirectoryEntry,
+  type DatasetDirectoryList,
+  datasetIdOf,
+  standingEntries,
+  type StandingEntry,
+} from './datasetListing.js';
 import { Generations, type Ticket } from './generations.js';
-
-/**
- * One dataset of a service's directory, named as wow-client's `DatasetEntry`
- * names it: the bounded context it lives in, its name there, and its title.
- * A directory lists only what it serves. `version` is the directory's own
- * version of the dataset where it keeps one; a refresh registers the
- * dataset again when it moves. Without one, a changed dataset is told by
- * its descriptor's version, which the engine checks on its own schedule.
- */
-export interface DatasetDirectoryEntry {
-  context: string;
-  dataset: string;
-  title?: string;
-  description?: string;
-  tags?: readonly string[];
-  version?: string;
-  /**
-   * The route it is queried by, where the directory gives one: a dataset BFF's
-   * names the upstream it is of (`{prefix}/{upstream}/wow/dataset/...`).
-   */
-  path?: string;
-}
-
-/** What a directory lists, named as wow-client's `DatasetList` names it. */
-export interface DatasetDirectoryList {
-  datasets: readonly DatasetDirectoryEntry[];
-  /**
-   * The upstreams of a dataset BFF that gave it no listing: their datasets
-   * may exist, and are not in `datasets`. Left out when the listing is whole.
-   */
-  missing?: readonly string[];
-}
 
 /** What `DatasetResources` reads: the dataset directory, and each dataset's source. */
 export interface DatasetCatalog {
@@ -157,9 +131,8 @@ export interface DatasetDuplicate {
 }
 
 /**
- * What a refresh could not read, and so may leave out: an upstream of a
- * dataset BFF that gave it no listing. Its datasets may exist; those held of
- * it are still served.
+ * An upstream of a dataset BFF that gave it no listing. Its datasets may
+ * exist; those held of it are still served.
  */
 export interface DatasetMissing {
   kind: 'upstream';
@@ -175,7 +148,10 @@ export interface DatasetRefresh {
   datasets: readonly DatasetResource[];
   /** The datasets it left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
-  /** What it could not read, for the reader to be told; empty when it read all. */
+  /**
+   * The upstreams its catalogs' listings miss, for the reader to be told. Not
+   * a catalog that could not be listed at all: `onCatalogError` hears of that.
+   */
   missing: readonly DatasetMissing[];
 }
 
@@ -213,9 +189,8 @@ const NOTHING_READ: DatasetRefresh = {
 };
 
 /** One catalog's dataset as a refresh finds it. */
-interface Listed {
-  entry: DatasetDirectoryEntry;
-  catalog: number;
+interface Listed extends StandingEntry {
+  readonly catalog: number;
 }
 
 /**
@@ -233,7 +208,8 @@ interface Listed {
  * `onDuplicate`), never dropped silently. A catalog that cannot be read
  * keeps what it served and is reported (`onCatalogError`). So does an upstream
  * a catalog's listing misses (`DatasetRefresh.missing`), and neither loses a
- * dataset to another service's of the same name meanwhile.
+ * dataset to another service's of the same name meanwhile, but one that may
+ * have stood in for that service's (`standingEntries`).
  *
  * `refresh` answers the datasets served, the duplicates it left out and what
  * it misses (`DatasetRefresh`); a host binds routes to the datasets (`bind`,
@@ -265,9 +241,7 @@ export class DatasetResources {
   /** What each dataset was registered from, so a new wording needs no describe. */
   private readonly derived = new Map<
     string,
-    {
-      entry: DatasetDirectoryEntry;
-      catalog: number;
+    Listed & {
       source: ViewSource;
       descriptor: Parameters<typeof defineDataset>[0];
     }
@@ -361,15 +335,15 @@ export class DatasetResources {
         this.options.onCatalogError?.(catalog, list.reason);
       for (const upstream of listed?.missing ?? [])
         missing.push({ kind: 'upstream', catalog, upstream });
-      const held = this.resources.filter(found => found.catalog === catalog);
-      for (const entry of standingEntries(listed, held)) {
+      const standing = standingEntries(listed, this.heldOf(catalog));
+      for (const { entry, unheard } of standing) {
         const id = datasetIdOf(entry);
         const kept = servable.get(id);
         if (kept) {
           duplicates.push({ id, entry, dropped: catalog, kept: kept.catalog });
           continue;
         }
-        servable.set(id, { entry, catalog });
+        servable.set(id, { entry, unheard, catalog });
       }
     });
     for (const duplicate of duplicates) this.options.onDuplicate?.(duplicate);
@@ -393,6 +367,16 @@ export class DatasetResources {
     const refreshed = { datasets, duplicates, missing };
     this.options.onRefreshed?.(refreshed);
     return refreshed;
+  }
+
+  /** The datasets held of one catalog, each with what `standingEntries` asks of it. */
+  private heldOf(catalog: number): (DatasetResource & StandingEntry)[] {
+    return this.resources.flatMap(found => {
+      const unheard = this.derived.get(found.id)?.unheard;
+      return unheard && found.catalog === catalog
+        ? [{ ...found, unheard }]
+        : [];
+    });
   }
 
   /** Whether `ticket`'s refresh is still the one in force: not called off, not overtaken. */
@@ -479,12 +463,16 @@ export class DatasetResources {
   ): Promise<void> {
     const { entry, catalog } = listed;
     const held = this.held.get(id);
+    const derived = this.derived.get(id);
     if (
+      derived &&
       held?.catalog === catalog &&
       JSON.stringify(held.entry) === JSON.stringify(entry) &&
       this.worded.get(id) === wordedAs(this.registeredIn(id, listed))
-    )
+    ) {
+      this.derived.set(id, { ...derived, ...listed });
       return;
+    }
     if (!held && this.engine.definitions.has(id)) return;
     try {
       const source = this.catalogs[catalog].source(entry);
@@ -492,12 +480,8 @@ export class DatasetResources {
       if (!this.inForce(options, ticket)) return;
       if (!described || described.notModified)
         throw new Error(`Dataset [${id}] does not describe itself.`);
-      this.derived.set(id, {
-        entry,
-        catalog,
-        source,
-        descriptor: described.descriptor,
-      });
+      const { descriptor } = described;
+      this.derived.set(id, { ...listed, source, descriptor });
       this.registerWorded(id);
     } catch (error) {
       this.options.onError?.(entry, error);
@@ -509,8 +493,8 @@ export class DatasetResources {
     const derived = this.derived.get(id);
     if (!derived) return;
     const { entry, catalog, source, descriptor } = derived;
-    const current = this.wordingOf(id, { entry, catalog });
-    const words = this.registeredIn(id, { entry, catalog });
+    const current = this.wordingOf(id, derived);
+    const words = this.registeredIn(id, derived);
     const title = nonBlank(entry.title) ?? entry.dataset;
     const definition = defineDataset(descriptor, {
       id,

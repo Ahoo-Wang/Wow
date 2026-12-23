@@ -128,7 +128,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 478 — with its kind and th
 | `DatasetDirectoryList` | interface | What a directory lists, named as wow-client's `DatasetList` names it. | — |
 | `DatasetDuplicate` | interface | A dataset a catalog listed under an id an earlier catalog serves: left out, the earlier one's kept. | — |
 | `DatasetFieldSpec` | interface | One field of a dataset: what `FieldSpec` says of it, and its place. | — |
-| `DatasetMissing` | interface | What a refresh could not read, and so may leave out: an upstream of a dataset BFF that gave it no listing. | — |
+| `DatasetMissing` | interface | An upstream of a dataset BFF that gave it no listing. | — |
 | `DatasetOverrides` | type | What a host may say over a dataset's derived definition; see `DatasetCatalog.overrides`. | — |
 | `DatasetRefresh` | interface | What one `DatasetResources.refresh` found. | — |
 | `DatasetRegistrar` | interface | The part of an engine `DatasetResources` drives (`ViewEngine` is one). | — |

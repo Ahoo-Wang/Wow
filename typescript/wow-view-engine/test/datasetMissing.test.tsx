@@ -17,9 +17,11 @@
  * its names reach the screen, and nothing of it is "not found".
  */
 
+import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type DashboardPanel,
   type DataViewDefinition,
   defaultRecordConfig,
   listDatasetsCached,
@@ -35,9 +37,16 @@ import {
   createWowViewApp,
   DatasetPlaza,
   DatasetWorkbench,
+  EmbeddedDashboard,
   type WowViewApp,
 } from '../src/ui/index.js';
-import { nextTask } from './fixtures.js';
+import {
+  analysisConfig,
+  dashboardConfig,
+  nextTask,
+  overviewDefinition,
+  savedInstance,
+} from './fixtures.js';
 import { datasetBff } from './fixtures/datasetBff.js';
 
 afterEach(cleanup);
@@ -97,17 +106,36 @@ describe('a dataset held from an upstream the listing misses', () => {
     expect(app.engine.definitions.has('shop.carts')).toBe(false);
   });
 
-  it('gives its name back to the upstream listed first, once that one lists', async () => {
+  it.each([
+    ['whatever else lists', []],
+    ['and it goes down itself, as in a rolling restart', ['catalog']],
+  ])(
+    'gives its name back to the upstream listed first, once that one lists %s',
+    async (_when, down) => {
+      const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+      bff.down.add('ordering');
+      const app = appOf(bff);
+      await app.refreshDatasets();
+      expect(columnOf(app)).toBe('catalog_column');
+
+      bff.down.clear();
+      for (const upstream of down) bff.down.add(upstream);
+      await app.refreshDatasets();
+      expect(columnOf(app)).toBe('ordering_column');
+      expect(await queried(app, bff)).toEqual([`POST ${at('ordering')}`]);
+    },
+  );
+
+  it('stays once both have listed, though the other was down in between', async () => {
     const bff = datasetBff({ ordering: [ID], catalog: [ID] });
-    bff.down.add('ordering');
     const app = appOf(bff);
     await app.refreshDatasets();
-    expect(columnOf(app)).toBe('catalog_column');
-
+    bff.down.add('catalog');
+    await app.refreshDatasets();
     bff.down.clear();
+    bff.down.add('ordering');
     await app.refreshDatasets();
     expect(columnOf(app)).toBe('ordering_column');
-    expect(await queried(app, bff)).toEqual([`POST ${at('ordering')}`]);
   });
 
   it('stays when no upstream lists at all, and the refresh fails', async () => {
@@ -201,6 +229,67 @@ describe('the screen over a listing that misses an upstream', () => {
       missing: ['ordering'],
     });
   });
+});
+
+describe('a dashboard over a dataset of an upstream the listing misses', () => {
+  it.each([
+    [
+      'an analysis the board owns',
+      {
+        owned: {
+          definitionId: ID,
+          config: analysisConfig({
+            groups: [],
+            metrics: [{ alias: 'orders', type: AggregationMetricType.COUNT }],
+          }),
+        },
+      },
+    ],
+    ['a view the dataset declares', { instanceId: `system:${ID}:detail` }],
+  ])(
+    'does not say that %s is gone, and runs it once listed',
+    async (_what, shows) => {
+      const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+      bff.down.add('ordering');
+      const board = savedInstance({
+        id: 'board',
+        definitionId: 'overview',
+        config: dashboardConfig({
+          panels: [
+            {
+              id: 'orders',
+              kind: 'view',
+              bindings: [],
+              layout: { x: 0, y: 0, w: 12, h: 4 },
+              ...shows,
+            } as DashboardPanel,
+          ],
+        }),
+      });
+      const app = createWowViewApp({
+        fetcher: bff.fetcher,
+        datasets: true,
+        resources: [{ definition: overviewDefinition() }],
+        store: { kind: 'ephemeral', seed: [board] },
+      });
+      await app.ready();
+      render(<EmbeddedDashboard engine={app.engine} instanceId="board" />);
+      const out = () =>
+        document.querySelector('[data-slot="panel-unavailable"]');
+      await waitFor(() =>
+        expect(out()?.textContent).toMatch(
+          /reads is not served here now\.This panel runs again once that data is served\./,
+        ),
+      );
+
+      bff.down.clear();
+      await act(() => app.refreshDatasets());
+      await waitFor(() => expect(out()).toBeNull());
+      await waitFor(() =>
+        expect(bff.requests).toContain(`POST ${at('ordering')}`),
+      );
+    },
+  );
 });
 
 describe('the directory shared by the widgets of a page', () => {

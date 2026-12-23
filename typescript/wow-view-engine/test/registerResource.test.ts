@@ -261,6 +261,25 @@ describe('DatasetResources', () => {
     expect(engine.definitions.has('analytics.returns')).toBe(false);
   });
 
+  it('fails on an answer that is no listing, and keeps what it serves', async () => {
+    const engine = engineOf();
+    const listed = { datasets: [entry('order_wide', 'sha256:1')] };
+    const list = vi.fn<DatasetCatalog['list']>(() => Promise.resolve(listed));
+    const datasets = new DatasetResources(engine, {
+      catalogs: {
+        list,
+        source: () => sourceOf(descriptor('city', 'sha256:1')),
+      },
+    });
+    await datasets.refresh();
+
+    // A host built without a type check: the bare list `list` once answered.
+    list.mockResolvedValue(listed.datasets as never);
+    await expect(datasets.refresh()).rejects.toThrow(TypeError);
+    expect(datasets.resources.map(({ id }) => id)).toEqual([ID]);
+    expect(engine.definitions.has(ID)).toBe(true);
+  });
+
   it('forgets one caller’s datasets and wording for the next, what is on its way included', async () => {
     const engine = engineOf();
     const { catalog } = catalogOf({

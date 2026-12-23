@@ -117,17 +117,14 @@ export class PanelReferenceLoads {
   }
 
   /**
-   * Asks again for every reference whose load failed (`failure`) — narrowed to
-   * `only` when given so panels already removed from the board are not retried
-   * on every refresh (#9134) — and says whether any retry was started.
+   * Asks again for every reference whose load failed (`failure`) and that a
+   * panel of `boards` still names — one of a panel removed is not retried on
+   * every refresh (#9134) — and says whether any retry was started.
    */
-  retryFailed(only?: ReadonlySet<string>): boolean {
-    const failed = [...this.failures.keys()].filter(
-      id => only === undefined || only.has(id),
-    );
-    let retried = false;
-    for (const id of failed) if (this.retry(id)) retried = true;
-    return retried;
+  retryFailed(boards: readonly DashboardViewConfig[]): boolean {
+    const named = new Set(boards.flatMap(panelsOf).map(referencedInstance));
+    const failed = [...this.failures.keys()].filter(id => named.has(id));
+    return failed.filter(id => this.retry(id)).length > 0;
   }
 
   /**

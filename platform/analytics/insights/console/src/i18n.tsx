@@ -76,6 +76,7 @@ const ZH_MESSAGES: PortalMessages = {
     guideColumnsLabel: "主要字段",
     countSummary: (shown, total) => `共展示 ${shown} / ${total} 个数据视图`,
   },
+  missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
   explore: {
     heading: "分析探索",
     subtitle: "自由筛选、切换图表与明细、下钻记录详情并保存常用分析视图。",
@@ -94,7 +95,6 @@ const ZH_MESSAGES: PortalMessages = {
     subtitle: "挑选任意数据视图，生成可复用的页面嵌入代码并实时预览交互效果。",
     datasetLabel: "选择数据视图",
     noDatasets: "请先确保数据广场中存在可用数据视图。",
-    missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
     modeLabel: "嵌入方式",
     modes: {
       quickAnalysis: {
@@ -181,6 +181,7 @@ const EN_MESSAGES: PortalMessages = {
     guideColumnsLabel: "Fields",
     countSummary: (shown, total) => `Showing ${shown} of ${total} datasets`,
   },
+  missingDatasets: "Datasets may be missing here: {services} gave no listing.",
   explore: {
     heading: "Analysis Explorer",
     subtitle:
@@ -203,8 +204,6 @@ const EN_MESSAGES: PortalMessages = {
       "Pick any dataset, copy a ready-to-use React embed snippet, and preview the live interactive widget.",
     datasetLabel: "Dataset",
     noDatasets: "Connect at least one dataset to generate embed snippets.",
-    missingDatasets:
-      "Datasets may be missing here: {services} gave no listing.",
     modeLabel: "Embed Mode",
     modes: {
       quickAnalysis: {

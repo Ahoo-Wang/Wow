@@ -2022,6 +2022,7 @@ const enCatalogue: {
     'label.panel.way-out.widen': string;
     'label.panel.way-out.author': string;
     'label.panel.way-out.dashboard': string;
+    'label.panel.way-out.unserved': string;
     'label.panel.way-out.retry': string;
     'label.panel.retry': string;
     'label.panel.finding': string;

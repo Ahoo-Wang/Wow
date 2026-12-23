@@ -14,10 +14,10 @@
 import { DatasetClient, type WowClientOptions } from '@ahoo-wang/wow-client';
 import type { Issue, RuntimeLimits, ViewInstance } from '../../model/index.js';
 import type { FieldKindRegistry } from '../../filter/index.js';
+import type { DatasetDirectoryEntry } from '../../runtime/datasetListing.js';
 import {
   DatasetResources,
   type DatasetCatalog,
-  type DatasetDirectoryEntry,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetResource,

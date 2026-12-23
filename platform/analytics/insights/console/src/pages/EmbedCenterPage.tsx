@@ -19,6 +19,7 @@ import { ArrowUpRightIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useInsights } from "@/app/insightsStore.ts";
+import { MissingDatasets } from "@/app/MissingDatasets.tsx";
 import { useI18n } from "@/i18nContext.ts";
 import {
   generateEmbedSnippet,
@@ -39,8 +40,7 @@ const HEIGHT_PRESETS = [360, 480, 620] as const;
 
 export function EmbedCenterPage() {
   const { locale, messages, engineMessages } = useI18n();
-  const { services, datasetsState, datasetCards, rolePreset, colorMode } =
-    useInsights();
+  const { services, datasetCards, rolePreset, colorMode } = useInsights();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const requestedDataset = searchParams.get("dataset");
@@ -105,17 +105,7 @@ export function EmbedCenterPage() {
         </p>
       </div>
 
-      {datasetsState.missing.length > 0 && (
-        <p
-          role="alert"
-          className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground"
-        >
-          {messages.embed.missingDatasets.replace(
-            "{services}",
-            datasetsState.missing.map(({ upstream }) => upstream).join(", "),
-          )}
-        </p>
-      )}
+      <MissingDatasets />
 
       {!selectedCard ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground">

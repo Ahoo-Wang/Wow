@@ -399,7 +399,7 @@ describe("Wow Insights Portal", () => {
     }
   });
 
-  it("names a service that gave no listing, on each page that lists the datasets", async () => {
+  it("names a service that gave no listing, on each page over the datasets", async () => {
     const user = userEvent.setup();
     let down = true;
     const { services } = renderPortal({
@@ -426,8 +426,11 @@ describe("Wow Insights Portal", () => {
       const said = "Datasets may be missing here: warehouse gave no listing.";
       expect((await screen.findByRole("alert")).textContent).toBe(said);
       expect(screen.getByText("订单销售宽表")).toBeTruthy();
-      await user.click(screen.getByRole("link", { name: "Embed Center" }));
-      expect(await screen.findByText(said)).toBeTruthy();
+      for (const page of ["Embed Center", "Dashboard Space"]) {
+        await user.click(screen.getByRole("link", { name: page }));
+        await screen.findByRole("heading", { name: page });
+        expect(await screen.findByText(said)).toBeTruthy();
+      }
       await user.click(screen.getByRole("link", { name: "Data Plaza" }));
 
       down = false;

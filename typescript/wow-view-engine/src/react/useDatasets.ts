@@ -32,8 +32,8 @@ export interface DatasetsState {
   /** The datasets the last read left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
   /**
-   * What the last read could not list: datasets of theirs may exist, so a
-   * screen says so beside `datasets`. Empty when it read all.
+   * The upstreams the last read's listings miss (`DatasetRefresh.missing`):
+   * datasets of theirs may exist, so a screen says so beside `datasets`.
    */
   missing: readonly DatasetMissing[];
   /**

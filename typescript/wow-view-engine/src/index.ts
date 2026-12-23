@@ -433,11 +433,13 @@ export {
   probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
 } from './runtime/viewStoreCapabilities.js';
+export type {
+  DatasetDirectoryEntry,
+  DatasetDirectoryList,
+} from './runtime/datasetListing.js';
 export {
   type DatasetCatalog,
   type DatasetDuplicate,
-  type DatasetDirectoryEntry,
-  type DatasetDirectoryList,
   type DatasetMissing,
   type DatasetOverrides,
   type DatasetRefresh,
