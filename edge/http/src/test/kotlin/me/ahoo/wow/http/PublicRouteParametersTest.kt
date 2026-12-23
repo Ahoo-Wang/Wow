@@ -174,32 +174,41 @@ class PublicRouteParametersTest {
     }
 
     /**
-     * A target the caller may not name: a route that reads `Wow-Scope` refuses it, and one that answers 200 as without
-     * the header has dropped it, which only a route whose answer is the same in every scope may do.
+     * A target the caller may not name, one tenant or every one: a route that reads `Wow-Scope` refuses it, and one that
+     * answers 200 as without the header has dropped it, which only a route whose answer is the same in every scope may
+     * do. Several tenants are a query's alone to name: any other route that reads the header refuses them as malformed.
      */
     @Test
     fun `every public route should read a Wow-Scope that parses, refuse it, or be one the reference names`() {
-        val answers = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
-            .filterNot { (_, route) -> route.second.endsWith("/**") }
-            .map { (routes, route) ->
-                val answer = send(routes, route, "", mapOf(WowHeaders.SCOPE to "tenant=\"elsewhere\""))
-                Triple(route, answer, answer.status == 200 && send(routes, route, "").told() == answer.told())
+        listOf("tenant=\"elsewhere\"", "tenant=*").forEach { scope ->
+            val answers = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+                .filterNot { (_, route) -> route.second.endsWith("/**") }
+                .map { (routes, route) ->
+                    val answer = send(routes, route, "", mapOf(WowHeaders.SCOPE to scope))
+                    Triple(route, answer, answer.status == 200 && send(routes, route, "").told() == answer.told())
+                }
+            val dropped = answers.filter { (_, _, same) -> same }.map { (route, _, _) -> route }.toSet()
+            dropped.assert().describedAs(scope).containsExactlyInAnyOrder(
+                HttpMethod.GET to "/$CONTEXT/cart/snapshot/query",
+                HttpMethod.GET to "/$CONTEXT/cart/events/query",
+                HttpMethod.GET to WowPaths.MANIFEST,
+                HttpMethod.GET to WowPaths.OPENAPI,
+            )
+            // Refused as a target its caller may not name, or as malformed: on an operator's route whatever it names.
+            val otherwise = answers.filterNot { (_, _, same) -> same }.mapNotNull { (route, answer, _) ->
+                val (_, path) = route
+                val several = scope == "tenant=*" && !path.startsWith(WowPaths.DATASETS) && !path.endsWith("/query")
+                val expected = when {
+                    // Nobody may send the operational command here, which is told before its headers are read.
+                    path.endsWith("/wow.snapshot.rebuild-snapshot") -> 403 to FrameworkCodes.AUTH_FORBIDDEN
+                    several || path.startsWith("/wow/ops/") -> 400 to FrameworkCodes.REQUEST_MALFORMED
+                    else -> 403 to FrameworkCodes.AUTH_FORBIDDEN
+                }
+                val answered = answer.status to answer.body?.get("code")?.asString()
+                "$scope on ${route.first} $path: $answered".takeUnless { answered == expected }
             }
-        val dropped = answers.filter { (_, _, same) -> same }.map { (route, _, _) -> route }.toSet()
-        dropped.assert().containsExactlyInAnyOrder(
-            HttpMethod.GET to "/$CONTEXT/cart/snapshot/query",
-            HttpMethod.GET to "/$CONTEXT/cart/events/query",
-            HttpMethod.GET to WowPaths.MANIFEST,
-            HttpMethod.GET to WowPaths.OPENAPI,
-        )
-        // Refused as a target its caller may not name, or, on an operator's route, whatever it names.
-        val otherwise = answers.filterNot { (_, _, same) -> same }.mapNotNull { (route, answer, _) ->
-            val operators = route.second.startsWith("/wow/ops/")
-            val expected = if (operators) 400 to FrameworkCodes.REQUEST_MALFORMED else 403 to FrameworkCodes.AUTH_FORBIDDEN
-            val answered = answer.status to answer.body?.get("code")?.asString()
-            "${route.first} ${route.second}: $answered".takeUnless { answered == expected }
+            otherwise.assert().isEmpty()
         }
-        otherwise.assert().isEmpty()
     }
 
     /** The members a route takes are those its operation lists, and it refuses any other before it does anything. */

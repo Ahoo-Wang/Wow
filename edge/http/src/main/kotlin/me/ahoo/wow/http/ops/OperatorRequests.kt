@@ -31,9 +31,10 @@ import tools.jackson.databind.JsonNode
 
 /**
  * What every operator's route reads of its request: the caller [authenticator] resolves, and the members of its JSON
- * body. An operator's action runs as it was asked or not at all, so what a route does not take is refused before it
- * authorizes or does anything, never dropped: a misspelt filter would run a job for every aggregate (#10441), and a
- * tenant named in `Wow-Scope`, which these routes take in the body, would run it for every tenant (#10442).
+ * body. An action runs as its body asks or not at all, so a member the route does not take is refused before it
+ * authorizes or does anything, and so is a `Wow-Scope`: a misspelt filter would run a job for every aggregate (#10441),
+ * and a tenant named in the header, which these routes take in the body, would run it for every tenant (#10442). The
+ * headers of a command (`Wow-Request-Id`, `Wow-Wait`, `If-Match`) are neither read nor refused here.
  */
 internal class OperatorRequests(
     private val authenticator: Authenticator,
