@@ -354,7 +354,7 @@ export async function validateAndResolveCommand(
       message: issues.join(' '),
       details: { issues },
       hints: [
-        `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact numbers (int64/bigint/decimal, or an integer without a format), whose digits are passed as strings.`,
+        `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact numbers (int64/bigint/decimal, or an integer without a format where no text may stand too), whose digits are passed as strings.`,
       ],
     };
   }

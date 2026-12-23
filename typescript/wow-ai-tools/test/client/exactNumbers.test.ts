@@ -130,6 +130,7 @@ const MANIFEST = {
         bare: { type: 'integer' },
         bareOrText: { type: ['string', 'integer'] },
         bareFirst: { anyOf: [{ type: 'integer' }, TEXT] },
+        bareOrAny: { type: ['string', 'number', 'integer'] },
         // An unsigned number of 64 bits, its bound as the tools read it.
         share: {
           type: 'integer',
@@ -283,6 +284,11 @@ describe.each([
       '{"bareFirst":"42"}',
     ],
     [
+      'a fraction where any number and a text may stand',
+      { bareOrAny: 1.5 },
+      '{"bareOrAny":1.5}',
+    ],
+    [
       'the largest number its bound allows',
       { share: '18446744073709551615' },
       '{"share":18446744073709551615}',
@@ -336,12 +342,31 @@ describe.each([
     },
   );
 
-  it('says of a fraction of an integer that it is of the wrong type, and no more', async () => {
-    const { precheck } = await send({ count: 1.5 });
-    expect(precheck.reason).toMatch(
+  it.each<[string, ToolJsonObject, RegExp]>([
+    [
+      'count',
+      { count: 1.5 },
       /^Field "count" has invalid type; expected integer( \| null)?\.$/,
-    );
-  });
+    ],
+    [
+      'bareOrText',
+      { bareOrText: 1.5 },
+      /^Field "bareOrText" has invalid type; expected string \| integer\.$/,
+    ],
+    // A command says first that it is neither of the two.
+    [
+      'bareFirst',
+      { bareFirst: 1.5 },
+      /Field "bareFirst" has invalid type; expected integer\.$/,
+    ],
+  ])(
+    'says of a fraction of the integer %s that it is of the wrong type, and no more',
+    async (_path, body, why) => {
+      const { precheck, request } = await send(body);
+      expect(precheck.reason).toMatch(why);
+      expect(request).toBeUndefined();
+    },
+  );
 
   it("takes the host's own marks beside the Manifest's, but not against it", async () => {
     const host = (marks: object) =>
@@ -483,7 +508,9 @@ it('names an integer without a format among the numbers to pass as text, where n
 
   const { output } = await pay({ bare: Number(WIDE) });
   expect(output.hints).toEqual([
-    expect.stringContaining('or an integer without a format'),
+    expect.stringContaining(
+      'or an integer without a format where no text may stand too',
+    ),
   ]);
   const body = (name: Tool) =>
     (
@@ -493,7 +520,9 @@ it('names an integer without a format among the numbers to pass as text, where n
       >
     ).body.description;
   for (const name of ['wow_command_execute', 'wow_service_route'] as const)
-    expect(body(name)).toContain('or integer without a format');
+    expect(body(name)).toContain(
+      'or integer without a format where no text may stand too',
+    );
 });
 
 it('shows the bound of a Manifest it reads with every digit', async () => {

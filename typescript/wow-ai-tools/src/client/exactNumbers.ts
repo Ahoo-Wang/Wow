@@ -79,6 +79,11 @@ export function takesDigits(part: SchemaPart, text: boolean): boolean {
   return isExact(part) || (!text && isBare(part));
 }
 
+/** Those of `parts` that digits given as text stand for a number of ({@link takesDigits}). */
+function digitsOf(parts: readonly SchemaPart[], text: boolean): SchemaPart[] {
+  return parts.filter(part => takesDigits(part, text));
+}
+
 function readsText(parts: readonly SchemaPart[]): boolean {
   return parts.some(part => typesOf(part).includes('string'));
 }
@@ -117,13 +122,10 @@ function walk(
   const parts = schemas.flatMap(schema =>
     reader.partsAt(value, schema, spelled(place)),
   );
-  const exact = () => {
-    const text = mayBe(['string'], schemas, reader.defs);
-    return parts.filter(part => takesDigits(part, text));
-  };
+  const text = () => mayBe(['string'], schemas, reader.defs);
   if (typeof value === 'string') {
     if (
-      exact()
+      digitsOf(parts, text())
         .flatMap(typesOf)
         .some(type => isNumberText(value, type))
     )
@@ -135,7 +137,7 @@ function walk(
       found.texts.push(place);
   } else if (typeof value === 'number') {
     const path = spelled(place);
-    const why = exactIssue(value, exact(), path);
+    const why = exactIssue(value, parts, path, text());
     if (why !== undefined) found.rounded.set(path, why);
     else if (isWide(value) && !schemas.includes(false)) {
       const what = saysNothing(parts)
@@ -329,19 +331,24 @@ function isWide(value: number): boolean {
 /**
  * Why the JSON number `value` at `path` is not sent where `parts` read an
  * exact one, unless it is a whole number a double holds. A fraction of an
- * integer has lost nothing: it is of the wrong type, as `schemaIssues` says.
+ * integer has lost nothing: it is of the wrong type, as `schemaIssues` says,
+ * also where a text may stand too (`text`). Only for what {@link takesDigits}
+ * there are digits the advice.
  */
 function exactIssue(
   value: number,
   parts: readonly SchemaPart[],
   path: string,
+  text = false,
 ): string | undefined {
-  const wide = parts.filter(part => isExact(part) || isBare(part));
-  if (wide.length === 0 || Number.isSafeInteger(value)) return undefined;
-  return (
-    wide.map(part => kindIssue(value, part, path)).find(Boolean) ??
-    roundedIssue(path, !wide.flatMap(typesOf).includes('number'))
-  );
+  if (Number.isSafeInteger(value)) return undefined;
+  const kind = digitsOf(parts, false)
+    .map(part => kindIssue(value, part, path))
+    .find(Boolean);
+  const wide = digitsOf(parts, text);
+  return kind !== undefined || wide.length === 0
+    ? kind
+    : roundedIssue(path, !wide.flatMap(typesOf).includes('number'));
 }
 
 /**
