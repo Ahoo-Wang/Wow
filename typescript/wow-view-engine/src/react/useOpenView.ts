@@ -89,7 +89,8 @@ export function retryableOpen(issue: Issue | null): boolean {
     issue.code === 'view.open.failed' ||
     issue.code === 'view.open.failed.unavailable' ||
     issue.code === 'view.open.failed.unavailable.server' ||
-    issue.code === 'runtime.dataset.unavailable'
+    issue.code === 'runtime.dataset.unavailable' ||
+    issue.code === 'view.definition.unlisted'
   );
 }
 

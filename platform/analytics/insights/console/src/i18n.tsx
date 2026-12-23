@@ -94,6 +94,7 @@ const ZH_MESSAGES: PortalMessages = {
     subtitle: "挑选任意数据视图，生成可复用的页面嵌入代码并实时预览交互效果。",
     datasetLabel: "选择数据视图",
     noDatasets: "请先确保数据广场中存在可用数据视图。",
+    missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
     modeLabel: "嵌入方式",
     modes: {
       quickAnalysis: {
@@ -202,6 +203,8 @@ const EN_MESSAGES: PortalMessages = {
       "Pick any dataset, copy a ready-to-use React embed snippet, and preview the live interactive widget.",
     datasetLabel: "Dataset",
     noDatasets: "Connect at least one dataset to generate embed snippets.",
+    missingDatasets:
+      "Datasets may be missing here: {services} gave no listing.",
     modeLabel: "Embed Mode",
     modes: {
       quickAnalysis: {

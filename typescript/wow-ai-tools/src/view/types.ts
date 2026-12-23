@@ -540,13 +540,20 @@ export interface HostDatasetSummary {
   readonly description?: string;
 }
 
+/** The datasets a host serves, exposed by host context for catalog discovery. */
+export interface HostDatasetList {
+  readonly datasets: readonly HostDatasetSummary[];
+  /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */
+  readonly missing?: readonly string[];
+}
+
 /** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. */
 export interface ToolHostContext {
   readonly engine?: ViewEngine;
   readonly router?: ViewRouter;
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   readonly commandFormOpener?: CommandFormOpener;
-  readonly listDatasets?: () => Promise<readonly HostDatasetSummary[]>;
+  readonly listDatasets?: () => Promise<HostDatasetList>;
 }
 
 /** Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). */

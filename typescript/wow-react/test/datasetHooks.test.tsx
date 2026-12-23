@@ -158,6 +158,20 @@ describe('useDatasets', () => {
     expect(lastRequest(server)?.headers.get('If-None-Match')).toBeNull();
   });
 
+  it('names the upstreams a listing misses, until a reload reads it whole', async () => {
+    let missing: string[] | undefined = ['ordering'];
+    const server = fakeServer(() => json({ datasets: [ORDER_ENTRY], missing }));
+    const client = new DatasetClient({ fetcher: server.fetcher });
+    const { result } = renderHook(() => useDatasets(client));
+    expect(result.current.missing).toEqual([]);
+    await waitFor(() => expect(result.current.missing).toEqual(['ordering']));
+    expect(result.current.datasets).toEqual([ORDER_ENTRY]);
+
+    missing = undefined;
+    await act(() => result.current.reload());
+    expect(result.current.missing).toEqual([]);
+  });
+
   it('skips fetch when client is null or enabled is false and reports WowProblemError on failure', async () => {
     const server = fakeServer(() =>
       problem(FrameworkErrorCodes.AUTH_FORBIDDEN, 'Denied', 403),

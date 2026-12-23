@@ -261,6 +261,9 @@ export const viewMessages = {
   'view.definition.invalid':
     'The {id} definition has {issues} problem(s) and cannot be opened.',
   'view.definition.not-found': 'No definition named {id}.',
+  // A dataset not listed while the listing misses services: not "not found".
+  'view.definition.unlisted':
+    'No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs.',
   // 设为共享／设为个人 (D18 item 10): a move that did not land, one refused
   // before sending, a store that has no such move, and a store that refused
   // it — with its reason, which names the shared boards showing the view.

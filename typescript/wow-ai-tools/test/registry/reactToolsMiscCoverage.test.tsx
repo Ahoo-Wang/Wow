@@ -553,6 +553,7 @@ describe('ViewHost, DatasetWorkbench, EmbeddedDashboard, EmbeddedView, and Recor
               },
             ],
             duplicates: [],
+            missing: [],
             status: 'success',
             error: null,
             refresh: () => {},
@@ -563,18 +564,20 @@ describe('ViewHost, DatasetWorkbench, EmbeddedDashboard, EmbeddedView, and Recor
     );
 
     const listed = await dsRegistry.getHostContext().listDatasets?.();
-    expect(listed).toEqual([
-      {
-        id: 'orders',
-        title: 'Orders',
-        tags: ['core'],
-        description: 'All customer orders',
-      },
-      {
-        id: 'bare-ds',
-        title: 'bare-ds',
-      },
-    ]);
+    expect(listed).toEqual({
+      datasets: [
+        {
+          id: 'orders',
+          title: 'Orders',
+          tags: ['core'],
+          description: 'All customer orders',
+        },
+        {
+          id: 'bare-ds',
+          title: 'bare-ds',
+        },
+      ],
+    });
 
     engine.dispose();
   });

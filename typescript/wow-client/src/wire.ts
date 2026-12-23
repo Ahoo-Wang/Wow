@@ -528,10 +528,18 @@ export interface DatasetEntry {
 }
 
 /**
- * What `GET /wow/dataset` answers: the datasets the caller sees.
+ * What `GET /wow/dataset` answers: the datasets the caller sees, and whose
+ * are missing among them.
  */
 export interface DatasetList {
   readonly datasets: readonly DatasetEntry[];
+  /**
+   * The upstreams of a federated dataset BFF that gave it no listing, by their
+   * names there: their datasets may exist, and are not in `datasets`. Absent
+   * when the listing is whole, as a service's own always is. An upstream that
+   * refused the caller is not named.
+   */
+  readonly missing?: readonly string[];
 }
 
 /**

@@ -399,6 +399,69 @@ describe("Wow Insights Portal", () => {
     }
   });
 
+  it("names a service that gave no listing, on each page that lists the datasets", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      directory: () =>
+        down
+          ? jsonResponse({
+              datasets: [
+                {
+                  name: "orders.sales_summary",
+                  context: "orders",
+                  dataset: "sales_summary",
+                  title: "订单销售宽表",
+                  path: "/api/datasets/orders/sales_summary/query",
+                },
+              ],
+              missing: ["warehouse"],
+            })
+          : null,
+    });
+
+    try {
+      const said = "Datasets may be missing here: warehouse gave no listing.";
+      expect((await screen.findByRole("alert")).textContent).toBe(said);
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+      await user.click(screen.getByRole("link", { name: "Embed Center" }));
+      expect(await screen.findByText(said)).toBeTruthy();
+      await user.click(screen.getByRole("link", { name: "Data Plaza" }));
+
+      down = false;
+      await user.click(
+        await screen.findByRole("button", { name: "Read the datasets again" }),
+      );
+      await waitFor(() => {
+        expect(screen.getByText("库存健康视图")).toBeTruthy();
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("says that a read failed after the first, over the datasets it had", async () => {
+    let reads = 0;
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      directory: () =>
+        ++reads === 1 ? null : jsonResponse({ title: "Bad Gateway" }, 502),
+    });
+
+    try {
+      const said = (await screen.findByRole("alert")).textContent;
+      expect(said).toContain("could not be read: ");
+      expect(said).not.toContain("{reason}");
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+    } finally {
+      services.dispose();
+    }
+  });
+
   it("navigates across Analysis Explorer, Dashboard Space (local fallback), and Embed Center", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn(async () => undefined);

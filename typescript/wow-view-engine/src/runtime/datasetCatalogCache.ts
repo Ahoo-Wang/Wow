@@ -27,6 +27,31 @@ export interface CachedDatasetEntry {
   readonly path: string;
 }
 
+/** The dataset directory as the widgets of a page share it (`listDatasetsCached`). */
+export interface CachedDatasetList {
+  readonly datasets: readonly CachedDatasetEntry[];
+  /**
+   * The upstreams of a dataset BFF that gave it no listing: their datasets may
+   * exist, and are not in `datasets`. Empty when the listing is whole.
+   */
+  readonly missing: readonly string[];
+}
+
+/**
+ * A dataset the directory does not list while it misses the upstreams
+ * `missing`: it may be one of theirs, so it is not told of as not found.
+ */
+export class DatasetUnlistedError extends Error {
+  constructor(
+    readonly dataset: string,
+    readonly missing: readonly string[],
+  ) {
+    super(
+      `Dataset [${dataset}] is not listed, but ${missing.join(', ')} gave no listing: it may be one of theirs.`,
+    );
+  }
+}
+
 /**
  * Fetcher-scoped directory cache (`GET /wow/dataset`): multiple embedded
  * widgets on one page sharing a `Fetcher` resolve authoritative `DatasetEntry`
@@ -34,7 +59,7 @@ export interface CachedDatasetEntry {
  */
 const DIRECTORY_CACHE = new WeakMap<
   object,
-  Map<string, SharedRead<readonly CachedDatasetEntry[]>>
+  Map<string, SharedRead<CachedDatasetList>>
 >();
 
 function cacheKey(
@@ -47,8 +72,9 @@ function cacheKey(
 /**
  * Lists dataset directory entries through a fetcher-scoped cache so sibling
  * `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset`
- * lookup. A lookup that failed, or that every caller gave up, is let go so
- * the next one asks again; one caller's `signal` ends its own wait alone.
+ * lookup. A lookup that failed, that misses an upstream, or that every caller
+ * gave up is let go so the next one asks again; one caller's `signal` ends its
+ * own wait alone.
  */
 export function listDatasetsCached(
   fetcher: HttpFetcherLike,
@@ -58,7 +84,7 @@ export function listDatasetsCached(
     signal?: AbortSignal;
     force?: boolean;
   } = {},
-): Promise<readonly CachedDatasetEntry[]> {
+): Promise<CachedDatasetList> {
   const key = cacheKey(options.basePath, options.tag);
   let bucket = DIRECTORY_CACHE.get(fetcher);
   if (!bucket) {
@@ -79,18 +105,19 @@ export function listDatasetsCached(
   const letGo = () => {
     if (bucket.get(key) === pending) bucket.delete(key);
   };
-  const pending: SharedRead<readonly CachedDatasetEntry[]> = sharedRead(
-    async signal => {
-      try {
-        const result = await client.list({ ...requestOptions, signal });
-        return result.datasets;
-      } catch (error) {
-        letGo();
-        throw error;
-      }
-    },
-    letGo,
-  );
+  const pending: SharedRead<CachedDatasetList> = sharedRead(async signal => {
+    try {
+      const { datasets, missing = [] } = await client.list({
+        ...requestOptions,
+        signal,
+      });
+      if (missing.length > 0) letGo();
+      return { datasets, missing };
+    } catch (error) {
+      letGo();
+      throw error;
+    }
+  }, letGo);
   bucket.set(key, pending);
   return pending.join(options.signal);
 }
@@ -99,7 +126,9 @@ export function listDatasetsCached(
  * Resolves a dataset identifier (`'context.dataset'` or `{ context, dataset }`
  * or an explicit `DatasetEntry`) through the fetcher-scoped directory cache,
  * returning the authoritative `DatasetEntry` (preserving a federated BFF's
- * `path`) or `null` when absent from the directory.
+ * `path`) or `null` when absent from the directory. One absent from a
+ * directory that misses an upstream may be there: that rejects, naming the
+ * upstreams.
  */
 export async function resolveDatasetEntry(
   fetcher: HttpFetcherLike,
@@ -129,12 +158,14 @@ export async function resolveDatasetEntry(
     typeof dataset === 'string'
       ? dataset.trim()
       : `${dataset.context}.${dataset.dataset}`;
-  const entries = await listDatasetsCached(fetcher, options);
-  const found = entries.find(
+  const { datasets, missing } = await listDatasetsCached(fetcher, options);
+  const found = datasets.find(
     entry =>
       entry.name === targetName ||
       `${entry.context}.${entry.dataset}` === targetName,
   );
+  if (!found && missing.length > 0)
+    throw new DatasetUnlistedError(targetName, missing);
   return found ?? null;
 }
 

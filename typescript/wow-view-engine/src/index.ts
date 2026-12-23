@@ -417,6 +417,7 @@ export {
 } from './runtime/define/enumOptions.js';
 export {
   type CachedDatasetEntry,
+  type CachedDatasetList,
   invalidateDatasetDirectoryCache,
   listDatasetsCached,
   resolveDatasetEntry,
@@ -435,6 +436,8 @@ export {
   type DatasetCatalog,
   type DatasetDuplicate,
   type DatasetDirectoryEntry,
+  type DatasetDirectoryList,
+  type DatasetMissing,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetRegistrar,

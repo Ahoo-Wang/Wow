@@ -339,6 +339,7 @@ describe('React toolRegistry hooks & UI auto-wiring', () => {
                   },
                 ],
                 duplicates: [],
+                missing: [],
                 status: 'success',
                 error: null,
                 refresh: () => {},
@@ -376,7 +377,7 @@ describe('React toolRegistry hooks & UI auto-wiring', () => {
 
       // DatasetWorkbench populated listDatasets into hostContext
       const listed = await registry.getHostContext().listDatasets?.();
-      expect(listed?.[0].id).toBe('orders');
+      expect(listed?.datasets[0].id).toBe('orders');
 
       // View tools can inspect registered surfaces seamlessly
       const tools = createViewEngineTools({ registry, profile: 'readonly' });

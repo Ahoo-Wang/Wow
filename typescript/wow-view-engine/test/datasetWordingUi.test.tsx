@@ -118,14 +118,16 @@ async function setup(
   await new DatasetResources(engine, {
     catalogs: {
       list: () =>
-        Promise.resolve([
-          {
-            context: 'analytics',
-            dataset: 'order_wide',
-            title: 'Orders',
-            version: 'sha256:1',
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+          ],
+        }),
       source: () => sourceOf(descriptor()),
       wordings,
       ...(overrides ? { overrides: () => overrides } : {}),
@@ -218,20 +220,22 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-            {
-              context: 'analytics',
-              dataset: 'returns_wide',
-              title: 'Returns',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+              {
+                context: 'analytics',
+                dataset: 'returns_wide',
+                title: 'Returns',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () => Promise.resolve(new Map()),
@@ -473,14 +477,16 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -581,14 +587,16 @@ describe('the wording tab of the view manager (D91)', () => {
       onError,
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -675,14 +683,16 @@ describe('the wording tab of the view manager (D91)', () => {
       await new DatasetResources(engine, {
         catalogs: {
           list: () =>
-            Promise.resolve([
-              {
-                context: 'analytics',
-                dataset: 'order_wide',
-                title: 'Orders',
-                version: 'sha256:1',
-              },
-            ]),
+            Promise.resolve({
+              datasets: [
+                {
+                  context: 'analytics',
+                  dataset: 'order_wide',
+                  title: 'Orders',
+                  version: 'sha256:1',
+                },
+              ],
+            }),
           source: () => sourceOf(descriptor()),
           overrides: () => ({ fields: { channel: narrowed } }),
           wordings: {

@@ -14,12 +14,14 @@
 import type {
   DatasetClient,
   DatasetEntry,
+  DatasetList,
   Problem,
   RequestOptions,
 } from '@ahoo-wang/wow-client';
 import { useTaggedResource } from '../internal/useTaggedResource.js';
 
 const EMPTY_DATASETS: readonly DatasetEntry[] = [];
+const NONE_MISSING: readonly string[] = [];
 
 /**
  * Options for {@link useDatasets}.
@@ -39,7 +41,13 @@ export interface UseDatasetsOptions {
 export interface UseDatasetsReturn {
   /** The datasets visible to the caller; empty until loaded. */
   readonly datasets: readonly DatasetEntry[];
-  /** Current `ETag` version of the dataset list, when reported by the server. */
+  /**
+   * The upstreams of a federated dataset BFF that gave it no listing
+   * (`DatasetList.missing`): their datasets may exist, so say that they are
+   * missing. Empty when `datasets` is the whole listing, and until loaded.
+   */
+  readonly missing: readonly string[];
+  /** Current `ETag` version of the dataset list, when the server reports one: a listing with something `missing` has none. */
   readonly version: string | undefined;
   /** Whether a directory fetch is currently in flight. */
   readonly loading: boolean;
@@ -66,7 +74,7 @@ export function useDatasets(
   const tag = options?.tag;
   const enabled = options?.enabled ?? true;
   const active = client != null && enabled;
-  const resource = useTaggedResource<readonly DatasetEntry[]>({
+  const resource = useTaggedResource<DatasetList>({
     active,
     owner: client,
     subKey: tag,
@@ -82,13 +90,14 @@ export function useDatasets(
         : {
             notModified: false,
             version: result.version,
-            data: result.list.datasets,
+            data: result.list,
           };
     },
   });
 
   return {
-    datasets: resource.data ?? EMPTY_DATASETS,
+    datasets: resource.data?.datasets ?? EMPTY_DATASETS,
+    missing: resource.data?.missing ?? NONE_MISSING,
     version: resource.version,
     loading: resource.loading,
     error: resource.error,

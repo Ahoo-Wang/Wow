@@ -945,7 +945,7 @@ describe('catalog, catalogSchema, budget, insights, redact, registry, snapshots,
 
     // datasets without tags & description, plus service/context/tag passed to protocol
     registry.setHostContext({
-      listDatasets: async () => [{ id: 'ds1', title: 'DS 1' }],
+      listDatasets: async () => ({ datasets: [{ id: 'ds1', title: 'DS 1' }] }),
     });
     const protoList = (await catalog.execute(
       {

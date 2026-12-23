@@ -20,6 +20,7 @@ import type { ReadOptions, WriteOptions } from '../store/ViewStore.js';
 import type { ViewDefinition } from '../model/index.js';
 import type { ViewSource } from './source.js';
 import type { ViewResource } from './viewEngineOptions.js';
+import { datasetIdOf, standingEntries } from './datasetListing.js';
 import { Generations, type Ticket } from './generations.js';
 
 /**
@@ -37,12 +38,27 @@ export interface DatasetDirectoryEntry {
   description?: string;
   tags?: readonly string[];
   version?: string;
+  /**
+   * The route it is queried by, where the directory gives one: a dataset BFF's
+   * names the upstream it is of (`{prefix}/{upstream}/wow/dataset/...`).
+   */
+  path?: string;
+}
+
+/** What a directory lists, named as wow-client's `DatasetList` names it. */
+export interface DatasetDirectoryList {
+  datasets: readonly DatasetDirectoryEntry[];
+  /**
+   * The upstreams of a dataset BFF that gave it no listing: their datasets
+   * may exist, and are not in `datasets`. Left out when the listing is whole.
+   */
+  missing?: readonly string[];
 }
 
 /** What `DatasetResources` reads: the dataset directory, and each dataset's source. */
 export interface DatasetCatalog {
-  /** The datasets the service serves (`GET /wow/dataset`). */
-  list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+  /** The datasets the service serves (`GET /wow/dataset`), and whose it misses. */
+  list(options?: ReadOptions): Promise<DatasetDirectoryList>;
   /** The source of one, such as wow-client's `DatasetQueryClient`; it must describe itself. */
   source(entry: DatasetDirectoryEntry): ViewSource;
   /**
@@ -139,12 +155,27 @@ export interface DatasetDuplicate {
   kept: number;
 }
 
+/**
+ * What a refresh could not read, and so may leave out: an upstream of a
+ * dataset BFF that gave it no listing. Its datasets may exist; those held of
+ * it are still served.
+ */
+export interface DatasetMissing {
+  kind: 'upstream';
+  /** The catalog whose listing misses it, by its place in the list. */
+  catalog: number;
+  /** The upstream's name, as the BFF gives it. */
+  upstream: string;
+}
+
 /** What one `DatasetResources.refresh` found. */
 export interface DatasetRefresh {
   /** The datasets served, in the directories' order. */
   datasets: readonly DatasetResource[];
   /** The datasets it left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
+  /** What it could not read, for the reader to be told; empty when it read all. */
+  missing: readonly DatasetMissing[];
 }
 
 /**
@@ -174,6 +205,12 @@ export interface DatasetResourcesOptions {
   onCatalogError?(catalog: number, error: unknown): void;
 }
 
+const NOTHING_READ: DatasetRefresh = {
+  datasets: [],
+  duplicates: [],
+  missing: [],
+};
+
 /** One catalog's dataset as a refresh finds it. */
 interface Listed {
   entry: DatasetDirectoryEntry;
@@ -183,9 +220,8 @@ interface Listed {
 /**
  * Keeps an engine's datasets in step with services' directories: each
  * `refresh` registers a dataset a directory newly lists, registers again
- * one whose version changed, and removes one no directory lists any more.
- * A dataset's
- * definition id is its name, `{context}.{dataset}`, and its title the
+ * one whose version or path changed, and removes one no directory lists any
+ * more. A dataset's definition id is its name, `{context}.{dataset}`, and its title the
  * directory's; a definition the host registered in code under that id wins
  * and the dataset is left out.
  *
@@ -194,10 +230,12 @@ interface Listed {
  * serves them in one engine (D238 ⑨): a dataset two catalogs list is the
  * first one's, and the other is reported (`DatasetRefresh.duplicates`,
  * `onDuplicate`), never dropped silently. A catalog that cannot be read
- * keeps what it served and is reported (`onCatalogError`).
+ * keeps what it served and is reported (`onCatalogError`). So does an upstream
+ * a catalog's listing misses (`DatasetRefresh.missing`), and neither loses a
+ * dataset to another service's of the same name meanwhile.
  *
- * `refresh` answers the datasets served and the duplicates it left out
- * (`DatasetRefresh`); a host binds routes to the datasets (`bind`,
+ * `refresh` answers the datasets served, the duplicates it left out and what
+ * it misses (`DatasetRefresh`); a host binds routes to the datasets (`bind`,
  * `datasetBindings`) so they appear in its navigation: opening one is how a
  * reader starts a view of it.
  */
@@ -217,10 +255,7 @@ export class DatasetResources {
    * The refresh in force, which an overtaken one answers with; every
    * refresh sets it as it starts. Before the first, nothing is served.
    */
-  private inForceRun: Promise<DatasetRefresh> = Promise.resolve({
-    datasets: [],
-    duplicates: [],
-  });
+  private inForceRun = Promise.resolve(NOTHING_READ);
   /** The wording each catalog's store held when it was last read (`DatasetCatalog.wordings`). */
   private stored: ReadonlyMap<
     number,
@@ -268,7 +303,7 @@ export class DatasetResources {
   forgetCaller(): void {
     this.calls = {};
     this.generations.supersede(REFRESH);
-    this.inForceRun = Promise.resolve({ datasets: [], duplicates: [] });
+    this.inForceRun = Promise.resolve(NOTHING_READ);
     for (const id of this.held.keys()) this.engine.unregister(id);
     this.held.clear();
     this.worded.clear();
@@ -278,7 +313,8 @@ export class DatasetResources {
 
   /**
    * Reads every catalog and brings the engine in step with what they list;
-   * answers the datasets served and the ones left out as duplicates.
+   * answers the datasets served, the ones left out as duplicates, and what
+   * the listings miss.
    *
    * The refresh last begun is the one in force. One overtaken by a later
    * one changes nothing after the read it was waiting on — no wording, no
@@ -317,15 +353,16 @@ export class DatasetResources {
     if (lists.every(list => list.status === 'rejected')) throw lists[0].reason;
     const servable = new Map<string, Listed>();
     const duplicates: DatasetDuplicate[] = [];
-    const unread = new Set<number>();
+    const missing: DatasetMissing[] = [];
     lists.forEach((list, catalog) => {
-      if (list.status === 'rejected') {
-        unread.add(catalog);
+      const listed = list.status === 'fulfilled' ? list.value : null;
+      if (list.status === 'rejected')
         this.options.onCatalogError?.(catalog, list.reason);
-        return;
-      }
-      for (const entry of list.value) {
-        const id = `${entry.context}.${entry.dataset}`;
+      for (const upstream of listed?.missing ?? [])
+        missing.push({ kind: 'upstream', catalog, upstream });
+      const held = this.resources.filter(found => found.catalog === catalog);
+      for (const entry of standingEntries(listed, held)) {
+        const id = datasetIdOf(entry);
         const kept = servable.get(id);
         if (kept) {
           duplicates.push({ id, entry, dropped: catalog, kept: kept.catalog });
@@ -334,11 +371,6 @@ export class DatasetResources {
         servable.set(id, { entry, catalog });
       }
     });
-    // A catalog that could not be read keeps what it served, unless a catalog
-    // read now serves the id.
-    for (const [id, held] of this.held)
-      if (unread.has(held.catalog) && !servable.has(id))
-        servable.set(id, { entry: held.entry, catalog: held.catalog });
     for (const duplicate of duplicates) this.options.onDuplicate?.(duplicate);
     for (const id of [...this.held.keys()])
       if (!servable.has(id)) {
@@ -357,7 +389,7 @@ export class DatasetResources {
     const datasets = [...this.held.values()].sort(
       (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
     );
-    const refreshed = { datasets, duplicates };
+    const refreshed = { datasets, duplicates, missing };
     this.options.onRefreshed?.(refreshed);
     return refreshed;
   }
@@ -435,6 +467,7 @@ export class DatasetResources {
     if (
       held?.catalog === catalog &&
       held.entry.version === entry.version &&
+      held.entry.path === entry.path &&
       this.worded.get(id) === wordedAs(this.wordingOf(id, listed))
     )
       return;

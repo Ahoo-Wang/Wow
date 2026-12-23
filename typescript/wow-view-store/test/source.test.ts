@@ -126,11 +126,18 @@ describe('the V10 data sources', () => {
     const datasets = new DatasetClient({ fetcher: actingAs({}) });
     const catalog = datasetCatalogOf(datasets);
 
-    const entries = await catalog.list();
-    expect(entries).toEqual([
-      { context: 'sales', dataset: 'orders', title: 'Orders' },
-    ]);
-    const source = catalog.source(entries[0]);
+    const listed = await catalog.list();
+    expect(listed).toEqual({
+      datasets: [
+        {
+          context: 'sales',
+          dataset: 'orders',
+          path: '/wow/dataset/sales/orders/query',
+          title: 'Orders',
+        },
+      ],
+    });
+    const source = catalog.source(listed.datasets[0]);
     // The dataset's own client, no adapter in between.
     expect(source).toBeInstanceOf(QueryModelClient);
     const { signal } = new AbortController();
@@ -162,6 +169,35 @@ describe('the V10 data sources', () => {
         .filter(({ path }) => path.endsWith('/orders/query'))
         .map(({ method }) => method),
     ).toEqual(['GET', 'POST', 'POST', 'POST', 'GET']);
+  });
+
+  it('query a dataset of a federated BFF on the path it lists, and name the upstreams it misses', async () => {
+    const path = '/api/datasets/ordering/wow/dataset/sales/orders/query';
+    const fake = installFake();
+    fake.failNext(/\/wow\/dataset$/, () =>
+      Response.json({
+        datasets: [
+          { name: 'sales.orders', context: 'sales', dataset: 'orders', path },
+        ],
+        missing: ['catalog'],
+      }),
+    );
+    fake.failNext(/query$/, () => Response.json(DATASET_DESCRIPTOR));
+    const engine = new ViewEngine({
+      resources: [],
+      store: new MemoryViewStore(),
+    });
+    const { datasets, missing } = await new DatasetResources(engine, {
+      catalogs: datasetCatalogOf(new DatasetClient({ fetcher: actingAs({}) })),
+    }).refresh();
+    expect(datasets.map(({ id }) => id)).toEqual(['sales.orders']);
+    expect(missing).toEqual([
+      { kind: 'upstream', catalog: 0, upstream: 'catalog' },
+    ]);
+    expect(fake.requests.map(request => request.path)).toEqual([
+      '/wow/dataset',
+      path,
+    ]);
   });
 
   it('hand the directory read its signal', async () => {
@@ -349,7 +385,7 @@ describe('the V10 data sources', () => {
     const catalog = datasetCatalogOf(
       new DatasetClient({ fetcher: actingAs({}) }),
     );
-    for (const entry of await catalog.list())
+    for (const entry of (await catalog.list()).datasets)
       expect(entry).not.toHaveProperty('version');
     const engine = new ViewEngine({
       resources: [],
@@ -367,10 +403,16 @@ describe('the V10 data sources', () => {
 
   it('read a dataset without a title as untitled', async () => {
     installFake({ datasets: [{ ...orders(), title: undefined }] });
-    const [entry] = await datasetCatalogOf(
+    const { datasets } = await datasetCatalogOf(
       new DatasetClient({ fetcher: actingAs({}) }),
     ).list();
-    expect(entry).toEqual({ context: 'sales', dataset: 'orders' });
+    expect(datasets).toEqual([
+      {
+        context: 'sales',
+        dataset: 'orders',
+        path: '/wow/dataset/sales/orders/query',
+      },
+    ]);
   });
 });
 

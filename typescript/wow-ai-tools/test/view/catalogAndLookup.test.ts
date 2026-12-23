@@ -128,14 +128,16 @@ describe('catalog_discover and field_lookup_values', () => {
     registry.setHostContext({
       engine,
       listDatasets: () =>
-        Promise.resolve([
-          {
-            id: 'analytics.sales',
-            title: 'Sales',
-            tags: ['revenue'],
-            description: 'Daily sales',
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              id: 'analytics.sales',
+              title: 'Sales',
+              tags: ['revenue'],
+              description: 'Daily sales',
+            },
+          ],
+        }),
     });
 
     const catalogProvider: WowCatalogProvider = {
@@ -177,6 +179,28 @@ describe('catalog_discover and field_lookup_values', () => {
       callCtx(),
     )) as ToolJsonObject;
     expect((listDs.datasets as unknown[]).length).toBe(1);
+    expect(listDs).not.toHaveProperty('warnings');
+
+    // 2b. a list that misses an upstream says so, whatever the filter leaves
+    const { listDatasets } = registry.getHostContext();
+    registry.setHostContext({
+      listDatasets: async () => ({
+        ...(await listDatasets!()),
+        missing: ['ordering', 'billing'],
+      }),
+    });
+    for (const keyword of ['sale', 'invoices'])
+      expect(
+        await discover.execute(
+          { action: 'list', scope: 'datasets', keyword },
+          callCtx(),
+        ),
+      ).toMatchObject({
+        ok: true,
+        warnings: [
+          '"ordering", "billing" gave no listing: datasets of theirs may exist that are not in this list.',
+        ],
+      });
 
     // 3. view_schema (data + dashboard)
     const dataSchema = (await discover.execute(

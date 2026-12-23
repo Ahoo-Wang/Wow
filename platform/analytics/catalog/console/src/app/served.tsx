@@ -26,6 +26,7 @@ export interface Served extends DatasetsState {
 const ServedContext = createContext<Served>({
   datasets: [],
   duplicates: [],
+  missing: [],
   references: {},
   status: "idle",
   error: null,

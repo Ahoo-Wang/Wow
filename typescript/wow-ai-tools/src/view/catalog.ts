@@ -26,6 +26,7 @@ import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { missingListingNote } from '../core/textUtils.js';
 import {
   describeViewSchemaPayload,
   summarizeDefinition,
@@ -234,8 +235,9 @@ async function executeCatalogList(
   }
 
   if ((scope === 'all' || scope === 'datasets') && hostCtx.listDatasets) {
-    const listed = await hostCtx.listDatasets();
-    out.datasets = listed
+    const { datasets, missing = [] } = await hostCtx.listDatasets();
+    if (missing.length > 0) out.warnings = [missingListingNote(missing)];
+    out.datasets = datasets
       .filter(item => (!tag ? true : (item.tags ?? []).includes(tag)))
       .filter(item =>
         matchesKeyword(keyword, [

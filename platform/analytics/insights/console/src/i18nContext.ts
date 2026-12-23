@@ -84,6 +84,8 @@ export interface PortalMessages {
     readonly subtitle: string;
     readonly datasetLabel: string;
     readonly noDatasets: string;
+    /** Whose datasets the list may miss, `{services}`. */
+    readonly missingDatasets: string;
     readonly modeLabel: string;
     readonly modes: {
       readonly quickAnalysis: { readonly label: string; readonly desc: string };

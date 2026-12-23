@@ -7,7 +7,7 @@ Three ways to read, by what the screen needs:
 | One aggregate, now, at a version or a time, or right after a command | `<Aggregate>StateClient` | `GET /{context}/{aggregate}/{id}/state` |
 | Many aggregates: filter, sort, page, count, aggregate | `<Aggregate>SnapshotQueryClient` | `POST /{context}/{aggregate}/snapshot/query` |
 | An aggregate's history: its commits and their events | `<Aggregate>EventQueryClient` | `POST /{context}/{aggregate}/events/query` |
-| A wide or warehouse table the service publishes | `DatasetClient` (`list()`, `dataset(context, name)`) | `GET /wow/dataset`, then its query route |
+| A wide or warehouse table the service publishes | `DatasetClient` (`list()`, `dataset(context, name)`; behind a BFF that merges several services, `fromEntry(entry)`, and name the services `list()` answers as `missing`: their datasets may exist) | `GET /wow/dataset`, then its query route |
 
 ## State reads
 

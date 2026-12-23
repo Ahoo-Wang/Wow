@@ -130,6 +130,7 @@ export interface DescriptorCacheEntry {
   readonly descriptor: QueryModelDescriptor;
 }
 
+/** A whole dataset list; one that misses a service is not kept. */
 export interface DatasetListCacheEntry {
   readonly version?: string;
   readonly datasets: readonly DatasetEntry[];
@@ -203,6 +204,15 @@ export class LocalModelNotFoundError extends Error {
     this.name = 'LocalModelNotFoundError';
     this.hints = options?.hints;
     this.details = options?.details;
+  }
+}
+
+/** A dataset a service does not list while its listing misses others: it may exist. */
+export class UnlistedDatasetError extends Error {
+  constructor(service: string, name: string, missing: readonly string[]) {
+    super(
+      `Dataset "${name}" is not among those service "${service}" lists, but ${missing.map(each => `"${each}"`).join(', ')} gave no listing: it may be one of theirs.`,
+    );
   }
 }
 
@@ -385,6 +395,13 @@ export function formatClientError(
     return toolError('not_found', error.message, {
       hints: error.hints,
       details: error.details,
+    });
+  }
+  if (error instanceof UnlistedDatasetError) {
+    return toolError('failed', error.message, {
+      hints: [
+        'Do not say that the dataset does not exist. Try again later, or use one that is listed.',
+      ],
     });
   }
   if (isCommandRejectedError(error)) {

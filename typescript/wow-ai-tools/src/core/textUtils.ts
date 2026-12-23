@@ -30,6 +30,14 @@ export function formatBoundedList(
   return `${unique.slice(0, max).join(', ')} (+${unique.length - max} more)`;
 }
 
+/**
+ * What a list of datasets says of the services `missing` from it, so that a
+ * dataset not in it is not taken for one that does not exist.
+ */
+export function missingListingNote(missing: readonly string[]): string {
+  return `${missing.map(name => `"${name}"`).join(', ')} gave no listing: datasets of theirs may exist that are not in this list.`;
+}
+
 /** Returns `true` when `value` contains `marker` anywhere inside nested JSON values. */
 export function containsMarkerValue(value: unknown, marker: string): boolean {
   if (value === marker) return true;

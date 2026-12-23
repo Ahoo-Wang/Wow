@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DatasetClient, type WowClientOptions } from '@ahoo-wang/wow-client';
 import {
+  listParam,
   systemInstanceId,
   type AnalysisViewConfig,
   type Issue,
@@ -24,6 +25,7 @@ import { defineDataset } from '../../runtime/define/defineDataset.js';
 import { ViewEngine } from '../../runtime/index.js';
 import type { DataViewDefinition } from '../../model/index.js';
 import {
+  DatasetUnlistedError,
   resolveDatasetEntry,
   type CachedDatasetEntry,
 } from '../../runtime/datasetCatalogCache.js';
@@ -205,19 +207,25 @@ export function useQuickDataset({
         if (cancelled || controller.signal.aborted) return;
         const failure = await sourceFailure(error);
         if (cancelled) return;
-        const mapped = isForbiddenFailure(failure)
-          ? issue('runtime.query.forbidden', [], {
-              reason: failure.reason,
-              ...(failure.code ? { code: failure.code } : {}),
-            })
-          : isDatasetUnavailableFailure(failure)
-            ? issue('runtime.dataset.unavailable', [], {
-                reason: failure.reason,
-                ...(failure.code ? { code: failure.code } : {}),
+        const mapped =
+          error instanceof DatasetUnlistedError
+            ? issue('view.definition.unlisted', [], {
+                id: error.dataset,
+                services: listParam(error.missing),
               })
-            : issue('view.open.failed.unavailable.server', [], {
-                reason: failure.reason,
-              });
+            : isForbiddenFailure(failure)
+              ? issue('runtime.query.forbidden', [], {
+                  reason: failure.reason,
+                  ...(failure.code ? { code: failure.code } : {}),
+                })
+              : isDatasetUnavailableFailure(failure)
+                ? issue('runtime.dataset.unavailable', [], {
+                    reason: failure.reason,
+                    ...(failure.code ? { code: failure.code } : {}),
+                  })
+                : issue('view.open.failed.unavailable.server', [], {
+                    reason: failure.reason,
+                  });
         setResolved({
           key: runKey,
           engine: null,

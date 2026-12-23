@@ -363,7 +363,11 @@ export function renderConsole(
   const callers = new CallerStore(null, tokens);
   if (caller) callers.set(caller);
   const commands = commandsStub();
-  const refresh = vi.fn(async () => ({ datasets: served, duplicates: [] }));
+  const refresh = vi.fn(async () => ({
+    datasets: served,
+    duplicates: [],
+    missing: [],
+  }));
   const referenceActionsOf = vi.fn(async (dataset: string) => {
     if (dataset !== ORDER_ACTIONS.dataset) throw new Error("No row actions.");
     return ORDER_ACTIONS;

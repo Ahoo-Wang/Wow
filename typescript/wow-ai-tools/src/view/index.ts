@@ -275,6 +275,7 @@ export type {
   FormSubmitPolicy,
   FormSubmitResult,
   FormToolHandle,
+  HostDatasetList,
   HostDatasetSummary,
   RecordDetailBridge,
   RecordSurfaceBinding,

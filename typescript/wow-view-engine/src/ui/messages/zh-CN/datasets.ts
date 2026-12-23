@@ -52,6 +52,7 @@ export const datasetsZhCN = {
   'label.dataset.plaza.total-one': '共 1 张数据表',
   'label.dataset.none': '还没有数据集',
   'label.dataset.none-hint': '目录提供数据集之后，它就出现在这里。',
+  'label.dataset.missing': '这里可能少了数据集：{services} 没有给出清单。',
   'label.dataset.loading': '正在读取数据集…',
   'label.dataset.refresh': '重新读取数据集',
   'label.dataset.view.overview': '趋势概览',

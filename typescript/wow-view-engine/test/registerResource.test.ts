@@ -19,6 +19,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import {
   type DatasetCatalog,
+  type DatasetDirectoryList,
   type DatasetDuplicate,
   DatasetResources,
   type DatasetOverrides,
@@ -177,7 +178,7 @@ describe('DatasetResources', () => {
     });
     return {
       catalog: {
-        list: () => Promise.resolve(listed.current),
+        list: () => Promise.resolve({ datasets: listed.current }),
         source: sources,
       },
       sources,
@@ -233,10 +234,12 @@ describe('DatasetResources', () => {
     const datasets = new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            entry('order_wide', 'sha256:1'),
-            entry('returns', 'sha256:1'),
-          ]),
+          Promise.resolve({
+            datasets: [
+              entry('order_wide', 'sha256:1'),
+              entry('returns', 'sha256:1'),
+            ],
+          }),
         // A source without `describe`: there is no descriptor to derive from.
         source: () => testSource(),
       },
@@ -303,7 +306,7 @@ describe('DatasetResources', () => {
       listed: () => Promise<ReturnType<typeof at>[]>,
       column = 'city',
     ) => ({
-      list: listed,
+      list: async () => ({ datasets: await listed() }),
       source: (found: ReturnType<typeof at>) =>
         sourceOf(descriptor(column, found.version)),
     });
@@ -388,6 +391,61 @@ describe('DatasetResources', () => {
       );
     });
 
+    it('keeps an id with the catalog that served it while its upstream, or all of it, gives no listing', async () => {
+      const engine = engineOf();
+      const first: { list: DatasetCatalog['list'] } = {
+        list: () =>
+          Promise.resolve({
+            datasets: [
+              {
+                ...at('analytics', 'order_wide'),
+                path: '/api/datasets/up/wow/dataset/analytics/order_wide/query',
+              },
+            ],
+          }),
+      };
+      const errors: unknown[] = [];
+      const datasets = new DatasetResources(engine, {
+        catalogs: [
+          {
+            list: options => first.list(options),
+            source: () => sourceOf(descriptor('city', 'sha256:1')),
+          },
+          catalog(
+            () => Promise.resolve([at('analytics', 'order_wide')]),
+            'region',
+          ),
+        ],
+        onCatalogError: (_catalog, error) => errors.push(error),
+      });
+      const columns = () =>
+        names((engine.definitions.get(ID) as DataViewDefinition).fields);
+      await datasets.refresh();
+
+      first.list = () => Promise.resolve({ datasets: [], missing: ['up'] });
+      const missed = await datasets.refresh();
+      expect(missed.missing).toEqual([
+        { kind: 'upstream', catalog: 0, upstream: 'up' },
+      ]);
+      expect(missed.datasets.map(({ catalog: from }) => from)).toEqual([0]);
+      expect(missed.duplicates).toMatchObject([
+        { id: ID, dropped: 1, kept: 0 },
+      ]);
+      expect(columns()).toEqual(['order_id', 'city']);
+
+      first.list = () => Promise.reject(new Error('down'));
+      const failed = await datasets.refresh();
+      expect(errors).toHaveLength(1);
+      expect(failed.datasets.map(({ catalog: from }) => from)).toEqual([0]);
+      expect(columns()).toEqual(['order_id', 'city']);
+
+      // It lists again, without the dataset: the other catalog's is served.
+      first.list = () => Promise.resolve({ datasets: [] });
+      const listed = await datasets.refresh();
+      expect(listed.datasets.map(({ catalog: from }) => from)).toEqual([1]);
+      expect(columns()).toEqual(['order_id', 'region']);
+    });
+
     it("reads each dataset's wording from its own catalog's store", async () => {
       const engine = engineOf();
       const store = (title: string): DatasetWordingStore => ({
@@ -426,7 +484,8 @@ describe('DatasetResources', () => {
     const source = vi.fn(() => sourceOf(descriptor('city', 'sha256:1')));
     const datasets = new DatasetResources(engine, {
       catalogs: {
-        list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+        list: () =>
+          Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
         source,
         overrides: () => words.current,
       },
@@ -476,7 +535,8 @@ describe('DatasetResources', () => {
       });
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
           overrides: () => ({ title: 'From code' }),
           wordings: store,
@@ -505,7 +565,9 @@ describe('DatasetResources', () => {
       const datasets = new DatasetResources(engine, {
         catalogs: {
           list: () =>
-            Promise.resolve([entry('order_wide', 'sha256:1', 'Orders')]),
+            Promise.resolve({
+              datasets: [entry('order_wide', 'sha256:1', 'Orders')],
+            }),
           source,
           wordings: store,
         },
@@ -543,7 +605,8 @@ describe('DatasetResources', () => {
       const errors: unknown[] = [];
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
           wordings: store,
         },
@@ -561,7 +624,8 @@ describe('DatasetResources', () => {
       const engine = engineOf();
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
         },
       });
@@ -576,7 +640,7 @@ describe('DatasetResources', () => {
     const engine = engineOf();
     const source = sourceOf(descriptor('city', 'sha256:1'));
     const list = vi.fn<DatasetCatalog['list']>(() =>
-      Promise.resolve([entry('order_wide', 'sha256:1')]),
+      Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
     );
     const wordings: DatasetWordingStore = {
       list: vi.fn(() => Promise.resolve(new Map())),
@@ -597,7 +661,7 @@ describe('DatasetResources', () => {
 
   it('rejects a refresh called off while the directory is read, and registers nothing', async () => {
     const engine = engineOf();
-    const listed = deferred<ReturnType<typeof entry>[]>();
+    const listed = deferred<DatasetDirectoryList>();
     const source = vi.fn(() => sourceOf(descriptor('city', 'sha256:1')));
     const datasets = new DatasetResources(engine, {
       catalogs: { list: () => listed.promise, source },
@@ -606,7 +670,7 @@ describe('DatasetResources', () => {
 
     const refreshing = datasets.refresh({ signal: controller.signal });
     controller.abort();
-    listed.resolve([entry('order_wide', 'sha256:1')]);
+    listed.resolve({ datasets: [entry('order_wide', 'sha256:1')] });
 
     await expect(refreshing).rejects.toMatchObject({ name: 'AbortError' });
     expect(source).not.toHaveBeenCalled();
@@ -630,7 +694,10 @@ describe('DatasetResources', () => {
           : sourceOf(descriptor('region', 'sha256:2')),
       );
       const datasets = new DatasetResources(engine, {
-        catalogs: { list: () => Promise.resolve(listed.current), source },
+        catalogs: {
+          list: () => Promise.resolve({ datasets: listed.current }),
+          source,
+        },
       });
       const controller = new AbortController();
       const older = datasets.refresh({ signal: controller.signal });
@@ -665,7 +732,10 @@ describe('DatasetResources', () => {
           : sourceOf(descriptor('region', 'sha256:2')),
       );
       const datasets = new DatasetResources(engine, {
-        catalogs: { list: () => Promise.resolve(listed.current), source },
+        catalogs: {
+          list: () => Promise.resolve({ datasets: listed.current }),
+          source,
+        },
       });
       const older = datasets.refresh();
       await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(1));
@@ -709,7 +779,8 @@ describe('DatasetResources', () => {
       };
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
           wordings: store,
         },
@@ -752,7 +823,8 @@ describe('DatasetResources', () => {
       const engine = engineOf();
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
           wordings: store,
         },
@@ -815,7 +887,8 @@ describe('DatasetResources', () => {
       };
       const datasets = new DatasetResources(engine, {
         catalogs: {
-          list: () => Promise.resolve([entry('order_wide', 'sha256:1')]),
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
           source: () => sourceOf(descriptor('city', 'sha256:1')),
           wordings: store,
         },

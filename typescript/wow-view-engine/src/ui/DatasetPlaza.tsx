@@ -18,7 +18,6 @@ import { useEngine } from '../react/engineContext.js';
 import type { DatasetsState } from '../react/useDatasets.js';
 import type { DatasetResource } from '../runtime/datasetResources.js';
 import type { ViewEngine } from '../runtime/index.js';
-import { Alert, AlertDescription } from './components/alert.js';
 import { Badge } from './components/badge.js';
 import { Button } from './components/button.js';
 import {
@@ -41,6 +40,7 @@ import {
   DatasetPlazaSkeleton,
   DatasetPlazaToolbar,
 } from './workbench/DatasetPlazaCard.js';
+import { DatasetReadAlerts } from './workbench/DatasetReadAlerts.js';
 import {
   datasetDefinitionOf,
   datasetSearchText,
@@ -264,11 +264,7 @@ function DatasetPlazaSurface({
           messages={messages}
         />
 
-        {error && (
-          <Alert variant="destructive" data-slot="dataset-failed">
-            <AlertDescription>{messages.issue(error)}</AlertDescription>
-          </Alert>
-        )}
+        <DatasetReadAlerts served={served} messages={messages} />
 
         {datasets.length > 0 && (
           <DatasetPlazaToolbar

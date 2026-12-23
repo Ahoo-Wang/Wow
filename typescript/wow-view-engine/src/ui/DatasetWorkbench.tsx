@@ -22,7 +22,6 @@ import { useEffect, useState } from 'react';
 import { useEngine } from '../react/engineContext.js';
 import { useSurfaceHost } from '../react/surfaceHost.js';
 import type { DatasetsState } from '../react/useDatasets.js';
-import { Alert, AlertDescription } from './components/alert.js';
 import { Button } from './components/button.js';
 import {
   Empty,
@@ -37,6 +36,10 @@ import { DatasetPlaza } from './DatasetPlaza.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 import { DatasetFieldGuide } from './workbench/DatasetFieldGuide.js';
+import {
+  DatasetReadAlerts,
+  missingServices,
+} from './workbench/DatasetReadAlerts.js';
 import {
   DatasetSwitcher,
   datasetDefinitionOf,
@@ -57,8 +60,8 @@ export interface DatasetWorkbenchProps extends Omit<
 > {
   /**
    * The datasets served, as `useDatasets` reads them: lists them, says while
-   * they are read and why the last read failed, and offers `refresh`, so a
-   * dataset published since appears without a reload.
+   * they are read, why the last read failed and whose datasets it misses, and
+   * offers `refresh`, so a dataset published since appears without a reload.
    */
   datasets: DatasetsState;
   /**
@@ -101,7 +104,7 @@ export interface DatasetWorkbenchProps extends Omit<
  */
 export function DatasetWorkbench(input: DatasetWorkbenchProps) {
   const hostedEngine = useEngine(input.engine);
-  useSyncDatasetsToSurfaceHost(input.datasets.datasets);
+  useSyncDatasetsToSurfaceHost(input.datasets);
   return (
     <StartingWords engine={hostedEngine}>
       <DatasetWorkbenchSurface {...input} engine={hostedEngine} />
@@ -109,16 +112,17 @@ export function DatasetWorkbench(input: DatasetWorkbenchProps) {
   );
 }
 
-function useSyncDatasetsToSurfaceHost(
-  datasets: DatasetsState['datasets'],
-): void {
+function useSyncDatasetsToSurfaceHost({
+  datasets,
+  missing,
+}: DatasetsState): void {
   const surfaceHost = useSurfaceHost();
   useEffect(() => {
     if (!surfaceHost) return;
     surfaceHost.setHostContext({
       listDatasets: () =>
-        Promise.resolve(
-          datasets.map(item => ({
+        Promise.resolve({
+          datasets: datasets.map(item => ({
             id: item.id,
             title: item.entry.title ?? item.id,
             ...(item.entry.tags ? { tags: item.entry.tags } : {}),
@@ -126,9 +130,10 @@ function useSyncDatasetsToSurfaceHost(
               ? { description: item.entry.description }
               : {}),
           })),
-        ),
+          ...(missing.length > 0 ? { missing: missingServices(missing) } : {}),
+        }),
     });
-  }, [surfaceHost, datasets]);
+  }, [surfaceHost, datasets, missing]);
 }
 
 function DatasetWorkbenchSurface({
@@ -297,13 +302,11 @@ function DatasetWorkbenchSurface({
           </div>
         </div>
         {/* Said above whatever was read before, which stays open. */}
-        {error && (
-          <div className="fve:px-3 fve:pt-2">
-            <Alert variant="destructive" data-slot="dataset-failed">
-              <AlertDescription>{messages.issue(error)}</AlertDescription>
-            </Alert>
-          </div>
-        )}
+        <DatasetReadAlerts
+          served={served}
+          messages={messages}
+          className="fve:px-3 fve:pt-2"
+        />
         <DatasetFieldGuide
           dataset={guideOpen ? activeDataset : null}
           definition={

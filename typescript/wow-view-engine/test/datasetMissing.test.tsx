@@ -1,0 +1,261 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * A listing that misses an upstream (#10374) says so to the program and to
+ * the reader, all the way from the BFF's answer: what is held of it stays,
+ * its names reach the screen, and nothing of it is "not found".
+ */
+
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  type DataViewDefinition,
+  defaultRecordConfig,
+  listDatasetsCached,
+  resolveDatasetEntry,
+} from '../src/index.js';
+import {
+  type SurfaceHostContextData,
+  useDatasets,
+  ViewSurfaceHostContext,
+} from '../src/react/index.js';
+import { QuickTable } from '../src/ui/embed.js';
+import {
+  createWowViewApp,
+  DatasetPlaza,
+  DatasetWorkbench,
+  type WowViewApp,
+} from '../src/ui/index.js';
+import { nextTask } from './fixtures.js';
+import { datasetBff } from './fixtures/datasetBff.js';
+
+afterEach(cleanup);
+
+const ID = 'shop.orders';
+const at = (upstream: string, id = ID) =>
+  `/api/datasets/${upstream}/wow/dataset/${id.replace('.', '/')}/query`;
+
+const appOf = ({ fetcher }: ReturnType<typeof datasetBff>) =>
+  createWowViewApp({ fetcher, datasets: true, store: 'ephemeral' });
+
+/** The column a dataset was described with, which names its upstream. */
+const columnOf = (app: WowViewApp, id = ID) =>
+  (app.engine.definitions.get(id) as DataViewDefinition).fields[1]?.name;
+
+/** Opens a view of the dataset, and answers where its rows were read. */
+async function queried(
+  app: WowViewApp,
+  { requests }: ReturnType<typeof datasetBff>,
+): Promise<string[]> {
+  requests.length = 0;
+  const definition = app.engine.definitions.get(ID) as DataViewDefinition;
+  app.engine.create(ID, {
+    title: 'New',
+    audience: 'personal',
+    config: defaultRecordConfig(definition),
+  });
+  await nextTask();
+  return requests.filter(request => request.startsWith('POST'));
+}
+
+describe('a dataset held from an upstream the listing misses', () => {
+  it('stays, and is queried on its own path, while another upstream lists its name', async () => {
+    const bff = datasetBff({
+      ordering: [ID, 'shop.carts'],
+      catalog: [ID, 'crm.members'],
+    });
+    const app = appOf(bff);
+    await app.refreshDatasets();
+    expect(columnOf(app)).toBe('ordering_column');
+
+    bff.down.add('ordering');
+    const { datasets } = await app.refreshDatasets();
+    expect(datasets.map(({ id, entry }) => [id, entry.title])).toEqual([
+      [ID, 'orders of ordering'],
+      ['crm.members', 'members of catalog'],
+      ['shop.carts', 'carts of ordering'],
+    ]);
+    expect(columnOf(app)).toBe('ordering_column');
+    expect(await queried(app, bff)).toEqual([`POST ${at('ordering')}`]);
+
+    // Its upstream lists again, without it: the other one's takes the name.
+    bff.down.clear();
+    bff.upstreams.ordering = [];
+    await app.refreshDatasets();
+    expect(columnOf(app)).toBe('catalog_column');
+    expect(app.engine.definitions.has('shop.carts')).toBe(false);
+  });
+
+  it('gives its name back to the upstream listed first, once that one lists', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+    bff.down.add('ordering');
+    const app = appOf(bff);
+    await app.refreshDatasets();
+    expect(columnOf(app)).toBe('catalog_column');
+
+    bff.down.clear();
+    await app.refreshDatasets();
+    expect(columnOf(app)).toBe('ordering_column');
+    expect(await queried(app, bff)).toEqual([`POST ${at('ordering')}`]);
+  });
+
+  it('stays when no upstream lists at all, and the refresh fails', async () => {
+    const bff = datasetBff({ ordering: [ID] });
+    const app = appOf(bff);
+    await app.refreshDatasets();
+    bff.down.add('ordering');
+    await expect(app.refreshDatasets()).rejects.toThrow();
+    expect(columnOf(app)).toBe('ordering_column');
+  });
+});
+
+describe('what a refresh misses', () => {
+  it('names the upstream and its catalog, and nothing once the listing is whole', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    const app = appOf(bff);
+    expect((await app.refreshDatasets()).missing).toEqual([
+      { kind: 'upstream', catalog: 0, upstream: 'ordering' },
+    ]);
+    bff.down.clear();
+    expect((await app.refreshDatasets()).missing).toEqual([]);
+  });
+});
+
+describe('the screen over a listing that misses an upstream', () => {
+  function Page({ app, plaza }: { app: WowViewApp; plaza: boolean }) {
+    const datasets = useDatasets(app.datasets!);
+    return plaza ? (
+      <DatasetPlaza
+        engine={app.engine}
+        datasets={datasets}
+        onSelect={() => {}}
+      />
+    ) : (
+      <DatasetWorkbench engine={app.engine} datasets={datasets} />
+    );
+  }
+
+  it.each([
+    ['the Data Plaza', true],
+    ['the workbench', false],
+  ])('%s names it', async (_what, plaza) => {
+    const bff = datasetBff({
+      ordering: [ID],
+      billing: ['pay.bills'],
+      catalog: ['crm.members'],
+    });
+    bff.down.add('ordering').add('billing');
+    render(<Page app={appOf(bff)} plaza={plaza} />);
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toBe(
+      'Datasets may be missing here: ordering and billing gave no listing.',
+    );
+
+    bff.down.clear();
+    act(() => screen.getByLabelText('Read the datasets again').click());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it.each([
+    ['the Data Plaza', true],
+    ['the workbench', false],
+  ])('%s names it beside "No dataset yet"', async (_what, plaza) => {
+    const bff = datasetBff({ ordering: [ID], catalog: [] });
+    bff.down.add('ordering');
+    render(<Page app={appOf(bff)} plaza={plaza} />);
+    expect(await screen.findByText('No dataset yet')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('ordering');
+  });
+
+  it('hands its names to the page’s assistant with the datasets', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    let told: SurfaceHostContextData = {};
+    const host = {
+      setHostContext: (context: SurfaceHostContextData) => {
+        told = { ...told, ...context };
+      },
+      registerSurface: () => () => {},
+      updateSurface: () => {},
+    };
+    render(
+      <ViewSurfaceHostContext.Provider value={host}>
+        <Page app={appOf(bff)} plaza={false} />
+      </ViewSurfaceHostContext.Provider>,
+    );
+    await screen.findByRole('alert');
+    expect(await told.listDatasets!()).toEqual({
+      datasets: [{ id: 'crm.members', title: 'members of catalog' }],
+      missing: ['ordering'],
+    });
+  });
+});
+
+describe('the directory shared by the widgets of a page', () => {
+  it('names what is missing, and lets an incomplete listing go', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    const [first, second] = await Promise.all([
+      listDatasetsCached(bff.fetcher),
+      listDatasetsCached(bff.fetcher),
+    ]);
+    expect(first.datasets.map(({ name }) => name)).toEqual(['crm.members']);
+    expect(first.missing).toEqual(['ordering']);
+    expect(second).toBe(first);
+    expect(bff.requests).toHaveLength(1);
+
+    bff.down.clear();
+    const whole = await listDatasetsCached(bff.fetcher);
+    expect(whole.datasets).toHaveLength(2);
+    expect(whole.missing).toEqual([]);
+    expect(await listDatasetsCached(bff.fetcher)).toBe(whole);
+    expect(bff.requests).toHaveLength(2);
+  });
+
+  it('resolves a dataset to none only when the listing is whole', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    await expect(resolveDatasetEntry(bff.fetcher, ID)).rejects.toThrow(
+      'Dataset [shop.orders] is not listed, but ordering gave no listing: it may be one of theirs.',
+    );
+    expect((await resolveDatasetEntry(bff.fetcher, 'crm.members'))?.path).toBe(
+      at('catalog', 'crm.members'),
+    );
+
+    bff.down.clear();
+    expect(await resolveDatasetEntry(bff.fetcher, 'shop.gone')).toBeNull();
+  });
+
+  it('shows a widget why its dataset is not there, and the dataset once it is', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    render(<QuickTable fetcher={bff.fetcher} dataset={ID} />);
+    const said = await screen.findByRole('alert');
+    expect(said.getAttribute('data-issue')).toBe('view.definition.unlisted');
+    expect(said.textContent).toContain(
+      'No dataset named shop.orders is listed, but ordering gave no listing',
+    );
+
+    bff.down.clear();
+    act(() =>
+      document
+        .querySelector<HTMLElement>('[data-slot="view-open-retry"]')!
+        .click(),
+    );
+    await vi.waitFor(() =>
+      expect(bff.requests).toContain(`POST ${at('ordering')}`),
+    );
+  });
+});
