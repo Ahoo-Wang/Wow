@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,10 +22,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.transport.SourceMessage
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
@@ -116,9 +117,17 @@ internal class SharedTopicConsumer(
         /** Whether the consumer is in a poll: only then does a change wake it. */
         var polling = false
 
+        /** Set while waiting in retriable backoff so ending the session interrupts the wait at once. */
+        var sleeping: CompletableDeferred<Unit>? = null
+
         /** Wakes the consumer when it polls, so that the change just made is applied; called under `lock`. */
         fun wake() {
             if (polling) consumer?.wakeup()
+        }
+
+        /** Interrupts a retriable backoff wait when the session ends; called under `lock`. */
+        fun wakeSleep() {
+            sleeping?.complete(Unit)
         }
         lateinit var job: Job
     }
@@ -158,6 +167,7 @@ internal class SharedTopicConsumer(
                 return
             }
             session = null
+            current.wakeSleep()
             current.job
         }
         withContext(NonCancellable) { stopping.join() }
@@ -199,7 +209,9 @@ internal class SharedTopicConsumer(
             try {
                 if (changed.isNotEmpty() || reassigning) {
                     reassigning = true
-                    applyChanges(consumer, session, assigned, changed)
+                    if (!applyChanges(consumer, session, assigned, changed)) {
+                        return
+                    }
                     reassigning = false
                 }
                 deliver(poll(consumer, session), assigned)
@@ -243,20 +255,20 @@ internal class SharedTopicConsumer(
 
     /**
      * Applies [initial] and any additional joins/leaves that arrived while assigning or placing, batching them before
-     * the consumer enters [poll].
+     * the consumer enters [poll]. Returns false if [session] ended while applying changes.
      */
     private fun applyChanges(
         consumer: Consumer<String, ByteArray>,
         session: Session,
         assigned: HashMap<Int, Reader>,
         initial: List<Reader>,
-    ) {
+    ): Boolean {
         var pending = initial
         while (true) {
             reassign(consumer, assigned, pending)
-            val more = drainChanges(session)
-            if (more.isNullOrEmpty()) {
-                return
+            val more = drainChanges(session) ?: return false
+            if (more.isEmpty()) {
+                return true
             }
             pending = more
         }
@@ -279,7 +291,21 @@ internal class SharedTopicConsumer(
             wait,
             retriable,
         )
-        delay(wait)
+        val signal = synchronized(lock) {
+            if (this.session !== session) {
+                return false
+            }
+            CompletableDeferred<Unit>().also { session.sleeping = it }
+        }
+        try {
+            withTimeoutOrNull(wait) { signal.await() }
+        } finally {
+            synchronized(lock) {
+                if (session.sleeping === signal) {
+                    session.sleeping = null
+                }
+            }
+        }
         return synchronized(lock) { this.session === session }
     }
 
@@ -457,6 +483,7 @@ internal class SharedTopicConsumer(
             readers.clear()
             session?.also { ending ->
                 session = null
+                ending.wakeSleep()
                 ending.consumer?.wakeup()
             }
         }

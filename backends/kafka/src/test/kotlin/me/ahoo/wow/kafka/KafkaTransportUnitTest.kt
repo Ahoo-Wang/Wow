@@ -622,6 +622,54 @@ class KafkaTransportUnitTest {
         }
 
     @Test
+    fun `leave and close should interrupt a retriable backoff wait promptly`(): Unit = runBlocking {
+        // Test 1: last reader leaving interrupts a 10s backoff well under 1s.
+        val leavingMock = consumerWith(0, 0, 0)
+        val pollFailedForLeave = CountDownLatch(1)
+        leavingMock.schedulePollTask {
+            pollFailedForLeave.countDown()
+            leavingMock.setPollException(TimeoutException("transient timeout"))
+        }
+        val leavingShared = SharedTopicConsumer(
+            topic,
+            { leavingMock },
+            pollTimeout = 1.milliseconds,
+            dispatcher = Dispatchers.IO,
+            maxRetriableFailures = 5,
+            retryBackoff = 10.seconds,
+            maxRetryBackoff = 10.seconds,
+        )
+        val reader = checkNotNull(leavingShared.join(0, 0L))
+        withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForLeave.await() } }
+        delay(20)
+        withTimeout(1.seconds) { leavingShared.leave(reader) }
+        leavingMock.closed().assert().isTrue()
+        leavingShared.close()
+
+        // Test 2: close() interrupts a 10s backoff well under 1s.
+        val closingMock = consumerWith(0, 0, 0)
+        val pollFailedForClose = CountDownLatch(1)
+        closingMock.schedulePollTask {
+            pollFailedForClose.countDown()
+            closingMock.setPollException(TimeoutException("transient timeout"))
+        }
+        val closingShared = SharedTopicConsumer(
+            topic,
+            { closingMock },
+            pollTimeout = 1.milliseconds,
+            dispatcher = Dispatchers.IO,
+            maxRetriableFailures = 5,
+            retryBackoff = 10.seconds,
+            maxRetryBackoff = 10.seconds,
+        )
+        checkNotNull(closingShared.join(0, 0L))
+        withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForClose.await() } }
+        delay(20)
+        withTimeout(1.seconds) { runInterruptible(Dispatchers.IO) { closingShared.close() } }
+        closingMock.closed().assert().isTrue()
+    }
+
+    @Test
     fun `concurrent offsets lookups on the metadata consumer should coalesce into a batched assign and lookup`(): Unit =
         runBlocking {
             val gate = CountDownLatch(1)
