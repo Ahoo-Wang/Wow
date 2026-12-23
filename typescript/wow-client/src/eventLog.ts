@@ -51,7 +51,9 @@ function requireTexts(name: string, values: readonly string[]): string[] {
 
 function requireTime(name: string, value: number): void {
   if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be finite: for no bound give none, nor a default.`);
+    throw new TypeError(
+      `${name} must be finite: for no bound give none, nor a default.`,
+    );
   }
 }
 
