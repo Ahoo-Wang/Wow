@@ -53,6 +53,18 @@ function isExact(part: SchemaPart): boolean {
   );
 }
 
+/**
+ * Whether `part` takes a number that may be wider than a double holds: an
+ * exact one, or an `integer` no format bounds, which only a schema written by
+ * hand has. An answer's is told by the number itself, not by this.
+ */
+function takesWide(part: SchemaPart): boolean {
+  return (
+    isExact(part) ||
+    (part.format === undefined && typesOf(part).includes('integer'))
+  );
+}
+
 function readsText(parts: readonly SchemaPart[]): boolean {
   return parts.some(part => typesOf(part).includes('string'));
 }
@@ -85,8 +97,8 @@ function walk(
     reader.partsAt(value, schema, spelled(place)),
   );
   if (typeof value === 'string') {
-    const exact = parts.filter(isExact).flatMap(typesOf);
-    if (exact.some(type => isNumberText(value, type))) found.digits.push(place);
+    const wide = parts.filter(takesWide).flatMap(typesOf);
+    if (wide.some(type => isNumberText(value, type))) found.digits.push(place);
     else if (
       readsText(parts) &&
       !schemas.some(schema => mayBeNumber(schema, reader.defs))
@@ -265,11 +277,11 @@ function exactIssue(
   parts: readonly SchemaPart[],
   path: string,
 ): string | undefined {
-  const exact = parts.filter(isExact);
-  if (exact.length === 0 || Number.isSafeInteger(value)) return undefined;
+  const wide = parts.filter(takesWide);
+  if (wide.length === 0 || Number.isSafeInteger(value)) return undefined;
   return (
-    exact.map(part => kindIssue(value, part, path)).find(Boolean) ??
-    roundedIssue(path, !exact.flatMap(typesOf).includes('number'))
+    wide.map(part => kindIssue(value, part, path)).find(Boolean) ??
+    roundedIssue(path, !wide.flatMap(typesOf).includes('number'))
   );
 }
 

@@ -400,7 +400,11 @@ function matchesJsonType(
   expected: string,
   format: string | undefined,
 ): boolean {
-  const exact = format !== undefined && EXACT_NUMBER_FORMATS.has(format);
+  // Its digits stand for an integer without a format too: nothing bounds it.
+  const digits =
+    format === undefined
+      ? expected === 'integer'
+      : EXACT_NUMBER_FORMATS.has(format);
   switch (expected) {
     case 'null':
       return value === null;
@@ -413,11 +417,11 @@ function matchesJsonType(
       return isPlainObject(value);
     case 'integer':
       return typeof value === 'string'
-        ? exact && isNumberText(value, expected)
+        ? digits && isNumberText(value, expected)
         : Number.isInteger(value);
     case 'number':
       return typeof value === 'string'
-        ? exact && isNumberText(value, expected)
+        ? digits && isNumberText(value, expected)
         : Number.isFinite(value);
     default:
       return true;

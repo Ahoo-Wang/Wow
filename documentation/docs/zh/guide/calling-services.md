@@ -22,11 +22,11 @@ submitted.ref.assert().isEqualTo(ref)
 
 命令不指明路径，也不指明类型名：客户端根据命令的类，从服务的模型和类路径上的契约找出聚合类型。创建命令不指明 id，由服务端分配。
 
-| 调用 | 返回 |
-| --- | --- |
-| `send(command, id)` | 命令被接受后的结果；对端的命令，则是在它的主题确认收到之后，以 service 模式经 HTTP 时则是在它提交之后 |
-| `wait(command, id)` | 命令的等待计划的结果。没有指定计划时，在快照包含这次提交之后返回；对端的命令，默认在提交时返回（[等待能跟到哪里](#how-far-a-wait-goes)） |
-| `stream(command, id)` | 等待中每一跳结果的 flow，最后一个就是 `wait` 返回的结果；收集这个 flow 才会发送命令。以 service 模式经 HTTP 时，只有那一个结果 |
+| 调用                  | 返回                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `send(command, id)`   | 命令被接受后的结果；对端的命令，则是在它的主题确认收到之后，以 service 模式经 HTTP 时则是在它提交之后                                    |
+| `wait(command, id)`   | 命令的等待计划的结果。没有指定计划时，在快照包含这次提交之后返回；对端的命令，默认在提交时返回（[等待能跟到哪里](#how-far-a-wait-goes)） |
+| `stream(command, id)` | 等待中每一跳结果的 flow，最后一个就是 `wait` 返回的结果；收集这个 flow 才会发送命令。以 service 模式经 HTTP 时，只有那一个结果           |
 
 这些调用从客户端的包导入（`import me.ahoo.wow.api.client.wait`）。ref 可以代替 ID 指明聚合，`wait(command, to = ref)`：它的类型、已分配时的 ID 和它的租户。调用接受 ID 或 ref，二者不能同时给出：它们是两个重载，同时写两者编译不过。每个调用都接受一个块，`wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`，按 `CommandRequest.Builder` 的名字设置请求的其余内容：`to(ref)`，以及聚合 `type`（`DeleteAggregate` 这类每个聚合都接受的生命周期命令总要指明它）、`wait` 计划及其 `timeout`、让命令幂等的 `requestId`（不写时生成新的）、聚合的 `expectedVersion`，以及对被允许在另一个作用域行事的调用方，`targetScope`（`TargetScope.of(tenant, scope)`：不写作用域则保留调用方自己的），或者一步只写 `targetTenant`。否则租户和作用域就是调用方自己的：与调用方相同的目标租户不改变任何东西，只写了租户的目标在那个租户里以调用方自己的作用域行事，进程内与经 HTTP 都一样。每个调用也接受事先造好的请求，原样传入：`command.toCommandRequest(id) { … }`（`import me.ahoo.wow.api.client.toCommandRequest`），或者 `CommandRequest.builder(command)`；带着块传入请求会失败，因为请求不是命令。
 
@@ -36,12 +36,12 @@ submitted.ref.assert().isEqualTo(ref)
 
 `send` 和 `wait` 只返回成功的结果。否则抛出异常：
 
-| 异常 | 何时 | 重试 |
-| --- | --- | --- |
-| `CommandRejectedException` | 聚合拒绝了命令，或者准入拒绝了它（未知、格式错误或无效的命令，被禁止的调用方）。`code` 是错误码，`error` 是整个错误，`violations` 是命令违反的字段 | 否：同一个请求会再次被拒绝。[被拒绝的可能是命令之后的一步](#when-what-failed-came-after-the-command) |
-| `WowProblemException` | 技术故障：节点繁忙或正在关闭、存储或 broker 不可用、等待超时。`code` 和 `status` 说明是哪一种，`violations` 列出对方拒绝的字段（例如 `wow.request.invalid` 的） | 按它的 `retry` 和 `retryAfter`：是否重试、是否用同一个请求 ID，以及多久之后 |
+| 异常                       | 何时                                                                                                                                                            | 重试                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `CommandRejectedException` | 聚合拒绝了命令，或者准入拒绝了它（未知、格式错误或无效的命令，被禁止的调用方）。`code` 是错误码，`error` 是整个错误，`violations` 是命令违反的字段              | 否：同一个请求会再次被拒绝。[被拒绝的可能是命令之后的一步](#when-what-failed-came-after-the-command) |
+| `WowProblemException`      | 技术故障：节点繁忙或正在关闭、存储或 broker 不可用、等待超时。`code` 和 `status` 说明是哪一种，`violations` 列出对方拒绝的字段（例如 `wow.request.invalid` 的） | 按它的 `retry` 和 `retryAfter`：是否重试、是否用同一个请求 ID，以及多久之后                          |
 
-要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝；被拒绝的是不是命令本身，由它的结果说明（[见下](#when-what-failed-came-after-the-command)）。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它，或者沿用第一个结果报告的那个。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
+要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝；被拒绝的是不是命令本身，由它的结果说明（[见下](#when-what-failed-came-after-the-command)）。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
 
 经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
@@ -59,22 +59,22 @@ submitted.ref.assert().isEqualTo(ref)
 
 ## 每条命令发往哪里 {#where-each-command-goes}
 
-| 聚合 | 客户端怎样到达它 |
-| --- | --- |
-| 本服务的 | 在进程内，不编码命令 |
-| 对端上下文的，默认 | 经对端的命令主题 `wow.<context>.commands`；主题收到后 `send` 就返回 |
-| 列在 `wow.peers` 下的对端的 | 经 HTTP 发往对端的服务 |
+| 聚合                        | 客户端怎样到达它                                                    |
+| --------------------------- | ------------------------------------------------------------------- |
+| 本服务的                    | 在进程内，不编码命令                                                |
+| 对端上下文的，默认          | 经对端的命令主题 `wow.<context>.commands`；主题收到后 `send` 就返回 |
+| 列在 `wow.peers` 下的对端的 | 经 HTTP 发往对端的服务                                              |
 
 客户端从对端 api 模块的契约认识对端，服务在类路径上就能找到它，所以应用只需依赖对端的 `*-api` 模块。
 
 ### 等待能跟到哪里 {#how-far-a-wait-goes}
 
-| 命令怎样发出 | 没有指定计划时，在哪里返回 | 计划可以写 |
-| --- | --- | --- |
-| 在进程内 | 快照；聚合没有快照时是提交 | 每个阶段，以及等待链 |
-| 经对端的命令主题 | 对端的提交 | `accepted` 与 `committed` |
-| 以 service 模式（默认）经 HTTP | 对端的提交 | `accepted` 与 `committed`，都在提交时返回 |
-| 以 user 模式经 HTTP | 快照；聚合没有快照时是提交 | 每个阶段，以及等待链 |
+| 命令怎样发出                   | 没有指定计划时，在哪里返回 | 计划可以写                                |
+| ------------------------------ | -------------------------- | ----------------------------------------- |
+| 在进程内                       | 快照；聚合没有快照时是提交 | 每个阶段，以及等待链                      |
+| 经对端的命令主题               | 对端的提交                 | `accepted` 与 `committed`                 |
+| 以 service 模式（默认）经 HTTP | 对端的提交                 | `accepted` 与 `committed`，都在提交时返回 |
+| 以 user 模式经 HTTP            | 快照；聚合没有快照时是提交 | 每个阶段，以及等待链                      |
 
 计划写得比这条路能跟到的更远，即 `snapshot`、`queryable`、`handled(…)` 或命令自身之外的上下文的跳，在命令发送之前就被拒绝：`wait` 抛出 `CommandRejectedException`，错误码是 `wow.wait.invalid`；`stream` 发出这个被拒绝的结果。命令在提交时返回，要看到它写下的东西，就按结果返回的版本读聚合的状态，`state(id, minVersion)`（[写后即可查](./reading-state#read-your-own-write)）；列表要等对端写入快照之后才包含它。
 
@@ -82,10 +82,10 @@ submitted.ref.assert().isEqualTo(ref)
 
 列在 `wow.peers.<context>` 下的对端经 HTTP 访问，有两种模式：
 
-| 模式 | 访问 | 身份 | 等待跟到 |
-| --- | --- | --- | --- |
-| `service`，默认 | 对端的内部端口，地址是 `url` | 本服务，声明自己，代表它发送时指明的调用方 | 提交；越过它的计划被拒绝 |
-| `user` | 对端的公开路由，地址是 `public-url` | 终端用户，转发当前正在处理的请求的请求头（`wow.peer.forwarded-headers`，默认是 `Authorization`；服务[相信 `CoSec-Identity`](../operate/security#run-services-in-gateway-mode) 时还有它） | 计划的终点 |
+| 模式            | 访问                                | 身份                                                                                                                                                                                     | 等待跟到                 |
+| --------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `service`，默认 | 对端的内部端口，地址是 `url`        | 本服务，声明自己，代表它发送时指明的调用方                                                                                                                                               | 提交；越过它的计划被拒绝 |
+| `user`          | 对端的公开路由，地址是 `public-url` | 终端用户，转发当前正在处理的请求的请求头（`wow.peer.forwarded-headers`，默认是 `Authorization`；服务[相信 `CoSec-Identity`](../operate/security#run-services-in-gateway-mode) 时还有它） | 计划的终点               |
 
 在 service 模式下，客户端在 `Wow-Service` 请求头里声明本服务，即它的 `wow.service`。内部端口只有平台自己的 Pod 能访问，所以对端接受本服务指明的调用方；对端如果在它的 `wow.callers` 中为本服务列出了命令和模型，这些列表限制本服务可以调用和读取什么。Saga 的同步调用也发往这个 `url`，模式由 `wow.peer.mode`（或对端自己的 `mode`）决定。只有 service 模式能送达对端的内部命令（`@InternalCommand`，[只在内部受理的命令](./aggregates#keep-a-command-internal)）：user 模式调用的公开路由对它们答 `404`。basket 服务就是这样访问 ordering 的内部端口的：
 

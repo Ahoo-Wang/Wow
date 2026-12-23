@@ -22,11 +22,11 @@ submitted.ref.assert().isEqualTo(ref)
 
 A command names no path and no type name: the client finds the aggregate type from the command's class, in the service's models and the contracts on the class path. A creation names no id, and the server assigns one.
 
-| Call | Answers |
-| --- | --- |
-| `send(command, id)` | The result once the command is accepted; for a peer's command, once its topic acknowledged it, or once it is committed over HTTP in service mode |
-| `wait(command, id)` | The result of the command's wait plan. Without one, it returns once the snapshot holds the commit; for a peer's command, by default, at the commit ([How far a wait goes](#how-far-a-wait-goes)) |
-| `stream(command, id)` | A flow of the results of each hop of the wait, the last one the result `wait` answers; collecting the flow sends the command. Over HTTP in service mode, that one result |
+| Call                  | Answers                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `send(command, id)`   | The result once the command is accepted; for a peer's command, once its topic acknowledged it, or once it is committed over HTTP in service mode                                                 |
+| `wait(command, id)`   | The result of the command's wait plan. Without one, it returns once the snapshot holds the commit; for a peer's command, by default, at the commit ([How far a wait goes](#how-far-a-wait-goes)) |
+| `stream(command, id)` | A flow of the results of each hop of the wait, the last one the result `wait` answers; collecting the flow sends the command. Over HTTP in service mode, that one result                         |
 
 These calls are imported from the client package (`import me.ahoo.wow.api.client.wait`). A ref names the aggregate in place of its id, `wait(command, to = ref)`: its type, its id when assigned, and its tenant. A call takes an id or a ref, never both: they are two overloads, so naming both does not compile. Each takes a block, `wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`, which sets the rest of the request by the names of `CommandRequest.Builder`: `to(ref)`, and the aggregate `type` (a lifecycle command such as `DeleteAggregate`, which every aggregate takes, always names it), the `wait` plan and its `timeout`, the `requestId` that makes the command idempotent (a new one when left out), the `expectedVersion` of the aggregate, and, for a caller allowed to act in another scope, the `targetScope` (`TargetScope.of(tenant, scope)`: a scope left out keeps the caller's own) or, in one call, the `targetTenant` alone. The tenant and scope are otherwise the caller's: a target tenant that is the caller's own changes nothing, and a target that names only a tenant acts there in the caller's own scope, in process and over HTTP alike. Each call also takes a request built beforehand, passed as it is: `command.toCommandRequest(id) { … }` (`import me.ahoo.wow.api.client.toCommandRequest`), or `CommandRequest.builder(command)`; a request given with a block fails, since a request is no command.
 
@@ -36,12 +36,12 @@ A command always has an accountable caller: the client sends as the anonymous ca
 
 `send` and `wait` return only a result that succeeded. Otherwise they throw:
 
-| Exception | When | Retry |
-| --- | --- | --- |
+| Exception                  | When                                                                                                                                                                                                            | Retry                                                                                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `CommandRejectedException` | The aggregate rejected the command, or admission did (unknown, malformed or invalid command, forbidden caller). `code` is the error code, `error` the whole error and `violations` the fields the command broke | No: the same request is rejected again. [What was refused may have come after the command](#when-what-failed-came-after-the-command) |
-| `WowProblemException` | A technical failure: a busy or closing node, a store or broker down, a wait that timed out. `code` and `status` say which, and `violations` the fields the peer refused (a `wow.request.invalid`'s) | As its `retry` and `retryAfter` say: whether to retry, whether with the same request id, and after how long |
+| `WowProblemException`      | A technical failure: a busy or closing node, a store or broker down, a wait that timed out. `code` and `status` say which, and `violations` the fields the peer refused (a `wow.request.invalid`'s)             | As its `retry` and `retryAfter` say: whether to retry, whether with the same request id, and after how long                          |
 
-To tell a command whose outcome is decided from one whose outcome is unknown, read the exception's `retry` as well as its type. A `CommandRejectedException` is a decided answer, and the same request is rejected again; whether it was the command that was refused, its result says ([below](#when-what-failed-came-after-the-command)). A `WowProblemException` with `retry` `SAME_REQUEST` may have committed (`wow.command.unknown`, `wow.wait.timeout`): send it again with the same request id and a command that did commit is answered as the duplicate it is, never committed twice. One with `NEW_REQUEST` did nothing a retry could repeat, and `NONE` fails alike again (`wow.command.failed` committed nothing). A request without a `requestId` takes a new one on every send, so set it, or keep the one the first result reports, for a retry of your own. Send a changed command under a new `requestId`: the peer recognises a reused request id by its command type alone and does not compare the body, so a same-type retry under the same id is answered with the first outcome whatever its body.
+To tell a command whose outcome is decided from one whose outcome is unknown, read the exception's `retry` as well as its type. A `CommandRejectedException` is a decided answer, and the same request is rejected again; whether it was the command that was refused, its result says ([below](#when-what-failed-came-after-the-command)). A `WowProblemException` with `retry` `SAME_REQUEST` may have committed (`wow.command.unknown`, `wow.wait.timeout`): send it again with the same request id and a command that did commit is answered as the duplicate it is, never committed twice. One with `NEW_REQUEST` did nothing a retry could repeat, and `NONE` fails alike again (`wow.command.failed` committed nothing). A request without a `requestId` takes a new one on every send, so set it for a retry of your own. Send a changed command under a new `requestId`: the peer recognises a reused request id by its command type alone and does not compare the body, so a same-type retry under the same id is answered with the first outcome whatever its body.
 
 A command sent through a peer's command topic is decided by the peer after `send` answers. A refusal only the peer gives ends it there: `send`, answered `ACCEPTED`, does not see it, and a `wait` for `COMMITTED` does while it lasts. Whether or not anybody waits, the peer counts it in `wow.command.refusals`, by its aggregate and code ([Observability](../operate/observability)), beside a WARN line in its log. An authorizer of the peer that fails gives no answer, so the command is kept: the peer tries it again, and parks it in its failure ledger when the failure lasts ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
 
@@ -59,22 +59,22 @@ Do not send a command of the last two cases again as a new request: it would be 
 
 ## Where each command goes
 
-| The aggregate | How the client reaches it |
-| --- | --- |
-| Of this service | In process, without encoding the command |
-| Of a peer context, by default | Through the peer's command topic, `wow.<context>.commands`; `send` answers once the topic has it |
-| Of a peer listed under `wow.peers` | Over HTTP, to the peer's service |
+| The aggregate                      | How the client reaches it                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Of this service                    | In process, without encoding the command                                                         |
+| Of a peer context, by default      | Through the peer's command topic, `wow.<context>.commands`; `send` answers once the topic has it |
+| Of a peer listed under `wow.peers` | Over HTTP, to the peer's service                                                                 |
 
 The client knows a peer from the contract of its api module, which a service finds on its class path, so the application depends on the peer's `*-api` module and nothing more.
 
 ### How far a wait goes
 
-| The command goes | Without a plan, it returns at | A plan may name |
-| --- | --- | --- |
-| In process | The snapshot, or the commit of an aggregate without one | Every stage, and a chain |
-| Through a peer's command topic | The peer's commit | `accepted` and `committed` |
-| Over HTTP in service mode, the default | The peer's commit | `accepted` and `committed`, both answered at the commit |
-| Over HTTP in user mode | The snapshot, or the commit of an aggregate without one | Every stage, and a chain |
+| The command goes                       | Without a plan, it returns at                           | A plan may name                                         |
+| -------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------- |
+| In process                             | The snapshot, or the commit of an aggregate without one | Every stage, and a chain                                |
+| Through a peer's command topic         | The peer's commit                                       | `accepted` and `committed`                              |
+| Over HTTP in service mode, the default | The peer's commit                                       | `accepted` and `committed`, both answered at the commit |
+| Over HTTP in user mode                 | The snapshot, or the commit of an aggregate without one | Every stage, and a chain                                |
 
 A plan that names more than its way allows, `snapshot`, `queryable`, `handled(…)` or a hop in another context than the command's, is refused before the command is sent: `wait` throws a `CommandRejectedException` with the code `wow.wait.invalid`, and `stream` emits the rejected result. To see the write of a command that returned at its commit, read the aggregate's state at the version the result returned, `state(id, minVersion)` ([Read your own write](./reading-state#read-your-own-write)); a list holds it once the peer has written its snapshot.
 
@@ -82,10 +82,10 @@ A plan that names more than its way allows, `snapshot`, `queryable`, `handled(�
 
 A peer listed under `wow.peers.<context>` is reached over HTTP, in one of two modes:
 
-| Mode | Reaches | As | Follows a wait |
-| --- | --- | --- | --- |
-| `service`, the default | The peer's internal port, at `url` | This service, naming itself, acting for the caller it sends as | To the commit; a plan past it is refused |
-| `user` | The peer's public routes, at `public-url` | The end user, forwarding the headers of the request being served (`wow.peer.forwarded-headers`, `Authorization` by default, and `CoSec-Identity` where the service [believes it](../operate/security#run-services-in-gateway-mode)) | To the plan's end |
+| Mode                   | Reaches                                   | As                                                                                                                                                                                                                                  | Follows a wait                           |
+| ---------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `service`, the default | The peer's internal port, at `url`        | This service, naming itself, acting for the caller it sends as                                                                                                                                                                      | To the commit; a plan past it is refused |
+| `user`                 | The peer's public routes, at `public-url` | The end user, forwarding the headers of the request being served (`wow.peer.forwarded-headers`, `Authorization` by default, and `CoSec-Identity` where the service [believes it](../operate/security#run-services-in-gateway-mode)) | To the plan's end                        |
 
 In service mode the client names this service, its `wow.service`, in the `Wow-Service` header. The internal port is reachable from the platform's own pods alone, so the peer takes the caller this service names; the commands and models the peer lists for this service under its `wow.callers`, if any, limit what it may call and read. The sagas' synchronous calls go to the same `url`, and `wow.peer.mode` (or a peer's own `mode`) picks the mode. Only service mode reaches a peer's internal commands (`@InternalCommand`, [Keep a command internal](./aggregates#keep-a-command-internal)): its public routes, which user mode calls, answer them `404`. The basket service reaches the ordering's internal port this way:
 

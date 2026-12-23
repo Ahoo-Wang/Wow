@@ -408,7 +408,8 @@ export interface Snapshot<S = unknown, A = AccessValues> {
   readonly firstOperator: Operator | null;
   /**
    * The schedules the aggregate keeps (decision D198): each rule, `{type,
-   * ...}`, by its key.
+   * ...}`, by its key. The `epochMillis` or `millis` of one is a `number`, or
+   * its digits where a `number` does not hold it.
    */
   readonly schedules: Readonly<Record<string, ScheduleRule>>;
   readonly state: S;

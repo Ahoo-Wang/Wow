@@ -435,7 +435,8 @@ export function createWowCommandTool(
               service: checked.service,
               command: checked.resolved.fullName,
               commandId: result.commandId,
-              requestId: result.requestId,
+              // The result of a derived command names that command's own.
+              requestId,
               aggregateId: result.ref.id,
               version: result.version ?? null,
               status: result.status,

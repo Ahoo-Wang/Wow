@@ -56,6 +56,7 @@ import {
   enrichClientError,
   formatBoundedList,
 } from './errorHints.js';
+import { readOptions } from './readOptions.js';
 import {
   confidentialPathsOf,
   REDACTED_VALUE,
@@ -398,7 +399,10 @@ export function createWowAggregateTool(
         const client = registry
           .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
-        const result = await client.aggregate(admitted, { signal: ctx.signal });
+        const result = await client.aggregate(
+          admitted,
+          readOptions(ctx.signal),
+        );
         const effectiveConfidential = buildEffectiveConfidentialPaths(
           admitted,
           confidential,

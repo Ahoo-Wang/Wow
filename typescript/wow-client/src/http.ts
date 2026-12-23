@@ -11,19 +11,17 @@
  * limitations under the License.
  */
 
+import { Answer } from './answer.js';
 import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
-import {
-  marksNothing,
-  parseJson,
-  stringifyJson,
-  type TextNumbers,
-} from './exactJson.js';
+import { marksNothing, stringifyJson, type TextNumbers } from './exactJson.js';
 import {
   rememberRequestId,
   responseToWowProblemError,
   toWowProblemError,
 } from './problem.js';
 import { sanitizeCause } from './sanitizeError.js';
+
+export type { Answer } from './answer.js';
 
 /** The request and response headers of a Wow service's public port. */
 export const WowHeaders = {
@@ -366,6 +364,15 @@ export interface RequestOptions {
    */
   readonly attributes?:
     Readonly<Record<string, unknown>> | ReadonlyMap<string, unknown>;
+  /**
+   * Reads each number of the answer that a `number` does not hold, an integer
+   * past ±(2^53 − 1) or a decimal a double would change, as its digits, a
+   * string, wherever it stands. Without it only the fields the client knows
+   * to be such numbers are read so, and any other is rounded. For a reader
+   * that has no types of the answer, such as an assistant's tool: a generated
+   * type may say `number` where this answers a string.
+   */
+  readonly wideNumbersAsText?: boolean;
 }
 
 /**
@@ -411,30 +418,6 @@ function queryString(
   }
   const text = params.toString();
   return text ? `?${text}` : '';
-}
-
-/**
- * A call's response: its JSON is read only with the exact numbers the call
- * declared ({@link Call.numbers}), here or by a stream reader given it.
- */
-export class Answer {
-  /**
-   * @param response - The response
-   * @param numbers - The exact numbers of its JSON, or of each event's
-   */
-  constructor(
-    readonly response: Response,
-    readonly numbers: TextNumbers | undefined,
-  ) {}
-
-  /** The JSON body, its exact numbers as their text. */
-  async json<T>(): Promise<T> {
-    return (
-      marksNothing(this.numbers)
-        ? await this.response.json()
-        : parseJson(await this.response.text(), this.numbers)
-    ) as T;
-  }
 }
 
 /**
@@ -567,6 +550,7 @@ export interface PreparedCall {
     readonly attributes: Record<string, unknown> | Map<string, unknown>;
   };
   readonly answerNumbers: TextNumbers | undefined;
+  readonly wideNumbersAsText: boolean;
   readonly notModified: boolean;
 }
 
@@ -671,6 +655,7 @@ export function prepareCall(
     },
     ...(fetchOptions === undefined ? {} : { fetchOptions }),
     answerNumbers: call.numbers.answer,
+    wideNumbersAsText: options.wideNumbersAsText === true,
     notModified: call.notModified === true,
   };
 }
@@ -701,7 +686,11 @@ export async function executeCall(prepared: PreparedCall): Promise<Answer> {
     throw (await toWowProblemError(error)) ?? sanitizeCause(error);
   }
   if (response.ok) {
-    return new Answer(response, prepared.answerNumbers);
+    return new Answer(
+      response,
+      prepared.answerNumbers,
+      prepared.wideNumbersAsText,
+    );
   }
   if (prepared.notModified && response.status === 304) {
     return new Answer(response, undefined);
