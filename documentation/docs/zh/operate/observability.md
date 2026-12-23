@@ -94,7 +94,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.query.duration` | Timer | 一个查询，从准入到结束 |
 | `wow.query.limit.current` | Gauge | 存储当前的并发查询上限 |
 | `wow.subscription.offset.gaps` | Counter | 另一个上下文主题上的偏移量缺口（[Kafka](./kafka#reading-other-contexts-streams)） |
-| `wow.subscription.trimmed.starts` | Counter | 第一次读主题时，从已删除的记录之后开始的分区数，不算丢失（[Kafka](./kafka#reading-other-contexts-streams)） |
+| `wow.subscription.trimmed.starts` | Counter | 第一次读主题时，从已删除的记录之后开始的分区数，不算偏移量缺口（[Kafka](./kafka#reading-other-contexts-streams)） |
 
 采样型 gauge（停放条目和订阅的位置）与健康来自同一次采样，每隔 `wow.node.sample-interval`（10 秒）一次。
 

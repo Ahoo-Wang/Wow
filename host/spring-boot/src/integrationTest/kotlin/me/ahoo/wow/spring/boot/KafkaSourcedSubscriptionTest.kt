@@ -249,7 +249,7 @@ class KafkaSourcedSubscriptionTest {
     @Test
     fun `partitions added to the topic while it is read should be read too (decision D168)`(): Unit = runBlocking {
         val topic = newTopic(2)
-        val node = start("node-1", topic, partitionRefreshInterval = 200.milliseconds)
+        val node = start("node-1", topic, partitionRefreshInterval = 200.milliseconds, admin = topicAdmin)
         val refs = (0 until 10).map { ORDER.ref("t", "o-$it") }
         publish(topic, *refs.map { record(it, 1) }.toTypedArray(), partitions = 2)
         eventually { handled.size == refs.size }
