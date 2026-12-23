@@ -390,10 +390,16 @@ function answeredBy(error: unknown): {
  * subscription parked, which held the command back or failed after it
  * committed, or what failed or was rejected lies past the command's own
  * commit, a handler's hop or a command that a saga derived from it, whose
- * `commandId` is not the `correlationId`.
+ * `commandId` is not the `correlationId`. A wait that ran out there, or an
+ * unknown outcome, is told as such.
  */
 export function mayBeCarriedOut(error: unknown): boolean {
   const { result, code } = answeredBy(error);
+  if (
+    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
+    code === FrameworkErrorCodes.COMMAND_UNKNOWN
+  )
+    return false;
   return (
     code === FrameworkErrorCodes.SUBSCRIPTION_PARKED ||
     (result !== undefined &&

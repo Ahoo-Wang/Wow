@@ -28,10 +28,12 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * failed or rejected: a subscription parked, which held it back or failed
  * after it committed, or what failed lies past its own commit, a handler's
  * hop or a command that a saga derived from it, whose `commandId` is not the
- * `correlationId` (#10464). Read by shape, off a Wow client's error.
+ * `correlationId` (#10464). Read by shape, off a Wow client's error, which a
+ * host may have thrown on as the cause of its own.
  */
-function mayBeCarriedOut(error: unknown, code: string | undefined): boolean {
-  const { result } = (error ?? {}) as {
+function mayBeCarriedOut(error: object): boolean {
+  const { code, result } = error as {
+    code?: unknown;
     result?: {
       status?: unknown;
       hop?: { stage?: unknown } | null;
@@ -62,14 +64,15 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
   if (failure.unreachable === true || status === 504) return true;
   if (code === 'wow.command.unknown') return true;
+  if (code === 'wow.subscription.parked') return true;
   if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
     return true;
-  if (mayBeCarriedOut(error, code)) return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
     if (cause === null) return false;
     const { name } = cause as { name?: unknown };
     if (typeof name === 'string' && UNANSWERED.has(name)) return true;
+    if (mayBeCarriedOut(cause)) return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;

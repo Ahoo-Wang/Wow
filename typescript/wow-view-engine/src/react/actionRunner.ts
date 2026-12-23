@@ -98,10 +98,11 @@ export interface BulkOutcome {
   refused: readonly BulkFailure[];
   /**
    * Sent, and nobody knows whether it took: the request timed out, the
-   * network went, a gateway answered in the service's place, the action's
-   * `timeout` passed, or the reader stopped waiting. Let go of rather than
-   * left selected — sent again blind, a refund could be paid twice — to be
-   * checked against the refreshed rows.
+   * network went, a gateway answered in the service's place, what failed
+   * came after the command's own commit, the action's `timeout` passed, or
+   * the reader stopped waiting. Let go of rather than left selected — sent
+   * again blind, a refund could be paid twice — to be checked against the
+   * refreshed rows.
    */
   unknown: readonly BulkFailure[];
   /** Never started, because the command was stopped. */

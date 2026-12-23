@@ -508,12 +508,17 @@ describe('an outcome nobody knows', () => {
           status: 500,
         }),
       );
-      // Both ways the Wow client rejects: by the result's status, and as is.
-      for (const error of [
+      // Both ways the Wow client rejects, by the result's status and as is,
+      // and each thrown on by a host as the cause of its own.
+      const rejected = [
         new WowProblemError(problem),
-        ...(result.status === REJECTED
-          ? [new CommandRejectedError(result)]
-          : [new CommandFailedError(result)]),
+        result.status === REJECTED
+          ? new CommandRejectedError(result)
+          : new CommandFailedError(result),
+      ];
+      for (const error of [
+        ...rejected,
+        ...rejected.map(cause => new Error('In its words', { cause })),
       ]) {
         const { result: runner } = renderHook(() => useActionRunner());
         const picked = selection(['a']);

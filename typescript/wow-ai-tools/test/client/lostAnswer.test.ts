@@ -613,6 +613,37 @@ describe('a write the service did decide, or that never left', () => {
     ).toMatchObject({ code: 'failed' });
   });
 
+  it.each<[string, object]>([
+    ['a handler past its commit', { hop: { stage: 'handled' } }],
+    ['a command a saga derived from it', { commandId: 'cmd-2' }],
+  ])(
+    'is of unknown outcome when the wait ran out at %s',
+    async (_at, reached) => {
+      const service = serve();
+      const told = await service.ask(COMMAND, {
+        answer: request =>
+          problemOf(504, {
+            code: 'wow.wait.timeout',
+            retry: 'same-request',
+            result: {
+              ...resultOf(requestIdOf(request)),
+              ...reached,
+              status: 'failed',
+              error: { code: 'wow.wait.timeout', message: 'Out of time' },
+            },
+          }),
+      });
+
+      expect(told).toMatchObject({
+        code: 'outcome_unknown',
+        requestId: service.sent[0],
+        details: { status: 504, problemCode: 'wow.wait.timeout' },
+        hints: [expect.stringContaining('under the same request id')],
+      });
+      expect((await service.ask(COMMAND)).requestId).toBe(service.sent[0]);
+    },
+  );
+
   it.each<[string, number, object]>([
     [
       'its subscription parked',
