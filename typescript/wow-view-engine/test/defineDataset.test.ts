@@ -205,6 +205,7 @@ describe('defineDataset', () => {
       row: 'those without a position after, in key order',
       fields: {
         phone: 'Phone',
+        updated_at: false,
         city: {},
         amount: { position: 5 },
         depts: { position: 0 },
