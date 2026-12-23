@@ -542,14 +542,15 @@ object DatasetCompiler {
      * metric that reads one of these (a count is never null), and whatever is computed: a call, arithmetic or a
      * comparison is null where what it reads is, or where the function says so. A `not` and an `is null` never are.
      */
-    private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean {
-        val ref = when (operand) {
-            is DatasetExpression.Ref -> operand
-            is DatasetExpression.Literal -> return isNullLiteral(operand)
-            is DatasetExpression.IsNull -> return false
-            is DatasetExpression.Unary -> return operand.operator != "NOT" && isNullable(operand.operand, dataset)
-            else -> return true
-        }
+    private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean = when (operand) {
+        is DatasetExpression.Ref -> isNullable(operand, dataset)
+        is DatasetExpression.Literal -> isNullLiteral(operand)
+        is DatasetExpression.IsNull -> false
+        is DatasetExpression.Unary -> operand.operator != "NOT" && isNullable(operand.operand, dataset)
+        else -> true
+    }
+
+    private fun isNullable(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
         val unnest = dataset.unnestsByAlias[ref.alias]
         val source = unnest?.rootSourceAlias ?: ref.alias
         if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == source }) return true
