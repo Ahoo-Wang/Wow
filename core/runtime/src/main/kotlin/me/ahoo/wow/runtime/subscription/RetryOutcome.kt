@@ -27,7 +27,10 @@ enum class RetryOutcome {
     /** The aggregate was not parked. */
     NOT_PARKED,
 
-    /** This runtime does not run the aggregate's partition here (now): its owner retries it on a request. */
+    /**
+     * This runtime does not run the aggregate's partition here (now), or has not read it up to where the aggregate is
+     * parked: the partition's owner retries it on a request, once it has.
+     */
     NOT_HERE,
 
     /**

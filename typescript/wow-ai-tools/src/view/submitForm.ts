@@ -28,12 +28,20 @@ import type {
   FormToolHandle,
   ViewToolRegistry,
 } from './types.js';
-import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import {
+  applyOutputBudget,
+  type BudgetShrinkStep,
+  DEFAULT_MAX_OUTPUT_BYTES,
+} from '../core/budget.js';
 import { isSensitiveFormField, redactSensitiveValues } from './redact.js';
 import { sentOf, shownSubmit } from './submitFormShown.js';
 import {
   ABORTED_HINT,
+  buildTextResolver,
+  CHECK_UNKNOWN_HINT,
   formatBoundedList,
+  resolveJsonText,
+  resolveText,
   toolError,
   toToolJson,
   toToolJsonObject,
@@ -106,9 +114,14 @@ const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
   rejected:
     'Domain command was rejected; review the error message and adjust fields via form_prefill or inform the user.',
   aborted: 'Submission was cancelled; only retry if the user asks again.',
+  outcome_unknown: CHECK_UNKNOWN_HINT,
   failed:
     'Submission failed; review the error message and form state via form_inspect before retrying.',
 };
+
+/** For a run that was stopped with some of its records done. */
+const STOPPED_PART_WAY_HINT =
+  'The run was stopped part way: "data" lists the records it was done for (doneKeys), the ones that failed, and the ones it was not started for (notStarted). Tell the user which; submit again only for the last, and only if the user asks.';
 
 function isFormWhitelisted(
   snap: FormSnapshot,
@@ -280,6 +293,14 @@ function redactSensitiveJson(
     ),
   ];
   return redactSensitiveValues(value, { sensitivePaths });
+}
+
+/** The step that drops an answer's `data` when it does not fit, and says so. */
+function withoutData(warning: string): BudgetShrinkStep<ToolJsonObject> {
+  return current =>
+    current.data === undefined
+      ? null
+      : { ...current, data: '[truncated]', warnings: [warning] };
 }
 
 /** The model's note for the user, when the call passed one. */
@@ -500,11 +521,41 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
     execute: async (_args, ctx, plan) => {
       const result = await plan.handle.submit!({ signal: ctx.signal });
       if (!result.ok) {
-        return toolError(result.code, result.message, {
-          ...(result.fieldErrors ? { fieldErrors: result.fieldErrors } : {}),
-          ...(result.formErrors ? { formErrors: result.formErrors } : {}),
-          hint: SUBMIT_RESULT_HINTS[result.code] ?? SUBMIT_RESULT_HINTS.failed,
-        });
+        // The engine's own reasons are keys, said in the host's words.
+        const host = deps.registry.getHostContext();
+        const resolver = buildTextResolver(
+          host.textWords,
+          undefined,
+          host.engine,
+        );
+        const refused = toolError(
+          result.code,
+          resolveText(result.message, resolver),
+          {
+            ...(result.fieldErrors ? { fieldErrors: result.fieldErrors } : {}),
+            ...(result.formErrors ? { formErrors: result.formErrors } : {}),
+            ...(result.data !== undefined
+              ? {
+                  data: redactSensitiveJson(
+                    resolveJsonText(toToolJson(result.data), resolver),
+                    plan.snapshot,
+                  ),
+                }
+              : {}),
+            hint:
+              result.code === 'aborted' && result.data !== undefined
+                ? STOPPED_PART_WAY_HINT
+                : (SUBMIT_RESULT_HINTS[result.code] ??
+                  SUBMIT_RESULT_HINTS.failed),
+          },
+        );
+        return refused.data === undefined
+          ? refused
+          : applyOutputBudget(refused, maxBytes, [
+              withoutData(
+                'What is known of each record was truncated to fit the output byte budget: check the records themselves.',
+              ),
+            ]);
       }
 
       const payload = toToolJsonObject({
@@ -524,16 +575,9 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
           : {}),
       });
       return applyOutputBudget(payload, maxBytes, [
-        current =>
-          current.data === undefined
-            ? null
-            : {
-                ...current,
-                data: '[truncated]',
-                warnings: [
-                  'Form submitted successfully, but response data was truncated to fit the output byte budget.',
-                ],
-              },
+        withoutData(
+          'Form submitted successfully, but response data was truncated to fit the output byte budget.',
+        ),
       ]);
     },
   });

@@ -458,15 +458,24 @@ describe('DatasetResources', () => {
           ),
         set: vi.fn(() => Promise.resolve('2')),
       });
+      const labels = (label: string) => () => ({
+        valueLabels: { city: { HZ: label } },
+      });
+      const options = (id: string) =>
+        (engine.definitions.get(id) as DataViewDefinition).fields.find(
+          field => field.name === 'city',
+        )?.options;
       const datasets = new DatasetResources(engine, {
         catalogs: [
           {
             ...catalog(() => Promise.resolve([at('analytics', 'order_wide')])),
             wordings: store('From the first'),
+            overrides: labels('First'),
           },
           {
             ...catalog(() => Promise.resolve([at('crm', 'members')])),
             wordings: store('From the second'),
+            overrides: labels('Second'),
           },
         ],
       });
@@ -475,6 +484,10 @@ describe('DatasetResources', () => {
       expect(engine.definitions.get('crm.members')?.title).toBe(
         'From the second',
       );
+      expect(options(ID)).toEqual([{ value: 'HZ', label: 'First' }]);
+      expect(options('crm.members')).toEqual([
+        { value: 'HZ', label: 'Second' },
+      ]);
     });
   });
 
@@ -595,6 +608,86 @@ describe('DatasetResources', () => {
       // The next refresh reads it back and changes nothing.
       await datasets.refresh();
       expect(source).toHaveBeenCalledTimes(1);
+    });
+
+    /** A page of its own over `store`, whose host says `overrides` in code. */
+    async function pageOf(
+      store: DatasetWordingStore,
+      overrides: () => DatasetOverrides,
+    ) {
+      const engine = engineOf();
+      const source = vi.fn(() => sourceOf(descriptor('city', 'sha256:1')));
+      const datasets = new DatasetResources(engine, {
+        catalogs: {
+          list: () =>
+            Promise.resolve({ datasets: [entry('order_wide', 'sha256:1')] }),
+          source,
+          overrides,
+          wordings: store,
+        },
+      });
+      await datasets.refresh();
+      return {
+        datasets,
+        source,
+        editor: () => engine.wordingOf(ID)!,
+        options: (name = 'city') =>
+          (engine.definitions.get(ID) as DataViewDefinition).fields.find(
+            field => field.name === name,
+          )?.options,
+      };
+    }
+
+    const HOST: DatasetOverrides = {
+      valueLabels: { city: { HZ: { label: 'Hangzhou', tone: 'success' } } },
+    };
+    const LABELLED = [{ value: 'HZ', label: 'Hangzhou', tone: 'success' }];
+
+    it.each<[string, DatasetOverrides]>([
+      ['a title', { title: 'Orders' }],
+      ['a field renamed', { fields: { city: { label: 'City', position: 0 } } }],
+      ['a cleared wording, which says nothing', {}],
+      [
+        'labels of its own for the same field',
+        { valueLabels: { city: { HZ: 'Stored' } } },
+      ],
+      ['no wording at all', null as unknown as DatasetOverrides],
+    ])(
+      "keeps the host's labels for the values beside what is stored: %s (#10475)",
+      async (_what, wording) => {
+        const store = storeOf({ [ID]: { wording, revision: '1' } });
+        const page = await pageOf(store, () => HOST);
+        expect(page.options()).toEqual(LABELLED);
+        // The editor's is what is stored, or its form would send the host's too.
+        expect(page.editor().wording).toEqual(wording);
+      },
+    );
+
+    it("keeps the host's labels for the values when a wording is saved, and takes new ones (#10475)", async () => {
+      const store = storeOf({
+        [ID]: {
+          wording: { valueLabels: { order_id: { 1: 'First' } } },
+          revision: '1',
+        },
+      });
+      let host = HOST;
+      const page = await pageOf(store, () => host);
+      // Labels a store has for a field the host says nothing of stand.
+      expect(page.options('order_id')).toEqual([
+        { value: '1', label: 'First' },
+      ]);
+
+      await page.editor().save({ title: 'Orders' }, { requestId: 'r1' });
+      expect(page.options()).toEqual(LABELLED);
+      await page.datasets.refresh();
+      expect(page.options()).toEqual(LABELLED);
+      // Nothing changed since: it is not asked for again.
+      expect(page.source).toHaveBeenCalledTimes(1);
+      expect((await pageOf(store, () => host)).options()).toEqual(LABELLED);
+
+      host = { valueLabels: { city: { HZ: 'Hangzhou City' } } };
+      await page.datasets.refresh();
+      expect(page.options()).toEqual([{ value: 'HZ', label: 'Hangzhou City' }]);
     });
 
     it('keeps the wording read last when the store cannot be read, and says so', async () => {

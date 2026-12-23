@@ -1406,6 +1406,11 @@ interface DatasetDuplicate {
 }
 
 // @public
+interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 interface DatasetMissing {
     catalog: number;
     // (undocumented)
@@ -1545,7 +1550,7 @@ interface DecimalNumeric {
 // @public
 interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -2234,7 +2239,6 @@ interface FixedMoneyNumeric {
 
 // @public
 export interface FollowUp {
-    // (undocumented)
     actions: readonly FollowUpAction[];
     groups: readonly FollowUpGroup[];
 }
@@ -2719,6 +2723,7 @@ export interface MountedSurfaceBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => Pick<ViewListState, 'status' | 'error' | 'cut'>;
 }
 
 // @public
@@ -2893,7 +2898,8 @@ type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';

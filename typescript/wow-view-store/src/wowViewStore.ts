@@ -108,9 +108,11 @@ export interface WowViewStoreOptions extends WowClientOptions {
    * The shared and the personal views are read by cursor queries of up to
    * `pageSize` views each, so a `pageSize` above the service's cursor page
    * limit (`wow.query.budgets.http.max-page-size`, 100 as shipped) has the
-   * service refuse every list that reaches them (`INVALID`). The limit is
-   * the service's configuration, which the store cannot read: raise both
-   * together.
+   * service refuse every list that reaches them (`INVALID`): for a service
+   * with a limit below 100, set a `pageSize` of at most that limit.
+   * {@link WowViewStore.capabilities} answers the limit as
+   * `limits.maxPageSize`: `null` is no limit where `available` is `true`, and
+   * an unknown one where it is `false`.
    */
   readonly pageSize?: number;
   /**
@@ -474,9 +476,10 @@ export class WowViewStore implements ViewStore {
     id: string,
     signal: AbortSignal | undefined,
   ): Promise<{ place: Place; instance: ViewInstance }> {
-    // Ids in `system:` are the views a host declares in code; the service
-    // never issues or serves one. Nor does it issue an empty id, `.` or
-    // `..`, which a path cannot carry: the URL resolves them away (#6889).
+    // Ids in `system:` are the views a host declares in code: the service
+    // issues none, and the engine drops one an import brought. Nor does it
+    // issue an empty id, `.` or `..`, which a path cannot carry: the URL
+    // resolves them away (#6889).
     if (isSystemInstanceId(id) || id === '' || id === '.' || id === '..')
       throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
     const entry = await request(() => this.routes.view(id, { signal }));

@@ -1,0 +1,12 @@
+[
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "user.email", "key": "alice@example.com", "digest": "4a6d21c8da48ebc04cdab1347cc0fd443f35b588c3ab501d8ace9336600a87de"},
+  {"context": "shop", "aggregate": "user", "tenantId": "", "namespace": "user.email", "key": "alice@example.com", "digest": "15c0a66a4a2f5e7c8021c36f4657d7615ed55c06dbb556dc6355bae0eebcc926"},
+  {"context": "shop", "aggregate": "user", "tenantId": "acme", "namespace": "user.email", "key": "alice@example.com", "digest": "7590a04fdbf02959b68c30ed9dc586ea008577f7cc3e63c8f85cc1af90a9af65"},
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "login", "key": "alice@example.com", "digest": "81aafb150d5e3048cbc15bdbe2637f817856382d3bd0e59e6b96d3d20b2452e0"},
+  {"context": "shop", "aggregate": "account", "tenantId": "default", "namespace": "user.email", "key": "alice@example.com", "digest": "916b11f884ca116279003c2bda4b54c7efd5eef6588d3f596facb6e43d19c221"},
+  {"context": "sales.eu", "aggregate": "order", "tenantId": "(platform)", "namespace": "order-no", "key": "ORD-1", "digest": "36efe7ba1a21f4ab9496c5cfa6e3c53d12d97a01a4139429a2b475548573f017"},
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "user.name", "key": "张三 ü 😀", "digest": "1c438ec5298847d6f245c610758e61664a83524b4b5903c233ab0415c61d6323"},
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "user.name", "key": " Ahoo ", "digest": "23d73c8529b17cea2269ee02f3e52f40df827a56ee699b12316ba7086b63f78e"},
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "user.name", "key": "two\nlines\tand \"quotes\"", "digest": "31054b507a57d2f1da3fd2d04d10f157ef011659cb0229dbd12827cd5301eed3"},
+  {"context": "shop", "aggregate": "user", "tenantId": "default", "namespace": "user.name", "key": "\u0000", "digest": "4654b1d78abe52a94cb0458ade66512ddbdcee84bc9079cf1038032246d400b1"}
+]

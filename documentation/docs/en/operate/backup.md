@@ -14,7 +14,7 @@ One consistent backup of each service's database, on PostgreSQL or MongoDB, take
 | Data | Why it cannot be rebuilt |
 | --- | --- |
 | The log: every aggregate's committed streams, and the partitions' counters | It is the history itself |
-| The reservations | Which aggregate holds each unique key |
+| The reservations | Which aggregate holds each unique key. The log names the keys each commit took and gave up, but it cannot rebuild them: a key imported from 9.x is in no commit, and two holders of one key may be in two partitions, whose order is not kept |
 | The creation claims (MongoDB) | Which aggregate each request that created one without naming it targets, when the type's generator cannot aim at a partition, so a retry of it commits nothing more |
 | The timers | The commands scheduled for later |
 | The failure ledger | The aggregates a subscription has parked, waiting for an operator |
@@ -52,7 +52,7 @@ When a service's database is lost:
 
 1. **Stop every node of the service.** No node may write to a database that is being restored.
 2. **Restore the latest consistent backup** of the database.
-3. **Clear the service's `wow-cocache` state view caches in Redis before starting the nodes** (every aggregate type listed in `wow.cocache.publish`, and any other of its aggregate types readers cache via `StateViewCache`). Because `StateViewWriter` (`putIfNewer` / `invalidateIfNewer`) and `StateViewLoader` write each state and deletion tombstone only over an older aggregate version, an entry written by the lost history causes commits on the restored log at versions up to and including the cached version to be ignored — and a deletion tombstone from the lost history continues to hide a live aggregate — until its TTL expires or the entry and its version are dropped. Deleting the keys in Redis while the nodes are stopped prevents the service's sink from dropping new commits against stale version barriers and keeps its own local L2 tier clean ([After a restore](../guide/extensions/cocache#after-a-restore)).
+3. **Clear the service's `wow-cocache` state view caches in Redis before starting the nodes** (every aggregate type listed in `wow.cocache.publish`, and any other of its aggregate types readers cache via `StateViewCache`). Because `StateViewWriter` (`putIfNewer` / `invalidateIfNewer`) and `StateViewLoader` write each state and deletion tombstone only over an older aggregate version, an entry written by the lost history causes commits on the restored log at versions up to and including the cached version to be ignored — and a deletion tombstone from the lost history continues to hide a live aggregate — until its TTL expires or the entry and its version are dropped. Deleting the keys in Redis while the nodes are stopped prevents the service's sink from dropping new commits against stale version barriers and keeps its own local L2 tier clean ([After a restore](../guide/extensions/cocache#after-a-restore)). When this step is missed for a type listed in `wow.cocache.publish`, the nodes refuse to start and the error names the keys to delete; the other types are not checked.
 4. **Start the nodes.** Subscriptions continue from the restored checkpoints, timers fire, parked aggregates wait in the ledger.
 5. **Rebuild the read models kept outside the database, and clear local L2 state view caches.** A view or an index written from commits the restored log no longer has is ahead of it; rebuild it as above. Clear the local L2 tier of every reader node — and of any node of the restored service that was already running when the Redis keys were deleted — by restarting it or calling CoCache's local-clear endpoint ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
@@ -67,7 +67,9 @@ A node refuses to start on that state: it logs an `ERROR` naming the subscriptio
 To recover, with every node of the service stopped:
 
 1. **Prefer a consistent restore**: restore the log and its checkpoints together from one consistent backup of the database, clear the service's state view caches in Redis, then start the nodes, rebuild external read models and clear readers' local L2 caches.
-2. **If no matching checkpoint backup exists**: delete the stale checkpoints for the affected group so subscriptions start against the restored log, clear the service's state view caches in Redis, start the nodes, and rebuild derived read models (including clearing local L2 caches) that may still reflect commits the restored log no longer holds.
+2. **If no matching checkpoint backup exists**: export the checkpoints first, then delete each one the error lists, and no other ([how, and how to see that it worked](./kafka#move-or-drop-a-checkpoint-by-hand)). Its subscription then starts in that partition as a new one does: a projection reads it from the beginning, and a saga or a reactor of the service's own log goes on from its end, having handled all the restored log holds. Clear the service's state view caches in Redis, start the nodes, and rebuild derived read models (including clearing local L2 caches) that may still reflect commits the restored log no longer holds. `<group>` is the group the error names, without the service before its `/`:
+   - **PostgreSQL:** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`.
+   - **MongoDB:** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`.
 
 ## Test the restore
 

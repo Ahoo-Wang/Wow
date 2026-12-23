@@ -40,10 +40,11 @@ import {
 import { fitChartSlots } from './chartSlots.js';
 import { switchChartType } from './chartSwitch.js';
 import { chartUnfit, fitCharts } from './fitCharts.js';
-import { drillFilter } from './drillFilter.js';
+import { drillFilter, joined } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
 import { bucketRange } from './buckets.js';
+import { allTaken, equal, noValue } from './drillValue.js';
 
 /*
  * One group of an aggregation result, turned back into the conditions that
@@ -108,9 +109,11 @@ export function drillGap(
 
 /**
  * The conditions a record view opens drilled groups under — the groups of
- * `drillGroups` or `drillSpan` — as `drillConditions` says them; `null` over
- * elements of elements, or over an array the definition does not let a
- * condition match into.
+ * `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its
+ * field takes it. `null` over elements of elements, over an array the
+ * definition does not let a condition match into, and where a field takes its
+ * condition in no way (`asTaken`): a view opened under it would be refused, so
+ * the follow-up is not one to offer (#10512).
  */
 export function drillRecordConditions(
   config: AnalysisViewConfig,
@@ -118,7 +121,15 @@ export function drillRecordConditions(
   kinds: FieldKindRegistry,
   drilled: readonly DrilledGroup[],
 ): FilterNode[] | null {
-  const all = drilled.flatMap(entry => entry.conditions);
+  const declared = drilledFields(config, fields);
+  const all =
+    declared &&
+    allTaken(
+      drilled.flatMap(entry => entry.conditions),
+      [...declared.values()],
+      kinds,
+    );
+  if (!all) return null;
   const elements = config.elements ?? [];
   if (elements.length === 0) return all;
   if (drillGap(config)) return null;
@@ -146,7 +157,7 @@ export function drillRecordConditions(
   const predicate = gate.children.some(
     child => isFilterLeaf(child) && named.has(child.field),
   )
-    ? { op: 'and' as const, children: [gate, ...conditions] }
+    ? { op: 'and' as const, children: joined([gate], conditions) }
     : drillFilter(gate, conditions);
   return [
     ...root,
@@ -369,19 +380,15 @@ function conditionsOf(
       // The sentinel bucket holds the records that have no value — and any
       // whose value is the sentinel itself, which the condition cannot tell
       // apart and does not try to.
-      if (
+      const missing =
         value === null ||
         value === undefined ||
-        (group.missingKey !== undefined && value === group.missingKey)
-      )
-        return [
-          {
-            field: group.field,
-            operator: FilterOperators.IS_NULL,
-            value: null,
-          },
-        ];
-      return [equal(group.field, value, field, kinds, context)];
+        (group.missingKey !== undefined && value === group.missingKey);
+      return [
+        missing
+          ? noValue(group.field, field, kinds)
+          : equal(group.field, value, field, kinds, context),
+      ];
     }
     case AggregationGroupTypes.HISTOGRAM: {
       if (group.field === undefined) return null;
@@ -422,44 +429,6 @@ function conditionsOf(
       // group is still named (a menu reads it), but it leads to no records.
       return null;
   }
-}
-
-/**
- * "This field is this value", in the operator the field's kind understands:
- * `EQ` where the kind has it, otherwise the kind's one-of-these — an enum
- * only knows `IN`, a reference carries its label beside the id.
- */
-function equal(
-  name: string,
-  value: unknown,
-  field: FieldDefinition,
-  kinds: FieldKindRegistry,
-  context: DrillContext,
-): FilterLeaf {
-  const kind = kinds.get(field.kind);
-  const scalar = value as string | number | boolean;
-  if (kind?.operators.includes(FilterOperators.EQ))
-    return { field: name, operator: FilterOperators.EQ, value: scalar };
-  if (field.kind === 'reference')
-    return {
-      field: name,
-      operator: FilterOperators.IN,
-      value: {
-        items: [{ id: scalar, label: labelOf(field, scalar, context) }],
-      },
-    };
-  return { field: name, operator: FilterOperators.IN, value: [scalar] };
-}
-
-/** A reference id's label as `context` reads it now, else the id. */
-function labelOf(
-  field: FieldDefinition,
-  id: string | number | boolean,
-  context: DrillContext,
-): string {
-  return field.remote && typeof id !== 'boolean' && context.labelOf
-    ? context.labelOf(field.remote, id)
-    : String(id);
 }
 
 /**
@@ -578,6 +547,7 @@ export interface CrossDatasetDrillMatch {
 export interface CrossDatasetDrillResult {
   readonly conditions: FilterLeaf[];
   readonly matched: readonly CrossDatasetDrillMatch[];
+  /** The groups no field of the target stands for, or whose field there takes their condition in no way. */
   readonly unmatched: readonly string[];
 }
 
@@ -589,6 +559,10 @@ export interface CrossDatasetDrillResult {
  *    `aggregateName`), enabling cross-dataset entity drill even when column
  *    names differ (e.g. `customer_id` → `buyer_id`).
  * 2. Falls back to matching by identical field name and compatible filter type.
+ *
+ * Each condition goes as the target field takes it: a text asked by `EQ` as
+ * the `IN` of that one value where the field offers `IN` alone. A group whose
+ * field there takes it in no way is `unmatched`.
  *
  * Returns `null` when the source row cannot be drilled or when no group maps
  * onto any target field.
@@ -619,7 +593,17 @@ export function crossDatasetDrillConditions(
       continue;
     }
     const target = matchTargetField(sourceField, targetFields);
-    if (!target) {
+    const taken =
+      target &&
+      allTaken(
+        entry.conditions.map(condition => ({
+          ...condition,
+          field: target.field.name,
+        })),
+        targetFields,
+        kinds,
+      );
+    if (!taken) {
       unmatched.push(sourceName);
       continue;
     }
@@ -628,12 +612,7 @@ export function crossDatasetDrillConditions(
       targetField: target.field.name,
       by: target.by,
     });
-    for (const condition of entry.conditions) {
-      conditions.push({
-        ...condition,
-        field: target.field.name,
-      });
-    }
+    conditions.push(...taken);
   }
 
   return conditions.length > 0 ? { conditions, matched, unmatched } : null;

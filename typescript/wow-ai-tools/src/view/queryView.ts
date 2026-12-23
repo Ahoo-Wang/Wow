@@ -23,6 +23,7 @@ import type {
 import { filterRefusal } from './filterShape.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
+import { unreadViewArguments } from './readArguments.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -38,6 +39,11 @@ import {
   waitFailureError,
   waitForRuntimeQueryOutcome,
 } from './wait.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { switchedTitle } from './withheldTitles.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
@@ -47,7 +53,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     targetId: { type: 'string' },
     presetId: {
       type: 'string',
-      description: 'Switch to a saved or system preset view ID.',
+      description:
+        'Switch to a saved or system preset view ID; the rest goes in a second call without it.',
     },
     reset: {
       type: 'boolean',
@@ -118,6 +125,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     record: {
       type: 'object',
       additionalProperties: false,
+      description: 'For a record view; refused on an analysis.',
       properties: {
         page: {
           type: 'object',
@@ -195,6 +203,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     analysis: {
       type: 'object',
       additionalProperties: false,
+      description: 'For an analysis; refused on a record view.',
       properties: {
         elements: { type: 'array', items: { type: 'object' } },
         groups: { type: 'array', items: { type: 'object' } },
@@ -267,6 +276,8 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       const { entry } = resolved;
       const binding = entry.binding as
         RecordSurfaceBinding | AnalysisSurfaceBinding;
+      const unread = unreadViewArguments(binding, args);
+      if (unread) return unread;
       const hostWords = deps.registry.getHostContext().textWords;
       const resolver = buildTextResolver(
         binding.textWords ?? deps.textWords,
@@ -296,6 +307,11 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
             switched.blockedBy === 'not_found' && binding.listViews
               ? binding.listViews().map(view => view.id)
               : [];
+          // A view the list lacks may exist all the same.
+          const gaps =
+            switched.blockedBy === 'not_found'
+              ? surfaceListingGaps(binding)
+              : undefined;
           const switchHint =
             switched.blockedBy === 'dirty'
               ? UNSAVED_WORK_HINT
@@ -309,7 +325,10 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           return toolError(code, switched.message, {
             blockedBy: switched.blockedBy,
             ...(availableViewIds.length > 0 ? { availableViewIds } : {}),
-            hint: switchHint,
+            ...(gaps ? viewListingFields(gaps) : {}),
+            hint: [switchHint, ...(gaps ? viewListingWarnings(gaps) : [])].join(
+              ' ',
+            ),
           });
         }
         return resolveJsonText(

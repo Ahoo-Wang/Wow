@@ -300,7 +300,7 @@ export function CustomerPage({ id, name }: { id: string; name: string }) {
 ```
 
 - **How far a reader may go is one explicit tier**, `interaction`: `static` by default, the result alone; `interactive` adds sorting, pages, a board's filters, follow-ups and "Open in the workbench". Further switches opt in within the tier: `withTitle`, `withSearch`, `withExport`, `detail`, `expandable` and more.
-- **A board's filters each take a mode** (`filterModes.filters`, by name, and the time grouping's in `filterModes.grouping`): `adjustable`, the reader's; `locked`, shown but fixed; `hidden`, not shown but still applied. Locked and hidden values are the page's and never travel through the address.
+- **A board's filters each take a mode** (`filterModes.filters`, by name, and the time grouping's in `filterModes.grouping`): `adjustable`, the reader's; `locked`, shown but fixed; `hidden`, not shown but still applied. Locked and hidden values are the page's and never travel through the address. A click that opens another dashboard has to map each of them that holds a value; while one is not mapped, a press opens nothing and says which.
 - **Every way off an embed** goes through its `onNavigate`, or else the `ViewHost`'s `router` or `navigate`; with none of them, those ways do not exist.
 
 **Locking is not a security boundary.** A locked condition is put together in the browser and sent with the query; anyone can edit the script or call the API directly. Tenancy, ownership and permissions are enforced by the Wow service, as [Read models](../../concepts/read-models#who-sees-what) describes.
@@ -419,7 +419,7 @@ export const testEngine = new ViewEngine({
 });
 ```
 
-`memorySource`'s filters, sorts, pages, projections and aggregations are held to the server's own semantics by this package's suites, and it refuses a cursor it did not issue as the server does. It keeps no query budget (the largest list, page and count are the service's configuration) and its totals are exact unless the query asks for none, so a test of what a host does at a budget, or with an inexact total, gives the answer itself. It evaluates filters with `mingo`, an optional peer that only `/testing` loads: add it to your dev dependencies.
+`memorySource`'s filters, sorts, pages, projections and aggregations are held to the server's own semantics by this package's suites, and it refuses what the server refuses there: a cursor it did not issue, and an aggregation with more groups than its limit (100 when it names none) that does not name both a sort and a limit. It keeps no query budget (the largest list, page and count are the service's configuration) and its totals are exact unless the query asks for none, so a test of what a host does at a budget, or with an inexact total, gives the answer itself. It evaluates filters with `mingo`, an optional peer that only `/testing` loads: add it to your dev dependencies.
 
 ## A complete host
 

@@ -20,8 +20,8 @@ import java.time.Duration
  * from. The module imports no Spring Boot, so [WowCoCacheAutoConfiguration] reads its keys from Spring's
  * `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships.
  *
- * A reader's settings of each cache (its local copies, its negative caching, the lifetime of what it fills) are
- * CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`.
+ * A reader's settings of each cache (its local copies among them) are CoCache's own,
+ * `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say.
  */
 internal class WowCoCacheProperties {
     /**
@@ -32,11 +32,10 @@ internal class WowCoCacheProperties {
     var publish: List<String> = emptyList()
 
     /**
-     * How long a state this service writes lives in the cache, a deleted aggregate's tombstone too: the cache's own
-     * lifetime (`cocache.caches.[wow.<context>.<aggregate>].ttl`, else CoCache's default) when not set. A reader's
-     * fill lives by the reader's lifetime, so give both sides the same.
+     * How long a state this service writes lives in the cache, a deleted aggregate's tombstone too. CoCache's own
+     * `ttl` of the cache does not reach it: that is the lifetime of what a reader fills, ten seconds at most.
      */
-    var ttl: Duration? = null
+    var ttl: Duration = Duration.ofHours(1)
 
     companion object {
         const val PREFIX: String = "wow.cocache"

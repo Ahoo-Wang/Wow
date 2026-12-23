@@ -220,7 +220,7 @@
 - **Q14 补出的 0 不写数值标签**：按日补齐与拆分组合里补出的 0 仍是标记（线落到 0、柱高为 0），但不写数值标签——它不是量出来的值，满屏「0」盖住真正有值的柱；提示框写「0（这一天没有记录）」，按粒度说「这一周」「这个月」。落点：图表 P2 那一批。
 - **Q15 切换表格｜图表仍算「已修改」**：作者的图型是视图的一部分（D20），随视图保存；但「已修改」的提示分开说——只有展示成员（布局、图）与保存的不同时，说「只改了展示」；「还原」一步回到保存的样子。
 - **Q16 批 C 之前的整板条件**：能拆成「每个全局字段一个条件、彼此 AND」的，读取时迁成对应筛选的默认值——第二处存量数据迁移，照 AGENTS.md 的例外由配置自己标记；拆不开的保留为只读的「固定范围」，在筛选条旁注明，编辑模式里可以整体删掉。
-- **Q17 点一组去另一块仪表盘，显式映射**：在「点击时…」里逐个列出目的板的筛选，作者为每个选「这一组的哪一维」或「不带」，存进 `click.values`；不按名字猜。**扩展（用户 2026-09-23 按推荐批准）**：一行也可以选「这块板的〈筛选〉」（Metabase 的「仪表盘筛选」来源）——带这块板上同类型筛选此刻的值（读者设的，没设就是它的默认值；空着的不带，目的板用它自己的默认值）；那个筛选不在了就是 warning，点一组退回追问菜单。
+- **Q17 点一组去另一块仪表盘，显式映射**：在「点击时…」里逐个列出目的板的筛选，作者为每个选「这一组的哪一维」或「不带」，存进 `click.values`；不按名字猜。**扩展（用户 2026-09-23 按推荐批准）**：一行也可以选「这块板的〈筛选〉」（Metabase 的「仪表盘筛选」来源）——带这块板上同类型筛选此刻的值（读者设的，没设就是它的默认值；空着的不带，目的板用它自己的默认值）；那个筛选不在了就是 warning，点一组退回追问菜单。**改（用户 2026-12-22，#10238）**：页面持有的筛选（锁定、隐藏）有值却没映射过去时，点一组不打开那块板，说缺的是哪个筛选，与去另一个视图一样（#9891）；其余没映射的照旧从默认值开始。没取「按同名带过去」：两块板上同名的筛选说的可能不是一回事。
 - **Q18 被点的面板不筛自己**：保持批 D 的做法——保留所有组、点中的那一组标出、其余画淡；从筛选条改值后来处消失，那块面板也按它筛。能看见自己点的是哪一组、再点撤销，是交叉筛选能被读懂的前提。
 - **图表第一档蓝色调深**（同日，图表 P2 提出，用户按推荐拍板）：柱内、段内、热力格上的数取页面两种墨色里对比更高的那个（`inkOn`），旧的第一档蓝（`oklch(0.5753 …)`）上两种都不到 4.5:1（深字 4.48、白字 4.41）；调深到 `0.565` 后白字 4.61，颜色的变化不到两个 sRGB 单位。其余十五档（两种主题）本来就有一种墨色过 4.5。由 test/paletteInk.test.ts 从 `styles.css` 读出每一档来守。
 - **落点**：Q14 随图表 P2；Q15、Q16、Q17 记进 [todo.md](todo.md)；Q13、Q18 已是现状。
@@ -720,7 +720,7 @@
 - **来由**：架构与代码质量审查（2026-09-27）的第 1 项：Wow 的查询语义（筛选、分页、聚合）在内存里有两份实现，而且互相漂移——Storybook 的 `rowSource.ts`（约 1500 行）不答 `IS_EMPTY`（第二轮审查 R1-P1-11，#3705 才补），补偿控制台 e2e 的桩 `executionFailedService.ts` 不答 `DATE_PART`、`HISTOGRAM`、`DISTINCT_COUNT`、`PERCENTILE`、`DATE_DIFF`（#3711 才补）。接入引擎的宿主（补偿控制台是第一个）为了测试还得自己再写一份。
 - **裁定**（用户：「按你推荐」）：一份实现，放进引擎的公开入口 `@ahoo-wang/wow-view-engine/testing`，Storybook 与控制台 e2e 都从它取，宿主也一样。理由：宿主应当对着引擎赖以构建的同一套 Wow 语义测试，而不是各写一份各自漂移。
   - **公开面**：`memorySource(documents, options?)`——内存文档上的 `ViewSource`，筛选、排序、分页、游标（偏移量）、投影与聚合都按 MongoDB 上的 Wow 服务作答；`matches(document, filter, { now })`——测试拿自己的条件问一条文档；`MemorySourceOptions`（`now`、`timeField`、`remember`）。延迟与失败注入不进公开面：两边的注入各带自己的错误（故事的 `ViewStoreError`、控制台路由的 400），写在各自那一侧。
-  - **承诺**：筛选的每个算子都守 `wow-tck` 的语义矩阵 `FilterSemantics`（38 个单元，以 MongoDB 为准：缺失字段、显式 `null`、空串与空数组、数组元素、大小写），聚合守查询 TCK（`SnapshotQueryBackendSpec`）的聚合用例：`elements`、四种分组（默认时区 UTC）、`dense`、每种指标与它自己的条件、`DERIVED`、`having`、分组次序（先排序、再按分组别名升序）、缺省 `limit` 100。测试是 `test/testingFilterSemantics.test.ts` 与 `test/testingAggregationTck.test.ts`，服务端改了语义，这里跟着改。`PERCENTILE` 是精确值（服务端是同两秩之间的估计）；没有读法的（`ID`、`TENANT_ID`、`SPACE_ID`、日历筛选）报错，不给看似合理的错答案。
+  - **承诺**：筛选的每个算子都守 `wow-tck` 的语义矩阵 `FilterSemantics`（38 个单元，以 MongoDB 为准：缺失字段、显式 `null`、空串与空数组、数组元素、大小写），聚合守查询 TCK（`SnapshotQueryBackendSpec`）的聚合用例：`elements`、四种分组（默认时区 UTC）、`dense`、每种指标与它自己的条件、`DERIVED`、`having`、分组次序（先排序、再按分组别名升序）、缺省 `limit` 100，没有同时写明 `sort` 与 `limit` 而分组更多就拒绝。测试是 `test/testingFilterSemantics.test.ts` 与 `test/testingAggregationTck.test.ts`，服务端改了语义，这里跟着改。`PERCENTILE` 是精确值（服务端是同两秩之间的估计）；没有读法的（`ID`、`TENANT_ID`、`SPACE_ID`、日历筛选）报错，不给看似合理的错答案。
   - **无头**：不依赖 React、DOM 与样式表（`tsconfig.headless.json` 与 `test/architecture.test.ts` 的 `testing` 层：只能以纯类型引用 `runtime/source`，可用 `model`）。筛选交给 `mingo`（MongoDB 查询语言的 JavaScript 实现），构建时外置，只有 `/testing` 导入它。
   - **`mingo` 是可选的对等依赖**（评审 #3725）：`peerDependencies` 取 `catalog:peers` 的范围，`peerDependenciesMeta` 标 `optional`，本包自己的测试与构建经 `devDependencies` 拿到它。列成普通依赖会让每个宿主都装上它，而只有用 `/testing` 的宿主需要；用的宿主自己装（`pnpm add -D mingo`，README「Testing a host」写明）。仓内导入 `/testing` 的 Storybook 与补偿控制台都在开发依赖里声明它。
 - **没选**：私有工作区包（宿主拿不到，控制台之外的宿主还得再写一份）；放进根入口（生产代码从不需要它，还会把 `mingo` 带进每个宿主的包）。
@@ -753,7 +753,7 @@
   - **描述符的事实**（2026-09-28 追加，#3738 已合并）：只补三项——时长（`DURATION`）、引用（`REFERENCE`，含 `AggregateId` 的推断）、时间角色（`EVENT_TIME`／`FIRST_EVENT_TIME`）；比率不加（没有真实字段，零售的 `discountShare` 是金额）。
   - **H2b 的落地裁定**（2026-09-28，[host-integration.md](host-integration.md) 4.1–4.3）：**ViewEngineProvider** 不留别名（未发布，仓库里的调用处同一个 PR 改完）；路由端口是两个成员的 **ViewRouter**（`location`、`go`），地址的参数名固定为 `view` 与 `id`（引擎读不回宿主 `route` 拼的路径）；`route` 的 `target` 可缺——为导航要链接时不给；**useViewNavigation** 只列绑了 `route` 的资源与它们的系统视图，存储里的共享视图不列；暗色不收「`.dark` 下重写 `--fve-*`」的写法（与钉模式冲突），仍写 `--fve-dark-*`；宿主自己的弹层挂 `fve-tokens`（控制台的 lint 放行这一个类名）。
   - **H3 的落地裁定**（2026-09-28，[host-integration.md](host-integration.md) 5.1）：规则都带 `{ now, input? }`，钟由引擎（或测试）给；只有一个带选项字段的 `form` 是「选择」，在菜单里直接列选项，其余 `form` 在确认框里用条件编辑器的值控件画；多选一律先问，单条只在声明了 `confirm` 时问（`ask: 'bulk'` 表示只在多选时问）；部分可用时照样确认，被拒的不发送、作失败报告并留在选中里，另给「只选能做的」；**useBulkCommand** 收进引擎成为每个记录面自己的执行器，`bind` 的 `bulk`、`/ui` 的 `BulkStatus`、`/react` 的 **useBulkCommand** 删去，插槽改名 `slots` 并从上下文拿 `run`；`/ui` 公开 **useEngine**，宿主自己的读法不必再把引擎一层层传下去；嵌入视图的声明式操作与 **runMany** 不做。
-  - **结果未知的命令**（2026-10-01，第二轮复审 R2-05，用户选 A；修订上一条「被拒的作失败报告」）：发出之后没有回音的命令——超时、中止、断网、网关超时、过了动作的 `timeout`、读者第二次按停止——结局是「结果未知 · 先刷新核对」，那几行取消选择（不留着诱导重跑：退款、取消可能做两次），宿主的命令要幂等（请求 id／幂等键，README 与 `wow-view-host` 写明）；`RecordAction.timeout` 给单条一个可选截止时间，「停止」再按一次就不再等待，挂起的 `run` 不能让面永远「正在停止」。动作轮到时拒绝的记为「未执行」（`refused`），不算「失败」，多选条写「{action} {able}/{count} 条」、一条都不能做时停用并说理由。理由：这是破坏性操作的安全问题，改动集中在执行器与几个消息键；首发后再改会变更结果的语义。
+  - **结果未知的命令**（2026-10-01，第二轮复审 R2-05，用户选 A；修订上一条「被拒的作失败报告」）：发出之后没有回音的命令——超时、中止、断网、网关超时、过了动作的 `timeout`、读者第二次按停止——结局是「结果未知 · 先刷新核对」，那几行取消选择（不留着诱导重跑：退款、取消可能做两次），宿主的命令要幂等（请求 id／幂等键，README 与 `wow-view-host` 写明）；`RecordAction.timeout` 给单条一个可选截止时间，「停止」再按一次就不再等待，挂起的 `run` 不能让面永远「正在停止」。动作轮到时拒绝的记为「未执行」（`refused`），不算「失败」，多选条写「{action} {able}/{count} 条」、一条都不能做时停用并说理由。理由：这是破坏性操作的安全问题，改动集中在执行器与几个消息键；首发后再改会变更结果的语义。**2026-12-23 修订**（#10452）：上面只点了网关超时；答复没说命令结果的 5xx 也算结果未知——不带 Wow 码的，或服务转述对端的 `http.<状态>`。它有自己的理由：答的不是执行命令的服务，命令可能已经提交，记成失败、留在选中，就是请读者再跑一遍。服务自己带码的 5xx 仍是失败。**再补**（2026-12-23，#10464）：命令提交之后的一步失败或被拒，也算结果未知，带码的也在内（`wow.subscription.parked`）。理由同上：命令多半已经提交，说它失败、留在选中，就是请读者再跑一遍。
 - **没选**：生成器生成定义初稿（宿主代码与生成文件分叉，且大部分内容是判断）；缺省列出全部字段（描述符一加字段界面就悄悄多一列）；启动时先 `describe` 再生成定义（页面要等，测试不可复现）。
 - **落点**：[host-integration.md](host-integration.md)；`src/model/`、`src/runtime/viewEngine.ts`、`src/runtime/actions.ts`、`src/react/`、`src/ui/actions/`、`src/testing/`；Skill `wow-view-definition` 与新增的 `wow-view-host`。
 
@@ -967,7 +967,8 @@
 
 - **来由**：派生的数据集定义只有描述符给的口径（字段的 `description`，否则列名），分析师的列名常常不是读者的词；有的列读者不需要看。
 - **裁定**（用户 2026-10-11 授权按推荐推进）：
-  - **覆盖写在派生的输入上**：`DefineDatasetSpec.fields` 每项是口径（字符串）、**defineView** 的 `FieldSpec`（收窄）或 `false`（隐藏）；写到的字段按写的次序在前，其余按描述符的次序在后。不能增加描述符没有的字段或能力：没有的路径被忽略（不是错误，数据集删了列，覆盖不该让定义坏掉）。
+  - **覆盖写在派生的输入上**：`DefineDatasetSpec.fields` 每项是口径（字符串）、**defineView** 的 `FieldSpec`（收窄）或 `false`（隐藏）；写到的字段在前，先按各项的 `position`，没写它的照写的次序跟着；其余按描述符的次序在后。不能增加描述符没有的字段或能力：没有的路径被忽略（不是错误，数据集删了列，覆盖不该让定义坏掉）。
+  - **存着的措辞每项带 `position`**（用户 2026-12-22 裁定，#10474）：对象里键的次序，存储可以不保——PostgreSQL 的 `jsonb` 把短的键排在前，存下的字段次序再读就没了。从前存下的没有这一项，照键的次序读，和从前一样。没取：在 `fields` 旁边另存一份字段名的列表，它要改事件、状态与 `set-dataset-wording` 的请求体。
   - **`DatasetCatalog.overrides(entry)`** 把标题、名词与字段覆盖交给 `DatasetResources`；覆盖变了（按 JSON 比较）即使版本没变也重新登记。
   - **存在哪里不在这一批**：宿主可以写在代码或配置里；存进视图存储、由管理员编辑，留在 todo。
   - **存储（2026-10-11 用户确认）**：存在视图存储，按租户一份（`dataset_wording` 聚合，`owner/(shared)` 下，id 按「租户 × 应用 × 数据集」算出），`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings` 读写，宿主把它交给 `DatasetCatalog.wordings`；编辑界面放进视图管理器（D91）。设计见 Wow 仓 `documentation/designs/2026-10-11-dataset-wording-storage-design.md`（已删，见 git 历史）。
@@ -1039,10 +1040,10 @@
 
 - **来由**：D86 的措辞覆盖已能存进视图存储（`dataset_wording`，`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings`），管理员却还只能调 `PUT` 或由宿主自己的后台写；宿主也得自己在 `refresh` 之前读一遍再按名字套用。
 - **裁定**（用户 2026-10-11 确认设计 §7：编辑界面放进视图管理器）：
-  - **存储由目录带来**：`DatasetCatalog.wordings?: DatasetWordingStore`（`list`、`set`），`WowDatasetWordings` 就是一个。`DatasetResources` 每次 `refresh` 前读一遍（读不到经 `onWordingError` 说，沿用上次读到的），按定义 id（`{context}.{dataset}`）取存着的措辞，**整份**取代宿主的 `overrides`。
+  - **存储由目录带来**：`DatasetCatalog.wordings?: DatasetWordingStore`（`list`、`set`），`WowDatasetWordings` 就是一个。`DatasetResources` 每次 `refresh` 前读一遍（读不到经 `onWordingError` 说，沿用上次读到的），按定义 id（`{context}.{dataset}`）取存着的措辞，**整份**取代宿主的 `overrides`；只有宿主的 `valueLabels`（值的口径与色调，#9628）不在其内，它与存着的措辞并存：措辞页不显示它，视图存储也不存它，一起取代的话，头一次保存就把它丢了（#10475）。存着的措辞也带 `valueLabels` 时，按字段以宿主的为准；一旦存过措辞，交给编辑器的就是存着的那份，不带宿主的这些口径。
   - **编辑器随定义登记**：给了 `wordings` 时，每个数据集登记时带一个 `DatasetWordingEditor`——描述符派生的字段（名字与派生的口径，未加措辞时的样子）、派生标题、在用的措辞与版本、`save`。`save` 按版本整份写入，再用登记时的描述符**重新派生并登记**这一个数据集，不再 `describe`；之后打开的视图读新词，已经打开的照旧，与 D84 的再登记同一条规则。`engine.wordingOf(id)` 取它。
   - **许可**：`ViewPermissions.editDatasetWording?`，**缺省为 false**（与 `editSystem` 同理：措辞对本租户所有读者生效）。给了、且数据集带编辑器时，`useViewManager` 的控制器多一个 `wording`，管理器即使没有别的可管也可打开（`can.anything`）。
-  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时字段按屏上的次序**整份**写：改了名的写字符串，没改的写 `{}`（只占次序），隐藏的写 `false`，原有的收窄（`FieldSpec`）保留、改名并入它的 `label`；名称清空时去掉它的 `label`、其余成员照旧，与字符串清空写 `{}` 同一条规则：空着就是派生的口径（#7920）。
+  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时**整份**写，字段每项一个对象，带它在屏上的位置 `position`（D86）：改了名的写 `label`，没改的只有位置，隐藏的写 `hidden: true`，原有的收窄（`FieldSpec`）保留，其中的 `options` 写成 `[值, 词]` 的列表，因为存储可以不保对象里键的次序，类别的取值会跟着换位（#10475）；名称清空时去掉它的 `label`、其余成员照旧：空着就是派生的口径（#7920）。
 - **落点**：`src/runtime/datasetResources.ts`、`src/runtime/resources.ts`（`wordingOf`）、`src/react/manager/wording.ts`、`src/ui/manage/DatasetWordingForm.tsx`；`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings`；[host-integration.md 3.2](host-integration.md)、[management.md](management.md)。
 
 ## D92 展开元素时按根字段分组：描述符给出 `rootGroups` 才放开，根维度排在前（2026-10-11，落实 H）

@@ -62,17 +62,6 @@ describe('problems', () => {
     expect(
       retryOf(problem(503, { code: 'wow.node.later', retry: 'new-request' })),
     ).toBe('new-request');
-    // A body that is no Wow problem: a proxy's 503 or 429.
-    expect(retryOf(problem(503, {}))).toBe('same-request');
-    expect(retryOf(problem(429, {}))).toBe('same-request');
-    expect(retryOf(problem(500, {}))).toBe('none');
-    // A gateway's bare 502 or 504: whether its node took the command is
-    // unknown, and the same request id is safe either way.
-    expect(retryOf(problem(502, {}))).toBe('same-request');
-    expect(retryOf(problem(504, {}))).toBe('same-request');
-    expect(fromGateway(problem(502, {}))).toBe(true);
-    expect(fromGateway(problem(504, {}))).toBe(true);
-    expect(fromGateway(problem(503, {}))).toBe(false);
     expect(fromGateway(problem(504, { code: 'wow.query.timeout' }))).toBe(
       false,
     );
@@ -86,6 +75,190 @@ describe('problems', () => {
       ).retryAfterMs,
     ).toBeUndefined();
   });
+
+  // Shared rows with Kotlin `ProblemsTest`, by name: the answer's status and
+  // body, what a retry may do, and whether a client itself asks again (here a
+  // query's stream alone: a command is never sent again by this package).
+  it.each<
+    [name: string, status: number, body: string, RetryAdvice, again: boolean]
+  >([
+    ["a proxy's 500 page", 500, '<html>Oops</html>', 'same-request', false],
+    [
+      "a gateway's 502 page",
+      502,
+      '<html>Bad Gateway</html>',
+      'same-request',
+      false,
+    ],
+    [
+      "a gateway's 504 page",
+      504,
+      '<html>Gateway Timeout</html>',
+      'same-request',
+      false,
+    ],
+    [
+      "a CDN's 524 page",
+      524,
+      '<html>A timeout occurred</html>',
+      'same-request',
+      false,
+    ],
+    [
+      'a 502 whose body has its own status',
+      502,
+      '{"status":1,"message":"x"}',
+      'same-request',
+      false,
+    ],
+    ["a proxy's 503 page", 503, 'Unavailable', 'same-request', true],
+    ["a proxy's 429 page", 429, 'Slow down', 'same-request', true],
+    ["a proxy's 403 page", 403, '<html>Forbidden</html>', 'none', false],
+    [
+      "a service's 500 without a code",
+      500,
+      '{"type":"about:blank","title":"Internal Server Error","status":500,"retry":"none"}',
+      'none',
+      false,
+    ],
+    [
+      'a failed command',
+      500,
+      '{"status":500,"code":"wow.command.failed"}',
+      'none',
+      false,
+    ],
+  ])(
+    "reads an answer that says nothing of a command's outcome as no decided failure (#10452): %s",
+    async (_name, status, body, retry, again) => {
+      const error = new WowProblemError(
+        await readProblem(new Response(body, { status })),
+      );
+      expect(error.status).toBe(status);
+      expect(error.retry).toBe(retry);
+      expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
+    },
+  );
+
+  // Shared rows with Kotlin `ProblemsTest`, by name: the answer's status and
+  // body, the code and the advice both clients read, and whether a client asks
+  // again itself.
+  it.each<
+    [
+      name: string,
+      status: number,
+      body: string,
+      code: string | undefined,
+      RetryAdvice,
+      again: boolean,
+    ]
+  >([
+    [
+      "a gateway's 502 with a code of its own",
+      502,
+      '{"status":502,"code":"BAD_GATEWAY","message":"upstream reset"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      'the same without a status',
+      502,
+      '{"code":"BAD_GATEWAY"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      "a gateway's 503 with a code of its own",
+      503,
+      '{"status":503,"code":"NO_UPSTREAM"}',
+      undefined,
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 429 with a code of its own",
+      429,
+      '{"code":"TOO_MANY"}',
+      undefined,
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 403 with a code of its own",
+      403,
+      '{"status":403,"code":"BLOCKED"}',
+      'BLOCKED',
+      'none',
+      false,
+    ],
+    [
+      "a domain's 503",
+      503,
+      '{"status":503,"code":"shop.cart.busy","retry":"none"}',
+      'shop.cart.busy',
+      'none',
+      false,
+    ],
+    [
+      "a domain's 503 a retry may get past",
+      503,
+      '{"code":"shop.cart.busy","retry":"same-request"}',
+      'shop.cart.busy',
+      'same-request',
+      true,
+    ],
+    [
+      "a domain's 503 with an advice of a later release",
+      503,
+      '{"code":"shop.cart.busy","retry":"elsewhere"}',
+      'shop.cart.busy',
+      'none',
+      false,
+    ],
+    [
+      'a framework code without an advice',
+      503,
+      '{"code":"wow.node.closing"}',
+      'wow.node.closing',
+      'same-request',
+      true,
+    ],
+    [
+      'a code only the type names',
+      503,
+      '{"type":"urn:wow:error:wow.node.closing"}',
+      'wow.node.closing',
+      'same-request',
+      true,
+    ],
+    [
+      "a gateway's 502 whose type names nothing of Wow's",
+      502,
+      '{"type":"https://gateway.example/reset"}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    ['an advice alone', 502, '{"retry":"none"}', undefined, 'none', false],
+  ])(
+    "reads a code as the service's only beside what every Wow problem carries (#10541): %s",
+    async (_name, status, body, code, retry, again) => {
+      const error = new WowProblemError(
+        await readProblem(new Response(body, { status })),
+      );
+      expect(error.status).toBe(status);
+      expect(error.code).toBe(code);
+      // A body given as it is, an `error` event's say, by the same rule.
+      const raw = { ...(JSON.parse(body) as Problem), status };
+      expect(retryOf(raw)).toBe(retry);
+      expect(new WowProblemError(raw)).toMatchObject({ retry, status });
+      expect(new WowProblemError(raw).code).toBe(code);
+      expect(error.retry).toBe(retry);
+      expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
+    },
+  );
 
   it('reads Retry-After as seconds or a date', () => {
     expect(parseRetryAfter('2')).toBe(2000);

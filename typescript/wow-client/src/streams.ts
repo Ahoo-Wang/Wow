@@ -16,8 +16,8 @@ import {
   type ServerSentEvent,
   toServerSentEventStream,
 } from '@ahoo-wang/fetcher-eventstream';
-import { parseJson } from './exactJson.js';
 import { type AnswerBound, unknownOutcome } from './answerBound.js';
+import type { TextNumbers } from './exactJson.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
 import { rememberRequestId } from './problem.js';
@@ -85,14 +85,14 @@ const isStage = (event: string | undefined) => RESULT_EVENTS.has(event!);
 
 /**
  * The events of `answer`'s server-sent event stream, each event's data read
- * as JSON: with the answer's exact numbers for an event `marked` names. An
- * event whose data is no JSON fails the read when its reader `knows` it, and
- * is left out otherwise: a newer server's event, which its reader skips
- * whatever it holds.
+ * as JSON with the exact numbers `numbersOf` gives for its name. An event
+ * whose data is no JSON fails the read when its reader `knows` it, and is left
+ * out otherwise: a newer server's event, which its reader skips whatever it
+ * holds.
  */
 export function eventsOf(
   answer: Answer,
-  marked: (event: string | undefined) => boolean,
+  numbersOf: (event: string | undefined) => TextNumbers | undefined,
   knows: (event: string | undefined) => boolean,
 ): ReadableStreamDefaultReader<JsonServerSentEvent<unknown>> {
   return toServerSentEventStream(answer.response)
@@ -101,10 +101,7 @@ export function eventsOf(
         transform(event, controller) {
           let data: unknown;
           try {
-            data = parseJson(
-              event.data,
-              marked(event.event) ? answer.numbers : undefined,
-            );
+            data = answer.read(event.data, numbersOf(event.event));
           } catch (error) {
             if (knows(event.event)) throw error;
             return;
@@ -141,7 +138,7 @@ export function commandResults<R>(
   try {
     reader = eventsOf(
       answer,
-      event => event !== END_EVENT,
+      event => (event === END_EVENT ? {} : answer.numbers),
       event => event === END_EVENT || isStage(event),
     );
   } catch (error) {
@@ -284,7 +281,7 @@ function wholeResult<R>(
     async pull(controller) {
       let data: unknown;
       try {
-        data = parseJson(await textOf(body), answer.numbers);
+        data = answer.read(await textOf(body));
       } catch (error) {
         if (bound.abandoned) {
           rememberRequestId(error, requestId);

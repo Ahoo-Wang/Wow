@@ -13,7 +13,7 @@
 
 import type { Issue } from '../../model/index.js';
 import { LIST_PARAM_SEPARATOR, PANEL_PLACE_PREFIX } from '../../model/issue.js';
-import { formatNumber } from './numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import { en, type MessageKey } from '../messages/en.js';
 
 export type { MessageKey } from '../messages/en.js';

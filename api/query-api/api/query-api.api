@@ -493,7 +493,7 @@ public final class me/ahoo/wow/api/query/AggregationQuery : me/ahoo/wow/api/quer
 	public fun getFilter ()Lme/ahoo/wow/api/query/FilterExpression;
 	public final fun getGroupBy ()Ljava/util/List;
 	public final fun getHaving ()Lme/ahoo/wow/api/query/HavingExpression;
-	public final fun getLimit ()I
+	public final fun getLimit ()Ljava/lang/Integer;
 	public final fun getMetrics ()Ljava/util/List;
 	public fun getSort ()Ljava/util/List;
 	public fun hashCode ()I
@@ -502,8 +502,8 @@ public final class me/ahoo/wow/api/query/AggregationQuery : me/ahoo/wow/api/quer
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
-	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;I)Lme/ahoo/wow/api/query/AggregationQuery;
-	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
+	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;)Lme/ahoo/wow/api/query/AggregationQuery;
+	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public final fun toBuilder ()Lme/ahoo/wow/api/query/AggregationQuery$Builder;
 	public fun toString ()Ljava/lang/String;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
@@ -687,9 +687,9 @@ public final class me/ahoo/wow/api/query/AggregationQuery$Companion {
 	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
-	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;I)Lme/ahoo/wow/api/query/AggregationQuery;
-	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/AggregationQuery$Companion;Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILme/ahoo/wow/api/query/HavingExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery;
+	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;)Lme/ahoo/wow/api/query/AggregationQuery;
+	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/query/AggregationQuery$Companion;Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/HavingExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery;
 }
 
 public final class me/ahoo/wow/api/query/AndFilter : me/ahoo/wow/api/query/FilterExpression {

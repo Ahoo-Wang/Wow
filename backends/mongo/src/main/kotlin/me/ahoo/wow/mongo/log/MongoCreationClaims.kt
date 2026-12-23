@@ -36,8 +36,7 @@ import java.util.Date
  * The claims of the creations that name no aggregate ([me.ahoo.wow.spi.log.EventLog.claimCreation]), one collection per
  * aggregate type beside its log ([AggregateCollection.claims]): `{_id: {t: tenant_id, r: request_id}, tenant_id,
  * request_id, aggregate_id, owner_id, space_id, claimed_at}`, one document per request, the scope's ids only where it
- * has them. `claimed_at` is the node's time of the first claim, a BSON date, which no later claim changes: what an
- * operator trims old claims by (a `deleteMany` or a TTL index of their own; Wow trims none).
+ * has them. `claimed_at` is the node's time of the first claim, a BSON date, which no later claim changes.
  *
  * The log's request key leads with the partition, so that the log can be sharded by it, and two attempts of one
  * request under ids of two partitions would both commit. The claim keeps them to one aggregate: the first attempt's
@@ -46,8 +45,8 @@ import java.util.Date
  * while an attempt of the request may still commit, and both could then commit, two aggregates of one request.
  *
  * Wow removes no claim, since no bound holds an attempt of its request; it is about 120 bytes per creation. A
- * request committed without a claim (a `migrate-data` import, an operator trimming old claims, or a restore of the log
- * from a later snapshot than its claims) is found by the log's lookup, which admission runs before it claims.
+ * request committed without a claim (a `migrate-data` import, or a restore of the log from a later snapshot than its
+ * claims) is found by the log's lookup, which admission runs before it claims.
  */
 internal class MongoCreationClaims(
     private val dispatcher: CoroutineDispatcher,

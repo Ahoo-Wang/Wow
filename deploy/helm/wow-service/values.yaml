@@ -209,6 +209,8 @@ autoscaling:
 # endregion
 # region keda
   # A KEDA ScaledObject on the subscriptions' backlog, through Prometheus; needs KEDA installed. Exclusive with hpa.
+  # The query sums what the service has yet to handle, of its logs and of the topics it reads. A partition stopped at an
+  # offset gap keeps its backlog in the sum, and more nodes do not help it.
   keda:
     enabled: false
     # At least 1, as the HPA's: the only trigger is the backlog the service's own pods report, so nothing would scale
@@ -221,7 +223,7 @@ autoscaling:
       serverAddress: ""
       # sum(wow_subscription_backlog{namespace="<namespace>", pod=~"<name>-[a-z0-9]+-[a-z0-9]{5}"}) when empty.
       query: ""
-      # The backlog per node above which a node is added.
+      # The backlog per node above which a node is added. Look at it again for a service that reads topics.
       threshold: 1000
     behavior:
       scaleUp:

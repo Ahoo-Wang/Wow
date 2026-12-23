@@ -40,7 +40,7 @@ outline: deep
 - 等待较后的阶段（`HANDLED`、Saga 的那一跳、`SNAPSHOT`）也就是在等待订阅。链上有被停放或落后的订阅时，等待就会超时（[等待结果](../concepts/waits)）。
 
 `wow.command.decide-timeout`（504）是另一种应答：命令的决策运行超过了 `wow.executor.decide-timeout`（2 分钟），或存储停止了它的某条语句，或它发出的查询用完了时间，或它用 `withTimeout` 限定的调用没有按时应答。**什么都没有提交**；节点记一行 WARN，写明命令和原因。找出决策函数在等待的调用；决策本就需要运行更久的聚合类型调高自己的 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
-- `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它，或者存储没有给出追加的结果；用同一个请求 ID 重试是安全的。在访问策略之下移交过聚合的命令，如果移交之前的状态重放不出来（超过 10,000 次提交，或其中有一次读不出来），它的重试每次都这样回答：命令确实已提交，但无法判定能不能告诉这个调用方。节点日志会写明原因。这样的命令从命令主题上再次读到时，会把它的聚合停放在 `wow.commands` 之下，重试该条目只会再次停放：先在事件日志中确认这个请求已提交，再跳过该条目，不会丢掉任何东西。
+- `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它、存储没有给出追加的结果，或者版本较新的节点或服务回答了本节点不认识的状态（这时 problem 的 `detail` 会说明，要做的是完成升级）；用同一个请求 ID 重试是安全的。在访问策略之下移交过聚合的命令，如果移交之前的状态重放不出来（超过 10,000 次提交，或其中有一次读不出来），它的重试每次都这样回答：命令确实已提交，但无法判定能不能告诉这个调用方。节点日志会写明原因。这样的命令从命令主题上再次读到时，会把它的聚合停放在 `wow.commands` 之下，重试该条目只会再次停放：先在事件日志中确认这个请求已提交，再跳过该条目，不会丢掉任何东西。
 
 ## 命令被拒绝 {#commands-are-refused}
 
@@ -84,6 +84,8 @@ outline: deep
 ## 订阅落后 {#a-subscription-falls-behind}
 
 `wow.subscription.backlog` 持续增长，subscriptions 健康组件处于降级。处理函数比日志增长得慢：缓慢的外部调用、写入一个需要索引的存储，或者下游在施加背压（`wow.subscription.throttled.partitions` 大于零）。先加快处理函数，再增加节点来分散它的分区（[伸缩与容量](./scaling#subscriptions)）。
+
+健康项列在 `failing` 下的分区完全没有在读：原因见订阅的日志，某次读取成功后它自行继续。带 `remedy` 的分区在等你动手，例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 ## 分区没有属主 {#a-partition-has-no-owner}
 
@@ -153,7 +155,7 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 
 按版本或时刻读取状态、或读取轨迹时，返回 `wow.query.invalid`（400）且 violation 为 `replay-too-long`，表示要读的状态离得比 `wow.query.state.max-replay`（10,000）允许的提交数更远：较旧的状态要从第一个版本开始重放。改经事件查询读取聚合的事件，它没有这个上限；或者，如果部署需要读到那么早的状态，就调高上限（[读取状态](../guide/reading-state#replaying-is-bounded)）。
 
-状态读取或轨迹返回 `500`，而节点日志里有 `NonContiguousHistoryException`、`The history of … is not contiguous: expected version 2, got 3.`，说明事件日志丢了这个聚合的某个版本，或同一版本有两条。命令和需要该聚合状态的订阅，只要得重放缺失的版本，也同样失败，订阅会把该聚合停放。用不到缺失历史的照常，例如从缺口之后的快照读取或执行命令。事件只会追加，所以要查清是什么删除或还原了事件日志的行，并从备份恢复缺失的那些；在此之前，不会越过缺口读取。
+状态读取或轨迹返回 `500`，而节点日志里有 `NonContiguousHistoryException`、`The history of … is not contiguous: expected version 2, got 3.`，说明事件日志丢了这个聚合的某个版本，或同一版本有两条。命令和需要该聚合状态的订阅，只要得重放缺失的版本，也同样失败，订阅会把该聚合停放。用不到缺失历史的照常，例如从缺口之后的快照读取或执行命令。事件只会追加，所以要查清是什么删除或还原了事件日志的行，停下所有节点，恢复一份完整的备份（[恢复数据库](./backup#restore-a-database)）；在此之前，不会越过缺口读取。
 
 ## CoSec 网关偶尔拒绝有效的令牌 {#a-cosec-gateway-refuses-a-valid-token-now-and-then}
 

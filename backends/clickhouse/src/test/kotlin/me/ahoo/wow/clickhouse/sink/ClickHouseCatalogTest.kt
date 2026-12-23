@@ -460,7 +460,8 @@ class ClickHouseCatalogTest {
         ClickHouseCatalog.keyWarningOf("analytics", quoted).assert().isNull()
         ClickHouseCatalog.keyWarningOf("analytics", engineOf(key).copy(engine = "View")).assert().isNull()
         ClickHouseCatalog.keyWarningOf("analytics", engineOf(key)).assert()
-            .contains("analytics.wow_catalog is ordered by ($key)").contains("copy the table into a new one")
+            .contains("analytics.wow_catalog is ordered by ($key)")
+            .contains("let the services' accounts alone insert into it")
 
         val guard = Guard(ClickHouseCatalog.ddl("default"), key)
         val sinks = ClickHouseSinks(guard, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())

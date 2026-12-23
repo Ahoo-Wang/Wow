@@ -134,7 +134,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 没有重启的节点仍记着旧主题的 id。通常它会点名拒绝对新主题的每次读取：每次尝试都在日志里留下一条告警，写明主题和它的两个 id，读取的重试次数用尽之后改记错误，并一直重试到节点重启，不取新主题的任何命令。不过 Kafka 按主题名称拉取正在进行的读取，所以有一种情况下节点会继续读下去：重新创建之后这次读取的第一次拉取，发现新分区已经到了读取所在的偏移量，而且此时读到的记录的 leader epoch 不低于前一条（更低的 epoch 会结束读取，之后如上拒绝；从未换过 leader 的主题两边都是 epoch 0）。此时节点从这个偏移量起取走新主题的命令，直到重启；这个偏移量之前的命令要到重启时才被取走，它已取走的命令届时会再取一次：已提交的命令凭请求 id 按重复的请求应答，未提交的则重新决策。
 
-摄入的检查点在它自己的分组里，按主题 id 分开：`service` 为 `<service>`，`lease_group` 为 `intake:<context>`，`incarnation` 为 `<主题 id>`，订阅名为 `wow.commands`（只取账本命令的节点上为 `wow.ledger.commands`）。它们是命令主题的偏移量，所以与上下文的日志分组 `<context>` 分开保存，日志的每个订阅在那里保存它在日志中的位置；摄入仍在日志分组的租约下运行。摄入读过的每个主题 id 都记在 `wow_topic_incarnation` 里，服务和分组相同。启动时的告警写明摄入在旧主题上的检查点。删除它们以及旧主题的记录。PostgreSQL 上：`DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'intake:<context>' AND incarnation = '<旧 id>'` 与 `DELETE FROM wow_topic_incarnation WHERE service = '<service>' AND lease_group = 'intake:<context>' AND incarnation = '<旧 id>'`。MongoDB 上：`db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "intake:<context>", incarnation: "<旧 id>" })` 与 `db.wow_topic_incarnation.deleteMany({ service: "<service>", lease_group: "intake:<context>", incarnation: "<旧 id>" })`。告警列为「none named」的（broker 当时没有给出主题 id 时保存的），是分组 `intake:<context>` 下不带代（`incarnation = ''`）的那些行，不给出主题 id 的源就把摄入的检查点保存在那里。broker 当时没有给出主题 id 时摄入保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](#checkpoints-of-no-incarnation)）；删除之后，摄入会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答。
+摄入的检查点在它自己的分组里，按主题 id 分开：`service` 为 `<service>`，`lease_group` 为 `intake:<context>`，`incarnation` 为 `<主题 id>`，订阅名为 `wow.commands`（只取账本命令的节点上为 `wow.ledger.commands`）。它们是命令主题的偏移量，所以与上下文的日志分组 `<context>` 分开保存，日志的每个订阅在那里保存它在日志中的位置；摄入仍在日志分组的租约下运行。摄入读过的每个主题 id 都记在 `wow_topic_incarnation` 里，服务和分组相同。启动时的告警写明摄入在旧主题上的检查点。它们不再被读取，也没有害处：留着它们，以及旧主题的记录。告警列为「none named」的（broker 当时没有给出主题 id 时保存的），是分组 `intake:<context>` 下不带代（`incarnation = ''`）的那些行，不给出主题 id 的源就把摄入的检查点保存在那里。broker 当时没有给出主题 id 时摄入保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](#checkpoints-of-no-incarnation)）；删除之后，摄入会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答。
 
 ## 读取其他上下文的事件流 {#reading-other-contexts-streams}
 
@@ -151,10 +151,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 主题被删除时已在进行的读取，或在主题重新创建之前刚刚放置的读取，会按主题名继续向 broker 请求它的偏移量；一旦新分区比这个偏移量短（刚创建的主题就是这样），无论 `wow.kafka.offset-gap` 怎么设，这次读取即告结束，此后放置的每次读取都被拒绝。只有当新分区在重新创建后这次读取的第一次拉取时已经有了这个偏移量（比如节点卡住期间发布方写入了记录），读取才可能在新主题里继续下去。Kafka 不会把拉取到的记录属于哪个主题 id 告诉客户端，所以对分区的每次读取（节点共享的那次读取，以及第二次读取，比如正在追赶的订阅）都会比较它读到的记录的 leader epoch：同一分区的 epoch 沿偏移量只增不减，一旦某条记录的 epoch 低于它前一条，读取就作为缺口结束，并如上记录和计数，之后那一轮加入新主题。自创建以来换过 leader 的主题，epoch 高于新主题起始的 0；从未换过 leader 的主题（例如单 broker 上的主题）两边都是 0，它的读取会一直继续到那一轮。这期间读到的内容由旧主题的订阅处理，之后又在新主题里从起点再处理一次，所以不会丢失，至多有一个刷新间隔的内容被处理两次。在状态事件流上，这次读取可能先读到某个聚合较晚的版本、后读到较早的版本，版本检查会把它停放在旧主题下；订阅加入新主题之后，这个条目属于旧主题，什么也不拦下，跳过它即可。要避开这个窗口，就在删除并重新创建主题之前，停掉读取它的服务，或暂停它们的订阅；如果没有这样做，等读取方跟上新主题之后，跳过在旧主题下停放的条目。
 
-主题重新创建之后才启动的节点以同样方式读新主题：已经读过该主题更早 incarnation 的 `JOIN` 订阅，即使另一个订阅已经先在新 incarnation 的某些分区上保存了检查点，也会在所有分区上从头读新主题（除非 `wow.subscriptions.[<context>.<name>].start` 明确覆盖），而新加入的 `JOIN` 订阅在已有其他订阅读过的分区上仍从末尾开始。两种情况都各在 worker 启动之前记一条告警，写明主题、两个 id，以及旧主题的检查点和它们的数量：这些检查点保留下来，不再读取，只要它们还在，每次启动都会告警。要结束告警，就删除它们（`service` 为 `<service>`、`lease_group` 为 `topic:<topic>`、`incarnation` 为告警写明的 `<旧 id>` 的检查点，以及 `wow_topic_incarnation` 里旧 id 的记录）：
-
-- **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = '<旧 id>'` 与 `DELETE FROM wow_topic_incarnation WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = '<旧 id>'`。
-- **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "<旧 id>" })` 与 `db.wow_topic_incarnation.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "<旧 id>" })`。
+主题重新创建之后才启动的节点以同样方式读新主题：已经读过该主题更早 incarnation 的 `JOIN` 订阅，即使另一个订阅已经先在新 incarnation 的某些分区上保存了检查点，也会在所有分区上从头读新主题（除非 `wow.subscriptions.[<context>.<name>].start` 明确覆盖），而新加入的 `JOIN` 订阅在已有其他订阅读过的分区上仍从末尾开始。两种情况都各在 worker 启动之前记一条告警，写明主题、两个 id，以及旧主题的检查点和它们的数量：这些检查点保留下来，不再读取，每次启动都会告警。它们没有害处：没有读取会从它们开始。留着它们，以及 `wow_topic_incarnation` 里旧 id 的记录：靠它们才知道某个 `JOIN` 订阅以前读过这个主题，没有它们，它可能从新主题的末尾开始。
 
 告警列为「none named」的检查点（broker 当时没有给出主题 id 时保存的），是分组 `topic:<topic>` 下不带代（`incarnation = ''`）的那些行。旧主题在这些检查点之后的内容随主题一起，对它的订阅来说就丢失了。
 
@@ -164,7 +161,12 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 Subscription <subscription> of group <group> partition <partition> received sequence <sequence> at leader epoch <epoch>, below expected epoch <expected>: the topic was recreated or truncated across a leader change.
 ```
 
-该记录不会被接纳，订阅停在它之前，节点保留租约并按退避无限重试该分区的读取：在耗尽 `wow.subscription.read-retry.error-after-attempts` 之前每次尝试记为 `WARN`，耗尽之后按最大退避持续记为 `ERROR`，直到运维人员介入。恢复时，先核查该主题的历史以确认 leader epoch 回退的原因；然后停掉读取服务的全部节点，按上文或[不带代的检查点](#checkpoints-of-no-incarnation)给出的 `DELETE` 语句删除 `wow_checkpoint` 中受影响的检查点行（按 `service`、`lease_group` 为 `topic:<topic>` 或 `intake:<context>`、`incarnation`，必要时再限定 `subscription` 与 `partition`），再重启服务，让受影响的订阅按其配置的起点继续读取（读其他服务事件流的订阅默认从头开始；若要直接从末尾继续，可为该次启动设置 `wow.subscriptions.[<context>.<name>].start: end`）。
+该记录不会被接纳，订阅停在它之前，节点保留租约并按退避无限重试该分区的读取：在耗尽 `wow.subscription.read-retry.error-after-attempts` 之前每次尝试记为 `WARN`，耗尽之后按最大退避持续记为 `ERROR`，直到运维人员介入。恢复时，先核查该主题的历史以确认 leader epoch 回退的原因。然后停掉服务的全部节点，先导出这些行（[怎么做，怎样看出已经生效](#move-or-drop-a-checkpoint-by-hand)），再删除错误所写的订阅在所写分区上的检查点，主题 id 是它的分组末尾的那一个：
+
+- **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = '<topic id>' AND subscription = '<subscription>' AND partition = <partition>`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
+- **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "<topic id>", subscription: "<subscription>", partition: <partition> })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
+
+分组末尾没有 id 的，`incarnation` 为 `''`。订阅随后在该分区上按没有检查点的订阅那样起步。为那次启动设置 `wow.subscriptions.[<context>.<name>].start`：`beginning` 重读这个分区，`end` 从它的末尾继续。
 
 **停放条目与 unclean leader 选举。** 订阅在旧主题里停放的聚合不会挡住新主题里的任何记录：它的条目只能跳过，原因写明它指向的是先前那个主题的偏移量，跳过它也不会丢掉之后读到的任何内容。该聚合如果在新主题里再次失败，新的停放会替换那个条目，并记录一条告警，写明被替换的条目，并说明它在旧主题里拦下的内容已随那个主题而去；新的停放照常显示，按重试规格重试，也可以发起请求。主题订阅停放的条目显示在它所读 incarnation 的分组之下，按各部分给出：`service` 为 `<service>`，`group` 为 `topic:<topic>`，`incarnation` 为 `<主题 id>`，`/wow/ops/subscriptions`、`/wow/ops/parked` 与 webhook 都一样，`wow.subscription.parked.aggregates` 上则是它的 `wow.group` 与 `wow.incarnation`；订阅加入新的 incarnation 之后，它的所有条目（在旧 incarnation 里停放的也在内）都显示在新 incarnation 的分组之下。
 
@@ -181,17 +183,30 @@ Subscription <subscription> of group <group> partition <partition> received sequ
 
 broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `topic:<topic>` 下 `incarnation` 为 `''` 的行；对摄入而言，是分组 `intake:<context>` 下 `incarnation` 为 `''` 的行。没有什么能说明主题在它们保存之后是否重新创建过。所以只要一个主题的读取方留着这样的检查点、且对应的 `(subscription, partition)` 在该主题的任何 id 下都没有检查点（包括其他读取方或分区已有带代检查点的混合状态），节点就不启动它们：它在任何处理函数运行之前拒绝启动，写明每一个这样的分组，各自报错为 `Topic <topic> is its incarnation <id>, and <n> checkpoints of its subscriptions (<names>) are kept in group <group> under no incarnation, none under any incarnation of the topic`（若已有其他读取方或分区存在带代检查点，则说明 `with no checkpoint for those partitions under any incarnation of the topic`），接着是下文语句要填的服务和分组，以及盖章要填的代（即该 id），后面是出路。启动时读不到主题 id 或它的检查点的节点（`wow.kafka.ddl: none` 下 broker 或存储不可用）照常启动，在加入该主题时再判断：它扣住该主题的订阅，每次尝试都记下同样的拒绝，主题停在加入中、节点未就绪，直到运维处理。摄入则在它第一次读取时判断，那时它的拒绝会让节点启动失败。
 
-在服务的所有节点都停着的时候，由运维对 `wow_checkpoint` 中的这些行在三条出路中选一条（按列选出：主题用 `service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`，摄入用 `lease_group = 'intake:<context>'`）：
+先停下服务的所有节点并导出这些行（[怎么做，怎样看出已经生效](#move-or-drop-a-checkpoint-by-hand)），再由运维对 `wow_checkpoint` 中的这些行在三条出路中选一条（按列选出：主题用 `service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`，摄入用 `lease_group = 'intake:<context>'`）：
 
 1. **采纳它们**（前提是主题从未重新创建过，且读取方服务和其主题发布方的所有节点都在读取方追上之后正常停下）：用盖章语句把它们记成主题现在的 id 的检查点，每个订阅从那里接着读：
    - **PostgreSQL：** `UPDATE wow_checkpoint SET incarnation = '<topic id>' WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
    - **MongoDB：** `db.wow_checkpoint.updateMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" }, { $set: { incarnation: "<topic id>" } })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
-2. **删除它们**（要留着就先导出），让每个订阅从它的起点读主题（读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍，摄入则读主题仍保留的命令）：
+
+   某个订阅可能已经有这个主题 id 下某个分区的检查点。这时它没有 id 的那一行并不妨碍启动，而上面的语句会遇到唯一键：在条件里加上在这个主题 id 下还没有行的那些 `subscription` 与 `partition`，其余的行保持原样。
+2. **删除它们**，让每个订阅从它的起点读主题（读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍，但已有别的订阅在主题 id 下留有检查点的分区从末尾读；摄入则读主题仍保留的命令）：
    - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
    - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
 3. **删除并从末尾起读：** 删除这些行，并为那次启动设置 `wow.subscriptions.[<context>.<name>].start: end`，订阅从主题末尾读，它的检查点与末尾之间的内容不会被读到。
 
-只要读取方留着的不带代检查点在主题的某个 id（当前的或更早的）下都已经覆盖，该主题就不会被拒绝，照上文读取。在有这项检查之前就已在本版本上启动过的服务，只要每个留有不带代检查点的读取方分区都已在某个主题 id 下留有检查点，也不会被拒绝：它在主题 id 下的检查点就是它读到的位置，从那里接着读。要改为从末尾读：停下所有节点，删除这些订阅在该服务分组 `topic:<topic>` 下的检查点：主题 id 下的（`incarnation = '<主题 id>'`）和不带代的（`incarnation = ''`），再以它们的 `start: end` 启动。
+只要读取方留着的不带代检查点在主题的某个 id（当前的或更早的）下都已经覆盖，该主题就不会被拒绝，照上文读取。在有这项检查之前就已在本版本上启动过的服务，只要每个留有不带代检查点的读取方分区都已在某个主题 id 下留有检查点，也不会被拒绝：它在主题 id 下的检查点就是它读到的位置，从那里接着读。要改为从末尾读，就用新名字部署这个处理函数，并设 `start: end`（[改名与回卷](./ops-console#rename-and-rewind)）。
+
+### 手工挪动或删除检查点 {#move-or-drop-a-checkpoint-by-hand}
+
+谁也不要手工改写 Wow 的表：所有保证都以此为前提。这里只要一个条件写错，就会略过一段日志，或让 Saga 与 Reactor 重做一遍。但有三种情形会让订阅停住，又没有别的出路：[leader epoch 回退](#reading-other-contexts-streams)、[检查点没有主题 id](#checkpoints-of-no-incarnation)、[日志恢复到了检查点之前](./backup#when-checkpoints-are-ahead-of-the-log)。文档只为这三种给出语句，到 10.1.0 有了取代它们的运维命令为止（[#8879](https://github.com/Ahoo-Wang/Wow/issues/8879)）。每一种都这样做：
+
+1. **停下服务的所有节点。** 仍在运行的节点会用自己的位置盖掉你改的。
+2. **导出该服务的检查点**，并保存好这个文件：别处没有记录每个订阅读到了哪里。PostgreSQL 上，在 `psql` 里执行 `\copy (SELECT * FROM wow_checkpoint WHERE service = '<service>') TO 'wow_checkpoint.csv' CSV HEADER`。MongoDB 上执行 `mongoexport --uri "<uri>" --db "<database>" --collection wow_checkpoint --query '{"service": "<service>"}' --out wow_checkpoint.json`。
+3. **先用语句里的同一组条件查出这些行**，与错误所写的对照，再执行语句。它报出的行数应与查出的相同。
+4. **启动节点。** 没有节点再拒绝启动或记下同样的错误，且 `GET /wow/ops/subscriptions`（[Ops 服务与控制台](./ops-console#without-the-ops-service)）里每个改过的订阅都在新的位置上、落后量在减少，就是生效了。`wow.subscription.backlog` 也显示落后量。
+
+检查点被删掉的订阅，在该分区上按新订阅那样起步（[重放与回填](../concepts/subscriptions#replay-and-backfill)）。读别的上下文的流的 Saga 或 Reactor，如果服务的另一个订阅在该分区上有检查点，就从末尾开始。需要重读这些记录时，为那次启动设置 `wow.subscriptions.[<context>.<name>].start: beginning`。
 
 ## 客户端设置 {#client-settings}
 

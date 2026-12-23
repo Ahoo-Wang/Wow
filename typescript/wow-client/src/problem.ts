@@ -16,6 +16,8 @@ import {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
+import { codeOf, FRAMEWORK_ERROR_PREFIX } from './problemCode.js';
+import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -31,12 +33,7 @@ export {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
-
-/** The prefix of every framework code, and of no domain code. */
-export const FRAMEWORK_ERROR_PREFIX = 'wow.';
-
-/** The prefix of a problem's `type` that carries a Wow code. */
-export const PROBLEM_TYPE_PREFIX = 'urn:wow:error:';
+export { PROBLEM_TYPE_PREFIX } from './problemCode.js';
 
 /**
  * An RFC 9457 problem as a Wow service writes it:
@@ -79,21 +76,6 @@ export interface Problem {
   readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
-/** The members of a problem that are not extension members. */
-const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
-  'type',
-  'title',
-  'status',
-  'detail',
-  'instance',
-  'code',
-  'retry',
-  'violations',
-  'result',
-  'version',
-  'extensions',
-]);
-
 /**
  * `problem` with its extension members gathered as `extensions` (internal):
  * a problem read from the wire carries them as top-level members.
@@ -129,10 +111,10 @@ function isRetryAdvice(value: unknown): value is RetryAdvice {
  * newer service added is read as absent, as the Kotlin client reads it);
  * else the error catalog's for its code; else, for
  * a body that is no Wow problem, `same-request` when it is a proxy's 503 or
- * 429, which nothing behind it handled, or a gateway's 502 or 504: the gateway
- * does not say whether the node behind it took the command and committed it,
- * and the same request id is safe either way, a command that did commit
- * answered as the duplicate it is. Any other status of such a body is `none`.
+ * 429, which nothing behind it handled, or any other 5xx: the gateway does not
+ * say whether the node behind it took the command and committed it, and the
+ * same request id is safe either way, a command that did commit answered as
+ * the duplicate it is. Any other status of such a body is `none`.
  *
  * @param problem - The problem a request was answered with
  */
@@ -140,26 +122,24 @@ export function retryOf(problem: Problem): RetryAdvice {
   if (isRetryAdvice(problem.retry)) {
     return problem.retry;
   }
-  const code = stringOf(problem.code);
+  const code = codeOf(problem, problem.status);
   const known = code === undefined ? undefined : FRAMEWORK_RETRIES.get(code);
   if (known) return known.retry;
-  return code === undefined && BARE_SAME_REQUEST.has(problem.status)
+  return code === undefined && (problem.status >= 500 || problem.status === 429)
     ? 'same-request'
     : 'none';
 }
 
-/** The statuses a body that is no Wow problem may be sent again for (internal). */
-const BARE_SAME_REQUEST: ReadonlySet<number> = new Set([429, 502, 503, 504]);
-
 /**
- * Whether `problem` is a gateway's own 502 or 504, a body that is no Wow
- * problem (internal): the caller's to send again, never this package's, as a
- * query that outran the gateway would run as long again.
+ * Whether `problem` is a 5xx other than 503 with a body that is no Wow
+ * problem, a gateway's own (internal): the caller's to send again, never this
+ * package's, as a query that outran the gateway would run as long again.
  */
 export function fromGateway(problem: Problem): boolean {
   return (
-    stringOf(problem.code) === undefined &&
-    (problem.status === 502 || problem.status === 504)
+    codeOf(problem, problem.status) === undefined &&
+    problem.status >= 500 &&
+    problem.status !== 503
   );
 }
 
@@ -191,12 +171,12 @@ export class WowProblemError extends Error {
   readonly cause?: unknown;
 
   /**
-   * The request id (`Wow-Request-Id`) of the command or service route call
-   * this answers: its result's, else the one the client sent. Retry with it
-   * when {@link WowProblemError.retry} is `same-request`.
+   * The request id (`Wow-Request-Id`) to retry with when
+   * {@link WowProblemError.retry} is `same-request`: the one the client sent,
+   * else, for a problem read by hand, its result's ({@link requestIdOf}).
    */
   get requestId(): string | undefined {
-    return this.result?.requestId ?? SENT_REQUEST_IDS.get(this);
+    return SENT_REQUEST_IDS.get(this) ?? this.result?.requestId;
   }
 
   /**
@@ -208,7 +188,7 @@ export class WowProblemError extends Error {
     problem: Problem,
     options: { retryAfterMs?: number; cause?: unknown } = {},
   ) {
-    const code = stringOf(problem.code);
+    const code = codeOf(problem, problem.status);
     const detail = stringOf(problem.detail);
     const title = stringOf(problem.title);
     super(
@@ -248,18 +228,18 @@ export class WowProblemError extends Error {
  * The command was rejected: its result's status is `rejected`, decided by
  * its aggregate (a business outcome with the domain's code) or at admission
  * (an unknown command, an invalid one, a caller the authorizer forbids).
- * Sending it again with the same request id is rejected again. As Kotlin's
- * `CommandRejectedException`. `send` and `wait` map what a command is
- * answered by the result's status, not by where it was refused (Kotlin's
- * `CommandClient` maps it the same way):
+ * Sending it again with the same request id is rejected again. Or a handler
+ * past its commit was rejected (the result's hop is `handled`), or a command
+ * a saga derived (its `commandId` is not its `correlationId`): the command
+ * itself has then committed, and sent again as a new request it is carried
+ * out twice. As Kotlin's `CommandRejectedException`. `send` and `wait` map
+ * what a command is answered by the result's status:
  *
  * - a result that succeeded: resolved;
- * - a rejected result: a {@link CommandRejectedError};
- * - a problem whose result is rejected, an admission refusal (an unknown
- *   command, an invalid one, a forbidden caller): a
- *   {@link CommandRejectedError}, its `problem` set;
+ * - a rejected result: a {@link CommandRejectedError}, its `problem` set
+ *   where the service answered one, as for a refusal at admission;
  * - a result of a status this client does not know, a newer service's: a
- *   {@link WowProblemError} `wow.command.failed`, not retryable;
+ *   {@link WowProblemError} `wow.command.unknown`, its outcome not known;
  * - any other problem, refused before admission (a body that does not
  *   parse), a technical failure (a busy or closing node, a store or a broker
  *   that is down, a wait that timed out) or a failed result: a
@@ -318,9 +298,9 @@ export class CommandRejectedError extends Error {
     return this.error.code;
   }
 
-  /** The request id (`Wow-Request-Id`) of the rejected command. */
+  /** The request id (`Wow-Request-Id`) it was sent with ({@link requestIdOf}). */
   get requestId(): string {
-    return this.result.requestId;
+    return SENT_REQUEST_IDS.get(this) ?? this.result.requestId;
   }
 }
 
@@ -374,9 +354,9 @@ export class CommandFailedError extends Error {
     return this.error?.code ?? FrameworkErrorCodes.COMMAND_FAILED;
   }
 
-  /** The request id (`Wow-Request-Id`) of the failed command. */
+  /** The request id (`Wow-Request-Id`) it was sent with ({@link requestIdOf}). */
   get requestId(): string {
-    return this.result.requestId;
+    return SENT_REQUEST_IDS.get(this) ?? this.result.requestId;
   }
 }
 
@@ -434,7 +414,8 @@ export function rememberRequestId(error: unknown, requestId: string): void {
  * The request id (`Wow-Request-Id`) a command or service route call that
  * failed with `error` was sent with: also after a failure no server answered
  * (the network, a proxy, an abort), so the request can be retried with the
- * same id. Undefined for an error of neither.
+ * same id. A result may name another, a saga's for the command it derived:
+ * the request is a new one under that. Undefined for an error of neither.
  *
  * @param error - What a command or service route call rejected with
  */
@@ -582,34 +563,22 @@ function hasUnsupportedResultFormat(value: unknown): boolean {
 
 /**
  * The problem a response that did not succeed carries: its body when it is
- * a problem (or a code the `type` names), else one made of its status. A
- * nested `result` of a format this client does not read is dropped rather
- * than misread, matching the Kotlin client.
+ * a JSON object, whatever members it has, else one made of its status. The status
+ * is the response's: a gateway's body may hold one of its own. A nested `result`
+ * of a format this client does not read is dropped, as the Kotlin client does.
  *
  * @param response - A response that is not 2xx
  */
 export async function readProblem(response: Response): Promise<Problem> {
   let body: unknown;
   try {
-    body = await response.clone().json();
+    body = parseProblem(await response.clone().text());
   } catch {
     // Not JSON, or already read: the status is all there is.
   }
-  if (
-    typeof body === 'object' &&
-    body !== null &&
-    !Array.isArray(body) &&
-    typeof (body as { status?: unknown }).status === 'number' &&
-    Number.isFinite((body as { status: number }).status)
-  ) {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const record = body as Record<string, unknown>;
-    const rawType = stringOf(record.type);
-    const rawCode = stringOf(record.code);
-    const code =
-      rawCode ??
-      (rawType?.startsWith(PROBLEM_TYPE_PREFIX)
-        ? rawType.slice(PROBLEM_TYPE_PREFIX.length)
-        : undefined);
+    const code = codeOf(record, response.status);
     const dropResult = hasUnsupportedResultFormat(record.result);
     const sanitized = Object.fromEntries(
       Object.entries(record).filter(([key, value]) => {
@@ -626,9 +595,9 @@ export async function readProblem(response: Response): Promise<Problem> {
     ) as unknown as Problem;
     return withExtensions({
       ...sanitized,
-      type: rawType ?? 'about:blank',
+      type: stringOf(record.type) ?? 'about:blank',
       title: stringOf(record.title) ?? response.statusText,
-      status: record.status as number,
+      status: response.status,
       ...(code === undefined ? {} : { code }),
     });
   }

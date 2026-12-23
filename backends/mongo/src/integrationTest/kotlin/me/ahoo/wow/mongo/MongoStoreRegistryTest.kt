@@ -118,16 +118,17 @@ class MongoStoreRegistryTest {
     }
 
     @Test
-    fun `a record the store cannot write refuses the first use, naming the document to insert`(): Unit = runBlocking {
+    fun `a record the store cannot write refuses the first use, naming the grant it lacks`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext("registry")
         withoutItsRecord(context)
         val refusing = faulty(record = { throw unauthorized() })
         val validating = log(context, Ddl.VALIDATE, refusing)
         assertThrownBy<IllegalStateException> { validating.createCollection(ORDER) }
-            .hasMessageContaining("The registry wow_log_aggregate has no record of the log collection")
             .hasMessageContaining(
-                "{_id: \"${MongoNames.of("wow_log", context, ORDER)}\", context: \"$context\", aggregate: \"$ORDER\"}"
+                "The registry wow_log_aggregate has no record of the log collection " +
+                    MongoNames.of("wow_log", context, ORDER),
             )
+            .hasMessageContaining("Grant the store's account insert on wow_log_aggregate")
 
         val ref = AggregateType(context, ORDER).ref("t", "o-1")
         val auto = MongoTimerStore(client, database, context, PARTITIONS).also { it.createSchema() }
@@ -136,6 +137,7 @@ class MongoStoreRegistryTest {
         val timers = MongoTimerStore(refusing, database, context, PARTITIONS, ddl = Ddl.VALIDATE)
         assertThrownBy<IllegalStateException> { runBlocking { timers.put(timer(ref)) } }
             .hasMessageContaining("The registry wow_timer_aggregate has no record of the timer collection")
+            .hasMessageContaining("Grant the store's account insert on wow_timer_aggregate")
     }
 
     @Test
@@ -182,12 +184,12 @@ class MongoStoreRegistryTest {
             val warnings = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(warnings)
             try {
-                // The tail does not fail: it waits, and says which collection to record.
+                // The tail does not fail: it waits, and says which collection a node has to record.
                 withTimeoutOrNull(STALL) { node.tail(0).take(2).toList() }.assert().isNull()
 
-                warnings.list.map { it.formattedMessage }.any {
+                warnings.list.map { it.formattedMessage }.first {
                     "names the log collection ${MongoNames.of("wow_log", context, ORDER)}" in it
-                }.assert().isTrue()
+                }.assert().contains("until a node records it", "may insert into wow_log_aggregate")
             } finally {
                 logger.detachAppender(warnings)
             }

@@ -283,7 +283,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.filter-unknown` | 这个面板点击时要设置的筛选已经不在仪表盘上，点一组会打开追问菜单。 |
 | `dashboard.click.filter-unwired` | 「{filter}」没有接到这个面板，点一组设置不了它，会打开追问菜单。 |
 | `dashboard.click.invalid` | 这个面板的「点击时」设置读不出来，点一组会打开追问菜单。 |
-| `dashboard.click.scope-not-carried` | 点击时要去的视图无法像这块仪表盘这样按 {fields} 限定，打开会看到比仪表盘更多的数据，所以不打开。 |
+| `dashboard.click.scope-not-carried` | 点击时要打开的内容无法像这块仪表盘这样按 {fields} 限定，可能看到比仪表盘更多的数据，所以不打开。 |
 | `dashboard.click.unpressable` | 这个面板没有可点的组（记录视图，或展开了明细项的分析），「点击时」的设置不生效。 |
 | `dashboard.click.url-unknown-field` | 点击时去的地址用到了 {field}，这个面板不按它分组，点一组会打开追问菜单。 |
 | `dashboard.click.url-unsafe` | 点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。 |
@@ -567,7 +567,7 @@ export type IssuePath = (string | number)[];
 | `runtime.query.failed.stream-not-resumable` | 按这个顺序没法一直读到底；换一种排序，或者少读一些记录。 |
 | `runtime.query.failed.temporal-aggregation-unsupported` | 「{field}」没有按日期或时间戳存时间，不能按时间分组或计算时间差。 |
 | `runtime.query.failed.temporal-representation-required` | 「{field}」存的不是已知的日期或时间，不能按相对时间筛选。 |
-| `runtime.query.failed.too-many-groups` | 这份汇总的分组超出了能显示的数量，又没有排序来决定显示哪些；请设置排序，或调大显示数量。 |
+| `runtime.query.failed.too-many-groups` | 这份汇总的分组超出了能显示的数量；要显示排在前面的，请同时设置排序与显示数量，否则请调大显示数量。 |
 | `runtime.query.failed.unknown-field` | 服务端不认识字段「{field}」。视图可能比数据新；去掉用到它的条件、列或维度。 |
 | `runtime.query.failed.unknown-property` | 服务端不认识这条查询的一部分，可能版本比视图引擎旧：{reason} |
 | `runtime.query.failed.unknown-type` | 服务端不认识这个视图用到的运算或指标，可能版本比视图引擎旧：{reason} |

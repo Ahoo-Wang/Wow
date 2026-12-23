@@ -839,7 +839,6 @@ export interface CrossDatasetDrillResult {
     readonly conditions: FilterLeaf[];
     // (undocumented)
     readonly matched: readonly CrossDatasetDrillMatch[];
-    // (undocumented)
     readonly unmatched: readonly string[];
 }
 
@@ -1204,6 +1203,11 @@ export interface DatasetDuplicate {
 }
 
 // @public
+export interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 export interface DatasetMissing {
     catalog: number;
     // (undocumented)
@@ -1348,7 +1352,7 @@ export function defineDataset(descriptor: QueryModelDescriptor, spec: DefineData
 // @public
 export interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -2294,17 +2298,6 @@ export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
 } : T;
 
 // @public
-export function localSource<T extends RecordData = RecordData>(load: readonly T[] | ((options?: SourceOptions) => Promise<readonly T[]> | readonly T[]), options?: LocalSourceOptions): LocalViewSource;
-
-// @public
-export interface LocalSourceOptions {
-    readonly cache?: boolean;
-    readonly descriptor?: QueryModelDescriptor;
-    readonly fullRecords?: boolean;
-    readonly now?: () => Date;
-}
-
-// @public
 export function localStorageSnapshot(key: string, options?: LocalStorageSnapshotOptions): MemorySnapshot;
 
 // @public
@@ -2323,11 +2316,6 @@ export interface LocalStorageSnapshotOptions {
         getItem(key: string): string | null;
         setItem(key: string, value: string): void;
     };
-}
-
-// @public
-export interface LocalViewSource extends ViewSource {
-    invalidate(): void;
 }
 
 // @public
@@ -2687,7 +2675,8 @@ export type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';

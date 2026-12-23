@@ -45,6 +45,7 @@ import {
   WOW_QUERY_PARAMETERS,
 } from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
+import { unreadQueryArguments } from './readArguments.js';
 import { confidentialPathsOf } from './redact.js';
 import { withUncheckedWarning } from './registryErrors.js';
 import {
@@ -114,6 +115,8 @@ export function createWowQueryTool(
         );
       }
       const queryMode = mode as WowQueryMode;
+      const unread = unreadQueryArguments(args, queryMode, target.kind);
+      if (unread) return toToolJsonValue(unread);
 
       const serviceResolved = registry.resolve(
         typeof args.service === 'string' ? args.service : undefined,

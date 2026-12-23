@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.api.query.windowFunction
+import me.ahoo.wow.query.aggregation.groupLimit
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
@@ -185,7 +186,7 @@ private class QueryShapeWriter {
         group("groupBy") { query.groupBy.forEach(::group) }
         group("metrics") { query.metrics.forEach { metric(it, reference) } }
         sort(query.sort) { token(reference(it.path)) }
-        token("limit", query.limit)
+        token("limit", query.groupLimit)
         query.having?.let { group("having") { having(it, reference) } }
     }
 

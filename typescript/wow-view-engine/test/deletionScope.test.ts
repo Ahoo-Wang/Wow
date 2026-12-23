@@ -15,8 +15,8 @@
  * A query that carries a deletion condition is not given Wow's default
  * ("not deleted") — but only where Wow reads one: at the root, or down its
  * AND chain (`QueryModelProfile.defaultScope`). Under OR or NOR the server
- * still adds the default, so the bar says so and the in-memory sources
- * answer so (#9923, the owner's decision of 2026-12-20). Nothing is
+ * still adds the default, so the bar says so and the in-memory source
+ * answers so (#9923, the owner's decision of 2026-12-20). Nothing is
  * refused.
  */
 
@@ -39,12 +39,7 @@ import type {
   FilterTree,
   RecordData,
 } from '../src/model/index.js';
-import {
-  MemoryViewStore,
-  ViewEngine,
-  localSource,
-  type ViewSource,
-} from '../src/index.js';
+import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import { withDeletionDefault } from '../src/testing/filter.js';
 import { memorySource } from '../src/testing/index.js';
 import { ordersDefinition, recordConfig, resourcesOf } from './fixtures.js';
@@ -139,12 +134,9 @@ describe('where a deletion condition answers the default (#9923)', () => {
     expect(defaulted(tree)).toBe(false);
   });
 
-  // Every source this package answers from memory reads the one rule: what the
+  // The source this package answers from memory reads the one rule: what the
   // server answers a deletion condition under OR or NOR with is its default.
-  describe.each<[string, () => ViewSource]>([
-    ['localSource', () => localSource(rows)],
-    ['memorySource', () => memorySource(rows)],
-  ])('%s', (_name, source) => {
+  describe('memorySource', () => {
     const answer = async (tree: FilterTree) => {
       const filter = compileFilter(
         fields,
@@ -152,8 +144,8 @@ describe('where a deletion condition answers the default (#9923)', () => {
         builtinFieldKindRegistry,
         context,
       );
-      const page = await source().paged({ filter });
-      const counted = await source().aggregate({
+      const page = await memorySource(rows).paged({ filter });
+      const counted = await memorySource(rows).aggregate({
         filter,
         metrics: [aggregation.count('total')],
       });

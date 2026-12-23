@@ -24,6 +24,7 @@ import {
 } from '../core/textUtils.js';
 import {
   formatAllowedOperators,
+  HINT_OUTCOME_UNKNOWN,
   PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
@@ -240,6 +241,12 @@ export function enrichClientError(
   if (error.code === 'aborted') {
     return error;
   }
+  // Nothing a status or a code says of a retry holds over this.
+  if (error.code === 'outcome_unknown') {
+    return { ...error, hints: [HINT_OUTCOME_UNKNOWN] };
+  }
+  // It says all there is to do: a code's own hint would send it again.
+  if (detailsObject(error)?.mayBeCarriedOut === true) return error;
   const hints: string[] = [...(error.hints ?? [])];
   const status = readHttpStatus(error);
   const problemCode = readProblemCode(error);
@@ -455,7 +462,6 @@ export function buildQueryWarnings(options: {
   readonly limit?: number;
   readonly traceOmittedState?: boolean;
   readonly redacted?: boolean;
-  readonly descriptorUnread?: boolean;
 }): readonly string[] {
   const warnings: string[] = [];
   if (options.outputTruncated) {
@@ -481,11 +487,6 @@ export function buildQueryWarnings(options: {
   if (options.redacted === true) {
     warnings.push(
       'One or more confidential/sensitive fields were redacted ([REDACTED]) in this response.',
-    );
-  }
-  if (options.descriptorUnread === true) {
-    warnings.push(
-      'A model descriptor could not be read, so a number here past 2^53, or with more digits than a double holds, may be rounded. Do not use such a number as an id or in a command: its exact digits come, as a string, only while the descriptor can be read.',
     );
   }
   return warnings;

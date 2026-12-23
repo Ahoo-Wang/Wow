@@ -154,7 +154,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 ### 所有者就是受众 {#the-owner-is-the-audience}
 
-个人视图属于读者。共享视图属于保留的所有者 `(shared)`，存储的系统视图属于租户 `(platform)` 的所有者 `(system)`；存储用 `Wow-Scope` 请求头以它们的身份行事。这个请求头授予的仅此而已：它们是服务保留的目标，服务的任何调用方都能指明，它们不能到达别的租户或别的作用域，所以服务的运维路由像对待该租户的任何调用方一样回答这样的调用方。“设为共享”和“设为个人”原地把视图移给另一个所有者，保留它的 id，所以展示它的仪表盘会继续展示它。
+个人视图属于读者。共享视图属于保留的所有者 `(shared)`，存储的系统视图属于租户 `(platform)` 的所有者 `(system)`；存储用 `Wow-Scope` 请求头以它们的身份行事。这个请求头授予的仅此而已：它们是服务保留的目标，服务的任何调用方都能指明，它们不能到达别的租户或别的作用域。服务的运维路由不读取 `Wow-Scope`，所以会拒绝指明它们的请求（`400 wow.request.malformed`）。“设为共享”和“设为个人”原地把视图移给另一个所有者，保留它的 id，所以展示它的仪表盘会继续展示它。
 
 偏好和数据集的措辞每个空间一份：身份指明了空间的读者读写那个空间的，未指明空间的读者读写不属于任何空间的，所以读者在一个空间里设置的既不会出现在另一个空间里，也不会挡住另一个空间里的设置。指明保留的所有者 `(shared)` 时，读者的空间不变，所以共享视图和共享偏好也按空间分开。
 
@@ -193,7 +193,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 - 每次写入都把端口的请求 ID 作为 `Wow-Request-Id`、把 revision 作为 `If-Match` 发送，并等待快照。服务对请求 ID 去重（包括创建），所以重试得到的是第一次尝试的结果。
 - 过期的 revision 是 `CONFLICT`，并带上视图现在的样子。
-- 服务对一个定义最多列出 1,000 个存储的系统视图；共享与个人视图分页读取，总数最多到 `maxListedViews`。超出的视图仍可按 id 读取。
+- 服务答出一个定义的全部系统视图，存储的照存的给出；共享与个人视图分页读取。引擎总共至多读 `maxListedViews` 个（[很长的列表](#long-lists)），超出的视图仍可按 id 读取。
 
 ### 错误 {#errors}
 
@@ -232,7 +232,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - 实现 `list`、`get`、`create`、`save`、`rename`、`delete`、`getPreferences` 和 `setPreferences`。`changeAudience` 和 `permissions` 是可选的。
 - 守住两条规则：过期的 revision 抛出带当前实例的 `CONFLICT`；重复的请求 ID 返回第一次的结果。
 - `list` 一页一页地答：`{ items, nextCursor }`，第一页不带 `cursor`，之后每页带上一页的 `nextCursor`，最后一页之后为 `null`。顺序跨页不变（系统、共享、个人，各按最早创建的在前）。每个读都收 `{ signal }`，每个写都收 `{ requestId, signal }`；把 signal 交给请求。
-- 绝不签发以 `system:` 开头的 id。
+- 绝不签发以 `system:` 开头的 id，也不把已删除视图的 id 给别的视图：看板和偏好仍引用着它，会在原处显示新的视图。
 - 不是你签发的列表游标或 revision 以 `INVALID` 拒绝：它是格式错误，而不是过期。
 - 把后端的失败映射到引擎认识的错误码：
 

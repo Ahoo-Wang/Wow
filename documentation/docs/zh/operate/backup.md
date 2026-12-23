@@ -14,7 +14,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 | 数据 | 为什么无法重建 |
 | --- | --- |
 | 日志：每个聚合已提交的流，以及各分区的计数器 | 它就是历史本身 |
-| 预留 | 哪个聚合持有每个唯一键 |
+| 预留 | 哪个聚合持有每个唯一键。日志记着每次提交占用和放弃的键，但不能由它重建预留：从 9.x 导入的键不在任何提交里；一个键的两个先后持有者可能在两个分区里，而分区之间不保留顺序 |
 | 创建认领（MongoDB） | 每个不指定聚合而创建了聚合的请求指向哪个聚合（限于该类型的生成器瞄不准分区），使它的重试不会再提交 |
 | 定时器 | 为稍后安排的命令 |
 | 失败台账 | 订阅停放的、等待运维人员处理的聚合 |
@@ -52,7 +52,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 
 1. **停止服务的每个节点。** 任何节点都不能写入正在恢复的数据库。
 2. **恢复数据库最近一份一致的备份。**
-3. **在启动节点之前清空该服务在 Redis 中的 `wow-cocache` 状态视图缓存**（包括 `wow.cocache.publish` 中列出的每个聚合类型，以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）。因为 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态与删除墓碑，由已丢失历史写入的条目会导致恢复后的日志上达到或低于该缓存版本的提交被忽略——已丢失历史留下的删除墓碑也会继续隐藏一个仍然存活的聚合——直到其 TTL 过期，或将条目连同其版本一并删除。在节点停止期间删除 Redis 键，可避免服务的 Sink 因陈旧的版本屏障丢弃新提交，并保持节点自身的本地 L2 干净（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+3. **在启动节点之前清空该服务在 Redis 中的 `wow-cocache` 状态视图缓存**（包括 `wow.cocache.publish` 中列出的每个聚合类型，以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）。因为 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态与删除墓碑，由已丢失历史写入的条目会导致恢复后的日志上达到或低于该缓存版本的提交被忽略——已丢失历史留下的删除墓碑也会继续隐藏一个仍然存活的聚合——直到其 TTL 过期，或将条目连同其版本一并删除。在节点停止期间删除 Redis 键，可避免服务的 Sink 因陈旧的版本屏障丢弃新提交，并保持节点自身的本地 L2 干净（[恢复之后](../guide/extensions/cocache#after-a-restore)）。对 `wow.cocache.publish` 中列出的类型漏做这一步时，节点会拒绝启动，错误写明要删除的键；其他类型不作检查。
 4. **启动节点。** 订阅从恢复出的检查点继续，定时器触发，停放的聚合在台账中等待。
 5. **重建保存在数据库之外的读模型，并清空本地 L2 状态视图缓存。** 根据恢复后的日志中已不存在的提交写出的视图或索引领先于日志；按上面的方式重建它。通过重启节点或调用 CoCache 的本地清空端点，清空每个读方节点——以及在删除 Redis 键时已在运行的已恢复服务节点——的本地 L2（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
@@ -67,7 +67,9 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 要恢复，请先确保服务的每个节点都已停止：
 
 1. **优先一致恢复**：从同一份一致的数据库备份同时恢复日志与检查点，清空该服务在 Redis 中的状态视图缓存，再启动节点、重建外部读模型并清空读方的本地 L2 缓存。
-2. **如果没有配套的检查点备份**：删除受影响分组中过期的检查点，使订阅按恢复后的日志重新起步，清空该服务在 Redis 中的状态视图缓存，随后启动节点，并重建可能仍包含已丢失提交的派生读模型（含清空本地 L2 缓存）。
+2. **如果没有配套的检查点备份**：先导出检查点，再逐个删除错误列出的那些，别的一个也不删（[怎么做，怎样看出已经生效](./kafka#move-or-drop-a-checkpoint-by-hand)）。它的订阅随后在该分区上按新订阅那样起步：投影从头读；读本服务日志的 Saga 或 Reactor 从末尾继续，恢复后的日志里有的它都处理过了。清空该服务在 Redis 中的状态视图缓存，随后启动节点，并重建可能仍包含已丢失提交的派生读模型（含清空本地 L2 缓存）。`<group>` 是错误所写的分组，去掉 `/` 之前的服务名：
+   - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`。
+   - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`。
 
 ## 测试恢复 {#test-the-restore}
 

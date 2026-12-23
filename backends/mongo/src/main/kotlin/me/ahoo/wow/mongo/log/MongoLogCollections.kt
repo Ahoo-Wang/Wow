@@ -268,7 +268,6 @@ internal class MongoLogCollections(
                 registered,
                 "the log collection ${collection.name}",
                 "its tails would not read the collection",
-                "{_id: \"${collection.name}\", context: \"$context\", aggregate: \"$aggregate\"}",
             )
             // Read on the primary (MongoDatabases), which holds the record a duplicate key met: another node's insert.
             holderOf(collection.name)!!
@@ -291,7 +290,6 @@ internal class MongoLogCollections(
             Document(ID, marker).append(MongoEventLog.PARTITIONS, count),
             "the partition count of the log's counters $countersName",
             "the log would not start",
-            "{_id: \"$marker\", ${MongoEventLog.PARTITIONS}: $count}",
         )
         return holderOf(marker)!!.getInteger(MongoEventLog.PARTITIONS)
     }
@@ -301,10 +299,9 @@ internal class MongoLogCollections(
     /**
      * Inserts [document], the registry's record of [what], which is missing; another node's insert of it first is no
      * failure. One this store may not write (an account without insert on the registry) is refused, naming
-     * [consequence] and the record an operator inserts instead, [written]; a failure of the store's connection is thrown
-     * as it is, to be retried.
+     * [consequence] and the grant it lacks; a failure of the store's connection is thrown as it is, to be retried.
      */
-    private fun insert(document: Document, what: String, consequence: String, written: String) {
+    private fun insert(document: Document, what: String, consequence: String) {
         try {
             registry.insertOne(document)
         } catch (failure: MongoException) {
@@ -312,8 +309,8 @@ internal class MongoLogCollections(
             if (MongoFailures.isTransient(failure)) throw failure
             throw IllegalStateException(
                 "The registry ${MongoEventLog.REGISTRY} has no record of $what, and this store could not write it " +
-                    "(${MongoFailures.summaryOf(failure)}): $consequence. Let the store's account insert into " +
-                    "${MongoEventLog.REGISTRY}, or insert $written into it.",
+                    "(${MongoFailures.summaryOf(failure)}): $consequence. Grant the store's account insert on " +
+                    "${MongoEventLog.REGISTRY}: the store then writes the record itself.",
                 failure,
             )
         }
@@ -337,14 +334,6 @@ internal class MongoLogCollections(
 
     /** Whether a placeholder may be inserted into the collection named [name] ([insertRefusal]). */
     fun mayInsert(name: String): Boolean = insertRefusal(name) == null
-
-    /**
-     * Where an operator inserts a placeholder that repairs a sequence (Operate › MongoDB): the first collection this
-     * log knows that may take one ([mayInsert]), since under `ddl: none` an insert into one that does not exist would
-     * create it without its unique keys (#8067); described when none may.
-     */
-    fun repairInto(): String = known().firstOrNull { mayInsert(it.name) }?.name
-        ?: "a log collection of $context that exists with its unique keys"
 
     /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
     fun known(): List<AggregateCollection> =

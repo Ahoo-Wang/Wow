@@ -17,7 +17,7 @@ import type {
   Response,
   Schema,
 } from '@ahoo-wang/fetcher-openapi';
-import { isReference } from './references';
+import { refuseReference } from './references';
 
 /** The media type of JSON. */
 export const APPLICATION_JSON = 'application/json';
@@ -61,6 +61,7 @@ export function isTextContentType(contentType: string): boolean {
  * @param exact - The content type to prefer as written
  * @param matches - What else qualifies
  * @returns The media type object, or undefined
+ * @throws GeneratorError for a content map written as a reference
  */
 export function findMediaType(
   content: Record<string, MediaType> | undefined,
@@ -68,56 +69,61 @@ export function findMediaType(
   matches: (contentType: string) => boolean = contentType =>
     mediaTypeOf(contentType) === exact,
 ): MediaType | undefined {
+  refuseReference(content, 'content');
   if (!content) return undefined;
   if (content[exact]) return content[exact];
   const key = Object.keys(content).find(matches);
   return key === undefined ? undefined : content[key];
 }
 
-export function extractResponseSchema(
-  contentType: string,
-  response?: Response | Reference,
+/**
+ * The schema of the entry {@link findMediaType} finds.
+ *
+ * @throws GeneratorError for a content map or a media type written as a
+ * reference
+ */
+export function findContentSchema(
+  content: Record<string, MediaType> | undefined,
+  exact: string,
+  matches?: (contentType: string) => boolean,
 ): Schema | Reference | undefined {
-  if (!response) {
-    return;
-  }
-  if (isReference(response)) {
-    return undefined;
-  }
-  return findMediaType(response.content, contentType)?.schema;
+  const mediaType = findMediaType(content, exact, matches);
+  refuseReference(mediaType, 'media type');
+  return mediaType?.schema;
 }
 
 /**
  * Extracts the JSON schema of a response: `application/json` or any `+json`
  * type, with or without parameters.
- * @param response - The response object or reference
+ * @param response - The response object
  * @returns The JSON schema from the response content or undefined if not found
  */
 export function extractResponseJsonSchema(
-  response?: Response | Reference,
+  response?: Response,
 ): Schema | Reference | undefined {
-  if (!response || isReference(response)) return undefined;
-  return findMediaType(response.content, APPLICATION_JSON, isJsonContentType)
-    ?.schema;
+  return findContentSchema(
+    response?.content,
+    APPLICATION_JSON,
+    isJsonContentType,
+  );
 }
 
 export function extractResponseEventStreamSchema(
-  response?: Response | Reference,
+  response?: Response,
 ): Schema | Reference | undefined {
-  return extractResponseSchema(TEXT_EVENT_STREAM, response);
+  return findContentSchema(response?.content, TEXT_EVENT_STREAM);
 }
 
 export function extractResponseWildcardSchema(
-  response?: Response | Reference,
+  response?: Response,
 ): Schema | Reference | undefined {
-  return extractResponseSchema('*/*', response);
+  return findContentSchema(response?.content, '*/*');
 }
 
 /**
  * Tells whether a response carries text other than an event stream, such as
  * `text/plain`.
  */
-export function hasTextResponse(response?: Response | Reference): boolean {
-  if (!response || isReference(response)) return false;
-  return Object.keys(response.content ?? {}).some(isTextContentType);
+export function hasTextResponse(response?: Response): boolean {
+  return Object.keys(response?.content ?? {}).some(isTextContentType);
 }

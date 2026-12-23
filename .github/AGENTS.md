@@ -7,7 +7,7 @@ For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What
 Two required checks on `main`, and nothing else:
 
 - **`ci-gate`**, the last job of `ci.yml`: every job passed or was left out by the scope, and the patch coverage holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs`).
-- **PR Safety** (`pr-safety.sh`): no mass deletion, and no dependency update that deletes files; in `pr-rules.mjs`, the review line and the size of the rule files and design pages. It has no concurrency group, because a cancelled run of a required check blocks the pull request.
+- **PR Safety** (`pr-safety.sh`): no mass deletion, and no dependency update that deletes files; in `pr-rules.mjs`, the review line, that what it names is the code that merges, and the size of the rule files and design pages; in `pr-guards.mjs`, what the body says of a duration, a default or a key it changes and of a break. It has no concurrency group, because a cancelled run of a required check blocks the pull request.
 
 Codecov, the coverage trend, the dependency graph and the stories in Firefox and WebKit only inform.
 

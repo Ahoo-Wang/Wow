@@ -37,11 +37,11 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 
 ## 服务的回答 {#service-answers}
 
-被聚合或在准入时（包括 `wow.command.invalid`）拒绝的命令以 `CommandRejectedError` reject，带有它的 `code`、`error`、`violations`、`result` 和服务回答的 `problem`；其他拒绝以及查询的拒绝以 `WowProblemError` reject。`code` 是下面这些之一，或者生成的 `<Context>Contract.<Aggregate>.Errors` 中的某个领域错误码。全部错误码见[错误码](../reference/error-codes)。
+被聚合或在准入时（包括 `wow.command.invalid`）拒绝的命令以 `CommandRejectedError` reject，带有它的 `code`、`error`、`violations`、`result` 和服务回答的 `problem`；其他拒绝以及查询的拒绝以 `WowProblemError` reject。两者说的都可能是[命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)，这时命令已经提交，不要作为新的请求再发。`code` 是下面这些之一，或者生成的 `<Context>Contract.<Aggregate>.Errors` 中的某个领域错误码。全部错误码见[错误码](../reference/error-codes)。
 
 | `code` | 状态 | 原因 | 修复 |
 | --- | --- | --- | --- |
-| 领域错误码 `<context>.<aggregate>.<name>` | 除非服务另行指定，否则为 422 | 聚合拒绝了命令 | 显示 `error.error.message`；请求本身需要改变 |
+| 领域错误码 `<context>.<aggregate>.<name>` | 除非服务另行指定，否则为 422 | 聚合拒绝了命令，或者[命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)被拒绝 | 显示 `error.error.message`；请求本身需要改变 |
 | `wow.command.invalid` | 400 | 命令未通过校验 | 在每个 `error.violations` 的 `path` 旁边显示它 |
 | `wow.aggregate.not-found` | 404 | 没有那个 ID 的聚合 | 处理不存在的情况 |
 | `wow.aggregate.version-mismatch` | 409，带 `expectedVersion` 时为 412 | 另一次写入抢先了 | 重新读取状态，再决定一次 |
@@ -61,7 +61,7 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 | --- | --- | --- |
 | 命令流在计划的最后一跳之前结束 | 途中的某个 Saga 没有再发出任何东西：最后一个结果带有 `chainEnded`，`pending` 列出不会到来的各跳 | 把它当作链的终点，就像 eShop 的结账在支付被拒时那样 |
 | 命令流在结果之后以 `wow.command.unknown` reject | 它没有收到服务的 `end` 事件就结束了：节点停止、连接断开或被代理关闭，或在等待时间再加 5 秒内没有事件 | 用同一个请求 ID（`requestIdOf(error)`）再次发送命令；已经提交的命令会被当作重复请求来回答 |
-| `wait` 或 `send` 以 `wow.command.unknown` reject | 在等待时间再加 5 秒内（没有声明时一分钟再加 5 秒）没有应答，或应答在开始之后丢失、无法读取 | 用同一个请求 ID（`requestIdOf(error)`）再次发送命令，或者读取状态 |
+| `wait` 或 `send` 以 `wow.command.unknown` reject | 在等待时间再加 5 秒内（没有声明时一分钟再加 5 秒）没有应答，应答在开始之后丢失、无法读取，或版本较新的服务或节点回答了这个客户端（或它所请求的节点）不认识的状态 | 用同一个请求 ID（`requestIdOf(error)`）再次发送命令，或者读取状态；如果消息指出是不认识的状态，还要升级较旧的一方 |
 | 命令流的最后一个结果不是 `SUCCEEDED` | 命令，或链所导向的某条命令，在准入之后被拒绝或失败 | 读取结果的 `status` 和 `error` |
 | 查询流以 `WowProblemError` 出错 | 服务在中途以一个客户端无法越过续读的 problem 失败 | 像处理失败的请求一样处理它 |
 | 组件已经消失，连接仍保持打开 | 流从未读到结束，也没有被取消 | 传入一个 `signal` 并在清理时中止它，或者取消读取器 |

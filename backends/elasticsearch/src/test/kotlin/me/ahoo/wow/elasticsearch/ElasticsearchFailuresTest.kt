@@ -20,7 +20,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
+import org.apache.hc.core5.http.ContentTooLongException
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 class ElasticsearchFailuresTest {
     @Test
@@ -34,6 +36,17 @@ class ElasticsearchFailuresTest {
         refused.message.assert().isEqualTo("Elasticsearch answered 400 for the document [a]: mapper_parsing_exception")
         ElasticsearchFailures.itemFailure(500, "the document [a]", null)
             .assert().isInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `an answer longer than the client holds is no outage, whatever wraps it`() {
+        val tooLong = ContentTooLongException("entity content is too long [2] for the configured buffer limit [1]")
+        listOf(tooLong, IOException(tooLong)).forEach { failure ->
+            ElasticsearchFailures.isTransient(failure).assert().isFalse()
+            ElasticsearchFailures.translate(failure).assert().isSameAs(failure)
+        }
+        ElasticsearchFailures.translate(IOException("reset")).assert()
+            .isInstanceOf(StorageUnavailableException::class.java)
     }
 
     @Test

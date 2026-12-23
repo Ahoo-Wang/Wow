@@ -40,7 +40,6 @@
     "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt": 679,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/http/PeerDiscoveries.kt": 602,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/query/QueryAutoConfiguration.kt": 699,
-    "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CompensationImporter.kt": 616,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt": 667,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrationConfig.kt": 706,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/ReservationImporter.kt": 693,
@@ -89,7 +88,6 @@
     "typescript/wow-view-engine/src/ui/charts/cartesianPlan.ts": 738,
     "typescript/wow-view-engine/src/ui/dashboard/DashboardGrid.tsx": 692,
     "typescript/wow-view-engine/src/ui/dashboard/DashboardPanelCard.tsx": 618,
-    "typescript/wow-view-engine/src/ui/kit/display.ts": 664,
     "typescript/wow-view-engine/src/ui/workbench/OpenViewColumn.tsx": 631,
     "typescript/wow-view-engine/src/ui/workbench/RecordParts.tsx": 632
   }

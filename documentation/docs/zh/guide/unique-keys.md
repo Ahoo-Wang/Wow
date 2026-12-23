@@ -24,7 +24,7 @@ private suspend fun take(name: String, scope: DecideScope) {
 ```
 
 - **命名空间**指明在聚合的类型内什么是唯一的：`brand-name`。它前面不需要上下文或聚合的名字，因为下面的范围已经含有它们。它是一个存储下来的名字，与在其中预留的每个键一起保存：在旧名字下预留的键仍以旧名字持有，对新名字下的预留不可见，所以要一次选定，并保存在一个常量中。
-- **键**就是这个值，按唯一性的含义规范化：catalog 会去掉名字两端的空白并转成小写，所以 "Contoso" 和 " contoso " 是同一个名字。
+- **键**就是这个值，按唯一性的含义规范化：catalog 会去掉名字两端的空白并转成小写，所以 "Contoso" 和 " contoso " 是同一个名字。空的键会被拒绝，不是合法文本的键（代理对只有一半）也是：命令会失败。
 - 唯一性的**范围**是聚合的类型和租户：另一个租户可以持有同一个键，另一种类型的聚合也可以，所以品牌和分类可以同名。`reserve(namespace, key, ReservationTenancy.SYSTEM)` 让一个键在该类型的所有租户之间唯一。
 - `reserve` 是一个 `suspend` 函数，所以预留键的决定函数要用 Kotlin 写。
 
@@ -34,11 +34,11 @@ private suspend fun take(name: String, scope: DecideScope) {
 2. 决定的事件追加之后，预留被**确认**，除非决定是拒绝。
 3. 当确定事件没有追加时（决定被拒绝、版本冲突后命令重新决定，或者决定失败），这次尝试**放弃它的预留**。进程先崩溃时，就让预留过期。
 
-预留过期本身不会让键空出来。它背后的尝试可能已经提交、却在确认前崩溃，或者它的追加得到的是「未知」。所以另一个聚合请求这个键时，先在日志里查这次尝试的请求：它带着这个键提交了，键就为它确认，请求者被拒绝；只有没有提交的尝试才放开这个键。
+预留过期本身不会让键空出来。它背后的尝试可能已经提交、却在确认前崩溃，或者它的追加得到的是「未知」。所以另一个聚合请求这个键时，先在日志里查这次尝试的请求：它带着这个键提交了，键就为它确认，请求者被拒绝；只有没有提交的尝试，或者决定里[又释放了它](#release-a-key)、提交时不带这个键的尝试，才放开这个键。
 
 预留被接手时，这次尝试的追加可能仍在途中：尝试在预留 30 秒的存活时间过后仍然活着，追加卡住了。所以另一个聚合拿走键之前，会先在日志里作废这次尝试的请求。卡住的追加随后撞上作废记录，什么都不提交，它的命令得到 `wow.command.request-voided`（409）。用同一个请求 ID 重试得到同样的回答：要用新的请求 ID 重新发送命令。不过重试不会被它自己先前的尝试作废：先前的尝试崩溃后，重试的创建命令可以从它那里接手这个键，因为无论各次尝试拿到的 ID 是什么，一个请求只提交一次。作废记录永不删除，Wow 的读取与查询都看不到它（[PostgreSQL](../operate/postgresql)、[MongoDB](../operate/mongodb)）。
 
-聚合已经持有的键，无论某次尝试做了什么都保持持有，所以重新决定一条命令永远不会丢掉它。预留聚合已经持有的键的决定，会为它自己的提交再次确认这个键，这样较早一次重命名迟到的释放永远不会释放它：这在命令提交时多一次对预留存储的写入，所以每次更新都预留的领域会在每条命令上付出这次写入。在值改变时才预留键。
+聚合已经持有的键，无论某次尝试做了什么都保持持有，所以重新决定一条命令永远不会丢掉它。预留聚合已经持有的键、随后又没有释放它的决定，会为它自己的提交再次确认这个键，这样较早一次重命名迟到的释放永远不会释放它：这在命令提交时多一次对预留存储的写入，所以每次更新都预留的领域会在每条命令上付出这次写入。在值改变时才预留键。
 
 ## 释放一个键 {#release-a-key}
 
@@ -57,6 +57,11 @@ suspend fun onCommand(command: RenameBrand, scope: DecideScope): BrandRenamed? {
     return BrandRenamed(command.name.trim())
 }
 ```
+
+新旧两个键可能是同一个：这里就是同一个名称换了写法。品牌比较了它们，但不作比较的决定也不会丢键。一次决定对同一个键既预留又释放时：
+
+- 聚合在决定之前就持有的键保持持有，不论先调用哪一个；
+- 这次决定自己先预留、随后又释放的键会让出，就像从未预留过。所以一次要拿几个键的决定，发现最后一个已被占用时，可以释放其余的，仍然提交一个事件。
 
 ## 已删除的聚合与它的键 {#a-deleted-aggregate-and-its-keys}
 
@@ -128,7 +133,7 @@ class Article(private val state: ArticleState) {
 - **恢复**再次预留 slug。slug 空闲时，它连同预留一起提交 `AggregateRestored`。如果期间别的文章拿走了 slug，`reserve` 返回 false，恢复被拒绝：那篇文章保留 slug，这一篇仍是已删除的。
 - **恢复一篇没有被删除的文章**不改变任何东西：内核会去掉没有被删除的聚合上的 `AggregateRestored`，没有留下任何事件的决策就是未改变（[聚合](./aggregates)）。
 - **不要内置的 `RestoreAggregate`。**内置的恢复不经过聚合的任何代码，它会在不预留 slug 的情况下把文章恢复回来，而 slug 此时可能被别的文章持有，于是两篇存活的文章会显示同一个 slug。`@AggregateRoot(lifecycle = [...])` 列出聚合受理的内置生命周期命令；这篇文章既不列 `RestoreAggregate` 也不列 `DeleteAggregate`，所以删除和恢复它的只有它自己的命令。
-- **内核会坚持这一点。**一个仍受理内置 `RestoreAggregate` 的聚合，若它的某个决定删除了它并释放了一个键，该决定以 `wow.command.undeclared-event` 失败，什么都不提交："docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases article-slugs/hello-wow: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." 聚合自己对其删除命令的规格测试就会发现它。
+- **内核会坚持这一点。**一个仍受理内置 `RestoreAggregate` 的聚合，若它的某个决定删除了它并释放了一个键，该决定以 `wow.command.undeclared-event` 失败，什么都不提交："docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases keys of article-slugs: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." 聚合自己对其删除命令的规格测试就会发现它。
 
 规格：slug 空闲时与 slug 被拿走时：
 
@@ -262,7 +267,7 @@ class DefaultTemplateSaga {
 
 - **真相是槽位的状态。** 查询某种类型的默认模板时读槽位，以类型为它的 id（[读取状态](./reading-state)），而不是读模板上的标记，它们会稍晚才跟上。要发给「默认模板」的命令，先读槽位。
 - **槽位看不到模板**，任何聚合都看不到别的聚合：选择一个模板之前先确认它存在，模板不在了时，由它自己对 `MarkDefault` 的拒绝来说明。
-- **键是聚合 id**，所以要遵守[聚合 ID 的规则](../reference/http#aggregate-ids)：可能含 `/`、`;` 或 `\`，或超过 256 个字符、UTF-8 编码后超过 512 字节（170 个汉字）的键，要编码或取哈希后再作为 id。
+- **键是聚合 id**，所以要遵守[聚合 ID 的规则](../reference/http#aggregate-ids)：可能含 `/`、`;` 或 `\`，或超过 256 个字符、UTF-8 编码后超过 512 字节（170 个汉字）的键，要编码或取哈希后再作为 id。与预留键不同，id 按原文保存、按原文写进日志行，所以个人数据一律取哈希后再作为 id。
 
 两者都像任何聚合和 Saga 一样测试（[测试领域代码](./testing)）：
 
@@ -298,9 +303,34 @@ sagaSpec(sagaBindings) {
 
 一个键只在同一类型的聚合之间唯一。当一个值必须跨类型唯一时，例如用户和组织共用的电子邮件地址，就把这种唯一性建模为一个独立的聚合，如[上面的槽位](#key-held-as-an-aggregate)：以键为 id 的聚合（或持有这些键的聚合）由其他聚合通过它的命令来认领，由它自己的决策说明每个键归谁。
 
+不要直接用个人数据（例如这个电子邮件地址）作 id：先取哈希，用哈希作 id。与[预留键](#what-is-stored-of-a-key)不同，聚合 id 会按原文写进日志的每个条目（日志永不删除），以及快照、URL 和日志行。由一个聚合持有这些键时也一样：它的事件写下的键会一直留在日志里。
+
 ## 预留保存在哪里 {#where-reservations-are-kept}
 
 一个聚合类型的预留与它的日志保存在一起，位于 `wow.aggregates.[<context>.<aggregate>].log.store` 指定的存储（或默认的日志存储）中，每个类型有自己的表或集合：`wow_reservation__<context>__<aggregate>`。因此确认与它所属的提交一样持久。它们取代了 9.x 的 `PrepareKey`；migrate-data 会导入 9.x 已确认的键（[迁移数据](../migrate/data)）。
+
+### 键保存成什么 {#what-is-stored-of-a-key}
+
+键常常是邮箱地址或用户名，而日志永不删除。所以凡是 `reserve` 或 `release` 给出的键，Wow 都不保存它的原文。日志的条目与预留里都只有它的**摘要**：下面这段 UTF-8 文本的 SHA-256，写成 64 位小写十六进制
+
+```text
+<上下文>.<聚合>
+<租户，跨租户唯一的键为空>
+<命名空间>
+<键>
+```
+
+四行之间各一个换行，末尾没有。摘要在决定给出键的地方就算好，所以存储、日志行和框架的回答里都看不出键的原文。你自己的事件、拒绝和日志怎样提到它，由你决定（[事件中的个人数据](../operate/security#personal-data-in-events)）。
+
+要查谁持有某个键，先算出它的摘要，再到该类型的表或集合里查，两种数据库里都叫 `key_digest`。以决定给出的键为准，即规范化之后的键。例如租户 `(0)` 中的用户 `alice@example.com`：
+
+```bash
+printf '%s\n%s\n%s\n%s' 'shop.user' '(0)' 'user.email' 'alice@example.com' | shasum -a 256
+```
+
+- **摘要是假名化，不是匿名化。** 没有人能再从表里读出键，但能读到存储的人猜一个值，就能验证它对不对。在法律上它仍是个人数据：存储要像以前一样保护。
+- **同一个值的摘要各不相同**：不同的租户、命名空间、聚合类型或服务里，摘要都不同，所以不能凭摘要把一个人的键跨这些范围对应起来。
+- **其中没有秘密。** 加一个秘密的盐，一旦丢失，所有键的唯一性就都丢了，而且它永远不能更换。
 
 ## 测试 {#test-it}
 

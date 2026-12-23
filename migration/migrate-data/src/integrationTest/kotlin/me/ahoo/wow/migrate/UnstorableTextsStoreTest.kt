@@ -20,6 +20,7 @@ import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.postgres.PostgresEventLog
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -40,9 +41,9 @@ import java.nio.file.Path
 import java.util.UUID
 
 /**
- * #10299 on the stores themselves: PostgreSQL refuses each text holding U+0000 that the tool refuses first, and takes
- * each it does not; MongoDB takes them all. `check` and `import` then name a stream that holds one in a 9.x MongoDB
- * store before the first append.
+ * #10299 and #10387 on the stores themselves: PostgreSQL refuses each text holding U+0000, or too long for an index,
+ * that the tool refuses first, and takes each it does not; MongoDB takes them all. `check` and `import` then name a
+ * stream that holds one in a 9.x MongoDB store before the first append.
  */
 internal class UnstorableTextsStoreTest {
     @TempDir
@@ -100,11 +101,26 @@ internal class UnstorableTextsStoreTest {
     }
 
     @Test
-    fun `check names the stream in a 9x store, import writes nothing, and excluded the rest imports`() {
+    fun `check names the stream in a 9x store, import writes nothing, and excluded the rest imports`() =
+        namedThenExcluded("event 0 (order_created) address.detail") {
+            (at("/body/0/body/address") as ObjectNode).put("detail", "a\u0000b")
+        }
+
+    /** #10387: the check passed, and the import stopped at the stream, the ones before it written. */
+    @Test
+    fun `check names the stream whose request id is too long for the log's index, and import writes nothing`() =
+        namedThenExcluded("requestId (3000 bytes)") { put("requestId", OverlongIdsTest.text(3000)) }
+
+    /**
+     * Of a 9.x store holding the example and one more order, [change]d, `check` and `import` name that order's stream
+     * and [field], and import nothing; once the map excludes it, the example imports.
+     */
+    private fun namedThenExcluded(field: String, change: ObjectNode.() -> Unit) {
         val nineX = NineXMongoStore.example()
         val stream = WowJson.mapper.readTree(NineXExample.resource("order-stream-v1.json")) as ObjectNode
-        stream.put("id", "s-nul").put("aggregateId", "nul").put("commandId", "c-nul").put("requestId", "r-nul")
-        (stream.at("/body/0/body/address") as ObjectNode).put("detail", "a\u0000b")
+        // Its id comes after the example's, so an import that reads it writes the example's streams first.
+        stream.put("id", "s-bad").put("aggregateId", "bad").put("commandId", "c-bad").put("requestId", "r-bad")
+        stream.change()
         NineXMongoStore.insert(nineX, WowJson.mapper.writeValueAsString(stream))
         val log = postgresLog()
         val example = NineXExample.stream("order-stream-v1.json").aggregateId
@@ -113,20 +129,63 @@ internal class UnstorableTextsStoreTest {
 
         listOf("check", "import").forEach { command ->
             output.reset()
-            run(command, config(nineX.name, NineXExample.MAP_TEXT)).assert().describedAs(output.toString())
-                .isEqualTo(MigrateData.FAILED)
+            run(command, config(nineX.name, NineXExample.MAP_TEXT)).assert()
+                .describedAs("%s: %s", command, output).isEqualTo(MigrateData.FAILED)
             output.toString().lines().single { it.startsWith("PROBLEM") }.assert()
-                .contains("9.x stream s-nul (example-service.order/(0)/nul v1)")
-                .contains("event 0 (order_created) address.detail")
+                .contains("9.x stream s-bad (example-service.order/(0)/bad v1)")
+                .contains(field)
         }
         imported().assert().isEmpty()
 
         val excluding = NineXExample.MAP_TEXT.replaceFirst(
             "{",
-            """{ "excluded": [{ "aggregate": "example-service.order", "stream": "nul", "reason": "U+0000" }],""",
+            """{ "excluded": [{ "aggregate": "example-service.order", "stream": "bad", "reason": "Unstorable" }],""",
         )
         run("import", config(nineX.name, excluding)).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
         imported().assert().hasSize(4)
+    }
+
+    /**
+     * #10387: PostgreSQL takes the longest texts, which do not compress, the tool lets through in each index, and refuses
+     * a row past its own limit: in the import, or for an index of the snapshots after it. That row has a long tenant
+     * beside a text of 2,048 bytes, as V10 itself takes no longer owner or space (`AccessValues.MAX_VALUE_BYTES`).
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("me.ahoo.wow.migrate.OverlongIdsTest#rows")
+    fun `PostgreSQL takes each index row the tool does, and refuses one past its limit`(
+        field: String,
+        rest: Int,
+        fill: NineXStream.(String) -> NineXStream,
+    ) {
+        stopOf(order("long") { fill(OverlongIdsTest.text(MAX_INDEXED - rest)) }).assert().isNull()
+        val tenant = OverlongIdsTest.text(700)
+        val past = OverlongIdsTest.text(if (field == "tenantId") 2704 else 2048)
+        stopOf(order("past") { copy(aggregateId = aggregateId.copy(tenantId = tenant)).fill(past) }).assert()
+            .contains("SQLSTATE 54000")
+    }
+
+    /**
+     * What stops the import of [stream] and of another instance's with its request id, or fails their snapshots, when the
+     * tool converts them as for MongoDB and refuses neither; null when PostgreSQL takes them all.
+     */
+    private fun stopOf(stream: NineXStream): String? = runBlocking {
+        val id = stream.aggregateId
+        val twin = stream.copy(id = stream.id.reversed(), aggregateId = id.copy(id = id.id.reversed()))
+        val source = InMemoryNineXEventSource(listOf(stream, twin))
+        val checkpoints = InMemoryCheckpointRepository()
+        val log = postgresLog()
+        val snapshots = PostgresSnapshotStore(dataSource, NineXExample.CONTEXT)
+        val models = MigrationModels(listOf(NineXExample.orderModel))
+        val failed = mutableListOf<String>()
+        val report: (String) -> Unit = { failed += it }
+        try {
+            EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).importAll(ORDER)
+            SnapshotWriter(source, NineXExample.plan, models, { log }, { snapshots }, checkpoints, report = report)
+                .writeAll(ORDER)
+            failed.firstOrNull()
+        } catch (stopped: MigrationException) {
+            stopped.message
+        }
     }
 
     /**
@@ -157,11 +216,7 @@ internal class UnstorableTextsStoreTest {
             """{ "excluded": [
               { "aggregate": "example-service.order", "stream": "y", "reason": "U+0000" },
               { "aggregate": "example-service.order", "stream": "z\u0000b", "reason": "U+0000" }],""",
-        ).replace(
-            "\"to\": \"example.order\",",
-            "\"to\": \"example.order\", " +
-                "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", \"ownerId\": \"orderId\" }],",
-        )
+        ).let(::reserving)
         postgresLog()
         val config = config(nineX.name, map, """"checkpoint": "target:orders", "pageSize": 1, "readParallelism": 1,""")
         run("check", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
@@ -188,6 +243,29 @@ internal class UnstorableTextsStoreTest {
         val ref = NineXExample.orderModel.type.ref(example.tenantId, example.id)
         runBlocking { postgresLog().read(ref).toList() }.assert().hasSize(4)
     }
+
+    /** #10387: a reserved key too long for the index of the reservations stopped the import; V10 indexes its digest. */
+    @Test
+    fun `a reserved key of any length goes into PostgreSQL, and compare finds it`() {
+        val nineX = NineXMongoStore.example()
+        val owner = Document("orderId", NineXExample.stream("order-stream-v1.json").aggregateId.id)
+        NineXMongoStore.prepare(nineX, "order_no", OverlongIdsTest.text(3000), owner, NineXPreparedKey.TTL_FOREVER)
+        postgresLog()
+        // The import's own record of the key, its text, is in the target too.
+        val config = config(nineX.name, reserving(NineXExample.MAP_TEXT), """"checkpoint": "target:orders",""")
+        listOf("check", "import", "compare").forEach { command ->
+            run(command, config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        }
+        output.toString().assert().contains("PrepareKey order_no reservations done: 1 keys, 1 imported")
+            .doesNotContain("UNRESOLVED")
+    }
+
+    /** [map] with the `PrepareKey` `order_no` of its orders. */
+    private fun reserving(map: String): String = map.replace(
+        "\"to\": \"example.order\",",
+        "\"to\": \"example.order\", " +
+            "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", \"ownerId\": \"orderId\" }],",
+    )
 
     /** What the tail reads of the log first names the stream's id and tenant, which PostgreSQL refuses as they are. */
     @ParameterizedTest(name = "{0}")

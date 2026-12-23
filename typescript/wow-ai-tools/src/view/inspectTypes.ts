@@ -54,7 +54,11 @@ export interface ViewInspectViewEntry {
   readonly title: string;
   readonly scope: ViewScope;
   readonly isSystem: boolean;
-  readonly isDefault: boolean;
+  /**
+   * Whether it is the default view stored for its definition; absent when the
+   * preferences could not be read, as `warnings` then says.
+   */
+  readonly isDefault?: boolean;
   readonly isCurrent: boolean;
 }
 
@@ -75,6 +79,8 @@ export interface ViewInspectBase {
     readonly page?: { readonly path?: string; readonly label?: string };
   };
   readonly views?: readonly ViewInspectViewEntry[];
+  /** What `views` may lack: views still loading, not read, or cut. */
+  readonly viewListing?: ToolJsonObject;
   readonly outputTruncated: boolean;
 }
 

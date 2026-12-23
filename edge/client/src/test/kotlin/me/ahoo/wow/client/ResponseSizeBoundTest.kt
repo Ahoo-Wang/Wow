@@ -32,7 +32,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Kotlin client bounds buffered response bodies, SSE lines, and single SSE events (#7792): an answer larger than
- * the configured limit fails immediately with a non-retryable 502 problem instead of buffering without bound.
+ * the configured limit fails immediately instead of buffering without bound, a query's with a non-retryable 502
+ * problem, a command's as an outcome that is unknown (#10452), which the client does not send again itself.
  */
 class ResponseSizeBoundTest {
     data class DeliverItems(val items: List<String>)
@@ -64,8 +65,15 @@ class ResponseSizeBoundTest {
     private val ref = BOX.ref("t1", "b-1")
     private val command = CommandRequest.to(ref, DeliverItems(listOf("a")))
 
+    private fun assertUnknownOutcome(failure: WowProblemException) {
+        failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        failure.message.assert().contains("Whether the command committed is unknown.")
+        peer.taken.assert().hasSize(1)
+    }
+
     @Test
-    fun `an oversized JSON response to a query or command fails once with a non-retryable 502 problem`() {
+    fun `an oversized JSON response fails a query once with a 502 problem and leaves a command's outcome unknown`() {
         client(maxResponseBytes = 32).use { client ->
             val oversizedJson = """{"pad":"${"x".repeat(64)}"}""".toByteArray()
             peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), oversizedJson))
@@ -87,15 +95,12 @@ class ResponseSizeBoundTest {
             val commandFailure = assertThrows<WowProblemException> {
                 runBlocking { client.commands.send(command) }
             }
-            commandFailure.status.assert().isEqualTo(502)
-            commandFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            commandFailure.retry.assert().isEqualTo(RetryAdvice.NONE)
-            peer.taken.assert().hasSize(1)
+            assertUnknownOutcome(commandFailure)
         }
     }
 
     @Test
-    fun `an oversized error or whole-body answer on a stream fails once with a non-retryable 502 problem`() {
+    fun `an oversized error or whole-body answer on a stream fails once, a command's outcome unknown`() {
         client(maxResponseBytes = 32).use { client ->
             // Non-2xx stream error body larger than maxResponseBytes.
             peer.reply(Reply(500, mapOf("Content-Type" to "text/plain"), "E".repeat(64).toByteArray()))
@@ -118,10 +123,7 @@ class ResponseSizeBoundTest {
             val wholeBody = assertThrows<WowProblemException> {
                 runBlocking { client.commands.stream(command).toList() }
             }
-            wholeBody.status.assert().isEqualTo(502)
-            wholeBody.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            wholeBody.retry.assert().isEqualTo(RetryAdvice.NONE)
-            peer.taken.assert().hasSize(1)
+            assertUnknownOutcome(wholeBody)
         }
     }
 
@@ -150,10 +152,7 @@ class ResponseSizeBoundTest {
             val commandStreamOverflow = assertThrows<WowProblemException> {
                 runBlocking { client.commands.stream(command).toList() }
             }
-            commandStreamOverflow.status.assert().isEqualTo(502)
-            commandStreamOverflow.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            commandStreamOverflow.retry.assert().isEqualTo(RetryAdvice.NONE)
-            peer.taken.assert().hasSize(1)
+            assertUnknownOutcome(commandStreamOverflow)
         }
 
         // Multi-line SSE event whose individual lines fit maxEventLineBytes but combined data exceeds maxResponseBytes.

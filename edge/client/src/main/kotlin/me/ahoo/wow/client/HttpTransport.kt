@@ -254,26 +254,12 @@ internal class HttpTransport(
             }
         }
 
-    /** Reads [body] up to [maxResponseBytes], answering a non-retryable 502 problem when larger (#7792). */
+    /** Reads [body] up to [maxResponseBytes], answering the problem of a larger one ([PeerProblem.tooLarge]). */
     private suspend fun readBytes(body: Publisher<List<ByteBuffer>>, kind: Exchange): Answer<ByteArray> = try {
         Answer.Ok(body.bytes(maxResponseBytes))
     } catch (tooLarge: ResponseTooLargeException) {
-        Answer.Problem(responseTooLarge(kind, tooLarge))
+        Answer.Problem(PeerProblem.tooLarge(kind, tooLarge))
     }
-
-    /** A non-retryable 502 problem for a peer answer, line, or event that exceeded the client's size bound (#7792). */
-    internal fun responseTooLarge(
-        kind: Exchange,
-        failure: ResponseTooLargeException,
-    ): PeerProblem = PeerProblem(
-        status = PeerProblem.BAD_GATEWAY,
-        code = if (kind == Exchange.QUERY) FrameworkCodes.QUERY_FAILED else FrameworkCodes.COMMAND_FAILED,
-        detail = failure.message,
-        result = null,
-        retry = RetryAdvice.NONE,
-        retryAfter = null,
-        cause = failure,
-    )
 
     /**
      * [answer] of one attempt's exchange with a target, which [send] starts, within [bound]: past it, an
@@ -635,9 +621,9 @@ internal class HttpTransport(
         }
 
         /**
-         * The result of the command [commandId] of the type [function] names to [ref], refused for its id
-         * ([unsendable]) before anything is sent: as the admission of its target refuses the id, so that a caller and
-         * a saga see one refusal, whoever made it.
+         * The result of the command [commandId] of the type [function] names to [ref], refused before anything is sent
+         * for its id ([unsendable]), or for what [code] says: as the admission of its target refuses it, so that a
+         * caller and a saga see one refusal, whoever made it.
          */
         fun refusedCommand(
             commandId: String,
@@ -646,6 +632,7 @@ internal class HttpTransport(
             name: String,
             refusal: String,
             now: Long,
+            code: String = FrameworkCodes.COMMAND_MALFORMED,
         ): CommandResult = CommandResult.rejected(
             commandId = commandId,
             requestId = requestId,
@@ -654,7 +641,7 @@ internal class HttpTransport(
             hop = Hop.accepted(ref.type.context),
             function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, name),
             version = null,
-            error = ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, refusal),
+            error = ErrorInfo(code, refusal),
             signalTime = now,
         )
 

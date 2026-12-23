@@ -283,7 +283,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.click.filter-unknown` | The filter this panel’s click sets is no longer on the dashboard; pressing it opens the follow-up menu. |
 | `dashboard.click.filter-unwired` | “{filter}” is not wired to this panel, so a press cannot set it; pressing it opens the follow-up menu. |
 | `dashboard.click.invalid` | This panel’s click setting cannot be read; pressing it opens the follow-up menu. |
-| `dashboard.click.scope-not-carried` | The view a press goes to cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened. |
+| `dashboard.click.scope-not-carried` | What a press opens cannot be limited by {fields} as this board is here, and may show more than the board does; it is not opened. |
 | `dashboard.click.unpressable` | This panel has no groups to press — a record view, or an analysis over expanded elements — so its click setting does nothing. |
 | `dashboard.click.url-unknown-field` | The click’s address names {field}, which this panel does not group by; pressing it opens the follow-up menu. |
 | `dashboard.click.url-unsafe` | The click’s address is not http, https, mailto or inside this application; pressing it opens the follow-up menu. |
@@ -567,7 +567,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.failed.stream-not-resumable` | This data cannot be read to its end in this order; sort it another way or read fewer records. |
 | `runtime.query.failed.temporal-aggregation-unsupported` | {field} does not store its time as a date or a timestamp, so it cannot be grouped or measured by time. |
 | `runtime.query.failed.temporal-representation-required` | {field} is not stored as a known date or time, so a relative time cannot be asked of it. |
-| `runtime.query.failed.too-many-groups` | This summary has more groups than it may show and no order to choose them by; sort it, or raise its limit. |
+| `runtime.query.failed.too-many-groups` | This summary has more groups than it may show; set both a sort and a limit to show the first of them, or raise its limit. |
 | `runtime.query.failed.unknown-field` | The service does not know the field {field}. The view may be ahead of the data; remove the condition, column or group on it. |
 | `runtime.query.failed.unknown-property` | The service does not understand part of this query; it may be older than this view engine: {reason} |
 | `runtime.query.failed.unknown-type` | The service does not know an operator or metric this view uses; it may be older than this view engine: {reason} |

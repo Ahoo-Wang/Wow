@@ -248,7 +248,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `headers` | 命令携带的请求事实，默认不含 `remote_ip` 与 `user_agent`（审计需要时设置 `wow.clickhouse.sink.include-client-facts: true` 保留）；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
-| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹；不发布状态的聚合为空 |
+| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；不发布状态的聚合为空 |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
@@ -552,14 +552,11 @@ Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，
 
 `writer` 是插入该行的账号。约束 `writer_is_the_account` 拒绝声明其他账号的插入，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。**只把 `wow_catalog` 的 `INSERT` 授予各 Sink 的账号。** 这项授权才是边界：表并不保证写入者，持有它的账号与分析目录所信任的每个写入者同样可信。分析目录在能读取授权时，会对持有它的其他账号发出警告（[分析目录与控制台](./analytics-catalog-console)）。
 
-10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次，直到把它复制到带有该键的表中：
+10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次。写入者进入键之前，其他账号插入的行可能替换某个服务的行，因此只有上面的授权在守住它。预发布版存下的数据不带过来：要有这个键，请给这些服务一个新的数据库，由各个 Sink 在其中建表并写入自己的行，再[从日志填充其中的表](#rebuild-the-warehouse)。
 
-1. 升级其 Sink 写入该数据库的每个服务的每个节点，并查看是谁写入了这些行：`SELECT writer, count() FROM <db>.wow_catalog GROUP BY writer`。
-2. 按上面的语句创建 `<db>.wow_catalog_new`，去掉 `CONSTRAINT` 一行，引擎与现有的表相同，并带上你自己添加的列。
-3. 连同写入者复制各行：`INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1`，不加 `FINAL`，否则两个账户写入相同内容时会漏掉其中一个账户的行；其中的列是全部列，包括 `written_at` 与 `writer`。不要复制你不信任的写入者的行。
-4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`，然后重启这些服务：每个 Sink 加上约束并追加自己的行，包括复制期间写入的行。最后删除 `wow_catalog_new`。
+不要为了让它重新创建而删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。
 
-不要改为直接删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。在集群上，请保留一张 Sink 与分析目录都能访问到的 `ReplacingMergeTree` 或 `ReplicatedReplacingMergeTree`：分析目录不读取 `Distributed` 表。
+在集群上，请保留一张 Sink 与分析目录都能访问到的 `ReplacingMergeTree` 或 `ReplicatedReplacingMergeTree`：分析目录不读取 `Distributed` 表。
 
 ## 数据集 {#datasets}
 

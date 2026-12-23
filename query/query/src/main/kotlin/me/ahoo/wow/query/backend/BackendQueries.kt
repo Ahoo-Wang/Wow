@@ -245,19 +245,25 @@ fun QueryBackend.aggregate(
         }
     }
     if (plan.having) rows = rows.filter(plan::applyHaving)
+    if (plan.checksTruncation) rows = rows.wholeWithin(plan.rowsLimit())
     if (plan.topN) {
         val top = plan.topRows()
         rows.collect(top::add)
         top.result().forEach { emit(it) }
-    } else if (plan.checksTruncation) {
-        val limit = plan.rowsLimit()
-        val first = rows.take(limit + 1).toList()
-        if (first.size > limit) throw QueryViolation.TooManyGroups(limit).rejection()
-        first.forEach { emit(it) }
     } else {
         emitAll(rows.take(plan.rowsLimit()))
     }
 }.executing(query.timeout)
+
+/** Every group, or the refusal of more than [limit] before the first of them, read no further than one past it. */
+private fun Flow<ObjectNode>.wholeWithin(limit: Int): Flow<ObjectNode> {
+    val groups = this
+    return flow {
+        val first = groups.take(limit + 1).toList()
+        if (first.size > limit) throw QueryViolation.TooManyGroups(limit).rejection()
+        first.forEach { emit(it) }
+    }
+}
 
 private fun Flow<ObjectNode>.orEmptySummary(metrics: List<AggregationMetric>): Flow<ObjectNode> {
     val rows = this

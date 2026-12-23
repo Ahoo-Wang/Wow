@@ -28,7 +28,11 @@ import {
 } from '../../filter/index.js';
 import { COMPARISON_SIGN } from '../../filter/operatorWords.js';
 import { segmentText } from './band.js';
-import { displayValue, valueText, type DisplayContext } from './display.js';
+import { valueText } from './display.js';
+import {
+  displayValue,
+  type DisplayContext,
+} from '../../runtime/reading/display.js';
 import type { MessageFormatters } from './MessagesProvider.js';
 
 /**

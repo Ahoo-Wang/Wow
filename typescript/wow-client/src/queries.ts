@@ -18,9 +18,9 @@ import type {
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
 import type { TextNumbers } from './exactJson.js';
-import { textNumbersFromDescriptor } from './descriptorNumbers.js';
+import { marksWith } from './descriptorNumbers.js';
 import { marksNumberAt } from './numberPaths.js';
-import { eventNumbers, recordNumbers } from './recordNumbers.js';
+import { commitNumbers, snapshotNumbers } from './recordNumbers.js';
 import type {
   DescriptorResult,
   QueryModelDescriptor,
@@ -31,6 +31,7 @@ import {
   WowProblemError,
 } from './problem.js';
 import { bodyNumbers, rowNumbers } from './queryNumbers.js';
+import { sanitizeCause } from './sanitizeError.js';
 import type {
   CountQuery,
   CountResult,
@@ -111,9 +112,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /**
    * Returns a new {@link QueryModelClient} bound to the same route and client
-   * options with exact-number marks derived from `descriptor`
-   * ({@link textNumbersFromDescriptor}). Subsequent queries through the
-   * returned client need no extra `describe()` round-trip.
+   * options that needs no `describe()` of its own: it reads exact numbers by
+   * the {@link textNumbers} this client was given, which a generated client's
+   * types rest on, else by `descriptor`'s, in place of an earlier descriptor's.
    *
    * @param descriptor - The capability descriptor returned by {@link describe}
    */
@@ -123,7 +124,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     return new QueryModelClient<R, FIELDS>(
       this.path,
       this.options,
-      textNumbersFromDescriptor(descriptor),
+      marksWith(this.textNumbers, descriptor),
     );
   }
 
@@ -349,8 +350,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * the number it spells; a `terms` group's key, and the value of an `any`,
    * `first` or `last` metric, a value of its field, are read as their text,
    * so two groups never read as one key. A `min`, `max` or `sum` of such a
-   * field, exact wherever the store holds the field's decimals, is a
-   * `number` up to ±(2^53 − 1) and its digits past it. Any other computed
+   * field, exact wherever the store holds the field's decimals, is a `number`
+   * where one holds it and its digits where none does. Any other computed
    * value (a histogram's bucket, a count, an average, a percentile, a metric
    * of an expression) is read as a `number`.
    */
@@ -518,12 +519,11 @@ export async function readQueryJson<T>(
   operation: string,
   fields: readonly ShapeField[],
 ): Promise<T> {
-  let data: unknown;
-  try {
-    data = await answer.json<unknown>();
-  } catch (error) {
+  const data = await answer.json<unknown>().catch((error: unknown) => {
+    // A connection lost past the head, or an abort, is told as it came.
+    if (!(error instanceof SyntaxError)) throw sanitizeCause(error);
     throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
-  }
+  });
   const issue = describeObjectShape(data, fields);
   if (issue !== undefined) {
     throw invalidQueryAnswer(operation, issue);
@@ -576,14 +576,7 @@ export class SnapshotQueryClient<
     readonly type: AggregateType,
     options?: WowClientOptions,
   ) {
-    super(
-      queryPath(type, 'snapshot'),
-      options,
-      recordNumbers({
-        state: type.textNumbers?.state,
-        access: type.textNumbers?.access,
-      }),
-    );
+    super(queryPath(type, 'snapshot'), options, snapshotNumbers(type));
   }
 }
 
@@ -616,14 +609,6 @@ export class EventQueryClient<
     readonly type: AggregateType,
     options?: WowClientOptions,
   ) {
-    const events = eventNumbers(type);
-    super(
-      queryPath(type, 'events'),
-      options,
-      recordNumbers({
-        events: events === undefined ? undefined : { '*': events },
-        access: type.textNumbers?.access,
-      }),
-    );
+    super(queryPath(type, 'events'), options, commitNumbers(type));
   }
 }

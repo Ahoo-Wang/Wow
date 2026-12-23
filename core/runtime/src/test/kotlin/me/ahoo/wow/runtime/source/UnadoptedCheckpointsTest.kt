@@ -73,9 +73,10 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
                     "again since and every node of the service and of the topic's publishers stopped cleanly after " +
                     "the subscriptions caught up (backlog 0, parked 0): the stamp moves them to the incarnation named, " +
                     "and each subscription goes on from its own; 2. read from each subscription's start: delete them " +
-                    "with the page's statement, and each subscription reads the topic from where it starts, its " +
-                    "beginning for a saga of another service's stream, the commands the topic retains for an intake " +
-                    "(wow.commands); 3. start at the end: delete them, and wow.subscriptions.[<context>.<name>].start " +
+                    "with the page's statement, and each subscription reads the topic from where it starts: for a " +
+                    "saga of another service's stream its beginning, but the end of a partition another subscription " +
+                    "has a checkpoint of under the topic's id, and for an intake (wow.commands) the commands the " +
+                    "topic retains; 3. start at the end: delete them, and wow.subscriptions.[<context>.<name>].start " +
                     "set to end starts that subscription at the topic's end.",
             )
             // What the check reads, it never writes: nothing is recorded.

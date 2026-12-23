@@ -392,9 +392,10 @@ internal class SagaDerivation(
                 "The call of ${command.id} on ${command.ref} failed: ${result.error?.code} ${result.error?.message}",
                 result = result,
             )
-            // A status of a target newer than this node: not known to have succeeded, so retried as a failure.
+            // A status of a target newer than this node says neither that it committed nor that it failed: retried.
             CommandResult.Status.UNKNOWN -> CommandCalls.failure(
-                "The call of ${command.id} on ${command.ref} answered a status this node does not know.",
+                "The call of ${command.id} on ${command.ref} answered a status this node does not know: whether it " +
+                    "committed is unknown.",
                 result = result,
             )
         }

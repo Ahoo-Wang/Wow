@@ -14,8 +14,10 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   DatasetClient,
+  EventQueryClient,
   FrameworkErrorCodes,
   QueryModelClient,
+  SnapshotQueryClient,
   textNumbersFromDescriptor,
   type DatasetEntry,
   type DatasetListResult,
@@ -332,6 +334,108 @@ describe('textNumbersFromDescriptor and QueryModelClient.withDescriptor', () => 
     const res = await ready.list({ filter: filter.matchAll() });
     expect(res.list).toEqual([{ price: '10.50' }, { price: { cents: '25' } }]);
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('withDescriptor of a client given its own marks (#10453)', () => {
+  const WIDE = '9007199254740993';
+  const field = (path: string, types: readonly string[]) => ({
+    path,
+    types,
+    kind: QueryValueKind.SCALAR,
+    nullable: false,
+    project: true,
+    aliases: [],
+  });
+  /** What a service answers for the type below: nothing in it says `string`. */
+  const described = {
+    model: QueryModels.SNAPSHOT,
+    version: 'sha256:1',
+    fields: [
+      field('state.quantity', [QueryValueTypes.INTEGER]),
+      field('state.price', [QueryValueTypes.DECIMAL]),
+      field('events.body.amount', [QueryValueTypes.INTEGER]),
+    ],
+    elements: [{ path: 'events' }],
+    dynamic: [],
+  } as unknown as QueryModelDescriptor;
+  const ORDER = {
+    context: 'shop',
+    name: 'order',
+    textNumbers: {
+      state: { quantity: true, price: true },
+      events: { 'shop.order.OrderPaid': { amount: true } },
+    },
+  } as const;
+
+  it("reads a generated client's fields and metrics as its types say, small ones too", async () => {
+    const orders = new SnapshotQueryClient<
+      { quantity: string; price: string },
+      string
+    >(ORDER, clientOpts());
+    const ready = orders.withDescriptor(described);
+    stubFetch(() =>
+      jsonText(
+        '{"list":[{"state":{"quantity":5,"price":2.50}}],"limited":false}',
+      ),
+    );
+    const { list } = await ready.list({ filter: filter.matchAll() });
+    expect(list[0]!.state).toEqual({ quantity: '5', price: '2.50' });
+    stubFetch(() => jsonText(`{"rows":[{"small":2.50,"wide":${WIDE}.25}]}`));
+    const { rows } = await ready.aggregate({
+      metrics: [
+        aggregation.sum(aggregation.field('state.price'), 'small'),
+        aggregation.sum(aggregation.field('state.price'), 'wide'),
+      ],
+    });
+    expect(rows).toEqual([{ small: 2.5, wide: `${WIDE}.25` }]);
+  });
+
+  it("reads each event's body by the event's name", async () => {
+    const ready = new EventQueryClient(ORDER, clientOpts()).withDescriptor(
+      described,
+    );
+    stubFetch(() =>
+      jsonText(
+        '{"list":[{"events":[' +
+          '{"name":"shop.order.OrderPaid","body":{"amount":5}},' +
+          '{"name":"shop.order.OrderNoted","body":{"amount":5}}]}],"limited":false}',
+      ),
+    );
+    const { list } = await ready.list({ filter: filter.matchAll() });
+    expect(list[0]!.events.map(event => event.body)).toEqual([
+      { amount: '5' },
+      { amount: 5 },
+    ]);
+  });
+
+  it('reads by the last of several descriptors, and by the marks it was given whatever they say', async () => {
+    const dataset = (path: string) =>
+      sampleDescriptor([{ path, types: [QueryValueTypes.INTEGER] }]);
+    const answer = `{"list":[{"id":${WIDE},"ticket":${WIDE}}],"limited":false}`;
+    const read = async (marks?: { id: true }) => {
+      stubFetch(() => jsonText(answer));
+      const twice = new DatasetClient(clientOpts())
+        .dataset('shop', 'orders', marks)
+        .withDescriptor(dataset('id'))
+        .withDescriptor(dataset('ticket'));
+      return (await twice.list({ filter: filter.matchAll() })).list;
+    };
+    expect(await read()).toEqual([{ id: Number(WIDE), ticket: WIDE }]);
+    expect(await read({ id: true })).toEqual([
+      { id: WIDE, ticket: Number(WIDE) },
+    ]);
+  });
+
+  it('keeps `{}`, which reads every number as JSON does', async () => {
+    const ready = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', {})
+      .withDescriptor(described);
+    stubFetch(() =>
+      jsonText(`{"list":[{"state":{"quantity":${WIDE}}}],"limited":false}`),
+    );
+    const { list } = await ready.list({ filter: filter.matchAll() });
+    expect(list).toEqual([{ state: { quantity: Number(WIDE) } }]);
   });
 });
 

@@ -28,7 +28,12 @@ export interface SourceFailure {
    * is not Wow.
    */
   violation?: QueryViolation;
-  /** The problem's Wow `code`, as the service gave it, when it gave one. */
+  /**
+   * The problem's Wow `code`, as the service gave it, when it gave one. A
+   * 5xx's or a 429's is the service's only when it is a framework one (`wow.*`) or stands
+   * beside a `retry`, which every problem of a Wow service carries: any other
+   * is a gateway's own word, read as none, as wow-client reads it (#10541).
+   */
   code?: string;
   /** The HTTP status the source answered with, when there was one. */
   status?: number;
@@ -91,8 +96,10 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
   // A rejection that carries its problem (a `WowProblemError`) names its
   // code and its status; an exchange's body is the service's problem.
   const problem = (error as { problem?: unknown } | null)?.problem;
+  let problemStatus: number | undefined;
   if (typeof problem === 'object' && problem !== null) {
-    const told = toldFailure(problem, statusOf(error) ?? statusOf(problem));
+    problemStatus = statusOf(error) ?? statusOf(problem);
+    const told = toldFailure(problem, problemStatus);
     if (told) return told;
   }
   const exchange = exchangeOf(error);
@@ -114,6 +121,9 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
       };
     }
   }
+  // A problem without words, a gateway's over HTTP/2, still has its status.
+  if (problemStatus !== undefined)
+    return { reason: `HTTP ${problemStatus}`, status: problemStatus };
   const reason = error instanceof Error ? error.message : String(error);
   return isNetworkFailure(error) ? { reason, unreachable: true } : { reason };
 }
@@ -168,16 +178,25 @@ function toldFailure(
   status: number | undefined,
 ): SourceFailure | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { detail, title, code, violations } = body as Record<string, unknown>;
+  const { detail, title, code, retry, violations } = body as Record<
+    string,
+    unknown
+  >;
   const reason = [detail, title, code]
     .map(text => (typeof text === 'string' ? text.trim() : ''))
     .find(Boolean);
   if (!reason) return null;
   const violation = violationOf(violations, reason);
+  const own =
+    typeof code === 'string' &&
+    code !== '' &&
+    ((status !== 429 && (status ?? 0) < 500) ||
+      code.startsWith('wow.') ||
+      typeof retry === 'string');
   return {
     reason,
     ...(violation ? { violation } : {}),
-    ...(typeof code === 'string' && code ? { code } : {}),
+    ...(own ? { code } : {}),
     ...(status !== undefined ? { status } : {}),
   };
 }

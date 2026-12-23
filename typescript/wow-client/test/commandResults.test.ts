@@ -140,7 +140,7 @@ describe('CommandClient', () => {
       expect(fromProblem).toBeInstanceOf(WowProblemError);
       expect(fromProblem).not.toBeInstanceOf(CommandRejectedError);
       expect((fromProblem as WowProblemError).code).toBe('wow.command.invalid');
-      expect(requestIdOf(fromProblem)).toBe('r1');
+      expect(requestIdOf(fromProblem)).toBe('req-prob');
 
       // 2xx JSON body with a malformed rejected result becomes wow.command.unknown.
       stubFetch(() => jsonResponse(broken));
@@ -183,7 +183,7 @@ describe('CommandClient', () => {
     );
     const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
     const error = await commands
-      .wait({ command: 'eshop-catalog.product.CreateProduct' })
+      .wait({ command: 'eshop-catalog.product.CreateProduct', requestId: 'r1' })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CommandRejectedError);
     const rejected = error as CommandRejectedError;
@@ -246,16 +246,17 @@ describe('CommandClient', () => {
     expect((failed as WowProblemError).result?.status).toBe('failed');
     stubFetch(() => jsonResponse(result('paused-by-a-newer-service')));
     const newer = await commands
-      .wait({ command: 'c.a.X' })
+      .wait({ command: 'c.a.X', requestId: 'r1' })
       .catch((e: unknown) => e);
     expect(newer).toBeInstanceOf(WowProblemError);
-    expect((newer as WowProblemError).code).toBe(
-      FrameworkErrorCodes.COMMAND_FAILED,
-    );
-    expect((newer as WowProblemError).retry).toBe('none');
-    expect((newer as WowProblemError).result?.status).toBe(
-      'paused-by-a-newer-service',
-    );
+    // It may have committed: said to have failed, it would be sent as a new one (#10379).
+    expect(newer).toMatchObject({
+      status: 503,
+      code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+      retry: 'same-request',
+      result: { status: 'paused-by-a-newer-service' },
+    });
+    expect(requestIdOf(newer)).toBe('r1');
   });
 
   it('types what send and wait answer as a result that succeeded, and a rejection as one that may name no id', () => {
@@ -296,6 +297,78 @@ describe('CommandClient', () => {
     expect(error.retry).toBe('same-request');
     expect(error.retryAfterMs).toBe(1000);
     expect(error.isFramework).toBe(true);
+  });
+
+  // The Manifest gives `results` no schema (#10330): a number JavaScript's
+  // `number` does not hold comes as its digits, at any depth, else as a number.
+  describe('the numbers of its results', () => {
+    const sent =
+      '{"id":9007199254740993,"near":9007199254740991,"cost":4.50,"rate":1.0E-7,' +
+      '"total":123456789012345678.9012,"lines":[{"id":-9007199254740993,"n":2},9007199254740993]}';
+    const read = {
+      id: '9007199254740993',
+      near: 9007199254740991,
+      cost: 4.5,
+      rate: 1e-7,
+      total: '123456789012345678.9012',
+      lines: [{ id: '-9007199254740993', n: 2 }, '9007199254740993'],
+    };
+    const wire = (status: CommandResult['status'] = 'succeeded') =>
+      JSON.stringify(result(status)).replace(
+        '"results":{}',
+        `"results":${sent}`,
+      );
+    const json = (body: string, status = 200) =>
+      new Response(body, {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const sending = { command: 'c.a.X', aggregateId: '1' };
+    const commands = () =>
+      new CommandClient(client(), { manifest: TEST_MANIFEST });
+
+    it.each<[string, () => Response, () => Promise<unknown>]>([
+      [
+        'a waited result',
+        () => json(wire()),
+        async () => (await commands().wait(sending)).results,
+      ],
+      [
+        'a sent one',
+        () => json(wire()),
+        async () => (await commands().send(sending)).results,
+      ],
+      [
+        'a streamed one',
+        () => sseResponse(`event:committed\ndata:${wire()}\n\n${END}`),
+        async () =>
+          (await readAll(await commands().stream(sending)))[0].results,
+      ],
+      [
+        'one an intermediary sent whole',
+        () => json(wire()),
+        async () =>
+          (await readAll(await commands().stream(sending)))[0].results,
+      ],
+      [
+        "a failed one, in the service's problem",
+        () =>
+          json(
+            `{"status":504,"code":"wow.wait.timeout","result":${wire('failed')}}`,
+            504,
+          ),
+        () =>
+          commands()
+            .wait(sending)
+            .then(
+              () => undefined,
+              (error: WowProblemError) => error.result?.results,
+            ),
+      ],
+    ])('are read in %s', async (_, answer, results) => {
+      stubFetch(answer);
+      expect(await results()).toEqual(read);
+    });
   });
 
   it('streams one result per hop', async () => {

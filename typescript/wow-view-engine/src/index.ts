@@ -403,6 +403,7 @@ export {
   defineView,
 } from './runtime/define/defineView.js';
 export {
+  type DatasetFieldSpec,
   type DefineDatasetSpec,
   defineDataset,
 } from './runtime/define/defineDataset.js';
@@ -577,11 +578,8 @@ export type {
   ViewSource,
 } from './runtime/source.js';
 export {
-  type LocalSourceOptions,
-  type LocalViewSource,
   type SnapshotSourceOptions,
   type SourceScope,
-  localSource,
   scopedSource,
   snapshotSource,
 } from './runtime/sources.js';

@@ -71,7 +71,10 @@ export interface ViewEngineOptions {
   /**
    * Makes a write's request id, its idempotency key (the port's
    * `WriteOptions.requestId`, wow-client's `newRequestId`); overridden in
-   * tests to keep them readable.
+   * tests to keep them readable. It must never answer an id twice, across
+   * page loads too: a store may take the second write for the first sent
+   * again, and one kept in the browser may give a deleted view's id to a new
+   * view.
    */
   newRequestId?(): string;
   /**

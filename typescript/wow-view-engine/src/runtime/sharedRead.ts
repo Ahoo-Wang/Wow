@@ -64,7 +64,7 @@ export function sharedRead<T>(
 }
 
 /** Why `signal` aborted, as an error. */
-export function abortReason(signal: AbortSignal): Error {
+function abortReason(signal: AbortSignal): Error {
   const reason: unknown = signal.reason;
   return reason instanceof Error
     ? reason

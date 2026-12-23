@@ -68,18 +68,20 @@ class PeerProblem(
 ) {
     /**
      * Whether the client sends a command answered so again itself, with its request id: never a 504, nor a gateway's
-     * bare 502 ([fromGateway]). A wait that timed out (`wow.wait.timeout`) keeps its [retry], which tells the caller
-     * that sending the command again with the same request id is safe; whether it committed is unknown, so the caller
-     * decides, not the client.
+     * bare 5xx ([fromGateway]), nor an answer too large to read, which would be as large again. A wait that timed out
+     * (`wow.wait.timeout`) keeps its [retry], which tells the caller that sending the command again with the same
+     * request id is safe; whether it committed is unknown, so the caller decides, not the client.
      */
     val retriesCommand: Boolean
-        get() = retry == RetryAdvice.SAME_REQUEST && status != GATEWAY_TIMEOUT && !fromGateway
+        get() = retry == RetryAdvice.SAME_REQUEST && status != GATEWAY_TIMEOUT && !fromGateway &&
+            cause !is ResponseTooLargeException
 
     /**
-     * Whether this is a gateway's own 502 or 504 (an ingress's, a load balancer's), a body that is no Wow problem: it
-     * does not say whether the node behind the gateway took the request, nor whether it is still running it (#6810).
+     * Whether this is a 5xx other than 503 with a body that is no Wow problem, a gateway's own (an ingress's, a load
+     * balancer's, a CDN's): it does not say whether the node behind the gateway took the request, nor whether it is
+     * still running it (#6810).
      */
-    internal val fromGateway: Boolean get() = code == null && (status == BAD_GATEWAY || status == GATEWAY_TIMEOUT)
+    internal val fromGateway: Boolean get() = code == null && status >= INTERNAL_ERROR && status != UNAVAILABLE
 
     /**
      * Whether the node refused the request before handling it, so another node of the peer may take it:
@@ -101,7 +103,7 @@ class PeerProblem(
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
      * below its minimum version, which the peer already waited for, is the caller's to wait for again
-     * ([me.ahoo.wow.api.read.MinVersionNotReachedException]); and so is a gateway's bare 502 or 504 ([fromGateway]):
+     * ([me.ahoo.wow.api.read.MinVersionNotReachedException]); and so is a gateway's bare 5xx ([fromGateway]):
      * a query that outran the gateway would run as long again.
      */
     val retriesQuery: Boolean
@@ -135,6 +137,7 @@ class PeerProblem(
     companion object {
         internal const val NOT_FOUND: Int = 404
         const val TOO_MANY_REQUESTS: Int = 429
+        internal const val INTERNAL_ERROR: Int = 500
         internal const val BAD_GATEWAY: Int = 502
         const val UNAVAILABLE: Int = 503
         const val GATEWAY_TIMEOUT: Int = 504
@@ -148,6 +151,27 @@ class PeerProblem(
             val error = checkNotNull(FrameworkErrors.BY_CODE[code]) { "$code is no code of the error catalog." }
             return PeerProblem(error.status, code, detail, null, error.retry, error.retryAfter?.seconds, cause = cause)
         }
+
+        /**
+         * The problem of a peer's answer, line, or event past the client's size bound (#7792), which the client does not
+         * ask for again: a query's is a non-retryable 502; a command's says nothing of its outcome, which is unknown
+         * (#10452).
+         */
+        internal fun tooLarge(kind: Exchange, failure: ResponseTooLargeException): PeerProblem {
+            if (kind != Exchange.QUERY) {
+                val unknown = "${failure.message} Whether the command committed is unknown."
+                return of(FrameworkCodes.COMMAND_UNKNOWN, unknown, failure)
+            }
+            return PeerProblem(
+                status = BAD_GATEWAY,
+                code = FrameworkCodes.QUERY_FAILED,
+                detail = failure.message,
+                result = null,
+                retry = RetryAdvice.NONE,
+                retryAfter = null,
+                cause = failure,
+            )
+        }
     }
 }
 
@@ -155,7 +179,7 @@ class PeerProblem(
  * Reads problems as a Wow server writes them: what a retry may do is the problem's `retry` member, which every problem
  * carries (the error catalog's for its code when it lacks one), its wait the `Retry-After` it came with, else the
  * catalog's. A body that is no Wow problem (a proxy's, a gateway's) may be retried with the same request id when it is
- * a 503 or a 429, which nothing behind it handled, or a 502 or a 504: the gateway does not say whether the node behind
+ * a 503 or a 429, which nothing behind it handled, or any other 5xx: the gateway does not say whether the node behind
  * it took the request and committed it (a 502's node may have failed mid-answer, a 504's may still be running it), and
  * the same request id is safe either way, a command that did commit answered as the duplicate it is (#6810). Any other
  * status of such a body is [RetryAdvice.NONE].
@@ -172,10 +196,12 @@ object Problems {
             null
         }
         val result = node?.get("result")?.takeUnless { it.isNull }?.let(::resultOf)
-        val code = node?.text("code")
+        val code = node?.let { codeOf(it, status) }
         val retry = node?.text(RETRY)?.let { WireNames.entryOf<RetryAdvice>(it) }
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retry }
-            ?: RetryAdvice.SAME_REQUEST.takeIf { code == null && status in BARE_SAME_REQUEST }
+            ?: RetryAdvice.SAME_REQUEST.takeIf {
+                code == null && (status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS)
+            }
             ?: RetryAdvice.NONE
         val retryAfter = headers.firstValue("Retry-After").orElse(null)?.let(::retryAfterOf)
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retryAfter?.seconds }
@@ -201,6 +227,20 @@ object Problems {
         )
     }
 
+    /**
+     * The Wow code of a problem's body: its `code`, else the one its `type` names. On a 5xx or a 429 it is the service's
+     * only when it is a framework one or stands beside a `retry`, which every problem of a Wow service carries; any
+     * other is a gateway's own word, which says nothing of what the service did, and is read as none (#10541), as the
+     * TypeScript client's `readProblem` reads it.
+     */
+    private fun codeOf(node: JsonNode, status: Int): String? {
+        val code = node.text("code")
+            ?: node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
+        val theirs = code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
+        val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
+        return code.takeIf { theirs || !undecided }
+    }
+
     private fun violationOf(node: JsonNode): Violation =
         Violation.of(node.text("path").orEmpty(), node.text("code").orEmpty(), node.text("message").orEmpty())
 
@@ -211,19 +251,13 @@ object Problems {
         } catch (_: JacksonException) {
             null
         }
-        return read(status ?: INTERNAL_ERROR, EMPTY_HEADERS, data.toByteArray())
+        return read(status ?: PeerProblem.INTERNAL_ERROR, EMPTY_HEADERS, data.toByteArray())
     }
 
-    private const val INTERNAL_ERROR = 500
-
-    /** The statuses a body that is no Wow problem may be sent again for, with the same request id. */
-    private val BARE_SAME_REQUEST = setOf(
-        PeerProblem.UNAVAILABLE,
-        PeerProblem.TOO_MANY_REQUESTS,
-        PeerProblem.BAD_GATEWAY,
-        PeerProblem.GATEWAY_TIMEOUT,
-    )
     private const val RETRY = "retry"
+
+    /** The prefix of a problem's `type` that names a Wow code. */
+    private const val TYPE_PREFIX = "urn:wow:error:"
 
     /** The members RFC 9457 and Wow name; every other one is an extension. */
     private val MEMBERS = setOf(

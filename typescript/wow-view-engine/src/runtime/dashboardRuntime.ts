@@ -195,6 +195,7 @@ export class DashboardViewRuntime
       child: panelId => this.panelRuntime(panelId),
       press: (name, value, panelId) => this.values.press(name, value, panelId),
       held: name => this.values.holds(name),
+      leftBehind: (click, opened) => this.values.leftBehind(click, opened),
       panel: panelId =>
         this.state.panels.find(entry => entry.id === panelId) ?? null,
       handOver: panelId => this.handOver(panelId),

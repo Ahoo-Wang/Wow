@@ -11,7 +11,9 @@ import { DataViewConfig } from '@ahoo-wang/wow-view-engine';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { FieldDefinition } from '@ahoo-wang/wow-view-engine';
 import { FilterNode } from '@ahoo-wang/wow-view-engine';
+import { Issue } from '@ahoo-wang/wow-view-engine';
 import { Manifest } from '@ahoo-wang/wow-client';
+import { QueryStatus } from '@ahoo-wang/wow-view-engine';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
 import { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
 import { RecordData } from '@ahoo-wang/wow-view-engine';
@@ -453,10 +455,11 @@ export type FormSubmitResult = {
     readonly data?: ToolJsonValue;
 } | {
     readonly ok: false;
-    readonly code: 'validation_failed' | 'conflict' | 'forbidden' | 'not_found' | 'rejected' | 'aborted' | 'failed';
+    readonly code: 'validation_failed' | 'conflict' | 'forbidden' | 'not_found' | 'rejected' | 'aborted' | 'failed' | 'outcome_unknown';
     readonly message: string;
     readonly fieldErrors?: Readonly<Record<string, string>>;
     readonly formErrors?: readonly string[];
+    readonly data?: ToolJsonValue;
 };
 
 // @public
@@ -767,6 +770,11 @@ export interface SurfaceBindingBase {
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => {
+        readonly status: QueryStatus;
+        readonly error: Issue | null;
+        readonly cut?: number;
+    };
 }
 
 // @public
@@ -910,6 +918,7 @@ export interface ViewInspectBase {
     };
     // (undocumented)
     readonly targets: readonly ViewInspectTargetSummary[];
+    readonly viewListing?: ToolJsonObject;
     // (undocumented)
     readonly views?: readonly ViewInspectViewEntry[];
 }
@@ -939,8 +948,7 @@ export interface ViewInspectViewEntry {
     readonly id: string;
     // (undocumented)
     readonly isCurrent: boolean;
-    // (undocumented)
-    readonly isDefault: boolean;
+    readonly isDefault?: boolean;
     // (undocumented)
     readonly isSystem: boolean;
     // (undocumented)
@@ -1057,6 +1065,10 @@ export type WorkbenchActionRunResult = {
         readonly key: RecordKey;
         readonly reason: string;
     }[];
+    readonly unknown?: readonly {
+        readonly key: RecordKey;
+        readonly reason: string;
+    }[];
 } | {
     readonly ok: true;
     readonly kind: 'opened_form';
@@ -1065,7 +1077,7 @@ export type WorkbenchActionRunResult = {
     readonly message?: string;
 } | {
     readonly ok: false;
-    readonly code: 'not_found' | 'disabled' | 'refused' | 'failed';
+    readonly code: 'not_found' | 'disabled' | 'refused' | 'failed' | 'outcome_unknown';
     readonly message: string;
 };
 

@@ -603,7 +603,7 @@
   }, {
     "code" : "wow.query.too-many-groups",
     "status" : 400,
-    "description" : "An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit."
+    "description" : "An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by default; name both for a top-N, or raise the limit."
   }, {
     "code" : "wow.query.out-of-range",
     "status" : 400,
@@ -655,7 +655,10 @@
             "type" : "object",
             "properties" : {
               "config" : {
-                "type" : "object"
+                "type" : "object",
+                "propertyNames" : {
+                  "type" : "string"
+                }
               },
               "definitionId" : {
                 "type" : "string"
@@ -705,7 +708,10 @@
       "type" : "object",
       "properties" : {
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "definitionId" : {
           "type" : "string"
@@ -755,7 +761,10 @@
           "type" : "string"
         },
         "fields" : {
-          "type" : [ "object", "null" ]
+          "type" : [ "object", "null" ],
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "isEmpty" : {
           "type" : "boolean",
@@ -797,7 +806,10 @@
           "type" : "string"
         },
         "fields" : {
-          "type" : [ "object", "null" ]
+          "type" : [ "object", "null" ],
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "recordNoun" : {
           "type" : [ "string", "null" ]
@@ -817,7 +829,10 @@
           "type" : "string"
         },
         "fields" : {
-          "type" : [ "object", "null" ]
+          "type" : [ "object", "null" ],
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "recordNoun" : {
           "type" : [ "string", "null" ]
@@ -840,7 +855,10 @@
           "$ref" : "#/$defs/view-store.ViewAudience"
         },
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "definitionId" : {
           "type" : "string"
@@ -864,7 +882,10 @@
       "type" : "object",
       "properties" : {
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "definitionId" : {
           "type" : "string"
@@ -892,7 +913,10 @@
       "type" : "object",
       "properties" : {
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         }
       },
       "required" : [ "config" ],
@@ -939,7 +963,10 @@
           "$ref" : "#/$defs/view-store.ViewAudience"
         },
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "definitionId" : {
           "type" : "string"
@@ -970,7 +997,10 @@
       "type" : "object",
       "properties" : {
         "config" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "kind" : {
           "$ref" : "#/$defs/view-store.ViewKind"
@@ -1004,6 +1034,9 @@
           "type" : [ "object", "null" ],
           "additionalProperties" : {
             "type" : "string"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "order" : {
@@ -1031,6 +1064,9 @@
         "lastTabs" : {
           "type" : [ "object", "null" ],
           "additionalProperties" : {
+            "type" : "string"
+          },
+          "propertyNames" : {
             "type" : "string"
           }
         },
@@ -1063,6 +1099,9 @@
         "lastTabs" : {
           "type" : [ "object", "null" ],
           "additionalProperties" : {
+            "type" : "string"
+          },
+          "propertyNames" : {
             "type" : "string"
           }
         },

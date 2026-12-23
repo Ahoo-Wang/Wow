@@ -46,7 +46,7 @@ spring:
 | `wow_timer_aggregate` | 每个上下文有哪些定时器表；到期读取在一条语句中合并它们 |
 | `wow_checkpoint`、`wow_topic_incarnation`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里，订阅读过的每个主题的各代，以及哪个节点拥有哪个分区 |
 | `wow_failure_ledger` | 停放的聚合 |
-| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、键）一行，带着它的所有者 |
+| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，带着它的所有者；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
@@ -81,7 +81,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 **什么时候检查这些表。** 存储在 `auto` 或 `validate` 下启动时，会检查本上下文是否存在未记入 `wow_timer_aggregate` 的定时表（存在时拒绝启动并列出每张未登记的表，避免其中的定时器被静默忽略），并像第一次使用那样确认 `wow_timer_aggregate` 为它的上下文列出的每张定时表，以及它的节点所服务的类型中 `wow_log_aggregate` 列出的每张日志表：缺少键、索引或列会拒绝启动，并点名，无论查询引擎是否开启。登记表还没有列出的表，即还没有追加过或还没有安排过定时器的类型的表，在它第一次追加或第一个定时器时确认：在 `auto` 下创建，在 `validate` 下在那时被拒绝。运行中的定时器存储在 `due` 或 `parked` 读取重新加载登记表时，也会保留手里已有的定时表。
 
-**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出要插入的那条记录。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号。
+**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出是哪张登记表：给账户授予那里的 `INSERT` 权限，存储下一次使用时自己写入这条记录。不要手工插入。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号。
 
 **访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access` 和 `access_version` 列）同样需要 `UPDATE` 权限；而追加本身除了日志表上的 `INSERT` 和 `SELECT` 之外，还需要上下文分区计数器表（`wow_log_partition__<context>`）上的 `SELECT` 和 `UPDATE` 权限。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
 
@@ -166,7 +166,8 @@ SELECT pg_reload_conf();
 - saga 的派生命令，已在另一个上下文中提交；
 - Kafka 上的消息，已被其他上下文读到；
 - 投影对另一个系统的写入，例如视图或索引；
-- 保存在另一个存储中的快照。
+- 保存在另一个存储中的快照；
+- `wow.cocache.publish` 所列类型的共享缓存中的状态，运行中的节点不会再次检查它。
 
 之后日志会把丢失的位置和版本分给新的提交，所以同一个聚合版本可能在服务之外出现两次，带着不同的事件。
 
@@ -175,7 +176,7 @@ SELECT pg_reload_conf();
 - 检查点保存在另一个存储中的订阅，会站在其分区头部位置之后（`GET /wow/ops/subscriptions` 给出每个分区的位置与头部位置，见[运维服务与控制台](./ops-console#without-the-ops-service)）；
 - 服务的 Kafka 主题，以及订阅写入的读模型和系统，保有日志已经没有的提交。
 
-然后按恢复到较早时点之后的做法处理：重建保存在数据库之外的读模型，并告知读取该服务事件流的那些上下文的负责人（[恢复数据库](./backup#restore-a-database)）。
+然后按恢复到较早时点之后的做法处理：重建保存在数据库之外的读模型，在服务的节点停止期间清空状态视图缓存（[恢复之后](../guide/extensions/cocache#after-a-restore)），并告知读取该服务事件流的那些上下文的负责人（[恢复数据库](./backup#restore-a-database)）。
 
 **消除这个缺口。** 让故障切换的目标是同步备库。在主库的 `postgresql.conf` 中：
 
@@ -198,7 +199,7 @@ synchronous_commit = on
 
 **它让提交付出什么。** 每次提交至少等待一次到同步备库的往返，用 `remote_apply` 时更久，期间一直持有它的锁。让备库靠近主库。备库缺席多久，提交就等待多久，所以只指定一个备库时，它一停，所有提交都会停住。指定的备库要比提交等待的多一个（两个中的 `ANY 1`，或两个中的 `FIRST 1`）。节点的调用最多等待 `wow.postgres.operation-timeout`，然后失败（[确定连接池的大小](#size-the-pools)）。
 
-**被覆盖的快照。** 默认情况下，上下文的日志、它的快照订阅的检查点和它的快照在同一个存储上，这时快照保存以 `synchronous_commit = off` 提交：既不等本地落盘，也不等备库。这不会留下缺口。覆盖这些快照的检查点在它们之后提交，并等待备库；WAL 按顺序到达备库，所以有了这个检查点的备库也有这些快照。备库缺少的快照位于它最后一个检查点之后，订阅会从日志重新写出它。
+**被覆盖的快照。** 默认情况下，上下文的日志、它的快照订阅的检查点和它的快照在同一个存储上，这时快照保存以 `synchronous_commit = off` 提交：既不等本地落盘，也不等备库。这不会留下缺口。覆盖这些快照的检查点在它们之后提交，并等待备库；WAL 按顺序到达备库，所以有了这个检查点的备库也有这些快照。备库缺少的快照位于它最后一个检查点之后，订阅会从日志重新写出它。上下文只要有一个类型的日志、快照或查询副本在另一个存储上，它的所有类型就都没有被覆盖的快照：每次快照保存都像其他提交一样等待。
 
 **在托管服务上。**
 
@@ -261,9 +262,19 @@ wow:
     "[shop.invoice]":
       log:
         store: archive
+      snapshot:
+        store: archive
 ```
 
-每个存储运行在它指定的 `DataSource` Bean 上，两个日志存储不能共用一个数据库。放到另一个存储上的聚合类型，把它的日志、它的订阅的检查点、它的失败台账、定时器和预留都放在那里；租约仍留在默认的日志存储上。
+每个存储运行在它指定的 `DataSource` Bean 上，两个日志存储不能共用一个数据库。`log.store` 指定了另一个存储的聚合类型，把它的日志、它的订阅的检查点、它的失败台账、定时器和预留都放在那里；租约仍留在默认的日志存储上。它的快照不跟着日志走：没有设置它自己的 `snapshot.store` 时，快照仍留在默认的快照存储上。
+
+**一个聚合类型的日志只在一个数据库里。** 日志只能整个放置：Wow 不会把一个类型的分区分散到几个 PostgreSQL 数据库。[一个数据库不够](./performance#scaleout-ceiling)时：
+
+- 把其他聚合类型连同日志和快照放到别的服务器上的数据库里，因为同一台 PostgreSQL 服务器上的数据库共用它的 CPU 和 WAL。这样拆开的上下文不再有[被覆盖的快照](#failover)；
+- 仍然占满所在服务器的类型，换更快的服务器，或把它的快照移到另一台服务器的存储上（[做法](./replay#a-new-snapshot-store)）；
+- 一台服务器承载不了的类型，放到分片的 MongoDB 集群上，它[按分区](./mongodb#sharded-clusters)分散日志。先按你自己的速率测量那个集群：Wow 没有测过任何分片集群，而在同样的存储虚拟机上，一个 MongoDB 的速率约为一个 PostgreSQL 的一半（<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> 对 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->，[三个节点](./performance#round-robin-yield)）。
+
+**在一个类型第一次提交之前选定它的日志存储。** 有了提交之后再改 `log.store`，无论是类型自己的还是默认的，都不受支持，启动时也不检查（[#10783](https://github.com/Ahoo-Wang/Wow/issues/10783)）：节点读取的是新的空日志，每个已有的聚合都加载为不存在，重发的命令会再执行一次，新的提交会开始第二份历史。Wow 没有把 10.x 日志搬到另一个存储的工具（[#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) 请求提供），所以已有日志的类型只能换更快或更少共享的服务器，或把快照放到另一台服务器上。
 
 ## 备份 {#backups}
 

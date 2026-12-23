@@ -29,19 +29,19 @@ import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 export const RESULTS = {
   heading: 'What came of it',
   head: [
-    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again |',
-    '|---|---|---|---|---|---|',
+    '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again | Published main code grew by | Pages grew by |',
+    '|---|---|---|---|---|---|---|---|',
   ],
-  first: '| 2026-12-19 | 209 | - | - | 66% | 32% |',
+  first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -1,075 |',
 };
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
   /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|RULES|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
 
-/** Limits, the scripts that hold most of them, and the lists of exceptions from a check. */
+/** Limits, the scripts and the workflows and builds that hold them, and the lists of exceptions from a check. */
 const LIMIT =
-  /^test\/(architecture|mutations)\/|^config\/|^codecov\.yml$|^(\.github\/|typescript\/[^/]+\/)?scripts\/(?!test_)(?!.*\.test\.)|\/vitest\.config\.ts$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt)$/i;
+  /^test\/(architecture|mutations)\/|^(config|build-logic|\.github\/(workflows|actions))\/|\.gradle\.kts$|^renovate\.json$|^codecov\.yml$|^(\.github\/|typescript\/[^/]+\/)?scripts\/(?!test_)(?!.*\.test\.)|\/vitest\.config\.ts$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt)$/i;
 
 /** The titles of the issues by which what is wrong with a rule comes up. */
 export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
@@ -52,7 +52,7 @@ const answering = (before, since) => [
   'Run the search that was written down for each.',
   'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
   `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
-  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business.`,
+  `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?`,
   'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
 ];
 
@@ -61,13 +61,18 @@ export const isCode = title =>
   isFix(title) || /^(?:feat|perf|refactor)(?:\([^)]*\))?!?:/.test(title);
 
 /**
- * The row of these changes in the table of results. `runs` are the runs of
+ * The row of these changes in the table of results: of the changes of code, but
+ * for the lines, which are the net of all but a bot's. `runs` are the runs of
  * ci.yml for pull requests, each `[branch, commit, conclusion, attempt]`.
  * GitHub keeps the conclusion of the last attempt alone, so a second attempt
  * stands for a failure; a job that failed in a run which the next push then
  * cancelled is not seen.
  */
 export function results(since, changes, runs) {
+  const lines = of => {
+    const sum = changes.reduce((all, change) => all + change[of], 0);
+    return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
+  };
   const code = changes.filter(({ title }) => isCode(title));
   const read = code.filter(({ findings }) => findings !== undefined);
   const heads = new Map(
@@ -100,6 +105,8 @@ export function results(since, changes, runs) {
       seen.filter(commits => [...commits.values()].includes(true)),
       seen,
     ),
+    lines('grown'),
+    lines('pages'),
   ].join(' | ')} |`;
 }
 
@@ -172,6 +179,9 @@ export function patrol({
         title,
         headRefName,
         ...review({ files, body, bot: false }, version),
+        pages: files
+          .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
+          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
         breaking: labels.some(({ name }) => name === 'breaking-change'),
         touches: pattern => files.some(file => pattern.test(file.filename)),
       };
@@ -253,7 +263,7 @@ export function patrol({
       ),
     ),
     list(
-      'Changes of a limit or an exception list',
+      'Changes of CI, a build, a limit or an exception list',
       changes.filter(({ touches }) => touches(LIMIT)),
     ),
   ].join('\n');

@@ -34,7 +34,6 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
-import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.BsonDocument
@@ -279,53 +278,36 @@ class MongoLogSettledTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `a tail that waits at a sequence no open block holds says how to repair it`(): Unit = runBlocking {
+    fun `a tail that waits at a sequence no open block holds asks for a complete backup, never for a write to the log`(): Unit = runBlocking {
         // A missing sequence no open block holds (e.g. a deleted log entry or an unregistered collection): 2 is
         // missing while other nodes' blocks lie below and past it.
         val log = logOf()
         for (id in listOf("a", "b", "c")) log.append(stream(id, 1, aggregate = order))
-        orders.deleteOne(Filters.and(Filters.eq("partition", 0), Filters.eq("_id", MongoEventLog.positionId(0, 2))))
+        val lost = orders.findOneAndDelete(Filters.eq("_id", MongoEventLog.positionId(0, 2)))!!
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(logContext))
             .updateOne(
                 Filters.eq("_id", 0),
                 Updates.set("blocks", listOf(block("below", 1, 1), block("past", BEYOND, BEYOND)))
             )
-        // Under ddl none, with item's collection listed first and missing: the repair goes into order's (#8067).
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoEventLog.REGISTRY).insertOne(
-            Document("_id", collection(logContext, "item")).append("context", logContext).append("aggregate", "item"),
-        )
-        val none = MongoEventLog(
-            MongoLogFixture.client,
-            MongoLogFixture.DATABASE,
-            logContext,
-            1,
-            options = MongoEventLogOptions(ddl = Ddl.NONE),
-        ).also { it.createSchema() }
         val logger = LoggerFactory.getLogger(MongoEventLog::class.java) as Logger
         val warnings = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(warnings)
         try {
             // A grace is resolved at the first poll past it, a poll at most a second apart: up to two seconds each.
             val waited = (MongoMissingSequences.UNHELD_WARN * 2 + 2) * MongoEventLog.STALL_GRACE.inWholeMilliseconds
-            kotlinx.coroutines.withTimeoutOrNull(waited) { none.tail(0).take(2).toList() }.assert().isNull()
+            kotlinx.coroutines.withTimeoutOrNull(waited) { log.tail(0).take(2).toList() }.assert().isNull()
 
             val warning = warnings.list.map { it.formattedMessage }.single { "no open block holds" in it }
             warning.assert().contains("partition 0 of $logContext").contains("sequence 2,")
-                .contains(
-                    "{_id: NumberLong(\"${MongoEventLog.positionId(0, 2)}\"), partition: 0, sequence: NumberLong(\"2\")"
-                )
-                .contains("gap: \"recovered\"")
-                .contains("into ${collection(logContext, order.name)} with w: majority")
+                .contains("a node records it at its first use of the aggregate type")
+                .contains("stop every node and restore a complete backup. Write nothing into the log by hand")
         } finally {
             logger.detachAppender(warnings)
         }
-        // The placeholder the warning names lets the tail on.
-        orders.insertOne(
-            Document("_id", MongoEventLog.positionId(0, 2)).append("partition", 0).append("sequence", 2L)
-                .append("gap", "recovered").append("gap_node", "operator"),
-        )
-        withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(2).toList() }.map { it.stream.ref.id }
-            .assert().containsExactly("a", "c")
+        // The backup holds the entry: the tail reads on, and loses nothing.
+        orders.insertOne(lost)
+        withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(3).toList() }.map { it.stream.ref.id }
+            .assert().containsExactly("a", "b", "c")
     }
 
     /** An open block of [node], [from] to [to], as a partition's counter lists one. */

@@ -248,7 +248,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `headers` | The request facts the command carried, leaving out `remote_ip` and `user_agent` by default (set `wow.clickhouse.sink.include-client-facts: true` to retain them for audit); `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
-| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape; empty for an aggregate that publishes no state |
+| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape, which also names the fields the state was computed without ([Protocols](../reference/protocols#snapshot)); empty for an aggregate that publishes no state |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes, and in one of `_state_events` written before the column was added |
 | `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |
@@ -552,14 +552,11 @@ The sink appends one row per table it keeps to the database's `wow_catalog`, fro
 
 `writer` is the account that inserted a row. The constraint `writer_is_the_account` refuses an insert that states another, and `writer` is part of the table's key, so a row replaces only an earlier one of the same account. **Grant `INSERT` on `wow_catalog` to the sinks' accounts alone.** That grant is the boundary: the table does not guarantee the writer, and an account that holds it is as trusted as every writer the analytics catalog trusts. The catalog warns of other accounts that hold it, when it may read the grants ([The Analytics Catalog and Its Console](./analytics-catalog-console)).
 
-A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The rows the table holds already are not checked. ClickHouse does not change a key in place: the table keeps working, and the sink warns of it once per node, until you copy it into one with the key:
+A `wow_catalog` created before 10.0.0 has neither. Under `ddl: auto` the sink adds the constraint as a service starts (`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`); under `validate`, or when its account may not, it logs the statement to run. Under `none` it looks at nothing: run it yourself. The rows the table holds already are not checked. ClickHouse does not change a key in place: the table keeps working, and the sink warns of it once per node. Until the writer is in the key, a row another account inserts may replace a service's, so the grant above is all that guards it. What a pre-release stored is not carried over: to have the key, give the services a new database, in which each sink creates the table and writes its rows, and [fill its tables from the log](#rebuild-the-warehouse).
 
-1. Upgrade every node of every service whose sink writes to the database, and look at who wrote the rows: `SELECT writer, count() FROM <db>.wow_catalog GROUP BY writer`.
-2. Create `<db>.wow_catalog_new` by the statement above, without its `CONSTRAINT` line, with the engine your table has, and any column of your own.
-3. Copy the rows with their writers: `INSERT INTO <db>.wow_catalog_new (<columns>) SELECT <columns> FROM <db>.wow_catalog SETTINGS insert_allow_materialized_columns = 1`, without `FINAL`, which would leave out one account's row where another wrote the same, and where the columns are all of them, `written_at` and `writer` included. Leave out the rows of a writer you do not trust.
-4. `EXCHANGE TABLES <db>.wow_catalog AND <db>.wow_catalog_new`, then restart the services: each sink adds the constraint and appends its rows, those written during the copy among them. Drop `wow_catalog_new`.
+Do not drop the table to have it created again: the rows of tables no running sink keeps, such as a retired service's, are written by nobody again, and with them goes what they say of an access policy.
 
-Do not drop the table instead: the rows of tables no running sink keeps, such as a retired service's, are written by nobody again, and with them goes what they say of an access policy. On a cluster, keep one `ReplacingMergeTree` or `ReplicatedReplacingMergeTree` that the sinks and the analytics catalog both reach: the catalog does not read a `Distributed` one.
+On a cluster, keep one `ReplacingMergeTree` or `ReplicatedReplacingMergeTree` that the sinks and the analytics catalog both reach: the catalog does not read a `Distributed` one.
 
 ## Datasets
 

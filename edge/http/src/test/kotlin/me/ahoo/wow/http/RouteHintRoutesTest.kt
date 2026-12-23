@@ -23,9 +23,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
@@ -36,6 +34,7 @@ import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.RoutingHintSlot
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -213,6 +212,29 @@ class RouteHintRoutesTest {
         }
 
     @Test
+    fun `WebFlux omits state=unavailable on a status it does not know, whatever error came with it (#10379)`() {
+        val node = HttpNode(
+            options = WowHttpOptions(routeHint = true),
+            router = CommandRouter { _, _, _, local ->
+                Settlement(
+                    local().committed.copyWith(
+                        status = CommandResult.Status.UNKNOWN,
+                        error = ErrorInfo(FrameworkCodes.NODE_CLOSING, "Closing."),
+                    ),
+                )
+            },
+        )
+        val answer = node.post(
+            "/shop/cart/c-1/open-cart",
+            """{"note":"hi"}""",
+            headers = mapOf(WowHeaders.WAIT to "committed"),
+        )
+        answer.status.assert().isEqualTo(503)
+        answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        answer.headers.getFirst(RoutingHintSlot.HEADER).assert().isNull()
+    }
+
+    @Test
     fun `WebFlux omits Wow-Route-Hint by default when routeHint is disabled`() {
         val node = HttpNode(
             options = WowHttpOptions(),
@@ -229,25 +251,11 @@ class RouteHintRoutesTest {
 
     @Test
     fun `isNodeUnavailable matches only node lifecycle refusal codes`() {
-        val ref = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
-        val fn = FunctionInfo(FunctionKind.COMMAND, CONTEXT, "cart", "OpenCart")
-        fun resultWith(code: String?): CommandResult = CommandResult(
-            commandId = "cmd-1",
-            requestId = "req-1",
-            correlationId = "corr-1",
-            ref = ref,
-            hop = Hop.accepted(CONTEXT),
-            function = fn,
-            status = if (code == null) CommandResult.Status.SUCCEEDED else CommandResult.Status.FAILED,
-            signalTime = 0L,
-            error = code?.let { ErrorInfo(it, "msg") },
-        )
-
-        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_STANDBY)).assert().isTrue()
-        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_STARTING)).assert().isTrue()
-        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.NODE_CLOSING)).assert().isTrue()
-        CommandHandler.isNodeUnavailable(resultWith(FrameworkCodes.STORAGE_UNAVAILABLE)).assert().isFalse()
-        CommandHandler.isNodeUnavailable(resultWith(null)).assert().isFalse()
+        CommandHandler.isNodeUnavailable(FrameworkCodes.NODE_STANDBY).assert().isTrue()
+        CommandHandler.isNodeUnavailable(FrameworkCodes.NODE_STARTING).assert().isTrue()
+        CommandHandler.isNodeUnavailable(FrameworkCodes.NODE_CLOSING).assert().isTrue()
+        CommandHandler.isNodeUnavailable(FrameworkCodes.STORAGE_UNAVAILABLE).assert().isFalse()
+        CommandHandler.isNodeUnavailable(null).assert().isFalse()
     }
 
     private fun postInternalCall(node: HttpNode): Answer {

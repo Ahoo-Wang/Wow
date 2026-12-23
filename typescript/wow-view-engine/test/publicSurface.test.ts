@@ -115,8 +115,8 @@ describe('the public surface of each entry', () => {
     // (D486 ⑥, rule 3). Six values only the package and its stories read
     // left the root then: `CHART_TYPES`, `DEFAULT_MISSING_KEY`,
     // `fitChartSlots`, `isAnalysisRuntime`, `isDateTimeFilterValue`,
-    // `resolveDateTimeRange`, `TEMPORAL_FIELD_KIND_IDS`, `localSource`,
-    // `scopedSource`, `snapshotSource`.
+    // `resolveDateTimeRange`, `TEMPORAL_FIELD_KIND_IDS`.
+    // 58 (#9056): +3 sources: `localSource`, `scopedSource`, `snapshotSource`.
     // 70 (D623/D624): +12 dataset & tiered store host values:
     // `synthesizeDefaultDatasetViews`, `ephemeralViewStore`, `localViewStore`,
     // `datasetReferenceActions`, `sameEntityReference`,
@@ -127,7 +127,9 @@ describe('the public surface of each entry', () => {
     // 71 (#9723): +1 `enumOptionsFromDescriptor`, opt-in descriptor enum label
     // shortening and FieldTone overlay helper for host view definitions.
     // 70 (#9770): `datasetReferenceActions` left with the dataset row actions.
-    expect(values).toHaveLength(70);
+    // 69 (#10458): `localSource` left: it answered some queries otherwise than
+    // a Wow service.
+    expect(values).toHaveLength(69);
   });
 
   /**

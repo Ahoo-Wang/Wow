@@ -461,7 +461,7 @@ So scale on a signal that lasts, and slowly. A node beyond the number of partiti
 | Signal | Means |
 | --- | --- |
 | CPU | Command and query work, for a service whose handlers compute |
-| `wow.subscription.backlog` | Subscriptions falling behind the log: projections, sagas, Sinks |
+| `wow.subscription.backlog` | Subscriptions falling behind their log or topic: projections, sagas, Sinks, the command intake |
 | `wow.command.duration` | The commands' latency, when the stores answer in time |
 
 `autoscaling.hpa` makes a HorizontalPodAutoscaler on CPU, and metrics of your own:
@@ -491,12 +491,14 @@ hpa:
           periodSeconds: 300
 ```
 
-Its behavior adds a node a minute at most, and removes one every five minutes after ten quiet ones, so a burst does not move the partitions back and forth. With [KEDA](https://keda.sh) installed, `autoscaling.keda` scales on the backlog through Prometheus instead; the two are exclusive. Its `minReplicas` is at least 1, as the HPA's: the backlog is a series the service's own pods report, so a service at zero nodes would have no backlog to scale up on, and the schema refuses 0:
+Its behavior adds a node a minute at most, and removes one every five minutes after ten quiet ones, so a burst does not move the partitions back and forth. With [KEDA](https://keda.sh) installed, `autoscaling.keda` scales on the backlog through Prometheus instead; the two are exclusive. Its `minReplicas` is at least 1, as the HPA's: the backlog is a series the service's own pods report, so a service at zero nodes would have no backlog to scale up on, and the schema refuses 0. The backlog counts what waits in the topics the service reads as well as in its logs, so a threshold chosen for the logs alone may need another look; a partition stopped at an [offset gap](./kafka#reading-other-contexts-streams) keeps its backlog in the sum, and more nodes do not help it:
 
 <!-- sample: deploy/helm/wow-service/values.yaml#keda -->
 
 ```yaml
 # A KEDA ScaledObject on the subscriptions' backlog, through Prometheus; needs KEDA installed. Exclusive with hpa.
+# The query sums what the service has yet to handle, of its logs and of the topics it reads. A partition stopped at an
+# offset gap keeps its backlog in the sum, and more nodes do not help it.
 keda:
   enabled: false
   # At least 1, as the HPA's: the only trigger is the backlog the service's own pods report, so nothing would scale
@@ -509,7 +511,7 @@ keda:
     serverAddress: ""
     # sum(wow_subscription_backlog{namespace="<namespace>", pod=~"<name>-[a-z0-9]+-[a-z0-9]{5}"}) when empty.
     query: ""
-    # The backlog per node above which a node is added.
+    # The backlog per node above which a node is added. Look at it again for a service that reads topics.
     threshold: 1000
   behavior:
     scaleUp:

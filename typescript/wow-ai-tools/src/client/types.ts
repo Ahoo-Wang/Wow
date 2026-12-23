@@ -70,11 +70,19 @@ export interface WowServiceEndpoint {
    * is not tried again by the same tools, another failure is.
    */
   readonly allowManifestFetch?: boolean;
-  /** Optional exact-number marks for command bodies, keyed by full command name. */
+  /**
+   * Exact-number marks for command bodies, keyed by full command name, beside
+   * those the tools read from the Manifest's schemas: for a number a schema
+   * does not say. One on what the Manifest says is a string is refused.
+   */
   readonly bodyNumbers?: Readonly<Record<string, TextNumbers>>;
   /** Optional path prefix override for custom service routes. */
   readonly routesBasePath?: string;
-  /** Optional exact-number marks for custom service routes, keyed by `<context>.<route>`. */
+  /**
+   * Exact-number marks for custom service routes, keyed by `<context>.<route>`:
+   * `request` beside those of the Manifest, as `bodyNumbers`; `response` in
+   * place of the Manifest's.
+   */
   readonly routeNumbers?: Readonly<Record<string, ServiceRouteNumbers>>;
 }
 

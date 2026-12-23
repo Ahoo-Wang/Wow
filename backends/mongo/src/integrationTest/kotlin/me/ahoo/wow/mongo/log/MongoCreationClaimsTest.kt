@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
 import java.util.Date
 import kotlin.time.Duration.Companion.milliseconds
 
-/** A claim stores the time it was first made, `claimed_at`, by which an operator may trim old claims (#8550). */
+/** A claim stores the time it was first made, `claimed_at` (#8550). */
 class MongoCreationClaimsTest {
     @Test
     fun `a claim should store the node's time of its first claim as a date, which a later claim keeps`(): Unit =
@@ -48,7 +48,7 @@ class MongoCreationClaimsTest {
             claimedAt(claims.find(Filters.eq("request_id", "request")).single()).assert().isEqualTo(first)
         }
 
-    /** The claim's `claimed_at`, which must be a BSON date: what a TTL index and a trim by age read. */
+    /** The claim's `claimed_at`, which must be a BSON date. */
     private fun claimedAt(claim: Document): Date {
         claim["claimed_at"].assert().isInstanceOf(Date::class.java)
         return claim.getDate("claimed_at")
