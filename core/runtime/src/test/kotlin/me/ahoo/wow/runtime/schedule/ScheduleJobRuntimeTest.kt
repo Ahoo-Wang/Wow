@@ -30,6 +30,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.schedule.DisableJob
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobRule
+import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -114,6 +115,35 @@ class ScheduleJobRuntimeTest {
         JobOptions(cron = "0 0 4 * * *").rule.assert().isEqualTo(JobRule("0 0 4 * * *"))
         ScheduleJobRuntime.startup("shop", listOf(job), mapOf("nightly" to JobOptions(enabled = false)), 1)
             .assert().containsExactly(ref to DisableJob())
+    }
+
+    @Test
+    fun `turning off a name only TENANT jobs have should be refused by its key, as nothing would obey it`() {
+        // The scopes of the jobs of one name, each in a context of its own, and whether `enabled: false` is refused.
+        listOf(
+            listOf(JobScope.TENANT) to true,
+            listOf(JobScope.TENANT, JobScope.TENANT) to true,
+            listOf(JobScope.SYSTEM) to false,
+            listOf(JobScope.SHARDED) to false,
+            listOf(JobScope.TENANT, JobScope.SYSTEM) to false,
+            listOf(JobScope.TENANT, JobScope.SHARDED) to false,
+        ).forEach { (scopes, refused) ->
+            val declared = scopes.mapIndexed { index, scope -> "context-$index" to listOf(job.copyWith(scope = scope)) }
+                .toMap()
+            val failure = runCatching {
+                ScheduleJobRuntime.configured(declared, mapOf("nightly" to JobOptions(enabled = false)))
+            }.exceptionOrNull() as WowConfigurationException?
+            val expected = "wow.schedules.nightly.enabled".takeIf { refused }
+            failure?.key.assert().describedAs("$scopes").isEqualTo(expected)
+            failure?.value.assert().describedAs("$scopes").isEqualTo(false.takeIf { refused })
+            if (failure != null) {
+                failure.reason.assert().contains("nightly", "TENANT")
+                failure.fix.assert().contains("wow.schedule.DisableJob", "each tenant")
+            }
+            // Its other settings reach a TENANT job as they do any job.
+            ScheduleJobRuntime.configured(declared, mapOf("nightly" to JobOptions(cron = "0 0 4 * * *")))
+                .values.flatten().map { it.rule.expression }.distinct().assert().containsExactly("0 0 4 * * *")
+        }
     }
 
     @Test
