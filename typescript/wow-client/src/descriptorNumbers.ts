@@ -154,6 +154,31 @@ function isEmptyMarks(marks: TextNumbers): boolean {
   );
 }
 
+/** Whether `marks` can serve as a `WeakMap` key (object or lazy function). */
+function isWeakKey(
+  marks: TextNumbers | undefined,
+): marks is Exclude<TextNumbers, true> {
+  return (
+    (typeof marks === 'object' && marks !== null) || typeof marks === 'function'
+  );
+}
+
+/** Attaches outer overflow scalar marks (`pastDoubles`, `pastSafeIntegers`) from either side. */
+function withOverflow(
+  marks: TextNumbers,
+  given: TextNumbers,
+  described: TextNumbers,
+): TextNumbers {
+  let result = marks;
+  if (pastDouble(given) || pastDouble(described)) {
+    result = pastDoubles(result as Record<string, TextNumbers>);
+  }
+  if (pastSafe(given) || pastSafe(described)) {
+    result = pastSafeIntegers(result as Record<string, TextNumbers>);
+  }
+  return result;
+}
+
 /**
  * The original given marks behind marks produced by {@link marksWith}, and
  * framework-only defaults ({@link SNAPSHOT_NUMBERS}, {@link COMMIT_NUMBERS})
@@ -177,10 +202,9 @@ export function marksWith(
   held: TextNumbers | undefined,
   descriptor: QueryModelDescriptor,
 ): TextNumbers | undefined {
-  const base =
-    typeof held === 'object' && GIVEN.has(held) ? GIVEN.get(held) : held;
+  const base = isWeakKey(held) && GIVEN.has(held) ? GIVEN.get(held) : held;
   const result = mergeMarks(base, recordOf(descriptor));
-  if (typeof result === 'object' && result !== base) GIVEN.set(result, base);
+  if (isWeakKey(result) && result !== base) GIVEN.set(result, base);
   return result;
 }
 
@@ -225,6 +249,7 @@ function mergeMarks(
   if (givenBy !== undefined) {
     const cases: Record<string, TextNumbers> = {};
     if (descBy !== undefined && givenBy.discriminant === descBy.discriminant) {
+      const givenDefault = givenBy.cases['*'];
       const fallbackDefault = descBy.cases['*'];
       for (const [name, caseMarks] of Object.entries(givenBy.cases)) {
         const fallback = Object.prototype.hasOwnProperty.call(
@@ -237,7 +262,7 @@ function mergeMarks(
       }
       for (const [name, caseMarks] of Object.entries(descBy.cases)) {
         if (!Object.prototype.hasOwnProperty.call(cases, name)) {
-          cases[name] = caseMarks;
+          cases[name] = mergeMarks(givenDefault, caseMarks)!;
         }
       }
     } else {
@@ -248,7 +273,11 @@ function mergeMarks(
         cases['*'] = described;
       }
     }
-    return textNumbersBy(givenBy.discriminant, cases);
+    return withOverflow(
+      textNumbersBy(givenBy.discriminant, cases),
+      given,
+      described,
+    );
   }
   if (descBy !== undefined) {
     const cases: Record<string, TextNumbers> = {};
@@ -258,7 +287,11 @@ function mergeMarks(
     if (!Object.prototype.hasOwnProperty.call(cases, '*')) {
       cases['*'] = given;
     }
-    return textNumbersBy(descBy.discriminant, cases);
+    return withOverflow(
+      textNumbersBy(descBy.discriminant, cases),
+      given,
+      described,
+    );
   }
 
   // Record / map / overflow-scalar marks.
@@ -266,6 +299,16 @@ function mergeMarks(
   const descRecord = described as Readonly<Record<string, TextNumbers>>;
   const givenMap = mapValuesOf(given);
   const descMap = mapValuesOf(described);
+  const givenFallback =
+    givenMap ??
+    (Object.prototype.hasOwnProperty.call(givenRecord, '*')
+      ? givenRecord['*']
+      : undefined);
+  const descFallback =
+    descMap ??
+    (Object.prototype.hasOwnProperty.call(descRecord, '*')
+      ? descRecord['*']
+      : undefined);
   const mergedMap = mergeMarks(givenMap, descMap);
   const keys = new Set([
     ...Object.keys(givenRecord),
@@ -279,26 +322,20 @@ function mergeMarks(
         ? givenRecord[name]
         : name === '*'
           ? undefined
-          : givenMap;
+          : givenFallback;
       const right = inDesc
         ? descRecord[name]
         : name === '*'
           ? undefined
-          : descMap;
+          : descFallback;
       return [name, mergeMarks(left, right)!] as const;
     }),
   );
-  let merged: TextNumbers =
+  const merged: TextNumbers =
     mergedMap === undefined
       ? mergedMembers
       : textNumbersMap(mergedMap, mergedMembers);
-  if (pastDouble(given) || pastDouble(described)) {
-    merged = pastDoubles(merged as Record<string, TextNumbers>);
-  }
-  if (pastSafe(given) || pastSafe(described)) {
-    merged = pastSafeIntegers(merged as Record<string, TextNumbers>);
-  }
-  return merged;
+  return withOverflow(merged, given, described);
 }
 
 /**
