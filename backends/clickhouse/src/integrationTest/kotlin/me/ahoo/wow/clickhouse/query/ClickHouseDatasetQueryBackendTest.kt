@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
-import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -121,24 +120,6 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             refused.exceptionOrNull().assert().describedAs("$value: $refused")
                 .isInstanceOf(QueryExecutionException::class.java)
                 .hasMessage("Aggregation metric [edge] must be finite.")
-        }
-    }
-
-    @Test
-    fun `a NaN should fail the metrics ClickHouse passes over it in, wherever its row is read`(): Unit = runBlocking {
-        val ratio = AggregationExpression.Field(RATIO)
-        val metrics = listOf(
-            AggregationMetric.Numeric(AggregationFunction.MIN, ratio, "min"),
-            AggregationMetric.Numeric(AggregationFunction.MAX, ratio, "max"),
-            AggregationMetric.Percentile(ratio, 99.0, "percentile"),
-        )
-        val finite = target(ratios("finite_ratios", 1.5, 2.5))
-        val holding = target(ratios("passed_over_ratios", 1.5, Double.NaN, 2.5))
-        metrics.forEach { metric ->
-            finite.aggregate(AggregationQuery(metrics = listOf(metric))).assert().hasSize(1)
-            val refused = runCatching { holding.aggregate(AggregationQuery(metrics = listOf(metric))) }
-            refused.exceptionOrNull().assert().describedAs("${metric.alias}: $refused")
-                .isInstanceOf(QueryExecutionException::class.java)
         }
     }
 

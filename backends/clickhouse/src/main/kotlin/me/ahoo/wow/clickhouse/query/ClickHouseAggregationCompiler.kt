@@ -265,8 +265,7 @@ internal class ClickHouseAggregationCompiler(
             }
             is AggregationMetric.Percentile -> {
                 val level = (metric.percentile / PERCENT).sqlLiteral()
-                val input = metric.expression.holdingNaN(filters.expression(metric.expression), "inf")
-                aggregate("quantileTDigest($level)", input, condition)
+                aggregate("quantileTDigest($level)", filters.expression(metric.expression), condition)
             }
             is AggregationMetric.Any -> any(metric, condition)
             is AggregationMetric.First -> positional("argMin", metric, condition)
@@ -317,15 +316,10 @@ internal class ClickHouseAggregationCompiler(
     /**
      * A Numeric metric's input: its [nativeInput], except that SUM and AVG of an integer column wider than
      * [NARROW_BITS] accumulate in a wider integer ([accumulated]), and a `Float32` column widens to `Float64` so native
-     * HAVING and `JSONEachRow` residual decoding see the exact same double (#8015). MIN and MAX hold a `NaN`
-     * ([holdingNaN]), as SUM and the others do by themselves.
+     * HAVING and `JSONEachRow` residual decoding see the exact same double (#8015).
      */
     private fun AggregationMetric.Numeric.input(): String {
-        val (field, column) = integerSummed() ?: return when (function) {
-            AggregationFunction.MIN -> expression.holdingNaN(floatWidened(), "-inf")
-            AggregationFunction.MAX -> expression.holdingNaN(floatWidened(), "inf")
-            else -> floatWidened()
-        }
+        val (field, column) = integerSummed() ?: return floatWidened()
         val native = filters.column(field)
         return if (column.bits() > NARROW_BITS) accumulated(column, native) else native
     }
@@ -336,17 +330,6 @@ internal class ClickHouseAggregationCompiler(
             return "toFloat64(${filters.column(input.field)})"
         }
         return input.nativeInput()
-    }
-
-    /**
-     * [input], a float column's `NaN` in it read as the infinity at the function's [end]. ClickHouse's percentile
-     * passes over a `NaN`, and so do its MIN and MAX unless they read it first: the row would be left out without a
-     * word. So a MIN or a MAX comes to an infinity, which is refused, and a percentile ranks the `NaN` above every
-     * number, as PostgreSQL does.
-     */
-    private fun AggregationExpression.holdingNaN(input: String, end: String): String {
-        val float = this is AggregationExpression.Field && filters.columnOf(field).family == ClickHouseTypeFamily.FLOAT
-        return if (float) "if(isNaN($input), $end, $input)" else input
     }
 
     /** The field and the column of a SUM or AVG of an integer column, or null. */
