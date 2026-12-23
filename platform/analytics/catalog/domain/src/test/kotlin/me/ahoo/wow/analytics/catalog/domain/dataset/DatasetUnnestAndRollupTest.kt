@@ -292,9 +292,8 @@ class DatasetUnnestAndRollupTest {
         // The declared keys alone: another access record under them is no row of its own, which the join would repeat.
         sql.assert().contains("GROUP BY `pay`.`tenant_id`, `pay`.`order_id`) AS `pay` ON ")
         sql.assert().contains(
-            "CAST(groupUniqArray(tuple(`pay`.`access` AS `__access_pay__raw`, " +
-                "`pay`.`access_region` AS `__access_pay_region`)), 'Array(Tuple(`__access_pay__raw` String, " +
-                "`__access_pay_region` Nullable(String)))') AS `__access_pay__records`",
+            "CAST(groupUniqArray(tuple(`pay`.`access`, `pay`.`access_region`)), " +
+                "'Array(Tuple(`access` String, `access_region` Nullable(String)))') AS `__access_pay__records`",
         )
         sql.assert().contains("    `pay`.`__access_pay__records` AS `__access_pay__records`\nFROM ")
         compiled.artifact.sources.assert().containsExactlyInAnyOrder(orderId, paymentId)

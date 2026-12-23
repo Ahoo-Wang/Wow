@@ -106,28 +106,24 @@ class ClickHouseRollupAccessIntegrationTest {
 
     private fun execute(sql: String) = ClickHouseContainers.execute(sql)
 
-    private fun viewOf(join: String): String {
-        val attributes = listOf("owner", "region", "teams", "level")
-        val record = (listOf("`pay`.`access` AS `__access_pay__raw`") + attributes.map { "`pay`.`access_$it` AS `__access_pay_$it`" })
-            .joinToString(", ")
-        return """
-            CREATE VIEW $DB.${join.lowercase()}_orders AS
-            SELECT
-                `o`.`tenant_id` AS `tenant_id`,
-                `o`.`id` AS `order_id`,
-                `o`.`amount` AS `amount`,
-                `pay`.`paid` AS `paid`,
-                `pay`.`__access_pay__records` AS `__access_pay__records`
-            FROM $DB.`orders` AS `o`
-            $join JOIN (SELECT `pay`.`tenant_id` AS `tenant_id`, `pay`.`order_id` AS `order_id`, sum(`pay`.`paid`) AS `paid`,
-                CAST(groupUniqArray(tuple($record)), 'Array(Tuple(`__access_pay__raw` String,
-                    `__access_pay_owner` Nullable(String), `__access_pay_region` Nullable(String),
-                    `__access_pay_teams` Array(String), `__access_pay_level` Nullable(Int64)))') AS `__access_pay__records`
-                FROM $DB.`payments` AS `pay` GROUP BY `pay`.`tenant_id`, `pay`.`order_id`) AS `pay`
-            ON `o`.`tenant_id` = `pay`.`tenant_id` AND `o`.`id` = `pay`.`order_id`
-            SETTINGS join_use_nulls = 1
-        """.trimIndent()
-    }
+    private fun viewOf(join: String): String = """
+        CREATE VIEW $DB.${join.lowercase()}_orders AS
+        SELECT
+            `o`.`tenant_id` AS `tenant_id`,
+            `o`.`id` AS `order_id`,
+            `o`.`amount` AS `amount`,
+            `pay`.`paid` AS `paid`,
+            `pay`.`__access_pay__records` AS `__access_pay__records`
+        FROM $DB.`orders` AS `o`
+        $join JOIN (SELECT `pay`.`tenant_id` AS `tenant_id`, `pay`.`order_id` AS `order_id`, sum(`pay`.`paid`) AS `paid`,
+            CAST(groupUniqArray(tuple(`pay`.`access`, `pay`.`access_owner`, `pay`.`access_region`, `pay`.`access_teams`,
+                `pay`.`access_level`)), 'Array(Tuple(`access` String, `access_owner` Nullable(String),
+                `access_region` Nullable(String), `access_teams` Array(String), `access_level` Nullable(Int64)))')
+                AS `__access_pay__records`
+            FROM $DB.`payments` AS `pay` GROUP BY `pay`.`tenant_id`, `pay`.`order_id`) AS `pay`
+        ON `o`.`tenant_id` = `pay`.`tenant_id` AND `o`.`id` = `pay`.`order_id`
+        SETTINGS join_use_nulls = 1
+    """.trimIndent()
 
     /** The orders with what their payments come to, the payments governed in [mode], as a caller held to [read] reads them. */
     private fun ordersReadBy(
