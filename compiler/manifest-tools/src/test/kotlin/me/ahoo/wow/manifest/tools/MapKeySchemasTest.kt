@@ -18,7 +18,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
@@ -36,7 +35,13 @@ import java.util.UUID
 enum class KeyDepot { A, B, C }
 enum class KeyDepotLess { A, C }
 enum class KeyDepotMore { A, B, C, D }
-enum class KeyDepotRenamed { A, @JsonProperty("b-2") B, C }
+enum class KeyDepotRenamed {
+    A,
+
+    @JsonProperty("b-2")
+    B,
+    C,
+}
 
 @JvmInline
 value class KeyCode(val value: String)
@@ -87,7 +92,7 @@ class MapKeySchemasTest {
     @TestFactory
     fun `each kind of key says what its text is`(): List<DynamicTest> = KEYS.map { (type, names) ->
         dynamicTest(type.simpleName) {
-            listOf(::stateFragment, ::eventFragment, ::commandFragment).forEach { fragment ->
+            FRAGMENTS.forEach { fragment ->
                 val properties = defOf(completed(fragment(type)), type)["properties"] as Map<*, *>
                 (properties["counts"] as Map<*, *>)["propertyNames"].assert().isEqualTo(names)
             }
@@ -120,7 +125,7 @@ class MapKeySchemasTest {
 
     @TestFactory
     fun `a baseline that says nothing of keys gains them as an addition, recorded with no flag`(): List<DynamicTest> =
-        listOf(::stateFragment, ::eventFragment, ::commandFragment).flatMap { fragment ->
+        FRAGMENTS.flatMap { fragment ->
             listOf(KeyedByEnum::class.java, KeyedByString::class.java, KeyedByLong::class.java).map { type ->
                 dynamicTest("${fragment.name} of ${type.simpleName}") {
                     val built = completed(fragment(type))
@@ -145,6 +150,13 @@ class MapKeySchemasTest {
 
     private companion object {
         const val OWNER = "project ':shop-server'"
+
+        /** The places a map is held: a state, an event, a command. */
+        val FRAGMENTS = listOf(
+            SchemaIntrospectorFixtures::stateFragment,
+            SchemaIntrospectorFixtures::eventFragment,
+            SchemaIntrospectorFixtures::commandFragment,
+        )
         val TEXT = mapOf("type" to "string")
         fun parsed(name: String) = TEXT + ("x-wow-class" to name)
         val DEPOTS = TEXT + ("enum" to listOf("A", "B", "C"))

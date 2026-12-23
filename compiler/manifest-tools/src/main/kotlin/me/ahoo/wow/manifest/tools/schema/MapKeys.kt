@@ -88,8 +88,8 @@ internal object MapKeys {
         }
         if (isKeyedByAuthor(key)) return schema.put(WireTypes.CLASS_KEYWORD, key.name)
         if (key.isEnum) {
-            val names = schema.putArray(ENUM)
-            key.enumConstants.forEach { names.add(nameOf(it)) }
+            val names = key.enumConstants.map(::nameOf)
+            if (names.isNotEmpty()) schema.putArray(ENUM).let { names.forEach(it::add) }
             return schema
         }
         ValueMember.of(key)?.let { member ->
