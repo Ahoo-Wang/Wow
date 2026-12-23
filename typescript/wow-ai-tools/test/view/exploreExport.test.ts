@@ -702,6 +702,7 @@ describe('what a cell of the assistant’s file says', () => {
             ],
             analysis: {
               count: true,
+              expressions: true,
               fields: [
                 {
                   field: 'paidAt',
@@ -780,12 +781,12 @@ describe('what a cell of the assistant’s file says', () => {
                         type: DerivedExpressionType.BINARY,
                         operator: AggregationExpressionOperator.DIVIDE,
                         left: {
-                          type: DerivedExpressionType.METRIC,
-                          alias: 'total',
+                          type: DerivedExpressionType.METRIC_REF,
+                          metric: 'total',
                         },
                         right: {
-                          type: DerivedExpressionType.METRIC,
-                          alias: 'orders',
+                          type: DerivedExpressionType.METRIC_REF,
+                          metric: 'orders',
                         },
                       },
                     },
@@ -873,7 +874,7 @@ describe('what a cell of the assistant’s file says', () => {
     );
     expect([...lines.slice(1)].sort()).toEqual([
       '2026年9月18日,Ada,12.5%,1204.5,CNY,1,1,"¥1,204.50"',
-      '2026年9月19日,Lin,100%,900,JPY,0,1,JP¥900',
+      '2026年9月19日,Lin,100%,900,JPY,0,1,JP¥900.00',
     ]);
   });
 

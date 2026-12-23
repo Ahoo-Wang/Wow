@@ -71,7 +71,7 @@ const FIELDS: FieldDefinition[] = [
     name: 'sentAt',
     label: 'Sent',
     kind: 'datetime',
-    temporal: { type: 'epoch', timeUnit: 'SECONDS' },
+    temporal: { type: 'epoch', timeUnit: 'seconds' },
   },
   { name: 'buyer', label: 'Buyer', kind: 'reference', remote: 'people' },
   {
@@ -197,7 +197,7 @@ describe('plainFile', () => {
     recordConfig({
       table: { columns: FIELDS.map(({ name }) => ({ field: name })) },
     }),
-    { list: [], total: 0 },
+    { list: [], total: 0, exact: true },
   ).columns;
   const read = (
     locale: 'en' | 'zh-CN',
@@ -232,7 +232,10 @@ describe('plainFile', () => {
     },
   );
 
-  const sum = (field: string, fn = AggregationFunction.SUM) => ({
+  const sum = (
+    field: string,
+    fn: AggregationFunction = AggregationFunction.SUM,
+  ) => ({
     alias: `${field}_${fn}`,
     type: AggregationMetricType.NUMERIC,
     function: fn,
@@ -274,10 +277,10 @@ describe('plainFile', () => {
           type: DerivedExpressionType.BINARY,
           operator: AggregationExpressionOperator.DIVIDE,
           left: {
-            type: DerivedExpressionType.METRIC,
-            alias: `amount_${AggregationFunction.SUM}`,
+            type: DerivedExpressionType.METRIC_REF,
+            metric: `amount_${AggregationFunction.SUM}`,
           },
-          right: { type: DerivedExpressionType.METRIC, alias: 'paid' },
+          right: { type: DerivedExpressionType.METRIC_REF, metric: 'paid' },
         },
       },
     ],
