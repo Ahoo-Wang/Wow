@@ -25,6 +25,7 @@ import { GROUP_OPS, NESTS } from './filterInputShape.js';
 import { isNothing } from './filterMembers.js';
 import { isRecordObject, toolError } from './text.js';
 import { AggregationMetricTypes, FilterOperators } from './wire.js';
+import { entriesOf } from './withheldConditions.js';
 
 /** The names a filter is given under: its own, and those of its conditions. */
 const FILTER_NAMES: readonly string[] = [
@@ -92,10 +93,11 @@ function expressionsOf(name: string, given: unknown): FilterPlace[] {
 function metricPlaces(
   name: string,
   given: unknown,
-  held: readonly AnalysisMetric[] = [],
+  held: readonly AnalysisMetric[] | undefined,
 ): FilterPlace[] {
   if (!isRecordObject(given)) return [];
-  const own = held.find(metric => metric.alias === given.alias);
+  // A stored view may hold anything where its metrics stand.
+  const own = entriesOf(held).find(metric => metric.alias === given.alias);
   const isRead =
     given.type !== AggregationMetricTypes.DERIVED ||
     (own !== undefined &&
