@@ -101,6 +101,10 @@ interface CommandClient {
  * The command was rejected ([CommandResult.Status.REJECTED]): by its aggregate, a business outcome with the domain's
  * [code], or at admission (an unknown command, a malformed or invalid one, a forbidden caller), with the fields it broke
  * ([violations]). Sending it again with the same request id is rejected again.
+ *
+ * A wait that goes on past the commit ends with it too when a handler of the commit, or a command a saga derived from
+ * it, was rejected. The [result]'s hop is then `HANDLED`, or its `commandId` is not its `correlationId`: the command
+ * itself has committed, and sent again as a new request it is carried out twice.
  */
 class CommandRejectedException(val result: CommandResult) :
     RuntimeException("${result.ref} rejected the command: ${result.error?.code} ${result.error?.message}") {

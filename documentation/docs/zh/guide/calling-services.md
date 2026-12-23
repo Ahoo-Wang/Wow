@@ -38,14 +38,24 @@ submitted.ref.assert().isEqualTo(ref)
 
 | 异常 | 何时 | 重试 |
 | --- | --- | --- |
-| `CommandRejectedException` | 聚合拒绝了命令，或者准入拒绝了它（未知、格式错误或无效的命令，被禁止的调用方）。`code` 是错误码，`error` 是整个错误，`violations` 是命令违反的字段 | 否：同一个请求会再次被拒绝 |
+| `CommandRejectedException` | 聚合拒绝了命令，或者准入拒绝了它（未知、格式错误或无效的命令，被禁止的调用方）。`code` 是错误码，`error` 是整个错误，`violations` 是命令违反的字段 | 否：同一个请求会再次被拒绝。[被拒绝的可能是命令之后的一步](#when-what-failed-came-after-the-command) |
 | `WowProblemException` | 技术故障：节点繁忙或正在关闭、存储或 broker 不可用、等待超时。`code` 和 `status` 说明是哪一种，`violations` 列出对方拒绝的字段（例如 `wow.request.invalid` 的） | 按它的 `retry` 和 `retryAfter`：是否重试、是否用同一个请求 ID，以及多久之后 |
 
-要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它，或者沿用第一个结果报告的那个。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
+要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝；被拒绝的是不是命令本身，由它的结果说明（[见下](#when-what-failed-came-after-the-command)）。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它，或者沿用第一个结果报告的那个。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
 
 经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
 `stream` 发出每个结果，无论状态如何。按错误码捕获拒绝的例子，见[拒绝与错误码](./rejections#what-the-caller-receives)。
+
+### 失败的是命令之后的一步 {#when-what-failed-came-after-the-command}
+
+等待在第一个失败的跳结束，所以两种异常说的都可能是命令之后的事。看异常的 `result`：
+
+- **说的是命令本身**：结果的 `hop.stage` 是 `ACCEPTED` 或 `COMMITTED`，并且 `commandId` 就是 `correlationId`。
+- **命令已经提交**：阶段是 `HANDLED`，或者 `commandId` 不是 `correlationId`，后者说明这是 Saga 派生的命令。被拒绝或失败的是处理这次提交的函数，或者那条派生的命令。
+- **`wow.subscription.parked` 从不表示命令被拒绝。** 在 `HANDLED`，命令已经提交，等待到达的某个订阅停放了。在 `COMMITTED`，命令被挡在同一聚合更早的命令之后，那条命令重试或跳过之后它就会执行。
+
+后两种情况下，不要把命令作为新的请求再发一次，否则它会执行两次。用它发送时的请求 ID 再发是安全的：已经提交的命令会作为重复被答复。这个 ID 要自己留着：派生命令的结果写的是它自己的 ID。
 
 ## 每条命令发往哪里 {#where-each-command-goes}
 
