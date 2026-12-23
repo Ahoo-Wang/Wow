@@ -162,6 +162,19 @@ class DatasetRollupAccessTest {
         }
     }
 
+    /** A server may be set to name the parts of a tuple itself, and a cast then pairs them by name, not by position. */
+    @Test
+    fun `the access records are the same under every server's settings of a tuple's names`() {
+        val published = publish("named", JoinAccessMode.MASK_COLUMNS)
+        listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1).forEach { (analyzer, named) ->
+            val settings = "enable_analyzer = $analyzer, enable_named_columns_in_function_tuple = $named"
+            client.queryAll(
+                "SELECT toString(arraySort(tupleElement(__access_pay__records, 'access_region'))) AS regions " +
+                    "FROM ${published.database}.${published.view} WHERE order_id = 'mixed' SETTINGS $settings",
+            ).single().getString("regions").assert().describedAs(settings).isEqualTo("['east','west']")
+        }
+    }
+
     private fun paid(published: DatasetArtifact, regions: List<String>): Map<String, Long?> = runBlocking {
         val dataset = DatasetPublicationWatcher.datasetOf(published)
         val gateway = QueryEngine.Builder(Manifest())
