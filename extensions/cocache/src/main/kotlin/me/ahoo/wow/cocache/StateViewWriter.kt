@@ -34,6 +34,8 @@ class StateViewWriter<V : Any> internal constructor(
     private val cache: SuspendingVersionedCache<StateKey, JsonNode>,
     private val codec: StateViewCodec<V>,
     private val ttl: Duration,
+    /** The marks of the commits these writes come from. */
+    internal val marks: StateViewMarks,
 ) {
     /** Writes [view] under [key] at [version]: true when written, false when the cache holds that version or a later. */
     suspend fun write(key: StateKey, view: V, version: Int): Boolean = writeRaw(key, codec.treeOf(view), version)
