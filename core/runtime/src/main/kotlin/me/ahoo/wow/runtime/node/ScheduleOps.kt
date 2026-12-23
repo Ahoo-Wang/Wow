@@ -350,8 +350,7 @@ class ScheduleOps internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unavailable: StorageUnavailableException) {
-            // Out before the handlers ran it is no failure of the instance: that has not run.
-            if (ran) failedBy(unavailable) else throw unavailable
+            if (ran) failedBy(unavailable) else throw unavailable // Before the handlers: the instance has not run.
         } catch (failure: Exception) {
             failedBy(failure)
         } finally {
