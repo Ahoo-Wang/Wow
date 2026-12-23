@@ -71,8 +71,7 @@ internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshot
     ): List<NineXSnapshot> {
         val filters = listOfNotNull(
             Filters.eq(CONTEXT_NAME, aggregate.context),
-            // The empty id may be stored as null.
-            Filters.nin(ID, if ("" in excluded) excluded + null else excluded),
+            butOf(excluded, field = ID),
             Filters.not(Filters.lt(SNAPSHOT_TIME, from)),
             after?.let { Filters.gt(ID, it) },
         )

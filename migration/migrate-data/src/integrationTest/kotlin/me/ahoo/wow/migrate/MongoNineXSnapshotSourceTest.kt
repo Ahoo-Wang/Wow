@@ -19,6 +19,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.bson.Document
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -82,13 +83,20 @@ class MongoNineXSnapshotSourceTest {
      * instance, the empty id's snapshot having it as `""` or as null.
      */
     @ParameterizedTest(name = "{0} as {1}")
-    @CsvSource("order-broken,order-broken", "(empty),''", "(empty),")
+    @CsvSource(
+        "order-broken,order-broken",
+        "(empty),''",
+        "(empty),",
+        "(empty),5",
+        "65f0c0c0c0c0c0c0c0c0c0c0,65f0c0c0c0c0c0c0c0c0c0c0",
+    )
     fun `a snapshot that does not read, of an instance the map excludes, is not read as taken since`(
         stream: String,
         id: String?,
     ) {
         database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}").insertOne(
-            Document("_id", id).append("contextName", order.context).append("aggregateName", order.name)
+            Document("_id", id?.toIntOrNull() ?: id?.takeIf(ObjectId::isValid)?.let(::ObjectId) ?: id)
+                .append("contextName", order.context).append("aggregateName", order.name)
                 .append("version", "4"),
         )
         assertThrows<MigrationException> { source.takenSince(order, 0, null, 10, setOf("another")) }
