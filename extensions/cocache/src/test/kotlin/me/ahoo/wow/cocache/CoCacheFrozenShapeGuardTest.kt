@@ -62,8 +62,7 @@ class CoCacheFrozenShapeGuardTest {
         val rawInput = """{"item":"coffee","quantity":2,"total":19.50,"additiveField":"v10.1"}"""
         val rawTree = WowJson.mapper.readTree(rawInput)
         val rawBytes = RawStateCodec.encode(rawTree)
-        val decodedRaw = RawStateCodec.decode(rawBytes)
-        decodedRaw.assert().isEqualTo(rawTree)
+        val decodedRaw = RawStateCodec.decode(rawBytes).also { it.assert().isEqualTo(rawTree) }
         val projected = StateViewCodec(OrderView::class.java).viewOf(decodedRaw)
         projected.assert().isEqualTo(OrderView("coffee", 2))
 
