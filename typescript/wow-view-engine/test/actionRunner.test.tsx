@@ -518,7 +518,9 @@ describe('an outcome nobody knows', () => {
       ];
       for (const error of [
         ...rejected,
-        ...rejected.map(cause => new Error('In its words', { cause })),
+        ...rejected.map(cause =>
+          Object.assign(new Error('In its words'), { cause }),
+        ),
       ]) {
         const { result: runner } = renderHook(() => useActionRunner());
         const picked = selection(['a']);
