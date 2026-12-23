@@ -1,0 +1,103 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spi.log
+
+import com.fasterxml.jackson.annotation.JsonInclude
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.reservation.ReservationKey
+
+/**
+ * The keys a commit [reserved], held already or not, and those it [released], each in the order its decision did: a
+ * part of its fact ([EventStreamRecord.keyChanges]), since what they decide outlives every delivery. Whether an
+ * expired reservation's attempt committed with the key is read from them, and so are the confirmations and releases
+ * the `reservation` subscription makes when the kernel's own never ran: the keys reserved first, then the keys
+ * released, so a release is not lost to a crash after the append.
+ *
+ * It is one [text], which a log stores beside the stream's other facts and gives back as it is ([ofText]), never
+ * reading into it. So a member a later version adds survives a log that does not know it, and a text this version
+ * cannot read stops no read of the log: it fails only who asks for the keys. The `reservation` subscription then parks
+ * that aggregate alone, and an expired reservation whose attempt it is about is not given away.
+ *
+ * A commit that changed no key has none at all, not an empty one.
+ */
+@WowSpi
+class KeyChanges private constructor(
+    /**
+     * `{"reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys and a key's `system` when
+     * false left out. A key is in it by its digest alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the
+     * log is never erased.
+     */
+    val text: String,
+    keys: Lazy<Keys>,
+) {
+    private val keys: Keys by keys
+
+    /** The keys the decision reserved. Fails when this version cannot read [text]. */
+    val reserved: List<ReservationKey> get() = keys.reserved
+
+    /** The keys the decision released. Fails when this version cannot read [text]. */
+    val released: List<ReservationKey> get() = keys.released
+
+    override fun equals(other: Any?): Boolean = this === other || other is KeyChanges && text == other.text
+
+    override fun hashCode(): Int = text.hashCode()
+
+    // The text names the keys by their digests, which a text in a log or a message does not show: its size alone (#8125).
+    override fun toString(): String = "KeyChanges(${text.length} characters)"
+
+    private class Keys(val reserved: List<ReservationKey>, val released: List<ReservationKey>)
+
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private class KeysWire(
+        val reserved: List<KeyWire> = emptyList(),
+        val released: List<KeyWire> = emptyList(),
+    )
+
+    private class KeyWire(
+        val namespace: String,
+        val digest: String,
+        @field:JsonInclude(JsonInclude.Include.NON_DEFAULT) val system: Boolean = false,
+    )
+
+    companion object {
+        /** The KeyChanges of the given keys, one at least; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            reserved: List<ReservationKey> = emptyList(),
+            released: List<ReservationKey> = emptyList(),
+        ): KeyChanges {
+            require(reserved.isNotEmpty() || released.isNotEmpty()) {
+                "A commit that changed no key has no key changes."
+            }
+            val wire = KeysWire(reserved.map(::wireOf), released.map(::wireOf))
+            return KeyChanges(WowJson.mapper.writeValueAsString(wire), lazyOf(Keys(reserved, released)))
+        }
+
+        /** The KeyChanges a log stored as [text], unread: what a log's read gives a stream. */
+        @JvmStatic
+        fun ofText(text: String): KeyChanges = KeyChanges(text, lazy(LazyThreadSafetyMode.PUBLICATION) { keysOf(text) })
+
+        /** The keys in [text]; a member this version does not know is passed over, so a later one may add one. */
+        private fun keysOf(text: String): Keys {
+            val wire = WowJson.mapper.readValue(text, KeysWire::class.java)
+            return Keys(wire.reserved.map(::keyOf), wire.released.map(::keyOf))
+        }
+
+        private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)
+
+        private fun keyOf(wire: KeyWire) = ReservationKey(wire.namespace, wire.digest, wire.system)
+    }
+}

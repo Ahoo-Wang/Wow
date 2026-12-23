@@ -71,4 +71,8 @@ class AccountState {
     /** A note changes nothing the account decides on. */
     @Suppress("UnusedParameter")
     fun onSourcing(event: Annotated) = Unit
+
+    /** The number is the reservation's to keep unique: nothing the account decides on. */
+    @Suppress("UnusedParameter")
+    fun onSourcing(event: AccountNumbered) = Unit
 }

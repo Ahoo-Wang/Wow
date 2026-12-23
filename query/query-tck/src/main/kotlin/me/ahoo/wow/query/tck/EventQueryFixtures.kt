@@ -55,6 +55,7 @@ import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.key
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.reservation.ReservationKey
@@ -81,7 +82,8 @@ abstract class EventQueryFixtures internal constructor() {
     /**
      * Stores [streams], all of [type], where the backend under test reads them, each appended with the transport
      * bytes beside it, null for none: a log stores them apart from the facts, and a Sink is handed
-     * them decoded with its record.
+     * them decoded with its record. A log also stores the keys a stream's commit changed
+     * ([EventStreamRecord.keyChanges]), which a Sink is never handed.
      */
     protected abstract suspend fun store(streams: List<Append>)
 
@@ -202,7 +204,12 @@ abstract class EventQueryFixtures internal constructor() {
         streams: List<EventStreamRecord> = streams(),
         transported: (Int) -> Boolean = { false },
     ): Fixture {
-        store(streams.mapIndexed { index, stream -> Append.of(stream, TRANSPORT.takeIf { transported(index) }) })
+        store(
+            streams.mapIndexed { index, stream ->
+                val carrying = transported(index)
+                if (carrying) Append.of(stream.copyWith(keyChanges = KEY_CHANGES), TRANSPORT) else Append.of(stream)
+            },
+        )
         val binding = binding(type)
         val provider = QueryModelCompiler.of(events = schemas).compile(context, binding.storage)
         return Fixture(binding.backend, provider.schema())
@@ -361,7 +368,16 @@ abstract class EventQueryFixtures internal constructor() {
         const val NEWER_SKU = "sku-of-a-newer-revision"
         const val OLDER_SKU = "sku-of-an-older-revision"
 
-        /** A transport as the runtime appends it: a wait past COMMITTED, keys reserved and released, a trace. */
+        /** The keys a commit reserved and released, as the kernel records them on its stream. */
+        internal val KEY_CHANGES: KeyChanges = KeyChanges.of(
+            reserved = listOf(
+                ReservationKey.of("email", "a1".repeat(32)),
+                ReservationKey.of("login", "b2".repeat(32), true),
+            ),
+            released = listOf(ReservationKey.of("email", "c3".repeat(32))),
+        )
+
+        /** A transport as the runtime appends it: a wait past COMMITTED and a trace. */
         val TRANSPORT: ByteArray = TransportCodec.encode(
             Transport.of(
                 wait = WaitContext.of(
@@ -370,9 +386,7 @@ abstract class EventQueryFixtures internal constructor() {
                     listOf(Hop.handled("projector", "tck"), Hop.snapshot()),
                     1_767_571_210_000L,
                 ),
-                reservations = listOf(ReservationKey.of("email", "a@b.c"), ReservationKey.of("login", "x", true)),
                 trace = mapOf("traceparent" to "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"),
-                releases = listOf(ReservationKey.of("email", "old@b.c")),
             ),
         )
     }

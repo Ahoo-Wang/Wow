@@ -27,6 +27,8 @@ import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.node.ObjectNode
 import java.io.StringReader
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -52,7 +54,40 @@ import kotlin.time.TimeSource
  *   existing alias's write-index semantics, rename built-in fields, or rely on an older minor's document replacement
  *   (`replacement()`) or `STAMP_SCRIPT` to preserve unrecognized top-level fields.
  */
-internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient) {
+/**
+ * Optional index creation settings declared on an Elasticsearch store (`number-of-shards`, `number-of-replicas`,
+ * `refresh-interval`): merged into `CreateIndexRequest` when creating a new concrete index, and never checked by
+ * [ElasticsearchSettingsShape] so operators may still tune replicas or refresh interval on existing indices.
+ */
+internal data class ElasticsearchIndexSettings(
+    val numberOfShards: Int? = null,
+    val numberOfReplicas: Int? = null,
+    val refreshInterval: String? = null,
+) {
+    /** Whether no store-level index creation settings are configured. */
+    val isEmpty: Boolean
+        get() = numberOfShards == null && numberOfReplicas == null && refreshInterval == null
+
+    /** Merges any configured settings into [definition]'s `settings` object, leaving declared settings intact. */
+    fun applyTo(definition: String): String {
+        if (isEmpty) return definition
+        val root = WowJson.mapper.readTree(definition) as ObjectNode
+        val settings = (root.get("settings") as? ObjectNode) ?: root.putObject("settings")
+        numberOfShards?.let { settings.put("index.number_of_shards", it) }
+        numberOfReplicas?.let { settings.put("index.number_of_replicas", it) }
+        refreshInterval?.let { settings.put("index.refresh_interval", it) }
+        return WowJson.mapper.writeValueAsString(root)
+    }
+
+    companion object {
+        val DEFAULT = ElasticsearchIndexSettings()
+    }
+}
+
+internal class ElasticsearchIndices(
+    private val client: ElasticsearchAsyncClient,
+    private val indexSettings: ElasticsearchIndexSettings = ElasticsearchIndexSettings.DEFAULT,
+) {
     /**
      * Makes sure of the alias [index], of [kind] in [format], as [ddl] says:
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
@@ -82,6 +117,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         format: Int,
         definition: String,
         ddl: Ddl,
+        settings: ElasticsearchIndexSettings = indexSettings,
         removed: suspend () -> Boolean = { false },
     ): Boolean {
         if (!ddl.checks) {
@@ -91,7 +127,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         var found = resolve(index)
         if (found == Found.Missing && removed()) return false
         if (found == Found.Missing && ddl.creates) {
-            create(index, definition)
+            create(index, settings.applyTo(definition))
             found = resolve(index)
         }
         when (found) {

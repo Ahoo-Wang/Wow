@@ -35,6 +35,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.ServiceNode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.ObjectProvider
@@ -99,7 +100,12 @@ class AnalyticsCatalogConfigurationTest {
     fun `the accounts trusted for a context should be the writers the grants are held to`() {
         val client = mockk<Client>()
         val nobody = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("idle" to mutableListOf()))
-        val watcher = configuration.catalogInserterWatcher(provider(client), WarehouseCatalog.NONE, nobody)
+        val watcher = configuration.catalogInserterWatcher(
+            provider(client),
+            WarehouseCatalog.NONE,
+            nobody,
+            provider<ServiceNode>(null),
+        )
         // Nobody is trusted: it asks the server nothing, which this client would refuse.
         runBlocking { watcher.look() }.assert().isEmpty()
         val trusting = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
@@ -115,7 +121,8 @@ class AnalyticsCatalogConfigurationTest {
             configuration.catalogInserterWatcher(
                 provider(client),
                 catalog,
-                trusting
+                trusting,
+                provider<ServiceNode>(null),
             ).look()
         }.assert().isEmpty()
         asked.assert().contains(listOf("a", "b"))

@@ -30,7 +30,7 @@ import {
  * Why `body` is not what `schema`, a schema over a Manifest's `defs`, takes:
  * one line an issue, none when nothing is wrong that this reader can tell.
  * It judges a type, a constant, an enumeration, a bound, an object's names,
- * an array's items and the alternatives of a value. What it does not judge
+ * the keys of a map, an array's items and the alternatives of a value. What it does not judge
  * (any other keyword, a reference to nothing) is left to the service, which
  * reads the body itself.
  */
@@ -226,6 +226,10 @@ export class SchemaReader {
     const namesKnown = parts.every(part => this.saysItsNames(part));
     const others = parts.map(part => part.additionalProperties);
     for (const [name, entry] of Object.entries(value)) {
+      // What a map's key may be: its name, not what it holds.
+      for (const { propertyNames } of parts) {
+        issues.push(...this.issuesAt(name, propertyNames, `${at(name)}{key}`));
+      }
       const schemas = properties.get(name);
       if (schemas) {
         for (const schema of schemas) {

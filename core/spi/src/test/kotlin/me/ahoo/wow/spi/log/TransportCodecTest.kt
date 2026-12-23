@@ -17,7 +17,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -35,9 +34,7 @@ class TransportCodecTest {
     )
     private val full = Transport(
         wait = wait,
-        reservations = listOf(ReservationKey("email", "a@b ü"), ReservationKey("login", "x", system = true)),
         trace = mapOf("traceparent" to "00-1-2-01"),
-        releases = listOf(ReservationKey("email", "old")),
     )
 
     @Test
@@ -47,17 +44,15 @@ class TransportCodecTest {
     }
 
     @Test
-    fun `absent and empty parts are left out, and a key's system flag only when set`() {
+    fun `absent and empty parts are left out`() {
         TransportCodec.encode(Transport()).decodeToString().assert().isEqualTo("{}")
         TransportCodec.encode(Transport(trace = mapOf("t" to "1"))).decodeToString()
             .assert().isEqualTo("""{"trace":{"t":"1"}}""")
         val tree = WowJson.mapper.readTree(TransportCodec.encode(full))
-        tree.properties().map { it.key }.assert().containsExactly("wait", "reservations", "trace", "releases")
+        tree.properties().map { it.key }.assert().containsExactly("wait", "trace")
         tree["wait"].properties().map { it.key }.assert().containsExactly("waitId", "origin", "remaining", "deadline")
         tree["wait"]["origin"].properties().map { it.key }.assert().containsExactly("node", "service")
         tree["wait"]["origin"].has("address").assert().isFalse()
-        tree["reservations"][0].has("system").assert().isFalse()
-        tree["reservations"][1]["system"].booleanValue().assert().isTrue()
     }
 
     @Test
@@ -68,7 +63,6 @@ class TransportCodecTest {
         wait.put("hops", 3)
         (wait["origin"] as ObjectNode).put("zone", "z")
         (wait["remaining"][0] as ObjectNode).put("group", "g")
-        (newer["reservations"][0] as ObjectNode).put("ttl", 5)
         TransportCodec.decode(WowJson.mapper.writeValueAsBytes(newer)).assert().isEqualTo(full)
     }
 
@@ -95,9 +89,7 @@ class TransportCodecTest {
         val emptyParts = """
             {
               "wait": null,
-              "reservations": [],
               "trace": {},
-              "releases": [],
               "unknownTop": {"nested": [1, 2]}
             }
         """.trimIndent().toByteArray()
@@ -116,12 +108,7 @@ class TransportCodecTest {
                 ],
                 "deadline": 42
               },
-              "reservations": [
-                {"namespace": "ns", "key": "k1", "system": false},
-                {"namespace": "ns", "key": "k2", "system": true}
-              ],
-              "trace": {"a": "1", "b": "2"},
-              "releases": [{"namespace": "ns", "key": "k3"}]
+              "trace": {"a": "1", "b": "2"}
             }
         """.trimIndent().toByteArray()
         val decoded = TransportCodec.decode(allStages)
@@ -131,12 +118,7 @@ class TransportCodecTest {
             Hop.handled("sub", "ctx"),
             Hop(Stage.UNKNOWN, null, "sub-2"),
         )
-        decoded.reservations.assert().containsExactly(
-            ReservationKey("ns", "k1", system = false),
-            ReservationKey("ns", "k2", system = true),
-        )
         decoded.trace.assert().isEqualTo(mapOf("a" to "1", "b" to "2"))
-        decoded.releases.assert().containsExactly(ReservationKey("ns", "k3"))
     }
 
     @Test
@@ -164,13 +146,7 @@ class TransportCodecTest {
             """{"wait":{"waitId":"w","origin":{"node":"n","service":"s"},"remaining":[{"stage":"handled"}],"deadline":1}}""",
             """{"wait":{"waitId":"w","origin":{"node":"n","service":"s"},"remaining":[{"stage":"committed","context":9}],"deadline":1}}""",
             """{"wait":{"waitId":"w","origin":{"node":"n","service":"s"},"remaining":[],"deadline":"10"}}""",
-            """{"wait":$validWait,"reservations":"bad"}""",
-            """{"reservations":["bad"]}""",
-            """{"reservations":[{"key":"k"}]}""",
-            """{"reservations":[{"namespace":"ns"}]}""",
-            """{"reservations":[{"namespace":" ","key":"k"}]}""",
-            """{"reservations":[{"namespace":"ns","key":"k","system":"yes"}]}""",
-            """{"releases":{}}""",
+            """{"wait":$validWait,"trace":"bad"}""",
             """{"trace":[]}""",
             """{"trace":{"k":123}}""",
         )

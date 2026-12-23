@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
@@ -41,8 +45,21 @@ object StateJson {
      * with the settings a state's round trip needs besides. A getter of its own (`val items: List<Item> get() =
      * lines`) is not read: a getter that computes an immutable collection of an event or a state reads back, and a
      * state that keeps a collection behind such a getter does not, so its snapshot is refused and its log replayed.
+     *
+     * It passes over a field a class does not know whatever the class says, so `@JsonIgnoreProperties(ignoreUnknown =
+     * true)` changes nothing of what it reads. The mark is not taken, since Jackson would then tell no one of the field,
+     * and the kernel has to know that an event held one. The fields an annotation names stay ignored.
      */
     val mapper: JsonMapper = WowJson.builder()
+        .annotationIntrospector(
+            object : JacksonAnnotationIntrospector() {
+                override fun findPropertyIgnoralByName(
+                    config: MapperConfig<*>,
+                    annotated: Annotated,
+                ): JsonIgnoreProperties.Value =
+                    super.findPropertyIgnoralByName(config, annotated).withoutIgnoreUnknown()
+            },
+        )
         // Sets and maps read back in the order they were written, as Kotlin's keep theirs. Jackson would read a
         // `Set` as a HashSet (of enums, an EnumSet) and a `Map` keyed by an enum as an EnumMap, which write back in
         // hash or ordinal order: a state with such a set would not hold its own text, and a state read from a snapshot
@@ -116,7 +133,8 @@ object StateJson {
         }
     }
 
-    private fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
+    /** Whether [rawClass] is one of the JDK's or Kotlin's own, not the domain's. */
+    fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 

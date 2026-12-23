@@ -24,7 +24,7 @@ private suspend fun take(name: String, scope: DecideScope) {
 ```
 
 - **The namespace** names what is unique within the aggregate's type: `brand-name`. It needs no context or aggregate in front, since the scope below already holds them. It is a stored name, kept with every key reserved in it: a key reserved under an old name stays held under that name and is invisible to reservations under a new one, so choose it once and keep it in a constant.
-- **The key** is the value, normalized the way uniqueness is meant: the catalog trims and lowercases a name, so "Contoso" and " contoso " are one name.
+- **The key** is the value, normalized the way uniqueness is meant: the catalog trims and lowercases a name, so "Contoso" and " contoso " are one name. An empty key is refused, and so is one that is no well-formed text (half of a surrogate pair): the command fails.
 - **The scope** of uniqueness is the aggregate's type and tenant: another tenant may hold the same key, and so may an aggregate of another type, so a brand and a category may share a name. `reserve(namespace, key, ReservationTenancy.SYSTEM)` makes a key unique across the type's tenants.
 - `reserve` is a `suspend` function, so a decide function that reserves keys is written in Kotlin.
 
@@ -133,7 +133,7 @@ class Article(private val state: ArticleState) {
 - **The restore** reserves the slug again. When the slug is free, it commits `AggregateRestored` with the reservation. When another article took the slug meanwhile, `reserve` answers false and the restore is rejected: that article keeps the slug, and this one stays deleted.
 - **A restore of an article that is not deleted** changes nothing: the kernel leaves out an `AggregateRestored` on an aggregate that is not deleted, and a decision left with no event is unchanged ([Aggregates](./aggregates)).
 - **No built-in `RestoreAggregate`.** The built-in restore passes through no code of the aggregate, so it would bring the article back without reserving its slug, while another article may hold it, and two live articles would show the same slug. `@AggregateRoot(lifecycle = [...])` lists the built-in lifecycle commands an aggregate takes; the article lists neither `RestoreAggregate` nor `DeleteAggregate`, so its own commands are the only way to delete and restore it.
-- **The kernel holds it.** A decision that deletes its aggregate and releases a key, of an aggregate that still takes the built-in `RestoreAggregate`, fails with `wow.command.undeclared-event` and commits nothing: "docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases article-slugs/hello-wow: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." The aggregate's own specification of its delete command finds it.
+- **The kernel holds it.** A decision that deletes its aggregate and releases a key, of an aggregate that still takes the built-in `RestoreAggregate`, fails with `wow.command.undeclared-event` and commits nothing: "docs.article handles the built-in RestoreAggregate, which restores it without running its code, so its decision of RemoveArticle may not produce AggregateDeleted while it releases keys of article-slugs: restored, the aggregate would not hold them. Leave RestoreAggregate out of @AggregateRoot(lifecycle) and restore it by a command of its own, @OnCommand(onDeleted = true), that reserves them again; it committed nothing." The aggregate's own specification of its delete command finds it.
 
 The specification, the slug free and the slug taken:
 
@@ -267,7 +267,7 @@ class DefaultTemplateSaga {
 
 - **The truth is the slot's state.** A query reads a kind's default from the slot, by the kind as its id ([Reading State](./reading-state)), not from the templates' marks, which follow a little later. A command meant for "the default template" reads the slot first.
 - **The slot does not see the templates**, as no aggregate sees another: check that the template exists before choosing it, and let the template's own rejection of `MarkDefault` say when it no longer does.
-- **The key is an aggregate id**, so it follows the [rules of an aggregate id](../reference/http#aggregate-ids): a key that may hold `/`, `;` or `\`, or run past 256 characters or 512 bytes in UTF-8 (170 characters of Chinese), is encoded or hashed into the id.
+- **The key is an aggregate id**, so it follows the [rules of an aggregate id](../reference/http#aggregate-ids): a key that may hold `/`, `;` or `\`, or run past 256 characters or 512 bytes in UTF-8 (170 characters of Chinese), is encoded or hashed into the id. An id is stored and logged as its text, unlike a reserved key, so a personal value is always hashed into it.
 
 Both are tested as any aggregate and saga are ([Test Domain Code](./testing)):
 
@@ -303,9 +303,34 @@ sagaSpec(sagaBindings) {
 
 A key is unique among the aggregates of one type. When a value must be unique across types, such as an email address that users and organizations share, model the uniqueness as an aggregate of its own, as [the slot above](#key-held-as-an-aggregate) is: an aggregate whose id is the key (or one that holds the keys) is claimed by the others through its commands, and its own decisions say who holds each key.
 
+Never make a personal value, such as that email address, the id itself: hash it, and use the hash as the id. Unlike a [reserved key](#what-is-stored-of-a-key), an aggregate id is written as its text in every entry of the log, which is never erased, and in snapshots, URLs and log lines. The same goes for an aggregate that holds the keys: whatever its events say of a key stays in the log.
+
 ## Where reservations are kept
 
 An aggregate type's reservations are kept with its log, in the store `wow.aggregates.[<context>.<aggregate>].log.store` names (or the default log store), in a table or collection of their own per type: `wow_reservation__<context>__<aggregate>`. A confirmation is so as durable as the commit it belongs to. They replace 9.x's `PrepareKey`; migrate-data imports what 9.x confirmed ([Migrate the Data](../migrate/data)).
+
+### What is stored of a key {#what-is-stored-of-a-key}
+
+A key is often an email address or a user name, and the log is never erased. So Wow never stores the text of a key you give `reserve` or `release`. The log's entries and the reservations hold its **digest**: the SHA-256, as 64 lower-case hex digits, of the UTF-8 text
+
+```text
+<context>.<aggregate>
+<tenant, empty for a key unique across tenants>
+<namespace>
+<key>
+```
+
+its four lines joined by one newline, none at the end. The digest is taken where the decision names the key, so nothing a store, a log line or an answer of the framework holds tells it. What your own events, rejections and logs say of it is yours to decide ([Personal data in events](../operate/security#personal-data-in-events)).
+
+To find who holds a key, compute its digest and look for it in the type's table or collection, `key_digest` in both databases. The key as the decision gave it is what counts, normalized. For the user `alice@example.com` of the tenant `(0)`:
+
+```bash
+printf '%s\n%s\n%s\n%s' 'shop.user' '(0)' 'user.email' 'alice@example.com' | shasum -a 256
+```
+
+- **A digest is pseudonymous, not anonymous.** Nobody can read a key from the table any more, but whoever can read the store and guesses a value can confirm it. It is still personal data in law: protect the store as before.
+- **One value gives different digests** in two tenants, namespaces, aggregate types or services, so digests do not tie a person's keys together across them.
+- **There is no secret in it.** A secret salt that was lost would lose the uniqueness of every key, and it could never be changed.
 
 ## Test it
 

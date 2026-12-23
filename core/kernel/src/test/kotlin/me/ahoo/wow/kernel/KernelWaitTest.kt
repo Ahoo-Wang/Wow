@@ -23,8 +23,10 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -75,11 +77,12 @@ class KernelWaitTest {
     }
 
     @Test
-    fun `the wait context travels beside the keys an attempt reserved`(): Unit = runTest {
+    fun `the wait context travels beside the stream, whose fact the keys an attempt reserved are`(): Unit = runTest {
         val beyond = wait(Hop.handled("user.saga", "test"), Hop.committed("test"))
         register("unique-ahoo", beyond)
-        log.tail(0).take(1).toList().single().decodedTransport.assert().isEqualTo(
-            Transport(wait = beyond, reservations = listOf(ReservationKey("names", "unique-ahoo"))),
-        )
+        val entry = log.tail(0).take(1).toList().single()
+        entry.decodedTransport.assert().isEqualTo(Transport(beyond))
+        val digest = ReservationScope(model.type, "t", "names").digestOf("unique-ahoo")
+        entry.stream.keyChanges.assert().isEqualTo(KeyChanges.of(listOf(ReservationKey("names", digest))))
     }
 }

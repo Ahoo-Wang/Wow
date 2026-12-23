@@ -30,6 +30,11 @@ wow:
       # The operator's routes over this node (/wow/ops): its own parked entries (/wow/ops/parked), where the ops saga's
       # sends to an owning context that failed park, and its subscriptions (/wow/ops/subscriptions).
       enabled: true
+  ops:
+    publish:
+      # This service hosts the ops context itself; its own parked entries stay on /wow/ops/parked rather than
+      # self-publishing back into wow.ops.commands.
+      enabled: false
   console:
     view-store:
       # Keep saved views and preferences in a view store service instead of browser localStorage (served via
