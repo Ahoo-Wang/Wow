@@ -171,6 +171,7 @@ class SchemaWordsTest {
             mapOf(
                 "type" to "object",
                 "additionalProperties" to mapOf("\$ref" to schemaRef("shop.SchemaWordsTest.Price")),
+                "propertyNames" to mapOf("type" to "string"),
                 "title" to "Prices",
                 "description" to "By region.",
             ),

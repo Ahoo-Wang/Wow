@@ -162,8 +162,9 @@ class MapKeySchemasTest {
         val text = StateJson.mapper.writeValueAsString(mapOf(key to 1))
         val type = StateJson.mapper.typeFactory
             .constructMapType(Map::class.java, reader.type, Int::class.javaObjectType)
-        runCatching { StateJson.mapper.readValue<Map<Any, Int>>(text, type).keys.single() }
-            .fold({ told(it) == told(key) }, { false })
+        // A text that does not read, or reads as an infinity, which no number is told by.
+        runCatching { told(StateJson.mapper.readValue<Map<Any, Int>>(text, type).keys.single()) == told(key) }
+            .getOrDefault(false)
     }
 
     @TestFactory
