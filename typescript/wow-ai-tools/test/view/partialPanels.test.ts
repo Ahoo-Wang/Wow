@@ -55,21 +55,25 @@ import {
 } from '../fixtures.js';
 
 const pii = { level: 'pii', comparable: true } as const;
+const JULY = '2026-07-01T00:00:00.000Z';
 const AUGUST = '2026-08-01T00:00:00.000Z';
 /** The month `testEnvironment` stands in. */
 const SEPTEMBER = '2026-09-01T00:00:00.000Z';
-/** A board's filters: part of August and all of September, and a warehouse. */
-const FILTERS = [
-  {
-    name: 'when',
-    label: 'When',
-    kind: 'datetime',
-    default: {
-      type: 'absolute',
-      from: '2026-08-11T00:00:00.000Z',
-      to: '2026-09-30T23:59:59.999Z',
-    },
+const within = (name: string, from: string, to: string) => ({
+  name,
+  label: 'When',
+  kind: 'datetime',
+  default: {
+    type: 'absolute',
+    from: `2026-${from}T00:00:00.000Z`,
+    to: `2026-${to}T23:59:59.999Z`,
   },
+});
+/** A board's filters: three ranges of dates, and a warehouse. */
+const FILTERS = [
+  within('when', '08-11', '09-30'),
+  within('sinceJuly', '07-11', '09-30'),
+  within('sinceApril', '04-10', '09-10'),
   { name: 'where', label: 'Where', kind: 'string', default: ['CN'] },
 ] as unknown as readonly DashboardField[];
 
@@ -221,9 +225,8 @@ async function boardOf(
 async function panelOf(
   config: DataViewConfig,
   source: Partial<ViewSource>,
-  under: keyof typeof UNDER = 'none',
+  [dashboardField, shown, hidden]: readonly string[] = [],
 ) {
-  const [dashboardField, shown, hidden] = UNDER[under];
   const wiredTo = (panelField: string | undefined) =>
     panelField ? [{ dashboardField, panelField }] : [];
   const { engine, runtime } = await boardOf(definition(config), source, [
@@ -348,7 +351,7 @@ describe('an analysis panel', () => {
     });
   });
 
-  it('says that a pie is cut, and which slice is its folded rest', async () => {
+  it('says that a pie is cut, and lists it whole with its folded rest', async () => {
     const { summary } = await panelOf(
       analysisConfig({ ...pie, limit: 10 }),
       answers(byWarehouse(11)),
@@ -358,10 +361,12 @@ describe('an analysis panel', () => {
       truncated: true,
       sliceCount: 8,
     });
-    // The five largest, and the rest that is folded.
     const slices = summary.topSlices as readonly ToolJsonObject[];
-    expect(slices).toHaveLength(6);
-    expect(slices[5]).toMatchObject({ category: null, other: true });
+    expect(slices[7]).toMatchObject({ category: null, other: true });
+    // The groups before the rest and the rest are the whole.
+    expect(slices.reduce((sum, { value }) => sum + Number(value), 0)).toBe(
+      summary.total,
+    );
   });
 
   it('says that it may be cut where no more could be asked for', async () => {
@@ -437,7 +442,7 @@ describe('an analysis panel', () => {
       const { summary, detail } = await panelOf(
         byMonth('createdAt', trend),
         answers(MONTHS),
-        under,
+        UNDER[under],
       );
       const period = { at: AUGUST, skipped: SEPTEMBER };
       expect(summary).toMatchObject({
@@ -484,7 +489,7 @@ describe('an analysis panel', () => {
       const { summary, detail } = await panelOf(
         config,
         answers(MONTHS.map(row => ({ ...row, cost: 7 }))),
-        'withheld dates',
+        UNDER['withheld dates'],
       );
       expect(summary).toMatchObject({
         periodsWithheld: PERIODS_WITHHELD,
@@ -496,6 +501,119 @@ describe('an analysis panel', () => {
       );
     },
   );
+});
+
+describe('a chart over dates the board withholds', () => {
+  const both = (chart: AnalysisViewConfig['chart']) =>
+    byMonth('createdAt', {
+      groups: [...byMonth('createdAt').groups, ...analysisConfig().groups],
+      layout: 'chart',
+      chart,
+    });
+  const heatmap = (x: string, y: string) =>
+    both({ type: 'heatmap', heatmap: { x, y, value: 'orders' } });
+  const along = (type: 'line' | 'bar') =>
+    byMonth('createdAt', {
+      layout: 'chart',
+      chart: {
+        type,
+        cartesian: {
+          x: 'month',
+          series: [{ metric: 'orders' }],
+          extremes: true,
+          referenceLines: [
+            { axis: 'left', metric: 'orders', statistic: 'average' },
+          ],
+          derived: [
+            { kind: 'moving-average', metric: 'orders' },
+            { kind: 'trend', metric: 'orders' },
+          ],
+        },
+      },
+    });
+  const source = answers([
+    { month: JULY, warehouse: 'CN', orders: 200 },
+    { month: AUGUST, warehouse: 'EU', orders: 300 },
+    { month: SEPTEMBER, warehouse: 'CN', orders: 90 },
+  ]);
+
+  const ofALine = ['chart', 'crowded', 'series', 'seriesCount', 'type'];
+
+  // The rule rather than its members: the same rows, the same answer.
+  it.each<[string, AnalysisViewConfig, readonly string[]]>([
+    ['a line', along('line'), ofALine],
+    ['bars', along('bar'), ofALine],
+    [
+      'a heatmap across',
+      heatmap('month', 'warehouse'),
+      ['topCells', 'type', 'yCount'],
+    ],
+    [
+      'a heatmap down',
+      heatmap('warehouse', 'month'),
+      ['topCells', 'type', 'xCount'],
+    ],
+    [
+      'a river',
+      both({
+        type: 'themeRiver',
+        themeRiver: { x: 'month', splitBy: 'warehouse', value: 'orders' },
+      }),
+      ['streamCount', 'type', 'uncertain'],
+    ],
+    [
+      'a card of the whole range',
+      byMonth('createdAt', {
+        layout: 'chart',
+        chart: {
+          type: 'metric',
+          metric: {
+            metric: 'orders',
+            trend: { x: 'month', headline: 'whole' },
+          },
+        },
+      }),
+      ['headline', 'type', 'whole'],
+    ],
+  ])('answers alike whatever the range is: %s', async (_n, config, told) => {
+    const under = async (range: string, ...hidden: string[]) =>
+      panelOf(config, source, [range, 'createdAt', ...hidden]);
+    const withheld = await under('sinceJuly', 'born');
+    expect(Object.keys(withheld.detail.insights as object).sort()).toEqual(
+      told,
+    );
+    expect(await under('sinceApril', 'born')).toEqual(withheld);
+    // Shown, the two ranges do not answer alike.
+    expect((await under('sinceApril')).detail.insights).not.toEqual(
+      (await under('sinceJuly')).detail.insights,
+    );
+  });
+
+  it.each<[string, AnalysisViewConfig]>([
+    [
+      'a pie of the months',
+      byMonth('createdAt', {
+        layout: 'chart',
+        chart: { type: 'pie', pie: { category: 'month', value: 'orders' } },
+      }),
+    ],
+    [
+      'bars of the warehouses, split by month',
+      both({
+        type: 'bar',
+        cartesian: {
+          x: 'warehouse',
+          splitBy: 'month',
+          series: [{ metric: 'orders' }],
+        },
+      }),
+    ],
+  ])('is told whole where no axis runs over them: %s', async (_n, config) => {
+    const { detail } = await panelOf(config, source, UNDER['withheld dates']);
+    expect(detail.insights).toEqual(
+      (await panelOf(config, source)).detail.insights,
+    );
+  });
 });
 
 describe('an answer cut to the byte limit', () => {
@@ -531,8 +649,9 @@ describe('an answer cut to the byte limit', () => {
 
 describe('a full board of charts', () => {
   it.each([
-    ['funnels, pies and cards', 3],
-    ['funnels', 1],
+    ['funnels, pies and cards', [0, 1, 2]],
+    ['funnels', [0]],
+    ['pies', [1]],
   ])('is told whole within the default byte limit: %s', async (_n, kinds) => {
     const stages = Array.from({ length: 12 }, (_, at) => `第${at}号中心仓库`);
     const funnel = {
@@ -569,7 +688,7 @@ describe('a full board of charts', () => {
       Array.from(
         { length: DEFAULT_RUNTIME_LIMITS.maxDashboardPanels },
         (_, at) => ({
-          instanceId: `system:orders:asked${at % kinds}`,
+          instanceId: `system:orders:asked${kinds[at % kinds.length]}`,
           bindings: [],
         }),
       ),

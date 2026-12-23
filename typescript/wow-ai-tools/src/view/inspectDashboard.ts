@@ -89,8 +89,9 @@ const LEFT_TO_DETAIL: ReadonlySet<string> = new Set(['type', 'share', 'drop']);
 
 /**
  * A chart's insights as a panel tells them, short enough that a full board of
- * charts fits the byte limit: of a list, whose length a count says, the first
- * five and a pie's folded rest.
+ * charts fits the byte limit: of a funnel's stages, which are counted, the
+ * first five. A pie's slices are few, and its folded rest is of those not
+ * listed, so they are listed whole.
  */
 function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
   const short = (told: ToolJsonObject) =>
@@ -102,7 +103,7 @@ function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
       name,
       Array.isArray(value)
         ? (value as readonly ToolJsonObject[])
-            .filter((item, at) => at < MAX_PANEL_ANALYSIS_ROWS || item.other)
+            .slice(0, name === 'stages' ? MAX_PANEL_ANALYSIS_ROWS : undefined)
             .map(short)
         : value,
     ]),

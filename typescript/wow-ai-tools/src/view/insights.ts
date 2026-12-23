@@ -294,8 +294,8 @@ function familyInsights(chart: ChartData): ToolJsonObject {
 /**
  * The insights a tool may show of an analysis's chart: none, only that they
  * are withheld, where a group or metric of the chart is over a withheld field,
- * since categories, series and values would show it; and no period where
- * {@link withholdsPeriods} holds, for the caller to say so.
+ * since categories, series and values would show it; and nothing that tells the
+ * range of a withheld date ({@link toldByRange}), for the caller to say so.
  */
 export function chartInsightsShown(
   chart: ChartData | undefined,
@@ -303,42 +303,82 @@ export function chartInsightsShown(
   withholdsAlias: WithholdsPath,
   withheldScope: ReadonlySet<string> | undefined,
 ): ToolJsonObject | undefined {
-  if (!chart) return undefined;
+  const insights = extractChartInsights(chart);
+  if (!chart || !insights) return undefined;
   if (chartShowsSensitive(config, withholdsAlias))
     return toToolJsonObject({ type: chart.type, withheld: WITHHELD });
-  const insights = extractChartInsights(chart);
-  return insights && withholdsPeriods(config, withheldScope)
-    ? {
-        ...insights,
-        period: null,
-        trendPoints: null,
-        unfinished: null,
-        partial: null,
-      }
-    : insights;
+  const left = toldByRange(chart, config, withheldDates(config, withheldScope));
+  return Object.fromEntries(
+    Object.entries(insights).filter(([name]) => !left.includes(name)),
+  );
 }
 
 /**
- * Whether the periods of an analysis's dates are withheld: which one a card's
- * headline is, how many its trend runs over, which are cut short and which is
- * under way are read off the conditions on the date grouped by, so they tell
- * one that a board withholds (`withheldScope`, by `withheldOnPanel`). A
- * condition on another field says nothing of them.
+ * The insights of `chart` that differ with the range asked for on `dates`
+ * where its rows do not, so that they tell the range: which period a headline
+ * is, which are cut short or under way, and, as an axis runs out to the ends of
+ * its range, how many it has and what is read along it.
+ */
+function toldByRange(
+  chart: ChartData,
+  { chart: spec }: AnalysisViewConfig,
+  dates: readonly string[],
+): readonly string[] {
+  const along = (axis: string | undefined, ...names: readonly string[]) =>
+    axis !== undefined && dates.includes(axis) ? names : [];
+  switch (chart.type) {
+    case 'cartesian':
+      return along(
+        spec.cartesian?.x,
+        'pointCount',
+        'timeline',
+        'extremes',
+        'references',
+        'derivedSummaries',
+        'unfinished',
+        'partial',
+        'gaps',
+      );
+    case 'heatmap':
+      return [
+        ...along(spec.heatmap?.x, 'xCount'),
+        ...along(spec.heatmap?.y, 'yCount'),
+      ];
+    default:
+      return dates.length > 0 ? ['period', 'trendPoints', 'unfinished'] : [];
+  }
+}
+
+/** The dates an analysis groups by whose range the board withholds, by alias. */
+function withheldDates(
+  config: AnalysisViewConfig,
+  withheldScope: ReadonlySet<string> | undefined,
+): readonly string[] {
+  return config.groups
+    .filter(
+      group =>
+        group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+        withheldScope?.has(group.field) === true,
+    )
+    .map(group => group.alias);
+}
+
+/**
+ * Whether the periods of an analysis's dates are withheld: they are read off
+ * the conditions on the date grouped by, so they tell one that a board
+ * withholds (`withheldScope`, by `withheldOnPanel`). A condition on another
+ * field says nothing of them.
  */
 export function withholdsPeriods(
   config: AnalysisViewConfig,
   withheldScope: ReadonlySet<string> | undefined,
 ): boolean {
-  return config.groups.some(
-    group =>
-      group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
-      withheldScope?.has(group.field) === true,
-  );
+  return withheldDates(config, withheldScope).length > 0;
 }
 
 /** What is said in place of the periods {@link withholdsPeriods} holds back. */
 export const PERIODS_WITHHELD =
-  'The board withholds the dates: a headline may be one period, not the whole, and a period may be cut short or under way.';
+  'The board withholds the dates: a headline may be one period, not the whole, a period may be cut short or under way, and what a chart reads along them is left out.';
 
 /** Why a chart's figures are not shown. */
 export const WITHHELD =
