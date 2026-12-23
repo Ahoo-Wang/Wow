@@ -2,7 +2,7 @@
 
 Wow is a Kotlin framework for event-sourced services, with TypeScript clients and a view engine. Its goal: users write only their domain and get a system that can go live and evolve safely for years. `main` holds 10.x; 9.x lives on `v9`.
 
-This file holds what every change needs. What only one directory needs is in the page [Read this first](#read-this-first) names; your tool may not load it for you, so open it yourself.
+This file holds what every change needs. What only one directory needs is in the page [Read this first](#read-this-first) names; your tool may not load it, so open it yourself.
 
 ## What stands above this file
 
@@ -75,7 +75,7 @@ This is the only such list. What is not on it, you decide.
 
 - The constitution, the exceptions, the meaning of a principle (its 解 too), this list and the hard limits
 - The structure of the REST API, and of what is stored
-- Overturning a decision the owner made; dropping a feature
+- Overturning a decision the owner made; dropping a feature, or adding one before 10.0.0
 - Splitting or merging published modules
 - Loosening a check (rarer, later, cached, or its test changed) that guards against lost data, wrong answers, crossed access or a changed frozen format
 - A new third-party dependency
@@ -87,7 +87,7 @@ Ask with the issue form "Ask the owner": impact (a number measured in real servi
 
 ## Build and test
 
-Run Gradle itself on JDK 21: detekt fails on 25. `-Pwow.test.java=25` runs the tests on 25, as CI does. A project is named after its directory (`core/kernel` is `:kernel`, published as `wow-kernel`); `settings.gradle.kts` holds the exceptions.
+Run Gradle on JDK 21: detekt fails on 25. `-Pwow.test.java=25` runs the tests on 25, as CI does. A project is named after its directory (`core/kernel` is `:kernel`, published as `wow-kernel`); `settings.gradle.kts` holds the exceptions.
 
 ```bash
 ./gradlew :kernel:check                            # one module: unit tests, detekt, ABI
@@ -114,14 +114,14 @@ pnpm test:ci-scripts                               # after a change under .githu
 
 - Run what your change can break, then push; CI runs the rest. A fix comes with a test that fails without it.
 - Kotlin tests assert with FluentAssert (`.assert()`); domains are tested with `:test-dsl`.
-- Other sessions share this machine. Stop only processes you started; `./gradlew --stop` ends everyone's builds. On the benchmark machine (Apple M5 Max), put `test/benchmarks/harness/quiet.sh` before heavy commands. Take no local measurement on any other machine.
+- Other sessions share this machine. Stop only processes you started; `./gradlew --stop` ends everyone's builds. On the benchmark machine (Apple M5 Max), put `test/benchmarks/harness/quiet.sh` before heavy commands. Measure speed on no other machine.
 
 ## Read this first
 
 A number is every page in `documentation/designs/` that starts with it; where there are two, the first lines say which one is yours:
 00 the whole picture · 01 programming model, event evolution, unique keys, schedules · 02 admission, routing, cluster channel, leases · 03 log, snapshots, stores · 04 subscriptions, parking, sinks, other contexts, waits · 05 queries, Manifest, REST · 06 modules and who may depend on whom · 07 import from 9.x · 08 stored and wire formats, ClickHouse tables · 10 security, who sees which data · 11 datasets, platform, tools for AI assistants.
 
-The longest path that matches wins, and covers what is under it. Where a source comment names a page, follow the comment.
+The longest path that matches wins, and covers what is under it. Where a source comment names a page, follow it.
 
 | You change | Read first |
 | --- | --- |
