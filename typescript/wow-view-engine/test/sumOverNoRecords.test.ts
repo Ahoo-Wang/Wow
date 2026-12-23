@@ -157,12 +157,15 @@ const BAR: Partial<AnalysisViewConfig> = {
     },
   },
 };
-const card = (headline?: 'whole'): Partial<AnalysisViewConfig> => ({
+const card = (
+  metric: string,
+  headline?: 'whole',
+): Partial<AnalysisViewConfig> => ({
   layout: 'chart',
   chart: {
     type: 'metric',
     metric: {
-      metric: 'total',
+      metric,
       trend: { x: 'month', ...(headline ? { headline } : {}) },
     },
   },
@@ -200,17 +203,16 @@ describe('a period the source fills', () => {
     expect(points[JUNE].filled ?? points[OCTOBER].filled).toBeUndefined();
   });
 
-  it('is drawn so on the trend of a card', async () => {
-    const { view } = await ask(card());
-    const { trend } = view.chart as MetricCardData;
-    expect(trend?.map(point => point.value)).toEqual([15, null, 0, 7, 20]);
-    expect(trend?.map(point => point.filled === true)).toEqual([
-      false,
-      false,
-      true,
-      false,
-      false,
-    ]);
+  it.each([
+    ['total', [15, null, 0, 7, 20], [AUGUST]],
+    ['paid', [15, null, 0, 0, 20], []],
+  ])('is drawn so on the trend of a card: %s', async (metric, values, none) => {
+    const { view } = await ask(card(metric));
+    const trend = (view.chart as MetricCardData).trend ?? [];
+    expect(trend.map(point => point.value)).toEqual(values);
+    expect(
+      trend.flatMap((point, at) => (point.filled === true ? [at] : [])),
+    ).toEqual(none);
   });
 
   it.each<[string, Partial<NonNullable<DataViewDefinition['analysis']>>]>([
@@ -268,7 +270,7 @@ describe('the whole', () => {
     );
     expect((alone.view.chart as MetricCardData).value).toBe(expected);
     expect(alone.cells('total')).toEqual([expected]);
-    const { view } = await ask(card('whole'), records);
+    const { view } = await ask(card('total', 'whole'), records);
     expect((view.chart as MetricCardData).value).toBe(expected);
   });
 });
