@@ -7,6 +7,7 @@
     "properties": "named",
     "items": "one",
     "additionalProperties": "one",
+    "propertyNames": "one",
     "prefixItems": "list",
     "allOf": "list",
     "anyOf": "list",
@@ -168,6 +169,9 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          "propertyNames": {
+            "type": "string"
           }
         },
         "bySku": {
@@ -175,6 +179,9 @@
           "additionalProperties": {
             "type": "integer",
             "format": "int64"
+          },
+          "propertyNames": {
+            "type": "string"
           }
         }
       },
@@ -188,6 +195,9 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Product"
+          },
+          "propertyNames": {
+            "type": "string"
           }
         },
         "discount": {

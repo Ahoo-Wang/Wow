@@ -33,6 +33,9 @@
         "additionalProperties" : {
           "type" : "integer",
           "format" : "int32"
+        },
+        "propertyNames" : {
+          "type" : "string"
         }
       },
       "indexed" : {
