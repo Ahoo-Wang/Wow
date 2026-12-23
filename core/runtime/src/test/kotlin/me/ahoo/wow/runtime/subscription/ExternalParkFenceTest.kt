@@ -63,12 +63,14 @@ class ExternalParkFenceTest {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
+            revision: Long?,
         ): ParkedAggregate? =
             inner.resolve(
                 subscription,
                 ref,
                 partition,
-                parking
+                parking,
+                revision,
             ).also { afterResolve?.also { afterResolve = null }?.invoke() }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =

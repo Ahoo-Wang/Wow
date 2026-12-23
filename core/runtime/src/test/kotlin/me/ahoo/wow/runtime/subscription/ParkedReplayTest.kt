@@ -124,15 +124,15 @@ class ParkedReplayTest {
         }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
-            if (ref == failReadOf) {
-                failReadOf = null
-                error("The ledger is unavailable.")
-            }
             if (ref == cart("x")) {
                 onCheck?.let { hold ->
                     onCheck = null
                     hold()
                 }
+            }
+            if (ref == failReadOf) {
+                failReadOf = null
+                error("The ledger is unavailable.")
             }
             val found = inner.parked(subscription, ref)
             if (ref == cart("x")) {
@@ -222,7 +222,6 @@ class ParkedReplayTest {
         val again = checkNotNull(inner.parked(ID, cart("x")))
         again.fromVersion.assert().isEqualTo(1)
         again.reason.assert().isEqualTo("java.lang.IllegalStateException")
-        again.revision.assert().isEqualTo(0L)
         again.assert().isNotEqualTo(first)
         handled.versionsOf("x").assert().isEmpty()
         // Told as a live park is: the console may have shown the parking before resolved.
@@ -361,9 +360,9 @@ class ParkedReplayTest {
     fun `a replay whose park finds the aggregate parked already, by another writer, tells nothing`(): Unit =
         runBlocking {
             parked(runtime())
-            inner.resolveAnywhere(ID, cart("x"))
             // While the replay runs, another writer parks x before the replay's own park, which then changes nothing.
             beforePark = { inner.park(elsewhere()) }
+            inner.resolveAnywhere(ID, cart("x"))
             appender.append("x")
 
             untilOrScans(SCANS) { xParks.get() >= 2 }
@@ -435,19 +434,24 @@ class ParkedReplayTest {
             runtime.start(setOf(0, 1))
             eventually { inner.parked(ID, cart("x")) != null && inner.parked(ID, cart(y)) != null }
             failing.set(false)
-            // Both resolved behind the worker before they hold anything back; x's next read fails.
-            inner.resolveAnywhere(ID, cart("x"))
-            inner.resolveAnywhere(ID, cart(y))
-            failReadOf = cart("x")
-            appender.append("x")
+            // Both resolved behind the worker once they held an entry back, as the check reads x, which fails.
+            onCheck = {
+                inner.resolveAnywhere(ID, cart("x"))
+                inner.resolveAnywhere(ID, cart(y))
+                failReadOf = cart("x")
+            }
             appender.append(y)
-            passed(runtime)
+            appender.append("x")
 
-            // Within a few scans, not the thirty a re-check waits: y at the check x's read failed in, x at the next.
-            untilOrScans(4) { handled.versionsOf("x").size == 2 && handled.versionsOf(y).size == 2 }
-            handled.versionsOf(y).assert().containsExactly(1, 2)
+            val failed = "Failed to read the ledger entry of ${cart("x")}"
+            untilOrScans(SCANS) { warnings.messages.any { failed in it } }
+            // Within a few scans, not the thirty a re-check waits.
+            untilOrScans(4) { handled.versionsOf("x").size == 2 }
             handled.versionsOf("x").assert().containsExactly(1, 2)
-            warnings.messages.single { "Failed to read the ledger entry of ${cart("x")}" in it }
+            warnings.messages.single { failed in it }
+            // y at that check, or, read before x in it, at its re-check.
+            untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf(y).size == 2 }
+            handled.versionsOf(y).assert().containsExactly(1, 2)
         }
 
     @Test
@@ -539,8 +543,9 @@ class ParkedReplayTest {
             appender.append("x")
             eventually { handled.versionsOf("x").isNotEmpty() }
 
-            // What it held back is not handled again; what comes after is.
-            handled.versionsOf("x").assert().containsExactly(3)
+            // What it held back while the ledger parked it is not handled again; what came since is (#10760).
+            eventually { handled.versionsOf("x").size == 2 }
+            handled.versionsOf("x").assert().containsExactly(2, 3)
             warnings.messages.single { "resolved elsewhere" in it }.assert()
                 .contains("not replayed, since it can only be skipped").contains("are not handled")
         }

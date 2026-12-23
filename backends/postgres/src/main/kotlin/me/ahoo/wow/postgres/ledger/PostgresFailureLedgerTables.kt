@@ -250,10 +250,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
     val resolve = "DELETE FROM $table WHERE $MATCH AND $OF_PARKING RETURNING *"
 
     /**
-     * Resolves an entry while it is parked in a partition and is the parking of a failure time (any, when null): the
-     * key, the partition, then the parking's failure time.
+     * Resolves an entry while it is parked in a partition and is the parking of a failure time, at a revision (any,
+     * when null): the key, the partition, the parking's failure time, then the revision.
      */
-    val resolveIn = "DELETE FROM $table WHERE $MATCH AND partition = ? AND $OF_PARKING RETURNING *"
+    val resolveIn = "DELETE FROM $table WHERE $MATCH AND partition = ? AND $OF_PARKING " +
+        "AND revision = coalesce(?::bigint, revision) RETURNING *"
 
     /** Claims a retry: the value is the start, then the key, the revision read, and the parking's failure time. */
     val claimRetry = "UPDATE $table SET retries = retries + 1, last_retry_at = ?, $UNSCHEDULED, $NEXT_REVISION " +

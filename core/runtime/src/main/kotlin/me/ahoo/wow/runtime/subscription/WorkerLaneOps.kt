@@ -54,10 +54,15 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
             if (!skipped && handled.isSuccess) {
                 worker.rememberLocked(entry)
             }
-            worker.completeLocked(item.slot)
+            endLocked(item, skipped && parked)
         }
         worker.hops.signal(entry, handled, skipped && parked)
         return item.slot.sequence.takeIf { !skipped && handled.getOrNull()?.unrecorded == true }
+    }
+
+    /** Called under `worker`'s monitor: [item] is done with, or held back behind a parking ([HeldEntries]). */
+    private fun endLocked(item: LaneItem.Live, held: Boolean) {
+        if (held) worker.heldEntries.addLocked(item) else worker.completeLocked(item.slot)
     }
 
     /** Called under `worker`'s monitor immediately after [AggregateLanes] pops [item] from [lane]. */
@@ -124,7 +129,7 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
             }
         }
         for (taken in done) {
-            worker.completeLocked(taken.item.slot)
+            endLocked(taken.item, taken.skipped && taken.parked)
         }
         // Abandoned, the worker forgot its lanes: the rest would wait in one no stop reaches ([SubscriptionWorker.abandon]).
         if (!worker.abandoned && rest.isNotEmpty()) {

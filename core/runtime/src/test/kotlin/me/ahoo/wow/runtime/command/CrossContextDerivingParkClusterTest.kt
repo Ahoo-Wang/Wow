@@ -74,7 +74,8 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
-        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking).also { removed ->
+            revision: Long?,
+        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking, revision).also { removed ->
             if (subscription == SAGA_SUBSCRIPTION) resolved?.complete(removed)
         }
     }

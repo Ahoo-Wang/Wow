@@ -98,13 +98,14 @@ class TopicRetryWalkTest : TopicSubscriptionsFixtures() {
                 // Retention dropped where it is parked; then its entry is resolved behind its worker.
                 topics.retain(ORDER_TOPIC, partitionOf("o-1"), 1)
                 ledger.resolveAnywhere(BOARD_ID, order("o-1"))
-                // o-1 v2 held back: the next scan finds the entry gone, and the replay cannot read the parking.
+                // o-1 v2 held back: the ledger is told and holds no entry, and the replay cannot read the parking.
                 topics.publish(orderRecord("o-1", 2))
                 eventually { told.messages.any { "cannot be read again" in it } }
                 topics.publish(orderRecord("o-1", 3))
-                eventually { handled.versionsOf("o-1").isNotEmpty() }
+                eventually { handled.versionsOf("o-1").size == 2 }
 
-                handled.versionsOf("o-1").assert().containsExactly(3)
+                // What came since the entry went is handled as it comes (#10760).
+                handled.versionsOf("o-1").assert().containsExactly(2, 3)
                 told.messages.single { "cannot be read again" in it }.assert()
                     .contains("Board.onOrder").contains("resolved elsewhere").contains("are not handled")
                 subscriptions.runtime.assert().isNotNull()

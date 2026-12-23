@@ -111,10 +111,21 @@ internal class ParkWrites(
         // The ledger may sit on what paused the partition: it is written once the partition runs again.
         pause.awaitRunning()
         replaceEarlierIncarnation(stream.ref)
-        val changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
-            ledger.park(entry)
-        }
+        var changed: Boolean
+        do {
+            changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) { ledger.park(entry) }
+            // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
+        } while (!changed && !holds(stream.ref))
         return entry to changed
+    }
+
+    /**
+     * Whether the ledger parks [ref], told in the same write that this worker holds an entry back behind that parking
+     * ([ParkedAmendment.Hold]): whoever resolves it then reads that entry first ([resolve]), so the checkpoint may pass
+     * it. False when the ledger parks it no more: nothing but this worker knows of the entry (#10760).
+     */
+    suspend fun holds(ref: AggregateRef): Boolean = retryForever(readRetry, { "hold back $ref for $subscription" }) {
+        ledger.amend(subscription, ref, ParkedAmendment.Hold) != null
     }
 
     /**
@@ -237,11 +248,16 @@ internal class ParkWrites(
      * Resolves [parked]'s entry after a retry handled every parked stream it read in its partition; null when it is
      * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one re-homed
      * to another partition meanwhile, its entries there never handled by this retry, or one another writer parked it
-     * by while the retry ran, at another failure time (#8834); either stands. [removed] is told the entry the ledger
-     * removed, as it held it, when it removed one.
+     * by while the retry ran, at another failure time (#8834); either stands. So does the parking itself when it is no
+     * longer at [revision], the one read before the source was last read (null for any): an entry may be held back
+     * behind it since ([holds]). [removed] is told the entry the ledger removed, as it held it, when it removed one.
      */
-    suspend fun resolve(parked: ParkedAggregate, removed: (ParkedAggregate) -> Unit = {}): ParkedAggregate? {
-        ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt)?.let {
+    suspend fun resolve(
+        parked: ParkedAggregate,
+        revision: Long?,
+        removed: (ParkedAggregate) -> Unit,
+    ): ParkedAggregate? {
+        ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt, revision)?.let {
             removed(it)
             return null
         }

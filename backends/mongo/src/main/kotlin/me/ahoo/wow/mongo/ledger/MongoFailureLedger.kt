@@ -481,9 +481,10 @@ class MongoFailureLedger(
         ref: AggregateRef,
         partition: Int,
         parking: Long?,
+        revision: Long?,
     ): ParkedAggregate? = dispatcher.mongo {
-        ledger.findOneAndDelete(ofParking(inPartition(keyFilter(subscription, ref), partition), parking))
-            ?.let { entryOf(it) }
+        val key = inPartition(keyFilter(subscription, ref), partition)
+        ledger.findOneAndDelete(ofParking(revision?.let { at(key, it) } ?: key, parking))?.let { entryOf(it) }
     }
 
     /** [key] while its entry is parked in [partition]. */

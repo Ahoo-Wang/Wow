@@ -226,11 +226,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                 ref: AggregateRef,
                 partition: Int,
                 parking: Long?,
+                revision: Long?,
             ): ParkedAggregate? {
                 if (failResolve.get()) {
                     error("crashed before resolve")
                 }
-                return innerLedger.resolve(subscription, ref, partition, parking)
+                return innerLedger.resolve(subscription, ref, partition, parking, revision)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -406,11 +407,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                     ref: AggregateRef,
                     partition: Int,
                     parking: Long?,
+                    revision: Long?,
                 ): ParkedAggregate? {
                     if (failResolve.get()) {
                         error("crashed before resolve")
                     }
-                    return innerLedger.resolve(subscription, ref, partition, parking)
+                    return innerLedger.resolve(subscription, ref, partition, parking, revision)
                 }
             }
             val backends = BackendFactory { context ->
