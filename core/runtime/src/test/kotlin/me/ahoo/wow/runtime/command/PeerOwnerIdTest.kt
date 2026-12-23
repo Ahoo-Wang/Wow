@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -28,6 +29,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
@@ -40,6 +42,7 @@ import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.ReplyTo
@@ -115,7 +118,7 @@ class PeerOwnerIdTest {
         nodes.forEach { it.stop() }
     }
 
-    private suspend fun started(): Pair<ServiceNode, ServiceNode> {
+    private suspend fun started(vararg sagas: ProcessorBinding<*>): Pair<ServiceNode, ServiceNode> {
         val stock = ServiceNode(
             STOCK_SERVICE,
             "stock-1",
@@ -139,6 +142,7 @@ class PeerOwnerIdTest {
             channel,
             remoteSignals = signals,
             options = fastNodeOptions(),
+            subscriptions = SubscriptionBindings(mapOf(SALES to sagas.toList())),
             contracts = ContractDirectory(salesManifest(), listOf(peer(manifest))),
             topics = SourceTopics(topics, PREFIX, topics),
         )
@@ -292,6 +296,44 @@ class PeerOwnerIdTest {
             decided.assert().isEmpty()
             stock.gateway.execute(request(OpenBasket(), alice)).status.assert()
                 .isEqualTo(CommandResult.Status.SUCCEEDED)
+        }
+
+    @Test
+    fun `the commands a saga derives to an owner's basket without its id keep one key, one partition (#10653)`(): Unit =
+        runBlocking {
+            // Each order puts its items into its buyer's basket, the first one opening it.
+            val saga = ProcessorBinding.saga(
+                "BasketSaga",
+                "onOrderPlaced",
+                OrderState::class.java,
+                derives = listOf(OpenBasket::class.java, PutItem::class.java),
+            ) { event, _ ->
+                val put = PutItem(event.ref.id).toCommandRequest()
+                if (event.ref.id == "o-1") listOf(OpenBasket().toCommandRequest(), put) else listOf(put)
+            }
+            val (_, sales) = started(saga)
+            suspend fun place(order: String, buyer: Caller) = sales.gateway.execute(
+                ServerCommandRequest.of(PlaceOrder(1), ORDER.ref(TENANT, order), buyer, wait = WaitPlan.COMMITTED),
+            ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            place("o-1", alice)
+            eventually { topics.messages(COMMANDS).size == 2 }
+            place("o-2", alice)
+            eventually { topics.messages(COMMANDS).size == 3 }
+
+            val basket = BASKET.ref(TENANT, "alice")
+            topics.messages(COMMANDS).map { it.key }.assert().containsExactly("$basket", "$basket", "$basket")
+            topics.offsets(COMMANDS, Partitioner.partitionOf(basket, PARTITIONS)).end.assert().isEqualTo(3)
+            eventually { decided.size == 3 }
+            decided.map { it.ref to it.body }.assert()
+                .containsExactly(basket to OpenBasket(), basket to PutItem("o-1"), basket to PutItem("o-2"))
+
+            // One with no owner names no basket: it goes by its request, and the basket's node refuses it.
+            place("o-3", clerk)
+            eventually { topics.messages(COMMANDS).size == 4 }
+            val unowned = topics.messages(COMMANDS).single { it.key != "$basket" }
+            val wire = CommandMessages.commandOf(EnvelopeCodec.decode(unowned.value))
+            wire.ref.assert().isEqualTo(BASKET.unassigned(TENANT))
+            unowned.key.assert().isEqualTo("${BASKET.ref(TENANT, "(none):${wire.requestId}")}")
         }
 
     private fun basketManifest() = AggregateManifest(
