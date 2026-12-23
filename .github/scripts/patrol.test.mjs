@@ -387,7 +387,7 @@ test('each patrol puts its row under those of the patrols before', () => {
   assert.deepEqual(rows(second), [
     ...rows(first),
     // From the day the last one was opened: what merged until it was done counts.
-    '| 2027-01-04 | 100 | 0% | - | - | - |',
+    '| 2027-01-04 | 100 | 0% | - | - | - | 0 | +100 |',
   ]);
   assert.match(second.body, /the two patrols before this one #8 #9: /);
 });
