@@ -120,7 +120,7 @@ class DatasetUnnestAndRollupTest {
             add(SourceColumn("card_last4", "String"))
             if (governed) {
                 add(SourceColumn("access", "String"))
-                add(SourceColumn("access_region", "String"))
+                add(SourceColumn("access_region", "Nullable(String)"))
             }
         }
         val sensitive = listOf(FieldSensitivity("card_last4", SensitivityLevel.DISPLAY, keepSuffix = 4))
@@ -289,13 +289,20 @@ class DatasetUnnestAndRollupTest {
         sql.assert().contains("sum(`pay`.`paid_amount`) AS `paid_total`")
         sql.assert().contains("count() AS `payment_count`")
         sql.assert().contains("WHERE ((`pay`.`status` = 'PAID'))")
-        sql.assert().contains("GROUP BY `pay`.`tenant_id`, `pay`.`order_id`, `pay`.`access`, `pay`.`access_region`")
-        sql.assert().contains("`pay`.`access` AS `__access_pay__raw`")
-        sql.assert().contains("`pay`.`access_region` AS `__access_pay_region`")
+        // The declared keys alone: another access record under them is no row of its own, which the join would repeat.
+        sql.assert().contains("GROUP BY `pay`.`tenant_id`, `pay`.`order_id`) AS `pay` ON ")
+        sql.assert().contains(
+            "CAST(groupUniqArray(tuple(`pay`.`access` AS `__access_pay__raw`, " +
+                "`pay`.`access_region` AS `__access_pay_region`)), 'Array(Tuple(`__access_pay__raw` String, " +
+                "`__access_pay_region` Nullable(String)))') AS `__access_pay__records`",
+        )
+        sql.assert().contains("    `pay`.`__access_pay__records` AS `__access_pay__records`\nFROM ")
         compiled.artifact.sources.assert().containsExactlyInAnyOrder(orderId, paymentId)
         val accessSource = compiled.artifact.accessSources.single()
         accessSource.alias.assert().isEqualTo("pay")
         accessSource.accessMode.assert().isEqualTo(JoinAccessMode.MASK_COLUMNS)
+        accessSource.accessColumnPrefix.assert().isEqualTo("__access_pay_")
+        accessSource.rawAccessColumn.assert().isEqualTo("__access_pay__raw")
         accessSource.dependentColumns.assert().containsExactly("paid_total", "payment_count")
     }
 
