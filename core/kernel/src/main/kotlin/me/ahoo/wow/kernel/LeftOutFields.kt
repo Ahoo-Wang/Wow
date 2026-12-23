@@ -85,12 +85,13 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
 
     /**
      * Whether this node leaves out the field [name] of [model]'s events itself. The model says so, to a node that has
-     * just started too: it reads the event, by today's or a former name, into the class named, and that class does not
-     * read the field ([ReadFields]).
+     * just started too: nothing it reads the event into, by its name today or a former one, reads a field so called
+     * ([ReadFields]).
      *
-     * But not for an event with upgrades: a node of an earlier revision may have written the name, and an upgrade may
-     * give the class the field's value under another one, which nothing here tells. There, and for a class the model does
-     * not show, the node must have left the field out itself first, and computes the state from the log until it did.
+     * But not of an event with upgrades: a node of an earlier revision may have written the name, and an upgrade may
+     * give a class the field's value under another one, which nothing here tells. There, and where [ReadFields] has no
+     * answer or another class of the event has a field so called, the node must have left out the very field itself, and
+     * computes the state from the log until it did.
      */
     fun leavesOut(model: AggregateModel<*>, name: String): Boolean {
         val colon = name.indexOf(':')
@@ -98,12 +99,11 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
         val dot = name.lastIndexOf('.')
         if (colon < 0 || dot < colon) return false
         val event = Escapes.unescaped(name.substring(0, colon)) ?: return false
-        val owner = Escapes.unescaped(name.substring(colon + 1, dot)) ?: return false
         val field = Escapes.unescaped(name.substring(dot + 1)) ?: return false
         val type = model.findEventType("${model.type.context}.${model.type.name}.$event")
             ?: model.findEventType(event)
             ?: return false
-        return heardAs(type, name) in heard || type.revision == 1 && readFields.leavesOut(type.type, owner, field)
+        return heardAs(type, name) in heard || type.revision == 1 && readFields.leavesOut(type.type, field)
     }
 
     companion object {

@@ -34,63 +34,94 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.util.StdConverter
+import java.time.Instant
 
 /**
- * What a node makes of a snapshot computed without the `discount` of a class, by how it reads the event now: it goes on
- * from the snapshot only when it reads the event into that class, and the class leaves the field out.
+ * Whether a node goes on from a snapshot computed without a field `discount`: only when nothing it reads the event into
+ * reads a field so called.
  */
 class ReadFieldsTest {
+    enum class Currency { EUR }
+
+    @JvmInline
+    value class Sku(val text: String)
+
     data class Money(val amount: Int)
+    data class Knowing(val amount: Int, val discount: Int = 0)
+
+    data class Plain(
+        val at: Instant,
+        val sku: Sku,
+        val sum: Money?,
+        val currency: Currency,
+        val lines: List<List<Money>>,
+    )
 
     @JsonIgnoreProperties("discount")
-    data class Forgetting(val amount: Int)
-
-    @JsonIgnoreProperties("discount")
-    data class ForgettingItsOwn(val amount: Int, val discount: Int = 0)
+    data class GivingUp(val amount: Int, val discount: Int = 0)
 
     data class Ignoring(val amount: Int) {
         @JsonIgnore
         var discount: Int = 0
     }
 
-    data class InList(val lines: List<Money>)
-    data class InMap(val lines: Map<String, Money>)
+    data class ReadOnly(val amount: Int) {
+        @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        val discount: Int = 0
+    }
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
-    @JsonSubTypes(JsonSubTypes.Type(Card::class, name = "card"))
+    @JsonSubTypes(JsonSubTypes.Type(Card::class, name = "card"), JsonSubTypes.Type(Cash::class, name = "cash"))
     interface Payment
     data class Card(val number: String) : Payment
-    data class InSubtype(val by: List<Payment>)
+    data object Cash : Payment
+    data class Paid(val by: List<Payment>)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    @JsonSubTypes(JsonSubTypes.Type(Coupon::class, name = "coupon"))
+    interface Reduction
+    data class Coupon(val discount: Int) : Reduction
+    data class Reduced(val by: List<Reduction>)
 
     interface Contact
-    data class Mail(val address: String) : Contact
-    data class InListedSubtype(
+    data class Voucher(val discount: Int) : Contact
+    data class Listing(
         @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
-        @param:JsonSubTypes(JsonSubTypes.Type(Mail::class, name = "mail"))
+        @param:JsonSubTypes(JsonSubTypes.Type(Voucher::class, name = "voucher"))
         val by: Contact,
     )
 
-    class InRest(val amount: Int) {
-        @field:JsonAnySetter
-        val rest: MutableMap<String, Money> = LinkedHashMap()
-    }
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, defaultImpl = OtherWay::class)
+    interface Way
+    data class OtherWay(val discount: Int = 0) : Way
 
-    data class Totals(val sum: Money)
-    data class InUnwrapped(@field:JsonUnwrapped val totals: Totals)
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "discount")
+    @JsonSubTypes(JsonSubTypes.Type(Sale::class, name = "sale"))
+    interface Kind
+    data class Sale(val percent: Int) : Kind
 
-    data class Knowing(val amount: Int, val discount: Int = 0)
+    @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+    interface Named
+
+    data class Unwrapped(@field:JsonUnwrapped val sum: Money)
+    data class Unwrapping(val amount: Int, @field:JsonUnwrapped val sum: Knowing)
     data class Renaming(val amount: Int, @param:JsonAlias("discount") val rebate: Int = 0)
 
     @JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_PROPERTIES])
     data class InAnyCase(val amount: Int, @param:JsonProperty("Discount") val rebate: Int = 0)
 
-    data class Reductions(val discount: Int = 0)
-    data class Unwrapping(val amount: Int, @field:JsonUnwrapped val reductions: Reductions)
+    /** One of its two values is read into a class that has the field by now. */
+    data class TwoPlaces(val sum: Knowing, val total: Money)
 
     class TakingAny(val amount: Int) {
         @field:JsonAnySetter
         val rest: MutableMap<String, Any> = LinkedHashMap()
     }
+
+    data class WithMap(val sums: Map<String, Int>)
+    data class WithTree(val sum: JsonNode)
+    data class Untyped(val sum: Any)
 
     class Delegating private constructor(val amount: Int) {
         companion object {
@@ -100,84 +131,103 @@ class ReadFieldsTest {
         }
     }
 
+    class Reader : ValueDeserializer<Money>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Money {
+            val tree: JsonNode = ctxt.readTree(p)
+            return Money(tree["amount"].intValue() - tree["discount"].intValue())
+        }
+    }
+
+    class Converter : StdConverter<Knowing, Money>() {
+        override fun convert(value: Knowing): Money = Money(value.amount - value.discount)
+    }
+
     @JsonDeserialize(using = OwnReader::class)
     data class ReadByItself(val amount: Int)
     class OwnReader : ValueDeserializer<ReadByItself>() {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadByItself {
-            val tree: JsonNode = ctxt.readTree(p)
-            return ReadByItself(tree["amount"].intValue() - tree["discount"].intValue())
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadByItself =
+            ReadByItself(ctxt.readValue(p, Knowing::class.java).amount)
+    }
+
+    data class WithReader(@param:JsonDeserialize(using = Reader::class) val sum: Money)
+    data class WithReaders(@param:JsonDeserialize(contentUsing = Reader::class) val sums: List<Money>)
+    data class WithConverter(@param:JsonDeserialize(converter = Converter::class) val sum: Money)
+    data class WithConverters(@param:JsonDeserialize(contentConverter = Converter::class) val sums: List<Money>)
+
+    open class Wide(val amount: Int)
+    class Narrow(amount: Int, val discount: Int = 0) : Wide(amount)
+    data class Refined(@param:JsonDeserialize(`as` = Narrow::class) val sum: Wide)
+
+    @TestFactory
+    fun `a node leaves a field out when nothing it reads the event into reads it`(): List<DynamicTest> = listOf(
+        "a class without it" to Money::class.java to true,
+        "values of every kind without it" to Plain::class.java to true,
+        "a class that gives it up by name" to GivingUp::class.java to true,
+        "a class that ignores its property" to Ignoring::class.java to true,
+        "a class with a read-only property" to ReadOnly::class.java to true,
+        "subtypes without it, an object among them" to Paid::class.java to true,
+        "an unwrapped member without it" to Unwrapped::class.java to true,
+        "a class that reads it" to Knowing::class.java to false,
+        "another value that reads it" to TwoPlaces::class.java to false,
+        "a former name" to Renaming::class.java to false,
+        "a name in any case" to InAnyCase::class.java to false,
+        "an unwrapped member" to Unwrapping::class.java to false,
+        "a subtype" to Reduced::class.java to false,
+        "a subtype its property lists" to Listing::class.java to false,
+        "a default subtype" to Way::class.java to false,
+        "a type id" to Kind::class.java to false,
+        "a type named by its class" to Named::class.java to false,
+        "a type its property names" to Refined::class.java to false,
+        "an any-setter" to TakingAny::class.java to false,
+        "a map" to WithMap::class.java to false,
+        "a tree" to WithTree::class.java to false,
+        "an untyped value" to Untyped::class.java to false,
+        "the value of a delegating creator" to Delegating::class.java to false,
+        "a class with a reader of its own" to ReadByItself::class.java to false,
+        "a property with a reader of its own" to WithReader::class.java to false,
+        "a property with a reader of its elements" to WithReaders::class.java to false,
+        "a property with a converter" to WithConverter::class.java to false,
+        "a property with a converter of its elements" to WithConverters::class.java to false,
+    ).map { (reading, leavesOut) ->
+        val (kind, event) = reading
+        dynamicTest(kind) {
+            ReadFields(StateJson.mapper).leavesOut(event, "discount").assert().isEqualTo(leavesOut)
         }
     }
 
     class Order
 
-    /** How the node reads the event `OrderPlaced`: into [event], and whether it leaves out the discount of [owner]. */
-    private class Reading(val event: Class<*>, val owner: Class<*>, val leavesOut: Boolean, val name: String = PLACED)
-
-    @TestFactory
-    fun `a node leaves a field out by the class it reads the event into`(): List<DynamicTest> =
-        mapOf(
-            "a class that does not know it" to Reading(Money::class.java, Money::class.java, true),
-            "a class that gives it up by name" to Reading(Forgetting::class.java, Forgetting::class.java, true),
-            "a class that has it and gives it up by name" to
-                Reading(ForgettingItsOwn::class.java, ForgettingItsOwn::class.java, true),
-            "a class that ignores its property" to Reading(Ignoring::class.java, Ignoring::class.java, true),
-            "a class in a list" to Reading(InList::class.java, Money::class.java, true),
-            "a class in a map" to Reading(InMap::class.java, Money::class.java, true),
-            "a subtype" to Reading(InSubtype::class.java, Card::class.java, true),
-            "a subtype its property lists" to Reading(InListedSubtype::class.java, Mail::class.java, true),
-            "a class an any-setter takes" to Reading(InRest::class.java, Money::class.java, true),
-            "a class in an unwrapped member" to Reading(InUnwrapped::class.java, Money::class.java, true),
-            "an event renamed since" to
-                Reading(Money::class.java, Money::class.java, true, name = "shop.order.OrderSubmitted"),
-            "a class that reads it" to Reading(Knowing::class.java, Knowing::class.java, false),
-            "a class that reads it by a former name" to Reading(Renaming::class.java, Renaming::class.java, false),
-            "a class that reads it in any case" to Reading(InAnyCase::class.java, InAnyCase::class.java, false),
-            "a class that reads it into an unwrapped member" to
-                Reading(Unwrapping::class.java, Unwrapping::class.java, false),
-            "a class that takes any field" to Reading(TakingAny::class.java, TakingAny::class.java, false),
-            "a class read from another" to Reading(Delegating::class.java, Delegating::class.java, false),
-            "a class with a reader of its own" to Reading(ReadByItself::class.java, ReadByItself::class.java, false),
-            // It gives the field up, and the event is read into another class, which reads it.
-            "a class the event is not read into" to Reading(Knowing::class.java, Forgetting::class.java, false),
-        ).map { (kind, reading) ->
-            dynamicTest(kind) {
-                val model = aggregate<Order>("shop", "order") {
-                    initial { Order() }
-                    addEvolver(reading.event, reading.name, 1) { state, _ -> state }
-                    if (reading.name != PLACED) addAlias(reading.event, PLACED)
-                }
-                val fields = LeftOutFields(StateJson.mapper)
-                val name = LeftOutFields.nameOf("OrderPlaced", reading.owner, "discount")
-                fields.leavesOut(model, name).assert().isEqualTo(reading.leavesOut)
-                // Of an event there is none of, or a name that is none, nothing is known.
-                fields.leavesOut(model, name.replace("OrderPlaced", "OrderGone")).assert().isFalse()
-                fields.leavesOut(model, "*").assert().isFalse()
-            }
+    private inline fun <reified E : Any> model(aggregate: String, event: String, vararg formerly: String) =
+        aggregate<Order>("shop", aggregate) {
+            initial { Order() }
+            addEvolver(E::class.java, "shop.$aggregate.$event", 1) { state, _ -> state }
+            formerly.forEach { alias<E>("shop.$aggregate.$it") }
         }
-
-    /** Nothing in the class of the event shows what its value is read into. */
-    data class Shown(@param:JsonDeserialize(`as` = Money::class) val sum: Any)
 
     @Test
-    fun `a node that left the field out itself needs no class to show it`() {
-        val (model, other) = listOf("order", "return").map { aggregate ->
-            aggregate<Order>("shop", aggregate) {
-                initial { Order() }
-                addEvolver(Shown::class.java, "shop.$aggregate.OrderPlaced", 1) { state, _ -> state }
-            }
-        }
+    fun `an event is known by a former name too, and a class that is gone needs no other`() {
         val fields = LeftOutFields(StateJson.mapper)
-        val name = LeftOutFields.nameOf("OrderPlaced", Money::class.java, "discount")
-        fields.leavesOut(model, name).assert().isFalse()
-        val read = fields.read(model, model.eventType(PLACED), """{"sum":{"amount":1,"discount":2}}""")
-        (read as PartlyRead).leftOut.assert().containsExactly(name)
-        fields.leavesOut(model, name).assert().isTrue()
-        // The other aggregate's event is another one, whatever its name.
-        fields.leavesOut(other, name).assert().isFalse()
+        val name = "OrderPlaced:com.shop.Gone.discount"
+        fields.leavesOut(model<Money>("order", "OrderPlaced"), name).assert().isTrue()
+        fields.leavesOut(model<Money>("order", "OrderSubmitted", "OrderPlaced"), name).assert().isTrue()
+        fields.leavesOut(model<Money>("order", "OrderSubmitted"), name).assert().isFalse()
+        fields.leavesOut(model<Money>("order", "OrderPlaced"), "*").assert().isFalse()
     }
 
-    private companion object {
-        const val PLACED = "shop.order.OrderPlaced"
+    /** The model has no answer: any key of a map may be the field. */
+    @Test
+    fun `where the model does not tell, a node must have left out the field itself`() {
+        val order = model<MoneyAndMap>("order", "OrderPlaced")
+        val fields = LeftOutFields(StateJson.mapper)
+        val name = LeftOutFields.nameOf("OrderPlaced", Money::class.java, "discount")
+        fields.leavesOut(order, name).assert().isFalse()
+        val body = """{"sum":{"amount":1,"discount":2},"notes":{}}"""
+        val read = fields.read(order, order.eventType("shop.order.OrderPlaced"), body)
+        (read as PartlyRead).leftOut.assert().containsExactly(name)
+        fields.leavesOut(order, name).assert().isTrue()
+        // An event of another aggregate is another one, though it has the name and the class.
+        fields.leavesOut(model<MoneyAndMap>("return", "OrderPlaced"), name).assert().isFalse()
     }
+
+    data class MoneyAndMap(val sum: Money, val notes: Map<String, String>)
 }

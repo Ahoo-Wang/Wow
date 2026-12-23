@@ -133,7 +133,8 @@ object StateJson {
         }
     }
 
-    private fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
+    /** Whether [rawClass] is one of the JDK's or Kotlin's own, not the domain's. */
+    fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 

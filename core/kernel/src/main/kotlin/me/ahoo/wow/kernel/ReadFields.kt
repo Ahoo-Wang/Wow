@@ -13,92 +13,143 @@
 
 package me.ahoo.wow.kernel
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.core.JacksonException
-import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.bean.BeanDeserializer
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeDeserializer
+import java.lang.reflect.Modifier
+import java.util.Optional
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Which classes this node reads an event into, its own and those of the values it holds, and which fields each of them
- * reads: what Jackson's readers of these classes say, found once an event, without reading one.
+ * Which fields this node reads of an event, in its class and in those of the values it holds, as Jackson's readers of
+ * these classes tell it: found once an event, without reading one.
  */
 internal class ReadFields(private val mapper: JsonMapper) {
-    private val byEvent = ConcurrentHashMap<Class<*>, Map<String, Set<String>?>>()
+    private val byEvent = ConcurrentHashMap<Class<*>, Optional<Set<String>>>()
 
     /**
-     * Whether [event] is read into the class named [owner], and that class reads no field [field]: it has none of the
-     * name, or gives it up. False where Jackson cannot say so: a class that takes any field, or one read as a whole or
-     * by a reader of the domain.
+     * Whether nothing [event] is read into reads a field called [field], in any case; false where that is not told
+     * ([FieldWalk]). Which class would lack the field does not matter, and must not: a class may stand at two places of
+     * an event, one of which is read into another class by now, which has the field.
      */
-    fun leavesOut(event: Class<*>, owner: String, field: String): Boolean {
-        val classes = byEvent[event] ?: byEvent.computeIfAbsent(event, ::fieldsOf)
-        val fields = classes[owner] ?: return false
-        return field !in fields
+    fun leavesOut(event: Class<*>, field: String): Boolean {
+        val fields = byEvent[event] ?: byEvent.computeIfAbsent(event) {
+            Optional.ofNullable(FieldWalk(mapper).fieldsOf(mapper.constructType(it)))
+        }
+        return fields.isPresent && field !in fields.get()
     }
+}
 
-    /** The fields each class [event] is read into reads, by its name; null for one Jackson cannot say it of. */
-    private fun fieldsOf(event: Class<*>): Map<String, Set<String>?> {
-        val reading = mapper._deserializationContext()
-        val fields = HashMap<String, MutableSet<String>?>()
-        val seen = HashSet<JavaType>()
-        val met = ArrayDeque(listOf(mapper.constructType(event)))
-        while (met.isNotEmpty()) {
-            val type = met.removeLast()
-            if (!seen.add(type)) continue
-            met += listOfNotNull(type.keyType, type.contentType) + subtypesOf(reading, type, null)
-            val reader = readerOf(reading, type) as? BeanDeserializer ?: continue
-            val name = type.rawClass.name
-            val own = namesOf(reader)
-            // A generic class met with other type arguments is the same one by its name.
-            fields[name] = if (name in fields) own?.let { fields[name]?.apply { addAll(it) } } else own
-            val described = reading.introspectBeanDescription(type)
-            described.findProperties().filter(::isRead).forEach { property ->
-                met += property.primaryType
-                met += subtypesOf(reading, valueOf(property.primaryType), property.primaryMember)
+/**
+ * One walk over the types an event is read into. It ends with no answer at a value whose reader takes any field (a map,
+ * a tree, an any-setter) or does not say which it takes (a reader or a converter of the domain).
+ */
+private class FieldWalk(private val mapper: JsonMapper) {
+    private val reading = mapper._deserializationContext()
+    private val fields = TreeSet(String.CASE_INSENSITIVE_ORDER)
+    private val met = HashSet<JavaType>()
+    private val open = ArrayDeque<JavaType>()
+
+    /** The names of the fields [event] is read by, former ones among them; null without an answer. */
+    fun fieldsOf(event: JavaType): Set<String>? {
+        meet(event)
+        try {
+            while (open.isNotEmpty()) {
+                if (!follow(open.removeLast())) return null
             }
-            described.findAnySetterAccessor()?.let { met += it.type }
+        } catch (_: JacksonException) {
+            // Jackson has no reader of one of the types: the event does not read either.
+            return null
         }
         return fields
     }
 
-    private fun readerOf(reading: DeserializationContext, type: JavaType): ValueDeserializer<Any>? = try {
-        reading.findContextualValueDeserializer(type, null)
-    } catch (_: JacksonException) {
-        // An abstract class, say: its subtypes are read, not it.
-        null
+    private fun meet(type: JavaType?) {
+        if (type != null && met.add(type)) open += type
     }
 
-    /** The names [reader] reads a field by, former ones and those of its unwrapped members among them. */
-    private fun namesOf(reader: BeanDeserializer): MutableSet<String>? {
-        val creator = reader.valueInstantiator
-        if (reader.hasAnySetter() || creator.canCreateUsingDelegate() || creator.canCreateUsingArrayDelegate()) {
-            return null
+    /** Follows what a value of [type] is read into; false when that is not told. */
+    private fun follow(type: JavaType): Boolean {
+        if (type.isMapLikeType || type.isJavaLangObject || !followSubtypes(reading.findTypeDeserializer(type), type)) {
+            return false
         }
-        val names = if (reader.isCaseInsensitive) TreeSet(String.CASE_INSENSITIVE_ORDER) else HashSet<String>()
-        return names.also(reader::collectAllPropertyNamesTo)
+        val reader = reading.findContextualValueDeserializer(type, null)
+        if (reader is BeanDeserializer) {
+            return followBean(reader)
+        }
+        val raw = type.rawClass
+        meet(type.contentType)
+        // A value class of Kotlin is read as the one value it wraps, and an object reads nothing.
+        val wrapped = raw.takeIf { it.isAnnotationPresent(JvmInline::class.java) }
+            ?.declaredFields?.firstOrNull { !Modifier.isStatic(it.modifiers) }
+        wrapped?.let { meet(mapper.constructType(it.genericType)) }
+        return reader is AbstractDeserializer || type.contentType != null || type.isPrimitive || type.isEnumType ||
+            wrapped != null || StateJson.isPlatform(raw) ||
+            raw.declaredFields.any { it.name == "INSTANCE" && it.type == raw }
     }
 
-    private fun isRead(property: BeanPropertyDefinition): Boolean =
-        property.hasConstructorParameter() || property.hasSetter() || property.hasField()
+    private fun followBean(reader: BeanDeserializer): Boolean {
+        if (reader.hasAnySetter()) return false
+        reader.collectAllPropertyNamesTo(fields)
+        // A class read from one value of another type, by a delegating creator.
+        meet(reader.valueInstantiator.getDelegateType(reading.config))
+        meet(reader.valueInstantiator.getArrayDelegateType(reading.config))
+        return reading.introspectBeanDescription(reader.valueType).findProperties()
+            .filter { it.hasConstructorParameter() || it.hasSetter() || it.hasField() }
+            .all(::followProperty)
+    }
 
-    /** What the innermost of the containers [type] is of holds, or [type] itself: what a property's subtypes are of. */
-    private fun valueOf(type: JavaType): JavaType = generateSequence(type) { it.contentType }.last()
+    private fun followProperty(property: BeanPropertyDefinition): Boolean {
+        val member = property.primaryMember
+        if (hasOwnReader(member)) return false
+        val type = reading.config.annotationIntrospector
+            .refineDeserializationType(reading.config, member, property.primaryType)
+        meet(type)
+        val content = type.contentType
+        return if (content == null) {
+            followSubtypes(reading.findPropertyTypeDeserializer(type, member), type, member)
+        } else {
+            followSubtypes(reading.findPropertyContentTypeDeserializer(type, member), content, member)
+        }
+    }
 
-    /** The classes a value of [type] may be read as, those the property [member] lists among them. */
-    private fun subtypesOf(reading: DeserializationContext, type: JavaType, member: AnnotatedMember?): List<JavaType> {
+    /** Whether the property [member] itself names a reader or a converter of its value. */
+    private fun hasOwnReader(member: AnnotatedMember): Boolean = with(reading.config.annotationIntrospector) {
+        findDeserializer(reading.config, member) != null ||
+            findContentDeserializer(reading.config, member) != null ||
+            findDeserializationConverter(reading.config, member) != null ||
+            findDeserializationContentConverter(reading.config, member) != null
+    }
+
+    /**
+     * Follows the classes a value of [type], that of the property [member] if given, is read as by the type id in its
+     * JSON, which [typed] reads: true without one, false when the id is no name of a listed class.
+     */
+    private fun followSubtypes(typed: TypeDeserializer?, type: JavaType, member: AnnotatedMember? = null): Boolean {
+        if (typed == null) return true
+        if (typed.typeIdResolver?.mechanism !in NAMED) return false
+        typed.propertyName?.let(fields::add)
+        typed.defaultImpl?.let { meet(mapper.constructType(it)) }
         val config = reading.config
-        val subtypes = if (member == null) {
+        val listed = if (member == null) {
             config.subtypeResolver
                 .collectAndResolveSubtypesByTypeId(config, reading.introspectClassAnnotations(type))
         } else {
             config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, type)
         }
-        return subtypes.filter { it.type != type.rawClass }.map { mapper.constructType(it.type) }
+        listed.forEach { meet(mapper.constructType(it.type)) }
+        return true
+    }
+
+    private companion object {
+        val NAMED = setOf(JsonTypeInfo.Id.NAME, JsonTypeInfo.Id.SIMPLE_NAME)
     }
 }
