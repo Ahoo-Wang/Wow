@@ -157,8 +157,6 @@ private class ListenedReader(private val reader: ValueDeserializer<Any>? = null)
         val heard = Listener.heardIn(ctxt) ?: return value
         return Noted(value, heard)
     }
-
-    override fun getNullValue(ctxt: DeserializationContext): Any? = checkNotNull(reader).getNullValue(ctxt)
 }
 
 /** Notes in the context of a read each field a class it reads does not know. */

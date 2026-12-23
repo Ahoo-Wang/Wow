@@ -20,7 +20,7 @@ Everything else (removing, renaming or retyping a field, a field whose meaning c
 
 During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there. Snapshot queries, the published stream and the warehouse show the older node's state of that aggregate until its next commit. Where that is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event, and commands on that aggregate fail there until a newer node owns it.
 
-A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
+A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. A field that an upgrade leaves over in an older record is told as well: have the upgrade remove it, or name it. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
 
 Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
 
