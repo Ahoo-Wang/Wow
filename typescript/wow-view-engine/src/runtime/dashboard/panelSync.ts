@@ -43,7 +43,7 @@ import type { PanelChildren, PanelView } from './children.js';
 import type { DashboardRuntimeState } from './contract.js';
 import type { FilterValues } from './filterValues.js';
 import { boardPanels, panelRun } from './panelRun.js';
-import { panelFailure, samePanels, shownTab } from './panels.js';
+import { samePanels, shownTab } from './panels.js';
 import type { PanelReferenceLoads } from './references.js';
 
 /** What a `PanelSync` reads off the runtime it brings in line. */
@@ -167,14 +167,14 @@ export class PanelSync {
     scope: ViewScope,
   ): { runtime: DataViewRuntime | null; issues: Issue[] } {
     const instanceId = referencedInstance(panel) ?? '';
-    const failure = this.host.references().failure(instanceId);
-    if (failure !== undefined)
+    const failure = this.host.references().failure(index, instanceId);
+    if (failure)
       return {
         runtime: null,
         // Said once: a read that failed is the panel's own finding already.
-        issues: own.some(found => found.code === 'dashboard.panel.failed')
+        issues: own.some(found => found.code === failure.code)
           ? own
-          : [...own, panelFailure(index, instanceId, failure)],
+          : [...own, failure],
       };
 
     const view = this.host.viewOf(panel, scope);

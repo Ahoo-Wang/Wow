@@ -19,6 +19,7 @@ import { ArrowUpRightIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useInsights } from "@/app/insightsStore.ts";
+import { MissingDatasets } from "@/app/MissingDatasets.tsx";
 import { useI18n } from "@/i18nContext.ts";
 import {
   generateEmbedSnippet,
@@ -103,6 +104,8 @@ export function EmbedCenterPage() {
           {messages.embed.subtitle}
         </p>
       </div>
+
+      <MissingDatasets />
 
       {!selectedCard ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground">
@@ -276,7 +279,7 @@ export function EmbedCenterPage() {
                 <QuickTable
                   key={`${selectedCard.id}:table:${interactive ? "i" : "s"}`}
                   fetcher={services.fetcher}
-                  dataset={selectedCard.entry ?? selectedCard.id}
+                  dataset={selectedCard.target}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}
                   locale={locale}
@@ -287,7 +290,7 @@ export function EmbedCenterPage() {
                 <QuickAnalysis
                   key={`${selectedCard.id}:analysis:${interactive ? "i" : "s"}`}
                   fetcher={services.fetcher}
-                  dataset={selectedCard.entry ?? selectedCard.id}
+                  dataset={selectedCard.target}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}
                   locale={locale}

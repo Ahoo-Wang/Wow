@@ -566,6 +566,36 @@ describe('DatasetClient L0 helpers (list, listTagged, fromEntry, open)', () => {
     expect(requests[2]!.url).toBe(`${BASE_URL}/wow/dataset/shop/orders/query`);
   });
 
+  it('names the upstreams a listing misses, which has no version to ask with', async () => {
+    const listing = { datasets: [], missing: ['ordering'] };
+    stubFetch(() => jsonResponse(listing));
+    const datasets = new DatasetClient(clientOpts());
+    expect((await datasets.list()).missing).toEqual(['ordering']);
+    expect(await datasets.listTagged('dir-v1')).toEqual({
+      notModified: false,
+      list: listing,
+    });
+    // Even if a proxy attaches an ETag to a partial listing, version stays absent.
+    stubFetch(() => jsonText(JSON.stringify(listing), { ETag: '"proxy-tag"' }));
+    expect(await datasets.listTagged('dir-v1')).toEqual({
+      notModified: false,
+      list: listing,
+    });
+  });
+
+  it.each(['ordering', [1], null])(
+    'refuses a listing whose "missing" is %j, rather than read it as whole',
+    async missing => {
+      stubFetch(() => jsonResponse({ datasets: [], missing }));
+      const datasets = new DatasetClient(clientOpts());
+      for (const listing of [datasets.list(), datasets.listTagged()])
+        await expect(listing).rejects.toMatchObject({
+          status: 502,
+          code: FrameworkErrorCodes.QUERY_FAILED,
+        });
+    },
+  );
+
   it('rejects malformed dataset list payload on listTagged() and handles missing ETag and unexpected 304 on open()', async () => {
     stubFetch(() => jsonResponse({ bad: true }));
     await expect(

@@ -160,14 +160,14 @@ export function createCatalogServices(
       // page says so, rather than the web server's 404.
       list: (options) =>
         directory.list(options).then(
-          (entries) => {
+          (listed) => {
             serving.set(true);
-            return entries;
+            return listed;
           },
           (error: unknown) => {
             if (!unrouted(error)) throw error;
             serving.set(false);
-            return [];
+            return { datasets: [] };
           },
         ),
     },

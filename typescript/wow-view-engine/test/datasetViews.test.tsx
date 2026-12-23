@@ -89,6 +89,7 @@ describe('useDatasets (D93)', () => {
         answers[Math.min(call++, answers.length - 1)]().then(datasets => ({
           datasets,
           duplicates: [],
+          missing: [],
         })),
       ),
     };
@@ -174,6 +175,7 @@ describe('useDatasets (D93)', () => {
       refresh: vi.fn(async () => ({
         datasets: await answers.get(caller)!(),
         duplicates: [],
+        missing: [],
       })),
     };
     const { result, rerender } = renderHook(
@@ -246,6 +248,7 @@ function datasetsState(
   return {
     datasets,
     duplicates: [],
+    missing: [],
     status: 'success',
     error: null,
     refresh: () => {},
@@ -346,6 +349,25 @@ describe('DatasetWorkbench (D93)', () => {
     expect(screen.getByLabelText('Reading the datasets…')).toBeTruthy();
   });
 
+  it('names once a service two catalogs miss, and keeps it said when the next read fails', () => {
+    const missing = [0, 1].map(catalog => ({
+      kind: 'upstream' as const,
+      catalog,
+      upstream: 'ordering',
+    }));
+    const error = issue('dataset.read.failed', [], { reason: 'no catalog' });
+    render(
+      <DatasetWorkbench
+        engine={engineOf()}
+        datasets={datasetsState([ORDERS], { status: 'error', error, missing })}
+      />,
+    );
+    expect(screen.getAllByRole('alert').map(each => each.textContent)).toEqual([
+      'The datasets served could not be read: no catalog',
+      'Datasets may be missing here: ordering gave no listing.',
+    ]);
+  });
+
   it('says why the datasets could not be read, over what was read before', async () => {
     const error = issue('dataset.read.failed', [], { reason: 'no catalog' });
     const { rerender } = render(
@@ -379,7 +401,10 @@ describe('a board over datasets of several services (D93)', () => {
     });
     const sources: ReturnType<typeof testSource>[] = [];
     const catalog = (context: string, dataset: string) => ({
-      list: () => Promise.resolve([{ context, dataset, version: 'sha256:1' }]),
+      list: () =>
+        Promise.resolve({
+          datasets: [{ context, dataset, version: 'sha256:1' }],
+        }),
       source: () => {
         const result: DescriptorResult = {
           notModified: false,

@@ -23,6 +23,7 @@ import type {
   WowCatalogProvider,
   WowCatalogScope,
 } from '../core/contract.js';
+import { missingListingNote } from '../core/textUtils.js';
 import {
   describeCatalogCommand,
   describeCatalogModel,
@@ -305,11 +306,22 @@ export function buildWowCatalogProvider(
 
         if (wantDatasets) {
           try {
-            const entries = await registry.listDatasets(serviceName, {
+            const listed = await registry.listDatasets(serviceName, {
               tag: input.tag,
               signal: input.signal,
             });
-            for (const entry of entries) {
+            for (const target of listed.missing ?? []) {
+              const message = missingListingNote([target]);
+              degraded.push({
+                service: serviceName,
+                source: 'datasets',
+                reason: 'error',
+                target,
+                message,
+              });
+              warnings.push(`${serviceName} datasets: ${message}`);
+            }
+            for (const entry of listed.datasets) {
               if (input.context && entry.context !== input.context) continue;
               if (
                 !isAccessAllowed(options.canAccess, {
