@@ -550,7 +550,8 @@ class TopicSubscriptions internal constructor(
 
     /**
      * Handles [subscription]'s parked aggregate [ref] again by re-scanning its partition from the offset parked
-     * ([SubscriptionRuntime.retry]): [RetryOutcome.NOT_HERE] when this node does not read its partition now.
+     * ([SubscriptionRuntime.retry]): [RetryOutcome.NOT_HERE] when this node does not read its partition now, or has not
+     * read it up to that offset yet.
      */
     suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome =
         runtime?.retry(subscription, ref, failedAt) ?: RetryOutcome.NOT_HERE

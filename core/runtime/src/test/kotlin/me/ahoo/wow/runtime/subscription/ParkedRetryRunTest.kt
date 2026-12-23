@@ -394,7 +394,7 @@ class ParkedRetryRunTest {
     }
 
     @Test
-    fun `a retry waiting for the checkpoint wakes when an earlier live entry arrives on catch-up (#8967)`(): Unit =
+    fun `a retry past an unrecorded entry runs after the earlier entry a catch-up brings (#8967)`(): Unit =
         runBlocking {
             repeat(3) { appender.append("x") }
             val partition = Partitioner.partitionOf(cart("x"), log.partitions)
@@ -418,16 +418,16 @@ class ParkedRetryRunTest {
             ).also { started += it }
             runtime.start(setOf(0, 1))
 
-            // Start retry before live tail emits v1: retry runs v2 (unrecorded), then waits before v3.
-            val retrying = async { runtime.retry(NAME, cart("x")) }
-            eventually { 2 in handled.versionsOf("x") }
-            (3 in handled.versionsOf("x")).assert().isFalse()
+            // Before the live tail emits v1, the retry starts nothing: v2 is never handled ahead of it (#10759).
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
+            handled.versionsOf("x").assert().isEmpty()
 
-            // Releasing the tail delivers v1 (< startOrdinal=2), waking the retry to run v1, then skips v2, saves
-            // checkpoint >= 2, runs v3 and resolves without deadlock.
+            // Then it runs v2 (unrecorded), waits for the checkpoint past it, runs v3 and resolves without deadlock.
             tailGate.complete(Unit)
-            withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.RESOLVED)
-            handled.versionsOf("x").assert().containsExactly(2, 1, 3)
+            withTimeout(10.seconds) {
+                while (runtime.retry(NAME, cart("x")) != RetryOutcome.RESOLVED) delay(2)
+            }
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
         }
 
     @Test
