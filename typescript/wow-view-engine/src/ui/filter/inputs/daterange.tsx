@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { zonedDay, zonedTime } from '../../../analysis/index.js';
+import { zonedDay, zonedParts, zonedTime } from '../../../analysis/index.js';
 import { CalendarIcon } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
@@ -233,16 +233,23 @@ export function AbsoluteDate({
 interface DayTime {
   /** `2026-01-31`, or `''` while nothing is picked. */
   day: string;
-  /** `15:30`, or `''` when the bound names only a day — to the minute. */
+  /**
+   * `15:30`, or `''` when the bound names only a day. The boxes show the
+   * hour and the minute, and a time typed in them ends there; until one is
+   * typed, the seconds that are stored stay on it (`23:59:59.999`), so a
+   * change of the day or of the other end leaves them be (#9962).
+   */
   time: string;
 }
 
 /**
  * A day and a time with no offset: `2026-01-31`, `2026-01-31T15:30`,
- * `2026-01-31T15:30:00`. Its dashes sit between the date's fields, never
- * before a trailing `HH:mm`, so it is never an offset.
+ * `2026-01-31T15:30:00.250`. Its dashes sit between the date's fields, never
+ * before a trailing `HH:mm`, so it is never an offset. Seconds of zero say
+ * nothing the minute does not, and are not read.
  */
-const WALL_CLOCK = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?)?$/;
+const WALL_CLOCK =
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::00(?:\.0+)?|(:\d{2}(?:\.\d+)?))?)?$/;
 
 /**
  * A stored bound as the controls read it.
@@ -269,7 +276,7 @@ export function readBound(
   const read = wall
     ? {
         day: wall[1],
-        time: wall[2] ?? '',
+        time: `${wall[2] ?? ''}${wall[3] ?? ''}`,
       }
     : instantAt(text, zone);
   return withTime ? read : { day: read.day, time: '' };
@@ -286,10 +293,14 @@ export function readBound(
  */
 function instantAt(text: string, zone: string | undefined): DayTime {
   const parsed = new Date(text);
-  if (Number.isNaN(parsed.getTime())) return { day: '', time: '' };
-  if (zone === undefined) return { day: dayOf(parsed), time: timeOf(parsed) };
   const ms = parsed.getTime();
-  return { day: zonedDay(ms, zone), time: zonedTime(ms, zone) };
+  if (Number.isNaN(ms)) return { day: '', time: '' };
+  const [day, minute, second] =
+    zone === undefined
+      ? [dayOf(parsed), timeOf(parsed), parsed.getSeconds()]
+      : [zonedDay(ms, zone), zonedTime(ms, zone), zonedParts(ms, zone).second];
+  const past = `${pad(second)}.${pad(parsed.getMilliseconds(), 3)}`;
+  return { day, time: past === '00.000' ? minute : `${minute}:${past}` };
 }
 
 /**
@@ -322,8 +333,8 @@ function timeOf(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function pad(part: number): string {
-  return String(part).padStart(2, '0');
+function pad(part: number, digits = 2): string {
+  return String(part).padStart(digits, '0');
 }
 
 /**

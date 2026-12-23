@@ -1169,6 +1169,65 @@ describe('a date that names its own zone, edited from another', () => {
     });
   });
 
+  /**
+   * The boxes hold hours and minutes, and a chart's period ends on its last
+   * millisecond: written back from the boxes alone, the end lost its last
+   * minute to a change of the start (#9962).
+   */
+  it('keeps the seconds of a time nobody changed', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      SEPTEMBER,
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '08');
+    // Through the end's boxes and out again, with nothing typed in them.
+    const end = await box('To time hour');
+    await paid.user.click(end);
+    await paid.user.tab();
+    expect(document.activeElement).toBe(await box('To time minute'));
+    await paid.user.click(hour);
+    expect(paid.asked()).toEqual({
+      from: '2026-09-01T00:00:00.000Z',
+      to: SEPTEMBER.to,
+    });
+    expect(paid.trigger.textContent).toMatch(/Sep 30, 2026, 11:59:59\sPM/);
+
+    // Another day keeps the time it ends at, to the last millisecond.
+    await paid.user.click(screen.getByRole('button', { name: /September 10/ }));
+    expect(paid.asked().to).toBe('2026-09-10T15:59:59.999Z');
+
+    // The time that is typed is the whole of it.
+    await paid.user.clear(end);
+    await paid.user.type(end, '22');
+    expect(paid.asked()).toEqual({
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-10T14:59:00.000Z',
+    });
+  });
+
+  it('keeps the seconds of a time written without an offset', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T08:00',
+        to: '2026-09-10T18:45:30.250',
+      },
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '09');
+    expect(paid.written()).toEqual({
+      type: 'absolute',
+      from: '2026-09-01T09:00',
+      to: '2026-09-10T18:45:30.250',
+    });
+  });
+
   it('is still drawn, on the clock of the surface, where no one knows its zone', async () => {
     const paid = inLondon(
       { input: 'dateRange', range: true, withTime: true },
