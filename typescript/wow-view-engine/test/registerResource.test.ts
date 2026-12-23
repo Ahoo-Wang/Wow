@@ -400,15 +400,24 @@ describe('DatasetResources', () => {
           ),
         set: vi.fn(() => Promise.resolve('2')),
       });
+      const labels = (label: string) => () => ({
+        valueLabels: { city: { HZ: label } },
+      });
+      const options = (id: string) =>
+        (engine.definitions.get(id) as DataViewDefinition).fields.find(
+          field => field.name === 'city',
+        )?.options;
       const datasets = new DatasetResources(engine, {
         catalogs: [
           {
             ...catalog(() => Promise.resolve([at('analytics', 'order_wide')])),
             wordings: store('From the first'),
+            overrides: labels('First'),
           },
           {
             ...catalog(() => Promise.resolve([at('crm', 'members')])),
             wordings: store('From the second'),
+            overrides: labels('Second'),
           },
         ],
       });
@@ -417,6 +426,10 @@ describe('DatasetResources', () => {
       expect(engine.definitions.get('crm.members')?.title).toBe(
         'From the second',
       );
+      expect(options(ID)).toEqual([{ value: 'HZ', label: 'First' }]);
+      expect(options('crm.members')).toEqual([
+        { value: 'HZ', label: 'Second' },
+      ]);
     });
   });
 
