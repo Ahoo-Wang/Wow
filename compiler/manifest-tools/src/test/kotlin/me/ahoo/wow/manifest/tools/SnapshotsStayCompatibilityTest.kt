@@ -213,7 +213,12 @@ class SnapshotsStayCompatibilityTest {
 
     @Test
     fun `a subtype taken away from a state's value is no field added, and still breaks`() {
-        changesOfState(service(), service("paid" to mapOf("anyOf" to listOf(STRING)))).assert().containsExactly(
+        // The one that stays holds all its fields and one more, which is never null.
+        val wallet = schema("amount" to INTEGER, "id" to STRING, required = listOf("id"))
+        changesOfState(
+            service("paid" to mapOf("anyOf" to listOf(money, wallet))),
+            service("paid" to mapOf("anyOf" to listOf(wallet))),
+        ).assert().containsExactly(
             "BREAKING $CART.state.paid.anyOf[0]: alternative no longer accepted: the state read's clients and the " +
                 "snapshot query's clients and the subscribers of its published stream read the state, which a new " +
                 "state revision does not change",
