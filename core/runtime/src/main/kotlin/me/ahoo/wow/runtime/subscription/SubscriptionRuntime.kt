@@ -493,8 +493,8 @@ class SubscriptionRuntime internal constructor(
     val subscriptionIds: Set<SubscriptionId> get() = directory.values.mapTo(HashSet()) { it.id }
 
     /**
-     * Whether the runtime runs [subscription] in [ref]'s partition here now: [retry] and [skip] act on the aggregate
-     * at once. Otherwise its owner is another node, which takes an operator's request from the ledger.
+     * Whether the runtime runs [subscription] in [ref]'s partition here now: [skip] acts on the aggregate at once, and
+     * [retry] once the partition is read up to it. Otherwise its owner, another node, takes a request from the ledger.
      */
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 

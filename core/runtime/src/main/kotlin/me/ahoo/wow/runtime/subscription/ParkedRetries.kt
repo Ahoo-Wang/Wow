@@ -60,9 +60,9 @@ import java.util.concurrent.ConcurrentHashMap
  * runs out while it waits; the next scan starts it once one is. The handler's attempts of both, live or retried, stay
  * under the one [PartitionThrottle], the bound on what runs in the handler at once.
  *
- * An entry whose partition is not read up to where it is parked yet ([SubscriptionWorker.hasReadTo]: an import from
+ * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
- * scan after the worker has read that far starts it (#10759).
+ * scan after they are handled starts it (#10759).
  *
  * Claims, takes and schedules apply only at the entry's revision read ([ParkedAggregate.revision]), so when an owner
  * hands a partition off while it retries, the next owner neither claims the same retry again nor runs a request twice,
@@ -224,7 +224,7 @@ internal class ParkedRetries(
             ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision, entry.failedAt))
             return
         }
-        if (worker.hasReadTo(entry) && claim(entry)) {
+        if (worker.hasHandledTo(entry) && claim(entry)) {
             logger.info { "Subscription ${entry.subscription} retries ${entry.ref} as an operator asked." }
             // An operator's retry, asked of this owner through the ledger: it accepts a gap and names the parking read
             // (#8996). Its resolve or repark settles the request; the partition stopped here leaves it to the next
@@ -247,7 +247,7 @@ internal class ParkedRetries(
     }
 
     private suspend fun retry(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        if (!worker.hasReadTo(entry)) {
+        if (!worker.hasHandledTo(entry)) {
             return
         }
         val spec = options.specOf(entry)

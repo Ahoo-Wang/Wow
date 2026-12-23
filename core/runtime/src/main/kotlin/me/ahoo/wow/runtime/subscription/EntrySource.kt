@@ -149,10 +149,10 @@ internal interface EntrySource {
 
     /**
      * The sequence, in its partition, of the entry [parked] is parked from; null when the source holds none: a version
-     * the log does not have, or an offset past the partition's end.
+     * the log does not have, or an offset past the partition's end, which is asked for one after [read] alone.
      */
-    suspend fun sequenceOf(parked: ParkedAggregate): Long? =
-        parked.fromPosition?.let { it + 1 }?.takeIf { it <= headOf(parked.partition) }
+    suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? =
+        parked.fromPosition?.let { it + 1 }?.takeIf { it <= read || it <= headOf(parked.partition) }
 
     /**
      * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: streamed by
@@ -276,7 +276,7 @@ internal class LogSource(private val log: EventLog) : EntrySource {
 
     override fun sourcePosition(entry: SourcedEntry): Long? = null
 
-    override suspend fun sequenceOf(parked: ParkedAggregate): Long? =
+    override suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? =
         log.positionOf(parked.ref, parked.fromVersion)?.sequence
 
     override suspend fun retryEntries(parked: ParkedAggregate): Flow<SourcedEntry> =

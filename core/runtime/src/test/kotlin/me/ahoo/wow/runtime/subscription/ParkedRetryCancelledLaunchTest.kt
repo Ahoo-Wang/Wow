@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * What makes each count certain: the runs' scope dispatches on the test's scheduler, so a launched run starts only when
  * the test runs the scheduler, and the stop's cancellation comes between the dispatch and that start. The worker is a
- * mock only at its retry permits, its retry and how far it read.
+ * mock only at its retry permits, its retry and how far it handled.
  */
 class ParkedRetryCancelledLaunchTest {
     private val id = SubscriptionId("shop", "cancelled-launch")
@@ -60,7 +60,7 @@ class ParkedRetryCancelledLaunchTest {
 
     private fun worker(semaphore: Semaphore = permits) = mockk<SubscriptionWorker> {
         every { retryPermits } returns semaphore
-        coEvery { hasReadTo(any()) } returns true
+        coEvery { hasHandledTo(any()) } returns true
         coEvery { retry(ref, any(), any()) } coAnswers {
             calls.incrementAndGet()
             RetryOutcome.RESOLVED

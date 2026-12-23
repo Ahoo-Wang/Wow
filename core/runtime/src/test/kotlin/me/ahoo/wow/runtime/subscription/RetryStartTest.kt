@@ -15,14 +15,16 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -34,6 +36,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -68,6 +71,13 @@ class RetryStartTest {
             limit: Int,
         ): List<ParkedAggregate> =
             inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }
+    }
+
+    /** How often the log was asked where a version lies. */
+    private val positionsAsked = AtomicInteger()
+    private val counted = object : EventLog by log {
+        override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
+            log.positionOf(ref, version).also { positionsAsked.incrementAndGet() }
     }
 
     /** What holds the log's tail, while set; reads of one aggregate go on. */
@@ -128,6 +138,11 @@ class RetryStartTest {
         eventually { runtime.positions().single().let { it.watermark + it.inFlight >= end } }
     }
 
+    /** Waits until a retry of `x` is in its lane: only then does what waits for it, as an external park does, suspend. */
+    private suspend fun CoroutineScope.queued(runtime: SubscriptionRuntime) = eventually {
+        launch(start = CoroutineStart.UNDISPATCHED) { runtime.awaitRetry(NAME, 0, cart("x")) }.isActive
+    }
+
     @Test
     fun `a retry asked before the source is read up to the parked version starts nothing`(): Unit = runBlocking {
         parkedElsewhere(from = 2, versions = 3)
@@ -146,6 +161,12 @@ class RetryStartTest {
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 
+    /** Waits until a scan that began after this ran whole, and what it started had a scan more to act. */
+    private suspend fun scannedAgain() {
+        val from = scans.get()
+        eventually { scans.get() >= from + 3 }
+    }
+
     /** `x`, due for a retry a scan starts, stays as it was read while `slow` fills the window before it. */
     private suspend fun leftAsReadWhileTheBacklogIsRead(retries: Int = 0, request: LedgerRequest? = null) {
         val slow = CompletableDeferred<Unit>()
@@ -156,17 +177,19 @@ class RetryStartTest {
         val asRead = inner.parked(ID, cart("x"))
         val runtime = runtime(
             subscription { if (it.ref.id == "slow") slow.await() },
+            log = counted,
             maxInFlight = 2,
             scan = 10.milliseconds,
         )
         runtime.start(setOf(0))
         eventually { handled.versionsOf("a").size == 1 }
-        val from = scans.get()
-        eventually { scans.get() >= from + 3 }
+        scannedAgain()
 
         // Neither claimed nor spent: the entry is the revision read before the runtime started.
         inner.parked(ID, cart("x")).assert().isEqualTo(asRead)
         handled.versionsOf("x").assert().isEmpty()
+        // Where it lies never changes: no scan asks the log again.
+        positionsAsked.get().assert().isEqualTo(1)
 
         slow.complete(Unit)
         eventually { inner.parked(ID, cart("x")) == null }
@@ -180,6 +203,43 @@ class RetryStartTest {
     @Test
     fun `an operator's request waits for the source to be read up to it, unclaimed`(): Unit =
         runBlocking { leftAsReadWhileTheBacklogIsRead(request = LedgerRequest.RETRY) }
+
+    /** `x`, due for a retry a scan starts, stays as it was read while entries before it are in its lane. */
+    private suspend fun leftAsReadWhileItsLaneIsBusy(retries: Int = 0, request: LedgerRequest? = null) {
+        parkedElsewhere(from = 3, versions = 4, retries = retries)
+        request?.let { inner.amend(ID, cart("x"), ParkedAmendment.Request(it, null)).assert().isNotNull() }
+        val asRead = inner.parked(ID, cart("x"))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val runtime = runtime(
+            subscription {
+                if (it.version == 2) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            },
+            scan = 10.milliseconds,
+        )
+        runtime.start(setOf(0))
+        entered.await()
+        taken(runtime)
+        scannedAgain()
+
+        // Were x2 to fail, it would park x anew: a retry claimed by now would be spent, and run nothing.
+        inner.parked(ID, cart("x")).assert().isEqualTo(asRead)
+
+        release.complete(Unit)
+        eventually { inner.parked(ID, cart("x")) == null }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
+    }
+
+    @Test
+    fun `an automatic retry that is due waits for the earlier entries in its lane, spending none`(): Unit =
+        runBlocking { leftAsReadWhileItsLaneIsBusy(retries = 1) }
+
+    @Test
+    fun `an operator's request waits for the earlier entries in its lane, unclaimed`(): Unit =
+        runBlocking { leftAsReadWhileItsLaneIsBusy(request = LedgerRequest.RETRY) }
 
     @Test
     fun `a retry runs behind the aggregate's earlier entries queued in its lane`(): Unit = runBlocking {
@@ -200,7 +260,7 @@ class RetryStartTest {
 
         // x1 runs and x2 waits behind it as the retry is queued.
         val retrying = async { runtime.retry(NAME, cart("x")) }
-        delay(QUEUED)
+        queued(runtime)
         release.complete(Unit)
 
         retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -238,7 +298,7 @@ class RetryStartTest {
         entered.await()
 
         val retrying = async { runtime.retry(NAME, cart("x")) }
-        delay(QUEUED)
+        queued(runtime)
         release.complete(Unit)
 
         retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -265,7 +325,7 @@ class RetryStartTest {
         taken(runtime)
 
         val retrying = async { runtime.retry(NAME, cart("x")) }
-        delay(QUEUED)
+        queued(runtime)
         release.complete(Unit)
 
         retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -322,8 +382,5 @@ class RetryStartTest {
     private companion object {
         const val NAME = "retried"
         val ID = SubscriptionId("shop", NAME)
-
-        /** Long enough for a retry to be queued in a lane; one that is not yet would pass, never fail. */
-        val QUEUED = 100.milliseconds
     }
 }
