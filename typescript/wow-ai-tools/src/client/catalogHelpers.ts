@@ -22,11 +22,8 @@ import type {
   WowCatalogScope,
 } from '../core/contract.js';
 import { isPlainObject } from './descriptorValidation.js';
-import {
-  EXACT_NUMBER_FORMATS,
-  type HeldSchema,
-  heldSchemas,
-} from './manifestSchema.js';
+import { mayBe, takesDigits } from './exactNumbers.js';
+import { type HeldSchema, heldSchemas } from './manifestSchema.js';
 import type { ServiceRegistry } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject } from './types.js';
 
@@ -90,29 +87,30 @@ export function clampLimit(limit: number | undefined): number {
  * Where `schema`, its definitions written out, holds a number a double may
  * not: `a.b`, `a[]` for each item, `a[1]` for the item at a position and
  * `a{}` for each value of a map, as the Manifest's tools mark them.
+ *
+ * @param text - Whether a text may stand at `path` too, in this schema or in
+ *   another alternative of the place
  */
 export function exactNumberPathsFromSchema(
   schema: ToolJsonValue,
   path = '',
   seen: Set<string> = new Set(),
+  text = mayBe(['string'], [schema], {}),
 ): string[] {
   if (!isPlainObject(schema)) return [];
   const out: string[] = [];
-  if (
-    path !== '' &&
-    typeof schema.format === 'string' &&
-    EXACT_NUMBER_FORMATS.has(schema.format) &&
-    !seen.has(path)
-  ) {
+  if (path !== '' && takesDigits(schema, text) && !seen.has(path)) {
     seen.add(path);
     out.push(path);
   }
   for (const held of heldSchemas(schema)) {
+    const at = heldPath(path, held);
     out.push(
       ...exactNumberPathsFromSchema(
         held.schema as ToolJsonValue,
-        heldPath(path, held),
+        at,
         seen,
+        at === path ? text : undefined,
       ),
     );
   }

@@ -87,10 +87,13 @@ function own(
   const name = object
     ? (value as Record<string, unknown>)[discriminant]
     : undefined;
-  return typeof name === 'string' &&
-    Object.prototype.hasOwnProperty.call(cases, name)
-    ? own(cases[name], value)
-    : undefined;
+  return own(
+    typeof name === 'string' &&
+      Object.prototype.hasOwnProperty.call(cases, name)
+      ? cases[name]
+      : cases['*'],
+    value,
+  );
 }
 
 /**
