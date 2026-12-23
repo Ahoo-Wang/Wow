@@ -11,18 +11,10 @@
  * limitations under the License.
  */
 
-import {
-  isExactNumberText,
-  type CurrencyReading,
-  type FieldNumeric,
-  type NumberFormat,
-  type RecordData,
-} from '../../model/index.js';
+import type { RecordData } from '../../model/index.js';
 import { inCurrency, isCurrencyCode } from '../../model/currency.js';
 import { recordValue } from '../../record/index.js';
-import { type DisplayField } from './display.js';
-import { formatNumber } from './numbers.js';
-import type { MessageFormatters } from './MessagesProvider.js';
+import { type DisplayField } from '../../runtime/reading/display.js';
 
 /**
  * A field as it reads on this row: money whose currency each record holds
@@ -39,48 +31,4 @@ export function inRowCurrency<F extends DisplayField>(
   return isCurrencyCode(code)
     ? { ...field, numberFormat: inCurrency(field.numberFormat, code) }
     : field;
-}
-
-/**
- * An aggregate of money as its currency lets it read: in the one currency
- * its records are in, or — records in several — 「多种货币」, since a sum of
- * yuan and yen is no amount (the kernel has already taken the number
- * away). `undefined` where nothing is known, and the caller reads the
- * value as it would.
- */
-export function currencyText(
-  value: unknown,
-  reading: CurrencyReading | undefined,
-  format: NumberFormat | undefined,
-  messages: MessageFormatters,
-  locale: string | undefined,
-): string | undefined {
-  if (reading?.type === 'mixed')
-    return messages.label('label.value.mixed-currencies', {
-      count: reading.count,
-    });
-  if (
-    reading?.type === 'one' &&
-    (typeof value === 'number' || isExactNumberText(value))
-  )
-    return formatNumber(value, inCurrency(format, reading.code), locale);
-  return undefined;
-}
-
-/**
- * The currency column a file writes beside money (`csvCellText`): the
- * field's fixed currency, or the one this row's `reading` says — the
- * record's own, or an aggregate's, which reads 「多种货币」 where its
- * records are in several. Empty where none is known.
- */
-export function currencyCsvText(
-  numeric: FieldNumeric | undefined,
-  reading: CurrencyReading | undefined,
-  messages: MessageFormatters,
-): string {
-  if (numeric?.type === 'money' && numeric.currency !== undefined)
-    return numeric.currency.toUpperCase();
-  if (reading?.type === 'mixed')
-    return messages.label('label.value.mixed-currencies');
-  return reading?.type === 'one' ? reading.code : '';
 }

@@ -31,11 +31,8 @@ import {
 import { cellText, csvCellText, valueText } from '../src/ui/kit/display.js';
 import { cellValue } from '../src/ui/record/cells.js';
 import { numberFormatOf } from '../src/model/index.js';
-import {
-  compactFormat,
-  formatNumber,
-  formatPoints,
-} from '../src/ui/kit/numbers.js';
+import { compactFormat, formatPoints } from '../src/ui/kit/numbers.js';
+import { formatNumber } from '../src/runtime/reading/numbers.js';
 
 const ONE_DECIMAL = {
   style: 'percent',
