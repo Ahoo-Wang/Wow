@@ -131,6 +131,10 @@ class AggregateSnapshotProperties {
 /** One aggregate type's store of its log or of its snapshots: one of `wow.stores`. */
 @InternalWowApi
 class AggregateStoreProperties {
-    /** The store of `wow.stores` the type's log is on, over `wow.log.store`. */
+    /**
+     * The store of `wow.stores` the type's log is on, over `wow.log.store`. Choose it before the type's first commit.
+     * A later change is not supported, and the start does not check it: the type's aggregates then load as absent from
+     * the new, empty log, and new commits begin a second history.
+     */
     var store: String? = null
 }

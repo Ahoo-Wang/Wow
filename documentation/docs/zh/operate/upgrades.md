@@ -37,8 +37,9 @@ outline: deep
 
 事件的类在你服务的两个版本之间可能改变，而发布期间两个版本都会读取日志：
 
-- 新增一个带默认值的可选字段，什么都不需要。
+- 新增一个带默认值的可选字段，什么都不需要。发布完成之前，旧节点计算状态时会略过它，新节点不从旧节点这样写的快照开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
 - 其他任何改变都要提高事件的修订号，并提供一个从旧修订号开始的升级函数（[演进事件](../guide/event-evolution)）。先部署读取的一方：每个节点都能读修订号 `n + 1` 之后，再部署写入它的代码。否则旧节点可能读到一条它没有升级函数的记录。
+- 新的事件类型也这样部署，先部署读取的一方。节点要读取它不认识的事件时会失败：这个聚合在该节点上的命令会失败，该节点的订阅会停放这个聚合。所以先部署一个聚合已有这个事件的类和演化函数的版本，再部署提交它的版本。
 - 让事件退役需要分两个发布：先部署一个停止产生该事件的版本（保留其类和演化函数），等这次滚动升级完成后，再在之后的发布中把它列入 `@AggregateRoot(retiredEvents = [...])`（[让事件退役](../guide/event-evolution#retire-an-event)）。如果在一个发布里退役了上一个版本仍在产生的事件，滚动期间旧节点提交的该事件会被新节点从发布的事件流中略去，也会在新节点加载聚合状态时被跳过，既不报错也不记日志。
 - 另一个服务中的消费者，在它的 api 升级之前，接收整个事件流的处理函数把新修订号读成 `PublishedEvent`，接收这个事件类的处理函数则在它上面失败，并停放聚合（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。所以先升级消费者：换上新 api 的类型化处理函数也能读较早的修订号，靠的是写在事件类上的升级函数，你的节点滚动升级期间什么都不挂起。要让升级函数到达它们，就把它写在那里，即事件的伴生对象里（[随类而行的升级函数](../guide/event-evolution#an-upgrade-that-travels)）。
 
@@ -179,6 +180,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 清空每个后端并让 10.0.0 干净地创建或校验 schema：
 
 - **Schema 校验严格执行。** 在 `ddl: auto` 与 `validate` 下，PostgreSQL、MongoDB、Elasticsearch 与 ClickHouse 都会把表键、列定义、索引定义和映射与 10.0.0 schema 比对，不符即在启动时拒绝。在 Elasticsearch 上，启动前先删除预发布版索引，避免与别名重名冲突（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#indices-and-aliases)、[ClickHouse](./clickhouse#schema-management)）。
+- **预留键保存成摘要。** 预发布版以原文保存了[预留键](../guide/unique-keys#what-is-stored-of-a-key)的预留会被拒绝：PostgreSQL 按表的列判断；MongoDB 在某个聚合类型第一次预留、确认或查找键时判断，因为其中的键按摘要一个也找不到。
 - **查询索引在后台构建。** 在 `wow.ddl: auto` 下，节点立即启动并在后台构建查询索引，索引建好之前保持未就绪；新版本不再计划的索引在不再有旧节点运行后，由运维调用 `POST /wow/ops/query-indexes/drop-unplanned` 显式删除（[ops 服务与控制台](./ops-console#query-indexes)）。
 - **重新创建 Kafka 主题。** 在首次启动正式版之前删除预发布版的状态主题、命令主题与回执主题，并按日志分区数重新创建（[创建主题](./kafka#creating-topics)）。
 
@@ -186,7 +188,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 基于 10.0.0 重新构建所有模块并刷新全部生成的契约产物：
 
-- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
+- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。映射的 schema 现在写明键是什么（`propertyNames`），所以每个持有映射的服务，以 `String` 为键的也在内，都会在 `checkWowManifest` 处停下一次，列为增量改变，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
 - **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 

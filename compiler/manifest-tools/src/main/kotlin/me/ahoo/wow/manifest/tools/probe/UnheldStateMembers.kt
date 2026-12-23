@@ -79,6 +79,7 @@ internal object UnheldStateMembers {
         ),
         PARTIAL_INCLUDE("omitted for some values by @JsonInclude, whose snapshot reads back its construction value"),
         NULLS_HANDLING("skips or replaces null via @JsonSetter(nulls), whose snapshot reads back another value"),
+        COLLECTION("a val whose mutable collection, map or array changes without a change in what Wow's JSON writes"),
     }
 
     /**
@@ -120,10 +121,13 @@ internal object UnheldStateMembers {
     /**
      * The members of [state], labelled [label], and of each object its JSON holds, that no snapshot holds: each object
      * at each position the model writes it (a holder's `@JsonIgnoreProperties` or `@JsonIncludeProperties` drops
-     * properties there, a type argument of an ignored type there).
+     * properties there, a type argument of an ignored type there). With them, the vals of a mutable collection an
+     * element is added to unseen ([UnheldCollections]).
      */
     fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
-        return unheldOf(label, models.of(state, StateJson.mapper, StateJson.mapper), partly = true, warn)
+        val model = models.of(state, StateJson.mapper, StateJson.mapper)
+        return unheldOf(label, model, partly = true, warn) +
+            UnheldCollections.of(model, warn).map { (type, name) -> Found(label, type, name, Why.COLLECTION) }
     }
 
     /**
@@ -147,8 +151,15 @@ internal object UnheldStateMembers {
             .distinctBy { listOf(it.type, it.name, it.why) }
     }
 
-    /** The failure of [problems]: each state's members, the cause and the two ways out. */
-    fun problem(found: List<Found>): String =
+    /** The failure of [problems]: each state's members, the cause and the ways out, a val's collection by its own. */
+    fun problem(found: List<Found>): String {
+        val (filled, assigned) = found.partition { it.why == Why.COLLECTION }
+        val assignedProblem = assigned.takeIf { it.isNotEmpty() }?.let(::assignedProblem)
+        return listOfNotNull(assignedProblem, filled.takeIf { it.isNotEmpty() }?.let(UnheldCollections::problem))
+            .joinToString(" ")
+    }
+
+    private fun assignedProblem(found: List<Found>): String =
         "States whose classes hold a value a sourcing function can assign that Wow's JSON does not write and read " +
             "back: " + found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
                 "$label: ${members.joinToString(", ")}"
@@ -575,5 +586,5 @@ internal object UnheldStateMembers {
             }
     }
 
-    private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
+    internal fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }

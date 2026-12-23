@@ -19,7 +19,7 @@ import type {
   RecordViewConfig,
   ViewConfig,
 } from '../model/index.js';
-import { drillFilter } from '../analysis/index.js';
+import { drillFilter, narrowsTo } from '../analysis/index.js';
 import { ranFilter } from './ranFilter.js';
 import { defaultRecordConfig } from '../record/index.js';
 import type {
@@ -161,11 +161,24 @@ function unsaved(
   subject?: string,
   conditions: readonly FilterNode[] = [],
 ): ViewNavigation {
+  const handed = withHandedFilter(config, away.filter);
+  // The group is in `config` already, and a stretch the board hands that lies
+  // inside it takes its place there (`drillFilter`). The title names the
+  // group, so what gave way goes back in, beside it.
+  const lost = conditions.filter(
+    one => narrowsTo(config.filter, [one]) && !narrowsTo(handed.filter, [one]),
+  );
   return {
     kind: 'unsaved',
     definitionId: runtime.definition.id,
     title,
-    config: withHandedFilter(config, away.filter),
+    config:
+      lost.length === 0
+        ? handed
+        : withFilterMode({
+            ...handed,
+            filter: drillFilter(handed.filter, lost),
+          }),
     scopeFilter: away.scopeFilter,
     ...naming(subject, conditions),
     ...origin(away.from),

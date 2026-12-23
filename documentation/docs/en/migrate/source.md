@@ -225,12 +225,12 @@ Four differences come with every 9.x job ported to `@OnSchedule`, three of them 
 A 9.x scheduler that sent a command and waited for its processing before the next has no form as a job. A job derives its commands and waits for none: a derived request that names a wait or a timeout fails the handler for good, and the job's instance parks. The supported shapes:
 
 - **Commands to another context:** the job calls each in turn, `context.call(request)`, which returns once that context has committed it, declared in `@Sends(calls = [...])`. A call to the job's own context refuses the start.
-- **Commands to its own context, or a wait beyond the commit:** the scheduler stays outside the service, in one process that sends each command with a `CommandClient`'s `wait` and sends the next after its result. Run it in one place: Wow gives such a scheduler no lock, so one inside the service's nodes runs on every node.
+- **Commands to its own context, or a wait beyond the commit:** the scheduler stays outside the service, in one process that sends each command with a `CommandClient`'s `wait` and sends the next after its result. To wait beyond the commit it calls the service's public routes, in user mode: the internal port answers at the commit ([How far a wait goes](../guide/calling-services#how-far-a-wait-goes)). Run it in one place: Wow gives such a scheduler no lock, so one inside the service's nodes runs on every node.
 
 
 ## Reserved keys
 
-A 9.x `PrepareKey` becomes a reservation taken in the decide function; the kernel confirms it once the events are appended. A 9.x key was global, a V10 key is unique per aggregate type and tenant unless reserved with `ReservationTenancy.SYSTEM`, so decide the tenancy of every key, and write the same namespace and tenancy into the map's `reservations`. A 9.x key that aggregates of several types shared becomes an aggregate of its own that holds the keys ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)). A brand's name, unique within its tenant:
+A 9.x `PrepareKey` becomes a reservation taken in the decide function; the kernel confirms it once the events are appended. A 9.x key was global, a V10 key is unique per aggregate type and tenant unless reserved with `ReservationTenancy.SYSTEM`, so decide the tenancy of every key, and write the same namespace and tenancy into the map's `reservations`. A 9.x key that aggregates of several types shared becomes an aggregate of its own that holds the keys, a personal value hashed into its id ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)). A brand's name, unique within its tenant:
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 

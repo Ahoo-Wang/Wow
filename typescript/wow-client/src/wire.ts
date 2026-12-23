@@ -200,6 +200,7 @@ export interface CommandResult<R = Record<string, unknown>> {
   readonly duplicate: boolean;
   /** Set when `status` is `rejected` or `failed`. */
   readonly error?: ErrorInfo | null;
+  /** What decide answered with: a number JavaScript's `number` does not hold comes as its digits, a `string`. */
   readonly results: R;
   /** On a saga's hop, the ids of the commands it derived. */
   readonly derived: readonly string[];
@@ -408,7 +409,8 @@ export interface Snapshot<S = unknown, A = AccessValues> {
   readonly firstOperator: Operator | null;
   /**
    * The schedules the aggregate keeps (decision D198): each rule, `{type,
-   * ...}`, by its key.
+   * ...}`, by its key. A state read (`StateClient`) gives its `epochMillis`
+   * or `millis` as its digits where a `number` does not hold it.
    */
   readonly schedules: Readonly<Record<string, ScheduleRule>>;
   readonly state: S;

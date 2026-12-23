@@ -12,7 +12,10 @@
  */
 
 import { type Manifest, newRequestId } from '@ahoo-wang/wow-client';
-import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
+import {
+  type ServiceRouteNumbers,
+  ServiceRoutes,
+} from '@ahoo-wang/wow-client/routes';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   jsonByteLength,
@@ -37,7 +40,14 @@ import {
   shownRequest,
 } from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
+import {
+  answerNumbers,
+  parameterIssue,
+  sentNumbers,
+  sentText,
+} from './exactNumbers.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
+import { readOptions } from './readOptions.js';
 import { redactToolValue } from './redact.js';
 import {
   failRoute,
@@ -65,6 +75,15 @@ import {
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
 
+/** Scalars as a URL writes them: `5` and `"5"` are one. */
+function asSent(
+  params: Readonly<Record<string, string | number | boolean>> = {},
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [name, String(value)]),
+  );
+}
+
 interface ValidatedRoute {
   readonly ok: true;
   readonly service: string;
@@ -73,6 +92,8 @@ interface ValidatedRoute {
   readonly pathParams?: Record<string, string | number | boolean>;
   readonly query?: Record<string, string | number | boolean>;
   readonly body?: ToolJsonObject;
+  /** Which text goes out as the number it spells, and which number comes back as its text. */
+  readonly numbers: ServiceRouteNumbers;
   readonly payloadFingerprint: string;
   readonly sent: Extract<ReturnType<typeof routeSent>, { ok: true }>;
 }
@@ -286,6 +307,39 @@ export function createWowServiceRouteTool(
       }
     }
 
+    for (const param of declared) {
+      const [record, label] =
+        param.in === 'path'
+          ? [pathParsed.record, 'pathParams']
+          : [queryParsed.record, 'query'];
+      const issue = parameterIssue(
+        record && ownValue(record, param.name),
+        param.schema,
+        manifest.$defs,
+        `${label}.${param.name}`,
+      );
+      if (issue)
+        return failRoute('validation_failed', issue, ROUTES_DISCOVER_HINT);
+    }
+    const given = ownValue(
+      serviceResolved.endpoint.routeNumbers ?? {},
+      `${found.context.name}.${found.route.name}`,
+    );
+    const request = sentNumbers(
+      body ?? {},
+      found.route.request,
+      manifest.$defs,
+      given?.request,
+    );
+    if (!request.ok) {
+      return failRoute(
+        'validation_failed',
+        request.issues.join(' '),
+        ROUTES_DISCOVER_HINT,
+        { issues: [...request.issues] },
+      );
+    }
+
     const sent = routeSent({
       context: found.context.name,
       name: found.route.name,
@@ -319,6 +373,12 @@ export function createWowServiceRouteTool(
       pathParams: pathParsed.record,
       query: queryParsed.record,
       body,
+      numbers: {
+        request: request.marks,
+        response:
+          given?.response ??
+          answerNumbers(found.route.response, manifest.$defs),
+      },
       payloadFingerprint,
       sent,
     };
@@ -457,9 +517,10 @@ export function createWowServiceRouteTool(
           ),
           {
             manifest: checked.manifest,
-            ...(endpoint.endpoint.routeNumbers === undefined
-              ? {}
-              : { textNumbers: endpoint.endpoint.routeNumbers }),
+            textNumbers: {
+              [`${checked.resolved.context.name}.${checked.resolved.route.name}`]:
+                checked.numbers,
+            },
           },
         );
         const call = async (requestId: string): Promise<ToolJsonObject> => {
@@ -473,7 +534,7 @@ export function createWowServiceRouteTool(
               ...(checked.query === undefined ? {} : { query: checked.query }),
               ...(checked.body === undefined ? {} : { body: checked.body }),
             },
-            { signal: ctx.signal, requestId },
+            { ...readOptions(ctx.signal), requestId },
           );
 
           const redacted =
@@ -516,9 +577,11 @@ export function createWowServiceRouteTool(
             conversation: ctx.conversationId,
             service: checked.service,
             route: checked.resolved.key,
-            pathParams: checked.pathParams,
-            query: checked.query,
-            body: checked.body,
+            pathParams: asSent(checked.pathParams),
+            query: asSent(checked.query),
+            body:
+              checked.body &&
+              sentText(checked.body, checked.numbers.request ?? {}),
           },
           signal: ctx.signal,
           call: async requestId => ({

@@ -481,14 +481,18 @@ class StateComparisonTest {
             // the comparison.
             val taken = mutableListOf<WeakReference<Any>>()
             val copying = object : NineXSnapshotSource by source {
-                override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
-                    source.takenSince(aggregate, from, after, limit)
-                        .map { snapshot ->
-                            snapshot.copy(state = snapshot.state.deepCopy()).also {
-                                taken += WeakReference(it)
-                                taken += WeakReference(it.state)
-                            }
-                        }
+                override fun takenSince(
+                    aggregate: NineXAggregate,
+                    from: Long,
+                    after: String?,
+                    limit: Int,
+                    excluded: Set<String>,
+                ) = source.takenSince(aggregate, from, after, limit, excluded).map { snapshot ->
+                    snapshot.copy(state = snapshot.state.deepCopy()).also {
+                        taken += WeakReference(it)
+                        taken += WeakReference(it.state)
+                    }
+                }
             }
             var heldAtRebuild: Int? = null
             val counting = object : EventLog by log {

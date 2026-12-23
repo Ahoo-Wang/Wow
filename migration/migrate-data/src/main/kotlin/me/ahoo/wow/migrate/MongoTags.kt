@@ -93,11 +93,7 @@ internal object MongoTags {
         val byEvent = LinkedHashMap<NineXEventType, MutableMap<String, TagValueStats>>()
         documents.forEach { document ->
             val id = document.get("_id", Document::class.java)
-            val type = NineXEventType(
-                id.getString("name"),
-                id.getString("revision") ?: NineXStream.DEFAULT_REVISION,
-            )
-            byEvent.getOrPut(type) { LinkedHashMap() }[id.getString("key")] = statsOf(document)
+            byEvent.getOrPut(id.eventType()) { LinkedHashMap() }[id.getString("key")] = statsOf(document)
         }
         return byEvent
     }

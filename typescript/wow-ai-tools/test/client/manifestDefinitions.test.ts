@@ -25,7 +25,7 @@ import { describe, expect, it } from 'vitest';
 import { createWowClientTools } from '../../src/client.js';
 import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
 import { schemaIssues } from '../../src/client/schemaIssues.js';
-import type { ToolJsonValue } from '../../src/core/contract.js';
+import type { ToolJsonObject, ToolJsonValue } from '../../src/core/contract.js';
 import { testFetcher } from '../fixtures/fetchStub.js';
 import written from '../fixtures/manifest-definitions.json';
 import { TEST_MANIFEST } from './fixtures.js';
@@ -458,7 +458,10 @@ describe("the dialect's keywords", () => {
       list: [reference],
       named: { name: reference },
     };
-    const schemas = KEYWORDS.filter(([, how]) => how !== 'value');
+    // A name is always text, so its schema is told by another test, below.
+    const schemas = KEYWORDS.filter(
+      ([keyword, how]) => how !== 'value' && keyword !== 'propertyNames',
+    );
     expect(Object.keys(wrong).sort()).toEqual(
       schemas.map(([keyword]) => keyword).sort(),
     );
@@ -471,6 +474,24 @@ describe("the dialect's keywords", () => {
         expect.stringContaining('has invalid type; expected string.'),
       ]);
     }
+  });
+
+  it('that say what a map is keyed by are read of each name', () => {
+    const counts = {
+      type: 'object',
+      propertyNames: { $ref: '#/$defs/depot' },
+      additionalProperties: { type: 'integer' },
+    };
+    const issues = (body: ToolJsonObject) =>
+      schemaIssues(
+        { counts: body },
+        { properties: { counts } },
+        { depot: { type: 'string', enum: ['A', 'B'] } },
+      );
+    expect(issues({ A: 1, B: 2 })).toEqual([]);
+    expect(issues({ A: 1, C: 2 })).toEqual([
+      'Field "counts.C{key}" must be one of: A, B.',
+    ]);
   });
 });
 

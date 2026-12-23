@@ -108,27 +108,30 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition?,
-    ): List<NineXStream> = streams.filter { it.aggregate == aggregate && it.createTime >= from }
+        excluded: Set<String>,
+    ): List<NineXStream> = held(aggregate, excluded).filter { it.createTime >= from }
         .filter { after == null || it.position > after }
         .filter { until == null || it.position <= until }
         .sortedWith(compareBy({ it.createTime }, { it.id }))
         .take(limit)
 
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> = emptyList()
+
     override fun changedSince(
         aggregate: NineXAggregate,
         from: Long,
-        excludes: (NineXAggregateId) -> Boolean,
-    ): Map<NineXAggregateId, NineXChange> = streams.filter { it.aggregate == aggregate && it.createTime >= from }
-        .groupBy { it.aggregateId }.filterKeys { !excludes(it) }.mapValues { (_, held) ->
+        excluded: Set<String>,
+    ): Map<NineXAggregateId, NineXChange> = held(aggregate, excluded).filter { it.createTime >= from }
+        .groupBy { it.aggregateId }.mapValues { (_, held) ->
             val latest = LatestStream(held.maxBy { it.version })
             NineXChange(held.minOf { it.version }, held.size.toLong(), latest)
         }
 
-    override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? =
-        streams.filter { it.aggregate == aggregate }.map { it.position }.maxWithOrNull(BY_COMMIT)
+    private fun held(aggregate: NineXAggregate, excluded: Set<String>): List<NineXStream> =
+        streams.filter { it.aggregate == aggregate && it.aggregateId.id !in excluded }
 
-    private val NineXStream.position: NineXPosition
-        get() = NineXPosition(createTime, id)
+    override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>): NineXPosition? =
+        held(aggregate, excluded).map { it.position }.maxWithOrNull(BY_COMMIT)
 
     private operator fun NineXPosition.compareTo(other: NineXPosition): Int = BY_COMMIT.compare(this, other)
 

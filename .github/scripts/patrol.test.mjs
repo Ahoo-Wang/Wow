@@ -201,6 +201,8 @@ test('the issue lists what the patrol reads, by number', () => {
       pull(18, { files: [file('.github/RULES.md')] }),
       pull(14, { files: [file('.github/file-size-ratchet.json')] }),
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
+      pull(19, { files: [file('.github/workflows/soak.yml')] }),
+      pull(20, { files: [file('core/runtime/build.gradle.kts')] }),
     ],
     issues: [
       { number: 21, title: 'Rule: AGENTS.md, a heavy command', open: true },
@@ -248,7 +250,14 @@ test('the issue lists what the patrol reads, by number', () => {
       '#4',
     ],
     'Breaking changes that touched no design page': ['#5'],
-    'Changes of a limit or an exception list': ['#7', '#8', '#14', '#15'],
+    'Changes of CI, a build, a limit or an exception list': [
+      '#7',
+      '#8',
+      '#14',
+      '#15',
+      '#19',
+      '#20',
+    ],
   });
   assert.match(body, /\n- #16: deep\n- #3: quick\n- #4: none\n/);
   // Each question waits for its answer, and nothing else says that it does:
@@ -261,7 +270,7 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^118 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^120 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',

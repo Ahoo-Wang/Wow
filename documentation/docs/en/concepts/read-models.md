@@ -29,7 +29,7 @@ A snapshot is derived, not a fact. The write side never needs to rebuild one: a 
 
 - **The state's structure changed in a way old snapshots cannot express**, for example an evolve function whose meaning changed, or a new field that must be computed from history: raise the aggregate's state revision. The new deployment rebuilds the stored snapshots from the log, in place and in the background. Adding an optional field needs no new revision.
 - **A few snapshots are wrong**: a system command rebuilds the snapshots of given aggregates.
-- **Snapshots move to another store**: the new store is filled from the start of the log, while the type's snapshot queries answer `rebuilding`.
+- **Snapshots move to a store that never held them** ([how](../operate/replay#a-new-snapshot-store)): the new store is filled from the start of the log, while the type's snapshot queries answer `rebuilding`.
 
 While a rebuild runs, queries keep answering, and their responses say that the data is being rebuilt.
 
@@ -47,7 +47,7 @@ Besides queries, a client can read one aggregate's state directly: the latest st
 
 ## Reading your own writes
 
-A command waits for its snapshot by default ([Waiting for outcomes](./waits)), so a query that follows sees the write. A read of one aggregate's state can also ask for a minimum version, the one a command result returned: the service catches a lagging snapshot up with the log, waits briefly if it must, and answers 409 `wow.query.min-version-not-reached` with the current version if the aggregate has still not reached it. Before an aggregate's first snapshot is written, a read of its state is answered from the log.
+A command waits for its snapshot by default ([Waiting for outcomes](./waits)), so a query that follows sees the write. A command that a service sends to another, through its command topic or to its internal port, returns at its commit instead, so a query that follows may not see the write yet. A read of one aggregate's state can also ask for a minimum version, the one a command result returned, whichever way the command went: the service catches a lagging snapshot up with the log, waits briefly if it must, and answers 409 `wow.query.min-version-not-reached` with the current version if the aggregate has still not reached it. Before an aggregate's first snapshot is written, a read of its state is answered from the log.
 
 ## Who sees what
 

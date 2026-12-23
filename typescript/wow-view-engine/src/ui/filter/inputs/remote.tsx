@@ -32,7 +32,7 @@ import {
   useComboboxAnchor,
 } from '../../components/combobox.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
-import type { DisplayContext } from '../../kit/display.js';
+import type { DisplayContext } from '../../../runtime/reading/display.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import { PillChips, PillChipsInput } from '../../kit/pills.js';

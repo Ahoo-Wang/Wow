@@ -152,6 +152,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
             after: NineXPosition?,
             limit: Int,
             until: NineXPosition?,
+            excluded: Set<String>,
         ): List<NineXStream> {
             pending.removeFirstOrNull()?.let {
                 nineX.add(it)
@@ -161,7 +162,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
                 nineX.add(late)
                 lateDelay = committedTo - late.createTime
             }
-            return nineX.committedSince(aggregate, from, after, limit, until)
+            return nineX.committedSince(aggregate, from, after, limit, until, excluded)
         }
     }
 

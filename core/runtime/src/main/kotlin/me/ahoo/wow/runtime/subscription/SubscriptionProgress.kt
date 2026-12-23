@@ -18,11 +18,12 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.transport.PartitionOffsets
 
 /**
  * How far the subscriptions of a [SubscriptionRuntime]'s [group] have come: in a partition this node runs, the
  * running worker's, else the checkpoint saved. Its runtime's `directory` names the subscriptions registered, and
- * `workers` gives those of its run, by subscription and partition; null while it is stopped.
+ * `running` gives its run; null while it is stopped.
  */
 internal class SubscriptionProgress(
     private val group: CheckpointGroup,
@@ -31,8 +32,11 @@ internal class SubscriptionProgress(
     private val ledger: FailureLedger,
     private val directory: Map<String, Subscription>,
     private val resolveName: (String) -> String? = { it.takeIf(directory::containsKey) },
-    private val workers: () -> Map<Pair<String, Int>, SubscriptionWorker>?,
+    private val running: () -> Running?,
 ) {
+    /** The workers of the run, by subscription and partition; null while the runtime is stopped. */
+    private fun workers(): Map<Pair<String, Int>, SubscriptionWorker>? = running()?.workers
+
     /**
      * Whether [subscription] is past [stream] for good: its progress in the stream's partition (the
      * running worker's watermark, else the saved checkpoint) is at or past the stream's position, and the stream's
@@ -97,6 +101,16 @@ internal class SubscriptionProgress(
     fun positions(): List<SubscriptionPosition> = workers()?.values?.map {
         SubscriptionPosition(it.subscription.name, it.partition, it.watermark, it.inFlight)
     }.orEmpty()
+
+    /** What each of [partitions] of the source holds now ([EntrySource.offsetsOf]): what the [positions] stand in. */
+    suspend fun offsets(partitions: Collection<Int>): Map<Int, PartitionOffsets> = source.offsetsOf(partitions)
+
+    /**
+     * The partitions the runtime's subscriptions cannot read, each a subscription in a partition this node runs whose
+     * reads fail, the last one included ([ReadFailures]); empty while the runtime is stopped.
+     */
+    fun failing(now: Long = System.nanoTime()): List<FailingPartition> =
+        running()?.partitions?.values?.flatMap { it.runner.failing(now) }.orEmpty()
 }
 
 /** Where a subscription stands with one stream ([SubscriptionProgress.handlingOf]). */

@@ -286,12 +286,14 @@ export function buildRecordInspect(options: {
   let paging: RecordInspectPaging | null = null;
   if (view) {
     if (view.paging.mode === 'paged') {
+      const total = view.paging.total ?? null;
       paging = {
         mode: 'paged',
         index: view.paging.index,
         size: view.paging.size,
-        total: view.paging.total ?? null,
-        exact: view.paging.exact ?? false,
+        total,
+        // The engine leaves `exact` out of a total that is: it writes `false` alone.
+        exact: total !== null && view.paging.exact !== false,
         pages: view.paging.pages ?? null,
         hasNext: view.paging.hasNext,
         reachable: view.paging.reachable ?? null,

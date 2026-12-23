@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.kafka
 
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.apache.kafka.clients.consumer.MockConsumer
@@ -21,8 +23,9 @@ import org.junit.jupiter.api.Test
 /** A Kafka topic's incarnation is the id its broker gave it (KIP-516), which the admin reads ([KafkaTopicAdmin.topicId]). */
 class KafkaIncarnationTest {
     @Test
-    fun `a source tells each topic's incarnation by the id it is given, and none without`(): Unit = runBlocking {
-        val told = KafkaPartitionedSource({ MockConsumer("earliest") }, topicIds = { "id-of-$it" })
+    fun `a source tells each topic's incarnation by the id its admin reads, and none without`(): Unit = runBlocking {
+        val admin = mockk<KafkaTopicAdmin> { coEvery { topicId(any()) } answers { "id-of-${firstArg<String>()}" } }
+        val told = KafkaPartitionedSource({ MockConsumer("earliest") }, admin = admin)
         told.incarnation("wow.sales.order.state").assert().isEqualTo("id-of-wow.sales.order.state")
         told.close()
 

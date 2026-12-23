@@ -15,6 +15,7 @@ import type { StateReadOptions } from '@ahoo-wang/wow-client';
 import type { TotalMode } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject, ToolSchemaObject } from '../core/contract.js';
 import { isPlainObject } from './descriptorValidation.js';
+import { readOptions } from './readOptions.js';
 import type { WowQueryMode } from './types.js';
 
 export const DEFAULT_PAGE_SIZE = 20;
@@ -101,7 +102,8 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
             'Alias of top-level includeState for mode="trace" (defaults to false).',
         },
       },
-      description: 'Optional state read or trace bounds.',
+      description:
+        'Optional state read or trace bounds: version, at or minVersion for mode="state" and "own_state"; fromVersion, toVersion and limit for mode="trace". An argument the mode does not read is refused.',
     },
     filter: {
       type: 'object',
@@ -132,6 +134,8 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
     pagination: {
       type: 'object',
       additionalProperties: false,
+      description:
+        'Pages of a model query: size for mode="list", "events", "paged" and "cursor", and as the limit of a "count"; index and totalMode for mode="paged"; cursor for mode="cursor".',
       properties: {
         index: { type: 'integer', minimum: 1 },
         size: { type: 'integer', minimum: 1, maximum: 100 },
@@ -147,23 +151,6 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
     },
   },
 };
-
-const VALID_STATE_OPTION_KEYS: ReadonlySet<string> = new Set([
-  'version',
-  'at',
-  'minVersion',
-  'fromVersion',
-  'toVersion',
-  'limit',
-  'includeState',
-]);
-
-const VALID_PAGINATION_KEYS: ReadonlySet<string> = new Set([
-  'index',
-  'size',
-  'cursor',
-  'totalMode',
-]);
 
 const STATE_OPTIONS_HINT =
   'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1), includeState (boolean).';
@@ -184,14 +171,6 @@ export function validateStateOptionsInput(
     return {
       ok: false,
       message: '"stateOptions" must be a JSON object.',
-      hint: STATE_OPTIONS_HINT,
-    };
-  }
-  const unknown = Object.keys(raw).filter(k => !VALID_STATE_OPTION_KEYS.has(k));
-  if (unknown.length > 0) {
-    return {
-      ok: false,
-      message: `Unsupported stateOptions property "${unknown.join('", "')}".`,
       hint: STATE_OPTIONS_HINT,
     };
   }
@@ -251,14 +230,6 @@ export function validatePaginationInput(
     return {
       ok: false,
       message: '"pagination" must be a JSON object.',
-      hint: PAGINATION_HINT,
-    };
-  }
-  const unknown = Object.keys(raw).filter(k => !VALID_PAGINATION_KEYS.has(k));
-  if (unknown.length > 0) {
-    return {
-      ok: false,
-      message: `Unsupported pagination property "${unknown.join('", "')}".`,
       hint: PAGINATION_HINT,
     };
   }
@@ -324,7 +295,8 @@ export function buildStateReadOptions(
       readonly options: StateReadOptions & { readonly ifNoneMatch?: undefined };
     }
   | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) return { ok: true, options: { signal } };
+  const read = readOptions(signal);
+  if (raw === undefined) return { ok: true, options: read };
   const hasVersion = typeof raw.version === 'number';
   const hasAt = typeof raw.at === 'string';
   const hasMinVersion = typeof raw.minVersion === 'number';
@@ -337,16 +309,16 @@ export function buildStateReadOptions(
     };
   }
   if (hasVersion) {
-    return { ok: true, options: { signal, version: raw.version as number } };
+    return { ok: true, options: { ...read, version: raw.version as number } };
   }
   if (hasAt) {
-    return { ok: true, options: { signal, at: raw.at as string } };
+    return { ok: true, options: { ...read, at: raw.at as string } };
   }
   if (hasMinVersion) {
     return {
       ok: true,
-      options: { signal, minVersion: raw.minVersion as number },
+      options: { ...read, minVersion: raw.minVersion as number },
     };
   }
-  return { ok: true, options: { signal } };
+  return { ok: true, options: read };
 }

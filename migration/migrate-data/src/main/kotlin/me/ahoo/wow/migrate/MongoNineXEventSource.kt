@@ -93,7 +93,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                     }
                     id = next
                 }
-                val tenant = document.getString(TENANT_ID).orEmpty()
+                val tenant = document.tenant()
                 if (!after.precedes(next, tenant)) {
                     tenants += tenant
                 }
@@ -105,10 +105,10 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
 
     /**
      * A page of the walk in one scan ([walk]): an id's streams arrive together, version 1 first, so each id ends
-     * where the next begins. Every stream the scan reads is its instance's, by its tenant: one that records none is
-     * the empty tenant's, as [streams] reads it, and an instance with no version-1 stream is read from its first
-     * stream, which the import refuses as a gap. A stream that does not parse leaves its instance incomplete: the
-     * import reads the rest with [streams], which fails on it as it always has.
+     * where the next begins. Every stream the scan reads is its instance's, by its tenant: one that records none,
+     * or none that is a text, is the empty tenant's, as [streams] reads it, and an instance with no version-1 stream is
+     * read from its first stream, which the import refuses as a gap. A stream that does not parse leaves its instance
+     * incomplete: the import reads the rest with [streams], which fails on it as it always has.
      *
      * One case passes streams over: a page that reaches [maxStreams] inside an id ends there, its instances of that id
      * incomplete, and the next page passes over the id's tenants up to the last one it listed. An instance of that id
@@ -165,7 +165,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                 run = Run(id)
             }
             val current = checkNotNull(run)
-            val tenant = document.getString(TENANT_ID).orEmpty()
+            val tenant = document.tenant()
             val first = (document.get(VERSION) as? Number)?.toDouble() == 1.0
             if (!after.precedes(id, tenant)) {
                 current.tenants.putIfAbsent(tenant, ArrayList())
@@ -179,7 +179,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             }
             if (tenant !in current.stalled) {
                 try {
-                    held += NineXStream.parse(toNode(document))
+                    held += document.toStream()
                     read++
                 } catch (_: MigrationException) {
                     current.stalled += tenant
@@ -310,9 +310,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         return NineXTags(
             applied = NineXTags.mergeApplied(appliedByEvent),
             events = facets.getList("events", Document::class.java).associate {
-                val id = it.get("_id", Document::class.java)
-                val revision = id.getString(EVENT_REVISION) ?: NineXStream.DEFAULT_REVISION
-                NineXEventType(id.getString("name"), revision) to (it.get("count") as Number).toLong()
+                it.get("_id", Document::class.java).eventType() to (it.get("count") as Number).toLong()
             },
             appliedByEvent = appliedByEvent,
         )
@@ -397,7 +395,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         Filters.and(
             Filters.eq(AGGREGATE_ID, id.id),
             // A stream that records no tenant is the empty tenant's, as the walk reads it.
-            if (id.tenantId.isEmpty()) Filters.`in`(TENANT_ID, "", null) else Filters.eq(TENANT_ID, id.tenantId),
+            if (id.tenantId.isEmpty()) NineXMongoFields.NO_TENANT else Filters.eq(TENANT_ID, id.tenantId),
             Filters.eq(CONTEXT_NAME, aggregate.context),
             // Not `$gte`, which matches numbers alone: a version that is none, or a fraction the walk stopped at, would
             // be left out without a word. The parse refuses it by name, and from the first one every stream is read.
@@ -413,34 +411,33 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition?,
-    ): List<NineXStream> {
-        val since = if (after == null) {
-            Filters.gte(CREATE_TIME, from)
-        } else {
-            Filters.or(
-                Filters.gt(CREATE_TIME, after.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, after.createTime), Filters.gt(ID, after.streamId)),
+        excluded: Set<String>,
+    ): List<NineXStream> = read(
+        aggregate,
+        Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), commitRange(from, after, until), butOf(excluded)),
+        Sorts.ascending(CREATE_TIME, ID),
+        limit,
+    )
+
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> {
+        val filter = Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), UNPLACED, butOf(excluded))
+        // In no order: with one, the store would read the whole of an index for it.
+        val streams = read(aggregate, filter, Filters.empty(), limit + 1)
+        if (streams.size > limit) {
+            throw MigrationException(
+                "More than $limit 9.x streams of $aggregate, 9.x stream ${streams.minOf { it.id }} among them, record a " +
+                    "$CREATE_TIME that is no number or an $ID that is no text, as 9.x writes them: correct them in the " +
+                    "9.x store, or read them all with a pageSize above their number.",
             )
         }
-        val upTo = until?.let {
-            Filters.or(
-                Filters.lt(CREATE_TIME, it.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.lte(ID, it.streamId)),
-            )
-        }
-        return read(
-            aggregate,
-            Filters.and(listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), since, upTo)),
-            Sorts.ascending(CREATE_TIME, ID),
-            limit,
-        )
+        return streams
     }
 
-    override fun changedSince(aggregate: NineXAggregate, from: Long, excludes: (NineXAggregateId) -> Boolean) =
-        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excludes)
+    override fun changedSince(aggregate: NineXAggregate, from: Long, excluded: Set<String>) =
+        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excluded)
 
-    override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? = collectionOf(aggregate)
-        .find(Filters.eq(CONTEXT_NAME, aggregate.context))
+    override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>) = collectionOf(aggregate)
+        .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), PLACED, butOf(excluded)))
         .sort(Sorts.descending(CREATE_TIME, ID))
         .projection(Projections.include(CREATE_TIME))
         .limit(1)
@@ -456,7 +453,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             )
         )
         .projection(Document(TENANT_ID, 1))
-        .map { it.getString(TENANT_ID).orEmpty() }
+        .map { it.tenant() }
         .toList()
         .distinct()
         .sorted()
@@ -481,7 +478,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                 while (cursor.hasNext()) {
                     val doc = cursor.next()
                     val aggregateId = doc.getString(AGGREGATE_ID)
-                    byId.getOrPut(aggregateId) { HashSet() } += doc.getString(TENANT_ID).orEmpty()
+                    byId.getOrPut(aggregateId) { HashSet() } += doc.tenant()
                 }
             }
         return distinct.associateWith { id -> byId[id]?.sorted().orEmpty() }
@@ -513,8 +510,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         ).associate { group ->
             val key = group.get("_id", Document::class.java)
             NineXInstanceOwner(
-                NineXAggregateId(key.getString("id"), key.getString("tenant").orEmpty()),
-                key.getString("owner"),
+                NineXAggregateId(key.getString("id"), key.tenant("tenant")),
+                key.textOrNull("owner").orEmpty(),
             ) to (group.get("count") as Number).toLong()
         }
     }
@@ -536,7 +533,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             ),
         ).mapTo(HashSet()) { group ->
             val key = group.get("_id", Document::class.java)
-            NineXAggregateId(key.getString("id"), key.getString("tenant").orEmpty())
+            NineXAggregateId(key.getString("id"), key.tenant("tenant"))
         }
 
     override fun instancesOutsideTenant(aggregate: NineXAggregate, tenant: String): Map<NineXAggregateId, Long> =
@@ -547,7 +544,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                         Filters.eq(CONTEXT_NAME, aggregate.context),
                         Filters.eq(AGGREGATE_NAME, aggregate.name),
                         Filters.ne(TENANT_ID, tenant),
-                        Filters.regex(TENANT_ID, "\\S"),
+                        NineXMongoFields.A_TENANT,
                     ),
                 ),
                 Document(
@@ -575,7 +572,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
     }
 
     private fun read(aggregate: NineXAggregate, filter: Bson, sort: Bson, limit: Int): List<NineXStream> =
-        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { NineXStream.parse(toNode(it)) }.toList()
+        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { it.toStream() }.toList()
 
     private fun collectionOf(aggregate: NineXAggregate): MongoCollection<Document> =
         database.getCollection(aggregate.name + SUFFIX)

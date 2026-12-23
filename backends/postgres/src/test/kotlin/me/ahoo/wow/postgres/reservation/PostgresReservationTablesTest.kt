@@ -19,6 +19,7 @@ import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
@@ -57,6 +58,23 @@ class PostgresReservationTablesTest {
         }
         tables.takeOver.assert().contains("holds = jsonb_build_array(?::jsonb)")
         tables.renew.assert().contains("h || incoming.hold", "ELSE h", "held.holds || jsonb_build_array(incoming.hold)")
+    }
+
+    @Test
+    fun `a confirm that loses every attempt fails, telling the scope and the owner but not the key`() {
+        val noRows: ResultSet = mockk(relaxed = true) { every { next() } returns false }
+        val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns noRows }
+        val connection: Connection = mockk(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(any<String>()) } returns statement
+        }
+        val dataSource: DataSource = mockk { every { this@mockk.connection } returns connection }
+        val store = PostgresReservationStore(dataSource, dispatcher = Dispatchers.Unconfined, ddl = Ddl.NONE)
+        val digest = scope.digestOf("alice")
+
+        assertThrownBy<IllegalStateException> { runBlocking { store.confirm(scope, digest, owner1, 1) } }
+            .hasMessage("Confirming a key in $scope for $owner1 kept racing other writers.")
+            .hasMessageNotContaining(digest)
     }
 
     @Test
@@ -103,12 +121,18 @@ class PostgresReservationTablesTest {
             dispatcher = Dispatchers.Unconfined,
             ddl = Ddl.NONE,
         )
-        val expired = Reservation.of(scope, "alice", owner1, 9_000L, listOf(ReservationHold.of(attempt1, 9_000L)))
+        val expired = Reservation.of(
+            scope,
+            scope.digestOf("alice"),
+            owner1,
+            9_000L,
+            listOf(ReservationHold.of(attempt1, 9_000L))
+        )
 
-        val taken = store.takeOver(scope, "alice", owner2, attempt2, 30.seconds, expired)
+        val taken = store.takeOver(scope, scope.digestOf("alice"), owner2, attempt2, 30.seconds, expired)
         taken!!.owner.assert().isEqualTo(owner2)
 
-        val renewed = store.takeOver(scope, "alice", owner1, attempt1, 30.seconds, expired)
+        val renewed = store.takeOver(scope, scope.digestOf("alice"), owner1, attempt1, 30.seconds, expired)
         renewed!!.owner.assert().isEqualTo(owner1)
         renewed.holds.single().attempt.assert().isEqualTo(attempt1)
 
