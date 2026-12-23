@@ -96,7 +96,8 @@ internal fun Comparison.compareAlternatives(
     // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
     // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
-        schemas.Comparison(direction, commandBody, comparing.toMutableSet()).also { it.compare(at, old, new, null) }
+        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision)
+            .also { it.compare(at, old, new, null) }
     }
     val trial = { at: String, old: Any?, new: Any? ->
         attempt(at, old, new).takeIf { trial -> trial.changes.all { it.kind == ChangeKind.ADDITIVE } }

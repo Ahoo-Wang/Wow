@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
+import me.ahoo.wow.manifest.tools.compat.snapshotsStay
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -116,7 +117,7 @@ class ComputedPropertyCompatibilityTest {
             )
         changes(BASELINE, current).assert().containsExactlyInAnyOrder(
             "ADDITIVE $CART.commands[AddItem].schema.key: optional field added",
-            "ADDITIVE $CART.state.count: optional field added",
+            "ADDITIVE $CART.state.count: optional field added: ${snapshotsStay(2)}",
         )
     }
 

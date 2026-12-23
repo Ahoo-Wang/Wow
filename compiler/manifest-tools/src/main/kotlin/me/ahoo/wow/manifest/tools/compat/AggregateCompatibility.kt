@@ -112,7 +112,8 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
  * snapshots from the log, not what the readers were built against. A lowered revision breaks. A constraint counts
  * for the readers alone, as no stored snapshot is checked against one. No state change leaves history unreadable: a
  * snapshot is a cache, and one that no longer reads is dropped and the state replayed from the log (#8431), so what
- * the comparison of stored records finds unreadable is breaking here.
+ * the comparison of stored records finds unreadable is breaking here. Snapshots are written again for a raised revision
+ * alone, so a field that is never null, added without one, says that they stay without it (#10332).
  */
 private fun Changes.compareState(
     path: String,
@@ -120,15 +121,17 @@ private fun Changes.compareState(
     current: AggregateManifest,
     exposure: Exposure
 ) {
+    val old = baseline.snapshot.stateRevision
+    val new = current.snapshot.stateRevision
+    val stay = old == new && baseline.snapshot.enabled && current.snapshot.enabled
     val schemaChanges = schemas.compare(
         "$path.state",
         baseline.state.schema,
         current.state.schema,
         queryRoot = true,
         direction = SchemaDirection.STORED,
+        rewriteRevision = (new + 1).takeIf { stay },
     ).map { if (it.kind == ChangeKind.UNREADABLE) it.copy(kind = ChangeKind.BREAKING) else it }
-    val old = baseline.snapshot.stateRevision
-    val new = current.snapshot.stateRevision
     val readers = exposure.state.joinToString(" and ")
     when {
         new < old -> {
@@ -163,6 +166,14 @@ private fun Changes.compareState(
     }
     readerBreaks("$path.state", baseline.state.schema, current.state.schema, schemaChanges, exposure.state)
 }
+
+/** What a state's field that is never null leaves behind, added without a new state revision: [BaselineGate] warns. */
+internal const val SNAPSHOTS_STAY = "stored snapshots stay without it"
+
+/** [SNAPSHOTS_STAY], for how long, what a query makes of them, and the [stateRevision] to write to have them rewritten. */
+internal fun snapshotsStay(stateRevision: Int): String =
+    "$SNAPSHOTS_STAY until their aggregates commit again, and a query on it leaves those aggregates out; to have the " +
+        "snapshots written again, raise @AggregateRoot(stateRevision = $stateRevision)"
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
 internal fun String.isUnder(ancestor: String): Boolean =
