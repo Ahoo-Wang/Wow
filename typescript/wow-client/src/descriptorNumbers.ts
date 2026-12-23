@@ -171,10 +171,7 @@ function commitOf(described: TextNumbers | undefined): TextNumbers {
   const event = events?.['*'];
   return {
     ...commit,
-    events: {
-      ...events,
-      ...eventNumbers(event === undefined ? {} : { '*': event }),
-    },
+    events: eventNumbers(event === undefined ? {} : { '*': event }),
   };
 }
 

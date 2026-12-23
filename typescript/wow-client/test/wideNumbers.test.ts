@@ -379,14 +379,17 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
 
   it('leaves the rest of a type that has no marks to its descriptor', async () => {
     const [type] = TYPES;
-    const describing = (model: 'snapshot' | 'events', path: string) => ({
+    const describing = (
+      model: 'snapshot' | 'events',
+      ...paths: readonly string[]
+    ) => ({
       ...DESCRIPTOR[model],
-      fields: [field(path)] as unknown as QueryModelDescriptor['fields'],
+      fields: paths.map(field) as unknown as QueryModelDescriptor['fields'],
     });
     stubFetch(
       json(
         page(
-          `{"state":{"no":${WIDE}},"events":[{"name":"c.a.Named","body":{"no":${WIDE}}},${SET}]}`,
+          `{"state":{"no":${WIDE}},"access":{"level":${WIDE}},"events":[{"name":"c.a.Named","body":{"no":${WIDE}}},${SET}]}`,
         ),
       ),
     );
@@ -398,11 +401,12 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
     );
     expect(state).toEqual({ no: WIDE });
     const commits = new EventQueryClient(type, client());
-    const { events } = await first(
+    const { access, events } = await first(
       commits
-        .withDescriptor(describing('events', 'events.body.no'))
+        .withDescriptor(describing('events', 'events.body.no', 'access.level'))
         .list(matchAll),
     );
+    expect(access).toEqual({ level: WIDE });
     expect(events[0]!.body).toEqual({ no: WIDE });
     expect(events[1]!.body).toMatchObject(SET_BODY);
   });
