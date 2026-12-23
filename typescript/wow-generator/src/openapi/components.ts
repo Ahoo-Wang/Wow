@@ -128,7 +128,10 @@ function resolveComponent<T>(
     current = namesComponent(followed, prefix)
       ? components?.[extractComponentKey(followed)]
       : undefined;
-    if (!current && kind) throw unsupportedReference(followed, kind, prefix);
+    // A component whose key YAML leaves empty is null: found, and empty.
+    if (current === undefined && kind) {
+      throw unsupportedReference(followed, kind, prefix);
+    }
   }
   return current;
 }

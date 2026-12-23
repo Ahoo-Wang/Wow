@@ -281,15 +281,17 @@ class ApiClientAnalysis {
    * `text/*`, or anything else.
    */
   private body(operation: Operation, used: Set<string>): BodyModel | undefined {
-    if (!operation.requestBody) {
-      return undefined;
-    }
-    const requestBody: RequestBody = isReference(operation.requestBody)
+    const requestBody: RequestBody | undefined = isReference(
+      operation.requestBody,
+    )
       ? extractRequestBody(
           operation.requestBody,
           this.document.components ?? {},
         )
       : operation.requestBody;
+    if (!requestBody) {
+      return undefined;
+    }
     const required = requestBody.required === true;
     const content = requestBody.content ?? {};
     const json = findContentSchema(
@@ -393,6 +395,7 @@ class ApiClientAnalysis {
         continue;
       }
       for (const tagName of operationTags) {
+        refuseReference(tagName, 'tag');
         if (!operations.has(tagName)) {
           operations.set(tagName, new Set());
         }
@@ -416,7 +419,10 @@ class ApiClientAnalysis {
       });
     }
     refuseReference(this.document.openAPI.tags, 'tags');
-    this.document.openAPI.tags?.forEach(tag => tags.set(tag.name, tag));
+    this.document.openAPI.tags?.forEach(tag => {
+      refuseReference(tag, 'tag');
+      tags.set(tag.name, tag);
+    });
     return tags;
   }
 }

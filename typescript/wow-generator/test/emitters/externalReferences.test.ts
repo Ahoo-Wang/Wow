@@ -167,6 +167,8 @@ describe.each<[string, string, (reference: Reference) => object]>([
   ],
   ['tags', 'the tags of an operation', tags => get({ tags })],
   ['tags', 'the tags of the document', tags => ({ ...get({}), tags })],
+  ['tag', 'a tag of an operation', tag => get({ tags: ['Items', tag] })],
+  ['tag', 'a tag of the document', tag => ({ ...get({}), tags: [tag] })],
   [
     'parameters',
     'the parameters of a path',
@@ -235,7 +237,11 @@ describe('a reference in a part the generator does not read', () => {
           '/items/{id}': {
             parameters: [foreign],
             get: { responses: { '200': foreign } },
-            put: { tags: ['Items'], responses: {}, parameters: [foreign] },
+            put: {
+              tags: ['Items', foreign],
+              responses: {},
+              parameters: [foreign],
+            },
           },
         },
       }),
@@ -273,6 +279,60 @@ describe('a reference in a part the generator does not read', () => {
     expect(model.apiClients[0].methods[0].body?.content).toEqual({ kind });
   });
 });
+
+describe('an empty key, which YAML reads as null', () => {
+  const id = { in: 'path', name: 'id', schema: { type: 'string' } };
+  const empty = (section: string) => ({ $ref: `#/components/${section}/None` });
+
+  it.each<[string, object, string[]]>([
+    ['the parameters of an operation', get({ parameters: null }), []],
+    ['the parameters of a path', get({}, { parameters: null }), []],
+    [
+      'the parameters of an operation below those of its path',
+      get({ parameters: null }, { parameters: [id] }),
+      ['id'],
+    ],
+    [
+      'a component response',
+      {
+        ...get({ responses: { '200': empty('responses') } }),
+        components: { responses: { None: null } },
+      },
+      [],
+    ],
+    [
+      'a component request body',
+      {
+        ...get({ requestBody: empty('requestBodies') }),
+        components: { requestBodies: { None: null } },
+      },
+      [],
+    ],
+  ])('holds nothing, and the method is generated: %s', (_, document, names) => {
+    const { model } = generating(document as Partial<OpenAPI>)();
+    const [method] = model.apiClients[0].methods;
+    expect(method.parameters.map(({ name }) => name)).toEqual(names);
+    expect(method.body).toBeUndefined();
+    expect(method.returns).toEqual({ kind: 'response' });
+  });
+});
+
+it.each(['properties', 'allOf'])(
+  'does not take %s inside a schema for a reference',
+  keyword => {
+    const schema = { type: 'object', [keyword]: foreign };
+    const json = (type: object) => ({ 'application/json': { schema: type } });
+    for (const document of [
+      ok(json(schema)),
+      post(json(schema)),
+      post(json({ $ref: '#/components/schemas/Item' })),
+    ]) {
+      expect(
+        generated({ ...document, components: { schemas: { Item: schema } } }),
+      ).toEqual({ methods: ['item'], warnings: [] });
+    }
+  },
+);
 
 describe('a component whose key the reference writes escaped', () => {
   it.each([

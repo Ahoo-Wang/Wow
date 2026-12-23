@@ -191,9 +191,10 @@ export function extractParameters(
   { operation, sharedParameters }: OperationEndpoint,
   components: Components,
 ): Parameter[] {
-  const resolve = (parameters: (Parameter | Reference)[] = []) => {
+  const resolve = (parameters?: (Parameter | Reference)[] | null) => {
     refuseReference(parameters, 'parameters');
-    return parameters.map(parameter =>
+    // YAML reads an empty key as null.
+    return (parameters ?? []).map(parameter =>
       isReference(parameter)
         ? extractParameter(parameter, components)
         : parameter,

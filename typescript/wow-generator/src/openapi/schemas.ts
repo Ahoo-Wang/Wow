@@ -326,7 +326,7 @@ function bodyFields(
         writeOnly.add(name);
       }
     }
-    current.allOf?.forEach(walk);
+    if (isAllOf(current)) current.allOf.forEach(walk);
   };
   walk(schema);
   return admitsNull ? undefined : { declared, required, readOnly, writeOnly };
