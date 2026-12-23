@@ -134,6 +134,8 @@ interface Pressed {
   panel: DashboardViewPanel;
   index: number;
   groups: DrilledGroup[];
+  /** The fields of the panel's view, which name the groups. */
+  fields: DataViewRuntime['fields'];
 }
 
 /**
@@ -403,10 +405,7 @@ export class PanelPresses {
       else if ('dimension' in source) untaken.add(source.dimension);
     }
     const lost = this.host.leftBehind(click, filters);
-    if (untaken.size > 0) {
-      const fields = this.host.child(pressed.panel.id)?.fields ?? [];
-      lost.unshift(labelsOf([...untaken], fields));
-    }
+    if (untaken.size > 0) lost.unshift(labelsOf([...untaken], pressed.fields));
     if (lost.length > 0) return { refused: notCarried(at, lost.join(', ')) };
     return {
       to: {
@@ -478,7 +477,7 @@ export class PanelPresses {
       timeZone: child.environment.timeZone,
       labelOf: (remote, id) => child.labels.text(remote, id),
     });
-    return groups ? { ...found, groups } : null;
+    return groups ? { ...found, groups, fields: child.fields } : null;
   }
 
   /** The group's value in the filter's shape, or `null` for none. */
