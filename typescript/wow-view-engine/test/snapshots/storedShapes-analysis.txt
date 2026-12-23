@@ -712,6 +712,76 @@ sort.0.alias a object @ addToDashboard: saved with 1 panel
 sort.0.alias a object @ changeAudience: saved shared
 sort.0.alias a object @ copyPanelView: refused dashboard.panel.not-referenced
 sort.0.alias a object @ saveOwnedView: refused view.config.invalid
+sort.0.direction a string @ open: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a string @ open, aliased: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a string @ adoptSaved: query success; issues analysis.sort.direction-invalid
+sort.0.direction a string @ adoptSaved, aliased: query success; issues analysis.sort.direction-invalid
+sort.0.direction a string @ panel: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ panel, aliased: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ panel, time grouping: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ owned: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ owned, aliased: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ owned, time grouping: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a string @ addToDashboard: saved with 1 panel
+sort.0.direction a string @ changeAudience: saved shared
+sort.0.direction a string @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a string @ saveOwnedView: refused view.config.invalid
+sort.0.direction a number @ open: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a number @ open, aliased: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a number @ adoptSaved: query success; issues analysis.sort.direction-invalid
+sort.0.direction a number @ adoptSaved, aliased: query success; issues analysis.sort.direction-invalid
+sort.0.direction a number @ panel: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ panel, aliased: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ panel, time grouping: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ owned: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ owned, aliased: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ owned, time grouping: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a number @ addToDashboard: saved with 1 panel
+sort.0.direction a number @ changeAudience: saved shared
+sort.0.direction a number @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a number @ saveOwnedView: refused view.config.invalid
+sort.0.direction a null @ open: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a null @ open, aliased: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a null @ adoptSaved: query success; issues analysis.sort.direction-invalid
+sort.0.direction a null @ adoptSaved, aliased: query success; issues analysis.sort.direction-invalid
+sort.0.direction a null @ panel: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ panel, aliased: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ panel, time grouping: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ owned: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ owned, aliased: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ owned, time grouping: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a null @ addToDashboard: saved with 1 panel
+sort.0.direction a null @ changeAudience: saved shared
+sort.0.direction a null @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a null @ saveOwnedView: refused view.config.invalid
+sort.0.direction a array @ open: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a array @ open, aliased: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a array @ adoptSaved: query success; issues analysis.sort.direction-invalid
+sort.0.direction a array @ adoptSaved, aliased: query success; issues analysis.sort.direction-invalid
+sort.0.direction a array @ panel: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ panel, aliased: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ panel, time grouping: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ owned: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ owned, aliased: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ owned, time grouping: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a array @ addToDashboard: saved with 1 panel
+sort.0.direction a array @ changeAudience: saved shared
+sort.0.direction a array @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a array @ saveOwnedView: refused view.config.invalid
+sort.0.direction a object @ open: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a object @ open, aliased: query idle; issues analysis.sort.direction-invalid
+sort.0.direction a object @ adoptSaved: query success; issues analysis.sort.direction-invalid
+sort.0.direction a object @ adoptSaved, aliased: query success; issues analysis.sort.direction-invalid
+sort.0.direction a object @ panel: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ panel, aliased: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ panel, time grouping: board none; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ owned: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ owned, aliased: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ owned, time grouping: board analysis.sort.direction-invalid; panel analysis.sort.direction-invalid; no child
+sort.0.direction a object @ addToDashboard: saved with 1 panel
+sort.0.direction a object @ changeAudience: saved shared
+sort.0.direction a object @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a object @ saveOwnedView: refused view.config.invalid
 groups a string @ open: query idle; issues analysis.config.malformed
 groups a string @ open, aliased: query idle; issues analysis.config.malformed
 groups a string @ adoptSaved: query success; issues analysis.config.malformed

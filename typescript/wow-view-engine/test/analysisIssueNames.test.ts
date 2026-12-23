@@ -125,6 +125,14 @@ const CASES: {
     zh: '排序已经按「记录数」排过了。',
   },
   {
+    code: 'analysis.sort.direction-invalid',
+    config: config({
+      sort: [{ alias: 'm_n', direction: 'descending' as SortDirection }],
+    }),
+    en: 'The sort on Record count reads neither ascending nor descending.',
+    zh: '「记录数」的排序方向既不是升序也不是降序。',
+  },
+  {
     code: 'analysis.group.unsupported',
     config: config({
       groups: [

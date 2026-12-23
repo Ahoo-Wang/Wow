@@ -292,6 +292,32 @@ describe('validateAnalysis', () => {
     ).toEqual(['analysis.alias.invalid']);
   });
 
+  // `descending` is no `desc`: read as ascending, a top 10 is the ten smallest.
+  it.each(['descending', 'DESC', undefined])(
+    'refuses a sort whose direction is %s, neither way it knows',
+    direction => {
+      expect(
+        validateAnalysis(
+          definition(),
+          config({
+            sort: [
+              { alias: 'wh', direction: SortDirection.ASC },
+              { alias: 'orders', direction: direction as SortDirection },
+            ],
+          }),
+          builtinFieldKindRegistry,
+        ),
+      ).toEqual([
+        {
+          code: 'analysis.sort.direction-invalid',
+          severity: 'error',
+          path: ['sort', 1, 'direction'],
+          params: { alias: 'orders', direction: String(direction) },
+        },
+      ]);
+    },
+  );
+
   it('refuses the same alias sorted twice', () => {
     expect(
       check({
