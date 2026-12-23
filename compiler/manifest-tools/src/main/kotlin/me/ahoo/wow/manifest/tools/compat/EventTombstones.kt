@@ -19,13 +19,13 @@ import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
+import me.ahoo.wow.manifest.tools.compat.StoredPlaces.isObject
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
-import me.ahoo.wow.manifest.tools.compat.StoredPlaces.isObject
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
@@ -340,8 +340,6 @@ internal object EventTombstones {
         val removed = TombstoneAlternatives.placed(key)
         return live.filterKeys { removed.agrees(places.getValue(it)) }.values.toList()
     }
-
-    /** A live property's [schema], and the path [at] which the comparison of two bodies reports it. */
 
     /** [segment] after [prefix], a property's name or an alternative's segment joined by a dot; none for an empty one. */
     fun join(prefix: String, segment: String): String = when {

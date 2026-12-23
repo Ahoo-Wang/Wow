@@ -75,7 +75,8 @@ internal object BaselineGate {
                     "Keep the contract (keep the field optional, keep a renamed command's old name as an alias and " +
                     "an event's name, add a new event beside the old one); a break needs the service's next major " +
                     "version, then run $update.\n"
-            }.orEmpty() + unreadableText("The Manifest of $owner has", result.unreadable, update)
+            }.orEmpty() + lostText("The Manifest of $owner has", result.unreadable) +
+                unreadableText("The Manifest of $owner has", result.unreadable, update)
         }
         if (differences != null) {
             error(
@@ -161,13 +162,15 @@ internal object BaselineGate {
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
         val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
-        val refusedUnreadable = unreadable.takeUnless { discardHistory }.orEmpty()
+        // A field an event's class no longer reads is the class's to give up, by its name (#10338).
+        val refusedUnreadable = unreadable.filter { it.lostField || !discardHistory }
         check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
             refusedWithin.takeIf { it.isNotEmpty() }?.let {
                 breaks("$owner refuses to record", it, existing?.line, version) +
                     "Keep the contract, raise the service's major version, or, for a pre-release, record it with " +
                     "-P$ALLOW_BREAKING.\n"
-            }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
+            }.orEmpty() + lostText("$owner refuses to record", refusedUnreadable) +
+                unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
         val carried = carried(existing, replacedUnreadable)
         val recorded = recordedBase.copy(
@@ -264,15 +267,27 @@ internal object BaselineGate {
     }
 
     /**
-     * The failure's lines of the [unreadable] changes, none for none: each names what keeps the history readable, and
+     * The failure's lines of the fields among the [unreadable] changes that stored events hold and no class reads any
+     * more, none for none: each names its ways out. No flag is one of them: a class says what becomes of a field.
+     */
+    private fun lostText(lead: String, unreadable: List<ManifestChange>): String {
+        val lost = unreadable.filter { it.lostField }
+        if (lost.isEmpty()) return ""
+        return "$lead ${lost.size} field(s) of its stored events that no class reads any more, which no version " +
+            "allows:\n" + lost.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+    }
+
+    /**
+     * The failure's lines of the other [unreadable] changes, none for none: each names what keeps the history readable, and
      * the lead says no version allows them. [update], the task that records them, is named with [DISCARD_HISTORY] for
      * a service that gives that history up; the refusal of the update itself names the flag alone.
      */
     private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
-        if (unreadable.isEmpty()) return ""
+        val changes = unreadable.filterNot { it.lostField }
+        if (changes.isEmpty()) return ""
         val record = if (update == null) "record it with -P$DISCARD_HISTORY" else "run $update with -P$DISCARD_HISTORY"
-        return "$lead ${unreadable.size} change(s) that leave the service's own stored history unreadable, which no " +
-            "version allows:\n" + unreadable.joinToString("") { "  - ${it.path}: ${it.description}\n" } +
+        return "$lead ${changes.size} change(s) that leave the service's own stored history unreadable, which no " +
+            "version allows:\n" + changes.joinToString("") { "  - ${it.path}: ${it.description}\n" } +
             "Keep the history readable: retire an event the aggregate no longer has, keep a former name as an @Alias, " +
             "raise an event's @Revision with an @Upgrade instead of changing it in place, keep an aggregate's and a " +
             "context's name. Only if this history is given up (no store holds it, as for a service never deployed, or " +

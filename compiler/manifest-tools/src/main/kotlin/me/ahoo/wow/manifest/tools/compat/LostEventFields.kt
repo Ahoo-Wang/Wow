@@ -89,13 +89,14 @@ private sealed class Lost(field: String) {
         /** The annotation that gives up every field [all] say the class lost, beside those it gives up already. */
         private fun givingUp(all: List<Lost>): String {
             val siblings = all.filterIsInstance<Field>().filter { it.place.type == place.type }
-            val names = (place.givenUp + siblings.map { it.name }).distinct().sorted().joinToString { "\"$it\"" }
+            val (computed, gone) = (place.givenUp + siblings.map { it.name }).distinct().sorted()
+                .partition { it in place.place.properties }
             // Without allowGetters a computed property the class gives up is not written either.
-            val computes = siblings.any { it.computed } || place.givenUp.any { it in place.place.properties }
-            return if (computes) {
-                "@JsonIgnoreProperties(value = [$names], allowGetters = true)"
-            } else {
+            val names = (computed + gone).joinToString { "\"$it\"" }
+            return if (computed.isEmpty()) {
                 "@JsonIgnoreProperties($names)"
+            } else {
+                "@JsonIgnoreProperties(value = [$names], allowGetters = true)"
             }
         }
     }
