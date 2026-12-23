@@ -141,12 +141,13 @@ useRecordKanban(runtime): RecordKanbanController
 看板视图（D83）那一半，与 `useRecordTable` 并排用：卡片、行、状态、详情与行动作照旧读表格控制器，这里只有栏。分开是因为表格控制器是宿主可以手写的形状（`RecordTable` 收它），给它加必填成员就是破坏；看板视图是新的，它的控制器也是新的。
 
 - `lanes`——跑过的那份结果的栏（`RecordLaneView`：`id`、`value`、`label`、`tone`、`rows`、`total`、`hasNext`、`summaries`）；结果不是看板视图时为空数组。`rows` 是这一栏的行，按 `table.rows` 里的同一批对象，所以勾选、详情、行动作认的是同一行；
+- `folded`——那份结果有没有栏收起（它带着 `runtime.kanban.lanes-folded`）；读结果，不读草稿，按了布局切换还没跑时说的仍是屏上那一份；
 - `loadingLane`——正在「加载更多」的那一栏的 id，没有为 `null`：`loadLane` 记下它，结果换了或查询不再是安静的那一次就清掉，所以栏底的按钮只在这一栏上转；
 - `loadLane(id)`——交给 `runtime.loadLane`；
 - `spec`／`setKanban(patch)`——草稿里看板视图那一半与改它的命令，一次 `edit` 加至多一次 `apply`，跑不跑与 `setCard` 同一条规矩（`pendingBesides`）；
 - `laneFields`——可作分栏字段的字段（带 `options` 的 `enum`），设置面板列它们；`laneOptions`——草稿分栏字段的全部选项（含收起的），设置面板逐栏开关它们；`maxLanes` 是 `MAX_KANBAN_LANES`。
 
-`useRecordTable().setLayout('kanban')` 在草稿没有 `kanban` 时顺带写上默认的那一份（第一个可作分栏字段的字段，前 `MAX_KANBAN_LANES` 栏），并且总是跑（切进看板视图是另一组问题）；它的每页条数梯子与表格同一套（`pageSizes`），每栏那么多张。（见 test/useRecordKanban.test.tsx）
+`useRecordTable().setLayout('kanban')` 在草稿没有 `kanban` 时顺带写上默认的那一份（第一个可作分栏字段的字段，前 `MAX_KANBAN_LANES` 栏），没有别的待应用修改时当场跑（切进看板视图是另一组问题，不像表格与卡片之间只换画法）；它的每页条数梯子与表格同一套（`pageSizes`），每栏那么多张。（见 test/useRecordKanban.test.tsx）
 
 ## useRecordDetail
 

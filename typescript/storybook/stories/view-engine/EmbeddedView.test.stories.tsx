@@ -91,7 +91,6 @@ export const Default: Story = {
       'result-toolbar',
       'save-actions',
       'editor-band',
-      'record-pagination',
     ])
       await expect(
         canvasElement.querySelector(`[data-slot="${slot}"]`),

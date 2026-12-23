@@ -3419,6 +3419,7 @@ export interface RecordGlobalActionContext {
 
 // @public
 export interface RecordKanbanController {
+    folded: boolean;
     laneFields: readonly FieldDefinition[];
     laneOptions: readonly FieldOption[];
     lanes: readonly RecordLaneView[];
