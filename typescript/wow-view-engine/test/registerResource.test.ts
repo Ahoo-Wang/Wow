@@ -588,6 +588,7 @@ describe('DatasetResources', () => {
         'labels of its own for the same field',
         { valueLabels: { city: { HZ: 'Stored' } } },
       ],
+      ['no wording at all', null as unknown as DatasetOverrides],
     ])(
       "keeps the host's labels for the values beside what is stored: %s (#10475)",
       async (_what, wording) => {

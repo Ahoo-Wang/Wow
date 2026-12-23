@@ -415,7 +415,7 @@ export class DatasetResources {
     if (this.inForce(options, ticket)) this.stored = read;
   }
 
-  /** The wording a dataset registers in: its catalog's stored one, else the host's. */
+  /** A dataset's wording as its editor gets it: its catalog's stored one, else the host's. */
   private wordingOf(id: string, listed: Listed): StoredDatasetWording {
     return (
       this.stored.get(listed.catalog)?.get(id) ?? {
