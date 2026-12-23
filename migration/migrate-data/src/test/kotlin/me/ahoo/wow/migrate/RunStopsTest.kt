@@ -167,7 +167,8 @@ internal class RunStopsTest : MigrateDataFixtures() {
     private suspend fun missingOnTwoPages(): String {
         val config = imported()
         val now = System.currentTimeMillis()
-        FileCheckpointRepository(checkpointFile).update { it.with(order, it.of(order)!!.copy(tailedTo = now)) }
+        val tailed = checkpoints().of(order)!!.copy(tailedTo = now, tailedAt = now)
+        FileCheckpointRepository(checkpointFile).update { it.with(order, tailed) }
         committed("0VZmissing0001", 2, now - 240_000, now - 210_000)
         return config
     }
@@ -188,6 +189,11 @@ internal class RunStopsTest : MigrateDataFixtures() {
             }
         }
         return config
+    }
+
+    /** Imported, and one instance 9.x committed since. */
+    private fun importedThenCommitted(): String = imported().also {
+        committed("0VZlater0001", 1, System.currentTimeMillis())
     }
 
     /** Imported, and one stream V10 wrote since, for the export to write back. */
@@ -293,6 +299,14 @@ internal class RunStopsTest : MigrateDataFixtures() {
                     )
                 },
                 done = "Import done.",
+            ),
+            Case(
+                name = "import: what 9.x committed since an earlier one (#10402)",
+                prepare = { it.importedThenCommitted() },
+                args = listOf("import"),
+                stopIn = StopIn("EventStreamImporter", "catchUp"),
+                stopped = "the import of what 9.x committed to example-service.order since",
+                done = "example-service.order done: 1 instances, 1 streams imported",
             ),
             Case(
                 name = "import: a PrepareKey's keys",

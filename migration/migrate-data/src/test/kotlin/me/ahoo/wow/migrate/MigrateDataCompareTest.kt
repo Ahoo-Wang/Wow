@@ -42,7 +42,7 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
             .contains("example-service.order imported streams checked: 0 streams 9.x committed from")
             .contains(
                 "Comparison done: every state compared equals its 9.x snapshot (2 of 2 instances), the log holds " +
-                    "every stream 9.x committed since the import up to where the tail has read, every confirmed 9.x",
+                    "every stream 9.x committed since the import, up to where the tail has read while it follows 9.x, every confirmed 9.x",
             )
         run("snapshot", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
         printed.assert().contains("0 V10 snapshots written, 1 already there")

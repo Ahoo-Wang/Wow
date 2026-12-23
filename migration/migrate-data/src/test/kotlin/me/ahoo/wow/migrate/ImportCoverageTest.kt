@@ -46,13 +46,16 @@ class ImportCoverageTest {
     )
     private val source = InMemoryNineXEventSource(streams.take(2))
 
-    private fun importer(options: ImportOptions = ImportOptions(lookbackMillis = LOOKBACK)) =
-        EventStreamImporter(source, NineXExample.plan, { log }, checkpoints, options, { START })
+    private fun importer(
+        options: ImportOptions = ImportOptions(lookbackMillis = LOOKBACK),
+        plan: MigrationPlan = NineXExample.plan,
+    ) = EventStreamImporter(source, plan, { log }, checkpoints, options, { START })
 
     private fun coverage(
         options: CoverageOptions = CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 0),
         plan: MigrationPlan = NineXExample.plan,
-    ) = ImportCoverage(source, plan, { log }, checkpoints, options, { printed += it })
+        now: Long = START,
+    ) = ImportCoverage(source, plan, { log }, checkpoints, options, { printed += it }, clock = { now })
 
     /** The full import, then the tail bringing in versions 3 and 4. */
     private suspend fun tailed() {
@@ -144,6 +147,28 @@ class ImportCoverageTest {
             "MISSING example-service.order $other v1: 9.x stream other-1 (command ${streams.first().commandId}), " +
                 "committed at ${at(START + 1_000)}, is not in the log, which holds none of its versions",
         )
+    }
+
+    /** #10402: 9.x served again after the first window, by a commit time a little before the tool's clock too. */
+    @Test
+    fun `where no tail follows 9x, what it committed since is checked to the end`() = runTest {
+        importer().importAll(order)
+        source.add(fifth.copy(aggregateId = NineXAggregateId("excluded", "(0)"), version = 1))
+        val excluding = NineXExample.planExcluding("excluded")
+        coverage(plan = excluding).check(order).passed.assert().isTrue()
+        source.add(streams[2].copy(createTime = START - LOOKBACK))
+        coverage(plan = excluding).check(order).missing.assert().isEqualTo(1)
+        importer(ImportOptions(lookbackMillis = LOOKBACK), excluding).importAll(order).imported.assert().isEqualTo(1)
+        coverage(plan = excluding).check(order).passed.assert().isTrue()
+
+        // A tail that follows it still reads on by itself; one whose last pass is too old does not.
+        importer(plan = excluding).tailOnce(order)
+        source.add(streams[3].copy(createTime = START + 9_000))
+        val aged = CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 0, maxTailAgeMillis = 1_000)
+        coverage(aged, excluding, now = START + 1_000).check(order).passed.assert().isTrue()
+        coverage(aged, excluding, now = START + 1_001).check(order).missing.assert().isEqualTo(1)
+        importer(plan = excluding).importAll(order).imported.assert().isEqualTo(1)
+        coverage(aged, excluding, now = START + 1_001).check(order).passed.assert().isTrue()
     }
 
     @Test

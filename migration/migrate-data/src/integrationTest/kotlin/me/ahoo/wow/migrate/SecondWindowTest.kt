@@ -58,7 +58,8 @@ class SecondWindowTest {
                 {
                   "map": "migration-map.json",
                   "manifests": ["manifest.json"],
-                  "source": { "uri": "${WowContainers.mongoUrl}", "database": "${nineX.name}" },
+                  "source": { "uri": "${WowContainers.mongoUrl}", "database": "${nineX.name}", "createCommitTimeIndex": true },
+                  "final": { "maxTailAgeMillis": 1 },
                   "target": { "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$database" },
                   "partitions": { "${NineXExample.CONTEXT}": $PARTITIONS }
                 }
@@ -130,6 +131,19 @@ class SecondWindowTest {
         output.toString().assert()
             .contains("MISSING example-service.order $order v5: 9.x stream received-stream")
             .contains("MISSING example-service.cart (0)/$NEW_CART v1: 9.x stream new-cart-stream")
+    }
+
+    @Test
+    fun `where a tail ran in the first window, the second one's compare and import see past where it read`() {
+        ok("import")
+        ok("tail", "--once")
+        ok("compare")
+        nineXWrites()
+        run("compare").assert().describedAs("$output").isEqualTo(MigrateData.DIFFERS)
+        output.toString().assert().contains("MISSING example-service.order $order v5: 9.x stream received-stream")
+        ok("import")
+        versions(orderRef).assert().containsExactly(1, 2, 3, 4, 5)
+        ok("compare")
     }
 
     @Test
