@@ -105,17 +105,19 @@ import kotlin.time.Duration.Companion.seconds
  * before it replicated, which is then rolled back: its subscriptions would have acted on a fact that never was. The
  * cost is latency: an entry reaches the tail once a majority has it, about one replication round trip after its
  * commit (appends already wait for it, `w: majority`). The backend so needs a replica set whose majority can commit:
- * an arbiter that makes a majority unreachable stalls the tail. Three checks of a write read the primary as it stands
+ * an arbiter that makes a majority unreachable stalls the tail. Two checks of a write read the primary as it stands
  * (`local`), as what they ask about may not have reached a majority yet: whether a refused append's own stream landed
- * ([MongoLogLookups.heldOnPrimary]), what refused a void ([MongoLogLookups.voidIn]), and whether a refused
- * placeholder's position is empty ([MongoLogPlaceholders]).
+ * ([MongoLogLookups.heldOnPrimary]), and whether a refused placeholder's position is empty ([MongoLogPlaceholders]).
+ * What refused a void ([MongoLogLookups.voidIn]) is answered once a majority holds it (`linearizable`), or fails.
  *
  * **Request ids.** The request key is `(partition, tenant_id, request_id)`, unique in a partition as sharding needs: a
  * request id reused by another type, or on an aggregate of another partition, is not met and commits (#8545). The
  * kernel's lookup of a command's request, [findByRequestId] of its ref, reads the ref's partition of its collection.
  *
  * A stream's facts are fields of its document; the document has no aggregate name, the collection is the aggregate
- * type. The transport is a field of its own, `transport`, binary data holding the bytes the runtime
+ * type. The keys its commit reserved and released are one string, `key_changes`, the text
+ * of the stream's [me.ahoo.wow.spi.log.KeyChanges], never read into; absent when it changed none. The transport is a
+ * field of its own, `transport`, binary data holding the bytes the runtime
  * encoded, stored and given back unchanged, which only [tail] and [readEntries] read:
  * [read] and [findByRequestId] leave it out of their projection. Each event's payload is a BSON document whose
  * decimals are `Decimal128`, exact ([ExactBson]); an append whose payload holds a number MongoDB cannot store exactly
@@ -618,6 +620,9 @@ class MongoEventLog(
         const val CORRELATION_ID = "correlation_id"
         const val CAUSATION_ID = "causation_id"
         const val HEADERS = "headers"
+
+        /** The keys a commit reserved and released: the text of its [me.ahoo.wow.spi.log.KeyChanges]. */
+        const val KEY_CHANGES = "key_changes"
         const val OPERATOR = "operator"
         const val ACCESS = "access"
         const val ACCESS_VERSION = "access_version"

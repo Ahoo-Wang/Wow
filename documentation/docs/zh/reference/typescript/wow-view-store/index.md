@@ -36,7 +36,7 @@ export interface WowViewStoreOptions extends WowClientOptions {
 - `fetcher` 走的基础 URL 要能提供 `/view-store/…`：视图存储服务前面的网关。它的拦截器携带是谁在请求，即授权信息；服务从主体中取得租户与所有者，从令牌（它的 `aud`）或网关的路由（`cosec-app-id`）取得保存每个视图的应用：CoSec 8 不读取 `CoSec-App-Id`，所以前端需要为它的应用签发的令牌，或者设置应用的路由；视图属于保留所有者时由 store 自己加上 `Wow-Scope`。没有哪条路径写出租户或所有者。
 - `permissions` 决定一份定义的视图哪些按钮可用，从不决定写入能做什么：每次写入都由服务授权。宿主按调用者持有的角色回答：`createShared` 与 `changeAudience` 按能写所有者 `(shared)` 的角色（出厂为 `view-store.shared-writer`），因为新建共享视图、共享个人视图和认领共享视图都需要它；`editSystem` 按能写 `(platform)` 的 `(system)` 的角色（`view-store.system-writer`）。不给时除 `editSystem` 外全部允许，`editSystem` 只有回答为 `true` 才开启。
 - `basePath` 与 `defaultWaitMs` 是 wow-client 的选项，每个 Wow 客户端都这样读：网关在自己的前缀下提供服务时，用 `basePath`，而不是用改写 URL 的 fetcher；部署的服务对没有说明等待的命令等得比一分钟更久时（`wow.wait.default-timeout`），给出这个等待，它限定除共享与认领之外的每次写入，那两者的等待由 store 说明。
-- `pageSize` 是 `list` 一页最多返回的视图数，默认 100，即服务的默认游标页大小。服务整体返回系统视图，store 像对其他视图一样把它们分页，所以没有哪一页会更多。共享与个人视图用每次至多 `pageSize` 个视图的游标查询读取，所以 `pageSize` 高于服务的游标页上限（`wow.query.budgets.http.max-page-size`，出厂为 100）时，服务会拒绝每个读到它们的列表，即 `INVALID`：这个上限是服务的配置，store 读不到，所以两者要一起调高。
+- `pageSize` 是 `list` 一页最多返回的视图数，默认 100，即服务的默认游标页大小。服务整体返回系统视图，store 像对其他视图一样把它们分页，所以没有哪一页会更多。共享与个人视图用每次至多 `pageSize` 个视图的游标查询读取，所以 `pageSize` 高于服务的游标页上限（`wow.query.budgets.http.max-page-size`，出厂为 100）时，服务会拒绝每个读到它们的列表，即 `INVALID`：服务的上限低于 100 时，把 `pageSize` 设为不超过它的数。`store.capabilities()` 以 `limits.maxPageSize` 回答这个上限；`available` 为 `true` 时，`null` 表示没有上限，为 `false` 时（服务没有这条路由）表示上限未知。
 
 ```ts
 export declare class WowViewStore implements ViewStore {
@@ -118,7 +118,7 @@ export type WowViewStoreErrorCode = (typeof WowViewStoreErrorCodes)[keyof typeof
 
 **移动过的视图。** 另一个标签页把 store 记为个人的视图设为了共享（或反过来）时，从旧所有者发出的写入会被拒绝；store 重新查找这个视图，从它现在所在的地方再发一次。移动到视图已有的受众不改变任何东西：revision 对得上时，store 回答视图当前的样子。
 
-**系统视图。** 服务的系统视图有配置的，只读；也有存储的（`source: 'stored'`），`WowViewStore` 在列出和读取时给摘要和实例带上 `stored: true`。`create({ scope: 'system', … })` 发布一个（副本：源视图保留），`save`、`rename` 与 `delete` 编辑和取消发布它；对系统视图的 `changeAudience`，以及对配置的系统视图的任何写入，在命令发送之前就是 `FORBIDDEN`；宿主在代码中声明的视图（`system:` 中的 id）是 `NOT_FOUND`，什么也不发送，因为服务从不提供这样的视图。系统视图的 `revision` 是它内容的哈希，这是引擎做脏基线需要的，而写入期望的是聚合版本：store 记住每次读取在 revision 旁边给出的版本，发送那个版本；持有一个没有对应版本的 revision 时，先重新读取视图。revision 不是视图当前的，就是带着视图当前样子的 `CONFLICT`，什么也不发送。
+**系统视图。** 服务的系统视图有配置的，只读；也有存储的（`source: 'stored'`），`WowViewStore` 在列出和读取时给摘要和实例带上 `stored: true`。`create({ scope: 'system', … })` 发布一个（副本：源视图保留），`save`、`rename` 与 `delete` 编辑和取消发布它；对系统视图的 `changeAudience`，以及对配置的系统视图的任何写入，在命令发送之前就是 `FORBIDDEN`；宿主在代码中声明的视图（`system:` 中的 id）是 `NOT_FOUND`，什么也不发送，因为服务不保存它们。存储的系统视图，服务全部答出，照存的给出：今天的写入会拒绝的配置，到打开视图时才说它哪里不对；导入带来的、id 在 `system:` 中的视图由引擎丢下，并报告 `view.list.reserved-id`。系统视图的 `revision` 是它内容的哈希，这是引擎做脏基线需要的，而写入期望的是聚合版本：store 记住每次读取在 revision 旁边给出的版本，发送那个版本；持有一个没有对应版本的 revision 时，先重新读取视图。revision 不是视图当前的，就是带着视图当前样子的 `CONFLICT`，什么也不发送。
 
 **被覆盖的系统视图。** id 与系统视图相同的已保存视图代替系统视图回答 `get`：租户就是这样覆盖系统视图的。这个 id 的共享视图为该租户与应用的每个用户覆盖它，个人视图只为它的所有者覆盖它；删除这个已保存的视图，系统视图就重新回答（[系统视图](../../../typescript/view-engine/storage.md#system-views)）。
 

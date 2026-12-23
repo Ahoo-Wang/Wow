@@ -12,7 +12,7 @@ The JSON examples are written by Wow itself: a test encodes each one and fails w
 
 ## Principles
 
-- **Facts, views and transport data are kept apart.** A fact, the event stream of a commit, is written once and never changed. A view, such as a state or a snapshot, is derived from facts and can be rebuilt. Transport data, such as an open wait or trace context, only helps delivery: domain code and queries never see it, and migration and replay drop it.
+- **Facts, views and transport data are kept apart.** A fact, the event stream of a commit, is written once and never changed. A view, such as a state or a snapshot, is derived from facts and can be rebuilt. Transport data, an open wait or trace context, only helps delivery, and nothing correct depends on it: domain code and queries never see it, and migration and replay drop it.
 - **Names, not classes.** Commands, events and error codes are identified by the model's stable names. Classes can be renamed or moved without affecting history.
 - **JSON on the wire.** Payloads are JSON, and their schemas are in the Manifest. Numbers keep their exact value and scale: `2.50` stays `2.50`.
 - **Every structure has a format version.** See [Format versions](#format-versions).
@@ -73,10 +73,11 @@ The event stream is the fact: the events one command produced, committed by one 
 | `causation` | The chain the command belongs to, if a saga sent it. |
 | `headers` | The request facts admission recorded, such as `app_id`. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
+| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`: each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key), and an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
-Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, reservations to confirm and to release, trace context.
+Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 
-Transport data has one form wherever it goes, the JSON object `{wait, reservations, trace, releases}` the envelope and the cluster channel embed; an absent wait, an empty list and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
+Transport data has one form wherever it goes, the JSON object `{wait, trace}` the envelope and the cluster channel embed; an absent wait and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
 
 ## State event
 
@@ -84,7 +85,7 @@ A state event is a commit together with the aggregate's state after it. Handlers
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `{version, schemaFingerprint, state}`: the state serialized once when the version committed, with the fingerprint of its JSON's shape. Null when the aggregate publishes without state. |
+| `state` | `{version, schemaFingerprint, state}`: the state serialized once when the version committed, with the fingerprint of its JSON's shape, and after it the fields the state was computed without, as in a [snapshot](#snapshot). Null when the aggregate publishes without state. |
 | `deleted` | Whether the aggregate is deleted after this commit. |
 | `imported` | `true` for a commit `migrate-data` imported from 9.x, up to the context's cut-over; left out otherwise. A saga or a reactor of another context passes over it, since 9.x acted on it. |
 
@@ -455,7 +456,7 @@ A snapshot is the latest state of one aggregate with its metadata, as the snapsh
 | --- | --- |
 | `ref`, `version` | The aggregate and the version of the last commit folded into the state. |
 | `state` | The serialized state. |
-| `schemaFingerprint` | The fingerprint of the shape of the state's JSON, the same as a state view's. |
+| `schemaFingerprint` | The fingerprint of the shape of the state's JSON, 16 hexadecimal characters, the same as a state view's. When the node that computed the state left out fields of the events, which its classes do not know, their names follow: `7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`, that is the event, the class that lacks the field and the field, sorted and separated by a comma and a space; `without *` for more than 128. In each of the three parts `%`, `:`, `,`, `*`, a space, a tab and a line break stand as `%` and two upper-case hexadecimal digits (`%2C` for a comma), and so does a `.` in the field, so the last `.` ends the class. Only a node that leaves out every one of them itself goes on from such a state ([What an older node does with a new field](../guide/event-evolution#what-an-older-node-does-with-a-new-field)). |
 | `stateRevision` | The aggregate's state revision when the snapshot was written. A snapshot of a lower revision never replaces one of a higher revision. |
 | `scope`, `access`, `deleted` | The aggregate's owner and space, its declared access attributes and its deletion mark, as of the last commit. |
 | `firstEventTime`, `lastEventTime` | The commit times of its first and last commits. |
@@ -768,7 +769,7 @@ The structures with a format version are: the log entry's facts and transport da
 - Logs and snapshot stores record their format version per table. Every message on the wire carries its own, `format`.
 - **A format a reader does not read is refused**, never read as its own: a node refuses a forward of another format (`unknown-format`), answers 400 to signals of another format, or with a result of one, and 400 `wow.command.malformed` to a `Wow-Call` of another; a sender reads a forward's reply of another format as an unknown outcome, and both the Kotlin and TypeScript clients read a `CommandResult` of another format as `wow.command.unknown` (safe to retry with the same request id) and drop an unsupported `result` embedded in a problem. Each is a comparison of a number the reader has already read.
 - **Adding is not a format change.** A new optional field with a default keeps the format version. Readers ignore fields they do not know, and fill in the default for a field that is missing; writers never write a defaulted member as `null`. A removal or change of meaning takes two minors (readers first, writers in the next), a forward refusal always means "not run", and internal routes and `Wow-` header names are only added within 10.x (the internal port and call routes ignore unknown `Wow-` headers). On PostgreSQL such a field is a column added within the format (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`; 10.0 adds none, every column it has is in its table's `CREATE TABLE`): `ddl: auto` adds it to a table made before it, and `validate` refuses the table without it, naming the statement.
-- **A value a newer writer added** to a result's status, a hop's stage or a function's kind is read as `UNKNOWN`, wherever a node reads it: a log entry's transport, a topic's envelope, the cluster channel, a peer's `Wow-Call`. A node never treats an unknown result status as a success or a business rejection (each runtime source retries it as `wow.command.unknown` under the same request id, and HTTP/in-process answers report a non-retryable 502); an unknown wait hop stage is dropped so a wait on a new stage times out until every node knows it, never giving a wrong answer. A server still refuses an unknown value in a client's request, and peer reads fail closed (400) on unknown query members, parameters or `Wow-Reveal` values.
+- **A value a newer writer added** to a result's status, a hop's stage or a function's kind is read as `UNKNOWN`, wherever a node reads it: a log entry's transport, a topic's envelope, the cluster channel, a peer's `Wow-Call`. A node never treats an unknown result status as a success or a business rejection (each runtime source retries it as `wow.command.unknown` under the same request id, and the answers over HTTP and in process say `wow.command.unknown`, 503, as do the clients: safe to send again with the same request id); an unknown wait hop stage is dropped so a wait on a new stage times out until every node knows it, never giving a wrong answer. A server still refuses an unknown value in a client's request, and peer reads fail closed (400) on unknown query members, parameters or `Wow-Reveal` values.
 - **A value every node reads before one writes it.** A schedule rule's kind (`at`, `after`, `cron`), a cron rule's `misfire` and a timer's status have no `UNKNOWN`, since a node that cannot read one can neither load the aggregate whose schedule it is nor settle its timer. A new one is added in two steps instead. The minor whose nodes first read it does not let an application write it (a Kotlin source cannot name the `misfire` case, and `wow.schedules.<name>.misfire` refuses it at start), and the next minor does. So two adjacent minors side by side, and a rollback one minor down, read what either writes. The timer stores also skip a row whose rule they cannot read when they read many, and name it when they read one.
 - **Within a major version**, a new field is first read by one minor version and written only by the next, so two adjacent minor versions can run side by side during a rolling upgrade.
 - **A change old readers cannot read** waits for the next major version, whose migration tool converts the data.

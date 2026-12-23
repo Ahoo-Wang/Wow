@@ -68,8 +68,8 @@ import me.ahoo.wow.api.result.WaitPlan
  * - a rejected result: a [CommandRejectedException];
  * - a problem whose result is rejected, an admission refusal (an unknown command, an invalid one, a forbidden
  *   caller): a [CommandRejectedException];
- * - a result of a status this client does not know, a newer peer's: a [WowProblemException] `wow.command.failed`,
- *   not retryable;
+ * - a result of a status this client does not know, a newer peer's: a [WowProblemException] `wow.command.unknown`,
+ *   safe to send again with the same request id alone;
  * - any other problem, refused before admission (a body that does not parse), a technical failure (a busy or closing
  *   node, a store or a broker that is down, a wait that timed out) or a failed result: a [WowProblemException], with
  *   its result when the peer sent one, and what a retry may do ([WowProblemException.retry]).
@@ -101,6 +101,10 @@ interface CommandClient {
  * The command was rejected ([CommandResult.Status.REJECTED]): by its aggregate, a business outcome with the domain's
  * [code], or at admission (an unknown command, a malformed or invalid one, a forbidden caller), with the fields it broke
  * ([violations]). Sending it again with the same request id is rejected again.
+ *
+ * A wait that goes on past the commit ends with it too when a handler of the commit, or a command a saga derived from
+ * it, was rejected. The [result]'s hop is then `HANDLED`, or its `commandId` is not its `correlationId`: the command
+ * itself has committed, and sent again as a new request it is carried out twice.
  */
 class CommandRejectedException(val result: CommandResult) :
     RuntimeException("${result.ref} rejected the command: ${result.error?.code} ${result.error?.message}") {

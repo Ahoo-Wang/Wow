@@ -19,6 +19,11 @@ import {
   textNumbersOr,
   type TextNumbers,
 } from './exactJson.js';
+import {
+  COMMIT_NUMBERS,
+  eventNumbers,
+  SNAPSHOT_NUMBERS,
+} from './recordNumbers.js';
 
 /**
  * The marks of a member path, built up path by path: whether its own value
@@ -132,6 +137,51 @@ export function textNumbersFromDescriptor(
   return root.members.size === 0 && root.map === undefined
     ? undefined
     : marks(root);
+}
+
+/**
+ * The marks a descriptor's take the place of, by identity: those
+ * {@link marksWith} took from an earlier one, and those of a type that has
+ * none, the framework's own, which {@link recordOf} keeps.
+ */
+const REPLACED = new WeakSet<object>([SNAPSHOT_NUMBERS, COMMIT_NUMBERS]);
+
+/**
+ * The marks a client that reads by `held` reads by once it is handed
+ * `descriptor` (internal, #10453): `held` where the client was given them, as
+ * a generated one is, whose types rest on them; else the descriptor's, in
+ * place of none or of those an earlier descriptor gave.
+ */
+export function marksWith(
+  held: TextNumbers | undefined,
+  descriptor: QueryModelDescriptor,
+): TextNumbers | undefined {
+  const replaced = typeof held === 'object' && REPLACED.has(held);
+  if (held !== undefined && !replaced) return held;
+  const marks = recordOf(descriptor);
+  if (typeof marks === 'object') REPLACED.add(marks);
+  return marks;
+}
+
+/**
+ * The marks `descriptor` gives a record, and the framework's own of a
+ * schedule where it gives none there: it lists what a query may name, so
+ * Elasticsearch's leaves out what a rule of `schedules` holds, and none says
+ * what a `ScheduleSet` does ({@link eventNumbers}).
+ */
+function recordOf(descriptor: QueryModelDescriptor): TextNumbers | undefined {
+  const described = textNumbersFromDescriptor(descriptor);
+  const record = described as Record<string, TextNumbers> | undefined;
+  if (descriptor.model === 'snapshot') {
+    return { ...SNAPSHOT_NUMBERS, ...record };
+  }
+  if (descriptor.model !== 'events') return described;
+  const events = record?.events as Record<string, TextNumbers> | undefined;
+  const event = events?.['*'];
+  return {
+    ...record,
+    events: eventNumbers(event === undefined ? {} : { '*': event }),
+  };
 }
 
 function step(at: Node, name: string): Node {

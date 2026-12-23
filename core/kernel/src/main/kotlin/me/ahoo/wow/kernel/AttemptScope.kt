@@ -31,6 +31,7 @@ import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -117,30 +118,29 @@ internal class AttemptScope(
     fun results(): Map<String, Any> = results ?: emptyMap()
 
     /**
-     * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED, the
-     * keys this attempt claims (each confirmed for its commit) and releases, and the append's [trace]; null when
-     * there is none of them. A key it reserved and released again is neither: the commit leaves it as it was. A
-     * [rejected] decision's append carries no keys: its reservations are given up and its releases undone with it, so
-     * the `reservation` subscription has nothing of it to confirm or release.
+     * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED and the append's
+     * [trace]; null when there is neither.
      */
-    fun transport(trace: Map<String, String>, rejected: Boolean): Transport? {
-        val claimed = reserved?.takeUnless { rejected }?.filterValues { it }?.keys.orEmpty()
-        val released = released?.takeUnless { rejected }.orEmpty()
-        return if (wait == null && claimed.isEmpty() && released.isEmpty()) {
-            trace.takeIf { it.isNotEmpty() }?.let { Transport(trace = it) }
+    fun transport(trace: Map<String, String>): Transport? =
+        if (wait == null && trace.isEmpty()) null else Transport(wait, trace)
+
+    /**
+     * The keys this attempt claims, each confirmed for its commit, and those it releases: its stream's; null when there
+     * is neither. A key it reserved and released again is neither: the commit leaves it as it was.
+     */
+    fun keyChanges(): KeyChanges? {
+        val claimed = reserved?.filterValues { it }?.keys.orEmpty()
+        return if (claimed.isEmpty() && releasedKeys.isEmpty()) {
+            null
         } else {
-            Transport(
-                wait = wait,
-                reservations = claimed.toList(),
-                trace = trace,
-                releases = released.toList(),
-            )
+            KeyChanges.of(claimed.toList(), releasedKeys.toList())
         }
     }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
-        val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
+        val scope = scopeOf(namespace, tenancy)
+        val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
         // Reserved by this attempt already, released since or not: its hold stands, and the decision claims the key.
         if (reserved?.replace(reservation, true) != null) {
             return true
@@ -151,7 +151,6 @@ internal class AttemptScope(
         // request, so that a taker of the expired reservation can look its commit up, and the version the attempt
         // commits at, so that a confirm or release by an earlier fact of the owner leaves the key to it (#8497).
         val owner = command.ref
-        val scope = ReservationScope.of(owner, reservation)
         val attempt = attempt ?: Holds.of(command.requestId, loaded.version + 1).also { attempt = it }
         // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
         guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, attempt) } ?: return false
@@ -163,12 +162,12 @@ internal class AttemptScope(
         released?.remove(reservation)
         // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended, or when
         // the decision released the key again.
-        onAppendFailure { keys.abandon(scope, key, owner, attempt) }
+        onAppendFailure { keys.abandon(scope, reservation.digest, owner, attempt) }
         onCommitted {
             if (reserved?.get(reservation) == true) {
-                keys.confirm(scope, key, owner, committed)
+                keys.confirm(scope, reservation.digest, owner, committed)
             } else {
-                keys.abandon(scope, key, owner, attempt)
+                keys.abandon(scope, reservation.digest, owner, attempt)
             }
         }
         return true
@@ -176,7 +175,8 @@ internal class AttemptScope(
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
-        val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
+        val scope = scopeOf(namespace, tenancy)
+        val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
         // A key this decision reserved is not released but left as it was before it: only the attempt's own hold goes,
         // so a key first taken here is free again, and one the aggregate holds by an earlier fact, confirmed or still
         // pending, stays that fact's. A rename whose two keys are one never frees the key it still claims (#10398).
@@ -184,11 +184,13 @@ internal class AttemptScope(
             return
         }
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
-        val owner = command.ref
-        val scope = ReservationScope.of(owner, reservation)
         // Not when the decision reserved the key after this call.
-        onCommitted { if (reservation in releasedKeys) keys.release(scope, key, owner, committed) }
+        onCommitted { if (reservation in releasedKeys) keys.release(scope, reservation.digest, command.ref, committed) }
     }
+
+    /** Where a key this attempt names is unique, in which its text is digested: it goes no further than this attempt. */
+    private fun scopeOf(namespace: String, tenancy: ReservationTenancy): ReservationScope =
+        ReservationScope.of(command.ref.type, command.ref.tenantId, namespace, tenancy)
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
         (compensations ?: ArrayList<suspend () -> Unit>().also { compensations = it }) += compensation

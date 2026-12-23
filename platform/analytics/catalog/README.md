@@ -19,7 +19,8 @@ snapshots (`DatasetPublicationWatcher`: what changed every 5 seconds, everything
 version under `/wow/dataset/<context>/<name>/query`, each value masked as its sources say. Those queries are the data
 plane's: they need no catalog role, only the node's query policies (each caller reads its own tenant's, owner's and
 space's rows), and run under the dataset bulkhead (`wow.query.dataset.max-concurrent`, 8). A Wow table whose aggregate
-has an access policy is read under that policy, by its access columns, which the view carries hidden. A definition that
+has an access policy is read under that policy, by its access columns, which the view carries hidden; of a rollup it
+carries those of every row a group adds up, and shows what the group comes to only to a caller who may read each. A definition that
 reads one whose `wow_catalog` row lists no access attributes, whose columns lack them, or whose row does not say whether
 a policy decides its rows, is refused and a published one stops serving. So does one
 whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it, or,

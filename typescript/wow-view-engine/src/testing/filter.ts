@@ -94,9 +94,9 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * (`AbstractMongoFilterCompiler`), for `mingo` to evaluate: MongoDB's own
  * treatment of a missing field, an explicit null, array elements and case is
  * then the answer — the semantics matrix Wow holds every backend to
- * (`FilterSemantics`, canonical on MongoDB). What has no translation is
- * refused, so a query the source cannot answer fails rather than answering
- * something plausible and wrong.
+ * (`FilterSemantics`, which is MongoDB's but where it says otherwise). What
+ * has no translation is refused, so a query the source cannot answer fails
+ * rather than answering something plausible and wrong.
  *
  * An `ELEMENT_MATCH` predicate names the element's own fields, relative to
  * it, as `$elemMatch` does.
@@ -134,10 +134,17 @@ export function criteria(filter: Filter): AnyObject {
       return {
         [filter.field]: { [`$${filter.op.toLowerCase()}`]: filter.value },
       };
-    case FilterOperator.BETWEEN:
+    // One value within both bounds: of an array one element meets both, where
+    // MongoDB takes an element for each comparison.
+    case FilterOperator.BETWEEN: {
+      const within = { $gte: filter.lowerBound, $lte: filter.upperBound };
       return {
-        [filter.field]: { $gte: filter.lowerBound, $lte: filter.upperBound },
+        $or: [
+          { [filter.field]: { $elemMatch: within } },
+          { [filter.field]: { $not: { $type: 'array' }, ...within } },
+        ],
       };
+    }
     case FilterOperator.IN:
       return { [filter.field]: { $in: filter.values } };
     case FilterOperator.NOT_IN:

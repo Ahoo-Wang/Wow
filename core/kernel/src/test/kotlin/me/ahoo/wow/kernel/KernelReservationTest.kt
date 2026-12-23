@@ -41,9 +41,9 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
@@ -149,15 +149,22 @@ class KernelReservationTest {
         execute(user, Register(name, refuse), tenant)
 
     private suspend fun find(name: String, tenant: String = "t"): Reservation? =
-        reservations.find(ReservationScope(model.type, tenant, NAMES), name)
+        scopeOf(tenant).let { reservations.find(it, it.digestOf(name)) }
+
+    private fun scopeOf(tenant: String) = ReservationScope(model.type, tenant, NAMES)
+
+    /** The key [name] is reserved as by a user of [tenant], none for a key across tenants. */
+    private fun key(name: String, tenant: String = "t") = scopeOf(tenant).let {
+        ReservationKey(NAMES, it.digestOf(name), it.isSystem)
+    }
 
     @Test
     fun `a committed command confirms its reservation`() = runTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         find("ahoo").assert().isEqualTo(
             Reservation(
-                ReservationScope(model.type, "t", NAMES),
-                "ahoo",
+                scopeOf("t"),
+                scopeOf("t").digestOf("ahoo"),
                 model.type.ref("t", "u-1"),
                 null,
                 version = 1
@@ -171,10 +178,10 @@ class KernelReservationTest {
         val taking = object : ReservationStore by reservations {
             override suspend fun confirm(
                 scope: ReservationScope,
-                key: String,
+                digest: String,
                 owner: AggregateRef,
                 version: Int,
-            ): ConfirmOutcome = ConfirmOutcome.Taken.of(Reservation(scope, key, thief, null))
+            ): ConfirmOutcome = ConfirmOutcome.Taken.of(Reservation(scope, digest, thief, null))
         }
         val lost = mutableListOf<String>()
         val observer = object : Observer {
@@ -217,25 +224,25 @@ class KernelReservationTest {
     }
 
     @Test
-    fun `every key an attempt reserved travels with its entry, one its aggregate already held confirmed too`(): Unit =
+    fun `every key an attempt reserved is a fact of its stream, one its aggregate already held confirmed too`(): Unit =
         runTest {
             register("u-1", "ahoo")
             register("u-1", "ahoo")
             val entries = log.tail(0).take(2).toList()
             // The first attempt reserved the key pending; the second found it confirmed and confirms it again.
-            val carried = Transport(reservations = listOf(ReservationKey(NAMES, "ahoo")))
-            entries[0].decodedTransport.assert().isEqualTo(carried)
-            entries[1].decodedTransport.assert().isEqualTo(carried)
+            val changed = KeyChanges.of(reserved = listOf(key("ahoo")))
+            entries.map { it.stream.keyChanges }.assert().containsExactly(changed, changed)
+            entries.map { it.transport }.assert().containsExactly(null, null)
             find("ahoo")?.version.assert().isEqualTo(2)
         }
 
     @Test
-    fun `every key a decision reserves, held already or not, travels with its entry and is confirmed at it`(): Unit =
+    fun `every key a decision reserves, held already or not, is a fact of its stream and confirmed at it`(): Unit =
         runTest {
             register("u-1", "ahoo")
             execute("u-1", RegisterBoth("ahoo", "bob")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            log.tail(0).take(2).toList()[1].decodedTransport.assert().isEqualTo(
-                Transport(reservations = listOf(ReservationKey(NAMES, "ahoo"), ReservationKey(NAMES, "bob"))),
+            log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
+                KeyChanges.of(reserved = listOf(key("ahoo"), key("bob"))),
             )
             find("ahoo")?.version.assert().isEqualTo(2)
             find("bob")?.version.assert().isEqualTo(2)
@@ -246,12 +253,12 @@ class KernelReservationTest {
         ReservationStore by delegate {
         var failed = false
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean {
-            if (key == this.key && !failed) {
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
+            if (digest == scope.digestOf(key) && !failed) {
                 failed = true
                 throw IOException("The reservation store is down for one release.")
             }
-            return delegate.release(scope, key, owner, version)
+            return delegate.release(scope, digest, owner, version)
         }
     }
 
@@ -265,7 +272,7 @@ class KernelReservationTest {
         releasing.failed.assert().isTrue()
         find("ahoo")?.version.assert().isEqualTo(3)
         // The reservation subscription replays the second entry's release: an older fact's, it keeps the key.
-        reservations.release(ReservationScope(model.type, "t", NAMES), "ahoo", model.type.ref("t", "u-1"), 2)
+        reservations.release(scopeOf("t"), scopeOf("t").digestOf("ahoo"), model.type.ref("t", "u-1"), 2)
             .assert().isFalse()
         (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
     }
@@ -289,7 +296,7 @@ class KernelReservationTest {
         val refused = execute("u-1", Claim("bob")) as CommandOutcome.Committed
         refused.rejection!!.code.assert().isEqualTo("test.user.refused")
         // Its entry carries no key, so the reservation subscription has nothing to confirm.
-        log.tail(0).take(2).toList()[1].transport.assert().isNull()
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
         find("bob").assert().isNull()
         register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
@@ -298,7 +305,7 @@ class KernelReservationTest {
     fun `a rejection that commits events carries none of the keys its decision released`(): Unit = runTest {
         register("u-1", "ahoo")
         (execute("u-1", Drop("not now")) as CommandOutcome.Committed).rejection.assert().isNotNull()
-        log.tail(0).take(2).toList()[1].transport.assert().isNull()
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
         find("ahoo")!!.confirmed.assert().isTrue()
         // So in a batch, whose commands commit with one append.
         val batch = kernel.executeBatch(
@@ -306,7 +313,7 @@ class KernelReservationTest {
             listOf(QueuedCommand(Command("c-batch", "r-batch", model.type.ref("t", "u-1"), Drop("still not")))),
         )
         ((batch.single() as BatchOutcome.Done).outcome as CommandOutcome.Committed).rejection.assert().isNotNull()
-        log.tail(0).take(3).toList()[2].transport.assert().isNull()
+        log.tail(0).take(3).toList()[2].stream.keyChanges.assert().isNull()
         find("ahoo")!!.owner.assert().isEqualTo(model.type.ref("t", "u-1"))
     }
 
@@ -326,10 +333,10 @@ class KernelReservationTest {
         (execute("u-2", Register("root", system = true), "tenant-b") as CommandOutcome.Rejected)
             .rejection.code.assert().isEqualTo("name.taken")
         register("u-2", "root", tenant = "tenant-b").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        reservations.find(ReservationScope(model.type, ReservationScope.SYSTEM_TENANT, NAMES), "root")?.owner
+        find("root", ReservationScope.SYSTEM_TENANT)?.owner
             .assert().isEqualTo(model.type.ref("tenant-a", "u-1"))
-        log.tail(0).take(1).toList().single().decodedTransport
-            .assert().isEqualTo(Transport(reservations = listOf(ReservationKey(NAMES, "root", system = true))))
+        log.tail(0).take(1).toList().single().stream.keyChanges
+            .assert().isEqualTo(KeyChanges.of(reserved = listOf(key("root", ReservationScope.SYSTEM_TENANT))))
     }
 
     @Test
@@ -352,8 +359,8 @@ class KernelReservationTest {
         slow.await().assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
         find("ahoo").assert().isEqualTo(
             Reservation(
-                ReservationScope(model.type, "t", NAMES),
-                "ahoo",
+                scopeOf("t"),
+                scopeOf("t").digestOf("ahoo"),
                 model.type.ref("t", "u-1"),
                 null,
                 version = 2
@@ -368,10 +375,10 @@ class KernelReservationTest {
         execute("u-1", Rename("new")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         find("old").assert().isNull()
         find("new")!!.confirmed.assert().isTrue()
-        log.tail(0).take(2).toList()[1].decodedTransport.assert().isEqualTo(
-            Transport(
-                reservations = listOf(ReservationKey(NAMES, "new")),
-                releases = listOf(ReservationKey(NAMES, "old"))
+        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
+            KeyChanges.of(
+                reserved = listOf(key("new")),
+                released = listOf(key("old")),
             ),
         )
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
@@ -500,7 +507,7 @@ class KernelReservationTest {
     private fun failingWith(thrown: Exception) = object : ReservationStore by InMemoryReservationStore() {
         override suspend fun reserve(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             attempt: ReservationAttempt,
             ttl: Duration,
@@ -540,7 +547,7 @@ class KernelReservationTest {
         val hanging = object : ReservationStore by InMemoryReservationStore() {
             override suspend fun reserve(
                 scope: ReservationScope,
-                key: String,
+                digest: String,
                 owner: AggregateRef,
                 attempt: ReservationAttempt,
                 ttl: Duration,

@@ -30,7 +30,6 @@ import type { analysisMessages } from '../analysis.js';
  */
 export const analysisZhCN = {
   // 分析编辑器与图表，以及它们背后的两个内核。
-  'label.analysis.row-count': '记录数',
   'label.analysis.caption': '正在显示 {count} 组，耗时 {seconds} 秒',
   'label.analysis.caption-whole': '耗时 {seconds} 秒',
   'label.analysis.caption-one': '正在显示 1 组，耗时 {seconds} 秒',
@@ -93,30 +92,6 @@ export const analysisZhCN = {
     '按时段（几点）',
   [wireKey('label.date-part', AggregationDateParts.DAY_OF_MONTH)]: '按每月几号',
   [wireKey('label.date-part', AggregationDateParts.MONTH_OF_YEAR)]: '按月份',
-  [wireKey('label.analysis.part', AggregationDateParts.DAY_OF_WEEK)]:
-    '{field}（星期）',
-  [wireKey('label.analysis.part', AggregationDateParts.HOUR_OF_DAY)]:
-    '{field}（时段）',
-  [wireKey('label.analysis.part', AggregationDateParts.DAY_OF_MONTH)]:
-    '{field}（几号）',
-  [wireKey('label.analysis.part', AggregationDateParts.MONTH_OF_YEAR)]:
-    '{field}（月份）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.YEAR)]:
-    '{field}（按年）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.QUARTER)]:
-    '{field}（按季）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.MONTH)]:
-    '{field}（按月）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.WEEK)]:
-    '{field}（按周）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.DAY)]:
-    '{field}（按日）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.HOUR)]:
-    '{field}（按小时）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.MINUTE)]:
-    '{field}（按分钟）',
-  [wireKey('label.analysis.dated', AggregationDateUnits.SECOND)]:
-    '{field}（按秒）',
   'label.analysis.band': '{from}～{to}',
   'label.analysis.interval': '区间宽度',
   'label.analysis.percentile': '百分位',
@@ -225,8 +200,6 @@ export const analysisZhCN = {
   'label.analysis.condition-close': '收起条件',
   'label.analysis.condition-remove': '去掉条件，算全部记录',
   'label.analysis.only-where': '只算 {conditions}',
-  'label.analysis.metric-where': '{metric} · {value}',
-  'label.analysis.metric-conditioned': '{metric} · 有条件',
   'label.analysis.name-it': '起个显示名',
   'label.analysis.copy-with-condition': '复制「{name}」并加条件',
   'label.analysis.five-numbers': '补齐箱线图的五个数',
@@ -234,7 +207,6 @@ export const analysisZhCN = {
   'label.analysis.rename': '改显示名…',
   'label.analysis.display-name': '{name} 的显示名',
   'label.analysis.missing-bucket': '空值单独一组',
-  'label.analysis.missing-group': '（空）',
   'label.analysis.dense': '补齐空的时段',
   'label.analysis.dense-alone': '补齐空的时段（只有一个维度时）',
   'label.analysis.dense-part': '没有记录的也列出来',

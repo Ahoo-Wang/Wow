@@ -157,8 +157,10 @@ export class DatasetClient {
    * writes as its shortest text) is its exact text, in plain digits with its
    * scale, where a double does not hold it, and the `number` it is otherwise
    * (#9023). Fields declaring `exactNumber: true` always read as exact text.
-   * Such a string goes back in a filter as the number it spells; a
-   * `MIN`, `MAX` or `SUM` of a decimal field is a `number`. A field
+   * A `MIN`, `MAX` or `SUM` of an integer or a decimal field is read as a
+   * value of the field is, but for an `exactNumber: true` one's, a `number`
+   * where one holds it. Such a string goes back in a filter as the number it
+   * spells. A field
    * declared to hold a string as well is read as JSON reads it, as on
    * earlier versions: a digit string read from it could be either, and one
    * written to it would change what it is compared with. The client

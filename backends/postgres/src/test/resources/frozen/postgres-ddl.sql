@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     correlation_id text,
     causation_id text,
     headers text,
+    key_changes text,
     transport bytea,
     operator_id text,
     operator_tenant_id text,
@@ -132,13 +133,13 @@ CREATE INDEX IF NOT EXISTS "wow_timer__shop__order__parked" ON "wow_timer__shop_
 CREATE TABLE IF NOT EXISTS "wow_reservation__shop__order" (
     tenant_id text COLLATE "C" NOT NULL,
     namespace text COLLATE "C" NOT NULL,
-    key text COLLATE "C" NOT NULL,
+    key_digest text COLLATE "C" NOT NULL,
     aggregate_tenant_id text NOT NULL,
     aggregate_id text NOT NULL,
     expires_at bigint,
     holds jsonb NOT NULL DEFAULT '[]',
     version integer NOT NULL DEFAULT 0,
-    CONSTRAINT "wow_reservation__shop__order__pkey" PRIMARY KEY (tenant_id, namespace, key)
+    CONSTRAINT "wow_reservation__shop__order__pkey" PRIMARY KEY (tenant_id, namespace, key_digest)
 );
 
 -- == failure_ledger ==

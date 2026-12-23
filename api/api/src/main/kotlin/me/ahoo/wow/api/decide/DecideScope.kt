@@ -120,6 +120,10 @@ interface DecideScope {
      * aggregate, and if the process dies first it expires. A key the aggregate already holds stays held, whether this
      * attempt commits or not. A rename reserves the new key and [release]s the old one in one decision; when the two
      * are one key, the aggregate keeps it.
+     *
+     * [key] itself is stored nowhere: the log and the reservations hold a digest of it alone, as it is often an e-mail
+     * address or a user name and the log is never erased. A key that is empty, or no well-formed text (half of a
+     * surrogate pair), fails the command.
      */
     suspend fun reserve(
         namespace: String,

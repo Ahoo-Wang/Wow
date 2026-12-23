@@ -136,12 +136,8 @@ class Subscription private constructor(
      * subscription takes over when it starts without its own checkpoint in a partition.
      */
     internal val memberNames: List<String> = emptyList(),
-    /**
-     * Whether this subscription writes to an external sink (transport, ClickHouse, Elasticsearch, custom `PublishedSinks`):
-     * when a partition also runs store-bound subscriptions, its catch-up permit is released once the store-bound
-     * subscriptions catch up, so a slow external sink never starves other partitions' store-bound catch-ups (#7953).
-     */
-    internal val externalSink: Boolean = false,
+    /** What the subscription has as one that writes to an external sink; null for any other. */
+    internal val externalSink: ExternalSink? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -339,7 +335,7 @@ class Subscription private constructor(
                 context = context,
                 retry = retry,
                 takesEventless = takesEventless,
-                externalSink = true,
+                externalSink = ExternalSink(),
             )
         }
 
@@ -353,6 +349,7 @@ class Subscription private constructor(
             startFrom: StartFrom,
             decoder: EntryDecoder,
             takesEventless: Boolean,
+            externalSink: ExternalSink = ExternalSink(),
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -364,7 +361,7 @@ class Subscription private constructor(
             handler = null,
             unitHandler = handler,
             takesEventless = takesEventless,
-            externalSink = true,
+            externalSink = externalSink,
         )
 
         /**
@@ -527,9 +524,8 @@ data class SubscriptionFilter(
  * its [events] as the subscription's [EntryDecoder] read them and the [transport] metadata appended with it.
  *
  * [SubscriptionRuntime.retry] hands over the same [position] and [transport] as the tail: it reads the aggregate's
- * entries by version with [me.ahoo.wow.spi.log.EventLog.readEntries], so the `reservation` subscription confirms the
- * keys of a parked aggregate too. [position] is null only for an entry made by hand. A handler that
- * needs an idempotency key uses (`ref`, `version`).
+ * entries by version with [me.ahoo.wow.spi.log.EventLog.readEntries]. [position] is null only for an entry made by
+ * hand. A handler that needs an idempotency key uses (`ref`, `version`).
  *
  * An entry made by [EntryDecoder.stateEvents] also reads the aggregate's [state] after the stream, when its handler
  * asks for it: a handler that does not need it (the snapshot subscription, when the store already holds the version)

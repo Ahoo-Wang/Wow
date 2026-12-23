@@ -120,7 +120,7 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 
 ### 滚动升级期间 {#during-a-rolling-upgrade}
 
-聚合所在分区的属主节点写它的记录，新版本滚动发布期间，这个节点同样常常是旧代码的节点。它在它所知的修订号下发布新节点的事件，与它自己的读取应答一样：只带它自己的 schema 描述的内容，在它自己的 schema 标记的地方脱敏。所以新版本不升修订号给事件增加的每个属性，包括 `@Sensitive` 的属性，以及新版本按旧 schema 不允许的 JSON 种类写出的每个值，旧节点都会略去；在最后一个旧节点停下之前，消费者只能从新节点的记录里拿到它们。旧节点不发布它不认识的修订号的事件：它会重试这个条目并停泊这个聚合，直到新节点接管，所以 `checkWowManifest` 要求给发布的事件流中的事件增加 `@Sensitive` 值时升修订号（[事件演进](./event-evolution#changes-that-need-nothing)）。新版本新标记为 `@Sensitive`、而旧 schema 已经声明的字段，旧节点按它们的 schema 发布，schema 什么都没说就是原值：这是这项检查的破坏性改变，基线记录它只是为了接受这一点，直到最后一个旧节点停下。
+聚合所在分区的属主节点写它的记录，新版本滚动发布期间，这个节点同样常常是旧代码的节点。它在它所知的修订号下发布新节点的事件，与它自己的读取应答一样：只带它自己的 schema 描述的内容，在它自己的 schema 标记的地方脱敏。所以新版本不升修订号给事件增加的每个属性，包括 `@Sensitive` 的属性，以及新版本按旧 schema 不允许的 JSON 种类写出的每个值，旧节点都会略去；在最后一个旧节点停下之前，消费者只能从新节点的记录里拿到它们。这种记录里的状态也是略过它们算出的，它的 `schemaFingerprint` 写明是哪些（[状态事件](../reference/protocols#state-event)）。旧节点不发布它不认识的修订号的事件：它会重试这个条目并停泊这个聚合，直到新节点接管，所以 `checkWowManifest` 要求给发布的事件流中的事件增加 `@Sensitive` 值时升修订号（[事件演进](./event-evolution#changes-that-need-nothing)）。新版本新标记为 `@Sensitive`、而旧 schema 已经声明的字段，旧节点按它们的 schema 发布，schema 什么都没说就是原值：这是这项检查的破坏性改变，基线记录它只是为了接受这一点，直到最后一个旧节点停下。
 
 定时的命令也这样裁剪。`wow.schedule.ScheduleSet` 的 `command` 由下达定时的节点序列化，而命令没有修订号。所以每个节点发布它时，只带自己的该命令类型的 schema 描述的内容，与轨迹和事件查询的应答一样。新版本给定时的命令增加的每个属性，包括 `@Sensitive` 的属性，旧节点都会略去，这不需要修订号。定时器发出的命令仍是定时时的样子。
 

@@ -26,6 +26,7 @@ import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
@@ -63,7 +64,7 @@ class WowCoCacheAutoConfigurationTest {
 
     @Test
     fun `a service should inject the cache of each view its contracts name, with nothing declared`() {
-        runner.withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].ttl=5m").run { context ->
+        runner.withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].ttl=5s").run { context ->
             context.startupFailure.assert().isNull()
             val cache = context.getBeanProvider<StateViewCache<OrderView>>(cacheOfOrders).getObject()
             cache.name.assert().isEqualTo("wow.shop.order")
@@ -73,7 +74,7 @@ class WowCoCacheAutoConfigurationTest {
             val runtime = context.getBean(CacheRuntime::class.java)
             runtime.cacheNames.assert().contains("wow.shop.order")
             runtime.admin("wow.shop.order")!!.layered.assert().isTrue()
-            runtime.policy("wow.shop.order")!!.ttl.assert().isEqualTo(Duration.ofMinutes(5))
+            runtime.policy("wow.shop.order")!!.ttl.assert().isEqualTo(Duration.ofSeconds(5))
             context.getBeansOfType(PublishedSinks::class.java).assert().isEmpty()
         }
     }
@@ -91,11 +92,11 @@ class WowCoCacheAutoConfigurationTest {
     @Test
     fun `the caches should be created at startup, so the cache's own settings name them, even with lazy beans`() {
         runner.withInitializer { it.addBeanFactoryPostProcessor(LazyInitializationBeanFactoryPostProcessor()) }
-            .withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].ttl=5m")
+            .withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].ttl=5s")
             .run { context ->
                 context.startupFailure.assert().isNull()
                 context.getBean(CacheRuntime::class.java).policy("wow.shop.order")!!.ttl.assert()
-                    .isEqualTo(Duration.ofMinutes(5))
+                    .isEqualTo(Duration.ofSeconds(5))
             }
     }
 
@@ -104,10 +105,10 @@ class WowCoCacheAutoConfigurationTest {
         runner.withPropertyValues("cocache.backend=memory", "cocache.defaults.cache.refresh-window=1m").run { context ->
             context.getBean(CacheRuntime::class.java).policy("wow.shop.order")!!.refreshWindow.assert().isNull()
         }
-        runner.withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].refresh-window=1m")
+        runner.withPropertyValues("cocache.backend=memory", "cocache.caches.[wow.shop.order].refresh-window=3s")
             .run { context ->
                 context.getBean(CacheRuntime::class.java).policy("wow.shop.order")!!.refreshWindow.assert()
-                    .isEqualTo(Duration.ofMinutes(1))
+                    .isEqualTo(Duration.ofSeconds(3))
             }
     }
 
@@ -235,7 +236,7 @@ class WowCoCacheAutoConfigurationTest {
         val views = mapOf(ORDER to OrderView::class.java)
         fun sinksOf(publish: String, views: Map<AggregateType, Class<*>>) =
             runCatching {
-                WowCoCacheAutoConfiguration.sinksOf(listOf(publish), null, shopManifest(), views, caches, NO_MASKS)
+                WowCoCacheAutoConfiguration.sinksOf(listOf(publish), HOUR, shopManifest(), views, caches, NO_MASKS)
             }
         val published = sinksOf("shop.order", views).getOrThrow()
         published.toString().assert().isEqualTo("PublishedSinks(wow.cocache-sink)")
@@ -245,6 +246,12 @@ class WowCoCacheAutoConfigurationTest {
         val contextNode = mockk<ContextNode>(relaxed = true) {
             every { context } returns "shop"
             every { models } returns listOf(model)
+            every { logGroups } returns listOf(
+                mockk {
+                    every { types } returns setOf(ORDER)
+                    every { log } returns InMemoryEventLog(partitions = 1)
+                },
+            )
             every { stateReader(any()) } answers {
                 val readerName = firstArg<String>()
                 mockk<SharedStateReader>(relaxed = true) { every { reader } returns readerName }
@@ -425,8 +432,8 @@ class WowCoCacheAutoConfigurationTest {
     }
 
     @Test
-    fun `the lifetime of the written states should be a duration as Spring writes one, else the cache's own`() {
-        WowCoCacheAutoConfiguration.ttlOf(MockEnvironment()).assert().isNull()
+    fun `the lifetime of the written states should be a duration as Spring writes one, else an hour`() {
+        WowCoCacheAutoConfiguration.ttlOf(MockEnvironment()).assert().isEqualTo(Duration.ofHours(1))
         WowCoCacheAutoConfiguration.ttlOf(MockEnvironment().withProperty("wow.cocache.ttl", "10m"))
             .assert().isEqualTo(Duration.ofMinutes(10))
         WowCoCacheAutoConfiguration.ttlOf(MockEnvironment().withProperty("wow.cocache.ttl", "PT1H"))

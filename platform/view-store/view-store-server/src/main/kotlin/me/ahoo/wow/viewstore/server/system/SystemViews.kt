@@ -15,26 +15,18 @@ package me.ahoo.wow.viewstore.server.system
 
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
-import me.ahoo.wow.viewstore.api.SystemViewSource
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import java.security.MessageDigest
 
-/** Builds system views: checked like a saved view, with a revision that is a hash of their content. */
+/** The configured system views' checks, a write's of a saved view, and the revision of every system view. */
 object SystemViews {
     private const val REVISION_LENGTH = 16
 
     /**
-     * A system view of [source] (at [version] when stored), whose revision changes exactly when its definition, title
-     * or config does. A view a saved one could not be is refused (`IllegalArgumentException`).
+     * A configured system view at its [revision]. A view a saved one could not be is refused
+     * (`IllegalArgumentException`).
      */
-    fun of(
-        id: String,
-        definitionId: String,
-        title: String,
-        config: Map<String, Any?>,
-        source: SystemViewSource = SystemViewSource.CONFIGURED,
-        version: Int? = null,
-    ): SystemView {
+    fun of(id: String, definitionId: String, title: String, config: Map<String, Any?>): SystemView {
         require(id.isNotBlank()) { "A system view's id must not be blank." }
         require(!id.startsWith(SystemView.CODE_SYSTEM_VIEW_PREFIX)) {
             "A system view's id [$id] must not start with [${SystemView.CODE_SYSTEM_VIEW_PREFIX}]: " +
@@ -52,12 +44,11 @@ object SystemViews {
             kind = ViewConfigs.kindOf(config)!!,
             revision = revision(definitionId, trimmed, config),
             config = config,
-            source = source,
-            version = version,
         )
     }
 
-    private fun revision(definitionId: String, title: String, config: Map<String, Any?>): String {
+    /** The revision of a system view: a hash of its content, which changes exactly when one of the three does. */
+    fun revision(definitionId: String, title: String, config: Map<String, Any?>): String {
         val content = listOf(definitionId, title, WowJson.mapper.writeValueAsString(config)).joinToString("\u0000")
         val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }.take(REVISION_LENGTH)

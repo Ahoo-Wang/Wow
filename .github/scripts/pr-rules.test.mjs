@@ -398,12 +398,24 @@ test('no file grows over its limit, and one that is over it may stay or shrink',
 
 const FAKE_GH = `#!/usr/bin/env bash
 answer="$ANSWERS/\${*//\\//_}"
+[[ $* != *...bad0bad* ]] || { echo "HTTP 404: gh $*" >&2; exit 1; }
 [[ -e $answer ]] || { echo "HTTP 502: gh $*" >&2; exit 1; }
 cat "$answer"
 `;
 
-/** Runs pr-safety.sh as the workflow does; `pages` are GitHub's lists of files. */
-function prSafety({ pages, body, ref = 'fix/x', fork = false, sizes = {} }) {
+/**
+ * Runs pr-safety.sh as the workflow does; `pages` are GitHub's lists of files, `reads` those of the
+ * pull request at an earlier commit.
+ */
+function prSafety({
+  pages,
+  body,
+  ref = 'fix/x',
+  sha = 'eccdb011dc',
+  fork = false,
+  sizes = {},
+  reads = {},
+}) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-safety-'));
   const pull = 'api repos/o/r/pulls/7';
   const tree = bytes => ({
@@ -420,16 +432,22 @@ function prSafety({ pages, body, ref = 'fix/x', fork = false, sizes = {} }) {
       labels: [],
       body,
       base: { ref: 'release/10.x', sha: 'base', repo: { full_name: 'o/r' } },
-      head: { ref, sha: 'head', repo: { full_name: fork ? 'x/r' : 'o/r' } },
+      head: { ref, sha, repo: { full_name: fork ? 'x/r' : 'o/r' } },
     },
     [`api --paginate --slurp ${pull.slice(4)}/files?per_page=100`]: pages,
     'api repos/o/r/git/trees/base?recursive=1': tree({ a: 1 }),
+    ...Object.fromEntries(
+      Object.entries(reads).map(([commit, files]) => [
+        `api repos/o/r/compare/release%2F10.x...${commit}?per_page=1`,
+        { files },
+      ]),
+    ),
     ...(sizes.fork && {
-      'api repos/o/r/compare/release%2F10.x...head?per_page=1': {
+      [`api repos/o/r/compare/release%2F10.x...${sha}?per_page=1`]: {
         merge_base_commit: { sha: 'fork' },
       },
       'api repos/o/r/git/trees/fork?recursive=1': tree(sizes.fork),
-      'api repos/o/r/git/trees/head?recursive=1': tree(sizes.head),
+      [`api repos/o/r/git/trees/${sha}?recursive=1`]: tree(sizes.head),
     }),
   };
   try {
@@ -514,4 +532,111 @@ test("PR Safety knows a bot's branch, not a fork's of that name, and the version
   const later = !readProjectVersion().startsWith('10.0.0-');
   assert.equal(status, 0);
   assert.equal(/^::warning title=PR Safety::/m.test(stdout), later);
+});
+
+test('PR Safety refuses what the body does not say of a limit, a break and what nobody read', () => {
+  const change = (filename, ...patch) => ({
+    ...filesOf({ [filename]: 2 })[0],
+    patch: ['@@ -1 +1 @@', ...patch].join('\n'),
+  });
+  const sink = 'backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/Sink.kt';
+  const limit = change(
+    sink,
+    '-val RECHECK = 15.minutes',
+    '+val RECHECK = 1.hours',
+  );
+  const says = 'Limit: RECHECK 15 min -> 1 h; guards against x; Owner: #1';
+  const review_ = 'Review: quick eccdb011dc 0';
+  const run = (files, body, more) =>
+    prSafety({ pages: [files], body, ...more });
+
+  const silent = run([limit], review_);
+  assert.equal(silent.status, 1);
+  assert.match(
+    silent.commands.join(),
+    /^::error .*%0ALimit: RECHECK 15\.minutes -> <now>; guards <against what>; Owner: </,
+  );
+  assert.equal(run([limit], `${says}\n${review_}`).status, 0);
+  assert.match(silent.commands.join(), /The durations stand in Sink\.kt\.$/);
+  // Written by hand on a bot's branch, it is nobody's update.
+  assert.equal(run([limit], '', { ref: 'renovate/x' }).status, 1);
+
+  const dump = change('core/spi/api/spi.api', '-\tpublic fun gone ()V');
+  assert.match(
+    run([dump], '## Breaking\n\nNone.\n').commands.join(),
+    /^::error .*- core\/spi\/api\/spi\.api: public fun gone \(\)V$/,
+  );
+
+  // What a test loses is told, and stops nobody.
+  const spec = 'core/spi/src/test/kotlin/A.kt';
+  const told = run([change(spec, '-  a.assert().isTrue()')], '');
+  assert.equal(told.status, 0);
+  assert.match(
+    told.commands.join(),
+    /^::notice .*- A\.kt: a\.assert\(\)\.isTrue\(\)$/,
+  );
+
+  // Pushed again after the review.
+  const sha = '4da60260d9e68f5f7893a62d6fd71113c22c4519';
+  const now = change(sink, '-a', '+c');
+  const later = (then, body = review_, commit = 'eccdb011dc') =>
+    run([now], body, { sha, reads: { [commit]: then } });
+  assert.equal(later([now]).status, 0);
+  const unread = later([change(sink, '-a', '+b')]);
+  assert.equal(unread.status, 1);
+  assert.match(
+    unread.commands.join(),
+    /^::error title=PR Safety::2 changed lines .* at eccdb011dc, .*%0ASince: 4da60260d9 </,
+  );
+  assert.equal(
+    later([change(sink, '-a', '+b')], `${review_}\nSince: 4da60260d9 repairs 1`)
+      .status,
+    0,
+  );
+  // The base merged in after those words changes nothing they were said of.
+  const says_ = `${review_}\nSince: bb61cef281 repairs 1`;
+  const then = (at, body = says_) =>
+    run([now], body, {
+      sha,
+      reads: { eccdb011dc: [change(sink, '-a', '+b')], bb61cef281: at },
+    }).status;
+  assert.equal(then([now]), 0);
+  assert.equal(then([change(sink, '-a', '+d')]), 1);
+  // Wherever the line of this head stands; and one that names no commit helps nobody.
+  const here = `Since: ${sha.slice(0, 10)} repairs 2`;
+  assert.equal(
+    then(
+      [change(sink, '-a', '+d')],
+      `${review_}\n${here}\nSince: bb61cef281 repairs 1`,
+    ),
+    0,
+  );
+  assert.match(
+    run([now], `${review_}\nSince: bad0bad repairs`, {
+      sha,
+      reads: { eccdb011dc: [change(sink, '-a', '+b')] },
+    }).commands.join(),
+    /^::error title=PR Safety::2 changed lines/,
+  );
+  // Only what somebody has to read is asked for, and all of it is.
+  const page = change('documentation/docs/en/a.md', '+x');
+  const flow = change('.github/workflows/soak.yml', '+x');
+  for (const [file, status] of [
+    [page, 0],
+    [flow, 1],
+  ])
+    assert.equal(
+      run([now, file], review_, { sha, reads: { eccdb011dc: [now] } }).status,
+      status,
+      file.filename,
+    );
+  assert.match(
+    run([now], 'Review: quick bad0bad 0', { sha }).commands.join(),
+    /names bad0bad, a commit GitHub does not know/,
+  );
+  // No answer lets nothing pass.
+  assert.match(
+    run([now], review_, { sha }).commands.join(),
+    /^::error .*Re-run this check/,
+  );
 });
