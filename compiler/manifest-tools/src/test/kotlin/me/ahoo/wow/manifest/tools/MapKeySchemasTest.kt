@@ -28,7 +28,6 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.LocalDate
@@ -119,15 +118,24 @@ class MapKeySchemasTest {
             .assert().contains("breaking change(s)", "counts{key}: enum value B removed").doesNotContain("unreadable")
     }
 
-    @Test
-    fun `a baseline that says nothing of keys gains them as an addition, recorded with no flag`() {
-        val built = completed(eventFragment(KeyedByEnum::class.java))
-        val message = gate(built.copyWith(defs = built.defs.mapValues { (_, schema) -> withoutKeys(schema) }), built)
-        message.assert().contains("1 additive change(s), 0 breaking one(s)").doesNotContain("unreadable")
-        report.readText().assert().contains("counts{key}: the schema now says what a key is")
-        ManifestTools.recordBaseline(current, baseline, false, File(directory, "build/record.txt"), OWNER)
-        ManifestTools.checkCompatibility(baseline, current, report, OWNER).assert().isEqualTo(0)
-    }
+    @TestFactory
+    fun `a baseline that says nothing of keys gains them as an addition, recorded with no flag`(): List<DynamicTest> =
+        listOf(::stateFragment, ::eventFragment, ::commandFragment).flatMap { fragment ->
+            listOf(KeyedByEnum::class.java, KeyedByString::class.java, KeyedByLong::class.java).map { type ->
+                dynamicTest("${fragment.name} of ${type.simpleName}") {
+                    val built = completed(fragment(type))
+                    val before = built.copyWith(
+                        defs = built.defs.mapValues { (_, schema) -> withoutKeys(schema) },
+                    )
+                    gate(before, built).assert().contains("1 additive change(s), 0 breaking one(s)")
+                        .doesNotContain("unreadable", "breaking change(s)")
+                    report.readText().assert().contains("counts{key}: the schema now says what a key is")
+                    val record = File(directory, "build/record.txt")
+                    ManifestTools.recordBaseline(current, baseline, false, record, OWNER)
+                    ManifestTools.checkCompatibility(baseline, current, report, OWNER).assert().isEqualTo(0)
+                }
+            }
+        }
 
     private fun withoutKeys(node: Any?): Any? = when (node) {
         is Map<*, *> -> node.filterKeys { it != "propertyNames" }.mapValues { (_, value) -> withoutKeys(value) }
