@@ -19,6 +19,7 @@ import {
   flattenEventStreams,
   type AggregateEventLogEntry,
   type AggregateEventLogPage,
+  type AggregateEventLogQueryParams,
   type CommittedEvent,
   type EventStream,
 } from '../src/index.js';
@@ -76,7 +77,7 @@ describe('aggregate event-log helpers', () => {
     // Combined filters with single operatorId + between time range.
     const combined = buildAggregateEventLogQuery({
       aggregateId: 'ord-1',
-      eventNames: ['OrderCreated', '  ', 'OrderCreated', 'OrderPaid'],
+      eventNames: ['OrderCreated', ' OrderCreated ', 'OrderPaid'],
       operatorIds: 'u-1',
       fromTime: 1000,
       toTime: 2000,
@@ -118,12 +119,11 @@ describe('aggregate event-log helpers', () => {
       total: 'exact',
     });
 
-    // Multiple operatorIds + single-sided time bounds + non-finite ignored.
+    // Multiple operatorIds + single-sided time bounds.
     expect(
       buildAggregateEventLogQuery({
         operatorIds: ['u-1', 'u-2', 'u-1'],
         fromTime: 500,
-        toTime: Number.NaN,
       }).filter,
     ).toEqual({
       op: 'and',
@@ -132,12 +132,7 @@ describe('aggregate event-log helpers', () => {
         { op: 'gte', field: 'commitTime', value: 500 },
       ],
     });
-    expect(
-      buildAggregateEventLogQuery({
-        fromTime: Number.POSITIVE_INFINITY,
-        toTime: 900,
-      }).filter,
-    ).toEqual({
+    expect(buildAggregateEventLogQuery({ toTime: 900 }).filter).toEqual({
       op: 'lte',
       field: 'commitTime',
       value: 900,
@@ -252,5 +247,72 @@ describe('aggregate event-log helpers', () => {
     expect(query.pagination).toEqual({ index: 2, size: 25 });
     expect(JSON.stringify(query.filter)).toContain('ord-1');
     expect(bound.build().pagination).toEqual({ index: 1, size: 25 });
+  });
+
+  // Left out, each of these would ask a wider question than the caller's (#10455).
+  it.each<[string, AggregateEventLogQueryParams, string]>([
+    ['a blank id', { aggregateId: '' }, 'aggregateId cannot be blank'],
+    ['an id of spaces', { aggregateId: '  ' }, 'aggregateId cannot be blank'],
+    ['a blank operator', { operatorIds: '' }, 'operatorIds cannot be blank'],
+    [
+      'a blank among operators',
+      { operatorIds: ['u-1', ' '] },
+      'operatorIds cannot be blank',
+    ],
+    ['no operators', { operatorIds: [] }, 'operatorIds cannot be empty'],
+    [
+      'a blank among event names',
+      { eventNames: ['OrderPaid', ''] },
+      'eventNames cannot be blank',
+    ],
+    ['no event names', { eventNames: [] }, 'eventNames cannot be empty'],
+    ['a NaN start', { fromTime: Number.NaN }, 'fromTime must be finite'],
+    ['a NaN end', { toTime: Number.NaN }, 'toTime must be finite'],
+    [
+      'an infinite start',
+      { fromTime: Number.POSITIVE_INFINITY, toTime: 900 },
+      'fromTime must be finite',
+    ],
+  ])(
+    'refuses %s, over a default too, and sends nothing',
+    async (_, params, message) => {
+      const paged = vi.fn(async () => ({ total: 0, exact: true, list: [] }));
+      for (const defaults of [
+        undefined,
+        {
+          aggregateId: 'ord-1',
+          eventNames: ['OrderPaid'],
+          operatorIds: 'u-1',
+          fromTime: 1,
+          toTime: 2,
+        },
+      ]) {
+        const log = createAggregateEventLogQuery({ paged }, defaults);
+        expect(() => log.build(params)).toThrow(TypeError);
+        expect(() => log.build(params)).toThrow(message);
+        await expect(log.load(params)).rejects.toThrow(message);
+      }
+      expect(paged).not.toHaveBeenCalled();
+    },
+  );
+
+  it('flattenEventStreams refuses a blank name and an empty list, which would keep every event', () => {
+    expect(() => flattenEventStreams([makeStream()], ['x', ' '])).toThrow(
+      new TypeError(
+        'eventNames cannot be blank: for no condition give none, nor a default.',
+      ),
+    );
+    expect(() => flattenEventStreams([makeStream()], [])).toThrow(
+      new TypeError(
+        'eventNames cannot be empty: for no condition give none, nor a default.',
+      ),
+    );
+  });
+
+  it('asks for every aggregate when the id is not given and has no default', () => {
+    const { build } = createAggregateEventLogQuery({ paged: vi.fn() });
+    expect(build({ aggregateId: undefined }).filter).toEqual({
+      op: 'match-all',
+    });
   });
 });

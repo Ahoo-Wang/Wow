@@ -1136,6 +1136,9 @@ export interface DrilledGroup {
 }
 
 // @public
+export function drillFilter(applied: FilterTree, conditions: readonly FilterNode[]): FilterTree;
+
+// @public
 export type DrillGap = 'nested-elements';
 
 // @public (undocumented)

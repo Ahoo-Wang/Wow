@@ -21,12 +21,10 @@ import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
-import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.amended
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The 9.x executions this map imports as parked entries of V10 subscriptions (.4):
@@ -112,25 +110,10 @@ internal class CompensationPlan(
             ?.let { return ParkedTarget.Unresolved("its instance, the ${it.subject()}, is excluded: ${it.reason}") }
         if (!keepsNul) execution.holdingNul()?.let { return ParkedTarget.Unresolved(it) }
         val target = aggregates.getValue(execution.aggregate).target
-        val ref = target.ref(execution.aggregateId.tenantId, execution.aggregateId.id)
-        val entry = ParkedAggregate.of(
-            subscription = SubscriptionId(target.context, subscription),
-            ref = ref,
-            partition = partitionOf(ref),
-            fromVersion = execution.version,
-            reason = reasonOf(execution),
-            failedAt = execution.executeAt,
-            retries = execution.retries,
-            // 9.x starts the retry state at the failure; V10 counts from the failure until the first retry started.
-            lastRetryAt = execution.retryAt.takeIf { execution.retries > 0 },
-            retrySpec = ParkedRetrySpec.of(
-                execution.maxRetries,
-                execution.minBackoff.seconds,
-                execution.executionTimeout.seconds,
-            ),
-            recoverable = recoverableOf(execution.recoverable),
+        val ref = execution.held { target.ref(execution.aggregateId.tenantId, execution.aggregateId.id) }
+        return ParkedTarget.Parked(
+            execution.parkedAs(SubscriptionId(target.context, subscription), ref, partitionOf(ref))
         )
-        return ParkedTarget.Parked(entry)
     }
 
     /**
@@ -385,11 +368,8 @@ internal class CompensationImporter(
             return "was retried in V10 (${entry.retries} retries vs 9.x ${execution.retries})"
         }
         val expectedRecoverable = CompensationPlan.recoverableOf(execution.recoverable)
-        val expectedSpec = ParkedRetrySpec.of(
-            execution.maxRetries,
-            execution.minBackoff.seconds,
-            execution.executionTimeout.seconds,
-        )
+        // A settled execution's entry is resolved, so a spec V10 refuses is one the entry does not have, no failure.
+        val expectedSpec = if (execution.unresolved) execution.parkedSpec() else execution.parkedSpecOrNull()
         val marksDiffer = entry.recoverable != expectedRecoverable || entry.retrySpec != expectedSpec
         val nineXUnchanged = execution.retries <= entry.retries && execution.executeAt <= entry.failedAt
         if (entry.revision > 0 && marksDiffer && nineXUnchanged) {
