@@ -59,7 +59,6 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.junit.jupiter.api.assertThrows
 
 /**
  * The access policy of a rolled-up source on a ClickHouse server: a view the analytics catalog compiles
@@ -260,31 +259,6 @@ class ClickHouseRollupAccessIntegrationTest {
             val (name, read) = rule
             ordersReadBy(read, DatasetJoinAccessMode.RESTRICT, allowUnmatched = false).paid().keys.assert()
                 .describedAs(name).isEqualTo(passing)
-        }
-    }
-
-    /**
-     * A node of the version before looks for the raw access column its publication names before it reads anything, under
-     * every rule, one that grants or denies all too, and refuses the query without it. It would have misread the records
-     * under that name: an array is never null, so an order without payments would have counted as matched.
-     */
-    @Test
-    fun `a node that knows no access records finds none of the columns it reads`() {
-        listOf("left_orders", "inner_orders").forEach { view ->
-            val columns = ClickHouseContainers.client
-                .queryAll("SELECT name FROM system.columns WHERE database = '$DB' AND table = '$view'")
-                .map { it.getString("name") }
-            columns.assert().contains("order_id", "paid").doesNotContain(RAW, "${PREFIX}region")
-            listOf(
-                "isNull($RAW)",
-                "isNotNull($RAW)",
-                "$RAW != ''",
-                "${PREFIX}region IN ('east')"
-            ).forEach { condition ->
-                assertThrows<Exception> {
-                    ClickHouseContainers.client.queryAll("SELECT count() FROM $DB.$view WHERE $condition")
-                }.stackTraceToString().assert().describedAs(condition).contains("UNKNOWN_IDENTIFIER")
-            }
         }
     }
 

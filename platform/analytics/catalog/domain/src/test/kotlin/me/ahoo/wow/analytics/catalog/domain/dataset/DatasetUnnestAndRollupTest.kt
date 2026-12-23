@@ -314,7 +314,7 @@ class DatasetUnnestAndRollupTest {
         val compiled = orderPayments()
         val declared = "GROUP BY `pay`.`tenant_id`, `pay`.`order_id`"
         val former = compiled.artifact.copy(
-            ddl = compiled.artifact.ddl.replace(declared, "$declared, `pay`.`access`, `pay`.`access_region`"),
+            ddl = compiled.artifact.ddl.replace("$declared)", "$declared, `pay`.`access`, `pay`.`access_region`)"),
         )
         DatasetExposure.exposed(compiled.artifact, compiled).assert().isFalse()
         DatasetExposure.exposed(former, compiled).assert().isTrue()
