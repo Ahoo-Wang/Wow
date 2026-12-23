@@ -513,23 +513,17 @@ export function invalidQueryAnswer(
   );
 }
 
-/**
- * `answer`'s JSON, checked to have `fields` (internal). Only text that is no
- * JSON is the answer's fault: what else ends the read (a connection lost past
- * the head, the caller's abort) rejects as it came, as one before the head does.
- */
+/** `answer`'s JSON, checked to have `fields` (internal). */
 export async function readQueryJson<T>(
   answer: Answer,
   operation: string,
   fields: readonly ShapeField[],
 ): Promise<T> {
-  let data: unknown;
-  try {
-    data = await answer.json<unknown>();
-  } catch (error) {
+  const data = await answer.json<unknown>().catch((error: unknown) => {
+    // A connection lost past the head, or an abort, is told as it came.
     if (!(error instanceof SyntaxError)) throw sanitizeCause(error);
     throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
-  }
+  });
   const issue = describeObjectShape(data, fields);
   if (issue !== undefined) {
     throw invalidQueryAnswer(operation, issue);
