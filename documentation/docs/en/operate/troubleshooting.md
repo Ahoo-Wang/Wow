@@ -85,6 +85,8 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 
 `wow.subscription.backlog` grows and the subscriptions health component is degraded. The handler is slower than the log grows: a slow external call, writes to a store that needs an index, or a downstream that pushes back (`wow.subscription.throttled.partitions` above zero). Speed up the handler, then add nodes to spread its partitions ([Scaling and Capacity](./scaling#subscriptions)).
 
+A partition its health lists under `failing` is not read at all: the subscription's log says why, and it goes on by itself once a read succeeds. One with a `remedy` waits for you, such as a state view cache that outlived a restore of the log, whose keys have to be deleted ([After a restore](../guide/extensions/cocache#after-a-restore)).
+
 ## A partition has no owner
 
 The ownership health component is `DOWN`, or commands for some aggregates are slow while a node is gone. Leases of a node that died expire after `wow.cluster.lease-ttl` (10 s), then the partitions move. When they do not:
