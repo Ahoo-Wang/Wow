@@ -261,6 +261,40 @@ class DatasetCompilerTest {
         }
     }
 
+    /**
+     * ClickHouse can take a bare `IS NULL` or `IN` apart on the right of a comparison, beside arithmetic and as a bound of
+     * `BETWEEN`, so these stand in parentheses there (#10596); `DatasetOperatorsTest` asks ClickHouse of every pair.
+     */
+    @Test
+    fun `is null and in should stand in parentheses where ClickHouse can take them apart, and in none elsewhere`() {
+        val table = listOf(
+            "n.a != (n.note is null)" to "(`n`.`a` != (`n`.`note` IS NULL))",
+            "n.a = (n.note = null)" to "(`n`.`a` = (`n`.`note` IS NULL))",
+            "n.a = (null != n.note)" to "(`n`.`a` = (`n`.`note` IS NOT NULL))",
+            "1 + (n.a in (1)) = 2" to "((1 + (`n`.`a` IN (1))) = 2)",
+            "(n.a not in (1)) * 2 = 2" to "(((`n`.`a` NOT IN (1)) * 2) = 2)",
+            "n.a between (n.note is null) and (n.a not in (2))" to
+                "(`n`.`a` BETWEEN (`n`.`note` IS NULL) AND (`n`.`a` NOT IN (2)))",
+            // What keeps a null row has its own.
+            "true = (n.b not in (1))" to "(true = (`n`.`b` NOT IN (1) OR isNull(`n`.`b`)))",
+            "n.a = n.b + 1" to "(`n`.`a` = (`n`.`b` + 1))",
+            // The text of a definition that needs none stays, as a published version's is compared with it.
+            "(n.note is not null) = n.a" to "(`n`.`note` IS NOT NULL = `n`.`a`)",
+            "(n.a in (1)) in (0)" to "`n`.`a` IN (1) IN (0)",
+            "(n.note is null) not in (0)" to "`n`.`note` IS NULL NOT IN (0)",
+            "(n.a in (1)) between 0 and 1" to "(`n`.`a` IN (1) BETWEEN 0 AND 1)",
+            "n.note is null and n.a in (1)" to "(`n`.`note` IS NULL AND `n`.`a` IN (1))",
+            "n.a not in (1) or n.note != null" to "(`n`.`a` NOT IN (1) OR `n`.`note` IS NOT NULL)",
+            "(n.a in (1)) is null" to "`n`.`a` IN (1) IS NULL",
+            "-(n.a in (1)) = 0" to "(-(`n`.`a` IN (1)) = 0)",
+            "n.a in (n.note is null, 2)" to "`n`.`a` IN (`n`.`note` IS NULL, 2)",
+            "if(n.note is null, n.a in (1), 0) = 1" to "(if(`n`.`note` IS NULL, `n`.`a` IN (1), 0) = 1)",
+        )
+        table.forEach { (filter, sql) ->
+            notesFiltered(filter).assert().describedAs(filter).endsWith("WHERE ($sql)")
+        }
+    }
+
     @Test
     fun `a left joined rollup's values should keep their nulls under != and not in, a count's too`() {
         val table = listOf(
