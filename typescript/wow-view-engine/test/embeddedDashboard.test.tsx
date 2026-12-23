@@ -251,12 +251,12 @@ describe('EmbeddedDashboard', () => {
     [
       'en',
       undefined,
-      'What a press opens cannot be limited by Region as this board is here, so it would open over more than the board shows; it is not opened.',
+      'What a press opens cannot be limited by Region as this board is here, and may show more than the board does; it is not opened.',
     ],
     [
       'zh-CN',
       zhCN,
-      '点击时要打开的内容无法像这块仪表盘这样按 Region 限定，打开会看到比仪表盘更多的数据，所以不打开。',
+      '点击时要打开的内容无法像这块仪表盘这样按 Region 限定，可能看到比仪表盘更多的数据，所以不打开。',
     ],
   ])(
     'opens no other board over more than the page holds, and says which filter (%s)',
