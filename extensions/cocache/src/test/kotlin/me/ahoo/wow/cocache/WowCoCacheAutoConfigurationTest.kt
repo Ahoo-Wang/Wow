@@ -26,6 +26,7 @@ import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
@@ -245,6 +246,12 @@ class WowCoCacheAutoConfigurationTest {
         val contextNode = mockk<ContextNode>(relaxed = true) {
             every { context } returns "shop"
             every { models } returns listOf(model)
+            every { logGroups } returns listOf(
+                mockk {
+                    every { types } returns setOf(ORDER)
+                    every { log } returns InMemoryEventLog(partitions = 1)
+                },
+            )
             every { stateReader(any()) } answers {
                 val readerName = firstArg<String>()
                 mockk<SharedStateReader>(relaxed = true) { every { reader } returns readerName }

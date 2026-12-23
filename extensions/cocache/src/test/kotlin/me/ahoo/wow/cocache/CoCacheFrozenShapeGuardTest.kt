@@ -14,12 +14,15 @@
 package me.ahoo.wow.cocache
 
 import io.mockk.mockk
+import me.ahoo.cocache.api.Versioned
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.sink.CommitMark
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -31,6 +34,7 @@ import kotlin.io.path.writeText
  * Golden fail-on-change guard for frozen CoCache shared cache and `state-views.txt` shapes (#8631):
  * - Shared Redis cache name (`wow.<context>.<aggregate>`) and percent-escaped `<tenantId>/<id>` key encoding via
  *   [StateViewCaches.rawSpecOf] and [StateViewCaches.textOf].
+ * - The mark of the last commit written to a partition, its key and its value ([StateViewMarks]).
  * - Raw UTF-8 JSON state payload encoding/decoding via [RawStateCodec] (preserving additive fields and exact decimals)
  *   and local view projection via [StateViewCodec].
  * - `META-INF/wow/state-views.txt` resource path, `#format 1` header mark, shaded-jar concatenation, and format-mark
@@ -54,6 +58,10 @@ class CoCacheFrozenShapeGuardTest {
             fromSpec.assert().isEqualTo(StateViewCaches.textOf(key))
             fromSpec
         }
+
+        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, 1_766_400_000_000, "cmd-1", LogPosition(3, 42))
+        val held = Versioned(StateViewMarks.treeOf(mark), 42)
+        StateViewMarks.markOf(MarkKey(3), held).assert().isEqualTo(mark)
 
         val rawInput = """{"item":"coffee","quantity":2,"total":19.50,"additiveField":"v10.1"}"""
         val rawTree = WowJson.mapper.readTree(rawInput)
@@ -93,6 +101,10 @@ class CoCacheFrozenShapeGuardTest {
                 "codec" to rawSpec.codec.toString(),
                 "encoded_utf8" to rawBytes.toString(Charsets.UTF_8),
                 "projected_view" to linkedMapOf("item" to projected.item, "quantity" to projected.quantity),
+            ),
+            "commit_mark" to linkedMapOf(
+                "key" to rawSpec.keyEncoder.encode(MarkKey(3)),
+                "encoded_utf8" to RawStateCodec.encode(StateViewMarks.treeOf(mark)).toString(Charsets.UTF_8),
             ),
             "state_views_manifest" to linkedMapOf(
                 "resource" to PeerContracts.STATE_VIEWS_RESOURCE,
