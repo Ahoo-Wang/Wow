@@ -113,6 +113,8 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         .sortedWith(compareBy({ it.createTime }, { it.id }))
         .take(limit)
 
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> = emptyList()
+
     override fun changedSince(
         aggregate: NineXAggregate,
         from: Long,
@@ -128,9 +130,6 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
 
     override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>): NineXPosition? =
         held(aggregate, excluded).map { it.position }.maxWithOrNull(BY_COMMIT)
-
-    private val NineXStream.position: NineXPosition
-        get() = NineXPosition(createTime, id)
 
     private operator fun NineXPosition.compareTo(other: NineXPosition): Int = BY_COMMIT.compare(this, other)
 

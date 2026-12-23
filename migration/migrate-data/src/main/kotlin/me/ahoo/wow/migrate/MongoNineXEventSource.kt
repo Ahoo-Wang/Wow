@@ -421,11 +421,25 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         limit,
     )
 
+    override fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream> {
+        val filter = Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), UNPLACED, butOf(excluded))
+        // In no order: with one, the store would read the whole of an index for it.
+        val streams = read(aggregate, filter, Filters.empty(), limit + 1)
+        if (streams.size > limit) {
+            throw MigrationException(
+                "More than $limit 9.x streams of $aggregate, 9.x stream ${streams.minOf { it.id }} among them, record a " +
+                    "$CREATE_TIME that is no number or an $ID that is no text, as 9.x writes them: correct them in the " +
+                    "9.x store.",
+            )
+        }
+        return streams
+    }
+
     override fun changedSince(aggregate: NineXAggregate, from: Long, excluded: Set<String>) =
         MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excluded)
 
     override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>) = collectionOf(aggregate)
-        .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), butOf(excluded)))
+        .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), PLACED, butOf(excluded)))
         .sort(Sorts.descending(CREATE_TIME, ID))
         .projection(Projections.include(CREATE_TIME))
         .limit(1)
@@ -560,7 +574,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
     }
 
     private fun read(aggregate: NineXAggregate, filter: Bson, sort: Bson, limit: Int): List<NineXStream> =
-        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { NineXStream.parse(toNode(it)) }.toList()
+        collectionOf(aggregate).find(filter).sort(sort).limit(limit).map { NineXStream.parse(nodeOf(it)) }.toList()
 
     private fun collectionOf(aggregate: NineXAggregate): MongoCollection<Document> =
         database.getCollection(aggregate.name + SUFFIX)

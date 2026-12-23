@@ -13,22 +13,30 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.model.Filters
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
+import org.bson.BsonTimestamp
 import org.bson.Document
+import org.bson.types.ObjectId
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.util.Date
 
 /**
- * #10394: the reads by commit time, over what a person changed in a 9.x store after the import: a stream whose
- * `createTime` is no number is refused by its name, never passed over, and one of an instance the map excludes is not
- * read, whatever it holds.
+ * #10394: the passes that read a 9.x store by commit time, over what a person changed in it. A stream whose `createTime`
+ * no range holds is read all the same: brought in when it can be, else refused by its name. One of an instance the map
+ * excludes is not read, whatever it holds. Each pass ends, and reads no more of the store than its pages.
  */
+@Timeout(60)
 class CommitTimeReadsTest {
     private val database = NineXMongoStore.example()
+    private val streams = database.getCollection("order_event_stream")
     private val source = MongoNineXEventSource(database)
     private val order = NineXAggregate("example-service", "order")
     private val log = InMemoryEventLog(4)
@@ -36,13 +44,17 @@ class CommitTimeReadsTest {
     private val excluding = NineXExample.planExcluding("changed")
     private val started = System.currentTimeMillis()
 
-    private fun importer(plan: MigrationPlan) = EventStreamImporter(source, plan, { log }, checkpoints)
+    private fun importer(plan: MigrationPlan = NineXExample.plan, pageSize: Int = 500) =
+        EventStreamImporter(source, plan, { log }, checkpoints, ImportOptions(pageSize = pageSize))
 
-    private fun insert(id: String, version: Any?, createTime: Any?) {
+    private fun coverage(plan: MigrationPlan = NineXExample.plan) =
+        ImportCoverage(source, plan, { log }, checkpoints, CoverageOptions(marginMillis = 0))
+
+    private fun insert(id: String, createTime: Any?, version: Any? = 1, streamId: Any = "s-$id") {
         NineXMongoStore.insert(database, NineXExample.resource("order-stream-v1.json")) {
             it.append(
                 "_id",
-                "s-$id"
+                streamId
             ).append("aggregateId", id).append("commandId", "c-$id").append("requestId", "r-$id")
                 .append("version", version).append("createTime", createTime)
             if (createTime == ABSENT) it.remove("createTime")
@@ -53,38 +65,107 @@ class CommitTimeReadsTest {
         log.read(NineXExample.orderModel.type.ref("(0)", id)).toList().map { it.version }
 
     @Test
-    fun `the tail refuses a stream whose commit time is no number, wherever it sorts`(): Unit = runBlocking {
-        importer(NineXExample.plan).importAll(order)
+    fun `a commit time that is no number is refused by its stream's name, in every pass`(): Unit = runBlocking {
+        importer().importAll(order)
+        importer().tailOnce(order)
+        val noNumber = "not a whole number a Long holds."
         mapOf(
-            null to "has no createTime.",
-            ABSENT to "has no createTime.",
-            Double.NaN to "has createTime \"NaN\", not a whole number a Long holds.",
-            "2026" to "has createTime \"2026\", not a whole number a Long holds.",
+            null to " has no createTime.",
+            ABSENT to " has no createTime.",
+            Double.NaN to " has createTime \"NaN\", $noNumber",
+            Double.POSITIVE_INFINITY to " has createTime \"Infinity\", $noNumber",
+            Double.NEGATIVE_INFINITY to " has createTime \"-Infinity\", $noNumber",
+            "2026" to " has createTime \"2026\", $noNumber",
+            listOf(1L, started + 1) to " has createTime [1,${started + 1}], $noNumber",
+            BsonTimestamp(3, 1) to ": Unsupported BSON value of type org.bson.BsonTimestamp",
         ).forEach { (createTime, why) ->
-            insert("changed", 1, createTime)
-            assertThrows<MigrationException> { runBlocking { importer(NineXExample.plan).tailOnce(order) } }.message
-                .assert().describedAs("$createTime").isEqualTo("9.x stream s-changed $why")
-            database.getCollection("order_event_stream").deleteOne(Document("_id", "s-changed"))
+            insert("changed", createTime)
+            listOf<suspend () -> Unit>(
+                { importer().tailOnce(order) },
+                { importer().importAll(order) },
+                { coverage().check(order) },
+            ).forEach { pass ->
+                assertThrows<MigrationException> { runBlocking { pass() } }.message.assert().describedAs("$createTime")
+                    .startsWith("9.x stream s-changed$why")
+            }
+            streams.deleteOne(Filters.eq("_id", "s-changed"))
+        }
+    }
+
+    /** The import takes a date for the time it is, as it did; MongoDB holds it in no range of numbers. */
+    @Test
+    fun `a commit time that is a date is brought in, with every stream around it`(): Unit = runBlocking {
+        importer().importAll(order)
+        listOf(started - 9_000_000, started + 15, started + 99).forEachIndexed { run, time ->
+            val ids = listOf("before-$run", "date-$run", "after-$run")
+            insert(ids[0], started + 10)
+            insert(ids[1], Date(time))
+            insert(ids[2], started + 20)
+            importer(pageSize = 3).tailOnce(order)
+            ids.forEach { versionsOf(it).assert().describedAs(it).containsExactly(1) }
+            coverage().check(order).missing.assert().isEqualTo(0)
         }
     }
 
     @Test
-    fun `an excluded instance stops neither the tail nor the checks of compare`(): Unit = runBlocking {
+    fun `more dates than a page are refused, with the name of one`(): Unit = runBlocking {
+        importer().importAll(order)
+        listOf("a", "b", "c").forEach { insert(it, Date(started)) }
+        assertThrows<MigrationException> { source.unplaced(order, 2, emptySet()) }.message.assert().isEqualTo(
+            "More than 2 9.x streams of example-service.order, 9.x stream s-a among them, record a createTime that is " +
+                "no number or an _id that is no text, as 9.x writes them: correct them in the 9.x store.",
+        )
+        source.unplaced(order, 2, setOf("a")).map { it.id }.assert().containsExactlyInAnyOrder("s-b", "s-c")
+    }
+
+    /** As mongosh gives a stream inserted without its `_id`: it sorts after every text of its commit time. */
+    @Test
+    fun `a stream whose id is no text is brought in, and the pass ends`(): Unit = runBlocking {
+        importer().importAll(order)
+        insert("text", started + 1)
+        insert("object", started + 1, streamId = ObjectId())
+        listOf(1, 2, 500).forEach { pageSize ->
+            importer(pageSize = pageSize).tailOnce(order)
+            listOf("text", "object").forEach { versionsOf(it).assert().containsExactly(1) }
+        }
+        coverage().check(order).also {
+            it.missing.assert().isEqualTo(0)
+            it.instances.assert().isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `an excluded instance stops neither the tail nor compare`(): Unit = runBlocking {
+        source.ensureCommitTimeIndex(order)
         importer(excluding).importAll(order)
-        insert("later", 1, started + 1)
+        val printed = mutableListOf<String>()
+        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val comparison = StateComparison(
+            MongoNineXSnapshotSource(database),
+            source,
+            excluding,
+            models,
+            { log },
+            checkpoints,
+            report = { printed += it },
+        )
+        comparison.compare(order).passed.assert().isTrue()
+        insert("later", started + 1)
         listOf<Pair<Any?, Any?>>(
             1 to null,
             1 to "2026",
             "3" to started + 2,
             2.5 to started + 2
         ).forEach { (version, at) ->
-            insert("changed", version, at)
+            insert("changed", at, version)
             importer(excluding).tailOnce(order)
             versionsOf("later").assert().containsExactly(1)
             versionsOf("changed").assert().isEmpty()
-            ImportCoverage(source, excluding, { log }, checkpoints, CoverageOptions(marginMillis = 0)).check(order)
-                .passed.assert().isTrue()
-            database.getCollection("order_event_stream").deleteOne(Document("_id", "s-changed"))
+            coverage(excluding).check(order).passed.assert().isTrue()
+            printed.clear()
+            comparison.compare(order).passed.assert().isTrue()
+            printed.joinToString().assert().contains("compared again").doesNotContain("in full again")
+            streams.deleteOne(Filters.eq("_id", "s-changed"))
         }
     }
 
@@ -92,14 +173,32 @@ class CommitTimeReadsTest {
     fun `a stream that records no aggregate id is of the empty one, and excluded with it`(): Unit = runBlocking {
         val emptyExcluded = NineXExample.planExcluding(RefusedIds.EMPTY)
         importer(emptyExcluded).importAll(order)
-        insert("later", 1, started + 1)
-        insert("changed", 1, "2026")
-        database.getCollection("order_event_stream").updateOne(
-            Document("_id", "s-changed"),
-            Document("\$unset", Document("aggregateId", "")),
-        )
+        insert("later", started + 1)
+        insert("changed", "2026")
+        streams.updateOne(Filters.eq("_id", "s-changed"), Document("\$unset", Document("aggregateId", "")))
         importer(emptyExcluded).tailOnce(order).imported.assert().isEqualTo(1)
         source.changedSince(order, started, setOf("")).keys.map { it.id }.assert().containsExactly("later")
+    }
+
+    @Test
+    fun `a page reads its own streams alone, and the look for what no range holds reads none`(): Unit = runBlocking {
+        assumeFalse(NineXMongoStore.sharded, "a mongos keeps no profile")
+        source.ensureCommitTimeIndex(order)
+        for (at in 1..60) {
+            insert("o-$at", started + at)
+        }
+        val until = source.lastCommitted(order)
+        val after = NineXPosition(started + 30, "s-o-30")
+        database.runCommand(Document("profile", 2))
+        source.committedSince(order, started, after, 10, until, setOf("changed")).map { it.createTime - started }
+            .assert().isEqualTo((31L..40L).toList())
+        source.unplaced(order, 10, setOf("changed")).assert().isEmpty()
+        database.runCommand(Document("profile", 0))
+        database.getCollection("system.profile").find(Filters.eq("command.find", "order_event_stream")).toList()
+            .map { it.getInteger("docsExamined") }.assert().hasSize(2).satisfiesExactly(
+                { it.assert().isBetween(10, 12) },
+                { it.assert().isEqualTo(0) },
+            )
     }
 
     private companion object {

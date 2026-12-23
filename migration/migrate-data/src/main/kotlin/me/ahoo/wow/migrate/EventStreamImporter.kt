@@ -269,7 +269,8 @@ internal class EventStreamImporter(
      * which starts a look-back before this pass's latest commit time, so a pass longer than the look-back would lose
      * it. Bounded, each pass starts no later than a look-back before the latest stream visible when the last one
      * started, so a stream that becomes visible within the look-back of its commit time is read by a later pass; the
-     * streams a pass reads again are skipped with one read of the log ([tailPage]).
+     * streams a pass reads again are skipped with one read of the log ([tailPage]), as are the ones in no range, which
+     * each pass reads ([NineXEventSource.unplaced]).
      */
     suspend fun tailOnce(aggregate: NineXAggregate): ImportProgress {
         val aggregatePlan = plan.of(aggregate)
@@ -283,6 +284,8 @@ internal class EventStreamImporter(
         var latest = checkpoint.tailedTo ?: checkpoint.startedAt
         val excluded = plan.excludedIds(aggregate)
         val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate, excluded) } }
+        val unplaced = blocking { source.unplaced(aggregate, options.pageSize, excluded) }
+        tailPage(aggregatePlan, unplaced, reached, stats)
         var after: NineXPosition? = null
         while (until != null) {
             val page = stats.timed(stats.read) {
@@ -295,7 +298,7 @@ internal class EventStreamImporter(
             // A page is in commit-time order: its last stream is its latest.
             val last = page.last()
             latest = maxOf(latest, last.createTime)
-            after = NineXPosition(last.createTime, last.id)
+            after = last.position
         }
         stats.timed(stats.checkpoint) {
             cutover?.record()
