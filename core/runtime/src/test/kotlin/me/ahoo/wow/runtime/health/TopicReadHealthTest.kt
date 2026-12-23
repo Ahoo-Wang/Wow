@@ -87,6 +87,9 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     private class RefusingSource(private val topics: InMemoryTopics) : PartitionedSource by topics {
         val unreadable = CopyOnWriteArraySet<String>()
 
+        /** The topics' partitions whose read has begun: from then on only their next message can be refused. */
+        val begun: MutableSet<Pair<String, Int>> = ConcurrentHashMap.newKeySet()
+
         /** By topic, what asking how far its partitions reach comes to. */
         val undescribed = ConcurrentHashMap<String, suspend () -> Nothing>()
 
@@ -98,6 +101,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             refuse(topic)
+            begun += topic to partition
             topics.read(topic, partition, from).collect {
                 refuse(topic)
                 emit(it)
@@ -199,6 +203,8 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     ): Unit = runBlocking {
         val health = startedHealth()
         slow.complete(Unit)
+        // Owned is not yet reading: a partition that began to read only now would be refused, and named, as well.
+        eventually { (0 until PARTITIONS).all { (reader.topic to it) in source.begun } }
         // Joined and reading: the broker refuses the reads from the next message on.
         source.unreadable += reader.topic
         send(reader, "a-1")
