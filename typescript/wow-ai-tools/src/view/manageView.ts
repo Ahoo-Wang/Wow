@@ -47,6 +47,7 @@ import {
 } from './manageViewConfirm.js';
 import { promptFacts } from './manageViewFacts.js';
 import { effectRefusal } from './manageViewPolicy.js';
+import { shownWrite } from './manageViewWrite.js';
 import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
 import {
   buildManageViewConfirmationPrompt,
@@ -332,8 +333,8 @@ interface ResolvedManagePlan {
 /**
  * What a write the store gave no answer to tells the assistant, or `null` for
  * any other failure. The engine holds such a write and sends it again under
- * its own request id. It refuses the same change of the same view meanwhile;
- * a copy asked for again is another view, which only the words here prevent.
+ * its own request id. It refuses the same change meanwhile; a copy asked for
+ * under another title is another write, which only the words here prevent.
  */
 function unknownWrite(
   error: unknown,
@@ -342,18 +343,26 @@ function unknownWrite(
   if (isViewCommandError(error)) {
     if (error.issue.code !== 'view.write.unknown-pending') return null;
     const { action } = error.issue.params ?? {};
-    const [held] = [...engine.pendingWrites()].filter(
-      ([, { kind, payload }]) =>
-        kind === 'unknown' &&
-        payload.action === action &&
-        (!('id' in payload) || payload.id === effect.view?.id),
-    );
+    const definitionId =
+      effect.definition?.id ??
+      effect.runtime?.definitionId ??
+      effect.view?.definitionId;
+    const [held] = [...engine.pendingWrites()]
+      .map(([id, state]) => shownWrite(id, state))
+      .filter(
+        write =>
+          write.kind === 'unknown' &&
+          write.action === action &&
+          (write.viewId === null
+            ? write.definitionId === definitionId
+            : write.viewId === effect.view?.id),
+      );
     return toolError(
       'refused',
       'An earlier write to this view has an unknown outcome: nothing new was sent.',
       held === undefined
         ? {}
-        : { requestId: held[0], hint: settleWith(held[0]) },
+        : { requestId: held.id, hint: settleWith(held.id) },
     );
   }
   if (!isViewWriteError(error) || error.state.kind !== 'unknown') return null;

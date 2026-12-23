@@ -383,19 +383,20 @@ export function createWowCommandTool(
             : undefined;
 
         return await writes.send({
+          kind: 'command',
           identity: {
             conversation: ctx.conversationId,
             service: checked.service,
             command: checked.resolved.fullName,
-            // A system command is named alike on every aggregate.
+            // A system command is named alike on every aggregate, and an
+            // aggregate may be in two contexts.
+            context: checked.resolved.context.name,
             aggregate: checked.resolved.aggregate?.name,
             aggregateId: checked.aggregateId,
             expectedVersion: checked.expectedVersion,
             body: checked.body,
           },
           signal: ctx.signal,
-          // Every other lost answer the client names `wow.command.unknown`.
-          lostWithoutAnswer: false,
           command: checked.resolved.fullName,
           call: async requestId => {
             const result = await commandClient.wait({
@@ -429,7 +430,7 @@ export function createWowCommandTool(
               );
             }
 
-            return {
+            const output: ToolJsonObject = {
               ok: true,
               mode: 'executed',
               service: checked.service,
@@ -442,6 +443,10 @@ export function createWowCommandTool(
               duplicate: result.duplicate,
               results: redactedResults,
               ...(warnings.length > 0 ? { warnings } : {}),
+            };
+            return {
+              output,
+              decided: result.duplicate || result.hop.stage !== 'accepted',
             };
           },
         });

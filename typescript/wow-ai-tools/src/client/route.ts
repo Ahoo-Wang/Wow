@@ -511,6 +511,7 @@ export function createWowServiceRouteTool(
         if (checked.resolved.route.route.method === 'GET')
           return await call(newRequestId());
         return await writes.send({
+          kind: 'route',
           identity: {
             conversation: ctx.conversationId,
             service: checked.service,
@@ -520,10 +521,10 @@ export function createWowServiceRouteTool(
             body: checked.body,
           },
           signal: ctx.signal,
-          // The request was resolved before it was confirmed: what fails it
-          // now, without an answer, cut it.
-          lostWithoutAnswer: true,
-          call,
+          call: async requestId => ({
+            output: await call(requestId),
+            decided: true,
+          }),
         });
       } catch (error) {
         return toToolJsonValue(

@@ -31,19 +31,21 @@ import type { WowToolErrorOutput } from './types.js';
 
 /** Whether `code` is a peer's answer, relayed with its status alone: no verdict of the service's. */
 function isRelayed(code: string): boolean {
-  return code.startsWith('http.');
+  return /^http\.\d{3}$/.test(code);
 }
 
 /**
  * Whether `error` is an answer that leaves open what came of the write: the
- * command's own unknown outcome, a wait that ran out, or a gateway's error
- * in the service's place, which the client tells by its `retry`.
+ * command's own unknown outcome, a wait that ran out, or a 5xx without a
+ * code, a gateway's in the service's place or that of a route whose handler
+ * threw, perhaps after it had sent something. Its `retry` does not matter:
+ * a service writes `none` beside such a route's.
  */
 function leavesOpen(error: unknown): boolean {
   if (!isWowProblemError(error)) return false;
-  const { code, status, retry } = error;
+  const { code, status } = error;
   return code === undefined || isRelayed(code)
-    ? status >= 500 && retry === 'same-request'
+    ? status >= 500
     : code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
         code === FrameworkErrorCodes.WAIT_TIMEOUT;
 }
@@ -70,12 +72,13 @@ function isParked(error: unknown): boolean {
 }
 
 /**
- * Whether `error` closes a request id an earlier attempt left open: the
- * service decided the request. Only its own word does, a command's result or
- * a code. A page of a proxy says nothing of the attempt before, and neither
- * does an answer at the door, to the caller (401, 403) or to one too many
- * (any `retry`). A proxy's own code has no dot, as `BAD_REQUEST`; an id left
- * open for want of one costs nothing.
+ * Whether `error` closes a command's request id an earlier attempt left
+ * open: the service, which looks for the id before it decides, decided it.
+ * Only its own word does, a command's result or a code. A page of a proxy
+ * says nothing of the attempt before, and neither does an answer at the
+ * door, to the caller (401, 403) or to one too many (any `retry`). A
+ * proxy's own code has no dot, as `BAD_REQUEST`; an id left open for want of
+ * one costs nothing.
  */
 function closes(error: unknown): boolean {
   const status = httpStatusOf(error);
@@ -98,8 +101,9 @@ function unknownOutcome(
 ): WowToolErrorOutput {
   const read = formatClientError(error);
   const answered = isWowProblemError(error);
-  const why =
-    signal.aborted && !answered
+  const why = answered
+    ? `The call was answered "${read.message}", which does not say what came of it`
+    : signal.aborted
       ? 'The call was stopped after it was sent and before it was answered'
       : `The call was sent and no answer to it could be read (${read.message})`;
   return toolError(
@@ -116,19 +120,31 @@ function unknownOutcome(
   );
 }
 
+/** What the service answered a write with. */
+export interface Answered {
+  readonly output: ToolJsonObject;
+  /**
+   * Whether it had decided the write by then: a command that waits for its
+   * acceptance alone is answered before.
+   */
+  readonly decided: boolean;
+}
+
 /** How one write is sent. */
 interface SentWrite {
+  /**
+   * A command's client names each lost answer, so any other error but a stop
+   * refused the call before it left, and the service looks for a command's
+   * request id before it decides. A route's client passes on what cut the
+   * call, and its handler runs again whatever the id.
+   */
+  readonly kind: 'command' | 'route';
   /** What tells it from another: its target, its input, its conversation. */
   readonly identity: unknown;
   readonly signal: AbortSignal;
-  /**
-   * Whether an error that is no answer, with the call not stopped, means the
-   * answer was lost; else the client refused the call before it left.
-   */
-  readonly lostWithoutAnswer: boolean;
   /** The command, where it is one: what a hint names. */
   readonly command?: string;
-  call(requestId: string): Promise<ToolJsonObject>;
+  call(requestId: string): Promise<Answered>;
 }
 
 /** A write whose request id is kept for when it is asked for again. */
@@ -149,9 +165,10 @@ interface OpenWrite {
  * body.
  *
  * A host that names no conversation has its writes told apart by their input
- * alone. Two conversations may then meet on one id: the later is told that
- * nothing further was applied ({@link sentAgain}) and may ask again, where
- * forgetting the id would apply a lost write twice without a word.
+ * alone, and two conversations may meet on one id. The later is told so
+ * ({@link sentAgain}) and closes it, so the earlier, asking again, sends a
+ * new write: one too many, as every repeat of a lost write was if the id
+ * were forgotten.
  */
 export class SentWrites {
   private readonly open: OpenWrite[] = [];
@@ -175,22 +192,20 @@ export class SentWrites {
     if (earlier) this.open.splice(this.open.indexOf(earlier), 1);
     const requestId = earlier?.requestId ?? newRequestId();
     try {
-      const done = await write.call(requestId);
-      return maybeApplied
-        ? sentAgain(
-            done,
-            requestId,
-            this.open.filter(sent => sent.identity === identity).length,
-          )
-        : done;
+      const { output, decided } = await write.call(requestId);
+      if (!maybeApplied) return output;
+      const like = this.open.filter(sent => sent.identity === identity).length;
+      if (!decided) this.open.push({ identity, requestId, maybeApplied });
+      return sentAgain(output, requestId, decided ? like : undefined);
     } catch (error) {
       const unknown = isAnswer(error)
         ? leavesOpen(error)
-        : signal.aborted || write.lostWithoutAnswer;
+        : signal.aborted || write.kind === 'route';
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
         : formatClientError(error);
-      const kept = earlier !== undefined && !closes(error);
+      const kept =
+        earlier !== undefined && (write.kind === 'route' || !closes(error));
       if (kept || isParked(error) || failed.retry === 'same-request')
         this.open.push({
           identity,
@@ -222,28 +237,33 @@ function withEarlier(
  * an `ok: true` of a duplicate applied nothing, which somebody who asked for
  * the same once more on purpose has to be told.
  *
- * @param like - How many like it are still open, which the same call sends first
+ * @param like - How many like it are still open, which the same call sends
+ * first; `undefined` when the service had only taken this one when it answered
  */
 function sentAgain(
-  done: ToolJsonObject,
+  output: ToolJsonObject,
   requestId: string,
-  like: number,
+  like: number | undefined,
 ): ToolJsonObject {
   const became =
-    done.duplicate === true
-      ? 'had been applied already, and this call applied nothing further'
-      : done.duplicate === false
-        ? 'had not been applied, and this call applied it, once'
-        : 'may have done its work already: what a route does with a request id it has seen is up to the route';
+    like === undefined
+      ? 'was taken and not decided yet, so whether the earlier attempt had been applied is not known'
+      : output.duplicate === true
+        ? 'had been applied already, and this call applied nothing further'
+        : output.duplicate === false
+          ? 'had not been applied, and this call applied it, once'
+          : 'may have done its work already: what a route does with a request id it has seen is up to the route';
   const next =
-    like === 0
-      ? 'It is settled: the same call from now on is a new write.'
-      : `${like} more like it got no answer: the same call sends the next of them again before it is a new write.`;
+    like === undefined
+      ? 'The same call goes out under this id again; with wait: "committed" it says which, and settles it.'
+      : like === 0
+        ? 'It is settled: the same call from now on is a new write.'
+        : `${like} more like it got no answer: the same call sends the next of them again before it is a new write.`;
   return {
-    ...done,
+    ...output,
     warnings: [
       `This was the earlier write under the request id ${requestId}, sent again. It ${became}. ${next}`,
-      ...(Array.isArray(done.warnings) ? done.warnings : []),
+      ...(Array.isArray(output.warnings) ? output.warnings : []),
     ],
   };
 }

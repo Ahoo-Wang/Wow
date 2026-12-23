@@ -66,27 +66,38 @@ const PUSH = {
 };
 const DELETE = 'wow.lifecycle.DeleteAggregate';
 const [context] = TEST_MANIFEST.contexts;
+/** The aggregates of `contextName`, each with the lifecycle command every one takes under one name. */
+const aggregatesOf = (contextName: string) =>
+  context.aggregates.map(aggregate => ({
+    ...aggregate,
+    commands: [
+      ...aggregate.commands.filter(({ name }) => name !== DELETE),
+      {
+        name: DELETE,
+        aliases: [],
+        schema: '#/$defs/Empty',
+        creation: 'none',
+        system: true,
+        routes: [
+          { method: 'DELETE', path: `/${contextName}/${aggregate.name}/{id}` },
+        ],
+      },
+    ],
+  }));
 const MANIFEST = {
   ...TEST_MANIFEST,
   contexts: [
     {
       ...context,
-      // A lifecycle command, which every aggregate takes under one name.
-      aggregates: context.aggregates.map(aggregate => ({
-        ...aggregate,
-        commands: [
-          ...aggregate.commands.filter(({ name }) => name !== DELETE),
-          {
-            name: DELETE,
-            aliases: [],
-            schema: '#/$defs/Empty',
-            creation: 'none',
-            system: true,
-            routes: [{ method: 'DELETE', path: `/crm/${aggregate.name}/{id}` }],
-          },
-        ],
-      })),
+      aggregates: aggregatesOf('crm'),
       routes: [...context.routes!, PUSH, { ...PUSH, name: 'pull' }],
+    },
+    // Another context with aggregates of the same names.
+    {
+      ...context,
+      name: 'sales',
+      routes: [],
+      aggregates: aggregatesOf('sales'),
     },
   ],
 } as Manifest;
@@ -219,6 +230,10 @@ const NO_ANSWER: [string, Answer][] = [
     () => new Response('<html>Gateway</html>', { status }),
   ]),
   [
+    "a handler that threw is answered with the service's own 500, without a code",
+    () => problemOf(500, { type: 'about:blank', retry: 'none' }),
+  ],
+  [
     'the answer cannot be read',
     () =>
       new Response('{"half":', {
@@ -291,6 +306,14 @@ describe('the same write', () => {
     tool: 'wow_command_execute',
     args: { ...COMMAND.args, expectedVersion: 4 },
   };
+  const DELETED = {
+    tool: 'wow_command_execute',
+    args: {
+      command: DELETE,
+      aggregateId: 'a',
+      targetAggregate: { context: 'crm', name: 'customer' },
+    },
+  };
   const PUSHED = {
     tool: 'wow_service_route',
     args: {
@@ -310,15 +333,13 @@ describe('the same write', () => {
     ['service', COUNTED, { service: 'other' }],
     [
       'aggregate',
-      {
-        tool: 'wow_command_execute',
-        args: {
-          command: DELETE,
-          aggregateId: 'a',
-          targetAggregate: { context: 'crm', name: 'customer' },
-        },
-      },
+      DELETED,
       { targetAggregate: { context: 'crm', name: 'profile' } },
+    ],
+    [
+      'context',
+      DELETED,
+      { targetAggregate: { context: 'sales', name: 'customer' } },
     ],
     ['route', PUSHED, { route: 'pull' }],
     ['path', PUSHED, { pathParams: { day: 'd2' } }],
@@ -490,6 +511,57 @@ describe('a write the service did decide, or that never left', () => {
       expect(service.sent[2]).not.toBe(service.sent[0]);
     },
   );
+
+  it('is not said to be settled when the second attempt was only accepted', async () => {
+    const service = serve();
+    await service.ask(COMMAND, { answer: cut });
+
+    const accepted = await service.ask(
+      { ...COMMAND, args: { ...COMMAND.args, wait: 'accepted' } },
+      {
+        answer: request =>
+          jsonResponse(
+            {
+              ...resultOf(requestIdOf(request)),
+              hop: { stage: 'accepted' },
+              status: 'succeeded',
+              version: null,
+            },
+            202,
+          ),
+      },
+    );
+    const [said] = accepted.warnings as string[];
+    expect(said).toContain('was taken and not decided yet');
+    expect(said).not.toContain('this call applied it');
+
+    const settled = await service.ask(COMMAND);
+    expect(settled.requestId).toBe(service.sent[0]);
+    expect((settled.warnings as string[])[0]).toContain('nothing further');
+  });
+
+  it("is not settled by what a route's handler meets the second time", async () => {
+    const service = serve();
+    await service.ask(ROUTE, { answer: cut });
+
+    // Sold out, by the first attempt: the handler ran again.
+    const second = await service.ask(ROUTE, {
+      answer: coded(409, 'crm.sold-out'),
+    });
+    await service.ask(ROUTE);
+
+    const [requestId] = service.sent;
+    expect(second).toMatchObject({ ok: false, code: 'conflict', requestId });
+    expect((second.hints as string[])[0]).toContain('may have been applied');
+    expect(new Set(service.sent)).toEqual(new Set([requestId]));
+  });
+
+  it('is failed by a code of a context named http, which is no relayed status', async () => {
+    const service = serve();
+    expect(
+      await service.ask(COMMAND, { answer: coded(500, 'http.down') }),
+    ).toMatchObject({ code: 'failed' });
+  });
 
   it('goes out under its request id again after its subscription parked', async () => {
     const service = serve();

@@ -36,7 +36,7 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
   if (failure.unreachable === true || status === 504) return true;
   if (code === 'wow.command.unknown') return true;
-  if ((code === undefined || code.startsWith('http.')) && status >= 500)
+  if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
     return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {

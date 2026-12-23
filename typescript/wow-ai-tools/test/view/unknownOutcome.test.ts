@@ -410,6 +410,28 @@ describe('view_manage', () => {
     ]);
   });
 
+  it("names the lost default of the definition it is asked for, not another's", async () => {
+    const { store, engine, manage, mine, board, tick } = await fixture();
+    const ask = async (definitionId: string, instanceId: string) => {
+      const args = { action: 'set_default', definitionId, instanceId };
+      await manage.confirmation!(args, ctx({ callId: 'c' }));
+      return (await manage.execute(
+        args,
+        ctx({ callId: 'c', confirmedAt: tick() }),
+      )) as ToolJsonObject;
+    };
+    store.loseNextPreferences = true;
+    await ask('orders', mine.id);
+    store.loseNextPreferences = true;
+    const lost = await ask('dash', board.id);
+    expect(engine.pendingWrites().size).toBe(2);
+
+    expect(await ask('dash', board.id)).toMatchObject({
+      code: 'refused',
+      requestId: lost.requestId,
+    });
+  });
+
   it('says that nothing was saved when the browser kept nothing', async () => {
     const { store, manage, mine, tick } = await fixture();
     vi.spyOn(store, 'rename').mockRejectedValueOnce(
