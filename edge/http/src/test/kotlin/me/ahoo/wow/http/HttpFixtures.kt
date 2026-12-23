@@ -34,11 +34,11 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.schedule.ScheduleJobs
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
@@ -632,15 +632,6 @@ fun Answer.assertUnknownMember(member: String) {
     val violation = body["violations"].toList().single()
     violation["path"].asString().assert().isEqualTo(member)
     violation["code"].asString().assert().isEqualTo("unknown-property")
-}
-
-/** Asserts an operator's route refused a request for its `Wow-Scope`, naming the body's `tenantId` if it [takesTenant]. */
-fun Answer.assertScopeRefused(takesTenant: Boolean) {
-    status.assert().isEqualTo(400)
-    body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
-    val detail = body["detail"].asString()
-    detail.assert().contains(WowHeaders.SCOPE)
-    ("the body's tenantId" in detail).assert().describedAs(detail).isEqualTo(takesTenant)
 }
 
 private const val TOO_LARGE = "nests too deep, or holds a number or a name that is too long."

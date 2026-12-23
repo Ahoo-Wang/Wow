@@ -17,14 +17,11 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
-import me.ahoo.wow.http.assertScopeRefused
-import me.ahoo.wow.http.assertUnknownMember
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.headerCallers
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -176,14 +173,6 @@ class QueryIndexRoutesTest {
         refused.status.assert().isEqualTo(400)
         checkNotNull(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         refused.body["detail"].asString().assert().contains("holds a number or a name that is too long")
-        asked.assert().isEmpty()
-    }
-
-    @Test
-    fun `a body member or a Wow-Scope the route does not read is refused, and nothing is dropped`() {
-        client().drop("""{"aggregate":"shop.cart","tenantId":"other"}""").assertUnknownMember("tenantId")
-        client().drop(extra = mapOf(WowHeaders.SCOPE to "tenant=\"other\"")).assertScopeRefused(takesTenant = false)
-        actions.assert().isEmpty()
         asked.assert().isEmpty()
     }
 

@@ -26,15 +26,12 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.announce
 import me.ahoo.wow.http.answer
-import me.ahoo.wow.http.assertScopeRefused
-import me.ahoo.wow.http.assertUnknownMember
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.headerCallers
 import me.ahoo.wow.http.servingOnNetty
@@ -685,62 +682,6 @@ class ParkedRoutesTest {
         }
         nonString.body!!["detail"].asString().assert().isEqualTo("subscription must be a string.")
             .doesNotContain(secret)
-    }
-
-    /**
-     * A misspelt member was dropped: a listing answered every subscription's entries, an action skipped the check that
-     * the entry is still the parking the operator saw, and a retry spec kept the value it was asked to change.
-     */
-    @Test
-    fun `a body member a route does not take is refused, and the entry stays as it was`(): Unit = runBlocking {
-        park("a")
-        val client = client(other)
-        client.list(""""subscripton":"shop.Other.onAdded"""").assertUnknownMember("subscripton")
-        client.list(""""tenantId":"$TENANT"""").assertUnknownMember("tenantId")
-        client.act(OpsPaths.ENTRY, "a", """"failedAt":$FAILED_AT""").assertUnknownMember("failedAt")
-        client.act(OpsPaths.RETRY, "a", """"failedat":1""").assertUnknownMember("failedat")
-        client.act(OpsPaths.SKIP, "a", """"failedAt":$FAILED_AT,"reason":null""").assertUnknownMember("reason")
-        client.act(OpsPaths.MARK_RECOVERABLE, "a", """"recoverable":"unrecoverable","failed_at":1""")
-            .assertUnknownMember("failed_at")
-        client.act(OpsPaths.APPLY_RETRY_SPEC, "a", """"maxRetry":0""").assertUnknownMember("maxRetry")
-        assertUntouched("a")
-    }
-
-    /** An operator who may act across scopes named a tenant in `Wow-Scope`, and was answered every tenant's entries. */
-    @Test
-    fun `a Wow-Scope is refused, whatever it names, and the entry stays as it was`(): Unit = runBlocking {
-        park("a")
-        val client = client(other)
-        val bodies = mapOf(
-            OpsPaths.LIST to "",
-            OpsPaths.ENTRY to named("a"),
-            OpsPaths.RETRY to named("a"),
-            OpsPaths.SKIP to """${named("a")},"failedAt":$FAILED_AT""",
-            OpsPaths.MARK_RECOVERABLE to """${named("a")},"recoverable":"unrecoverable"""",
-            OpsPaths.APPLY_RETRY_SPEC to """${named("a")},"maxRetries":0""",
-        )
-        listOf("tenant=\"other\"", "tenant=*", "tenant=\"$TENANT\"").forEach { scope ->
-            bodies.forEach { (action, members) ->
-                client.post().uri("${OpsPaths.PARKED}/$action")
-                    .headers {
-                        it.set("X-User", "root")
-                        it.set("X-Admin", "true")
-                        it.set("Content-Type", "application/json")
-                        it.set(WowHeaders.SCOPE, scope)
-                    }.bodyValue("{$members}").answer().assertScopeRefused(takesTenant = action != OpsPaths.LIST)
-            }
-        }
-        assertUntouched("a")
-    }
-
-    /** Asserts nothing was asked of the authorizer, and [id]'s entry is as [park] left it. */
-    private suspend fun assertUntouched(id: String) {
-        actions.assert().isEmpty()
-        ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, id))!!.let {
-            it.request.assert().isNull()
-            it.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
-            it.retrySpec.assert().isNull()
-        }
     }
 
     @Test

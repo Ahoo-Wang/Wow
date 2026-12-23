@@ -71,20 +71,19 @@ internal class OperatorRequests(
 
     private suspend fun body(request: ServerRequest, members: Set<String>): JsonNode {
         Negotiation.checkJsonBody(request, "The body", typeRequired = true)
-        val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
-        val body = try {
+        val body = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() }?.let(::objectOf) ?: return EMPTY
+        val unknown = body.propertyNames().firstOrNull { it !in members } ?: return body
+        val detail = "'$unknown' is no member of this route's body, which takes ${members.joinToString()}."
+        throw malformed(detail, Violation.of(unknown, JsonReadFailure.Reason.UNKNOWN_PROPERTY.code, detail))
+    }
+
+    private fun objectOf(bytes: ByteArray): JsonNode {
+        val json = try {
             HttpJson.failures.requestReader.readTree(bytes)
         } catch (malformed: JacksonException) {
             throw malformed(malformed.describe("The body", bytes))
         }
-        if (!body.isObject) {
-            throw malformed("The body is a JSON object.")
-        }
-        body.propertyNames().firstOrNull { it !in members }?.let { unknown ->
-            val detail = "'$unknown' is no member of this route's body, which takes ${members.joinToString()}."
-            throw malformed(detail, Violation.of(unknown, JsonReadFailure.Reason.UNKNOWN_PROPERTY.code, detail))
-        }
-        return body
+        return json.takeIf { it.isObject } ?: throw malformed("The body is a JSON object.")
     }
 
     private fun malformed(detail: String, vararg violations: Violation) = ProblemException(
