@@ -290,6 +290,9 @@ sealed interface UpKind {
 /** Jackson writes no value of it, and says so as it is asked to. */
 data class UpHoldsKind(val sku: String, @get:JsonUnwrapped val kind: UpKind?)
 
+/** Written under its name with its type id, and given to no parameter. */
+data class UpKindParameter(val sku: String, @param:JsonUnwrapped val kind: UpKind)
+
 data class UpComputed(val sku: String) {
     @get:JsonUnwrapped
     val home: UpHome get() = UpHome(sku, sku)

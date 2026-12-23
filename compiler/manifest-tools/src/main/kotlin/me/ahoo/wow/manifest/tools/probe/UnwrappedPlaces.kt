@@ -97,8 +97,8 @@ internal class UnwrappedPlaces(reader: JsonMapper) {
         member.read.isEmpty() -> false
         // A parameter that is no property: another may write what it reads. A write-only one is another rule's.
         member.writer == null -> !member.held && !readsBack(type)
-        // Jackson writes no value of it beside a type id, and says so.
-        member.writer.typeSerializer != null -> false
+        // Jackson writes no value in its owner's place beside a type id, and says so.
+        member.writer.typeSerializer != null && member.written != UNDER_ITS_NAME -> false
         member.written !in member.read -> true
         member.writer.type.isReferenceType && member.written != UNDER_ITS_NAME -> true
         else -> member.read.any { it != member.written } && !readsBack(type, member.name, member.writer)

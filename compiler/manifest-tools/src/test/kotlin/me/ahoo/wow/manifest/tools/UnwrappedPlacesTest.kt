@@ -117,6 +117,7 @@ class UnwrappedPlacesTest {
         private fun lostByMark(): List<Row> = listOf(
             lost(UpParameter("s", home), "home"),
             lost(UpNullableParameter("s", home), "home", UpNullableParameter("s", null)),
+            lost(UpKindParameter("s", UpKind.One("t")), "kind"),
             lost(UpPassedOn("s", home), "home"),
             lost(UpPassedText("s", "t"), "note"),
             lost(UpTwoPrefixes("s", home), "home"),
