@@ -928,21 +928,23 @@ describe('4.4 analysis', () => {
     ]);
   });
 
-  it('takes an element away where the model cannot aggregate over it, and narrows the rest by scope', () => {
+  it('narrows a nested element chain by full path, keeping both, losing the second, or ending at the first (#10666)', () => {
     const declared = ordersDefinition({
       fields: [
         ...ordersDefinition().fields,
         {
-          name: 'items',
-          label: 'Items',
+          name: 'orders',
+          label: 'Orders',
           kind: 'elementMatch',
-          elements: [{ name: 'sku', label: 'SKU', kind: 'string' }],
-        },
-        {
-          name: 'lines',
-          label: 'Lines',
-          kind: 'elementMatch',
-          elements: [{ name: 'qty', label: 'Qty', kind: 'number' }],
+          elements: [
+            { name: 'sku', label: 'SKU', kind: 'string' },
+            {
+              name: 'lines',
+              label: 'Lines',
+              kind: 'elementMatch',
+              elements: [{ name: 'qty', label: 'Qty', kind: 'number' }],
+            },
+          ],
         },
       ],
     });
@@ -950,7 +952,7 @@ describe('4.4 analysis', () => {
       ...declared.analysis!,
       elements: [
         {
-          path: 'items',
+          path: 'orders',
           aggregations: [
             {
               field: 'sku',
@@ -972,15 +974,18 @@ describe('4.4 analysis', () => {
       ],
     };
     const base = ordersDescriptor();
-    const descriptor: QueryModelDescriptor = {
+    const withElements = (
+      first: boolean,
+      second: boolean,
+    ): QueryModelDescriptor => ({
       ...base,
       fields: [
         ...base.fields,
-        describedField('items'),
-        describedField('items.sku', { scope: 'items' }),
-        describedField('lines'),
-        describedField('lines.qty', {
-          scope: 'lines',
+        describedField('orders'),
+        describedField('orders.sku', { scope: 'orders' }),
+        describedField('orders.lines', { scope: 'orders' }),
+        describedField('orders.lines.qty', {
+          scope: 'orders.lines',
           aggregate: {
             ...describedField('x').aggregate!,
             functions: [AggregationFunction.SUM],
@@ -988,13 +993,19 @@ describe('4.4 analysis', () => {
         }),
       ],
       elements: [
-        { path: 'items', filter: true, aggregate: false },
-        { path: 'lines', filter: true, aggregate: true },
+        { path: 'orders', filter: true, aggregate: first },
+        { path: 'orders.lines', filter: true, aggregate: second },
       ],
-    };
-    const { definition, findings } = narrow(declared, descriptor);
+    });
 
-    expect(definition.analysis?.elements).toEqual([
+    const both = narrow(declared, withElements(true, true));
+    expect(both.definition.analysis?.elements).toEqual([
+      {
+        path: 'orders',
+        aggregations: [
+          { field: 'sku', groups: [AggregationGroupType.TERMS], functions: [] },
+        ],
+      },
       {
         path: 'lines',
         aggregations: [
@@ -1002,9 +1013,37 @@ describe('4.4 analysis', () => {
         ],
       },
     ]);
-    expect(codes(findings)).toEqual([
-      'warning capability.analysis.element-unavailable',
+    expect(codes(both.findings)).toEqual([
       'warning capability.analysis.field-narrowed',
+    ]);
+
+    const firstOnly = narrow(declared, withElements(true, false));
+    expect(firstOnly.definition.analysis?.elements).toEqual([
+      {
+        path: 'orders',
+        aggregations: [
+          { field: 'sku', groups: [AggregationGroupType.TERMS], functions: [] },
+        ],
+      },
+    ]);
+    expect(firstOnly.findings).toEqual([
+      {
+        code: 'capability.analysis.element-unavailable',
+        severity: 'warning',
+        path: ['analysis', 'elements', 1],
+        params: { path: 'orders.lines' },
+      },
+    ]);
+
+    const neither = narrow(declared, withElements(false, true));
+    expect(neither.definition.analysis?.elements).toEqual([]);
+    expect(neither.findings).toEqual([
+      {
+        code: 'capability.analysis.element-unavailable',
+        severity: 'warning',
+        path: ['analysis', 'elements', 0],
+        params: { path: 'orders' },
+      },
     ]);
   });
 

@@ -13,6 +13,7 @@
 
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
+  canonicalFieldPath,
   without,
   QueryConstraintTypes,
   type DataViewDefinition,
@@ -27,20 +28,20 @@ import { withCanonicalDefaults, withCanonicalNames } from './aliases.js';
 
 /**
  * The definition's own references to a field it names by an alias, renamed
- * to the path: its groups, row key, row fields and record defaults, its
- * aggregation capability and its system views. The fields themselves — a search's
- * fields among them — are renamed as they are narrowed.
+ * to the path: its groups, row key, row name, row fields and record defaults,
+ * its aggregation capability and its system views. The fields themselves — a
+ * search's fields among them — are renamed as they are narrowed.
  */
 function renamedDefinition(
   definition: DataViewDefinition,
   renamed: Readonly<Record<string, string>>,
 ): DataViewDefinition {
   if (Object.keys(renamed).length === 0) return definition;
-  const name = (field: string) => renamed[field] ?? field;
-  const within = (scope: string, field: string) => {
-    const full = `${scope}.${field}`;
-    const to = renamed[full];
-    return to === undefined ? field : to.slice(scope.length + 1);
+  const name = (field: string) => canonicalFieldPath(field, renamed);
+  const within = (rawScope: string, canonicalScope: string, field: string) => {
+    const to = name(`${rawScope}.${field}`);
+    const prefix = `${canonicalScope}.`;
+    return to.startsWith(prefix) ? to.slice(prefix.length) : field;
   };
   const next: DataViewDefinition = {
     ...definition,
@@ -54,6 +55,9 @@ function renamedDefinition(
     next.record = {
       ...definition.record,
       rowKey: name(definition.record.rowKey),
+      ...(definition.record.rowName === undefined
+        ? {}
+        : { rowName: name(definition.record.rowName) }),
       ...(definition.record.rowFields
         ? { rowFields: definition.record.rowFields.map(name) }
         : {}),
@@ -66,7 +70,9 @@ function renamedDefinition(
           }
         : {}),
     };
-  if (definition.analysis)
+  if (definition.analysis) {
+    let rawParent = '';
+    let canonicalParent = '';
     next.analysis = {
       ...definition.analysis,
       fields: definition.analysis.fields.map(entry => ({
@@ -76,19 +82,32 @@ function renamedDefinition(
       ...(definition.analysis.elements
         ? {
             elements: definition.analysis.elements.map(element => {
-              const path = name(element.path);
+              const rawFull =
+                rawParent === ''
+                  ? element.path
+                  : `${rawParent}.${element.path}`;
+              const canonical = name(rawFull);
+              const path =
+                canonicalParent === ''
+                  ? canonical
+                  : canonical.startsWith(`${canonicalParent}.`)
+                    ? canonical.slice(canonicalParent.length + 1)
+                    : element.path;
+              rawParent = rawFull;
+              canonicalParent = canonical;
               return {
                 ...element,
                 path,
                 aggregations: element.aggregations.map(entry => ({
                   ...entry,
-                  field: within(path, entry.field),
+                  field: within(rawFull, canonical, entry.field),
                 })),
               };
             }),
           }
         : {}),
     };
+  }
   if (definition.views)
     next.views = definition.views.map(view => {
       if (view.config.kind === 'dashboard') return view;
