@@ -70,7 +70,7 @@ import kotlin.system.exitProcess
  *   `--sample` compares that percentage of the instances, the same ones on every run, and `--restart` compares from
  *   the first again. It first prints the time zone it runs in, the
  *   one a state that turns a date into an instant with the system's zone rebuilds in. It checks that the log holds
- *   every stream 9.x committed since the full import started, up to where the tail has read ([ImportCoverage]),
+ *   every stream 9.x committed since the full import started, up to where a tail that follows 9.x has read ([ImportCoverage]),
  *   which the snapshots cannot show after an instance's latest one. It then checks that every confirmed 9.x
  *   `PrepareKey` key is reserved in V10 for the same owner and every key it imported is still confirmed to that
  *   owner in 9.x ([ReservationComparison], every key on every run), and that every unresolved 9.x execution is

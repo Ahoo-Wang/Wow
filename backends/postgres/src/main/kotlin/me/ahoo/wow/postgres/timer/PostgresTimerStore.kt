@@ -132,9 +132,8 @@ class PostgresTimerStore(
         }
         check(missing.isEmpty()) {
             "The timer store of $ownerContext found timer table(s) not listed in ${PostgresTimerTables.REGISTRY}: " +
-                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore their " +
-                "record(s) in ${PostgresTimerTables.REGISTRY} (context, aggregate, timer_table), or drop unused " +
-                "table(s)."
+                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore a complete " +
+                "backup, which holds ${PostgresTimerTables.REGISTRY} with its tables, or drop unused table(s)."
         }
     }
 
@@ -206,8 +205,8 @@ class PostgresTimerStore(
             throw IllegalStateException(
                 "The timer table ${table.base} of ${table.aggregate} in $ownerContext has no record in " +
                     "${PostgresTimerTables.REGISTRY}, where the due read finds it, and ddl ${ddl.name.lowercase()} " +
-                    "could not write it (${failure.message}). Grant INSERT on ${PostgresTimerTables.REGISTRY}, " +
-                    "or insert its record: ('$ownerContext', '${table.aggregate}', '${table.base}').",
+                    "could not write it (${failure.message}). Grant the store's account INSERT on " +
+                    "${PostgresTimerTables.REGISTRY}: the store then writes the record itself.",
                 failure,
             )
         }

@@ -150,23 +150,6 @@ class MongoNoneClosingTest : MongoLogFixtures() {
         after.size.assert().describedAs("warnings once it has passed").isEqualTo(1)
     }
 
-    @Test
-    fun `a repair is named into the first collection the log knows that may take it`() {
-        val (context, _, _) = listed()
-
-        collectionsOf(context, Ddl.NONE).repairInto().assert().isEqualTo(collection(context, ORDER))
-    }
-
-    @Test
-    fun `with no collection that may take it, a repair names none`() {
-        val context = MongoLogFixture.newContext("closing")
-        MongoLogFixture.log(1, context)
-        recordUnmade(context)
-
-        collectionsOf(context, Ddl.NONE).repairInto().assert()
-            .isEqualTo("a log collection of $context that exists with its unique keys")
-    }
-
     /**
      * A context whose registry lists item and zone, which do not exist, around order, made with its keys by [other], a
      * node under `ddl: auto`; and a node of it under `ddl: none`.

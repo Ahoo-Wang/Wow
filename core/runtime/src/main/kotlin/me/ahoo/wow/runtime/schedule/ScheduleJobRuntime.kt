@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.checkStalledAfter
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -45,10 +46,11 @@ import kotlin.time.Duration
 /**
  * The host's settings of a job, `wow.schedules.<job>.*`, the only place a job is configured: its rule ([cron],
  * [timeZone], [misfire]), each part null to keep the annotation's; [enabled] false disables a [JobScope.SYSTEM] or a
- * [JobScope.SHARDED] job's instances as a node acquires their partitions (a [JobScope.TENANT] job's instances are
- * each tenant's to enable or disable); the in-process [retry] and the [parked] retries of the subscriptions that run
- * it, null to keep the handler's `@Retry` and the global parked retries; and how long one of its runs goes before its
- * partition is reported stalled ([stalledAfter]), null to keep `wow.subscription.stalled-after`.
+ * [JobScope.SHARDED] job's instances as a node acquires their partitions, and fails the node's start for a name only
+ * [JobScope.TENANT] jobs have, whose instances are each tenant's to enable or disable; the in-process [retry] and the
+ * [parked] retries of the subscriptions that run it, null to keep the handler's `@Retry` and the global parked
+ * retries; and how long one of its runs goes before its partition is reported stalled ([stalledAfter]), null to keep
+ * `wow.subscription.stalled-after`.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -81,7 +83,8 @@ internal object ScheduleJobRuntime {
 
     /**
      * The jobs of each context of [declared], their defaults overridden by [options] (by job name): a job named twice
-     * in a context, or an option of a job no context has, fails. A job whose rule names no time that ever comes
+     * in a context, an option of a job no context has, or a false `enabled` that no job of the name obeys
+     * ([requireObeyed]), fails. A job whose rule names no time that ever comes
      * (`0 0 0 30 2 *`) never runs, as a way of turning it off some configurations use: it is warned about once, with
      * the way to turn a job off, and starts as it did.
      */
@@ -99,6 +102,7 @@ internal object ScheduleJobRuntime {
                 "Name one of the node's jobs.",
             )
         }
+        options.filterValues { !it.enabled }.keys.forEach { requireObeyed(it, declared.values.flatten()) }
         return declared.filterValues { it.isNotEmpty() }.mapValues { (context, jobs) ->
             jobs.distinct().also { distinct ->
                 distinct.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
@@ -108,6 +112,22 @@ internal object ScheduleJobRuntime {
                 val override = options[job.name] ?: return@map job
                 job.copyWith(rule = override.rule.over(job.rule))
             }.onEach { job -> warnUnlessFires(job, options[job.name]) }
+        }
+    }
+
+    /**
+     * Refuses `enabled: false` for the job [name] when every one of [jobs] of that name is a [JobScope.TENANT] job:
+     * [startup] sends such a job's instances nothing, so the job would go on running in each tenant that enabled it.
+     */
+    private fun requireObeyed(name: String, jobs: List<ScheduleJob>) {
+        configCheck(
+            jobs.any { it.name == name && it.scope != JobScope.TENANT },
+            "wow.schedules.$name.enabled",
+            false,
+            "Remove the setting, and send wow.schedule.DisableJob to the job's instance in each tenant.",
+        ) {
+            "The job $name is a TENANT job, whose instances each tenant enables and disables: the configuration turns " +
+                "none of them off."
         }
     }
 

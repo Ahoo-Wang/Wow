@@ -606,8 +606,9 @@ function isStructured(value: unknown): value is object {
 
 /**
  * One cell as a CSV file holds it: the screen's reading (`cellText`), except
- * a number no format was declared for, which is written as the number it is:
- * a `number`, a `bigint` and a number's exact text alike (`isExactNumberText`).
+ * a number the screen reads as a number and no format was declared for, which
+ * is written as the number it is: a `number`, a `bigint` and a number's exact
+ * text alike (`isExactNumberText`).
  *
  * On screen such a number is grouped for the reader — 534,897 — but a CSV is
  * read by a spreadsheet, and `534,897` in a CSV is a string no column sums.
@@ -634,9 +635,13 @@ export function csvCell(
   messages: MessageFormatters,
   context: DisplayContext,
 ): CsvCell {
-  // A reference id is a name in the file as on screen, a number id too.
-  const named = referenceText(value, field, context);
-  if (named !== undefined) return { value, text: named, numeric: false };
+  // A number the screen reads as something else is that in the file too: a
+  // time, a choice's label, a reference's name. A list is `readCell`'s, which
+  // joins its entries in the catalogue's way.
+  const shown = Array.isArray(value)
+    ? undefined
+    : displayValue(value, field, context);
+  if (shown !== undefined) return { value, text: shown, numeric: false };
   // Written raw unless the author's own format decides how it reads.
   if (!(field.numberFormat && !field.numeric)) {
     if (typeof value === 'number')

@@ -272,6 +272,12 @@ test('the verdict counts the changed lines a report instruments, and names the u
     summary(verdict),
     new RegExp(`- \`${KT.replace(/[.]/g, '\\.')}:5\``),
   );
+  // Only who failed is told the way out for code the tool cannot see.
+  assert.match(summary(verdict), /exclude its file in codecov\.yml/);
+  assert.doesNotMatch(
+    summary({ ...verdict, state: 'pass' }),
+    /exclude its file in codecov\.yml/,
+  );
 });
 
 test('at least the target less its threshold passes', () => {

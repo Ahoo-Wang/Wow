@@ -11,6 +11,9 @@
  * limitations under the License.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   FilterOperator,
@@ -22,12 +25,15 @@ import { matches } from '../src/testing/index.js';
 import { memoryRecords } from './fixtures/wowTck.js';
 
 /**
- * Wow's semantics matrix, case for case: `FilterSemantics.CASES` in
- * `test/wow-tck/src/main/kotlin/me/ahoo/wow/tck/query/FilterSemantics.kt`,
- * which the TCK (`test/wow-tck/.../FilterSemanticsMatrix.kt`) runs against
- * every backend with one stored record per probe. The expected matches are
- * MongoDB's, the canonical backend. A change there is copied here.
+ * Wow's semantics matrix, case for case: `FilterSemantics.CASES`, which the
+ * TCK's `QueryBackendSpec` runs against every backend with one stored record
+ * per probe. The expected matches are MongoDB's, the canonical backend. A
+ * change there is copied here; the last test holds which cases there are.
  */
+const FILTER_SEMANTICS = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../query/query-tck/src/main/kotlin/me/ahoo/wow/query/tck/FilterSemantics.kt',
+);
 
 /** A probe's stored value; `MISSING` leaves the field out of the record. */
 const MISSING = Symbol('missing');
@@ -153,6 +159,12 @@ const CASES: Case[] = [
   ],
   ['string.ends-with', 'string', [], text(FilterOperator.ENDS_WITH, 'OW')],
   [
+    'string.ends-with-exact-case',
+    'string',
+    ['value', 'caseVariant'],
+    text(FilterOperator.ENDS_WITH, 'ow'),
+  ],
+  [
     'string.ends-with-ignore-case',
     'string',
     ['value', 'caseVariant'],
@@ -271,6 +283,38 @@ const CASES: Case[] = [
   ['array.not-exists', 'array', ['missing'], bare(FilterOperator.NOT_EXISTS)],
 ];
 
+/** The cases of the matrix that are not copied yet, by the reason. */
+const NOT_COPIED: Record<string, string[]> = {
+  'PROBES has no value with a letter outside ASCII. The source answers these as the TCK does: tried on 2026-12-22.':
+    [
+      'string.starts-with-non-ascii',
+      'string.starts-with-non-ascii-exact-case',
+      'string.contains-ignore-case-non-ascii',
+      'string.starts-with-ignore-case-non-ascii',
+      'string.ends-with-ignore-case-non-ascii',
+      'string.starts-with-ignore-case-dotted-i',
+      'string.starts-with-ignore-case-dotted-capital-i',
+      'string.contains-ignore-case-dotless-i',
+      'string.contains-ignore-case-dotted-capital-i',
+      'string.ends-with-ignore-case-final-sigma',
+      'string.starts-with-ignore-case-final-sigma-form',
+      'string.contains-ignore-case-capital-sigma',
+      'string.contains-ignore-case-medial-sigma',
+      'string.contains-ignore-case-micro-sign',
+      'string.starts-with-ignore-case-titlecase-upper',
+      'string.starts-with-ignore-case-titlecase-lower',
+    ],
+  'PROBES has no value of punctuation. The source answers these as the TCK does: tried on 2026-12-22.':
+    [
+      'string.contains-ignore-case-metacharacters',
+      'string.contains-ignore-case-dot',
+      'string.starts-with-ignore-case-star',
+      'string.ends-with-ignore-case-dollar',
+    ],
+  'The source is wrong (#10518): `SS` does not find `Maſſe`, as it does on every backend.':
+    ['string.contains-ignore-case-long-s'],
+};
+
 /** One record per probe of a shape, as the TCK seeds them. */
 function records(shape: Shape): RecordData[] {
   const [, key] = PROBES[shape].field.split('.');
@@ -300,8 +344,15 @@ describe('the semantics matrix (FilterSemantics)', () => {
     ).toEqual(new Set(expected));
   });
 
-  it('covers every case of the matrix once', () => {
-    expect(new Set(CASES.map(([id]) => id)).size).toBe(CASES.length);
-    expect(CASES).toHaveLength(38);
+  it('copies every case of the matrix once, or says why not', () => {
+    const stated = [
+      ...readFileSync(FILTER_SEMANTICS, 'utf8').matchAll(
+        /^ +(string|number|array)\("([\w-]+)"/gm,
+      ),
+    ].map(([, shape, id]) => `${shape}.${id}`);
+    expect(stated.length).toBeGreaterThanOrEqual(60);
+    expect(
+      [...CASES.map(([id]) => id), ...Object.values(NOT_COPIED).flat()].sort(),
+    ).toEqual(stated.sort());
   });
 });

@@ -44,6 +44,7 @@ import { drillFilter } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
 import { bucketRange } from './buckets.js';
+import { equal, noValue } from './drillValue.js';
 
 /*
  * One group of an aggregation result, turned back into the conditions that
@@ -369,19 +370,15 @@ function conditionsOf(
       // The sentinel bucket holds the records that have no value — and any
       // whose value is the sentinel itself, which the condition cannot tell
       // apart and does not try to.
-      if (
+      const missing =
         value === null ||
         value === undefined ||
-        (group.missingKey !== undefined && value === group.missingKey)
-      )
-        return [
-          {
-            field: group.field,
-            operator: FilterOperators.IS_NULL,
-            value: null,
-          },
-        ];
-      return [equal(group.field, value, field, kinds, context)];
+        (group.missingKey !== undefined && value === group.missingKey);
+      return [
+        missing
+          ? noValue(group.field, field, kinds)
+          : equal(group.field, value, field, kinds, context),
+      ];
     }
     case AggregationGroupTypes.HISTOGRAM: {
       if (group.field === undefined) return null;
@@ -422,44 +419,6 @@ function conditionsOf(
       // group is still named (a menu reads it), but it leads to no records.
       return null;
   }
-}
-
-/**
- * "This field is this value", in the operator the field's kind understands:
- * `EQ` where the kind has it, otherwise the kind's one-of-these — an enum
- * only knows `IN`, a reference carries its label beside the id.
- */
-function equal(
-  name: string,
-  value: unknown,
-  field: FieldDefinition,
-  kinds: FieldKindRegistry,
-  context: DrillContext,
-): FilterLeaf {
-  const kind = kinds.get(field.kind);
-  const scalar = value as string | number | boolean;
-  if (kind?.operators.includes(FilterOperators.EQ))
-    return { field: name, operator: FilterOperators.EQ, value: scalar };
-  if (field.kind === 'reference')
-    return {
-      field: name,
-      operator: FilterOperators.IN,
-      value: {
-        items: [{ id: scalar, label: labelOf(field, scalar, context) }],
-      },
-    };
-  return { field: name, operator: FilterOperators.IN, value: [scalar] };
-}
-
-/** A reference id's label as `context` reads it now, else the id. */
-function labelOf(
-  field: FieldDefinition,
-  id: string | number | boolean,
-  context: DrillContext,
-): string {
-  return field.remote && typeof id !== 'boolean' && context.labelOf
-    ? context.labelOf(field.remote, id)
-    : String(id);
 }
 
 /**

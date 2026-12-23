@@ -10,11 +10,11 @@ Fixes #ISSUE_ID
 
 ## Changes
 
-<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. -->
+<!-- Which behaviour changes and which does not. If something is refused that was not before: whom that stops in real services, in numbers. If code moves: every line that is not a move. If the owner decided it in a chat: `Owner: <what, when>`. -->
 
 ## Verification
 
-<!-- What was run and what it answered, with a link to each run CI does not make by itself. A changed line no test can reach, and why. -->
+<!-- What was run and what it answered, with a link to each run CI does not make by itself. A changed line no test can reach, and why. For a new, changed or deleted rule or Skill: how it will show that this was right. -->
 
 ## REST and stored structures
 
@@ -32,14 +32,14 @@ None.
 
 None.
 
-<!-- Or: who is affected, which signatures or formats changed, and what to do. The title then has `!`. Anything but "None." here labels the pull request `breaking-change`, and so does the box: it stays out of patch releases, and the next x.Y.0 release notes must name it. -->
+<!-- Or: who is affected, which signatures or formats changed, and what to do. The title then has `!`. Anything but "None." here labels the pull request `breaking-change`, and so does the box: it stays out of patch releases, and the next x.Y.0 release notes must name it. The reviewer adds the label when the author did not. From 10.0.0 on, a break waits for the next major, unless what it changes was marked as going to change, or a recompile is all it takes. -->
 
-- [ ] **Breaking**: something a user has must change.
+- [ ] **Breaking**: something a user has must change: code that calls or implements Wow, a REST answer, a configuration key or its default, a metric name, stored or sent data.
 
 ## Review
 
 <!-- One line, by the table in CONTRIBUTING.md, "Who reviews":
-Review: deep <commit> <findings of medium or above>
+Review: deep <commit> <findings of medium or above> <link to the report, or "below" when it stands in this body>
 Review: quick <commit> <findings of medium or above>
 Review: none <why>
 Only a pure move, a rename or comments may go below the table, in these words:

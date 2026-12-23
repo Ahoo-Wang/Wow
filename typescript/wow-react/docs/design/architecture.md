@@ -5,14 +5,14 @@
 
 ## 1. 它是做什么的，什么必须成立
 
-wow-react 把一次 Wow 查询变成 React 组件里的状态：`status`、`result`（流型与游标型是 `items`）、`error`、`problem`，以及 `execute`、`abort`、`reset`、`getQuery`、`setQuery`。查询本身怎么构建、怎么发送，都是 wow-client 的事：每个 hook 运行调用方交来的客户端方法（`execute`），本包不拼路由、不建请求、不建客户端。
+wow-react 把一次 Wow 查询变成 React 组件里的状态：`status`、`result`（流型与游标型是 `items`）、`error`、`problem`，以及 `execute`、`abort`、`reset`、`getQuery`、`setQuery`。查询本身怎么构建、怎么发送，都是 wow-client 的事：每个查询 hook 运行调用方交来的客户端方法（`execute`），`useDatasets` 与 `useQueryDescriptor` 收客户端；本包不拼路由、不建请求、不建客户端。
 
 四条不变量：
 
-1. **状态机归本包。** 请求状态机（`src/internal/useQueryRunner.ts`）是本包自己的，不依赖 `@ahoo-wang/fetcher-react`；它的语义就是第 3 节的表，9.x 内冻结。`verify-package.mjs` 在产物或声明里出现 fetcher-react 时失败。
+1. **状态机归本包。** 请求状态机（`src/internal/useQueryRunner.ts`）是本包自己的，不依赖 `@ahoo-wang/fetcher-react`；它的语义就是第 3 节的表。`verify-package.mjs` 在产物或声明里出现 fetcher-react 时失败。
 2. **最新的查询说了算。** 每次执行取新序号并中止上一个；不再是最新的应答、`abort()` 或 `reset()` 之后到达的应答、卸载之后到达的应答，都不改变任何东西。
-3. **一个状态机。** 七个 hook 都跑在同一个状态机上；流型与游标型在外面各包一层自己的行（`items`）。
-4. **公开面逐名冻结。** 26 个名字列在 `test/surface/root.txt`，每个选项与返回类型的成员由 `test/hookContract.types.test.ts` 钉住。
+3. **查询 hook 只有一个状态机。** 七个查询 hook 都跑在它上面；流型与游标型在外面各包一层自己的行（`items`）。`useDatasets` 与 `useQueryDescriptor` 按 ETag 取资源，另有一个（`src/internal/useTaggedResource.ts`）：改竞态或中止时两处都看。
+4. **公开面逐名冻结。** 名字列在 `test/surface/root.txt`，七个查询 hook 的选项与返回类型的成员由 `test/hookContract.types.test.ts` 钉住，`useDatasets` 与 `useQueryDescriptor` 的只记在 `test/api/root.api.md`。
 
 ## 2. 模块与依赖
 
@@ -23,7 +23,9 @@ src/
   hooks/use{Single,List,Paged,Count,Aggregate}Query.ts   useQueryRunner 的类型特化
   hooks/useCursorQuery.ts      状态机 + 已读各页：游标归 hook，fetchNext() 追加下一页
   hooks/useStreamQuery.ts      状态机 + readStreamRows：items、position、done
-  internal/useQueryRunner.ts   唯一的请求状态机
+  hooks/useDatasets.ts、useQueryDescriptor.ts            useTaggedResource 的类型特化
+  internal/useQueryRunner.ts   七个查询 hook 的请求状态机
+  internal/useTaggedResource.ts 按 ETag 取资源的状态机
   internal/queryTransitions.ts 第 3 节的表，纯函数，无 React
   internal/readStreamRows.ts   读带位置的行，最多每 16 ms 发布一次
 ```
@@ -43,7 +45,7 @@ graph TD
 
 ## 3. 状态机的语义
 
-每个 hook 的行为都是这一张表；`internal/queryTransitions.ts` 是它的纯函数实现，`test/queryTransitions.test.ts` 逐格覆盖，`requestStateTable`、`streamStateTable`、`queryIdentity`、`callbacks`、`ssr`、`hydration` 六个测试文件在 React 里钉住。改一格要有意为之，并在 PR 里写明是哪一格。
+每个查询 hook 的行为都是这一张表；`internal/queryTransitions.ts` 是它的纯函数实现，`test/queryTransitions.test.ts` 逐格覆盖，`requestStateTable`、`streamStateTable`、`queryIdentity`、`callbacks`、`ssr`、`hydration` 六个测试文件在 React 里钉住。改一格要有意为之，并在 PR 里写明是哪一格。
 
 | 事件                                               | `status`   | `result` / `items`                                         | `error`    | 在途请求 |
 | -------------------------------------------------- | ---------- | ---------------------------------------------------------- | ---------- | -------- |

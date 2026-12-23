@@ -285,13 +285,14 @@ class NineXStreamTest {
 
     @Test
     fun `the tail's index is told by its key, however its numbers were written`() {
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1).append("_id", 1)).assert().isTrue()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1.0).append("_id", 1L)).assert().isTrue()
-        MongoNineXEventSource.isCommitTimeKey(Document("_id", 1).append("createTime", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", -1).append("_id", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", "hashed").append("_id", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(Document("createTime", 1)).assert().isFalse()
-        MongoNineXEventSource.isCommitTimeKey(null).assert().isFalse()
+        fun isTails(key: Document?): Boolean = MongoNineXIndexes.isAscending(key, "createTime", "_id")
+        isTails(Document("createTime", 1).append("_id", 1)).assert().isTrue()
+        isTails(Document("createTime", 1.0).append("_id", 1L)).assert().isTrue()
+        isTails(Document("_id", 1).append("createTime", 1)).assert().isFalse()
+        isTails(Document("createTime", -1).append("_id", 1)).assert().isFalse()
+        isTails(Document("createTime", "hashed").append("_id", 1)).assert().isFalse()
+        isTails(Document("createTime", 1)).assert().isFalse()
+        isTails(null).assert().isFalse()
     }
 
     @Test

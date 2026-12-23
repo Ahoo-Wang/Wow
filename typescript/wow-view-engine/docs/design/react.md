@@ -127,7 +127,7 @@ useRecordTable(runtime): RecordTableController
 - `pinnedOf(field)` / `setPinned(field, pinned)`——草稿有没有把某列固定在左侧，一个布尔（D19：固定没有"侧"，右边那一列是操作列）。读的时候走 `columnPinned()`，所以存进来的 `'left'` 或 `'top'` 读作"不固定"，签名声明的类型对不可信配置也成立。取消固定时删键而不是写 `false` 或置 `undefined`（理由见 [ui/record.md](ui/record.md)）；
 - `setColumnWidth(field, width)`——某列的像素宽度，`null` 为恢复自适应。与 `setPinned` 同一条路径（`edit` 加 `apply`），同样**删键而不是置 `undefined`**，其余成员（固定）原样留下。数字按给的数写：一列最窄能拖到多少是关于手柄的问题而不是关于配置的问题，所以下限住在 `ColumnResizer` 里（[ui/record.md#列宽拖表头的右边](ui/record.md#列宽拖表头的右边)）；内核拒绝的是**不是正有限数**的宽度（`record.column.width-invalid`）——`width: 0` 画出一列谁也看不见、也再抓不住的列，手写 `"120px"` 进来变成的 `NaN` 则落成一条浏览器直接丢掉的内联样式，列还是老样子而配置声称不是；
 - `summaryOf(field)` / `setSummary(field, fn)`——某列底下汇总用的函数。**删掉最后一条时按已保存配置的写法还原**：`summaries` 是可选成员，"没有汇总"有两种写法（空数组、没有这个成员），而 `dirty` 是与已保存配置的一次相等比较——分不清换了写法和改了内容。加一条又删掉，视图会就此一直显示"未保存"、离开守卫还会问一句用户早就撤销过的改动。`ViewRuntime.edit` 因此把值为 `undefined` 的成员**删掉**而不是置为 `undefined`（配置是 JSON，没有这个成员与成员为 `undefined` 是同一份配置、却不是同一个对象），控制器则按已保存那份的写法作答；配置允许一个字段带多个函数、表格也全画出来，而这条命令写**一个**：控件一列只给一个下拉，设一个就替换掉该列原有的，`null` 则该列不汇总，其余列不受影响；
-- `paging`——分页条读的事实，全部出自内核（`record/paging.ts`）：跑过的那一页与**跑过的那个每页条数**、够得到的页数（声明了 `maxWindow` 时只数窗口里的）、`hasNext`、窗口截短总数时的 `reachable`。`pageSize` 是草稿里的那个，只给每页条数的选择器用；新每页条数还在路上时，分页条仍按旧的那一批算，不拿草稿去除结果的总数。`hasNext` 就是 `paging.hasNext`，`goTo` 越过够得到的最后一页时落在那一页（`clampPage`）；
+- `paging`——分页条读的事实，全部出自内核（`record/paging.ts`）：跑过的那一页与**跑过的那个每页条数**、够得到的页数（声明了 `maxWindow` 时只数窗口里的）、`hasNext`、窗口截短总数时的 `reachable`。`pageSize` 是草稿里的那个，只给每页条数的选择器用；新每页条数还在路上时，分页条仍按旧的那一批算，不拿草稿去除结果的总数。`hasNext` 就是 `paging.hasNext`，`goTo` 越过够得到的最后一页时落在那一页（`clampPage`）；看板视图没有整体的下一页，`next` 在那里不做事，往下接的是各栏自己的「加载更多」（`loadLane`）；
 - `card`——卡片布局与列一样由内核投影（`projectRecord` 的 `card`），控制器不再自己对着定义解析一遍字段；`rowKey`／`fieldGroups` 由控制器转交，列设置不直接读定义；
 - `maxSortFields`——这个视图一次最多按几个字段排序：游标源取 Wow 的上限减一（查询以行键收尾，占掉一格），分页源取定义里字段的个数。规则在内核（`record/maxSortFields`），控制器只转交，所以"控件停在哪"与"内核从哪开始拒绝"是同一个数；
 - `setSort(sort)`——整份排序按优先级顺序替换，跑不跑与 `toggleSort` 同一条规矩（上文）。`toggleSort` 是单列的答案、只能往后追加，而把排序当作一张列表来编辑要能说清谁先谁后、翻转其中一条、删掉其中一条，三件事是同一次写入。（见 test/recordTableCommands.test.tsx）
@@ -168,7 +168,7 @@ useRecordExport(runtime, { table, deliver }): {
 ```
 
 - **只读表的三项**：`table` 是 `RecordExportTable`（`paging`、`selection`、`selectedRows`），不是整个 `RecordTableController`——钩子要什么就只收什么；
-- **两种口径各带条数**，条数就是这两项唯一的区别：`selected` 只在有选中时**存在**（D4——"导出选中的 0 条"是一个点了不做事的条目），`all` 是分页源报出的总数、报不出时为 `null`（游标源没有总数，与其猜不如不说）。**没有 `page` 了**：「本页」是分页留下的痕迹而不是一个意图——结果只有一页时它就是「所有」说了两遍，不止一页时它是被排序与每页条数切出来的一刀，谁也没要那一刀；要取样是表头全选加「选中」（D14）；
+- **两种口径各带条数**，条数就是这两项唯一的区别：`selected` 只在有选中时**存在**（D4——"导出选中的 0 条"是一个点了不做事的条目），`all` 是分页源报出的总数、报不出时为 `null`（游标源没有总数，看板视图的总数只属于各栏；与其猜不如不说）。**没有 `page` 了**：「本页」是分页留下的痕迹而不是一个意图——结果只有一页时它就是「所有」说了两遍，不止一页时它是被排序与每页条数切出来的一刀，谁也没要那一刀；要取样是表头全选加「选中」（D14）；
 - **选中那一路的行已经在手上**（就是当前结果），直接交给 `deliver`；`all` 走 `runtime.exportRows`（[runtime.md#导出](runtime.md#导出)），因此翻页、选择与屏幕上的行都不受影响；
 - **`deliver` 由 `/ui` 注入**：值怎么读、文件怎么交给浏览器都是那一层的答案，钩子只负责把行凑齐。它抛出来的错与拉取失败同样处理——从用户那边看"导出没成功"是一件事而不是两件；
 - **文件名由窗口定、钩子原样捎带**：`run(scope, fileName)` 收的就是窗口打开时已经承诺出去的那个名字，`deliver(rows, scope, fileName)` 拿到的是同一个。钩子自己不算名字——名字里带着一个日子，而一次导出可能跨过午夜，答应的与交出去的那一刻各算一次，就是两个文件名（D14，见 [ui/record.md#导出](ui/record.md#导出)）；
@@ -351,7 +351,7 @@ RecordActionsController {
 - **钟**：`now` 是引擎的钟；页上的行、`also`（详情里那条）与对话框按下时的记录里最早的 `changesAt` 开一个定时器，到点拨到现在。时钟落后只会让规则早问、拒绝并报出翻转时刻，于是立即更正；按下时钟先拨到现在。
 - **按下**（`start`）：选择的选项作为 `input` 进来；`asksFirst`——多选、要填的表单、单条且声明了 `confirm`（`ask` 不是 `bulk`）——进 `pending`，否则直接跑。
 - **`pending`** 每次渲染按按下时的记录、最新读到的记录与钟重算 `able`／`refused`（按理由分组）与缺的必填项；`onlyAble` 把目标（多选时连同表格的选择）收窄到能做的；`confirm` 在缺项或一条都不能做时什么也不做，否则跑全部目标——被拒的在跑的时候再问一次（`runOne`），记为未执行（`refused`），不发送。`forSelection` 给每个多选动作 `able`（现在能做的条数）与一条都不能做时最常见的 `reason`。`onError` 收到命令抛出的原错误（`ActionRefusedError` 与中止除外）。
-- **执行器**（`react/actionRunner.ts` 的 `useActionRunner`，原 **useBulkCommand**）：几条几条地跑（缺省 4）、进度、可停止（没开始的记在 `skipped`）、逐条原因（`ActionRefusedError` 保留宿主写的理由——键还是键——其余交给 `sourceReason` 读出数据源自己的话，读不出或是空白时用通用理由）、结局分四类：`succeeded`、`failed`（发出被拒）、`refused`（没发：动作轮到时拒绝）、`unknown`（发出没回音：超时、中止、断网、504、过了 `timeout`、「不再等待」）与没开始的 `skipped`；失败、未执行与没开始的留在选中（`kept`；单条的命令不传 `select`，不动选择），结果未知的取消选择；跑完刷新，落定在 `finally` 里；一次只跑一趟；第二次 `stop()` 不再等待；面卸下后不再开始新的。结局不自行消失，`dismiss()` 是它唯一的出口。`title` 与 `values` 是键或文字，在状态条上才说出（`useSayWith`）。（见 test/actionRunner.test.tsx「useActionRunner」「BulkStatus」、test/declaredActions.test.tsx）
+- **执行器**（`react/actionRunner.ts` 的 `useActionRunner`，原 **useBulkCommand**；一条记录的等候与结局由 `runtime/settleAction.ts` 判，助手的 `view_run_action` 也用它）：几条几条地跑（缺省 4）、进度、可停止（没开始的记在 `skipped`）、逐条原因（`ActionRefusedError` 保留宿主写的理由——键还是键——其余交给 `sourceReason` 读出数据源自己的话，读不出或是空白时用通用理由）、结局分四类：`succeeded`、`failed`（发出被拒）、`refused`（没发：动作轮到时拒绝）、`unknown`（发出没回音：超时、中止、断网、504、过了 `timeout`、「不再等待」，或答复没说结果：不带 Wow 码的 5xx，或服务转述对端的 `http.<状态>`）与没开始的 `skipped`；失败、未执行与没开始的留在选中（`kept`；单条的命令不传 `select`，不动选择），结果未知的取消选择；跑完刷新，落定在 `finally` 里；一次只跑一趟；第二次 `stop()` 不再等待；面卸下后不再开始新的。结局不自行消失，`dismiss()` 是它唯一的出口。`title` 与 `values` 是键或文字，在状态条上才说出（`useSayWith`）。（见 test/actionRunner.test.tsx「useActionRunner」「BulkStatus」、test/declaredActions.test.tsx）
 
 ## useSearchBox
 

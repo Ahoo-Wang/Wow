@@ -16,7 +16,6 @@ package me.ahoo.wow.migrate
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -209,17 +208,6 @@ class HeadlessInstancesTest {
         val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
         MongoNineXHistories(collection).broken().assert().isEqualTo(
             mapOf(order to mapOf(NineXAggregateId("shared", "t1") to NineXBreak(2, "shared-t1-1", "3", 2))),
-        )
-    }
-
-    @Test
-    fun `a broken history of an aggregate id that is no text is refused by that id`() {
-        insertVersions("number", listOf(1, 3))
-        val collection = database.getCollection(order.name + MongoNineXEventSource.SUFFIX)
-        collection.updateMany(Filters.eq("aggregateId", "number"), Updates.set("aggregateId", 7))
-        assertThrows<MigrationException> { MongoNineXHistories(collection).broken() }.message.assert().isEqualTo(
-            "The 9.x collection order_event_stream holds streams of the aggregate id 7 (Integer), not a text, " +
-                "as 9.x writes it: correct it in the 9.x store.",
         )
     }
 

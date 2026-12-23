@@ -503,9 +503,10 @@ export function coerceDateTimeValue(
         type: 'absolute',
         from,
         ...(to !== undefined && to !== null ? { to } : {}),
-        ...(typeof value.timeZone === 'string'
-          ? { timeZone: value.timeZone }
-          : {}),
+        // Any other zone than a name is validation's to refuse.
+        ...(value.timeZone === undefined || value.timeZone === null
+          ? {}
+          : { timeZone: value.timeZone as string }),
       } satisfies AbsoluteDateTimeValue;
     }
     return value;

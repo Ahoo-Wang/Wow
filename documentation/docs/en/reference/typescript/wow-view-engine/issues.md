@@ -30,7 +30,7 @@ export type IssuePath = (string | number)[];
 
 ## Codes are public surface
 
-The tables below are `test/surface/issues.txt` — every code the engine can raise — with the default wording the English catalogue gives each. Renaming or removing a code is a breaking change like removing an export, made only in a minor release and listed in its release notes; adding one is free.
+The tables below are `test/surface/issues.txt` — every code the engine can raise — with the default wording the English catalogue gives each. Renaming or removing a code is a breaking change like removing an export, made only in a major release from 10.0.0 on and listed in its release notes; adding one is free.
 
 The list holds the codes `issue('…')` raises directly and those raised through a helper: `defineView`'s admission findings (`definition.field.undescribed`, `definition.field.unlabelled`, the `definition.field.*-wider` warnings and the rest), a board click's warnings, the base code of a failed command (`view.open.failed` and its kin).
 
@@ -120,6 +120,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `analysis.result.at-limit` | Showing the first {limit} groups; there may be more. |
 | `analysis.result.mixed-currency` | {metric}: some groups hold records in several currencies, so their amounts are not added up; group by {field} to see each currency. |
 | `analysis.result.more-groups` | Showing the first {limit} groups; there are more. |
+| `analysis.sort.direction-invalid` | The sort on {alias} reads neither ascending nor descending. |
 | `analysis.sort.duplicate` | The sort already orders by {alias}. |
 | `analysis.sort.metric-unsupported` | The source orders groups by their dimensions only, not by {alias}. |
 | `analysis.sort.requires-group` | Sorting needs at least one dimension. |

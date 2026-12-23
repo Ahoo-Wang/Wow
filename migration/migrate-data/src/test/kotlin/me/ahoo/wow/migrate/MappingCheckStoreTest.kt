@@ -88,8 +88,72 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         )
         report.passed.assert().isFalse()
         report.problems.assert().containsExactly(
-            "the 9.x collection cart_event_stream has no (aggregateId, version) index, which 9.x creates and the " +
-                "import walks it in: create it on the 9.x side, db.getCollection(\"cart_event_stream\").createIndex(…)",
+            "the 9.x collection cart_event_stream has no (aggregateId, version) index that holds every stream in the " +
+                "collection's own collation and is not hidden, which 9.x creates and the import walks it in: on the " +
+                "9.x side, run " +
+                "db.getCollection(\"cart_event_stream\").createIndex(…)",
         )
+    }
+
+    @Test
+    fun `an aggregate with an id that is no text is read no further by its instances`() {
+        val (orders, others) = example.partition { it.aggregate == order }
+        val inventories = others + orders.map { it.copy(unseenIds = mapOf("7 (Integer)" to 3L)) }
+        val read = mutableListOf<NineXAggregate>()
+        val deleted = { aggregate: NineXAggregate ->
+            read += aggregate
+            0L
+        }
+        val report = MappingCheck(NineXExample.plan).check(inventories, deleted = deleted)
+        report.problems.single().assert().startsWith("example-service.order: these 9.x aggregate ids are no text")
+        read.assert().containsExactly(NineXAggregate("example-service", "cart"))
+    }
+
+    @Test
+    fun `an excluded aggregate in another's collection is held, and a problem where the import walks it`() {
+        val gone = NineXAggregate("example-service", "gone")
+        val map = NineXExample.map.copy(excluded = listOf(Exclusion(aggregate = "$gone", reason = "Left")))
+        fun reportOf(collection: String) = MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(
+            example + example.first().copy(aggregate = gone, strayIn = collection),
+        )
+        val apart = reportOf("other_event_stream")
+        apart.passed.assert().describedAs(apart.render()).isTrue()
+        apart.warnings.filter { "$gone" in it }.assert().singleElement().asString().contains("is excluded: Left")
+        reportOf("order_event_stream").problems.single().assert().contains("order_event_stream holds")
+        // The import reads the streams of its own context alone, in a collection two contexts share.
+        val other = example.first().copy(
+            aggregate = NineXAggregate("other-service", "cart"),
+            strayIn = "order_event_stream"
+        )
+        val left = NineXExample.map.copy(
+            excluded = listOf(Exclusion(aggregate = "other-service.cart", reason = "Its own"))
+        )
+        MappingCheck(MigrationPlan(left, NineXExample.manifest)).check(example + other).passed.assert().isTrue()
+    }
+
+    @Test
+    fun `the headers the import drops should warn, each with its streams, as the conversion drops them`() {
+        val headers = """"header":{"app_id":"web","App_Id":"w","app.id":"w","trace.id":"t","command.wait.stage":"s","""
+        val created = NineXStream.parse(
+            NineXExample.resource("order-stream-v1.json").replace("\"header\":{", "$headers\"local_first\":\"true\","),
+        )
+        val others = NineXExample.streams().filterNot { it.id == created.id }
+            .map { if (it.aggregate == order) it.copy(header = it.header + ("app_id" to "web")) else it }
+        val inventories = InMemoryNineXEventSource(others + created).inventory()
+        fun dropped(map: MigrationMap): List<String> = check(map, inventories).run {
+            passed.assert().describedAs(render()).isTrue()
+            warnings.filter { "drops these headers" in it }
+        }
+        dropped(NineXExample.map).assert().containsExactly(
+            "example-service.order: the import drops these headers of the 9.x streams, which the map does not keep: " +
+                "\"App_Id\" (1 streams), \"app.id\" (1 streams), \"app_id\" (4 streams); to keep one, list it under " +
+                "the map's headers before the import, since a stream the log holds is not written again",
+        )
+        // A key is kept as the map writes it, its case and its dots included.
+        val keeping = NineXExample.map.copy(headers = mapOf("app_id" to "app"))
+        dropped(keeping).single().assert().contains("keep: \"App_Id\" (1 streams), \"app.id\" (1 streams); to keep")
+        StreamConverter(MigrationPlan(keeping, NineXExample.manifest)) { created.createTime }.convert(created)
+            .headers.assert().isEqualTo(mapOf("app" to "web"))
+        dropped(keeping.copy(headers = listOf("app_id", "App_Id", "app.id").associateWith { it })).assert().isEmpty()
     }
 }

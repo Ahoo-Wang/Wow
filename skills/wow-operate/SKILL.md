@@ -58,3 +58,7 @@ Load the one reference the job needs first, and a second only when the task span
 - Every recommendation must state: (1) read-only verification before acting, (2) exact authorized action and blast radius, (3) post-action confirmation signal (metric, log line, or health state), and (4) rollback or fallback path.
 - Never claim a command was executed or a cluster is healthy unless you observed its output.
 - Operations guide: https://wow.ahoo.me/operate/ and HTTP / Error Code references: https://wow.ahoo.me/reference/.
+
+## When this Skill is wrong
+
+Where it disagrees with the source of the version in use, follow the source and say so. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-operate: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.

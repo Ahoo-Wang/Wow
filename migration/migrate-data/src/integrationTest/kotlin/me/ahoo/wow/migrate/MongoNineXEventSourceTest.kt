@@ -125,6 +125,30 @@ class MongoNineXEventSourceTest {
     }
 
     @Test
+    fun `the check should warn of the headers the import drops, each with its streams, by the inventory's count`() {
+        val text = NineXExample.resource("order-stream-v1.json")
+        val streams = listOf(
+            """"app_id":"web","app.id":"w","trace.id":"t","command.wait.stage":"s",""",
+            """"remote_ip":"10.0.0.1","app_id":"web",""",
+            """"app_id":"web","remote_ip":"10.0.0.1","local_first":"true",""",
+        ).mapIndexed { index, headers ->
+            text.replace("\"header\":{", "\"header\":{$headers").replace("0VY3GwaK4OmV00E", "order-$index")
+                .replace("0VY3Gwb94OmV00H", "stream-$index")
+        } + text.replace(Regex("\"header\":\\{[^}]*}"), "\"header\":null").replace("0VY3GwaK4OmV00E", "headless")
+            .replace("0VY3Gwb94OmV00H", "headless-stream")
+        streams.forEach { NineXMongoStore.insert(database, it) }
+        val inventory = source.inventory().first { it.aggregate == order }
+        val map = NineXExample.map.copy(headers = mapOf("remote_ip" to "ip"))
+        MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(listOf(inventory)).warnings
+            .single { "drops these headers" in it }.assert()
+            .contains("example-service.order: ", "keep: \"app.id\" (1 streams), \"app_id\" (3 streams); to keep one")
+        // The streams of a command are one count, whatever headers they record.
+        inventory.commands.assert().containsEntry("create_order", 4L)
+        inventory.streamsWithoutCommand.assert().isEqualTo(1)
+        inventory.streams.assert().isEqualTo(8)
+    }
+
+    @Test
     fun `the inventory should list the instances whose id V10 refuses, an absent or null id as the empty one`() {
         NineXMongoStore.collidable(database, order.name)
         val text = NineXExample.resource("order-stream-v1.json")
@@ -266,7 +290,7 @@ class MongoNineXEventSourceTest {
         source.ensureCommitTimeIndex(order)
         source.missingCommitTimeIndexes(listOf(order, cart)).keys.assert().containsExactly("cart_event_stream")
         database.getCollection("order_event_stream").listIndexes()
-            .count { MongoNineXEventSource.isCommitTimeKey(it.get("key", org.bson.Document::class.java)) }
+            .count { MongoNineXIndexes.isAscending(it.get("key", org.bson.Document::class.java), "createTime", "_id") }
             .assert().isEqualTo(1)
     }
 
