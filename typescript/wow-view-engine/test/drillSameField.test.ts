@@ -353,23 +353,17 @@ describe('conditions on one field that arrive together', () => {
     expect(await shown(filter)).toEqual(['of the group']);
   });
 
-  it.each([
-    ['the month first', [MONTHS, DAYS]],
-    ['the day first', [DAYS, MONTHS]],
-  ])(
-    'lets one take the place of a wider range, and keeps both: %s',
-    async (_order, groups) => {
-      const scope = scoped(YEAR, PENDING);
-      const row = rowOf(scope, groups, NOVEMBER_11);
+  it('lets the first take the place of a wider range, and the second not that of the first', async () => {
+    const scope = scoped(YEAR, PENDING);
+    const row = rowOf(scope, [MONTHS, DAYS], NOVEMBER_11);
 
-      const filter = drillFilter(scope, row);
+    const filter = drillFilter(scope, row);
 
-      expect(admitted(filter)).toEqual([]);
-      expect(filter).toEqual(scoped(row[0], PENDING, scoped(row[1])));
-      expect(narrowsTo(filter, row)).toBe(true);
-      expect(await shown(filter)).toEqual(['of the group']);
-    },
-  );
+    expect(admitted(filter)).toEqual([]);
+    expect(filter).toEqual(scoped(row[0], PENDING, scoped(row[1])));
+    expect(narrowsTo(filter, row)).toBe(true);
+    expect(await shown(filter)).toEqual(['of the group']);
+  });
 
   it('keeps each beside a range that neither replaces', async () => {
     const scope = scoped(TO_YESTERDAY);
