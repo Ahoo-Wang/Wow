@@ -323,33 +323,14 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         );
       }
 
-      if (args.reset === true && isSurfaceDirty(entry)) {
-        return toolError(
-          'blocked_dirty',
-          'Resetting the view would discard its unsaved changes.',
-          { targetId: binding.targetId, hint: UNSAVED_WORK_HINT },
-        );
-      }
-
-      const handle = (dryRun: boolean) =>
-        binding.kind === 'record'
-          ? handleRecordQuery(binding, args, ctx.signal, dryRun)
-          : handleAnalysisQuery(binding, args, ctx.signal, dryRun);
-      // A refused call changes nothing, so it is judged before a reset, a
-      // cleanup or a refresh has run (#10407). What the first two may mend, a
-      // draft in error or a kanban the tools keep off, is judged after them.
-      const judged = await handle(true);
-      const mendable =
-        (args.reset === true || args.removeUnavailable === true) &&
-        ((binding.kind === 'record' && judged.code === 'forbidden') ||
-          (judged.code === 'validation_failed' &&
-            binding.runtime
-              .getSnapshot()
-              .issues.some(found => found.severity === 'error')));
-      if (judged.ok !== true && !mendable)
-        return resolveJsonText(judged, resolver);
-
       if (args.reset === true) {
+        if (isSurfaceDirty(entry)) {
+          return toolError(
+            'blocked_dirty',
+            'Resetting the view would discard its unsaved changes.',
+            { targetId: binding.targetId, hint: UNSAVED_WORK_HINT },
+          );
+        }
         const outcome = await waitForRuntimeQueryOutcome<DataViewConfig>(
           binding.runtime,
           () => binding.runtime.revert(),
@@ -380,7 +361,10 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         if (failure) return failure;
       }
 
-      const result = await handle(false);
+      const result =
+        binding.kind === 'record'
+          ? await handleRecordQuery(binding, args, ctx.signal)
+          : await handleAnalysisQuery(binding, args, ctx.signal);
       if (result.ok === true) {
         const warnings: string[] = Array.isArray(result.warnings)
           ? result.warnings.filter((w): w is string => typeof w === 'string')
