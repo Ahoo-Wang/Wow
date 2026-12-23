@@ -14,18 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecordKey } from '../model/index.js';
 import { sameRecordKey } from './useRecordDetail.js';
-import {
-  ABANDONED,
-  ActionRefusedError,
-  FAILED,
-  TIMED_OUT,
-  UNAVAILABLE,
-} from '../runtime/actions.js';
-import { isCalledOff } from '../runtime/failure/failures.js';
-import {
-  sourceFailure,
-  type SourceFailure,
-} from '../runtime/failure/sourceReason.js';
+import { settleAction } from '../runtime/settleAction.js';
 
 /**
  * One command over records, as the surface's runner takes it — a declared
@@ -208,47 +197,6 @@ interface ActionRunnerOptions {
 
 const CONCURRENCY = 4;
 
-/** How one record came out. */
-type Settled =
-  { kind: 'done' } | { kind: 'failed' | 'refused' | 'unknown'; reason: string };
-
-/** The names a timeout or a cancelled request is thrown under. */
-const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
-
-/**
- * Whether a failure leaves the outcome unknown: the request may have
- * reached the service, and no answer came back — a timeout or an abort (by
- * name, on the error or what caused it), a request the network dropped
- * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
- * client's `wow.command.unknown` (an answer lost after the head) — or the
- * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
- * `http.<status>`, a peer's that the service passed on (#10539).
- */
-function unanswered(error: unknown, failure: SourceFailure): boolean {
-  const { code, status = 0 } = failure;
-  if (failure.unreachable === true || status === 504) return true;
-  if (code === 'wow.command.unknown') return true;
-  if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
-    return true;
-  let cause: unknown = error;
-  for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
-    if (cause === null) return false;
-    const { name } = cause as { name?: unknown };
-    if (typeof name === 'string' && UNANSWERED.has(name)) return true;
-    cause = (cause as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
-/** What the source said, never rejecting: a failure read badly says nothing. */
-async function readSafely(error: unknown): Promise<SourceFailure> {
-  try {
-    return await sourceFailure(error);
-  } catch {
-    return { reason: '' };
-  }
-}
-
 /**
  * Everything of a bulk command that is not the command itself: records a
  * handful at a time, progress while it runs, a stop that starts nothing
@@ -312,14 +260,12 @@ export function useActionRunner(
       const refused: BulkFailure[] = [];
       const unknown: BulkFailure[] = [];
       const operation = command.operation ?? command.title;
-      const timeout = command.timeout;
       let next = 0;
       busy.current = true;
       stopping.current = false;
       // The second Stop: every record still awaited settles as unknown.
-      const given = new Promise<Settled>(resolve => {
-        abandon.current = () => resolve({ kind: 'unknown', reason: ABANDONED });
-      });
+      const waiting = new AbortController();
+      abandon.current = () => waiting.abort();
       const report = () => {
         if (!alive.current) return;
         setRunning({
@@ -337,61 +283,18 @@ export function useActionRunner(
           stopping: stopping.current,
         });
       };
-      const judge = async (
-        error: unknown,
-        key: RecordKey,
-      ): Promise<Settled> => {
-        if (error instanceof ActionRefusedError)
-          return { kind: 'refused', reason: error.reason || UNAVAILABLE };
-        const failure = await readSafely(error);
-        if (!isCalledOff(error))
-          try {
-            onError.current?.(error, { key, operation });
-          } catch {
-            // The host's handler is the host's: the run carries on.
-          }
-        return {
-          kind: unanswered(error, failure) ? 'unknown' : 'failed',
-          reason: failure.reason.trim() === '' ? FAILED : failure.reason,
-        };
-      };
-      const settle = async (key: RecordKey): Promise<Settled> => {
-        const controller = new AbortController();
-        let answered = false;
-        const sent = (async (): Promise<Settled> => {
-          try {
-            await command.each(key, { signal: controller.signal });
-            return { kind: 'done' };
-          } catch (error) {
-            return judge(error, key);
-          } finally {
-            answered = true;
-          }
-        })();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const racers = [sent, given];
-        if (timeout !== undefined && Number.isFinite(timeout) && timeout > 0)
-          racers.push(
-            new Promise<Settled>(resolve => {
-              timer = setTimeout(
-                () => resolve({ kind: 'unknown', reason: TIMED_OUT }),
-                timeout,
-              );
-            }),
-          );
-        try {
-          return await Promise.race(racers);
-        } finally {
-          clearTimeout(timer);
-          // No longer waited for: the host may still cancel what it sends.
-          if (!answered) controller.abort();
-        }
-      };
       const worker = async (): Promise<void> => {
         while (next < keys.length && !stopping.current) {
           const key = keys[next];
           next += 1;
-          const settled = await settle(key);
+          const settled = await settleAction(
+            options => command.each(key, options),
+            {
+              timeout: command.timeout,
+              signal: waiting.signal,
+              onError: error => onError.current?.(error, { key, operation }),
+            },
+          );
           if (settled.kind === 'done') succeeded.push(key);
           else
             ({ failed, refused, unknown })[settled.kind].push({
