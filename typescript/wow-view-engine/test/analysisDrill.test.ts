@@ -363,6 +363,7 @@ describe('drillConditions', () => {
       ...stringFieldKind,
       id: 'code',
       isBlank: ({ value }) => value === null,
+      validate: () => [],
     };
     expect(
       drillConditions(

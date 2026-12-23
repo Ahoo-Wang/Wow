@@ -328,7 +328,7 @@ describe('view_explore', () => {
           {
             definition: ordersDefinition({
               fields: [
-                { name: 'id', label: 'Order', kind: 'string' },
+                { name: 'id', label: 'Order', kind: 'string', sortable: true },
                 {
                   name: 'warehouse',
                   label: 'Warehouse',
