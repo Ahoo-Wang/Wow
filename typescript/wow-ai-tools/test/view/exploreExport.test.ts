@@ -651,6 +651,7 @@ describe('what a cell of the assistant’s file says', () => {
     locale: 'en' | 'zh-CN',
     withheld: readonly Withheld[] = [],
     held: readonly Record<string, unknown>[] = rows,
+    extraGroups: readonly Record<string, unknown>[] = [],
   ) {
     const kept = (name: Withheld) =>
       withheld.includes(name)
@@ -724,7 +725,7 @@ describe('what a cell of the assistant’s file says', () => {
                 },
                 ...['share', 'amount'].map(field => ({
                   field,
-                  groups: [],
+                  groups: field === 'share' ? [AggregationGroupType.TERMS] : [],
                   functions: [AggregationFunction.SUM],
                 })),
               ],
@@ -754,6 +755,7 @@ describe('what a cell of the assistant’s file says', () => {
                       field: 'buyer',
                       type: AggregationGroupType.TERMS,
                     },
+                    ...(extraGroups as []),
                   ],
                   metrics: [
                     sum('part', 'share'),
@@ -917,4 +919,17 @@ describe('what a cell of the assistant’s file says', () => {
         expect(lines.join('\n')).toMatch(/,"1,204\.5"$/m);
     },
   );
+
+  it('keeps numberFormat on formatted numeric group columns when nothing is withheld', async () => {
+    const { lines } = await fileOf('analysis', 'en', [], rows, [
+      {
+        alias: 'shareGroup',
+        field: 'share',
+        type: AggregationGroupType.TERMS,
+      },
+    ]);
+    expect(lines[0]).toContain('Share');
+    expect(lines.slice(1).join('\n')).toContain(',12.5%,');
+    expect(lines.slice(1).join('\n')).toContain(',100%,');
+  });
 });

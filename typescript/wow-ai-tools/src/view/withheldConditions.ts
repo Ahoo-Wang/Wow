@@ -176,11 +176,7 @@ export function withheldMetricConditions(
   const metrics = entriesOf(config.metrics);
   const holds = (metric: AnalysisMetric): boolean => {
     const { filter } = metric as { readonly filter?: unknown };
-    return (
-      filter !== undefined &&
-      JSON.stringify(maskTree(filter, withholds)) !==
-        JSON.stringify(toToolJson(filter))
-    );
+    return filter !== undefined && leavesIn(filter, withholds).length > 0;
   };
   const hidden = metrics.filter(holds).map(metric => metric.alias);
   return column => {

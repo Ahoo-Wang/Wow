@@ -386,11 +386,20 @@ export async function buildCsvExport(
     {
       rows: view.rows,
       shown: redactedRows,
-      // Where the currency is withheld, neither is the format read: the
-      // projection writes the one currency of a result into it.
+      // Where a metric's currency is withheld, drop currency formatting so the
+      // projection's single-currency code cannot leak, while keeping group and
+      // non-currency formats intact.
       columns: view.columns.map(column =>
-        hidesCurrency(column.alias)
-          ? { ...column, currency: undefined, numberFormat: undefined }
+        column.role === 'metric' && hidesCurrency(column.alias)
+          ? {
+              ...column,
+              currency: undefined,
+              numberFormat:
+                column.currency?.writes ||
+                column.numberFormat?.style === 'currency'
+                  ? undefined
+                  : column.numberFormat,
+            }
           : column,
       ),
       withholds: column => 'alias' in column && withholdsAlias(column.alias),

@@ -90,7 +90,10 @@ export function fileCells<C extends FileColumn>(
   if (withheld !== undefined)
     return [{ value: withheld, text: withheld, numeric: false }, ...beside('')];
   if ('field' in column) {
-    const held = recordValue(row, column.currencyPath ?? column.field);
+    const held =
+      column.currencyPath === undefined
+        ? undefined
+        : recordValue(row, column.currencyPath);
     return [
       reading.cell(recordValue(row, column.field), column, row),
       ...beside(
