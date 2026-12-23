@@ -246,16 +246,16 @@ export class WowProblemError extends Error {
  * The command was rejected: its result's status is `rejected`, decided by
  * its aggregate (a business outcome with the domain's code) or at admission
  * (an unknown command, an invalid one, a caller the authorizer forbids).
- * Sending it again with the same request id is rejected again. As Kotlin's
- * `CommandRejectedException`. `send` and `wait` map what a command is
- * answered by the result's status, not by where it was refused (Kotlin's
- * `CommandClient` maps it the same way):
+ * Sending it again with the same request id is rejected again. Or a handler
+ * past its commit was rejected (the result's hop is `handled`), or a command
+ * a saga derived (its `commandId` is not its `correlationId`): the command
+ * itself has then committed, and sent again as a new request it is carried
+ * out twice. As Kotlin's `CommandRejectedException`. `send` and `wait` map
+ * what a command is answered by the result's status:
  *
  * - a result that succeeded: resolved;
- * - a rejected result: a {@link CommandRejectedError};
- * - a problem whose result is rejected, an admission refusal (an unknown
- *   command, an invalid one, a forbidden caller): a
- *   {@link CommandRejectedError}, its `problem` set;
+ * - a rejected result: a {@link CommandRejectedError}, its `problem` set
+ *   where the service answered one, as for a refusal at admission;
  * - a result of a status this client does not know, a newer service's: a
  *   {@link WowProblemError} `wow.command.failed`, not retryable;
  * - any other problem, refused before admission (a body that does not

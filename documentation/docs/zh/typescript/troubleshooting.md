@@ -37,11 +37,11 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 
 ## 服务的回答 {#service-answers}
 
-被聚合或在准入时（包括 `wow.command.invalid`）拒绝的命令以 `CommandRejectedError` reject，带有它的 `code`、`error`、`violations`、`result` 和服务回答的 `problem`；其他拒绝以及查询的拒绝以 `WowProblemError` reject。`code` 是下面这些之一，或者生成的 `<Context>Contract.<Aggregate>.Errors` 中的某个领域错误码。全部错误码见[错误码](../reference/error-codes)。
+被聚合或在准入时（包括 `wow.command.invalid`）拒绝的命令以 `CommandRejectedError` reject，带有它的 `code`、`error`、`violations`、`result` 和服务回答的 `problem`；其他拒绝以及查询的拒绝以 `WowProblemError` reject。两者说的都可能是[命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)，这时命令已经提交，不要作为新的请求再发。`code` 是下面这些之一，或者生成的 `<Context>Contract.<Aggregate>.Errors` 中的某个领域错误码。全部错误码见[错误码](../reference/error-codes)。
 
 | `code` | 状态 | 原因 | 修复 |
 | --- | --- | --- | --- |
-| 领域错误码 `<context>.<aggregate>.<name>` | 除非服务另行指定，否则为 422 | 聚合拒绝了命令 | 显示 `error.error.message`；请求本身需要改变 |
+| 领域错误码 `<context>.<aggregate>.<name>` | 除非服务另行指定，否则为 422 | 聚合拒绝了命令，或者[命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)被拒绝 | 显示 `error.error.message`；请求本身需要改变 |
 | `wow.command.invalid` | 400 | 命令未通过校验 | 在每个 `error.violations` 的 `path` 旁边显示它 |
 | `wow.aggregate.not-found` | 404 | 没有那个 ID 的聚合 | 处理不存在的情况 |
 | `wow.aggregate.version-mismatch` | 409，带 `expectedVersion` 时为 412 | 另一次写入抢先了 | 重新读取状态，再决定一次 |

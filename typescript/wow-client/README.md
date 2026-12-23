@@ -147,6 +147,13 @@ streamed list query answered 2xx with a content type other than
 discarded and it fails at once with a non-retryable `wow.query.failed` (502)
 `WowProblemError`, as the Kotlin client answers it.
 
+Either error may speak of what came after the command: a handler of its commit,
+or a command a saga derived from it. The command itself has then committed: the
+result's `hop.stage` is `handled`, or its `commandId` is not its
+`correlationId`. `wow.subscription.parked` never says that the command was
+refused, at any hop. Do not send such a command again as a new request; under
+the request id it was sent with, it is answered as a duplicate.
+
 ```ts
 import { FrameworkErrorCodes, WowProblemError } from '@ahoo-wang/wow-client';
 
