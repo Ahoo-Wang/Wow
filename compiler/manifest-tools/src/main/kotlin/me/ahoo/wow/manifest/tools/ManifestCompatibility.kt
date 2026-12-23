@@ -66,10 +66,7 @@ data class ManifestChange(
     val kind: ChangeKind,
     val path: String,
     val description: String,
-    /**
-     * Whether it is a stored event's field its class no longer reads, an [ChangeKind.UNREADABLE] change: the class says
-     * what becomes of it, so giving up the history of a whole event, aggregate or context does not record it (#10338).
-     */
+    /** Whether it is a field a stored event's class no longer reads: the class gives it up, no flag does (#10338). */
     val lostField: Boolean = false,
 ) {
     override fun toString(): String = "$kind $path: $description"

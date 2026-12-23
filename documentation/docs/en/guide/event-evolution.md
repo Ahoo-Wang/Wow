@@ -14,16 +14,16 @@ Adding an optional field with a default is not a new revision: an older record w
 
 But for a `@Sensitive` value added to an event of an aggregate that publishes a stream: during a rolling upgrade a node of the older code publishes the newer nodes' events too, and sends the value raw, since its schema marks nothing there to mask. So `checkWowManifest` fails such a value added at the same revision, wherever it sits: a marked property, one inside an added object, an array's items or a map's values, a new alternative of a polymorphic type, or a type the event refers to that gained it. Raise the event's revision with its upgrade: an older node does not publish an event of a revision it does not know, it retries and parks the aggregate until a newer node owns it. Recording the break in the baseline instead accepts that the older nodes may publish the value raw until the last of them stops.
 
-Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
+Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision; for a field removed or renamed, a word of its class may do.
 
-### A field given up or taken over
+### A field given up or taken over {#a-field-given-up-or-taken-over}
 
-Wow's JSON leaves out a name the class does not have. A field removed or renamed in place would so lose its value in every state replayed from the log, without a word, and `checkWowManifest` refuses it on every version. Where no upgrade is needed, the class that reads the value says what becomes of it:
+Wow's JSON leaves out a name the class does not have. A field removed or renamed at the same revision would lose its value in every state replayed from the log, without a word, so `checkWowManifest` refuses it on every version. Where no upgrade is needed, the class that reads the value says what becomes of it:
 
 - `@JsonAlias("note")` on the property that takes the value over: a record that holds `note` is read into it. The property has to read what was stored.
 - `@JsonIgnoreProperties("note")` on the class: the value is given up. For a field that is now computed, `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written.
 
-Said once on a value type, it holds in every event that holds the type. `ignoreUnknown = true` names no field, so it gives none up. An object that held any name, such as a map, and now holds only its properties needs a new revision: no schema tells the names it held.
+Said once on a value type, it holds in every event that holds the type. `ignoreUnknown = true` names no field, so it gives none up. An object that held any name, such as a map, and now holds only its properties needs a new revision: no schema tells the names it held. So does a field lost in a union no type id tells apart, as a hand-written schema may hold.
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 

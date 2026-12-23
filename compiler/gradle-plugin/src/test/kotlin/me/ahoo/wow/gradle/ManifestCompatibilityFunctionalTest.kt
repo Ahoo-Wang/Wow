@@ -50,7 +50,7 @@ class ManifestCompatibilityFunctionalTest {
         File(projectDir, path).apply { parentFile.mkdirs() }.writeText(content.trimIndent())
     }
 
-    private fun writeCart(addItem: String, itemAdded: String, event: String = "ItemAdded") {
+    private fun writeCart(addItem: String, itemAdded: String, event: String = "ItemAdded", named: String = "") {
         write(
             "src/main/kotlin/sample/Cart.kt",
             """
@@ -66,6 +66,7 @@ class ManifestCompatibilityFunctionalTest {
             @CreateAggregate
             data class AddItem($addItem)
 
+            $named
             data class $event($itemAdded)
 
             @AggregateRoot
@@ -205,9 +206,13 @@ class ManifestCompatibilityFunctionalTest {
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"line\" : 2")
 
-        // A pre-release of a major's first version keeps the line open: the event loses a field, and it records.
+        // A pre-release of a major's first version keeps the line open: the event gives a field up, and it records.
         File(projectDir, "build.gradle.kts").apply { writeText(readText().replace("2.0.0", "3.0.0-alpha.1")) }
-        writeCart(addItem = "val productId: String, val note: String? = null", itemAdded = "val productId: String")
+        writeCart(
+            addItem = "val productId: String, val note: String? = null",
+            itemAdded = "val productId: String",
+            named = "@com.fasterxml.jackson.annotation.JsonIgnoreProperties(\"at\")",
+        )
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"line\" : 3")
