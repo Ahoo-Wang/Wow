@@ -21,10 +21,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.decide.Command
@@ -134,12 +137,13 @@ class ScheduleOpsEdgeCasesTest {
         topics: SourceTopics? = null,
         contracts: ContractDirectory = ContractDirectory(manifest()),
         caller: CommandCaller? = null,
+        stockIds: AggregateIdSource = AggregateIdSource.ASSIGNED,
     ): ServiceNode = ServiceNode(
         SHOP_SERVICE,
         name,
         "$name.internal:9090",
-        listOf(orderModel(), stockModel()),
-        manifest(),
+        listOf(orderModel(), stockModel(stockIds)),
+        manifest(stockIds),
         backends,
         channel,
         clock = clock,
@@ -484,6 +488,43 @@ class ScheduleOpsEdgeCasesTest {
             filtered.commands.map { it.ref.type.context to it.ref.id }.assert().containsExactly(
                 SHOP to "mug",
                 "billing" to "mug",
+            )
+        }
+
+    @Test
+    fun `runJob limited to an owner's id should keep the commands that leave it to their scope (#10653)`(): Unit =
+        runBlocking {
+            val remoteType = AggregateType("billing", "invoice")
+            val job = ScheduleJob("filter-owner", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
+
+            // A tick has no owner: the handler names each command's.
+            fun of(type: AggregateType, owner: String) = ReceiveStock(1).toCommandRequest(type.unassigned("t1")) {
+                targetScope(TargetScope("t1", Scope(owner)))
+                requestId(owner)
+            }
+            val handler = ProcessorBinding.schedule(
+                "Jobs",
+                "filterOwner",
+                job,
+                derives = listOf(ReceiveStock::class.java),
+            ) { _, _ -> listOf(stockType, remoteType).flatMap { listOf(of(it, "alice"), of(it, "bob")) } }
+            val inMemoryTopics = InMemoryTopics()
+            val n = startableNode(
+                "n-filter-owner",
+                TimedBackends(),
+                handlers = listOf(handler),
+                topics = SourceTopics(inMemoryTopics, producer = inMemoryTopics),
+                contracts = billingContracts(AggregateIdSource.OWNER),
+                stockIds = AggregateIdSource.OWNER,
+            )
+            n.start()
+
+            val limited = n.schedules.runJob(RunJobRequest(SHOP, "filter-owner", aggregateIds = setOf("alice")))
+
+            limited.filteredOut.assert().isEqualTo(2)
+            limited.commands.map { it.ref to it.status }.assert().containsExactly(
+                stockType.ref("t1", "alice") to CommandOutcomeStatus.COMMITTED,
+                remoteType.ref("t1", "alice") to CommandOutcomeStatus.SENT,
             )
         }
 

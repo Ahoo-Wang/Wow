@@ -423,9 +423,8 @@ function trendRows(
   const forward = forwardInTime(rows, row => row[x]);
   if (!axis) return forward;
   // A histogram the source filled (`dense`) answers an empty bucket with
-  // counts 0 and value metrics null: known empty unless the projection
-  // wrote the null, so what adds is 0 there too, filled — the cartesian
-  // projection's reading (`answeredEmpty`).
+  // counts 0 and value metrics null: a sum that read no records is 0 there
+  // too, filled — the cartesian projection's reading (`answeredEmpty`).
   if (axis.dense === true) {
     const empty = answeredEmpty(config);
     return forward.map(row => knownEmpty(row, config, empty));

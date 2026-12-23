@@ -216,6 +216,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;

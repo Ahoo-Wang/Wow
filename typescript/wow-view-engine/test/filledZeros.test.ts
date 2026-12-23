@@ -11,15 +11,21 @@
  * limitations under the License.
  */
 
+import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { CartesianData, ChartSpec, MetricCardData } from '../src/index.js';
+import type {
+  AnalysisColumnView,
+  CartesianData,
+  ChartSpec,
+  MetricCardData,
+} from '../src/index.js';
 import { cartesianFit } from '../src/ui/charts/cartesianFit.js';
 import { cartesianOption } from '../src/ui/charts/cartesianOption.js';
 import {
   cartesianPlan,
   type CartesianContext,
 } from '../src/ui/charts/cartesianPlan.js';
-import type { FilledNote } from '../src/ui/charts/family.js';
+import { useFilledNote, type FilledNote } from '../src/ui/charts/family.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { sparklineOption } from '../src/ui/charts/sparklineOption.js';
 import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
@@ -213,6 +219,92 @@ describe('a metric card’s trend', () => {
     expect(option.tooltip.formatter([{ dataIndex: 0 }])).not.toContain(
       '没有记录',
     );
+  });
+});
+
+/**
+ * A sum of paid orders alone, in a day the source filled and that has unpaid
+ * ones: a filled-in 0 as any, and no word that the day had no records
+ * (#10469). A day the rows lack had none, paid or not.
+ */
+describe('a filled-in 0 of a metric with a condition of its own', () => {
+  const noteOver = (axis: Partial<AnalysisColumnView>) => {
+    const columns: AnalysisColumnView[] = [
+      {
+        alias: 'day',
+        label: 'Day',
+        role: 'group',
+        dateUnit: AggregationDateUnit.DAY,
+        ...axis,
+      },
+      { alias: 'all', label: 'All', role: 'metric' },
+      {
+        alias: 'paid',
+        label: 'Paid',
+        role: 'metric',
+        condition: { items: [] },
+      },
+    ];
+    return renderHook(() => useFilledNote(columns)).result.current;
+  };
+  const filled = noteOver({ dense: true });
+  const spec: ChartSpec = {
+    type: 'bar',
+    cartesian: { x: 'day', series: [{ metric: 'all' }, { metric: 'paid' }] },
+  };
+  const data: CartesianData = {
+    type: 'cartesian',
+    chart: 'bar',
+    points: [{ x: 'd1', values: { all: 0, paid: 0 }, filled: ['all', 'paid'] }],
+    series: ['all', 'paid'].map(key => ({ key, label: key, metric: key })),
+  };
+  const words = '0 (no records this day)';
+
+  it('is a 0 and no more in the tooltip of a chart', () => {
+    const option = cartesianOption(
+      data,
+      { ...context(spec), filled },
+      theme,
+    ) as Loose;
+    const html: string = option.tooltip.formatter([{ dataIndex: 0 }]);
+    expect(html.split(words)).toHaveLength(2);
+    expect(html.indexOf(words)).toBeLessThan(html.indexOf('paid'));
+  });
+
+  it('says that a day the rows lack had no records', () => {
+    expect(noteOver({})('day', '0', 'paid')).toBe(words);
+  });
+
+  it.each([
+    ['all', words],
+    ['paid', '0'],
+  ])('is a 0 and no more on a card’s trend: %s', (metric, said) => {
+    const trend = [{ x: 'd1', value: 0, filled: true as const }];
+    const label = (_alias: string | undefined, value: unknown) => String(value);
+    const option = sparklineOption(
+      trend,
+      { label, x: 'day', metric, name: 'Trend', animate: false, filled },
+      theme,
+    ) as Loose;
+    const html: string = option.tooltip.formatter([{ dataIndex: 0 }]);
+    expect(html.includes('no records')).toBe(said === words);
+    const reading = readChart(
+      { type: 'metric', value: 0, trend },
+      { type: 'metric', metric: { metric, trend: { x: 'day' } } },
+      {
+        messages: {
+          label: (key: string) => key,
+          say: (value: string) => value,
+          issue: () => '',
+          issues: () => '',
+        },
+        label,
+        column: () => undefined,
+        locale: 'en',
+        filled,
+      },
+    );
+    expect(reading.rows).toEqual([['d1', said]]);
   });
 });
 

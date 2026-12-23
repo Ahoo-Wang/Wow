@@ -32,6 +32,7 @@ import {
   FilterOperator,
   HavingExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
+import { overNoRecords } from './fixtures/analysis.js';
 
 /**
  * A metric card over a trend reads as its last period (user ruling
@@ -254,17 +255,15 @@ describe('a metric card over a trend, read as its last period', () => {
 });
 
 describe('a metric card over a histogram the source filled (dense)', () => {
-  // Wow answers an empty bucket of a dense histogram with counts 0 and value
-  // metrics null (`EmptyAggregationValues`): the day is known to be empty.
-  const filledRows: RecordData[] = [
-    { day: day(22), orders: 0, total: null },
-    { day: day(21), orders: 10, total: 900 },
-  ];
+  const before = { day: day(21), orders: 10, total: 900 };
 
   it('reads a sum over an empty day as a filled 0', () => {
+    // Wow answers an empty bucket of a dense histogram with counts 0 and
+    // value metrics null (`EmptyAggregationValues`), the count beside the
+    // sum too: the day is known to be empty.
     const data = shape(
       card({ metric: 'total' }, { ...DAY, dense: true } as AnalysisGroup),
-      filledRows,
+      [overNoRecords({ day: day(22), orders: 0 }, 'total'), before],
     );
     expect(data.value).toBe(0);
     expect(data.period?.change).toEqual({ delta: -900, ratio: -1 });
@@ -275,7 +274,10 @@ describe('a metric card over a histogram the source filled (dense)', () => {
   });
 
   it('leaves the same null alone over a histogram it filled nothing of', () => {
-    const data = shape(card({ metric: 'total' }), filledRows);
+    const data = shape(card({ metric: 'total' }), [
+      { day: day(22), orders: 0, total: null },
+      before,
+    ]);
     expect(data.value).toBeNull();
   });
 });

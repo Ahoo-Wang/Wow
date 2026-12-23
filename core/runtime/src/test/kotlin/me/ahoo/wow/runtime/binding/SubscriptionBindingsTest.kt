@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -38,13 +39,17 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.eachEvent
+import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -462,18 +467,22 @@ class SubscriptionBindingsTest {
     }
 
     @Test
-    fun `a command derived for another context should fail the saga without a command transport`(): Unit = runBlocking {
-        val derived = DerivedCommands(
-            listOf(orderModel()),
-            node.context(SHOP).coordinator,
-            admission = admissionOf(),
-        )
-        val elsewhere = Command("c", "r", me.ahoo.wow.api.aggregate.AggregateType("mail", "box").ref(TENANT, "m"), "x")
-        runCatching { derived.execute(listOf(elsewhere), TENANT, null) }.exceptionOrNull()!!.message.assert()
-            .contains("no command transport")
-        val unknown = Command("c", "r", me.ahoo.wow.api.aggregate.AggregateType(SHOP, "box").ref(TENANT, "m"), "x")
-        runCatching { derived.execute(listOf(unknown), TENANT, null) }.exceptionOrNull()!!.message.assert()
-            .contains("an aggregate type its context does not have")
-        derived.execute(emptyList(), TENANT, null).executed.assert().isEmpty()
+    fun `a command derived for another context should fail the saga without a transport or a contract`() = runBlocking {
+        fun derived(sender: CommandSender? = null) =
+            DerivedCommands(listOf(orderModel()), node.context(SHOP).coordinator, sender, admissionOf())
+
+        // Whether it names its target's id or leaves it out.
+        suspend fun DerivedCommands.failsFor(context: String, reason: String) = AggregateType(context, "box")
+            .let { listOf(it.ref(TENANT, "m"), it.unassigned(TENANT)) }
+            .forEach { ref ->
+                runCatching { execute(listOf(Command("c", "r", ref, "x")), TENANT, null) }.exceptionOrNull()!!
+                    .message.assert().contains(reason)
+            }
+        derived().failsFor("mail", "no command transport")
+        derived().failsFor(SHOP, "an aggregate type its context does not have")
+        val topics = InMemoryTopics()
+        derived(CommandSender(ContractDirectory(shopManifest()), SourceTopics(topics, producer = topics)))
+            .failsFor("mail", "No Manifest of the service or its peers declares the command")
+        derived().execute(emptyList(), TENANT, null).executed.assert().isEmpty()
     }
 }

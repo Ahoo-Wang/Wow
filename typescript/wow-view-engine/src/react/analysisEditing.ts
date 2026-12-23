@@ -74,7 +74,10 @@ export type Reshape = (
 export interface QuestionEditing {
   /** Adds a dimension after the ones there are. */
   addGroup(group: AnalysisGroup): void;
-  /** Merges `patch` into the dimension at `index`. */
+  /**
+   * Merges `patch` into the dimension at `index`. A patch that changes its
+   * type drops the settings only the old type reads.
+   */
   updateGroup(index: number, patch: Partial<AnalysisGroup>): void;
   /** Takes the dimension at `index` out. */
   removeGroup(index: number): void;
@@ -397,6 +400,36 @@ export function questionEditing({
   };
 }
 
+/** What one type of dimension is set by, and no other reads. */
+const TYPE_MEMBERS = ['dense', 'unit', 'part', 'interval', 'missingKey'];
+
+/**
+ * What stays of `group` under `patch`: all of it, or without the settings of
+ * the type it leaves, which nothing on screen would show or take back. The
+ * zone stays between two date types, which both read it. A member this
+ * version does not know stays, as in every edit.
+ */
+function keptOfType(
+  group: AnalysisGroup,
+  patch: Partial<AnalysisGroup>,
+): Partial<AnalysisGroup> {
+  if (patch.type === undefined || patch.type === group.type) return group;
+  const dated = isDated(group.type) && isDated(patch.type);
+  return Object.fromEntries(
+    Object.entries(group).filter(
+      ([member]) =>
+        !TYPE_MEMBERS.includes(member) && (dated || member !== 'timeZone'),
+    ),
+  );
+}
+
+function isDated(type: AnalysisGroup['type']): boolean {
+  return (
+    type === AggregationGroupTypes.DATE_HISTOGRAM ||
+    type === AggregationGroupTypes.DATE_PART
+  );
+}
+
 /** The edits to the dimensions, each through `reshape`. */
 function groupEditing(
   reshape: Reshape,
@@ -427,7 +460,10 @@ function groupEditing(
         metrics: current.metrics,
       })),
     updateGroup: (index: number, patch: Partial<AnalysisGroup>) =>
-      patchGroup(index, group => ({ ...group, ...patch }) as AnalysisGroup),
+      patchGroup(
+        index,
+        group => ({ ...keptOfType(group, patch), ...patch }) as AnalysisGroup,
+      ),
     removeGroup: (index: number) =>
       reshape(current => ({
         groups: current.groups.filter((_group, at) => at !== index),

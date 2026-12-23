@@ -25,7 +25,6 @@ import { isPercentStacked } from './chartOptions.js';
 import { timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
-  hiddenMetricRoom,
   isPrevious,
   previousCompanion,
   serverLineAlias,
@@ -33,6 +32,7 @@ import {
   serverLineValues,
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
+import { carriedBeside } from './askedBeside.js';
 import { measuresExactText, projectedNull } from './chartRows.js';
 import {
   companionAliases,
@@ -272,11 +272,7 @@ export function draftGap(
   maxMetrics?: number,
 ): DerivedGap | undefined {
   const spec = config.chart.cartesian;
-  const money = new Set(
-    config.metrics
-      .map(metric => metric.alias)
-      .filter(alias => carriesCompanion(rows, alias)),
-  );
+  const { money, room } = carriedBeside(config, rows, maxMetrics);
   // Judge the candidate alongside the chart's other derived lines against both
   // `MAX_WINDOWS` and the query's remaining `maxMetrics` room (#8014).
   const existing = spec?.derived ?? [];
@@ -296,7 +292,6 @@ export function draftGap(
       ? existing.map((line, at) => (at === index ? derived : line))
       : [...existing, derived];
   const alias = serverLineAlias(derived, targetWindow);
-  const room = hiddenMetricRoom(config, money.size, maxMetrics);
   const asked =
     spec !== undefined &&
     serverLineMetrics(

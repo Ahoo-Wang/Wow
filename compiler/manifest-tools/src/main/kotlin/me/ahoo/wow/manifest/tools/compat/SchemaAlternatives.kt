@@ -92,50 +92,83 @@ internal fun Comparison.compareAlternatives(
     if (keyword !in old && keyword !in new) return
     val oldAlternatives = requireList(old, keyword, schemas.baselineSource, path) ?: listOf(true)
     val newAlternatives = requireList(new, keyword, schemas.currentSource, path) ?: listOf(true)
-    // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
-    // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
-    // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
+    // The comparison of [old] to [new] at [at]; the pairs compared around it stay compared, so a recursive alternative
+    // ends instead of looping. A rollout break does not keep an alternative from matching. The changes of the one
+    // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
-        schemas.Comparison(direction, commandBody, comparing.toMutableSet()).also { it.compare(at, old, new, null) }
-    }
-    val trial = { at: String, old: Any?, new: Any? ->
-        attempt(at, old, new).takeIf { trial -> trial.changes.all { it.kind == ChangeKind.ADDITIVE } }
+        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision)
+            .also { it.compare(at, old, new, null) }
     }
     if (direction == SchemaDirection.OUTPUT) {
         compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
-            trial(at, old, new)?.changes
+            attempt(at, old, new).changes.takeIf { changes -> changes.all { it.kind == ChangeKind.ADDITIVE } }
         }
         return
     }
+    // Before the pairing, so that a damaged alternative of the baseline is known as the baseline's.
+    val tried = oldAlternatives.map { alternative ->
+        newAlternatives.mapIndexed { at, candidate -> attempt("$path.$keyword[$at]", alternative, candidate) }
+    }
+    val now by lazy { sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives) }
     // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
     val matched = mutableMapOf<Int, Boolean>()
-    oldAlternatives.forEachIndexed { index, alternative ->
-        // An unchanged alternative first, then the first that still accepts its values: of `[number, integer]`,
-        // `integer` is matched with `integer`, not with `number`, which accepts it too (#6880).
-        val matches = newAlternatives.indices.mapNotNull { candidate ->
-            val at = "$path.$keyword[$candidate]"
-            trial(at, alternative, newAlternatives[candidate])?.let { candidate to it }
-        }
-        val match = matches.firstOrNull { it.second.unchanged } ?: matches.firstOrNull()
+    tried.forEachIndexed { index, attempts ->
+        val own = rewriteRevision?.let { attempts.getOrNull(now[index]) }
+        val match = matching(attempts, own)
         if (match == null) {
             // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
-            val read = direction == SchemaDirection.STORED && newAlternatives.indices.any { candidate ->
-                attempt("$path.$keyword[$candidate]", alternative, newAlternatives[candidate]).changes
-                    .none { it.kind == ChangeKind.UNREADABLE }
-            }
+            val read = direction == SchemaDirection.STORED &&
+                attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
             val at = "$path.$keyword[$index]"
             val description = "alternative no longer accepted"
             if (read) breaking(at, description) else refused(at, description)
+            // The fields it gained that the stored snapshots stay without are named all the same (#10332).
+            changes += own?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description && it !in changes }
         } else {
             // Unchanged only when every old alternative it matched is.
-            matched.merge(match.first, match.second.unchanged, Boolean::and)
-            changes += match.second.changes.filterNot { it in changes }
-            rollouts += match.second.rollouts
+            matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)
+            changes += match.changes.filterNot { it in changes }
+            rollouts += match.rollouts
         }
     }
     (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", "alternative added") }
     if (keyword == ONE_OF) {
         compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
+    }
+}
+
+/**
+ * Where each of [oldAlternatives], [old]'s, stands in [newAlternatives], [new]'s, whatever fields its class gained and
+ * lost, -1 for nowhere: at the one of its type id ([TombstoneAlternatives.paired]), since the fields of a subtype its
+ * union alone holds are written within the alternative and change its text, else at the one written as it was, which
+ * refers to its class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares.
+ */
+private fun Comparison.sameSubtypes(
+    keyword: String,
+    old: Map<String, Any?>,
+    oldAlternatives: List<*>,
+    new: Map<String, Any?>,
+    newAlternatives: List<*>,
+): List<Int> {
+    val (before, after) = TombstoneAlternatives.paired(old, schemas.baselineDefs, new, schemas.currentDefs)
+    return oldAlternatives.mapIndexed { index, alternative ->
+        val typeId = before.firstOrNull { it.at == "$keyword[$index]" }?.key
+        val at = after.firstOrNull { it.key == typeId }?.at
+        newAlternatives.indices.firstOrNull { "$keyword[$it]" == at } ?: newAlternatives.indexOf(alternative)
+    }
+}
+
+/**
+ * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
+ * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
+ * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
+ * that the stored snapshots stay without ([snapshotsStay]): each is named, breaking as it is, rather than the
+ * alternative reported as no longer accepted (#10332). Null for none.
+ */
+private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {
+    val accepting = attempts.filter { tried -> tried.changes.all { it.kind == ChangeKind.ADDITIVE } }
+    return accepting.firstOrNull { it.unchanged } ?: accepting.firstOrNull() ?: own?.takeIf { tried ->
+        tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
     }
 }
 

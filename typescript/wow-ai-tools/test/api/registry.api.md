@@ -9,6 +9,8 @@ import { AnalysisViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { Context } from 'react';
 import { DashboardRuntime } from '@ahoo-wang/wow-view-engine';
 import { FilterNode } from '@ahoo-wang/wow-view-engine';
+import { Issue } from '@ahoo-wang/wow-view-engine';
+import { QueryStatus } from '@ahoo-wang/wow-view-engine';
 import { ReactElement } from 'react';
 import { ReactNode } from 'react';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
@@ -433,6 +435,11 @@ export interface SurfaceBindingBase {
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => {
+        readonly status: QueryStatus;
+        readonly error: Issue | null;
+        readonly cut?: number;
+    };
 }
 
 // @public

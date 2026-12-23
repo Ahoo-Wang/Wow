@@ -1,0 +1,135 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
+import type {
+  AnalysisMetric,
+  AnalysisViewConfig,
+  DataViewDefinition,
+  RecordData,
+} from '../model/index.js';
+import {
+  companionAliases,
+  companionMetrics,
+  currencyCompanions,
+} from './currency.js';
+import { answersForNone, recordCounts } from './recordCounts.js';
+
+/** What a question asks beside its own metrics (`askedBeside`). */
+interface AskedBeside {
+  /** The metrics asked with the currencies of their records. */
+  money: ReadonlySet<string>;
+  /** The hidden metrics, in the order the query asks them. */
+  metrics: AnalysisMetric[];
+  /** How many more hidden metrics fit, for the lines the source computes. */
+  room: number;
+}
+
+/** The filter nodes a query may still send (`maxQueryFilterNodes`). */
+interface NodeRoom {
+  /** What the question's own conditions leave. */
+  left: number;
+  /** What the condition of `metric` weighs. */
+  of(metric: AnalysisMetric): number;
+}
+
+/**
+ * What a question asks beside its own metrics, as far as the source's
+ * `maxMetrics` leaves room for it: which currencies each amount is in
+ * (`currencyCompanions`), then how many records the sums read
+ * (`recordCounts`), and last, in the `room` left, the lines the source
+ * computes (`hiddenMetrics`).
+ *
+ * A source answers `null` for a sum over no records, which is a known 0, and
+ * MongoDB and Elasticsearch answer it too for records that are there and
+ * hold no value, which is no number. The count, under the sum's own
+ * condition, tells them apart (`answeredEmpty`). It is asked where the
+ * source answers for no records at all (`answersForNone`), which the totals
+ * of any question are (`groups` none). Over a source that offers no count,
+ * or without the room, there is none, and the `null` stays no number. Its
+ * condition weighs as the sum's does, so the filter nodes the source admits
+ * (`nodes`) are room too: a question it answers is not refused for the counts
+ * asked beside it. For its currency companions it may be: they carry the
+ * metric's condition as well, and are asked whatever that weighs (#9910). A
+ * policy on small groups counts on its own beside every metric and is told by
+ * no descriptor, so there it may be for the counts too (kernels.md).
+ */
+export function askedBeside(
+  definition: DataViewDefinition,
+  config: AnalysisViewConfig,
+  nodes: NodeRoom,
+  groups: AnalysisViewConfig['groups'] = config.groups,
+): AskedBeside {
+  const capability = definition.analysis;
+  const maxMetrics = capability?.limits?.maxMetrics;
+  const { companions } = currencyCompanions(definition, config);
+  const metrics = companionMetrics(config, companions);
+  const room = () => hiddenMetricRoom(config, metrics.length, maxMetrics);
+  if (capability?.count && answersForNone(groups)) {
+    let left = metrics.reduce((sum, one) => sum - nodes.of(one), nodes.left);
+    for (const count of recordCounts(config).hidden) {
+      const weight = nodes.of(count);
+      if (weight > left || room() === 0) continue;
+      left -= weight;
+      metrics.push(count);
+    }
+  }
+  return {
+    money: new Set(companions.map(companion => companion.metric)),
+    metrics,
+    room: room(),
+  };
+}
+
+/**
+ * What the query of `rows` asked beside the metrics of `config`, read off
+ * the rows: for a draft judged over the answer on screen.
+ */
+export function carriedBeside(
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics' | 'top'>,
+  rows: readonly RecordData[],
+  maxMetrics?: number,
+): Pick<AskedBeside, 'money' | 'room'> {
+  const carried = (hidden: string) => rows.some(row => hidden in row);
+  const money = new Set(
+    config.metrics
+      .map(metric => metric.alias)
+      .filter(alias => carried(companionAliases(alias).count)),
+  );
+  const counts = recordCounts(config).hidden.filter(count =>
+    carried(count.alias),
+  );
+  const beside = money.size * 2 + counts.length;
+  return { money, room: hiddenMetricRoom(config, beside, maxMetrics) };
+}
+
+/**
+ * How many hidden metrics may still be added without exceeding the query's
+ * `maxMetrics` ceiling (the capability's limit and Wow's own `MAX_METRICS`),
+ * after the config's own metrics, the `beside` ones asked already, and a
+ * per-group top-N rank metric are counted (#8014).
+ */
+export function hiddenMetricRoom(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'top'>,
+  beside: number,
+  maxMetrics?: number,
+): number {
+  const ceiling = Math.min(
+    maxMetrics ?? Number.POSITIVE_INFINITY,
+    AGGREGATION_LIMITS.MAX_METRICS,
+  );
+  return Math.max(
+    0,
+    ceiling - config.metrics.length - beside - (config.top ? 1 : 0),
+  );
+}

@@ -28,7 +28,7 @@ import {
   withoutAliases,
 } from './chartRows.js';
 import type { ColumnCurrency } from './columns.js';
-import { analysisProbeLimit } from './compile.js';
+import { analysisProbeLimit } from './limitBounds.js';
 import { companionsReading } from './currency.js';
 
 /**
@@ -124,8 +124,8 @@ export function cutShort(
  * A row with every metric whose records are in several currencies taken
  * out: a sum of yuan and yen is no amount, so it reaches no cell, bar or
  * card as one. The companions stay, so a reader is told why it is blank,
- * and the null is marked as the projection's (`withProjectedNulls`): the
- * bucket had records, so a source-filled histogram does not read it as 0.
+ * and the null is marked as the projection's (`withProjectedNulls`), which
+ * tells the lines the source computed over the sum (`deriveLines`).
  */
 export function settleRow(
   row: RecordData,

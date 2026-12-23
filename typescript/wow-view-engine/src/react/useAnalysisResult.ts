@@ -31,11 +31,11 @@ import {
 import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
-import { checkedMoney } from '../analysis/currency.js';
 import { numericColumns } from '../analysis/columns.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
-import { hiddenMetricRoom, hiddenMetrics } from '../analysis/serverLines.js';
+import { carriedBeside } from '../analysis/askedBeside.js';
+import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
   AnalysisGroup,
@@ -375,7 +375,8 @@ export function useAnalysisResult(
       ran,
       { ...ran, chart },
       analysis.moments,
-      definition,
+      view?.rows ?? [],
+      definition?.analysis?.limits?.maxMetrics,
     );
   useEffect(() => {
     if ((wantsWhole || wantsSplitWhole || wantsHidden) && !pending) submit();
@@ -529,22 +530,18 @@ function stepsOf(
 /**
  * Whether `next` asks the source for a hidden metric `ran` did not: one
  * the chart reads (`hiddenMetrics`) that the rows on screen were never
- * asked for.
+ * asked for, in the room what they carry beside leaves (`carriedBeside`).
  */
 function asksMore(
   windows: readonly string[],
   ran: AnalysisViewConfig,
   next: AnalysisViewConfig,
   moments: ReadonlySet<string>,
-  definition: DataViewDefinition | undefined,
+  rows: readonly RecordData[],
+  maxMetrics: number | undefined,
 ): boolean {
   if (windows.length === 0) return false;
-  const money = definition ? checkedMoney(definition, ran) : new Set<string>();
-  const room = hiddenMetricRoom(
-    ran,
-    money.size,
-    definition?.analysis?.limits?.maxMetrics,
-  );
+  const { money, room } = carriedBeside(ran, rows, maxMetrics);
   const aliases = (config: AnalysisViewConfig) =>
     hiddenMetrics(
       windows,
