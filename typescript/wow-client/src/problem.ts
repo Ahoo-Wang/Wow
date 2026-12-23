@@ -16,6 +16,7 @@ import {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
+import { codeOf, FRAMEWORK_ERROR_PREFIX } from './problemCode.js';
 import { parseProblem } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
@@ -32,12 +33,7 @@ export {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
-
-/** The prefix of every framework code, and of no domain code. */
-export const FRAMEWORK_ERROR_PREFIX = 'wow.';
-
-/** The prefix of a problem's `type` that carries a Wow code. */
-export const PROBLEM_TYPE_PREFIX = 'urn:wow:error:';
+export { PROBLEM_TYPE_PREFIX } from './problemCode.js';
 
 /**
  * An RFC 9457 problem as a Wow service writes it:
@@ -141,7 +137,7 @@ export function retryOf(problem: Problem): RetryAdvice {
   if (isRetryAdvice(problem.retry)) {
     return problem.retry;
   }
-  const code = stringOf(problem.code);
+  const code = codeOf(problem, problem.status);
   const known = code === undefined ? undefined : FRAMEWORK_RETRIES.get(code);
   if (known) return known.retry;
   return code === undefined && (problem.status >= 500 || problem.status === 429)
@@ -156,7 +152,7 @@ export function retryOf(problem: Problem): RetryAdvice {
  */
 export function fromGateway(problem: Problem): boolean {
   return (
-    stringOf(problem.code) === undefined &&
+    codeOf(problem, problem.status) === undefined &&
     problem.status >= 500 &&
     problem.status !== 503
   );
@@ -207,7 +203,7 @@ export class WowProblemError extends Error {
     problem: Problem,
     options: { retryAfterMs?: number; cause?: unknown } = {},
   ) {
-    const code = stringOf(problem.code);
+    const code = codeOf(problem, problem.status);
     const detail = stringOf(problem.detail);
     const title = stringOf(problem.title);
     super(
@@ -581,8 +577,8 @@ function hasUnsupportedResultFormat(value: unknown): boolean {
 }
 
 /**
- * The problem a response that did not succeed carries: its body when it is a
- * problem (or a code the `type` names), else one made of its status. The status
+ * The problem a response that did not succeed carries: its body when it is
+ * a JSON object, whatever members it has, else one made of its status. The status
  * is the response's: a gateway's body may hold one of its own. A nested `result`
  * of a format this client does not read is dropped, as the Kotlin client does.
  *
@@ -595,21 +591,9 @@ export async function readProblem(response: Response): Promise<Problem> {
   } catch {
     // Not JSON, or already read: the status is all there is.
   }
-  if (
-    typeof body === 'object' &&
-    body !== null &&
-    !Array.isArray(body) &&
-    typeof (body as { status?: unknown }).status === 'number' &&
-    Number.isFinite((body as { status: number }).status)
-  ) {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const record = body as Record<string, unknown>;
-    const rawType = stringOf(record.type);
-    const rawCode = stringOf(record.code);
-    const code =
-      rawCode ??
-      (rawType?.startsWith(PROBLEM_TYPE_PREFIX)
-        ? rawType.slice(PROBLEM_TYPE_PREFIX.length)
-        : undefined);
+    const code = codeOf(record, response.status);
     const dropResult = hasUnsupportedResultFormat(record.result);
     const sanitized = Object.fromEntries(
       Object.entries(record).filter(([key, value]) => {
@@ -626,7 +610,7 @@ export async function readProblem(response: Response): Promise<Problem> {
     ) as unknown as Problem;
     return withExtensions({
       ...sanitized,
-      type: rawType ?? 'about:blank',
+      type: stringOf(record.type) ?? 'about:blank',
       title: stringOf(record.title) ?? response.statusText,
       status: response.status,
       ...(code === undefined ? {} : { code }),
