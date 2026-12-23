@@ -212,6 +212,15 @@ class SnapshotsStayCompatibilityTest {
     }
 
     @Test
+    fun `a subtype taken away from a state's value is no field added, and still breaks`() {
+        changesOfState(service(), service("paid" to mapOf("anyOf" to listOf(STRING)))).assert().containsExactly(
+            "BREAKING $CART.state.paid.anyOf[0]: alternative no longer accepted: the state read's clients and the " +
+                "snapshot query's clients and the subscribers of its published stream read the state, which a new " +
+                "state revision does not change",
+        )
+    }
+
+    @Test
     fun `an event's field that is never null says nothing of snapshots`() {
         val event = schema("productId" to STRING, "quantity" to INTEGER, required = listOf("productId"))
         ManifestCompatibility.compare(BASELINE, BASELINE.def("shop.ItemAdded", event)).changes.map { it.toString() }
