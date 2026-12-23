@@ -455,7 +455,7 @@ export function buildQueryWarnings(options: {
   readonly limit?: number;
   readonly traceOmittedState?: boolean;
   readonly redacted?: boolean;
-  readonly undescribed?: boolean;
+  readonly descriptorUnread?: boolean;
 }): readonly string[] {
   const warnings: string[] = [];
   if (options.outputTruncated) {
@@ -483,9 +483,9 @@ export function buildQueryWarnings(options: {
       'One or more confidential/sensitive fields were redacted ([REDACTED]) in this response.',
     );
   }
-  if (options.undescribed === true) {
+  if (options.descriptorUnread === true) {
     warnings.push(
-      'A model descriptor could not be read, so a number here past 2^53, or with more digits than a double holds, may be rounded. Do not use such a number as an id or in a command: mode "list" or "events" gives its exact digits.',
+      'A model descriptor could not be read, so a number here past 2^53, or with more digits than a double holds, may be rounded. Do not use such a number as an id or in a command: its exact digits come, as a string, only while the descriptor can be read.',
     );
   }
   return warnings;
