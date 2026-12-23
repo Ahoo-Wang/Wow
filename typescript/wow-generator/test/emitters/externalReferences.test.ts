@@ -11,110 +11,193 @@
  * limitations under the License.
  */
 
-import { expect, it } from 'vitest';
-import { Project, ts } from 'ts-morph';
-import type { OpenAPI } from '@ahoo-wang/fetcher-openapi';
+import { describe, expect, it } from 'vitest';
+import type {
+  Components,
+  OpenAPI,
+  PathItem,
+  Reference,
+} from '@ahoo-wang/fetcher-openapi';
 import { resolveReferenceModelInfo } from '../../src/analysis/modelInfo';
-import { extractResponse } from '../../src/openapi/components';
-import {
-  extractOperationEndpoints,
-  extractPathParameters,
-} from '../../src/openapi/operations';
-import { emitDocument } from '../support/emission';
+import { emitDocument, openAPIDocument } from '../support/emission';
 
-it.each([false, true])(
-  'does not resolve an external response as a local namesake (alias: %s)',
-  alias => {
-    const foreign = { $ref: 'common.yaml#/components/responses/Success' };
-    const openAPI: OpenAPI = {
-      openapi: '3.0.4',
-      info: { title: 'Test', version: '1' },
+/** The refusal of a document: a specification error (exit code 4). */
+function refusal(message: string) {
+  return expect.objectContaining({ kind: 'specification', message });
+}
+
+function generating(parts: Partial<OpenAPI>) {
+  return () => emitDocument(openAPIDocument(parts));
+}
+
+const operation = { tags: ['Items'], operationId: 'item', responses: {} };
+
+/**
+ * The parts of an operation a document may write as a reference, each with
+ * the place its components have and one of them, which shares the name the
+ * references below end with and is never taken for the part they name.
+ */
+const parts: {
+  written: string;
+  kind: string;
+  section: 'parameters' | 'requestBodies' | 'responses';
+  pathItem: (reference: Reference) => PathItem;
+  namesake: object;
+}[] = [
+  {
+    written: 'a parameter',
+    kind: 'parameter',
+    section: 'parameters',
+    pathItem: reference => ({ get: { ...operation, parameters: [reference] } }),
+    namesake: { in: 'path', name: 'wrong', schema: { type: 'integer' } },
+  },
+  {
+    written: "a path's parameter",
+    kind: 'parameter',
+    section: 'parameters',
+    pathItem: reference => ({ parameters: [reference], get: operation }),
+    namesake: { in: 'path', name: 'wrong', schema: { type: 'integer' } },
+  },
+  {
+    written: 'a request body',
+    kind: 'request body',
+    section: 'requestBodies',
+    pathItem: reference => ({ post: { ...operation, requestBody: reference } }),
+    namesake: {
+      content: { 'application/json': { schema: { type: 'string' } } },
+    },
+  },
+  {
+    written: 'the success response',
+    kind: 'response',
+    section: 'responses',
+    pathItem: reference => ({
+      get: { ...operation, responses: { '200': reference } },
+    }),
+    namesake: {
+      description: 'OK',
+      content: { 'application/json': { schema: { type: 'string' } } },
+    },
+  },
+];
+
+describe.each(parts)(
+  '$written written as a reference the generator does not follow',
+  ({ kind, section, pathItem, namesake }) => {
+    const foreign = { $ref: `common.yaml#/components/${section}/Shared` };
+    const external = `Unsupported ${kind} reference: ${foreign.$ref}. Bundle the document or write the ${kind} in place before generation.`;
+
+    it.each<[string, Components | undefined]>([
+      ['no components', undefined],
+      ['no namesake', { [section]: {} }],
+      ['a namesake', { [section]: { Shared: namesake } }],
+    ])('refuses an external one, with %s', (_, components) => {
+      expect(
+        generating({
+          paths: { '/items/{id}': pathItem(foreign) },
+          components,
+        }),
+      ).toThrow(refusal(external));
+    });
+
+    it('refuses a component that leads to an external one', () => {
+      expect(
+        generating({
+          paths: {
+            '/items/{id}': pathItem({ $ref: `#/components/${section}/Alias` }),
+          },
+          components: { [section]: { Alias: foreign, Shared: namesake } },
+        }),
+      ).toThrow(refusal(external));
+    });
+
+    it.each(['#/paths/~1items/x-shared/0', '#/components/schemas/Shared'])(
+      'refuses a local one to another place, %s',
+      $ref => {
+        expect(
+          generating({
+            paths: {
+              '/items': { 'x-shared': [namesake] },
+              '/items/{id}': pathItem({ $ref }),
+            },
+            components: {
+              [section]: { Shared: namesake },
+              schemas: { Shared: { type: 'string' } },
+            },
+          }),
+        ).toThrow(
+          refusal(
+            `Unsupported ${kind} reference: ${$ref}. Move the ${kind} to #/components/${section}/ or write it in place before generation.`,
+          ),
+        );
+      },
+    );
+  },
+);
+
+describe('a path item written as a reference', () => {
+  it.each([
+    ['external', 'items.yaml#/item', {}],
+    ['local', '#/components/pathItems/Item', {}],
+    [
+      'external, beside operations of its own',
+      'items.yaml#/item',
+      { get: operation },
+    ],
+  ])('is refused, %s', (_, $ref, own) => {
+    expect(
+      generating({
+        paths: { '/items/{id}': { $ref, ...own } },
+        components: { pathItems: { Item: { get: operation } } } as Components,
+      }),
+    ).toThrow(
+      refusal(
+        `Unsupported path item reference at /items/{id}: ${$ref}. Write the path item in place, or bundle the document if it is external, before generation.`,
+      ),
+    );
+  });
+
+  it('is not what an extension of the paths holds', () => {
+    const { method } = generating({
+      paths: {
+        'x-shared': { $ref: 'items.yaml#/item' },
+        '/items': { get: operation },
+      },
+    })();
+    expect(
+      method('itemsApiClient.ts', 'ItemsApiClient', 'item').getName(),
+    ).toBe('item');
+  });
+});
+
+it.each<[string, Components | undefined]>([
+  ['no components', undefined],
+  ['a namesake', { schemas: { Events: { type: 'array' } } }],
+])('refuses the external schema of an event stream, with %s', (_, components) => {
+  const $ref = 'common.yaml#/components/schemas/Events';
+  expect(
+    generating({
       paths: {
         '/items': {
           get: {
-            tags: ['Items'],
-            operationId: 'items',
+            ...operation,
             responses: {
-              '200': alias ? { $ref: '#/components/responses/Alias' } : foreign,
+              '200': {
+                description: 'OK',
+                content: { 'text/event-stream': { schema: { $ref } } },
+              },
             },
           },
         },
       },
-      components: {
-        responses: {
-          Alias: foreign,
-          Success: {
-            description: 'OK',
-            content: { 'application/json': { schema: { type: 'string' } } },
-          },
-        },
-      },
-    };
-    expect(extractResponse(foreign, openAPI.components!)).toBeUndefined();
-    const project = new Project({
-      compilerOptions: {
-        strict: true,
-        skipLibCheck: true,
-        experimentalDecorators: true,
-        module: ts.ModuleKind.ESNext,
-        moduleResolution: ts.ModuleResolutionKind.Bundler,
-        target: ts.ScriptTarget.ES2022,
-      },
-    });
-    const outputDir = `${process.cwd()}/test-output/external-response`;
-    emitDocument(openAPI, { project, outputDir });
-    const method = project
-      .getSourceFileOrThrow(`${outputDir}/itemsApiClient.ts`)
-      .getClassOrThrow('ItemsApiClient')
-      .getMethodOrThrow('items');
-    expect(method.getReturnTypeNodeOrThrow().getText()).toBe(
-      'Promise<Response>',
-    );
-    expect(method.getDecoratorOrThrow('get').getText()).toContain(
-      'ResultExtractors.Response',
-    );
-    expect(
-      project.getPreEmitDiagnostics().map(d => d.getMessageText()),
-    ).toEqual([]);
-  },
-);
-
-it.each([false, true])(
-  'handles inherited external parameters without local substitution (namesake: %s)',
-  namesake => {
-    const openAPI: OpenAPI = {
-      openapi: '3.0.4',
-      info: { title: 'Test', version: '1' },
-      paths: {
-        '/items/{id}': {
-          parameters: [{ $ref: 'common.yaml#/components/parameters/Id' }],
-          get: { tags: ['Items'], operationId: 'item', responses: {} },
-        },
-      },
-      components: {
-        parameters: namesake
-          ? { Id: { in: 'path', name: 'wrong', schema: { type: 'integer' } } }
-          : {},
-      },
-    };
-    const [endpoint] = extractOperationEndpoints(
-      openAPI.paths,
-      openAPI.components,
-    );
-    expect(
-      extractPathParameters(endpoint.operation, openAPI.components!),
-    ).toEqual([]);
-    const method = emitDocument(openAPI).method(
-      'itemsApiClient.ts',
-      'ItemsApiClient',
-      'item',
-    );
-    expect(method.getParameters().map(p => p.getName())).toEqual([
-      'httpRequest',
-      'attributes',
-    ]);
-  },
-);
+      components,
+    }),
+  ).toThrow(
+    refusal(
+      `Unsupported schema reference: ${$ref}. Bundle or inline external schemas before generation.`,
+    ),
+  );
+});
 
 it.each([false, true])(
   'rejects external schema aliases without local binding (namesake: %s)',
