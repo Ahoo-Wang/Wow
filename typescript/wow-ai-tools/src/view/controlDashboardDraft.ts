@@ -63,13 +63,14 @@ function handlePanelDraftEdit(
     }
     const owned = isRecordObject(spec.owned) ? spec.owned : {};
     const misplaced = misplacedFilterRefusal(
+      'dashboard_control(action: "add_panel")',
       'give the filter of a view the panel owns as panelSpec.owned.config.filter; a saved view (instanceId) keeps its own',
       [
-        { name: 'the call', given: args },
+        { name: '', given: args },
         { name: 'panelSpec', given: spec },
         { name: 'panelSpec.owned', given: owned },
       ],
-      [{ name: 'panelSpec.owned.config', given: owned.config, isRead: true }],
+      { name: 'panelSpec.owned.config', given: owned.config, isRead: true },
     );
     if (misplaced) return misplaced;
     const read = readOwnedPanel(binding.engine, validated.panel);

@@ -163,7 +163,9 @@ class WriterShapesTest {
                 .filter { Modifier.isStatic(it.modifiers) && it.type == String::class.java && it.name.endsWith("_KEYWORD") }
                 .map { it.get(null) as String }
             ).map { it to listOf(SchemaKeyword.TagContent.NON_SCHEMA.name) }
-        val keywords = (library + wow).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
+        // JSON Schema's own, which the library has no word for: what a map's key is ([MapKeys]).
+        val keys = SchemaShapes.PROPERTY_NAMES to listOf(SchemaKeyword.TagContent.SCHEMA.name)
+        val keywords = (library + wow + keys).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
             holds.flatten().distinct().sorted()
         }.toSortedMap()
         keywords.keys.assert().contains("prefixItems", "allOf", "\$ref", "x-wow-class", "x-wow-sensitive")

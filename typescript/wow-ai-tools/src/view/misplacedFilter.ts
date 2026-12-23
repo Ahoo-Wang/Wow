@@ -15,31 +15,30 @@
  * A filter given where a tool reads none. It is refused by the name it was
  * given under and told where it belongs: passed over, a metric given a
  * `where` counts every record under the name of the number that was asked
- * for (#10524). What else a call gives and no tool reads is #10461.
+ * for (#10524). What else a part of a view's configuration holds is the
+ * engine's to judge.
  */
 
 import type { AnalysisMetric } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../core/contract.js';
 import { stableFingerprint } from '../core/snapshots.js';
-import { GROUP_OPS, NESTS } from './filterInputShape.js';
-import { isNothing } from './filterMembers.js';
+import {
+  type CallPart,
+  holdsNoCondition,
+  unreadRefusal,
+} from '../core/unreadArguments.js';
+import { NESTS } from './filterInputShape.js';
 import { isRecordObject, toolError } from './text.js';
-import { AggregationMetricTypes, FilterOperators } from './wire.js';
+import { AggregationMetricTypes } from './wire.js';
 import { entriesOf } from './withheldConditions.js';
 
 /** The names a filter is given under: its own, and those of its conditions. */
-const FILTER_NAMES: readonly string[] = [
+export const FILTER_NAMES: readonly string[] = [
   'filter',
   'filters',
   'where',
   ...NESTS,
 ];
-
-/** What says no condition alone: a group's operator, or every record. */
-const NO_CONDITION: ReadonlySet<string> = new Set([
-  ...GROUP_OPS,
-  FilterOperators.MATCH_ALL,
-]);
 
 const OWN_FILTER = 'write it as its "filter", { op, children: [ ... ] }';
 
@@ -53,20 +52,6 @@ export interface FilterPlace {
   readonly belongs?: string;
   /** The metrics the view holds already, where the tool has them at hand. */
   readonly held?: readonly AnalysisMetric[];
-}
-
-/** Whether a filter holds no condition, so that nothing of it is lost. */
-function holdsNone(filter: unknown): boolean {
-  return (
-    isNothing(filter) ||
-    (isRecordObject(filter) &&
-      Object.entries(filter).every(
-        ([key, value]) =>
-          isNothing(value) ||
-          ((key === 'op' || key === 'logic') &&
-            NO_CONDITION.has(String(value).toLowerCase())),
-      ))
-  );
 }
 
 /** An expression of a metric and those it is made of, none of which reads a filter. */
@@ -110,7 +95,7 @@ function metricPlaces(
       isRead,
       belongs: isRead
         ? OWN_FILTER
-        : 'leave it out, since a derived metric reads none and it changes nothing; or, if it was meant, give it to the metrics this one is computed from',
+        : 'a derived metric reads none, so leave it out; or, if it was meant, give it to the metrics this one is computed from',
     },
     ...expressionsOf(`${name}.expression`, given.expression),
   ];
@@ -135,27 +120,43 @@ function partsOf({ name, given, held }: FilterPlace): FilterPlace[] {
     );
 }
 
+/** What is read of `place`: whatever it holds but a filter that no tool reads there. */
+function partOf(place: FilterPlace, belongs: string): CallPart {
+  return {
+    name: place.name,
+    given: place.given,
+    reads: (member, value) =>
+      !FILTER_NAMES.includes(member) ||
+      (member === 'filter' && place.isRead === true) ||
+      holdsNoCondition(value),
+    instead: () => place.belongs ?? belongs,
+  };
+}
+
+/** The parts of a view's configuration below `config`, as far as a filter goes. */
+export function filterPartsIn(
+  config: FilterPlace,
+  belongs: string,
+): CallPart[] {
+  return partsOf(config).map(place => partOf(place, belongs));
+}
+
 /**
- * Why a call gives a filter where none is read: `around` are the parts of the
- * call beside the view's configuration, `configs` the configuration itself,
+ * Why `asked` gives a filter where none is read: `around` are the parts of the
+ * call beside the view's configuration, `config` the configuration itself,
  * and `belongs` says where the view's filter is read.
  */
 export function misplacedFilterRefusal(
+  asked: string,
   belongs: string,
   around: readonly FilterPlace[],
-  configs: readonly FilterPlace[],
+  config: FilterPlace,
 ): ToolJsonObject | undefined {
-  for (const place of [...around, ...configs, ...configs.flatMap(partsOf)]) {
-    const { given } = place;
-    if (!isRecordObject(given)) continue;
-    const name = FILTER_NAMES.find(
-      key => !(key === 'filter' && place.isRead) && !holdsNone(given[key]),
-    );
-    if (name !== undefined)
-      return toolError(
-        'invalid_arguments',
-        `The filter given as "${name}" of ${place.name} is not read there, and would be dropped: ${place.belongs ?? belongs}. Nothing was changed.`,
-      );
-  }
-  return undefined;
+  const refused = unreadRefusal(asked, [
+    ...[...around, config].map(place => partOf(place, belongs)),
+    ...filterPartsIn(config, belongs),
+  ]);
+  return refused === undefined
+    ? undefined
+    : toolError('invalid_arguments', refused);
 }

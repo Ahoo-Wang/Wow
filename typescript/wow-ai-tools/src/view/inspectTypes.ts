@@ -54,7 +54,11 @@ export interface ViewInspectViewEntry {
   readonly title: string;
   readonly scope: ViewScope;
   readonly isSystem: boolean;
-  readonly isDefault: boolean;
+  /**
+   * Whether it is the default view stored for its definition; absent when the
+   * preferences could not be read, as `warnings` then says.
+   */
+  readonly isDefault?: boolean;
   readonly isCurrent: boolean;
 }
 

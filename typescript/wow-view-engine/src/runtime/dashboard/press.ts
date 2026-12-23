@@ -38,7 +38,6 @@ import {
   type DashboardViewConfig,
   type ViewInstance,
   type DashboardViewPanel,
-  type FilterLeaf,
   type FilterValue,
   type Issue,
   type IssuePath,
@@ -55,6 +54,7 @@ import { dayIn } from '../../filter/time.js';
 import { carriedOnto, kept, labelsOf, tree, uncarried } from './carry.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
 import { bucketOf, drillSpan } from '../../analysis/drill.js';
+import { groupsOnto } from '../../analysis/drillValue.js';
 import {
   bindingsOf,
   crossFilterChoices,
@@ -323,10 +323,11 @@ export class PanelPresses {
       };
     const source = this.host.child(panelId)?.fields ?? [];
     const carries = carriedOnto(source, reference.fields);
-    const conditions: FilterLeaf[] = pressed.groups.flatMap(drilled =>
-      drilled.group.field !== undefined && carries(drilled.group.field)
-        ? drilled.conditions
-        : [],
+    const conditions = groupsOnto(
+      pressed.groups,
+      carries,
+      reference.fields,
+      this.host.kinds,
     );
     const handed = this.host.handOver(panelId);
     const own = kept(handed?.filter ?? null, carries);

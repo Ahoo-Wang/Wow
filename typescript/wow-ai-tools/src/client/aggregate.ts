@@ -56,6 +56,7 @@ import {
   enrichClientError,
   formatBoundedList,
 } from './errorHints.js';
+import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
 import {
   confidentialPathsOf,
@@ -131,6 +132,9 @@ export function createWowAggregateTool(
           ),
         );
       }
+
+      const unread = unreadAggregateArguments(args);
+      if (unread) return toToolJsonValue(unread);
 
       const serviceResolved = registry.resolve(
         typeof args.service === 'string' ? args.service : undefined,
