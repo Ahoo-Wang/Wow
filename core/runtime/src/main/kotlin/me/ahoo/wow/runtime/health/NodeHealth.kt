@@ -217,7 +217,13 @@ class NodeHealth(
         if (node.state != ServiceNode.State.RUNNING) {
             return
         }
-        stores.logs.forEach { store -> probe(store.activity) { store.log.head(0) } }
+        val now = nanos()
+        val unread = sample.unreadHeads.mapTo(HashSet()) { it.group.name }
+        stores.logs.forEach { store ->
+            if (needsLogProbe(store, now, unread)) {
+                probe(store.activity) { store.log.head(0) }
+            }
+        }
         stores.leases.forEach { store ->
             val group = node.contexts[store.context]?.group ?: return@forEach
             probe(store.activity) { store.leases.members(group.service) }
@@ -225,6 +231,23 @@ class NodeHealth(
         stores.placed.forEach { placed -> probe(placed.activity) { placed.activity.recorded { placed.store.probe() } } }
         lastSample = sample
         ownership()
+    }
+
+    /**
+     * Whether [store] needs a `head(0)` probe in this sample: only when [NodeSampler] failed to read its heads, when
+     * its activity is currently failing, or when no call has succeeded within [HealthOptions.sampleInterval] (an idle
+     * or standby node). Skips the redundant `head(0)` fan-out whenever the node's sampler or live traffic just proved
+     * the log healthy.
+     */
+    private fun needsLogProbe(store: NodeStores.LogStore, now: Long, unread: Set<String>): Boolean {
+        if (store.activity.name in unread || store.context in unread) {
+            return true
+        }
+        if (store.activity.failingSince != StoreActivity.NONE) {
+            return true
+        }
+        val sinceSuccess = ago(now, store.activity.lastSuccess) ?: return true
+        return sinceSuccess >= options.sampleInterval
     }
 
     /** The node's health, every component. */

@@ -98,6 +98,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.log.LogPosition` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.LogEntry` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.Transport` | class | `wow-spi` |
+| `me.ahoo.wow.spi.log.KeyChanges` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.Partitioner` | object | `wow-spi` |
 | `me.ahoo.wow.spi.log.RequestLookup` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.log.SnapshotTailReader` | interface | `wow-spi` |

@@ -1432,6 +1432,9 @@
           "additionalProperties" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "channels" : {
@@ -1439,6 +1442,9 @@
           "additionalProperties" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "targets" : {
@@ -1765,6 +1771,9 @@
           "additionalProperties" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "fingerprint" : {
@@ -2668,7 +2677,10 @@
               "type" : "string"
             },
             "extensions" : {
-              "type" : "object"
+              "type" : "object",
+              "propertyNames" : {
+                "type" : "string"
+              }
             },
             "message" : {
               "type" : "string"
@@ -2760,7 +2772,10 @@
           "type" : "string"
         },
         "results" : {
-          "type" : "object"
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
         },
         "signalTime" : {
           "type" : "integer",

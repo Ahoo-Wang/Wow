@@ -68,7 +68,8 @@ class KernelVoidedRequestTest {
 
     private var sequence = 0
 
-    private suspend fun reservation(name: String) = reservations.find(ReservationScope(model.type, "t", NAMES), name)
+    private suspend fun reservation(name: String) =
+        ReservationScope(model.type, "t", NAMES).let { reservations.find(it, it.digestOf(name)) }
 
     private fun CommandOutcome.code(): String = (this as CommandOutcome.Rejected).rejection.code
 

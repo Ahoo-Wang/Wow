@@ -343,12 +343,13 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           );
         }
         const misplaced = misplacedFilterRefusal(
+          'view_explore(action: "open_ad_hoc")',
           "give the view's filter as adHoc.config.filter",
           [
-            { name: 'the call', given: args },
+            { name: '', given: args },
             { name: 'adHoc', given: adHoc },
           ],
-          [{ name: 'adHoc.config', given: adHoc.config, isRead: true }],
+          { name: 'adHoc.config', given: adHoc.config, isRead: true },
         );
         if (misplaced) return misplaced;
         const resolvedSurface = deps.registry.resolveSurface(targetId);

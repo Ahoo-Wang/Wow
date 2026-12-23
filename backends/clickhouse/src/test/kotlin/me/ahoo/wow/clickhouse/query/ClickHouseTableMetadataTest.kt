@@ -126,4 +126,46 @@ class ClickHouseTableMetadataTest {
         metadata.table()
         loads.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `missing table should be negatively cached until missingTtl elapses and disabled when ttl is zero`() = runTest {
+        var now = 0L
+        var loads = 0
+        var exists = false
+        val metadata = ClickHouseTableMetadata(
+            ttl = Duration.ofMinutes(5),
+            clock = { now },
+            missingTtl = Duration.ofSeconds(15),
+        ) {
+            loads++
+            if (!exists) throw ClickHouseTableMissingException("bi", "orders")
+            table
+        }
+
+        // First miss hits ClickHouse and caches negative result for 15s.
+        runCatching { metadata.table() }.exceptionOrNull().assert()
+            .isInstanceOf(ClickHouseTableMissingException::class.java)
+        loads.assert().isEqualTo(1)
+
+        // Repeated calls within 15s reuse cached miss without querying ClickHouse.
+        now += Duration.ofSeconds(14).toNanos()
+        runCatching { metadata.table() }.exceptionOrNull().assert()
+            .isInstanceOf(ClickHouseTableMissingException::class.java)
+        loads.assert().isEqualTo(1)
+
+        // Once missingTtl elapses and the table appears, next call loads and caches the table.
+        exists = true
+        now += Duration.ofSeconds(1).toNanos()
+        metadata.table().assert().isSameAs(table)
+        loads.assert().isEqualTo(2)
+
+        // When ttl is zero (cold-start uncached mode), missing tables are not negatively cached.
+        var uncachedLoads = 0
+        val uncached = ClickHouseTableMetadata(Duration.ZERO, { 0L }) {
+            uncachedLoads++
+            throw ClickHouseTableMissingException("bi", "orders")
+        }
+        repeat(2) { runCatching { uncached.table() } }
+        uncachedLoads.assert().isEqualTo(2)
+    }
 }

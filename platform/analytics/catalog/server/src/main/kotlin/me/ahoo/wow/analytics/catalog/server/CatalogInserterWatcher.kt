@@ -51,6 +51,7 @@ class CatalogInserterWatcher(
     private val databases: List<String>,
     private val trusted: Set<String>,
     private val interval: Duration = DEFAULT_INTERVAL,
+    private val isLeader: () -> Boolean = { true },
 ) : SmartLifecycle {
     /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
@@ -62,7 +63,7 @@ class CatalogInserterWatcher(
 
     /** Looks at the grants once, and answers what it warned of: nothing that it warned of before. */
     suspend fun look(): List<String> {
-        if (trusted.isEmpty()) return emptyList()
+        if (trusted.isEmpty() || !isLeader()) return emptyList()
         val said = try {
             others().mapNotNull { (database, accounts) ->
                 val before = warned.put(database, accounts) ?: emptyMap()

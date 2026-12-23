@@ -65,7 +65,8 @@ internal class ReservationPlan(
         }
         val tenantsById = if (toLookup.isEmpty()) emptyMap() else source.tenantsOf(aggregate.source, toLookup)
         return keys.indices.map { index ->
-            unresolved[index] ?: ownerForTenant(candidateIds[index]!!, tenantsById[candidateIds[index]!!].orEmpty())
+            unresolved[index]
+                ?: ownerForTenant(keys[index].key, candidateIds[index]!!, tenantsById[candidateIds[index]!!].orEmpty())
         }
     }
 
@@ -78,7 +79,7 @@ internal class ReservationPlan(
         else -> "its value has no id at ${mapping.ownerId}"
     }
 
-    private fun ownerForTenant(id: String, tenants: List<String>): KeyOwner {
+    private fun ownerForTenant(key: String, id: String, tenants: List<String>): KeyOwner {
         val tenantId = tenants.singleOrNull() ?: return KeyOwner.Unresolved(
             if (tenants.isEmpty()) {
                 "no 9.x stream of ${aggregate.source} has the id $id"
@@ -90,15 +91,17 @@ internal class ReservationPlan(
             return KeyOwner.Unresolved("the streams of its owner $id of ${aggregate.source} record no tenant")
         }
         val owner = aggregate.target.ref(tenantId, id)
-        val scopeTenant = if (mapping.tenancy == ReservationTenancy.SYSTEM) ReservationScope.SYSTEM_TENANT else tenantId
-        return KeyOwner.Found(owner, ReservationScope.of(aggregate.target, scopeTenant, mapping.namespace))
+        val scope = ReservationScope.of(aggregate.target, tenantId, mapping.namespace, mapping.tenancy)
+        val digest = scope.digestOrNull(key)
+            ?: return KeyOwner.Unresolved("it is empty or no well-formed text, which no aggregate can reserve")
+        return KeyOwner.Found(owner, scope, digest)
     }
 }
 
 /** The V10 owner of a 9.x key, or why it has none. */
 internal sealed interface KeyOwner {
-    /** The key is reserved in [scope] for [owner]. */
-    data class Found(val owner: AggregateRef, val scope: ReservationScope) : KeyOwner
+    /** The key is reserved in [scope], by its [digest] there, for [owner]. */
+    data class Found(val owner: AggregateRef, val scope: ReservationScope, val digest: String) : KeyOwner
 
     /** No single V10 owner, for [reason]: the key is not imported. */
     data class Unresolved(val reason: String) : KeyOwner
@@ -175,6 +178,8 @@ internal data class ReservationProgress(
  *   expired one.
  * - **Owner and tenant.** The owner is the instance whose id the 9.x value holds, in the tenant its 9.x streams record
  *   ([ReservationPlan.ownerOf]); a key whose owner is not found is reported and not imported.
+ * - **By its digest.** V10 stores a key as its digest alone ([ReservationScope.digestOf]), so the import writes that.
+ *   The key itself stays in the import's own record ([ImportedKeys]) and its checkpoint, which 9.x is read by.
  * - **Idempotent.** A key V10 already holds confirmed for the same owner is skipped; one another owner holds stops the
  *   import with a [MigrationException] naming both owners.
  * - **Convergent**. 9.x keeps serving while the migration runs: a key it released (`rollback`) or
@@ -314,11 +319,11 @@ internal class ReservationImporter(
     ) {
         val type = reservationPlan.aggregate.target
         val existing = timedPhase(phaseStats.lookup) {
-            batch.findAll(type, found.map { ReservationKeyRef(it.owner.scope, it.key.key) })
+            batch.findAll(type, found.map { ReservationKeyRef(it.owner.scope, it.owner.digest) })
         }
         val confirming = ArrayList<FoundKey>(found.size)
         for (entry in found) {
-            val held = existing[ReservationKeyRef(entry.owner.scope, entry.key.key)]
+            val held = existing[ReservationKeyRef(entry.owner.scope, entry.owner.digest)]
             if (held != null && held.confirmed && held.owner == entry.owner.owner) {
                 outcomes[entry.pageIndex] = KeyOutcome.ALREADY
             } else {
@@ -336,7 +341,10 @@ internal class ReservationImporter(
             )
         }
         val confirmOutcomes = timedPhase(phaseStats.confirm) {
-            batch.confirmAll(type, confirming.map { ReservationConfirm(it.owner.scope, it.key.key, it.owner.owner) })
+            batch.confirmAll(
+                type,
+                confirming.map { found -> found.owner.let { ReservationConfirm(it.scope, it.digest, it.owner) } },
+            )
         }
         confirming.zip(confirmOutcomes).forEach { (entry, outcome) ->
             if (outcome is ConfirmOutcome.Taken) {
@@ -425,7 +433,12 @@ internal class ReservationImporter(
                     Standing.GONE -> false
                     Standing.CURRENT -> true
                     Standing.STALE -> {
-                        reservations.release(record.scope(), record.key, record.owner(), ReservationStore.ANY_VERSION)
+                        reservations.release(
+                            record.scope(),
+                            record.digest(),
+                            record.owner(),
+                            ReservationStore.ANY_VERSION,
+                        )
                         report(
                             "RELEASED PrepareKey $name/${record.key} of ${record.owner()}: 9.x no longer confirms it to them"
                         )
@@ -490,37 +503,6 @@ internal class ReservationImporter(
             checkpointMillis = checkpoint.get() / NANOS_PER_MILLI,
         )
     }
-}
-
-/** Where a key the import confirmed ([ImportedKey]) stands now. */
-internal enum class Standing {
-    /** V10 no longer holds it confirmed for the recorded owner: released, or never confirmed by a stopped run. */
-    GONE,
-
-    /** V10 holds it for the recorded owner, and 9.x still confirms it to that owner in that scope. */
-    CURRENT,
-
-    /** V10 holds it for the recorded owner, which 9.x no longer confirms it to: released or moved in 9.x. */
-    STALE,
-}
-
-/** Where [record] stands in the V10 [store] and the 9.x [keys] ([Standing]). */
-internal suspend fun ReservationPlan.standing(
-    record: ImportedKey,
-    store: ReservationStore,
-    keys: NineXReservationSource,
-    source: NineXEventSource,
-): Standing {
-    val held = store.find(record.scope(), record.key)
-    if (held == null || !held.confirmed || held.owner != record.owner()) {
-        return Standing.GONE
-    }
-    val current = blocking { keys.key(record.name, record.key) }
-    if (current == null || !current.confirmed) {
-        return Standing.STALE
-    }
-    val owner = blocking { ownerOf(current, source) }
-    return if (owner == KeyOwner.Found(record.owner(), record.scope())) Standing.CURRENT else Standing.STALE
 }
 
 /**
@@ -663,10 +645,10 @@ internal class ReservationComparison(
         if (found.isNotEmpty()) {
             val existing = batch.findAll(
                 reservationPlan.aggregate.target,
-                found.map { (key, owner) -> ReservationKeyRef(owner.scope, key.key) },
+                found.map { (_, owner) -> ReservationKeyRef(owner.scope, owner.digest) },
             )
             for ((key, owner) in found) {
-                val held = existing[ReservationKeyRef(owner.scope, key.key)]
+                val held = existing[ReservationKeyRef(owner.scope, owner.digest)]
                 val v10 = when {
                     held == null -> "(none)"
                     held.owner != owner.owner -> held.owner.toString()
