@@ -24,33 +24,48 @@ import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
 import org.bson.Document
+import org.bson.conversions.Bson
+
+/**
+ * The streams committed at or after [from] and after [after], up to [until] included, each when it is given. Asked as
+ * what is not outside, since `$gte` and `$lte` match numbers alone: a stream whose commit time is no number is in every
+ * range, and refused by its name when it is read. Both ends bound the `(createTime, _id)` index all the same.
+ */
+internal fun commitRange(from: Long, after: NineXPosition? = null, until: NineXPosition? = null): Bson = Filters.nor(
+    listOfNotNull(
+        Filters.lt(CREATE_TIME, after?.createTime ?: from),
+        after?.let { Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.lte(ID, it.streamId)) },
+        until?.let { Filters.gt(CREATE_TIME, it.createTime) },
+        until?.let { Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.gt(ID, it.streamId)) },
+    ),
+)
+
+/** Every stream but those of the [excluded] ids; a stream that records no id is of the empty one. */
+internal fun butOf(excluded: Set<String>): Bson = when {
+    excluded.isEmpty() -> Filters.empty()
+    "" in excluded -> Filters.nin(AGGREGATE_ID, excluded + null)
+    else -> Filters.nin(AGGREGATE_ID, excluded)
+}
 
 /** [NineXEventSource.changedSince] over a 9.x event stream [collection]. */
 internal class MongoNineXChanges(private val collection: MongoCollection<Document>) {
-    /**
-     * The changes of [context]'s instances since [from], those [excludes] names left out unread. A commit time that is
-     * no number is not before [from], so its stream is one of them, and is refused by its name when it is read.
-     */
-    fun since(
-        context: String,
-        from: Long,
-        excludes: (NineXAggregateId) -> Boolean
-    ): Map<NineXAggregateId, NineXChange> =
+    /** The changes of [context]'s instances since [from], but those of the [excluded] ids. */
+    fun since(context: String, from: Long, excluded: Set<String>): Map<NineXAggregateId, NineXChange> =
         collection.aggregate(
             listOf(
                 Aggregates.match(
-                    Filters.and(Filters.eq(CONTEXT_NAME, context), Filters.not(Filters.lt(CREATE_TIME, from))),
+                    Filters.and(Filters.eq(CONTEXT_NAME, context), commitRange(from), butOf(excluded)),
                 ),
                 Document("\$group", CHANGE),
             ),
-        ).allowDiskUse(true).mapNotNull { group ->
+        ).allowDiskUse(true).associate { group ->
             val instance = group.get(ID, Document::class.java)
             val id = NineXAggregateId(
                 instance.getString(AGGREGATE_ID).orEmpty(),
                 instance.getString(TENANT_ID).orEmpty(),
             )
-            if (excludes(id)) null else id to changeOf(id, group)
-        }.toMap()
+            id to changeOf(id, group)
+        }
 
     private fun changeOf(id: NineXAggregateId, group: Document): NineXChange {
         val last = NineXBson.toNode(group["last"])

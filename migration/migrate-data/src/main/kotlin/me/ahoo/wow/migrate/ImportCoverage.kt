@@ -133,7 +133,7 @@ internal class ImportCoverage(
 
     /** Checks that the log holds every stream 9.x committed to [aggregate] since [from]. */
     private suspend fun checkToEnd(aggregate: NineXAggregate, from: Long): CoverageReport {
-        val changed = blocking { source.changedSince(aggregate, from) { plan.excludes(aggregate, it.id) } }.values
+        val changed = blocking { source.changedSince(aggregate, from, plan.excludedIds(aggregate)) }.values
         val latest = changed.map { it.latest }
         val missing = checkLatest(aggregate, logOf(plan.of(aggregate).target.context), from, latest)
         return CoverageReport(
@@ -155,14 +155,15 @@ internal class ImportCoverage(
         from: Long,
         to: Long,
     ): Pair<Long, Map<NineXAggregateId, LatestStream>> {
+        val excluded = plan.excludedIds(aggregate)
         val latest = LinkedHashMap<NineXAggregateId, LatestStream>()
         var streams = 0L
         var after: NineXPosition? = null
         while (true) {
-            val read = blocking { source.committedSince(aggregate, from, after, options.pageSize) }
+            val read = blocking { source.committedSince(aggregate, from, after, options.pageSize, null, excluded) }
             val page = read.takeWhile { it.createTime <= to }
             streams += page.size
-            page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.forEach { stream ->
+            page.forEach { stream ->
                 val held = latest[stream.aggregateId]
                 if (held == null || stream.version >= held.version) {
                     latest[stream.aggregateId] = LatestStream(stream)

@@ -226,7 +226,9 @@ internal interface NineXEventSource {
 
     /**
      * At most [limit] streams of [aggregate] committed at or after [from] and after [after] (from [from] when null),
-     * up to [until] included (with no end when null), in commit-time order.
+     * up to [until] included (with no end when null), in commit-time order, but for the instances of the [excluded]
+     * ids, which are not read. A commit time that is no number is in no range, so its stream is in every one: reading
+     * it refuses it by its name, where to pass it over would lose it.
      */
     fun committedSince(
         aggregate: NineXAggregate,
@@ -234,20 +236,21 @@ internal interface NineXEventSource {
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition? = null,
+        excluded: Set<String> = emptySet(),
     ): List<NineXStream>
 
     /**
-     * The instances of [aggregate] 9.x committed to at or after [from], but those [excludes] names: one read of the
+     * The instances of [aggregate] 9.x committed to at or after [from], but those of the [excluded] ids: one read of the
      * store, in no order, so it needs no index by commit time, however much changed.
      */
     fun changedSince(
         aggregate: NineXAggregate,
         from: Long,
-        excludes: (NineXAggregateId) -> Boolean,
+        excluded: Set<String>,
     ): Map<NineXAggregateId, NineXChange>
 
-    /** Where [aggregate]'s latest committed stream stands, by commit time; null when it has none. */
-    fun lastCommitted(aggregate: NineXAggregate): NineXPosition?
+    /** Where [aggregate]'s latest committed stream but the [excluded] ids' stands, by commit time; null for none. */
+    fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String> = emptySet()): NineXPosition?
 
     /**
      * The tenants of [aggregate]'s instances whose id is [id], by their first streams, sorted: one for an instance

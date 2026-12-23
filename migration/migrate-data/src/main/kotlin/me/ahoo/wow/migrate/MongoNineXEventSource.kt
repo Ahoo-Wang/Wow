@@ -413,34 +413,19 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition?,
-    ): List<NineXStream> {
-        val since = if (after == null) {
-            Filters.gte(CREATE_TIME, from)
-        } else {
-            Filters.or(
-                Filters.gt(CREATE_TIME, after.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, after.createTime), Filters.gt(ID, after.streamId)),
-            )
-        }
-        val upTo = until?.let {
-            Filters.or(
-                Filters.lt(CREATE_TIME, it.createTime),
-                Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.lte(ID, it.streamId)),
-            )
-        }
-        return read(
-            aggregate,
-            Filters.and(listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), since, upTo)),
-            Sorts.ascending(CREATE_TIME, ID),
-            limit,
-        )
-    }
+        excluded: Set<String>,
+    ): List<NineXStream> = read(
+        aggregate,
+        Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), commitRange(from, after, until), butOf(excluded)),
+        Sorts.ascending(CREATE_TIME, ID),
+        limit,
+    )
 
-    override fun changedSince(aggregate: NineXAggregate, from: Long, excludes: (NineXAggregateId) -> Boolean) =
-        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excludes)
+    override fun changedSince(aggregate: NineXAggregate, from: Long, excluded: Set<String>) =
+        MongoNineXChanges(collectionOf(aggregate)).since(aggregate.context, from, excluded)
 
-    override fun lastCommitted(aggregate: NineXAggregate): NineXPosition? = collectionOf(aggregate)
-        .find(Filters.eq(CONTEXT_NAME, aggregate.context))
+    override fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String>) = collectionOf(aggregate)
+        .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), butOf(excluded)))
         .sort(Sorts.descending(CREATE_TIME, ID))
         .projection(Projections.include(CREATE_TIME))
         .limit(1)

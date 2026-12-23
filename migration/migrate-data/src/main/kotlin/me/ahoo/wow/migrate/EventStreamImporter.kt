@@ -110,7 +110,7 @@ internal class EventStreamImporter(
     ) {
         val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
         val changed = stats.timed(stats.read) {
-            blocking { source.changedSince(aggregate, from) { plan.excludes(aggregate, it.id) } }
+            blocking { source.changedSince(aggregate, from, plan.excludedIds(aggregate)) }
         }
         val permits = Semaphore(options.concurrency)
         changed.entries.chunked(options.pageSize).forEach { page ->
@@ -281,16 +281,17 @@ internal class EventStreamImporter(
         val reached = HashMap<NineXAggregateId, Int>()
         val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
         var latest = checkpoint.tailedTo ?: checkpoint.startedAt
-        val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate) } }
+        val excluded = plan.excludedIds(aggregate)
+        val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate, excluded) } }
         var after: NineXPosition? = null
         while (until != null) {
             val page = stats.timed(stats.read) {
-                blocking { source.committedSince(aggregate, from, after, options.pageSize, until) }
+                blocking { source.committedSince(aggregate, from, after, options.pageSize, until, excluded) }
             }
             if (page.isEmpty()) {
                 break
             }
-            tailPage(aggregatePlan, page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }, reached, stats)
+            tailPage(aggregatePlan, page, reached, stats)
             // A page is in commit-time order: its last stream is its latest.
             val last = page.last()
             latest = maxOf(latest, last.createTime)
