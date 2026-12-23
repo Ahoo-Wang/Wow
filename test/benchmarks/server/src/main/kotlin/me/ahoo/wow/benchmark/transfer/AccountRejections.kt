@@ -27,6 +27,9 @@ object AccountRejections {
     @ErrorCode(description = "The account is frozen.")
     const val FROZEN = "transfer.account.frozen"
 
+    @ErrorCode(description = "Another account has the number.")
+    const val NUMBER_TAKEN = "transfer.account.number-taken"
+
     /** V10 rejects a command by deciding a rejection that carries its code. */
     fun reject(code: String, message: String): Decision = Decision.reject(code, message)
 }

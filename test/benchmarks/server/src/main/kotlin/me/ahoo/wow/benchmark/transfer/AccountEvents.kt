@@ -35,3 +35,5 @@ data class AccountFrozen(val reason: String)
 
 /** One note of [Annotate]. */
 data class Annotated(val note: String)
+
+data class AccountNumbered(val number: String)

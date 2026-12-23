@@ -19,7 +19,7 @@
 #   bench.sh build
 #   bench.sh run      [--backend=mongo|postgres] [--nodes=1|3] --scenario=E1 --rate=50 [options]
 #   bench.sh saturate [--backend=...] [--nodes=...] --scenario=E1 [--max-concurrency=256] [options]
-#   bench.sh component --backend=mongo|postgres --scenario=E1|E3|E1-large [--ops=20000] [--warm-up-ops=2000]
+#   bench.sh component --backend=mongo|postgres --scenario=E1|E3|E1-large|E1-key [--ops=20000] [--warm-up-ops=2000]
 #                      [--concurrency=64] [options]   (L1: the V10 domain on the kernel and one store, in one JVM)
 #   bench.sh measure  [--backend=postgres] [--runs=200] [--warm-up-runs=20] [options]   (the access scale check: one
 #                      node's dataset queries on ClickHouse, each timed; the arm's access mode in SPRING_APPLICATION_JSON)
