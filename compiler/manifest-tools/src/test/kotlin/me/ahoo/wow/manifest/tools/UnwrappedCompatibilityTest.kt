@@ -32,7 +32,11 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 
 /**
  * Compatibility checks for `@JsonUnwrapped` (`allOf`) object composition and command-body rollout (#7793).
@@ -143,6 +147,13 @@ class UnwrappedCompatibilityTest {
         data class Wallet(val id: String, val note: String? = null) : PolyAfter
     }
 
+    data class MoveAll(val moves: List<MoveHome>, val byName: Map<String, MoveHome> = emptyMap())
+
+    data class MoveAllWithNullable(
+        val moves: List<MoveHomeWithNullable>,
+        val byName: Map<String, MoveHomeWithNullable> = emptyMap(),
+    )
+
     data class PolyCommandBefore(val payment: PolyBefore)
 
     data class PolyCommandAfter(val payment: PolyAfter)
@@ -153,6 +164,7 @@ class UnwrappedCompatibilityTest {
         state: Class<*> = MoveBare::class.java,
         request: Class<*>? = null,
         response: Class<*>? = null,
+        revision: Int = 1,
     ): Manifest {
         val routes = if (request == null && response == null) {
             emptyList()
@@ -178,7 +190,7 @@ class UnwrappedCompatibilityTest {
                                 CommandManifest(name = "Move", schema = Manifest.schemaRef(command.name)),
                             ),
                             events = listOf(
-                                EventManifest(name = "Moved", schema = Manifest.schemaRef(event.name)),
+                                EventManifest("Moved", revision = revision, schema = Manifest.schemaRef(event.name)),
                             ),
                         ),
                     ),
@@ -287,6 +299,87 @@ class UnwrappedCompatibilityTest {
                 "BREAKING $CART.commands[Move].schema.payment.anyOf[0].note: $UNWRAPPED",
                 "ADDITIVE $CART.commands[Move].schema.payment.anyOf[1].note: optional field added",
             )
+    }
+
+    /**
+     * An event's field added at the same revision ([before] to [after]): [unheard] at each path beside an unwrapped
+     * member, where a node of the earlier release leaves it out and cannot tell; [heard] at every other.
+     */
+    private class AddedField(
+        val name: String,
+        val before: Class<*>,
+        val after: Class<*>,
+        val unheard: List<String> = emptyList(),
+        val heard: List<String> = emptyList(),
+    )
+
+    @TestFactory
+    fun `a field added to an event beside an unwrapped member asks for a new revision`(): List<DynamicTest> = listOf(
+        AddedField("beside it", MoveHome::class.java, MoveHomeWithNullable::class.java, listOf(".note")),
+        AddedField("in it", MoveHome::class.java, MoveHomeWithExtra::class.java, listOf(".home_extra")),
+        AddedField(
+            "in an object the event holds",
+            MoveWrapper::class.java,
+            MoveWrapperWithNullable::class.java,
+            listOf(".target.note"),
+        ),
+        AddedField(
+            "in a list's and a map's objects",
+            MoveAll::class.java,
+            MoveAllWithNullable::class.java,
+            listOf(".moves[].note", ".byName{}.note"),
+        ),
+        AddedField(
+            "in one subtype, and in one without such a member",
+            PolyCommandBefore::class.java,
+            PolyCommandAfter::class.java,
+            listOf(".payment.anyOf[0].note"),
+            listOf(".payment.anyOf[1].note"),
+        ),
+        AddedField(
+            "a computed property, which no node reads",
+            MoveHome::class.java,
+            MoveHomeWithComputed::class.java,
+            heard = listOf(".summary"),
+        ),
+        AddedField(
+            "in an object beside it",
+            MoveWithPayee::class.java,
+            MoveWithPayeeNote::class.java,
+            heard = listOf(".payee.note"),
+        ),
+        AddedField(
+            "with the first such member",
+            MoveBare::class.java,
+            MoveBareWithOptionalUnwrapped::class.java,
+            heard = listOf(".meta_tag"),
+        ),
+    ).map { row ->
+        dynamicTest(row.name) {
+            val schema = "$CART.events[Moved].schema"
+            val before = manifestOf(event = row.before)
+            val report = ManifestCompatibility.compare(before, manifestOf(event = row.after))
+            report.changes.map { "${it.kind} ${it.path}" }.assert().containsExactlyInAnyOrderElementsOf(
+                row.unheard.map { "BREAKING $schema$it" } + row.heard.map { "ADDITIVE $schema$it" },
+            )
+            report.breaking.forEach {
+                it.description.assert().contains("@JsonUnwrapped", "Raise the event's @Revision", "from revision 1")
+            }
+            // An older node stops at a revision it does not know, so the way out is no break.
+            ManifestCompatibility.compare(before, manifestOf(event = row.after, revision = 2)).breaking.assert().isEmpty()
+        }
+    }
+
+    /** The state's fingerprint is of what it writes, unwrapped members included: such a snapshot is not gone on from. */
+    @Test
+    fun `a field added to a state beside an unwrapped member is additive`() {
+        val before = manifestOf(state = MoveHome::class.java)
+        val after = manifestOf(state = MoveHomeWithNullable::class.java)
+        ManifestCompatibility.compare(before, after).changes.map { "${it.kind} ${it.path}" }.assert()
+            .containsExactly("ADDITIVE $CART.state.note")
+        listOf(MoveHomeWithNullable::class.java, MoveHomeWithExtra::class.java).forEach {
+            StateJson.fingerprint(it).assert().isNotEqualTo(StateJson.fingerprint(MoveHome::class.java))
+        }
     }
 
     @Test
