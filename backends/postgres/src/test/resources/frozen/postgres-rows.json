@@ -22,6 +22,7 @@
     "headers" : {
       "app_id" : "checkout-web"
     },
+    "key_changes" : "{\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
     "transport" : "{\"trace\":{\"traceparent\":\"00-abc-01\"}}",
     "operator_id" : "u-op",
     "operator_tenant_id" : "t1",
@@ -55,7 +56,7 @@
   "reservation_hold_write" : {
     "tenant_id" : "t1",
     "namespace" : "order-no",
-    "key" : "ORD-2026-001",
+    "key_digest" : "8c13f8837974af135a3fce115b383fece8b9074d3a8fbb8276e287d359da62ab",
     "aggregate_tenant_id" : "t1",
     "aggregate_id" : "ord-1",
     "expires_at" : 1760950830000,

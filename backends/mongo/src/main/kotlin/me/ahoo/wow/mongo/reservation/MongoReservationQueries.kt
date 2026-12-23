@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.bson.Document
@@ -33,7 +34,11 @@ internal object MongoReservationQueries {
     const val N = "n"
     const val K = "k"
     const val TENANT_ID = "tenant_id"
-    const val KEY = "key"
+    const val KEY_DIGEST = "key_digest"
+
+    /** What a release candidate stored a key as, instead of [KEY_DIGEST]: its text. */
+    const val KEY_TEXT = "key"
+    const val NATURAL = "\$natural"
 
     /** The aggregate holding the key, `{tenant_id, id}`. */
     const val OWNER = "aggregate"
@@ -54,14 +59,17 @@ internal object MongoReservationQueries {
         require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
 
     /**
-     * The key's document: its `_id`, and the shard key's tenant and key, so a write routes to one shard and an upsert
-     * inserts all three.
+     * The key's document: its `_id`, and the shard key's tenant and digest, so a write routes to one shard and an
+     * upsert inserts all three. Refuses a text that is no digest.
      */
-    fun keyFilter(scope: ReservationScope, key: String): Bson = Filters.and(
-        Filters.eq(ID_FIELD, Document(T, scope.tenantId).append(N, scope.namespace).append(K, key)),
-        Filters.eq(TENANT_ID, scope.tenantId),
-        Filters.eq(KEY, key),
-    )
+    fun keyFilter(scope: ReservationScope, digest: String): Bson {
+        ReservationKey.requireDigest(digest)
+        return Filters.and(
+            Filters.eq(ID_FIELD, Document(T, scope.tenantId).append(N, scope.namespace).append(K, digest)),
+            Filters.eq(TENANT_ID, scope.tenantId),
+            Filters.eq(KEY_DIGEST, digest),
+        )
+    }
 
     fun ownerFilter(owner: AggregateRef): Bson = Filters.and(
         Filters.eq(OWNER_TENANT_ID, owner.tenantId),
@@ -74,12 +82,12 @@ internal object MongoReservationQueries {
      */
     fun needsConfirmFilter(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
         now: Long,
     ): Bson = Filters.and(
-        keyFilter(scope, key),
+        keyFilter(scope, digest),
         Filters.or(
             Filters.and(
                 ownerFilter(owner),
@@ -289,11 +297,11 @@ internal object MongoReservationQueries {
         return Filters.expr(Document("\$eq", listOf(projected, expected.map(::holdLiteral))))
     }
 
-    fun reservationOf(scope: ReservationScope, key: String, document: Document): Reservation {
+    fun reservationOf(scope: ReservationScope, digest: String, document: Document): Reservation {
         val owner = document.get(OWNER, Document::class.java)
         return Reservation(
             scope = scope,
-            key = key,
+            digest = digest,
             owner = scope.type.ref(owner.getString(TENANT_ID), owner.getString(ID)),
             expiresAt = document.getLong(EXPIRES_AT),
             holds = document.getList(HOLDS, Document::class.java).orEmpty().map(::holdOf),

@@ -361,7 +361,7 @@
       }
     }
   },
-  "transport_with_reservations" : {
+  "transport" : {
     "wait" : {
       "waitId" : "w-7",
       "origin" : {
@@ -375,20 +375,8 @@
       } ],
       "deadline" : 1760950810000
     },
-    "reservations" : [ {
-      "namespace" : "iban",
-      "key" : "DE89-001"
-    }, {
-      "namespace" : "sys-unique",
-      "key" : "U-1",
-      "system" : true
-    } ],
     "trace" : {
       "traceparent" : "00-tr-01"
-    },
-    "releases" : [ {
-      "namespace" : "iban",
-      "key" : "DE89-000"
-    } ]
+    }
   }
 }

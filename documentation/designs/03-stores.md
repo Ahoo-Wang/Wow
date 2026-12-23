@@ -2,7 +2,7 @@
 
 PostgreSQL 与 MongoDB 各自怎么守住[日志的合同](03-log-and-snapshot.md)，哪些写法看着多余却不能改回去。权限、连接池与分片怎么配，在文档站的 [PostgreSQL](../docs/zh/operate/postgresql.md) 与 [MongoDB](../docs/zh/operate/mongodb.md)。
 
-两边都要等写入落盘或到达多数副本，才答“已提交”。MongoDB 上日志的写与读都用多数派：读到只在主节点上的条目，切换后它可能消失，订阅就办了一件没发生过的事。只有要弄清一个键或位置此刻被谁占着时，才故意读主节点当下的样子（`local`），读到的不单独算作已提交。PostgreSQL 跟着数据库的 `synchronous_commit`；它被关掉时，Wow 今天不报（[准则](principles.md)第一条）。
+两边都要等写入落盘或到达多数副本，才答“已提交”。MongoDB 上日志的写与读都用多数派：读到只在主节点上的条目，切换后它可能消失，订阅就办了一件没发生过的事。只有要弄清一个键或位置此刻被谁占着时，才故意读主节点当下的样子（`local`），读到的不单独算作已提交。作废请求被拒时更严：接手者凭答案拿走别人的键，所以占着请求键的是什么，要等多数派有了才答（`linearizable`），到了追加的时限还没有就算失败，稍后再试。PostgreSQL 跟着数据库的 `synchronous_commit`；它被关掉时，Wow 今天不报（[准则](principles.md)第一条）。
 
 ### 数据库驱动用阻塞的，不用响应式的
 

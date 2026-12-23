@@ -7,6 +7,9 @@
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "nullable" : {
@@ -17,48 +20,72 @@
             }, {
               "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
             } ]
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "plain" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "secret" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "shape" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "sku" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "switch" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "tagged" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "timed" : {
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         }
       },
@@ -529,7 +556,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "nullable" : {
@@ -542,7 +575,13 @@
               }, {
                 "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
               } ]
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "plain" : {
@@ -551,7 +590,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "secret" : {
@@ -560,7 +605,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "shape" : {
@@ -569,7 +620,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "sku" : {
@@ -578,7 +635,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "switch" : {
@@ -587,7 +650,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "tagged" : {
@@ -596,7 +665,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "timed" : {
@@ -605,7 +680,13 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         }
       },
@@ -884,6 +965,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "nullable" : {
@@ -897,6 +981,9 @@
                 "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
               } ]
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "plain" : {
@@ -906,6 +993,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "secret" : {
@@ -915,6 +1005,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "shape" : {
@@ -924,6 +1017,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "sku" : {
@@ -933,6 +1029,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "switch" : {
@@ -942,6 +1041,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "tagged" : {
@@ -951,6 +1053,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         },
         "timed" : {
@@ -960,6 +1065,9 @@
             "items" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
             }
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         }
       },
@@ -1189,6 +1297,9 @@
               },
               "required" : [ "name", "shape" ],
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1202,6 +1313,9 @@
               }, {
                 "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
               } ]
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1211,6 +1325,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1237,6 +1354,9 @@
               },
               "required" : [ "label", "token" ],
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1246,6 +1366,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1256,6 +1379,9 @@
             "additionalProperties" : {
               "type" : "string",
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1301,6 +1427,9 @@
                 "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
               } ],
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1353,6 +1482,9 @@
                 "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
               } ],
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1373,6 +1505,9 @@
               },
               "required" : [ "at" ],
               "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         }

@@ -18,6 +18,7 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
+import com.mongodb.client.model.Sorts
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -34,6 +35,9 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.EXPIRES_AT
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.HOLDS
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.HOLD_ATTEMPT
+import me.ahoo.wow.mongo.reservation.MongoReservationQueries.KEY_DIGEST
+import me.ahoo.wow.mongo.reservation.MongoReservationQueries.KEY_TEXT
+import me.ahoo.wow.mongo.reservation.MongoReservationQueries.NATURAL
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.PREFIX
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.VERSION
 import me.ahoo.wow.mongo.reservation.MongoReservationQueries.abandonPipeline
@@ -67,15 +71,16 @@ import kotlin.time.Duration
  * The [ReservationStore] on MongoDB (documentation/designs/01-programming-model.md §7): one collection
  * per aggregate type, `wow_reservation__<context>__<aggregate>` (the type is the unit of placement, so
  * its reservations follow its log's store), created with its format record on the type's first use. One
- * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key}, tenant_id, key, aggregate: {tenant_id, id},
- * expires_at, holds, version}`: the key is the `_id` (the system tenant is the empty string), its tenant and key also
- * plain fields, the shard key's; the owner is of the collection's type. A null `expires_at` marks a confirmed
- * reservation, `version` the owner's fact that last confirmed it; a pending one expires at that epoch millisecond and
- * is held by the attempts in `holds`, without a version. Every operation finds a reservation by its key, so the
- * collection has no index but the `_id`'s (and the shard key's when sharded). The layout is format [FORMAT].
+ * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key_digest}, tenant_id, key_digest,
+ * aggregate: {tenant_id, id}, expires_at, holds, version}`: the key, by its digest ([ReservationScope.digestOf]), is the
+ * `_id` (the system tenant is the empty string), its tenant and digest also plain fields, the shard key's; the owner is
+ * of the collection's type. A null `expires_at` marks a confirmed reservation, `version` the owner's fact that last
+ * confirmed it; a pending one expires at that epoch millisecond and is held by the attempts in `holds`, without a
+ * version. Every operation finds a reservation by its key, so the collection has no index but the `_id`'s (and the
+ * shard key's when sharded). The layout is format [FORMAT].
  *
  * **Sharded cluster**: with [MongoSharding.AUTO] on a mongos, each collection is sharded by
- * `(tenant_id, hashed key)`, as the snapshots are. Every write's filter names the `_id` and the shard key's two fields,
+ * `(tenant_id, hashed key_digest)`, as the snapshots are. Every write's filter names the `_id` and the shard key's two fields,
  * so it routes to the one shard a key lives on, and the `_id`'s uniqueness on that shard holds the key unique across the
  * cluster.
  *
@@ -136,8 +141,9 @@ class MongoReservationStore(
         val name = MongoNames.of(PREFIX, type.context, type.name)
         MongoFormat.claim(database, name, FORMAT, ddl)
         database.getCollection(name).also { collection ->
+            refuseKeysAsText(collection)
             if (sharded) {
-                // Sharded by tenant, then the key's hash, so the keys of a tenant spread over the shards.
+                // Sharded by tenant, then the hash of the key's digest, so the keys of a tenant spread over the shards.
                 MongoShards.shardReservations(client, database, collection)
             } else if (ddl.checks) {
                 MongoShards.checkReservations(database, collection)
@@ -145,9 +151,23 @@ class MongoReservationStore(
         }
     }
 
+    /**
+     * Refuses reservations a release candidate of Wow 10 wrote, in this format's number, with their keys as text: none
+     * is found by its digest, so a key held there would be given to another. The oldest document tells, the first in
+     * natural order, so the read costs the same however many there are.
+     */
+    private fun refuseKeysAsText(reservations: MongoCollection<Document>) {
+        val oldest = reservations.find().sort(Sorts.ascending(NATURAL)).first() ?: return
+        check(KEY_TEXT !in oldest || KEY_DIGEST in oldest) {
+            "${reservations.namespace.collectionName} holds reserved keys as text, as a release candidate of Wow 10 " +
+                "wrote them. This version finds a key by its digest, so a key held there would look free. What a " +
+                "release candidate stored is not carried over: start from an empty database."
+        }
+    }
+
     override suspend fun reserve(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
@@ -166,15 +186,16 @@ class MongoReservationStore(
                 val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
                 val taken = conditionalUpsert { upsert ->
                     reservations.findOneAndUpdate(
-                        Filters.and(keyFilter(scope, key), ownerFilter(owner)),
+                        Filters.and(keyFilter(scope, digest), ownerFilter(owner)),
                         take,
                         options.upsert(upsert),
-                    )?.let { reservationOf(scope, key, it) }
+                    )?.let { reservationOf(scope, digest, it) }
                 }
                 if (taken != null) {
                     return@mongo ReserveOutcome.Reserved(taken)
                 }
-                val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+                val holder = reservations.find(keyFilter(scope, digest)).first()
+                    ?.let { reservationOf(scope, digest, it) }
                 if (holder != null && holder.owner != owner) {
                     val outcome = if (holder.isLive(now)) {
                         ReserveOutcome.Held(holder)
@@ -190,7 +211,7 @@ class MongoReservationStore(
 
     override suspend fun takeOver(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
@@ -207,7 +228,7 @@ class MongoReservationStore(
             // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
             // (ignoring any extra fields a later version added to a hold).
             val stillExpired = Filters.and(
-                keyFilter(scope, key),
+                keyFilter(scope, digest),
                 ownerFilter(expired.owner),
                 Filters.eq(EXPIRES_AT, expiresAt),
                 knownHoldsFilter(expired.holds),
@@ -218,18 +239,18 @@ class MongoReservationStore(
                 stillExpired,
                 take,
                 FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-            )?.let { reservationOf(scope, key, it) }
+            )?.let { reservationOf(scope, digest, it) }
         }
     }
 
     override suspend fun abandon(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
     ): Boolean = dispatcher.mongo {
         val reservations = reservationsOf(scope.type)
-        val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
+        val ofOwner = Filters.and(keyFilter(scope, digest), ownerFilter(owner))
         // One update, so that no hold is added between the removal and the expiry: a pending reservation expires
         // when the latest of the holds left does; a confirmed one has no expiry, and one without holds goes next.
         val removed = reservations.updateOne(
@@ -245,13 +266,13 @@ class MongoReservationStore(
 
     override suspend fun confirm(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
     ): ConfirmOutcome {
         requireOwnType(scope, owner)
-        return coalescer.confirm(scope, key, owner, version) {
-            confirmNow(scope, key, owner, version)
+        return coalescer.confirm(scope, digest, owner, version) {
+            confirmNow(scope, digest, owner, version)
         }
     }
 
@@ -267,7 +288,7 @@ class MongoReservationStore(
      */
     private suspend fun confirmNow(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
     ): ConfirmOutcome = dispatcher.mongo {
@@ -280,11 +301,11 @@ class MongoReservationStore(
                 retryBackoff(retry)
             }
             val now = clock.millis()
-            val needsConfirm = needsConfirmFilter(scope, key, owner, version, now)
+            val needsConfirm = needsConfirmFilter(scope, digest, owner, version, now)
             if (reservations.findOneAndUpdate(needsConfirm, confirm, noUpsert) != null) {
                 return@mongo ConfirmOutcome.Confirmed
             }
-            val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+            val holder = reservations.find(keyFilter(scope, digest)).first()?.let { reservationOf(scope, digest, it) }
             if (holder != null) {
                 if (holder.alreadyConfirmed(owner, version)) {
                     return@mongo ConfirmOutcome.Confirmed
@@ -296,7 +317,7 @@ class MongoReservationStore(
                 return@repeat
             }
             val confirmable =
-                Filters.and(keyFilter(scope, key), Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)))
+                Filters.and(keyFilter(scope, digest), Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)))
             val inserted = conditionalUpsert { upsert ->
                 val options = FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
                 reservations.findOneAndUpdate(confirmable, confirm, options)
@@ -305,18 +326,23 @@ class MongoReservationStore(
                 return@mongo ConfirmOutcome.Confirmed
             }
         }
-        error("Confirming $key in $scope for $owner kept racing other writers.")
+        error("Confirming a key in $scope for $owner kept racing other writers.")
     }
 
-    override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
-        coalescer.release(scope, key, owner, version) {
-            releaseNow(scope, key, owner, version)
+    override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
+        coalescer.release(scope, digest, owner, version) {
+            releaseNow(scope, digest, owner, version)
         }
 
-    private suspend fun releaseNow(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
+    private suspend fun releaseNow(
+        scope: ReservationScope,
+        digest: String,
+        owner: AggregateRef,
+        version: Int,
+    ): Boolean =
         dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
-            val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
+            val ofOwner = Filters.and(keyFilter(scope, digest), ownerFilter(owner))
             // The owner's reservation pending, or confirmed at the version or below, that this release gives something
             // up of: its confirmation, or a hold of an attempt at the version or before.
             val releasable = Filters.and(
@@ -331,19 +357,19 @@ class MongoReservationStore(
             released
         }
 
-    override suspend fun find(scope: ReservationScope, key: String): Reservation? = dispatcher.mongo {
+    override suspend fun find(scope: ReservationScope, digest: String): Reservation? = dispatcher.mongo {
         reservationsOf(scope.type).find(
             Filters.and(
-                keyFilter(scope, key),
+                keyFilter(scope, digest),
                 Filters.or(Filters.eq(EXPIRES_AT, null), Filters.gt(EXPIRES_AT, clock.millis())),
             ),
-        ).first()?.let { reservationOf(scope, key, it) }
+        ).first()?.let { reservationOf(scope, digest, it) }
     }
 
-    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = dispatcher.mongo {
+    override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup = dispatcher.mongo {
         val now = clock.millis()
-        val held = reservationsOf(scope.type).find(keyFilter(scope, key)).first()
-            ?.let { reservationOf(scope, key, it) }
+        val held = reservationsOf(scope.type).find(keyFilter(scope, digest)).first()
+            ?.let { reservationOf(scope, digest, it) }
             ?: return@mongo ReservationLookup.Absent
         if (held.isLive(now)) ReservationLookup.Live(held) else ReservationLookup.Expired(held)
     }

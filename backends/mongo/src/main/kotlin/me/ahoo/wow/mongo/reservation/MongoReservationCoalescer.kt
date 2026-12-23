@@ -31,7 +31,7 @@ import java.util.concurrent.ThreadLocalRandom
 internal class MongoReservationCoalescer {
     private data class OperationKey(
         val scope: ReservationScope,
-        val key: String,
+        val digest: String,
         val owner: AggregateRef,
         val version: Int,
     )
@@ -45,12 +45,12 @@ internal class MongoReservationCoalescer {
 
     suspend fun confirm(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
         execute: suspend () -> ConfirmOutcome,
     ): ConfirmOutcome {
-        val opKey = OperationKey(scope, key, owner, version)
+        val opKey = OperationKey(scope, digest, owner, version)
         while (true) {
             inFlightConfirms[opKey]?.let { existing ->
                 onCoalesced()
@@ -83,12 +83,12 @@ internal class MongoReservationCoalescer {
 
     suspend fun release(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         version: Int,
         execute: suspend () -> Boolean,
     ): Boolean {
-        val opKey = OperationKey(scope, key, owner, version)
+        val opKey = OperationKey(scope, digest, owner, version)
         while (true) {
             inFlightReleases[opKey]?.let { existing ->
                 // Coalesce with the concurrent release; at most one caller reports true for the same release.

@@ -34,9 +34,9 @@ import tools.jackson.databind.JsonNode
  * modules are fixed, so the wire form does not depend on what a host brings.
  *
  * - **Value**: `{"format":1,"kind":"state-event","id":…,"type":…,"payload":{…},"transport":{…}}`; `transport` is
- *   null when there is none, and holds the `wait` context and the `trace` only, in the one form of a transport
- *   ([me.ahoo.wow.spi.log.TransportCodec]): the reservations of a log entry stay in the
- *   context.
+ *   null when there is none, and holds the `wait` context and the `trace`, in the one form of a transport
+ *   ([me.ahoo.wow.spi.log.TransportCodec]). The keys a commit reserved and released are no part of a message: they
+ *   stay in the context's log ([me.ahoo.wow.spi.log.EventStreamRecord.keyChanges]).
  * - **Reading**: unknown fields are ignored at every level, and a hop's stage this version does not know reads as
  *   [me.ahoo.wow.api.result.Stage.UNKNOWN] ([WowJson.readerBuilder]), so this version reads what the next minor one
  *   writes; a format other than [Envelope.FORMAT], or a kind this version does not know, is refused with an
@@ -67,7 +67,7 @@ object EnvelopeCodec {
             id = envelope.id,
             type = envelope.type,
             payload = envelope.payload,
-            transport = envelope.transport?.let(::delivered),
+            transport = envelope.transport,
         ),
     )
 
@@ -160,7 +160,7 @@ object EnvelopeCodec {
                 id = record.id,
                 type = type,
                 payload = wireOf(record),
-                transport = record.transport?.let(::delivered),
+                transport = record.transport,
             ),
         )
         val headers = mapOf(
@@ -263,9 +263,6 @@ object EnvelopeCodec {
         val payload: StateEventWire,
         val transport: Transport? = null,
     )
-
-    /** What of [transport] a message carries: the wait context and the trace, never a log entry's reservations. */
-    private fun delivered(transport: Transport): Transport = Transport(wait = transport.wait, trace = transport.trace)
 
     private data class StateEventWire(
         val ref: AggregateRef,
