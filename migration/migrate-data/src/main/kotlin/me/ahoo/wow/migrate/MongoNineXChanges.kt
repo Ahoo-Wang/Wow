@@ -82,18 +82,18 @@ private fun textOf(value: Any?, field: String, subject: String): String = when (
 }
 
 /**
- * Every stream but those of the [excluded] ids, each as [NineXStream.parse] reads it: an id that is no text, or none at
- * all, is the empty one, and one mongosh made is its hexadecimal text.
+ * Every document but those whose aggregate id, at [field], is one of the [excluded], each as [NineXStream.parse] reads
+ * it: an id that is no text, or none at all, is the empty one, and one mongosh made is its hexadecimal text.
  */
-internal fun butOf(excluded: Set<String>): Bson {
+internal fun butOf(excluded: Set<String>, field: String = AGGREGATE_ID): Bson {
     val ids = excluded + excluded.filter(ObjectId::isValid).map(::ObjectId)
     return when {
         excluded.isEmpty() -> Filters.empty()
         "" in excluded -> Filters.and(
-            Filters.or(Filters.gt(AGGREGATE_ID, ""), Filters.type(AGGREGATE_ID, BsonType.OBJECT_ID)),
-            Filters.nin(AGGREGATE_ID, ids),
+            Filters.or(Filters.gt(field, ""), Filters.type(field, BsonType.OBJECT_ID)),
+            Filters.nin(field, ids),
         )
-        else -> Filters.nin(AGGREGATE_ID, ids)
+        else -> Filters.nin(field, ids)
     }
 }
 

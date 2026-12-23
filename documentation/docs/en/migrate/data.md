@@ -244,7 +244,8 @@ Otherwise it compares in full, and says why, `<aggregate> is compared in full ag
 - the last comparison ran with an earlier version, which recorded no position to compare again from;
 - the map, a Manifest, the classpath (the V10 models), the sample, the time zone or the tool changed since the last comparison;
 - more than 1000 instances differed or failed, too many to record, or one failed whose id holds `\u0000`, which the checkpoints in a PostgreSQL target cannot hold;
-- the 9.x store has no commit-time index to read what 9.x committed since. The tail creates it.
+- the 9.x store has no commit-time index to read what 9.x committed since. The tail creates it;
+- a 9.x snapshot taken since then does not read. One of an instance the map excludes is not read.
 
 `compare --restart` compares in full whatever was recorded. **`compare` is still required before switching traffic**: comparing again makes it short, and its result is the one to sign off.
 

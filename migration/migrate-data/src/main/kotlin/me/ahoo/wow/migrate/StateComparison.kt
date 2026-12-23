@@ -544,17 +544,16 @@ internal class StateComparison(
     }
 
     /**
-     * The aggregate ids of [aggregate]'s 9.x snapshots taken at or after [from]: the ids alone, each page's snapshots
-     * let go once read, and read again by id when compared ([comparedAgain], #9851).
+     * The aggregate ids of [aggregate]'s 9.x snapshots taken at or after [from], but those the map excludes: the ids
+     * alone, each page's snapshots let go once read, and read again by id when compared ([comparedAgain], #9851).
      */
     private suspend fun takenSince(aggregate: NineXAggregate, from: Long): Set<String> {
         val taken = LinkedHashSet<String>()
+        val excluded = plan.excludedIds(aggregate)
         var after: String? = null
         while (true) {
-            val page = blocking { snapshots.takenSince(aggregate, from, after, options.pageSize) }
-            if (page.isEmpty()) {
-                return taken
-            }
+            val page = blocking { snapshots.takenSince(aggregate, from, after, options.pageSize, excluded) }
+            if (page.isEmpty()) return taken
             page.forEach { taken += it.aggregateId.id }
             after = page.last().aggregateId.id
         }

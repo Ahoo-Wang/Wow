@@ -186,14 +186,42 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
 
         val read = nineXSnapshots
         nineXSnapshots = object : NineXSnapshotSource by read {
-            override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
-                throw MigrationException("9.x snapshot ${NineXExample.CART_ID} has no version.")
+            override fun takenSince(
+                aggregate: NineXAggregate,
+                from: Long,
+                after: String?,
+                limit: Int,
+                excluded: Set<String>,
+            ) = throw MigrationException("9.x snapshot ${NineXExample.CART_ID} has no version.")
         }
         run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().contains(
             "example-service.cart is compared in full again: a 9.x snapshot taken since does not read: 9.x snapshot " +
                 "${NineXExample.CART_ID} has no version.",
         )
+    }
+
+    @Test
+    fun `a comparison again reads no snapshot of an instance the map excludes`() {
+        val orphan = NineXExample.resource("cart-snapshot.json").replace(NineXExample.CART_ID, ORPHAN)
+        nineXSnapshots = UnreadableSnapshot(
+            // Without a time it was taken at, which every comparison again reads.
+            InMemoryNineXSnapshotSource(
+                NineXExample.snapshots() + NineXSnapshot.parse(orphan).copy(snapshotTime = null),
+                source,
+            ),
+            ORPHAN,
+        )
+        val excluding = NineXExample.MAP_TEXT.replaceFirst(
+            "{",
+            """{ "excluded": [{ "aggregate": "$CART", "stream": "$ORPHAN", "reason": "Broken" }],""",
+        )
+        val config = config(excluding).toString()
+        listOf("import", "compare", "compare").forEach { command ->
+            output.reset()
+            run(command, "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        }
+        printed.assert().contains("example-service.cart compared again: ").doesNotContain("compared in full")
     }
 
     /** The cart [NOT_REBUILT], whose last event removes `[null]`, a shape the V10 model refuses, with its snapshot. */
@@ -294,8 +322,13 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
         override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? =
             snapshots.snapshot(aggregate, id)?.also(::read)
 
-        override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int) =
-            snapshots.takenSince(aggregate, from, after, limit).onEach(::read)
+        override fun takenSince(
+            aggregate: NineXAggregate,
+            from: Long,
+            after: String?,
+            limit: Int,
+            excluded: Set<String>,
+        ) = snapshots.takenSince(aggregate, from, after, limit, excluded).onEach(::read)
 
         private fun read(snapshot: NineXSnapshot) {
             if (snapshot.aggregateId.id == id) {

@@ -58,9 +58,9 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
  * - **Keys it cannot read**: an entry whose changed keys this version cannot read parks its aggregate here, at once and
  *   alone, as an entry it cannot decode does; no other subscription reads them, so none is held back.
- * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
- *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
- *   committed, takes it over.
+ * - **Expiry**: a pending reservation that no entry carries is never confirmed: the attempt crashed before appending,
+ *   or committed without the key, which its decision released again, and crashed before giving it up. It expires in the
+ *   store, and the next reservation of the key, finding that its request did not commit with the key, takes it over.
  */
 @InternalWowApi
 class ReservationSubscription(

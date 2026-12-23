@@ -148,7 +148,10 @@ class KeyReservations(
         return null
     }
 
-    /** Gives up [owner]'s [attempt] on the key of [digest]: its events are surely not appended. */
+    /**
+     * Gives up [owner]'s [attempt] on the key of [digest]: surely not appended, or committed without the key, which it
+     * released again.
+     */
     suspend fun abandon(scope: ReservationScope, digest: String, owner: AggregateRef, attempt: ReservationAttempt) {
         store.abandon(scope, digest, owner, attempt)
     }

@@ -99,10 +99,12 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             return@withLock false
         }
         val left = held.holds.without(attempt)
-        if (left.isEmpty() && !held.confirmed) {
-            reservations.remove(id(scope, digest))
-        } else {
-            reservations[id(scope, digest)] = held.copyWith(holds = left)
+        when {
+            held.confirmed -> reservations[id(scope, digest)] = held.copyWith(holds = left)
+            left.isEmpty() -> reservations.remove(id(scope, digest))
+            // The hold given up keeps the key no longer: it expires as the holds left do.
+            else ->
+                reservations[id(scope, digest)] = held.copyWith(expiresAt = left.maxOf { it.expiresAt }, holds = left)
         }
         true
     }

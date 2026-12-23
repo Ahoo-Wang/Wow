@@ -71,10 +71,12 @@ internal class AttemptScope(
     var readsAfterAppend = false
         private set
     private var results: MutableMap<String, Any>? = null
-    private var reserved: MutableList<ReservationKey>? = null
+
+    /** The keys this attempt reserved, each with whether it still claims it: not once it released it again. */
+    private var reserved: MutableMap<ReservationKey, Boolean>? = null
     private var released: MutableList<ReservationKey>? = null
 
-    /** The keys this attempt released ([release]), in the order it released them. */
+    /** The keys this attempt releases ([release]), in the order it released them: none of those it reserved. */
     val releasedKeys: List<ReservationKey> get() = released.orEmpty()
     private var attempt: ReservationAttempt? = null
 
@@ -122,19 +124,25 @@ internal class AttemptScope(
     fun transport(trace: Map<String, String>): Transport? =
         if (wait == null && trace.isEmpty()) null else Transport(wait, trace)
 
-    /** The keys this attempt reserved, each confirmed for its commit, and released: its stream's; null when neither. */
-    fun keyChanges(): KeyChanges? =
-        if (reserved == null && released == null) {
+    /**
+     * The keys this attempt claims, each confirmed for its commit, and those it releases: its stream's; null when there
+     * is neither. A key it reserved and released again is neither: the commit leaves it as it was.
+     */
+    fun keyChanges(): KeyChanges? {
+        val claimed = reserved?.filterValues { it }?.keys.orEmpty()
+        return if (claimed.isEmpty() && releasedKeys.isEmpty()) {
             null
         } else {
-            KeyChanges.of(reserved?.toList().orEmpty(), released?.toList().orEmpty())
+            KeyChanges.of(claimed.toList(), releasedKeys.toList())
         }
+    }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
-        if (reserved?.contains(reservation) == true) {
+        // Reserved by this attempt already, released since or not: its hold stands, and the decision claims the key.
+        if (reserved?.replace(reservation, true) != null) {
             return true
         }
         // The aggregate owns the key, field by field, within its context and tenant. The
@@ -149,10 +157,19 @@ internal class AttemptScope(
         // Every fact that claims a key confirms it at its own version, one the owner already holds confirmed too: a
         // release by an older fact of the owner whose fast path failed (A→B→A), which the reservation subscription
         // replays, then never frees the key this fact holds.
-        (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
-        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended.
+        (reserved ?: LinkedHashMap<ReservationKey, Boolean>().also { reserved = it })[reservation] = true
+        // A release this decision made of the key before is taken back: it claims the key now.
+        released?.remove(reservation)
+        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended, or when
+        // the decision released the key again.
         onAppendFailure { keys.abandon(scope, reservation.digest, owner, attempt) }
-        onCommitted { keys.confirm(scope, reservation.digest, owner, committed) }
+        onCommitted {
+            if (reserved?.get(reservation) == true) {
+                keys.confirm(scope, reservation.digest, owner, committed)
+            } else {
+                keys.abandon(scope, reservation.digest, owner, attempt)
+            }
+        }
         return true
     }
 
@@ -160,11 +177,15 @@ internal class AttemptScope(
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
-        if (released?.contains(reservation) == true) {
+        // A key this decision reserved is not released but left as it was before it: only the attempt's own hold goes,
+        // so a key first taken here is free again, and one the aggregate holds by an earlier fact, confirmed or still
+        // pending, stays that fact's. A rename whose two keys are one never frees the key it still claims (#10398).
+        if (reserved?.replace(reservation, false) != null || released?.contains(reservation) == true) {
             return
         }
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
-        onCommitted { keys.release(scope, reservation.digest, command.ref, committed) }
+        // Not when the decision reserved the key after this call.
+        onCommitted { if (reservation in releasedKeys) keys.release(scope, reservation.digest, command.ref, committed) }
     }
 
     /** Where a key this attempt names is unique, in which its text is digested: it goes no further than this attempt. */
