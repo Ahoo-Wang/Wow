@@ -182,7 +182,15 @@ class UnwrappedPlacesTest {
             lost(UpDerived("s", note), "note"),
             lost(UpDerivedReadOnly("s", note), "note"),
             lost(UpDerivedIgnored("s", note), "note"),
+            lost(UpPassedHeard("s", UpHeard("t"), home), "heard"),
             lostDeclared(UpWriteOnlyParameter("s", note), "note"),
+            Row(
+                member(UpWriteOnlyOwnReader::class.java, "home"),
+                listOf(UpWriteOnlyOwnReader("s", home)),
+                stored = false,
+                command = false,
+                declared = listOf(UpWriteOnlyOwnReader::class.java.name),
+            ),
         )
 
         private fun lostByKind(): List<Row> = listOf(
@@ -235,6 +243,7 @@ class UnwrappedPlacesTest {
             kept(UpGetter("s", home)),
             kept(UpVar("s").also { it.note = note }),
             kept(UpOptionalParameter("s", note)),
+            kept(UpOptionalWithCompanion("s", note)),
             kept(UpDerivedWritten("s", note)),
             kept(UpPassedElsewhere("s", home)),
             kept(UpBuilt("s", home)),

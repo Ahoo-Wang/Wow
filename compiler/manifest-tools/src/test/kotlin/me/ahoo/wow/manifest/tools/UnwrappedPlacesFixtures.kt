@@ -448,3 +448,26 @@ data class UpWriteOnlyGetter(
     val sku: String,
     @get:JsonUnwrapped @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val home: UpHome,
 )
+
+/** Holds a static companion field beside its settable properties; still reads back cleanly. */
+data class UpOptionalWithCompanion(val sku: String, @param:JsonUnwrapped val note: UpNote) {
+    companion object {
+        const val TAG: String = "v1"
+    }
+}
+
+/** A non-property parameter whose type has a class-level unwrapping reader (not a bean deserializer). */
+class UpPassedHeard(val sku: String, @param:JsonUnwrapped heard: UpHeard, @JsonUnwrapped val home: UpHome) {
+    private val kept = heard.text
+
+    fun kept() = kept
+}
+
+/** A write-only member whose own deserializer reads under its name; refused on states and events. */
+data class UpWriteOnlyOwnReader(
+    val sku: String,
+    @JsonUnwrapped
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonDeserialize(using = UpHomeReader::class)
+    val home: UpHome,
+)
