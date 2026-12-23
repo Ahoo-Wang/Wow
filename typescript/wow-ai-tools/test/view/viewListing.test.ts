@@ -42,14 +42,6 @@ const saved = (id: string, definitionId = 'orders'): ViewInstance => ({
   config: recordConfig(),
 });
 
-const allowed: ViewPermissions = {
-  createPersonal: true,
-  createShared: true,
-  editSystem: false,
-  reorder: true,
-  setDefault: true,
-};
-
 async function setup({
   more = [],
   broken = [],
@@ -240,8 +232,7 @@ describe('catalog_discover, scope views', () => {
     // A host's store may know the permissions of its own definitions alone.
     const run = await setup({
       permissions: id => {
-        if (id !== 'orders') throw new Error(`No permissions of ${id}.`);
-        return { ...allowed };
+        throw new Error(`No permissions of ${id}.`);
       },
     });
     const out = await run('catalog_discover', { ...VIEWS, definitionId: 'x' });
