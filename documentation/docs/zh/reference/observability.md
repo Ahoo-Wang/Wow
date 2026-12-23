@@ -44,9 +44,9 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | 指标 | 类型 | 标签 | 度量 |
 | --- | --- | --- | --- |
 | `wow.subscription.lag` | Timer | `wow.group`, `wow.incarnation`, `wow.subscription` | 从提交到订阅处理它 |
-| `wow.subscription.position` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 订阅已处理到的日志位置 |
+| `wow.subscription.position` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 订阅在其日志或主题中已处理到的位置 |
 | `wow.subscription.backlog` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 分区中该位置之后的条目 |
-| `wow.subscription.progress` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 该位置与日志头的比值，0 到 1：重建的进度 |
+| `wow.subscription.progress` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 该位置与分区头部的比值，0 到 1：重建的进度 |
 | `wow.subscription.stalled` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 订阅在该分区中最早的一次尝试已运行的秒数，达到它的 stalled-after（[默认 1 分钟](./configuration#wow-subscription)）及以上时才计，否则为 0（命令接入与其他上下文主题的订阅只在停滞时才有）：分区的检查点在等它 |
 | `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 订阅当前停放的聚合，最多计到 `wow.node.max-parked`（10,000） |
 | `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 被停放的条目（`wow.kind=parked`），以及自动重试已用尽的条目（`wow.kind=exhausted`） |
