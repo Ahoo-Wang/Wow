@@ -105,7 +105,7 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 浮点列可能持有 `NaN` 或无穷大，它们不是答复能携带的数字。返回这种值的查询，无论它在记录、`terms` 分组、指标还是游标的位置里，都以 `500 wow.query.failed` 失败，而不是答成 `null`。只读到而不返回它的查询照常答复，答复里没有任何说明：
 
-- 在 ClickHouse 上，计算结果是这种值的，就没有值，与[超出双精度范围的值](../reference/query-language#search-and-expressions)一样；它的 `histogram` 键是 `null`。对持有这种值的列求 `stddev` 和 `variance`，得到 0。无论在过滤还是 `having` 里，大小比较都不匹配 `NaN`；`min`、`max` 和 `percentile` 可能略过它。
+- 在 ClickHouse 上，计算结果是这种值的，就没有值，与[超出双精度范围的值](../reference/query-language#search-and-expressions)一样。这种值无论是存储的还是计算出的，`histogram` 键都是 `null`。对持有这种值的列求 `stddev` 和 `variance`，得到 0。无论在过滤还是 `having` 里，大小比较都不匹配 `NaN`；`min`、`max` 和 `percentile` 可能略过它。
 - 在 PostgreSQL 上，`NaN` 无论是存储的还是计算出的，在过滤、`having`、`min`、`max` 和 `percentile` 里都排在所有数字之上。`NaN` 或无穷大的 `histogram` 键仍是这种值，查询因此失败。
 
 要提供这样的行，就通过一个把该值变成 `NULL` 的视图来读，在 ClickHouse 上是 `ifNotFinite(ratio, NULL) AS ratio`，并把该列声明为 `"nullable": true`。
