@@ -238,7 +238,7 @@ describe('metric readers and field-kind awareness (#9149, #9152)', () => {
     expect(withKinds(row, 'firstNum')).toBe(BIG_DEC_DOUBLE);
     expect(withKinds(row, 'anyStr')).toBe(UNMEASURED);
 
-    const withArray = rowReader({ groups: [], metrics }, [...numeric]);
+    const withArray = rowReader({ metrics }, [...numeric]);
     expect(withArray(row, 'lastNum')).toBe(BIG_DOUBLE);
     expect(rowReader({ metrics }, numeric)(row, 'firstNum')).toBe(
       BIG_DEC_DOUBLE,

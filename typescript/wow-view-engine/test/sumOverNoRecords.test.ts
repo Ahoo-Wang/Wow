@@ -31,7 +31,6 @@ import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
   compileAnalysis,
-  compileAnalysisTotals,
   projectAnalysis,
   type AnalysisGroup,
   type AnalysisMetric,
@@ -42,7 +41,8 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { analysisCellValue } from '../src/analysis/chartRows.js';
-import { memorySource } from '../src/testing.js';
+import { compileAnalysisTotals } from '../src/analysis/compile.js';
+import { memorySource } from '../src/testing/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const at = (month: number) => Date.UTC(2026, month - 1, 15);
