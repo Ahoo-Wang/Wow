@@ -227,7 +227,7 @@ class WowCoCacheAutoConfiguration {
          * How long the written states live: `wow.cocache.ttl`, as Spring reads a duration (`10m`, `PT10M`), else
          * [WowCoCacheProperties]' default.
          */
-        internal fun ttlOf(environment: Environment): Duration? {
+        internal fun ttlOf(environment: Environment): Duration {
             val value = environment.getProperty(WowCoCacheProperties.TTL)?.takeIf { it.isNotBlank() }
                 ?: return WowCoCacheProperties().ttl
             val ttl = runCatching { DurationFormatterUtils.detectAndParse(value.trim()) }.getOrNull()
@@ -256,7 +256,7 @@ class WowCoCacheAutoConfiguration {
          */
         internal fun sinksOf(
             publish: List<String>,
-            ttl: Duration?,
+            ttl: Duration,
             manifest: Manifest,
             views: Map<AggregateType, Class<*>>,
             caches: StateViewCaches,
@@ -274,7 +274,7 @@ class WowCoCacheAutoConfiguration {
 
         internal fun sinksByTypeOf(
             publish: List<String>,
-            ttl: Duration?,
+            ttl: Duration,
             manifest: Manifest,
             views: Map<AggregateType, Class<*>>,
             caches: StateViewCaches,
@@ -346,7 +346,7 @@ class WowCoCacheAutoConfiguration {
         internal fun <V : Any> sinkOf(
             type: AggregateType,
             viewType: Class<V>,
-            ttl: Duration?,
+            ttl: Duration,
             caches: StateViewCaches,
             masks: StateMasks,
             schemaFingerprint: String? = null,
