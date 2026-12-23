@@ -15,10 +15,12 @@ package me.ahoo.wow.cocache
 
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import me.ahoo.cocache.api.SuspendingVersionedCache
 import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.clock.ManualClock
 import me.ahoo.cocache.core.memory.InMemoryBackend
+import me.ahoo.cocache.core.policy.ReadFailureMode
 import me.ahoo.cocache.test.HookedBackend
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.cocache.api.StateKey
@@ -27,6 +29,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.sink.CommitMark
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import java.time.Duration
 
 /** The commits the shared cache of a type names, one for each partition of the log (#10449). */
@@ -84,6 +87,27 @@ class StateViewMarksTest {
             assertThrows<StorageUnavailableException> { runBlocking { sink.marks(listOf(0)) } }
                 .message.assert().contains("commit:0", "wow.shop.order")
             assertThrows<StorageUnavailableException> { runBlocking { sink.marks(listOf(1)) } }
+        }
+    }
+
+    /** Under `read-failure: throw`, CoCache throws where it otherwise asks the loader. */
+    @Test
+    fun `a cache lost between the two reads of a mark should be one that cannot be read, whatever read-failure says`() {
+        listOf(ReadFailureMode.DEGRADE, ReadFailureMode.THROW).forEach { mode ->
+            val down = HookedBackend(InMemoryBackend())
+            CacheRuntime.builder().backend(down).build().use { runtime ->
+                val spec = StateViewCaches.rawSpecOf(ORDER) { mockk() }.toBuilder().policy { readFailure = mode }.build()
+                val cache = runtime.create(spec)
+
+                @Suppress("UNCHECKED_CAST")
+                val marks = StateViewMarks(
+                    cache.suspending() as SuspendingVersionedCache<MarkKey, JsonNode>,
+                    checkNotNull(runtime.admin(cache.name)),
+                )
+                runBlocking { marks.put(markAt(5)) }
+                down.afterRead = { _, read -> read.also { down.failReads = true } }
+                assertThrows<StorageUnavailableException> { runBlocking { marks.of(listOf(0)) } }
+            }
         }
     }
 

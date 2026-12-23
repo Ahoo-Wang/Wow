@@ -14,7 +14,11 @@
 package me.ahoo.wow.cocache
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import me.ahoo.cocache.api.CacheReadException
 import me.ahoo.cocache.api.SuspendingVersionedCache
 import me.ahoo.cocache.api.Versioned
 import me.ahoo.cocache.core.CacheAdmin
@@ -49,10 +53,12 @@ internal class StateViewMarks(
     private val cache: SuspendingVersionedCache<MarkKey, JsonNode>,
     private val admin: CacheAdmin,
 ) {
-    /** What clears the type, in Redis and in the nodes that read it. */
+    /** What clears the type, in Redis and in the nodes that read it; and what keeps two logs apart on one Redis. */
     val remedy: String
-        get() = "Delete the keys ${admin.keyspace.storagePrefix}* in Redis, then clear the local copies on every node " +
-            "that reads the cache: restart it, or call DELETE /actuator/cocache/${admin.name} on it."
+        get() = "After a restore, delete the keys ${admin.keyspace.storagePrefix}* in Redis, then clear the local " +
+            "copies on every node that reads the cache: restart it, or call DELETE /actuator/cocache/${admin.name} " +
+            "on it. Where another deployment with a log of its own writes under the same keys, give each deployment " +
+            "and its readers a cocache.key-prefix of its own."
 
     /** Names [mark] as the last commit of its partition, unless a later one is named. */
     suspend fun put(mark: CommitMark) {
@@ -61,7 +67,8 @@ internal class StateViewMarks(
 
     /** The marks of [partitions], those that have one, as the shared cache holds them. */
     suspend fun of(partitions: Collection<Int>): Map<Int, CommitMark> =
-        partitions.mapNotNull { partition -> markOf(MarkKey(partition)) }.associateBy { it.position.partition }
+        coroutineScope { partitions.map { partition -> async { markOf(MarkKey(partition)) } }.awaitAll() }
+            .filterNotNull().associateBy { it.position.partition }
 
     /**
      * The mark under [key]. Whether there is one is asked of the shared cache itself, never of a read through the
@@ -70,17 +77,25 @@ internal class StateViewMarks(
     private suspend fun markOf(key: MarkKey): CommitMark? {
         val held = withContext(Dispatchers.IO) { admin.inspect(key.text) }.remote
         return when (held.state) {
-            RemoteState.VALUE -> cache.getVersioned(key)?.let { markOf(key, it) } ?: throw unreadable(key, "it is gone")
+            RemoteState.VALUE -> markOf(key, read(key)) ?: throw unreadable(key, "this version does not know its form")
             RemoteState.MISS, RemoteState.ABSENT, RemoteState.LEASED -> null
             else -> throw unreadable(key, held.error)
         }
     }
 
+    /** What the cache holds under [key], which it held a moment ago. */
+    private suspend fun read(key: MarkKey): Versioned<JsonNode> = try {
+        cache.getVersioned(key) ?: throw unreadable(key, "it is gone")
+    } catch (failed: CacheReadException) {
+        throw unreadable(key, failed.message, failed)
+    }
+
     override fun toString(): String = "StateViewMarks(${admin.name})"
 
-    private fun unreadable(key: MarkKey, reason: String?) = StorageUnavailableException(
+    private fun unreadable(key: MarkKey, reason: String?, cause: Throwable? = null) = StorageUnavailableException(
         "The entry ${key.text} of the cache ${admin.name}, which names the last commit written to it, cannot be " +
             "read: $reason.",
+        cause,
     )
 
     companion object {
