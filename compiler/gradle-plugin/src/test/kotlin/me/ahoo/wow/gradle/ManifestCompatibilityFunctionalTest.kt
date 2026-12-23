@@ -409,7 +409,8 @@ class ManifestCompatibilityFunctionalTest {
         )
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        baseline.readText().assert().doesNotContain("\"shop.order.OrderPlaced\" : {")
+        baseline.readText().substringAfter("\"eventTombstones\"").substringBefore("\"storedCommands\"").assert()
+            .contains("OrderCancelled").doesNotContain("OrderPlaced")
 
         // Release 4.0.0 (#8482): adding a required field to scheduled CancelOrder -> UNREADABLE even on a new major!
         build.writeText(build.readText().replace("""version = "3.0.0"""", """version = "4.0.0""""))
