@@ -25,31 +25,51 @@ import type {
 const DEFAULT_EVENT_LOG_PAGE = 1;
 const DEFAULT_EVENT_LOG_SIZE = 20;
 
-function normalizeStringList(
-  value: string | readonly string[] | undefined,
-): string[] {
-  if (value === undefined) return [];
-  const raw = typeof value === 'string' ? [value] : value;
-  const unique = new Set<string>();
-  for (const item of raw) {
-    const trimmed = item.trim();
-    if (trimmed) unique.add(trimmed);
+/**
+ * `value` without the spaces around it. A blank is refused rather than left
+ * out: the query would ask for more than its caller meant.
+ */
+function requireText(name: string, value: string): string {
+  const text = value.trim();
+  if (text === '') {
+    throw new TypeError(
+      `${name} cannot be blank: for no condition give none, nor a default.`,
+    );
   }
-  return [...unique];
+  return text;
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
+/** The distinct texts of a list that is given, which is never empty. */
+function requireTexts(name: string, values: readonly string[]): string[] {
+  if (values.length === 0) {
+    throw new TypeError(
+      `${name} cannot be empty: for no condition give none, nor a default.`,
+    );
+  }
+  return [...new Set(values.map(value => requireText(name, value)))];
+}
+
+function requireTime(name: string, value: number): void {
+  if (!Number.isFinite(value)) {
+    throw new TypeError(
+      `${name} must be finite: for no bound give none, nor a default.`,
+    );
+  }
 }
 
 /**
  * Parameters for building a paged aggregate event-log query against
  * `POST /{context}/{aggregate}/events/query`.
+ *
+ * A condition that is `undefined` is not given, and the query asks without
+ * it. One that is given but says nothing is refused with a `TypeError`: a
+ * blank id or name, an empty list, a time that is not finite.
  */
 export interface AggregateEventLogQueryParams {
-  /** Target aggregate identifier (`aggregate-id` filter). */
+  /**
+   * Target aggregate identifier (`aggregate-id` filter). Not given, the query
+   * reads the commits of every aggregate of the type the caller may read.
+   */
   readonly aggregateId?: string;
   /** Commit ordering: `'desc'` (newest first, default) or `'asc'` (chronological). */
   readonly direction?: SortDirection;
@@ -78,31 +98,46 @@ export interface AggregateEventLogQueryParams {
  * and sorting by `commitTime` then `version`.
  *
  * @param params - Event-log filter, sort, and pagination parameters
+ * @throws TypeError when an id or a name is blank, a list is empty or a time
+ *   is not finite
  */
 export function buildAggregateEventLogQuery(
   params: AggregateEventLogQueryParams = {},
 ): PagedQuery<EventStreamField> {
   const operands: FilterExpression<EventStreamField>[] = [];
-  const aggregateId = params.aggregateId?.trim();
-  if (aggregateId) {
-    operands.push({ op: 'aggregate-id', value: aggregateId });
+  if (params.aggregateId !== undefined) {
+    operands.push({
+      op: 'aggregate-id',
+      value: requireText('aggregateId', params.aggregateId),
+    });
   }
-  const eventNames = normalizeStringList(params.eventNames);
-  if (eventNames.length > 0) {
+  if (params.eventNames !== undefined) {
     operands.push({
       op: 'element-match',
       field: 'events',
-      predicate: { op: 'in', field: 'name', values: eventNames },
+      predicate: {
+        op: 'in',
+        field: 'name',
+        values: requireTexts('eventNames', params.eventNames),
+      },
     });
   }
-  const operatorIds = normalizeStringList(params.operatorIds);
-  if (operatorIds.length === 1) {
-    operands.push({ op: 'eq', field: 'operator.id', value: operatorIds[0]! });
-  } else if (operatorIds.length > 1) {
-    operands.push({ op: 'in', field: 'operator.id', values: operatorIds });
+  if (params.operatorIds !== undefined) {
+    const operatorIds = requireTexts(
+      'operatorIds',
+      typeof params.operatorIds === 'string'
+        ? [params.operatorIds]
+        : params.operatorIds,
+    );
+    operands.push(
+      operatorIds.length === 1
+        ? { op: 'eq', field: 'operator.id', value: operatorIds[0]! }
+        : { op: 'in', field: 'operator.id', values: operatorIds },
+    );
   }
-  const fromTime = finiteNumber(params.fromTime);
-  const toTime = finiteNumber(params.toTime);
+  const { fromTime, toTime } = params;
+  if (fromTime !== undefined) requireTime('fromTime', fromTime);
+  if (toTime !== undefined) requireTime('toTime', toTime);
   if (fromTime !== undefined && toTime !== undefined) {
     operands.push({
       op: 'between',
@@ -187,6 +222,7 @@ export interface AggregateEventLogEntry<
  *
  * @param streams - Event stream commits returned by an event query
  * @param eventNames - Optional event-name allowlist applied per event inside multi-event commits
+ * @throws TypeError when `eventNames` is an empty list or holds a blank
  */
 export function flattenEventStreams<
   E extends CommittedEvent = CommittedEvent,
@@ -195,8 +231,10 @@ export function flattenEventStreams<
   streams: readonly EventStream<E, A>[],
   eventNames?: readonly string[],
 ): AggregateEventLogEntry<E>[] {
-  const names = normalizeStringList(eventNames);
-  const allowed = names.length > 0 ? new Set(names) : undefined;
+  const allowed =
+    eventNames === undefined
+      ? undefined
+      : new Set(requireTexts('eventNames', eventNames));
   const entries: AggregateEventLogEntry<E>[] = [];
   for (const stream of streams) {
     stream.events.forEach((event, eventIndex) => {
@@ -274,9 +312,18 @@ export interface AggregateEventLogQuery<
   E extends CommittedEvent = CommittedEvent,
   A = unknown,
 > {
-  /** Builds the underlying paged event query with default parameters applied. */
+  /**
+   * Builds the underlying paged event query with default parameters applied:
+   * a parameter that is `undefined` is not given, so its default stays, and
+   * without a default `{ aggregateId: undefined }` asks for every aggregate.
+   * Throws a `TypeError` as {@link buildAggregateEventLogQuery} does.
+   */
   build(params?: AggregateEventLogQueryParams): PagedQuery<EventStreamField>;
-  /** Executes the event query against the bound client and flattens matching events. */
+  /**
+   * Executes the event query `build` answers against the bound client
+   * and flattens matching events. Rejects, sending nothing, where `build`
+   * throws.
+   */
   load(
     params?: AggregateEventLogQueryParams,
     options?: RequestOptions,
