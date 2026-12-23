@@ -121,20 +121,20 @@ internal class AggregationPlan private constructor(
         get() = native !== query
 
     /**
-     * Whether more groups than the limit fail the query: it groups and names no sort, so the groups past its limit
-     * would be cut in key order, which no one asked for. The storage is asked for one group more, to tell.
+     * Whether more groups than the limit fail the query ([AggregationQuery.checksTruncation]). The storage is asked for
+     * one group more, to tell.
      */
     val checksTruncation: Boolean
         get() = query.checksTruncation
 
-    fun rowsLimit(): Int = query.limit
+    fun rowsLimit(): Int = query.groupLimit
 
     fun applyHaving(row: ObjectNode): Boolean = !having || row.matchesHaving(checkNotNull(query.having))
 
     /** Top-N over the effective sort, keeping the backend's group order for group fields. */
     fun topRows(): BoundedTopRows = BoundedTopRows(
         query.effectiveSort(),
-        query.limit,
+        query.groupLimit,
         native.effectiveSort().map { it.field.path },
         readings,
     )
@@ -243,10 +243,17 @@ private val OFFERED_METRICS = listOf(
 private fun SupportMode.require(used: Boolean, feature: String) =
     requireValid(!used || this != SupportMode.NONE) { QueryViolation.StorageUnsupported(feature) }
 
-/** Whether this query groups and names no sort, so that more groups than its limit fail it. */
+/** The most groups this query is answered with: its limit, or the protocol's default when it names none. */
+internal val AggregationQuery.groupLimit: Int
+    get() = limit ?: AggregationQuery.DEFAULT_LIMIT
+
+/**
+ * Whether more groups than its [groupLimit] fail this query: it groups, and does not name both the sort and the limit of
+ * a top-N, so the groups past the limit would be a cut no one asked for.
+ */
 internal val AggregationQuery.checksTruncation: Boolean
-    get() = groupBy.isNotEmpty() && sort.isEmpty()
+    get() = groupBy.isNotEmpty() && (sort.isEmpty() || limit == null)
 
 /** The groups the storage is asked for: one more than the limit when [checksTruncation], to tell there are more. */
 private val AggregationQuery.firstGroups: Int
-    get() = if (checksTruncation) limit + 1 else limit
+    get() = if (checksTruncation) groupLimit + 1 else groupLimit
