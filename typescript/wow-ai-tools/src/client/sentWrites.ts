@@ -26,7 +26,11 @@ import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import { enrichClientError } from './errorHints.js';
-import { formatClientError, toolError } from './registryErrors.js';
+import {
+  formatClientError,
+  mayBeCarriedOut,
+  toolError,
+} from './registryErrors.js';
 import type { WowToolErrorOutput } from './types.js';
 
 /** Whether `code` is a peer's answer, relayed with its status alone: no verdict of the service's. */
@@ -61,16 +65,6 @@ function isAnswer(
   );
 }
 
-/**
- * Whether the write may have been carried out for all `error` says: a
- * command whose subscription parked committed, or is held and runs later.
- */
-function isParked(error: unknown): boolean {
-  return (
-    isAnswer(error) && error.code === FrameworkErrorCodes.SUBSCRIPTION_PARKED
-  );
-}
-
 /** The codes that say of the request id itself that it is done with. */
 const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
   FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
@@ -93,7 +87,7 @@ function closes(error: unknown, kind: SentWrite['kind']): boolean {
   if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
   if (kind === 'route') return false;
   const status = httpStatusOf(error);
-  if (status === 401 || status === 403 || isParked(error)) return false;
+  if (status === 401 || status === 403) return false;
   if (!isWowProblemError(error)) return isAnswer(error);
   const { code, retry } = error;
   return (
@@ -224,15 +218,17 @@ export class SentWrites {
       const unknown = isAnswer(error)
         ? leavesOpen(error)
         : signal.aborted || kind === 'route';
+      const past = mayBeCarriedOut(error);
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
-        : formatClientError(error);
-      const kept = earlier !== undefined && !closes(error, kind);
-      sent.maybeApplied ||= unknown || isParked(error);
-      this.settle(
-        sent,
-        kept || isParked(error) || failed.retry === 'same-request',
-      );
+        : past
+          ? { ...formatClientError(error), requestId }
+          : formatClientError(error);
+      // What failed past the command's commit keeps the id, and says itself
+      // that the command may stand, whichever attempt it was.
+      const kept = earlier !== undefined && !past && !closes(error, kind);
+      sent.maybeApplied ||= unknown || past;
+      this.settle(sent, kept || past || failed.retry === 'same-request');
       return answer(failed, kept && maybeApplied);
     }
   }

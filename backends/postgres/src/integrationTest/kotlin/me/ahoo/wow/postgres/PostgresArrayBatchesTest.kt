@@ -13,13 +13,19 @@
 
 package me.ahoo.wow.postgres
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -43,20 +49,40 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
     private fun group(partitions: Int, from: Int, count: Int): List<Append> {
         val ids = generateSequence(from) { it + 1 }.map { "o$it" }
         // Several partitions in every group, so each is appended across partitions.
-        val transport = byteArrayOf(1, 0, 92, 34)
-        val group = ids.take(count).map { Append.of(stream(it, 1, aggregate = order), transport) }.toList()
+        val group = ids.take(count).toList().appends(order)
         check(group.map { Partitioner.partitionOf(it.stream.ref, partitions) }.distinct().size > 1)
         return group
     }
 
-    private fun singlePartitionGroup(from: Int, count: Int, aggregate: AggregateType = order): List<Append> {
-        val transport = byteArrayOf(1, 0, 92, 34)
-        return generateSequence(from) { it + 1 }
+    private fun singlePartitionGroup(from: Int, count: Int, aggregate: AggregateType = order): List<Append> =
+        generateSequence(from) { it + 1 }
             .map { "sp$it" }
             .filter { Partitioner.partitionOf(aggregate.ref("tenant", it), PARTITIONS) == 0 }
             .take(count)
-            .map { Append.of(stream(it, 1, aggregate = aggregate), transport) }
             .toList()
+            .appends(aggregate)
+
+    /**
+     * The first stream of each of these ids with a transport, every other one with a key its commit reserved: a column
+     * of the arrays some of whose rows are null.
+     */
+    private fun List<String>.appends(aggregate: AggregateType): List<Append> = mapIndexed { n, id ->
+        val stream = stream(id, 1, aggregate = aggregate)
+        Append.of(if (n % 2 == 0) reserving(stream) else stream, byteArrayOf(1, 0, 92, 34))
+    }
+
+    private fun reserving(stream: EventStreamRecord): EventStreamRecord {
+        val scope = ReservationScope(stream.ref.type, stream.ref.tenantId, "order-no")
+        val reserved = ReservationKey("order-no", scope.digestOf(stream.ref.id))
+        return stream.copyWith(keyChanges = KeyChanges.of(listOf(reserved)))
+    }
+
+    /** Asserts [log] gives the first streams of [group] back with the keys their commits changed, null for none. */
+    private suspend fun assertKeyChangesKept(log: EventLog, group: List<Append>) {
+        val appended = group.take(4).map { it.stream }
+        appended.map { it.keyChanges }.assert().containsNull().isNotEqualTo(List(appended.size) { null })
+        appended.map { log.read(it.ref).toList().single().keyChanges }
+            .assert().isEqualTo(appended.map { it.keyChanges })
     }
 
     @Test
@@ -77,12 +103,14 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
                 .assert().containsExactlyElementsOf((1L..above.size.toLong()).toList())
             counted.since(mark1).assert().hasSize(1)
             counted.since(mark1).single().assert().contains("unnest(").contains("WHERE partition = ?::integer")
+            assertKeyChangesKept(log, above)
 
             val atThreshold = singlePartitionGroup(10_000, PostgresBatches.ARRAYS_ABOVE)
             val mark2 = counted.begin()
             log.appendAll(atThreshold).assert().allMatch { it is AppendOutcome.Committed }
             counted.since(mark2).assert().hasSize(1)
             counted.since(mark2).single().assert().contains("VALUES").doesNotContain("unnest(")
+            assertKeyChangesKept(log, atThreshold)
 
             // Multi-table single-partition array batch with a version conflict and a duplicate.
             val mixed = singlePartitionGroup(20_000, PostgresBatches.ARRAYS_ABOVE, order) +
@@ -131,12 +159,14 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
                 log.appendAll(above).assert().allMatch { it is AppendOutcome.Committed }
                 counted.since(mark).assert().hasSize(1)
                 counted.since(mark).single().assert().contains("unnest(")
+                assertKeyChangesKept(log, above)
             }
             val mark = counted.begin()
-            log.appendAll(group(PARTITIONS, 5_000, PostgresBatches.ARRAYS_ABOVE))
-                .assert().allMatch { it is AppendOutcome.Committed }
+            val atThreshold = group(PARTITIONS, 5_000, PostgresBatches.ARRAYS_ABOVE)
+            log.appendAll(atThreshold).assert().allMatch { it is AppendOutcome.Committed }
             counted.since(mark).assert().hasSize(1)
             counted.since(mark).single().assert().contains("VALUES").doesNotContain("unnest(")
+            assertKeyChangesKept(log, atThreshold)
         }
 
     @Test

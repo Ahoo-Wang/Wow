@@ -31,9 +31,11 @@ import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.query.schema.QueryCapability
@@ -58,12 +60,23 @@ import java.math.BigDecimal
  */
 @WowSpi
 abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDateBucketCases() {
-    // A date string: one instant in three texts, and one a millisecond later whose text orders before them.
+    // A date string: one instant in three texts, and one a millisecond later whose text orders before them. The list
+    // of dates of each holds a date long before and one long after, and the first three hold their instant between them.
 
     private suspend fun placed(): Fixture = given(
         listOf("utc" to INSTANT, "offset" to "2026-01-01T01:00:00+01:00", "fraction" to "2026-01-01T00:00:00.000Z")
-            .map { (id, at) -> snapshot(id, """{"status":"earlier","placedAt":"$at","createdAt":$T0}""") } +
-            snapshot("later", """{"status":"later","placedAt":"$LATER","createdAt":$T0}"""),
+            .map { (id, at) ->
+                val visitedAt = """["1900-01-01T00:00:00Z","$at","2100-01-01T00:00:00Z"]"""
+                snapshot(
+                    id,
+                    """{"status":"earlier","placedAt":"$at","createdAt":$T0,"visitedAt":$visitedAt}""",
+                )
+            } +
+            snapshot(
+                "later",
+                """{"status":"later","placedAt":"$LATER","createdAt":$T0,""" +
+                    """"visitedAt":["1900-01-01T00:00:00Z","2100-01-01T00:00:00Z"]}""",
+            ),
     )
 
     private fun Fixture.assumeBound(field: QueryField<*>, capability: QueryCapability, feature: String) =
@@ -79,6 +92,9 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
             fixture.ids(NotEqualFilter(PLACED_AT, INSTANT)).assert().containsExactly("later")
             fixture.ids(NotInFilter(PLACED_AT, listOf(INSTANT))).assert().containsExactly("later")
             fixture.ids(EqualFilter(PLACED_AT, LATER)).assert().containsExactly("later")
+            // Of a list, one date equals the operand: it is not between two of them (#10437).
+            fixture.ids(EqualFilter(VISITED_AT, INSTANT)).assert().containsExactlyInAnyOrder(*SAME_INSTANT)
+            fixture.ids(NotEqualFilter(VISITED_AT, INSTANT)).assert().containsExactly("later")
         }
     }
 
@@ -90,6 +106,11 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
             fixture.ids(BetweenFilter(PLACED_AT, INSTANT, INSTANT)).assert().containsExactlyInAnyOrder(*SAME_INSTANT)
             fixture.ids(GreaterThanOrEqualFilter(PLACED_AT, LATER)).assert().containsExactly("later")
             fixture.ids(LessThanFilter(PLACED_AT, LATER)).assert().containsExactlyInAnyOrder(*SAME_INSTANT)
+            // Of a list, one date lies in the range or in the window of a relative date (#10437).
+            listOf(BetweenFilter(VISITED_AT, INSTANT, LATER), RecentDaysFilter(VISITED_AT, HUNDRED_YEARS)).forEach {
+                fixture.ids(it).assert().describedAs("$it").containsExactlyInAnyOrder(*SAME_INSTANT)
+                fixture.ids(NorFilter(listOf(it))).assert().describedAs("not $it").containsExactly("later")
+            }
         }
     }
 
@@ -554,8 +575,12 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
         private const val SECOND = "2026-01-01T00:00:00.000700Z"
         private const val NEXT = "2026-01-01T00:00:00.001100Z"
         private const val HOUR = 3_600_000L
+
+        /** The days of a window that began after 1900 and ends before 2100. */
+        private const val HUNDRED_YEARS = 36_500
         private val SAME_INSTANT = arrayOf("fraction", "offset", "utc")
         private val PLACED_AT = QueryField("state.placedAt")
+        private val VISITED_AT = QueryField("state.visitedAt")
         private val STATUS = QueryField("state.status")
         private val CREATED_AT = QueryField("state.createdAt")
         private val PROBE_TEXT = QueryField("state.probeText")

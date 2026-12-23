@@ -44,6 +44,10 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 
 类型的快照首次写入的存储，会从日志开头填充。这包括类型自己的存储换成另一个（`wow.snapshot.store`，或 `wow.aggregates.[<context>.<aggregate>].snapshot.store`），也包括它的查询读取的一份副本（`.query.snapshot.store`），例如在 PostgreSQL 旁边加一个 Elasticsearch 索引。新存储自己的快照订阅从开头开始；订阅早已越过开头的存储（包括默认存储），则由一个它自己的订阅填充，存储追平后这个订阅就停止。在此期间，这个类型的快照查询回答 `rebuilding`。所以换存储就是从日志回填：在某个聚合的快照写到新存储之前加载它的命令，会重放它的历史，旧存储保持原样。
 
+**分两步换。** 类型的命令的默认等待，到它自己的存储有了这次提交才结束，所以一步换过去时，新存储追平日志之前，默认等待可能超时，而命令已经提交。先把新存储设为这个类型的 `.query.snapshot.store`，等它的快照查询不再回答 `rebuilding`，再设为它的 `.snapshot.store`。查询已经读一份副本的类型保留那个键，一步换过去。第二步用类型自己的键，不要用 `wow.snapshot.store`：副本所在的存储变成默认存储时，会丢掉它还没追上的那一段（[#10376](https://github.com/Ahoo-Wang/Wow/issues/10376)）。
+
+**类型离开过的存储不会自己补上。** 换回以前存过这个类型快照的存储，不论那时是它自己的还是它的副本，其间提交的内容可能缺着，直到每个聚合再次提交，查询也不会说明（[#10376](https://github.com/Ahoo-Wang/Wow/issues/10376)）。在换回去的那一步里，把这张表的代数提高到它原来的之上（[做法](#fill-it-again-raise-its-generation)）；存储变成类型自己的时，同一个数从 `.query.snapshot.generation` 挪到 `.snapshot.generation`。
+
 ## 在记录之下被删除的快照表 {#a-snapshot-table-removed-under-its-record}
 
 存储会先建出聚合类型的快照表（Elasticsearch 索引、PostgreSQL 表、MongoDB 集合），再把这张表记录到 `wow_snapshot_table`，此后不再建它。记录还在而表不在，就是表在记录之下被删除了：它不含日志之前提交的任何内容，所以绝不会以空表对外服务。

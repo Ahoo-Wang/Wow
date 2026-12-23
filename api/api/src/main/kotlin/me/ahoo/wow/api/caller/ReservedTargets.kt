@@ -27,7 +27,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * - Any caller the resolver gives may name it, the anonymous caller of a development node included: admission and the
  *   reads take a request naming it ([reserves]) as they take a cross-scope caller's ([Caller.crossScope]).
  * - It gives no reach: only [Caller.crossScope] reaches every tenant (an operator's routes: the parked entries, the
- *   subscriptions), so a caller that names one is answered there as any caller of its own tenant.
+ *   subscriptions), and those routes read no `Wow-Scope`: a request that names one there is refused as malformed.
  * - It gives no other target: another scope still takes [Caller.crossScope].
  * - One that names another tenant than the caller's opens only that tenant's aggregates the owner it names restricts
  *   for the caller acting there: one of `Ownership.OWNER` that no access policy governs, and a governed one whose

@@ -127,7 +127,6 @@ export const filterMessages = {
   // absent, null and `[]` are one answer to a reader — no entries.
   'label.relation.has-no-entries': 'has no entries',
   'label.relation.has-entries': 'has entries',
-  'label.filter.join': ', ',
   // An element predicate that asks nothing of an entry still asks for one.
   'label.filter.any-entry': 'has any entry',
   'label.filter.range-from': '{field} from',

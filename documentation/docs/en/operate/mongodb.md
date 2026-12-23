@@ -180,7 +180,7 @@ On a sharded cluster the service connects to the mongos routers (`mongodb://mong
 | `wow_log__<context>__<aggregate>` | `{partition: 1}` | A partition's entries are one range; the version and request keys lead with the partition, so they stay unique, and a read by aggregate or a tail reads one shard |
 | `wow_snapshot__<context>__<aggregate>` | `{tenant_id: 1, aggregate_id: "hashed"}` | A snapshot's `_id` is its key; new aggregates spread over the shards, a load reads one, a query of one tenant reads that tenant's chunks |
 | `wow_timer__<context>__<aggregate>` | `{partition: 1}` | A timer is in its owner's partition; the key `(partition, owner, key)` leads with it, so it stays unique, a read or write by owner reaches one shard, and a node's due read the shards of its partitions. A resume's read of a target's parked timers reads every shard |
-| `wow_reservation__<context>__<aggregate>` | `{tenant_id: 1, key: "hashed"}` | A key's `_id` is `{t: tenant, n: namespace, k: key}`; keys spread over the shards, and a reserve, a confirmation or a lookup of a key reads one |
+| `wow_reservation__<context>__<aggregate>` | `{tenant_id: 1, key_digest: "hashed"}` | A key's `_id` is `{t: tenant, n: namespace, k: key_digest}`; keys spread over the shards, and a reserve, a confirmation or a lookup of a key reads one |
 | `wow_claim__<context>__<aggregate>` | `{tenant_id: 1, request_id: "hashed"}` | A claim's `_id` is `{t: tenant, r: request id}`; claims spread over the shards, and a claim reads and writes one, where its `_id` keeps one claim per request |
 
 - A new log or timer collection is split at each partition and its chunks spread over the shards in turn, while it is empty; a new snapshot collection starts with one chunk, and the balancer spreads it by data size.
@@ -208,7 +208,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_timer__<context>__<aggregate>` | The scheduled commands of one aggregate type, one document per timer, each in its owner's partition |
 | `wow_timer_aggregate` | Which timer collections each context has; the due read unions them in one aggregation |
 | `wow_checkpoint`, `wow_topic_incarnation`, `wow_lease`, `wow_lease_member` | Where each subscription stands, the incarnations of each topic its subscriptions have read, and which node owns which partition |
-| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved, one document per (tenant, namespace, key), with its owner |
+| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved, one document per (tenant, namespace, `key_digest`), with its owner; [the key itself is not stored](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_failure_ledger` | The parked aggregates |
 | `wow_format` | The format version of each structure |
 

@@ -42,7 +42,9 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import type { ToolLocale } from './titles.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
+import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
 import { switchedTitle } from './withheldTitles.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
@@ -162,6 +164,8 @@ export interface ExploreViewDeps {
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
   readonly onExportCsv?: ExportCsvHandler;
+  /** The language a previewed file reads in; English when left out. */
+  readonly locale?: ToolLocale;
 }
 
 function resolveAnalysisRuntime(
@@ -338,6 +342,16 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             },
           );
         }
+        const misplaced = misplacedFilterRefusal(
+          'view_explore(action: "open_ad_hoc")',
+          "give the view's filter as adHoc.config.filter",
+          [
+            { name: '', given: args },
+            { name: 'adHoc', given: adHoc },
+          ],
+          { name: 'adHoc.config', given: adHoc.config, isRead: true },
+        );
+        if (misplaced) return misplaced;
         const resolvedSurface = deps.registry.resolveSurface(targetId);
         // A surface's scope is not left behind by naming a surface that is
         // not there, or none among several (#9914): asked which, instead.
@@ -452,6 +466,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           resolver,
           ctx.signal,
           deps.onExportCsv !== undefined,
+          deps.locale ?? 'en',
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,

@@ -186,7 +186,12 @@ internal class MongoDifferentialQueryTest : MongoDifferentialFixtures() {
             "array literal percent" to EndsWithFilter(KEYWORDS, "%"),
             "array literal ignoring case" to StartsWithFilter(KEYWORDS, "X", StringComparison.CASE_INSENSITIVE),
             "array range" to GreaterThanFilter(KEYWORDS, "y"),
-            "array between" to BetweenFilter(SCORES, 3, 6),
+            "array between, no element of 2 and 9 within it" to BetweenFilter(SCORES, 3, 6),
+            "array between, negated" to NorFilter(listOf(BetweenFilter(SCORES, 3, 6))),
+            "array between, of a scalar stored in its place" to BetweenFilter(KEYWORDS, "yy", "zz"),
+            "array between in an element" to ElementMatchFilter(field("lines"), BetweenFilter(QueryField("marks"), 3, 6)),
+            "array between in an element, negated" to
+                ElementMatchFilter(field("lines"), NorFilter(listOf(BetweenFilter(QueryField("marks"), 3, 6)))),
             "numeric array element" to EqualFilter(SCORES, 7),
             "array empty" to IsEmptyFilter(KEYWORDS),
             "array null" to IsNullFilter(KEYWORDS),

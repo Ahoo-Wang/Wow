@@ -36,6 +36,8 @@ import org.junit.jupiter.api.TestFactory
  *   including a handler of another event.
  * - Cross-version snapshots whose state schema or state revision differs are rejected by `EventCodec.fitting` and
  *   replayed from the log; fitting snapshots preserve every committed value.
+ * - A snapshot N wrote of N+1's commit without a property of its event names the property, and N+1 replays the log
+ *   instead (#10399).
  * - A retired event committed by a node of N while a node of N+1 already retired it is skipped by N+1's replay and
  *   own-context subscription: held out of contract by #7616 (retire a release after the last producer), and each such
  *   cell asserts that the runtime still answers what that rule accounts for.

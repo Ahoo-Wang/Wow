@@ -38,14 +38,24 @@ A command always has an accountable caller: the client sends as the anonymous ca
 
 | Exception | When | Retry |
 | --- | --- | --- |
-| `CommandRejectedException` | The aggregate rejected the command, or admission did (unknown, malformed or invalid command, forbidden caller). `code` is the error code, `error` the whole error and `violations` the fields the command broke | No: the same request is rejected again |
+| `CommandRejectedException` | The aggregate rejected the command, or admission did (unknown, malformed or invalid command, forbidden caller). `code` is the error code, `error` the whole error and `violations` the fields the command broke | No: the same request is rejected again. [What was refused may have come after the command](#when-what-failed-came-after-the-command) |
 | `WowProblemException` | A technical failure: a busy or closing node, a store or broker down, a wait that timed out. `code` and `status` say which, and `violations` the fields the peer refused (a `wow.request.invalid`'s) | As its `retry` and `retryAfter` say: whether to retry, whether with the same request id, and after how long |
 
-To tell a command whose outcome is decided from one whose outcome is unknown, read the exception's `retry` as well as its type. A `CommandRejectedException` is a decided answer, and the same request is rejected again. A `WowProblemException` with `retry` `SAME_REQUEST` may have committed (`wow.command.unknown`, `wow.wait.timeout`): send it again with the same request id and a command that did commit is answered as the duplicate it is, never committed twice. One with `NEW_REQUEST` did nothing a retry could repeat, and `NONE` fails alike again (`wow.command.failed` committed nothing). A request without a `requestId` takes a new one on every send, so set it, or keep the one the first result reports, for a retry of your own. Send a changed command under a new `requestId`: the peer recognises a reused request id by its command type alone and does not compare the body, so a same-type retry under the same id is answered with the first outcome whatever its body.
+To tell a command whose outcome is decided from one whose outcome is unknown, read the exception's `retry` as well as its type. A `CommandRejectedException` is a decided answer, and the same request is rejected again; whether it was the command that was refused, its result says ([below](#when-what-failed-came-after-the-command)). A `WowProblemException` with `retry` `SAME_REQUEST` may have committed (`wow.command.unknown`, `wow.wait.timeout`): send it again with the same request id and a command that did commit is answered as the duplicate it is, never committed twice. One with `NEW_REQUEST` did nothing a retry could repeat, and `NONE` fails alike again (`wow.command.failed` committed nothing). A request without a `requestId` takes a new one on every send, so set it for a retry of your own. Send a changed command under a new `requestId`: the peer recognises a reused request id by its command type alone and does not compare the body, so a same-type retry under the same id is answered with the first outcome whatever its body.
 
 A command sent through a peer's command topic is decided by the peer after `send` answers. A refusal only the peer gives ends it there: `send`, answered `ACCEPTED`, does not see it, and a `wait` for `COMMITTED` does while it lasts. Whether or not anybody waits, the peer counts it in `wow.command.refusals`, by its aggregate and code ([Observability](../operate/observability)), beside a WARN line in its log. An authorizer of the peer that fails gives no answer, so the command is kept: the peer tries it again, and parks it in its failure ledger when the failure lasts ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
 
 `stream` emits every result, whatever its status. [Rejections and Error Codes](./rejections#what-the-caller-receives) shows a rejection caught by its code.
+
+### When what failed came after the command
+
+A wait ends at the first hop that fails, so either exception may speak of something that came after the command. The exception's `result` tells:
+
+- **It speaks of the command itself** when the result's `hop.stage` is `ACCEPTED` or `COMMITTED` and its `commandId` is its `correlationId`.
+- **The command has committed** when the stage is `HANDLED`, or when the `commandId` is not the `correlationId`, which marks a command that a saga derived. What was refused or failed is then a handler of the commit, or the derived command.
+- **`wow.subscription.parked` never says that the command was refused.** At `HANDLED` it has committed, and a subscription the wait reached is parked. At `COMMITTED` it is held behind an earlier command of its aggregate, and runs once that one is retried or skipped.
+
+Do not send a command of the last two cases again as a new request: it would be carried out twice. Under the request id it was sent with, that is safe: a command that committed is answered as the duplicate it is. Keep that id yourself: a derived command's result names its own.
 
 ## Where each command goes
 

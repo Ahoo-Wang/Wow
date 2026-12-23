@@ -2,7 +2,7 @@
   "groups" : [ {
     "name" : "wow.cocache",
     "type" : "me.ahoo.wow.cocache.WowCoCacheProperties",
-    "description" : "wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies, its negative caching, the lifetime of what it fills) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`."
+    "description" : "wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies among them) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say."
   } ],
   "properties" : [ {
     "name" : "wow.cocache.publish",
@@ -12,7 +12,8 @@
   }, {
     "name" : "wow.cocache.ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a state this service writes lives in the cache, a deleted aggregate's tombstone too: the cache's own lifetime (`cocache.caches.[wow.<context>.<aggregate>].ttl`, else CoCache's default) when not set. A reader's fill lives by the reader's lifetime, so give both sides the same.",
-    "sourceType" : "me.ahoo.wow.cocache.WowCoCacheProperties"
+    "description" : "How long a state this service writes lives in the cache, a deleted aggregate's tombstone too. CoCache's own `ttl` of the cache does not reach it: that is the lifetime of what a reader fills, ten seconds at most.",
+    "sourceType" : "me.ahoo.wow.cocache.WowCoCacheProperties",
+    "defaultValue" : "PT1H"
   } ]
 }

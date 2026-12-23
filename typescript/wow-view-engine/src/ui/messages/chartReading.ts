@@ -124,7 +124,6 @@ export const chartReadingMessages = {
   // In place of the way a theme river went, where it drew points at 0 for
   // want of a number or a row (#7900): no trend is read off those zeros.
   'label.chart.sentence.uncertain': 'with some points that have no number',
-  'label.chart.ongoing': '{period} (in progress)',
   'label.chart.ongoing.band': 'In progress',
   // A period the question's dates cut short (#10247), in the tooltip and
   // over the plot.

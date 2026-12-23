@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { drillSpan } from '../src/analysis/drill.js';
+import { drillRecordConditions, drillSpan } from '../src/analysis/drill.js';
 import { builtinFieldKindRegistry } from '../src/filter/index.js';
 import type {
   AnalysisGroup,
@@ -228,6 +228,28 @@ describe('drillSpan', () => {
         WAREHOUSE,
       ]),
     ).toHaveLength(1);
+  });
+
+  it('leads to no records where the field does not take a stretch, and is a stretch still (#10512)', () => {
+    const config = analysisConfig({ groups: [DAYS] });
+    const fields = FIELDS.map(field =>
+      field.name === 'createdAt'
+        ? { ...field, operators: [FilterOperator.LTE] }
+        : field,
+    );
+    const drilled = drillSpan(
+      config,
+      fields,
+      builtinFieldKindRegistry,
+      { day: at('2026-09-01T00:00:00', SHANGHAI) },
+      { day: at('2026-09-03T00:00:00', SHANGHAI) },
+      { timeZone: SHANGHAI },
+    );
+    // A board sets its date filter from it, which asks nothing of the field.
+    expect(drilled).toHaveLength(1);
+    expect(
+      drillRecordConditions(config, fields, builtinFieldKindRegistry, drilled!),
+    ).toBeNull();
   });
 
   it('is nothing where no condition can say it, or nothing spans time', () => {

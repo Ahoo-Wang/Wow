@@ -32,6 +32,7 @@ import { dequal } from 'dequal';
 import { drillFilter } from '../analysis/index.js';
 import {
   besideRootSearch,
+  isFilterGroup,
   isSimpleTree,
   searchFieldOf,
 } from '../filter/index.js';
@@ -145,10 +146,16 @@ export type ViewNavigation =
 /** The two a workbench opens (`DataWorkbench`'s `handOver`). */
 export type ViewHandOver = SavedViewTarget | UnsavedViewTarget;
 
-/** The conditions of a handed tree, as nodes to AND onto a view's own. */
+/**
+ * The conditions of a handed tree, as nodes to AND onto a view's own: those
+ * of its root "all of" one by one, whatever stands among them, so that
+ * `drillFilter` sees two on one field. A board with two filters on it hands
+ * the second in an "all of" of its own (`panelFilterTree`), and a press puts
+ * the group on that field beside both.
+ */
 export function handedConditions(tree: FilterTree | null): FilterNode[] {
   if (!tree) return [];
-  return isSimpleTree(tree) ? tree.children : [tree];
+  return isFilterGroup(tree) && tree.op === 'and' ? tree.children : [tree];
 }
 
 /**

@@ -44,7 +44,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -170,8 +169,8 @@ class AggregateSpec<S : Any> private constructor(
      */
     fun holds(namespace: String, key: String, tenancy: ReservationTenancy = ReservationTenancy.TENANT): Boolean =
         runBlocking {
-            val scope = ReservationScope.of(ref, ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM))
-            reservations.find(scope, key)?.owner == ref
+            val scope = ReservationScope.of(ref.type, ref.tenantId, namespace, tenancy)
+            reservations.find(scope, scope.digestOf(key))?.owner == ref
         }
 
     /**
@@ -189,8 +188,8 @@ class AggregateSpec<S : Any> private constructor(
         require(owner != ref) { "$owner is the aggregate under test: a command of it reserves the key." }
         require(owner.type == ref.type) { "$owner holds keys of its own type only: they do not block ${ref.type}'s." }
         runBlocking {
-            val scope = ReservationScope.of(owner, ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM))
-            reservations.confirm(scope, key, owner, ReservationStore.UNVERSIONED)
+            val scope = ReservationScope.of(owner.type, owner.tenantId, namespace, tenancy)
+            reservations.confirm(scope, scope.digestOf(key), owner, ReservationStore.UNVERSIONED)
         }
     }
 
