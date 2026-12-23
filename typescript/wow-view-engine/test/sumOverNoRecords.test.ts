@@ -26,6 +26,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   FilterOperator,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -119,7 +120,7 @@ async function ask(
   const config = analysisConfig({
     groups: [MONTH],
     metrics: [TOTAL, PAID],
-    sort: [{ alias: 'month', direction: 'asc' }],
+    sort: [{ alias: 'month', direction: SortDirection.ASC }],
     ...overrides,
   });
   const source = memorySource(records);

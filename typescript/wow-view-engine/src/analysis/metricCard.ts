@@ -268,15 +268,9 @@ export function metricCard(
         : (last?.row ?? {});
 
   // A bucket as a mark reads it: a number's exact text by its double where
-  // the metric's value is a number (#9149, #9152).
-  const measured = metricReader(config, context.numericMetrics);
-  // The ungrouped answer — the one row without a trend, the totals row
-  // over one — reads a sum it answered null over no records as its known 0
-  // (`answeredEmpty`); a bucket of the trend was read so already.
-  const read: RowReader =
-    !trend || (totals !== undefined && headline === totals)
-      ? rowReader(config, context.numericMetrics)
-      : measured;
+  // the metric's value is a number (#9149, #9152), and a sum over no records
+  // by its known 0 (`answeredEmpty`).
+  const read = rowReader(config, context.numericMetrics);
   const value = orNull(read(headline, spec.metric));
   const rawValue = exactMeasured(headline, spec.metric, read);
   const compare = spec.compare
@@ -328,7 +322,7 @@ export function metricCard(
     ...(trend
       ? {
           trend: buckets.map(bucket => {
-            const point = orNull(measured(bucket, spec.metric));
+            const point = orNull(read(bucket, spec.metric));
             return FILLED.get(bucket)?.has(spec.metric) === true &&
               point !== null
               ? { x: bucket[trend.x], value: point, filled: true as const }
@@ -463,20 +457,13 @@ function knownEmpty(
   config: AnalysisViewConfig,
   answered: (row: RecordData, alias: string) => boolean,
 ): RecordData {
-  const empty = config.metrics
-    .map(metric => metric.alias)
-    .filter(alias => answered(row, alias));
+  const empty = config.metrics.filter(metric => answered(row, metric.alias));
   if (empty.length === 0) return row;
   const filled: RecordData = { ...row };
-  for (const alias of empty) filled[alias] = 0;
+  for (const { alias } of empty) filled[alias] = 0;
   FILLED.set(
     filled,
-    new Set(
-      config.metrics
-        .filter(readsEveryRecord)
-        .map(metric => metric.alias)
-        .filter(alias => empty.includes(alias)),
-    ),
+    new Set(empty.filter(readsEveryRecord).map(metric => metric.alias)),
   );
   return filled;
 }

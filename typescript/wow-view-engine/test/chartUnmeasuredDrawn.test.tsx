@@ -46,6 +46,7 @@ import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import { waterfallOption } from '../src/ui/charts/waterfallOption.js';
 import { AnalysisChart, ViewSurface } from '../src/ui/index.js';
 import { analysisConfig } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 afterEach(cleanup);
 
@@ -257,7 +258,7 @@ describe('a funnel stage nothing measured', () => {
     ]);
     cleanup();
     // Nothing matched, and the source answered its empty summary (#7970).
-    expect(await stages([{ n: 0, s: null }])).toEqual([
+    expect(await stages([overNoRecords({ n: 0 }, 's')])).toEqual([
       ['count', '0'],
       ['amount', '0'],
     ]);

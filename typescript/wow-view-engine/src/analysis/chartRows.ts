@@ -24,7 +24,6 @@ import {
 } from '../model/index.js';
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
-import { recordCountAlias } from './askedBeside.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -194,10 +193,15 @@ export function projectedNull(row: RecordData, alias: string): boolean {
   return PROJECTED_NULLS.get(row)?.has(alias) === true;
 }
 
+/** The alias of the hidden count of the records the sum `alias` read (`askedBeside`). */
+export function recordCountAlias(alias: string): string {
+  return `${alias}__records`;
+}
+
 /**
  * Whether the source answered `row[alias]` over no records, so that a sum
  * is a known 0 there: a `null`, and the count of the records it read, asked
- * beside it (`countedSums`), is 0. A bucket the source filled itself
+ * beside it (`askedBeside`), is 0. A bucket the source filled itself
  * (`dense`) and the one row of a question with no groups are answered so
  * (`EmptyAggregationValues`: counts 0, value metrics null).
  *
@@ -243,9 +247,10 @@ export function rowReader(
 
 /**
  * The reader the projection read each of its rows with, by the row: its
- * question's `rowReader`, for the totals row too. A surface that draws a row as text and has no config
- * — the result table, the file it exports (`analysisCellValue`) — reads
- * it here, so one number has one reading on the chart and in the table.
+ * question's `rowReader`, for the totals row too. A surface that draws a
+ * row as text and has no config — the result table, the file it exports
+ * (`analysisCellValue`) — reads it here, so one number has one reading on
+ * the chart and in the table.
  * By identity, as `PROJECTED_NULLS` is, and for the same reason: the rows
  * are the projection's own objects all the way to the surface. A row the
  * projection wrote no null in is the source's own object, so a host that

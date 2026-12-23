@@ -13,11 +13,11 @@
 
 /**
  * One number has one reading everywhere (#7978 d). Every chart reads a
- * metric through one reader (`rowReader`, `wholeReader` for the totals
- * row): a null the source answered for a bucket with no records, in a
- * metric that adds, is its known 0 (`answeredEmpty`); a null the
- * projection wrote — a sum of several currencies, a metric out of the
- * question's dates — and a metric that does not add have no number. The
+ * metric through one reader (`rowReader`): a sum the source answered null
+ * over no records is its known 0 (`answeredEmpty`); one over records that
+ * hold no value (#10469), a null the projection wrote — a sum of several
+ * currencies, a metric out of the question's dates — and a metric that does
+ * not add have no number. The
  * result table, its totals row and the file it exports read the same row
  * the same way, and the chart beside the table draws what the table says.
  */
@@ -49,6 +49,7 @@ import {
 } from '../src/ui/kit/messages.js';
 import type { MessageFormatters } from '../src/ui/kit/MessagesProvider.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 afterEach(cleanup);
 
@@ -161,7 +162,7 @@ const CASES: Case[] = [
   {
     name: 'an ungrouped question over no records: a sum is its known 0',
     config: { groups: [], metrics: [TOTAL] },
-    result: [{ total: null }],
+    result: [overNoRecords({}, 'total')],
     alias: 'total',
     table: { rows: ['0'] },
     file: { rows: ['0'] },
@@ -185,10 +186,7 @@ const CASES: Case[] = [
         cartesian: { x: 'day', series: [{ metric: 'total' }] },
       },
     },
-    result: [
-      { day: D1, total: 5 },
-      { day: D2, total: null },
-    ],
+    result: [{ day: D1, total: 5 }, overNoRecords({ day: D2 }, 'total')],
     alias: 'total',
     table: { rows: ['5', '0'] },
     file: { rows: ['5', '0'] },
@@ -234,10 +232,10 @@ const CASES: Case[] = [
       table: { columns: [], totals: true },
     },
     result: [
-      { day: D1, total: null, some: null },
-      { day: D2, total: null, some: null },
+      overNoRecords({ day: D1, some: null }, 'total'),
+      overNoRecords({ day: D2, some: null }, 'total'),
     ],
-    totals: [{ total: null, some: null }],
+    totals: [overNoRecords({ some: null }, 'total')],
     alias: 'total',
     table: { rows: ['0', '0'], totals: '0' },
     file: { rows: ['0', '0'], totals: '0' },
@@ -253,7 +251,7 @@ const CASES: Case[] = [
       { warehouse: 'A', total: 5 },
       { warehouse: 'B', total: null },
     ],
-    totals: [{ total: null }],
+    totals: [overNoRecords({}, 'total')],
     alias: 'total',
     table: { rows: ['5', ''], totals: '0' },
     file: { rows: ['5', ''], totals: '0' },

@@ -31,7 +31,9 @@ import type {
   AnalysisViewConfig,
   DataViewDefinition,
   Issue,
+  RecordData,
 } from '../../src/index.js';
+import { recordCountAlias } from '../../src/analysis/chartRows.js';
 
 /** The clock and zone every kernel call resolves relative times against. */
 export const analysisContext = {
@@ -116,3 +118,19 @@ export function analysisKernelConfig(
 /** The codes of the issues that stop a config, in the order they were found. */
 export const errorCodes = (issues: Issue[]) =>
   issues.filter(i => i.severity === 'error').map(i => i.code);
+
+/**
+ * `row` as a source answers it over no records: each of `sums` null, and the
+ * count of the records it read, asked beside it (`askedBeside`), 0.
+ */
+export function overNoRecords(
+  row: RecordData,
+  ...sums: readonly string[]
+): RecordData {
+  const answered: RecordData = { ...row };
+  for (const alias of sums) {
+    answered[alias] = null;
+    answered[recordCountAlias(alias)] = 0;
+  }
+  return answered;
+}

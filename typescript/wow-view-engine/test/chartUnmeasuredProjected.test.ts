@@ -50,6 +50,7 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 const D1 = '2026-09-01T00:00:00.000Z';
 const D2 = '2026-09-02T00:00:00.000Z';
@@ -168,7 +169,10 @@ describe('a sum of several currencies, in a bucket the source filled', () => {
   const rows: RecordData[] = [
     { day: D1, total: 4, total__currencies: 1, total__currency: 'USD' },
     { day: D2, total: 1234.5, total__currencies: 2, total__currency: 'JPY' },
-    { day: D3, total: null, total__currencies: 0, total__currency: null },
+    overNoRecords(
+      { day: D3, total__currencies: 0, total__currency: null },
+      'total',
+    ),
   ];
 
   it('is a gap on a line, beside the known 0 of the empty day', () => {

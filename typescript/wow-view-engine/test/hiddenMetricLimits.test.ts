@@ -24,6 +24,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
+  type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
   type CartesianData,
@@ -254,6 +255,46 @@ describe('hidden metric and window limits agree between compile and draft (#8014
           maxMetrics,
         ),
       ).toBe(expectedGap);
+    },
+  );
+
+  it.each([
+    { maxMetrics: 2, asked: [], gap: 'unsupported' as const },
+    { maxMetrics: 3, asked: ['total__previous'], gap: undefined },
+  ])(
+    'gives the record count beside a sum its slot before a line, at maxMetrics $maxMetrics',
+    ({ maxMetrics, asked, gap }) => {
+      const previous = { kind: 'previous' as const, metric: 'total' };
+      const [day] = daily([]).groups;
+      const config = daily([previous], [AMOUNT], {
+        groups: [{ ...day, dense: true } as AnalysisGroup],
+      });
+      const query = compileAnalysis(definition(maxMetrics), config, {
+        kinds: builtinFieldKindRegistry,
+        context: CONTEXT,
+      });
+      expect(query.metrics.map(metric => metric.alias)).toEqual([
+        'total',
+        'total__records',
+        ...asked,
+      ]);
+      const rows = [0, DAY_MS].map(at => ({
+        day: at,
+        total: 10,
+        total__records: 2,
+      }));
+      expect(
+        draftGap(
+          config,
+          shaped(config, rows),
+          previous,
+          false,
+          WINDOWS,
+          rows,
+          undefined,
+          maxMetrics,
+        ),
+      ).toBe(gap);
     },
   );
 

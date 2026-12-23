@@ -74,7 +74,10 @@ export type Reshape = (
 export interface QuestionEditing {
   /** Adds a dimension after the ones there are. */
   addGroup(group: AnalysisGroup): void;
-  /** Merges `patch` into the dimension at `index`. */
+  /**
+   * Merges `patch` into the dimension at `index`. A patch that changes its
+   * type drops the settings only the old type reads.
+   */
   updateGroup(index: number, patch: Partial<AnalysisGroup>): void;
   /** Takes the dimension at `index` out. */
   removeGroup(index: number): void;

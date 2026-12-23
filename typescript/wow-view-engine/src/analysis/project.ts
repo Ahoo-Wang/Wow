@@ -30,12 +30,7 @@ import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
-import {
-  metricReader,
-  readWith,
-  rowReader,
-  UNMEASURED,
-} from './chartRows.js';
+import { metricReader, readWith, rowReader, UNMEASURED } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shareRefusals } from './shareCurrency.js';

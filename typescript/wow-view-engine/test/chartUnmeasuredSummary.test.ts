@@ -17,7 +17,7 @@
  *
  * - The source's ungrouped summary over no records (item 3): Wow answers
  *   its one row there with counts 0 and value metrics null
- *   (`EmptyAggregationValues`), so a metric that adds is a known 0 —
+ *   (`EmptyAggregationValues`), so a sum that read none is a known 0 —
  *   the card, the gauge, a metric funnel, and the totals row a trend card
  *   or a waterfall reads its whole off. What does not add, and a null the
  *   projection wrote, stay no number.
@@ -71,6 +71,7 @@ import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import { themeRiverOption } from '../src/ui/charts/timeOption.js';
 import { defaultMessages, formatMessage } from '../src/ui/kit/messages.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { overNoRecords } from './fixtures/analysis.js';
 
 const D1 = '2026-09-01T00:00:00.000Z';
 const D2 = '2026-09-02T00:00:00.000Z';
@@ -170,7 +171,7 @@ const shaped = <T extends ChartData['type']>(
   ) as Data<T>;
 
 /** An ungrouped question over no records, as Wow answers it. */
-const EMPTY_SUMMARY: RecordData = { a: null, b: null, m: null };
+const EMPTY_SUMMARY: RecordData = overNoRecords({ m: null }, 'a', 'b');
 
 const ungrouped = <T extends ChartData['type']>(
   chart: ChartSpec,
@@ -254,7 +255,7 @@ const sunburst = () => {
     },
     [
       { day: D1, region: 'e', a: 3 },
-      { day: D1, region: 'w', a: null },
+      overNoRecords({ day: D1, region: 'w' }, 'a'),
       { day: D2, region: 'e', a: 5 },
     ],
   );
@@ -295,8 +296,9 @@ const byDay = (rows: RecordData[]) =>
 /**
  * A sum over a window that ends at noon on 30 August, by day, the days
  * filled by the source (`dense`): the 29th answered empty (inside the
- * window: a known 0), the 30th half inside (measured), the 31st outside it
- * (its 0 is no number) — the source's null and the projection's apart.
+ * window: a known 0, and not said to have no records, since the sum has a
+ * condition of its own), the 30th half inside (measured), the 31st outside
+ * it (its 0 is no number) — the source's null and the projection's apart.
  */
 const threeBuckets = () => {
   const half: AnalysisMetric = {
@@ -321,7 +323,7 @@ const threeBuckets = () => {
       },
     }),
     [
-      { day: '2026-08-29T00:00:00.000Z', half: null },
+      overNoRecords({ day: '2026-08-29T00:00:00.000Z' }, 'half'),
       { day: '2026-08-30T00:00:00.000Z', half: 5 },
       { day: '2026-08-31T00:00:00.000Z', half: 0 },
     ],
@@ -661,13 +663,13 @@ const ROWS: Row[] = [
   {
     issue: '#7970 item 3',
     name: 'a trend card’s whole off a totals row over no records is 0',
-    actual: () => trendWhole({ a: null }),
+    actual: () => trendWhole(overNoRecords({}, 'a')),
     expected: 0,
   },
   {
     issue: '#7970 item 3',
     name: 'a waterfall’s whole off a totals row over no records is 0',
-    actual: () => waterfall({ a: null }),
+    actual: () => waterfall(overNoRecords({}, 'a')),
     expected: { total: 0, whole: true },
   },
   {
@@ -696,7 +698,6 @@ const ROWS: Row[] = [
         {
           x: '2026-08-29T00:00:00.000Z',
           values: { half: 0 },
-          filled: ['half'],
         },
         { x: '2026-08-30T00:00:00.000Z', values: { half: 5 } },
         { x: '2026-08-31T00:00:00.000Z', values: { half: null } },

@@ -68,15 +68,10 @@ import {
   scopePrefix,
   type AnalysisScope,
 } from './capability.js';
-import {
-  checkedMoney,
-  companionMetrics,
-  currencyCompanions,
-} from './currency.js';
 import { limitBounds } from './limitBounds.js';
 import { movingWindow } from './derived.js';
 import { momentMetrics } from './metricFormat.js';
-import { countedSums, hiddenMetricRoom, recordCounts } from './askedBeside.js';
+import { askedBeside } from './askedBeside.js';
 import { hiddenMetrics } from './serverLines.js';
 import { topRankMetric, withTopHaving } from './top.js';
 
@@ -110,12 +105,7 @@ export function compileAnalysis(
   const inner = innerPrefix(scope);
   // The lines the source computes over every group, and a metric card's same
   // period a year earlier, fitted into the remaining `maxMetrics` room (#8014).
-  const money = checkedMoney(definition, config);
-  const room = hiddenMetricRoom(
-    config,
-    money.size * 2 + countedSums(definition, config, money.size).length,
-    definition.analysis?.limits?.maxMetrics,
-  );
+  const { money, room } = askedBeside(definition, config);
   const lines = hiddenMetrics(
     definition.analysis?.windows ?? [],
     config,
@@ -286,16 +276,9 @@ function baseQuery(
   const compileTree = (tree: FilterTree): FilterExpression =>
     compileFilter(innerFields, relativeTree(tree, inner), kinds, context);
 
-  // Money in a currency each record holds asks, beside itself, which
-  // currencies its records are in (`currencyCompanions`), so the answer can
-  // tell one currency from several. And a sum asks how many records it read,
-  // so its `null` can tell no records from none with a value (`countedSums`).
-  const companions = currencyCompanions(definition, config).companions;
-  const sums = countedSums(definition, config, companions.length, ungrouped);
   const metrics = [
     ...config.metrics,
-    ...companionMetrics(config, companions),
-    ...recordCounts(sums),
+    ...askedBeside(definition, config, ungrouped).metrics,
   ].map(metric => compileMetric(metric, compileTree, inner));
 
   return {

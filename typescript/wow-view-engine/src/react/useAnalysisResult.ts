@@ -31,11 +31,10 @@ import {
 import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
-import { checkedMoney } from '../analysis/currency.js';
 import { numericColumns } from '../analysis/columns.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
-import { countedSums, hiddenMetricRoom } from '../analysis/askedBeside.js';
+import { askedBeside } from '../analysis/askedBeside.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
@@ -539,14 +538,8 @@ function asksMore(
   moments: ReadonlySet<string>,
   definition: DataViewDefinition | undefined,
 ): boolean {
-  if (windows.length === 0) return false;
-  const money = definition ? checkedMoney(definition, ran) : new Set<string>();
-  const room = hiddenMetricRoom(
-    ran,
-    money.size * 2 +
-      (definition ? countedSums(definition, ran, money.size).length : 0),
-    definition?.analysis?.limits?.maxMetrics,
-  );
+  if (windows.length === 0 || !definition) return false;
+  const { money, room } = askedBeside(definition, ran);
   const aliases = (config: AnalysisViewConfig) =>
     hiddenMetrics(
       windows,
