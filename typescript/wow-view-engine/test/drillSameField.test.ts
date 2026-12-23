@@ -412,6 +412,42 @@ describe('conditions on one field that arrive together', () => {
     ]);
   });
 
+  const amount = (operator: FilterOperator, value: number): FilterLeaf => ({
+    field: 'amount',
+    operator,
+    value,
+  });
+  const FROM = amount(FilterOperator.GTE, 100);
+  const UP_TO = amount(FilterOperator.LTE, 130);
+  const BELOW = amount(FilterOperator.LT, 160);
+
+  it.each([
+    ['the lower first', [FROM, UP_TO]],
+    ['the upper first', [UP_TO, FROM]],
+    ['one between them', [FROM, PENDING, UP_TO]],
+  ])(
+    'keeps a lower and an upper bound together, as a group admits them: %s',
+    async (_order, bounds) => {
+      const { filter, filterMode } = withHandedFilter(
+        analysisConfig(),
+        scoped(...bounds),
+      );
+
+      expect(admitted(filter)).toEqual([]);
+      expect(filter).toEqual(scoped(...bounds));
+      expect(filterMode).toBe('simple');
+      expect(await shown(filter)).toEqual(['of its month']);
+    },
+  );
+
+  it('takes no third bound into the pair', async () => {
+    const filter = drillFilter(scoped(), [FROM, BELOW, UP_TO]);
+
+    expect(admitted(filter)).toEqual([]);
+    expect(filter).toEqual(scoped(FROM, BELOW, scoped(UP_TO)));
+    expect(await shown(filter)).toEqual(['of its month']);
+  });
+
   it('takes a board’s filter with the group pressed, as a press hands them to a view', async () => {
     const lastDays: FilterLeaf = {
       field: 'createdAt',

@@ -266,7 +266,7 @@ const UPPER_BOUNDS: ReadonlySet<string> = new Set([
 ]);
 
 /** One lower bound and one upper bound, in either order. */
-function boundPair(a: FilterLeaf, b: FilterLeaf): boolean {
+export function boundPair(a: FilterLeaf, b: FilterLeaf): boolean {
   return (
     (LOWER_BOUNDS.has(a.operator) && UPPER_BOUNDS.has(b.operator)) ||
     (UPPER_BOUNDS.has(a.operator) && LOWER_BOUNDS.has(b.operator))

@@ -19,6 +19,7 @@ import type {
 } from '../model/index.js';
 import { FilterOperators } from '../model/index.js';
 import {
+  boundPair,
   isDateTimeFilterValue,
   isFilterGroup,
   isFilterLeaf,
@@ -68,8 +69,9 @@ export function drillFilter(
  * records in one condition. An added one never does, to another added one:
  * the view opened is named by each of them (`narrowsTo`).
  *
- * The two bounds of one number band, `GTE` and the `LT` after it, are one
- * question in two conditions, which a group admits: they stay side by side.
+ * One lower and one upper bound, in either order, are one question in two
+ * conditions, which a group admits (`boundPair`): added together, they stay
+ * side by side.
  */
 export function joined(
   own: readonly FilterNode[],
@@ -78,28 +80,37 @@ export function joined(
   const children: FilterNode[] = [...own];
   // What may give way: the conditions held before, each until one has.
   const before = new Set(own);
-  let last: { bound: FilterLeaf; beside: FilterNode[] } | undefined;
+  // The last condition added on each field, and the group it went into, until
+  // the bound that makes a pair with it has come.
+  const open = new Map<string, { bound: FilterLeaf; group: FilterNode[] }>();
   for (const condition of added) {
-    let beside = children;
-    if (last && closesBand(last.bound, condition)) beside = last.beside;
-    else if (isFieldLeaf(condition)) {
-      const at = children.findIndex(
-        child => isFieldLeaf(child) && child.field === condition.field,
-      );
-      const held = children[at];
-      if (held && before.has(held) && holdsWhole(held, condition)) {
-        before.delete(held);
-        children[at] = condition;
-        last = undefined;
-        continue;
-      }
-      if (held) {
-        beside = [];
-        children.push({ op: 'and', children: beside });
-      }
+    if (!isFieldLeaf(condition)) {
+      children.push(condition);
+      continue;
     }
-    beside.push(condition);
-    last = isFieldLeaf(condition) ? { bound: condition, beside } : undefined;
+    const { field } = condition;
+    const half = open.get(field);
+    if (half && boundPair(half.bound, condition)) {
+      half.group.push(condition);
+      open.delete(field);
+      continue;
+    }
+    const at = children.findIndex(
+      child => isFieldLeaf(child) && child.field === field,
+    );
+    const held = children[at];
+    if (held && before.has(held) && holdsWhole(held, condition)) {
+      before.delete(held);
+      children[at] = condition;
+      continue;
+    }
+    let group = children;
+    if (held) {
+      group = [];
+      children.push({ op: 'and', children: group });
+    }
+    group.push(condition);
+    open.set(field, { bound: condition, group });
   }
   return children;
 }
@@ -110,16 +121,6 @@ export function joined(
  */
 function isFieldLeaf(node: FilterNode): node is FilterLeaf {
   return isFilterLeaf(node) && node.operator !== FilterOperators.EXPRESSION;
-}
-
-/** Whether `next` is the upper bound of the band `bound` opens (`drillGroups`). */
-function closesBand(bound: FilterLeaf, next: FilterNode): boolean {
-  return (
-    isFilterLeaf(next) &&
-    next.field === bound.field &&
-    bound.operator === FilterOperators.GTE &&
-    next.operator === FilterOperators.LT
-  );
 }
 
 /**
