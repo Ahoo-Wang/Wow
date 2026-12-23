@@ -160,6 +160,12 @@ describe('EmbeddedView', () => {
         .getAllByRole('region', { name: /^Showing/ })
         .map(region => region.getAttribute('aria-label')),
     ).toEqual(['Showing: Open orders', 'Showing: Late orders']);
+    // The count under the rows is a landmark too (#10672).
+    expect(
+      screen
+        .getAllByRole('navigation')
+        .map(bar => bar.getAttribute('aria-label')),
+    ).toEqual(['Pages of “Open orders”', 'Pages of “Late orders”']);
   });
 
   it('pins the mode and the preset it is given on its surface (5B)', async () => {
@@ -768,7 +774,11 @@ describe('EmbeddedView', () => {
  * and nothing it did not.
  */
 describe('EmbeddedView tiers and switches', () => {
-  function engineOf(config: ViewInstance['config'], fields = true) {
+  function engineOf(
+    config: ViewInstance['config'],
+    fields = true,
+    source = testSource(),
+  ) {
     const base = ordersDefinition();
     return new ViewEngine({
       resources: resourcesOf(
@@ -782,7 +792,7 @@ describe('EmbeddedView tiers and switches', () => {
               })
             : base,
         ],
-        () => testSource(),
+        () => source,
       ),
       store: new MemoryViewStore({ instances: [{ ...mine, config }] }),
     });
@@ -794,13 +804,10 @@ describe('EmbeddedView tiers and switches', () => {
     );
 
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
-    // No header sorts, no width handle, no pages, no picking.
+    // No header sorts, no width handle, no picking.
     for (const head of screen.getAllByRole('columnheader'))
       expect(within(head).queryByRole('button')).toBeNull();
     expect(document.querySelector('[data-slot="column-resizer"]')).toBeNull();
-    expect(
-      document.querySelector('[data-slot="record-pagination"]'),
-    ).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     // Nothing the host did not switch on, and no first row to hold it.
     expect(document.querySelector('[data-slot="embed-head"]')).toBeNull();
@@ -809,6 +816,32 @@ describe('EmbeddedView tiers and switches', () => {
       document.querySelector('[data-embed-size="content"]'),
     ).not.toBeNull();
   });
+
+  /**
+   * One page of more says so (#10672): how many match in all, and none of
+   * the controls that reach them.
+   */
+  it.each(['table', 'card'] as const)(
+    'counts every match under a static %s, with no control',
+    async layout => {
+      const source = testSource({
+        paged: () => Promise.resolve({ total: 500, exact: true, list: ROWS }),
+      });
+      render(
+        <EmbeddedView
+          engine={engineOf(recordConfig({ layout }), true, source)}
+          instanceId="orders-1"
+        />,
+      );
+
+      const bar = await screen.findByRole('navigation', {
+        name: 'Pages of “Mine”',
+      });
+      expect(bar.textContent).toBe('500 records in all');
+      expect(within(bar).queryByRole('button')).toBeNull();
+      expect(within(bar).queryByRole('combobox')).toBeNull();
+    },
+  );
 
   it('sorts by a header and pages in the interactive tier', async () => {
     const engine = engineOf(recordConfig());

@@ -209,6 +209,7 @@ filtersOnTab(panels, tab): Set<string>                         // 在一个标�
 
 ```ts
 kanbanLanes(def, cfg): KanbanLane[]                         // 显示的栏：分栏字段的选项按定义的顺序、减去 hidden，末尾一栏「其他」（value: null）
+foldedLanes(def, cfg): number                               // 收起了几栏：分栏字段的选项里在 hidden 中的
 laneConfig(cfg, lane, def): RecordViewConfig                 // 这一栏的问题：视图的条件 AND 这一栏的条件（选项栏 IN [值]，「其他」NOT_IN 全部选项），其余成员不动
 compileKanbanCounts(def, cfg, kinds, ctx): AggregationQuery | null   // 各栏的条数与汇总：terms(分栏字段) 分组，COUNT 加配置的汇总，条件 AND IN [显示的选项栏值]
 projectKanban(def, cfg, pages, counts, limits): RecordProjection     // 每栏投影后合成一份：rows 按栏的顺序接起来，lanes 记每栏的行键、条数、汇总与下一页

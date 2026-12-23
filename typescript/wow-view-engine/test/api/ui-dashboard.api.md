@@ -3098,6 +3098,8 @@ const enCatalogue: {
     'runtime.query.too-many-values': string;
     'runtime.summary.page-only': string;
     'runtime.kanban.counts-unavailable': string;
+    'runtime.kanban.lanes-folded': string;
+    'runtime.kanban.lanes-folded-one': string;
     'view.abandon.failed': string;
     'view.change.notify-failed': string;
     'view.config.invalid': string;
@@ -3572,6 +3574,7 @@ const enCatalogue: {
     'label.kanban.load-more': string;
     'label.kanban.load-more-rest': string;
     'label.kanban.empty-lane': string;
+    'label.kanban.empty-shown': string;
     'label.kanban.lane': string;
     'label.kanban.lane-loaded': string;
     'label.kanban.more': string;

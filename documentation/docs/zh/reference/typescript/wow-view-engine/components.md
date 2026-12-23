@@ -88,7 +88,7 @@ export declare function DataWorkbench(
 | `detail`                                        | 记录详情：打开哪条记录（给把它放进地址的宿主），以及宿主自己的分节。不写时详情归工作台自己——点行打开、关闭即关——只含定义的字段分组 |
 | `renderCell`                                    | 渲染表格的一个单元格，其余照常。它没什么特别要说的单元格就回落到 `cellValue`，枚举标签、时区和数字格式照常工作                     |
 | `selectable`                                    | 能否选行，缺省开；宿主对选择没什么可做时关掉，免得一列复选框无处可去                                                               |
-| `emptyTitle`、`emptyDescription`、`emptyAction` | 宿主自己的话说空结果；`emptyAction` 是唯一按钮做什么，`null` 不要按钮                                                              |
+| `emptyTitle`、`emptyDescription`、`emptyAction` | 宿主自己的话说空结果；看板视图有栏收起时不用它们，只说显示的各栏里没有记录；`emptyAction` 是唯一按钮做什么，`null` 不要按钮                                                              |
 | `onExported`                                    | 每次导出交给浏览器时告诉宿主：文件名、内容、哪个范围多少行。要审计什么离开了应用的宿主读它                                         |
 
 ```ts

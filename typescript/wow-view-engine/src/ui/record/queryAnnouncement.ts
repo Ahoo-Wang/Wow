@@ -14,7 +14,7 @@
 import type { RecordTableController } from '../../react/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { useCallback, useEffect, useRef } from 'react';
-import type { OwnAnnouncer } from '../kit/Announcer.js';
+import { useAnnouncer, type OwnAnnouncer } from '../kit/Announcer.js';
 import { resultCount } from './resultCount.js';
 
 /**
@@ -78,22 +78,21 @@ export function querySentence(
  * "running" sentence sits between two landings, so every query the reader
  * waited through is read back, and a render that changed nothing is not.
  *
- * What it returns says a sentence that leads the next result: a command's
- * outcome, said at once and kept, so the refresh the command asked for
- * does not say 「正在查询」 and then its count over it — a polite region is
- * read for its last words, and the outcome was the one worth hearing. The
- * result that lands next is said after it, in one sentence
+ * `lead` says a sentence that leads the next result: a command's outcome,
+ * said at once and kept, so the refresh the command asked for does not say
+ * 「正在查询」 and then its count over it — a polite region is read for its
+ * last words, and the outcome was the one worth hearing. The result that
+ * lands next is said after it, in one sentence
  * (「发货 · SO-1003 已完成；共 4 条记录」).
  */
 export function useQueryAnnouncement(
   table: RecordTableController,
   messages: MessageFormatters,
-  voice: Pick<OwnAnnouncer, 'say' | 'clear'>,
   /** What the empty result is titled on screen, when the host titles it. */
   emptyTitle?: string,
-): (lead: string) => void {
+): Pick<OwnAnnouncer, 'region' | 'say'> & { lead(sentence: string): void } {
+  const { region, say, clear } = useAnnouncer('record-announcement');
   const sentence = querySentence(table, messages, emptyTitle);
-  const { say, clear } = voice;
   const said = useRef<string | null>(null);
   const held = useRef<string | null>(null);
   const loading = table.status === 'loading';
@@ -113,11 +112,12 @@ export function useQueryAnnouncement(
     if (sentence === null) return;
     say(messages.label('label.status.then', { first: lead, then: sentence }));
   }, [say, clear, sentence, loading, messages]);
-  return useCallback(
-    (lead: string) => {
-      held.current = lead;
-      say(lead);
+  const lead = useCallback(
+    (outcome: string) => {
+      held.current = outcome;
+      say(outcome);
     },
     [say],
   );
+  return { region, say, lead };
 }

@@ -420,6 +420,7 @@ record.summary.unsupported
 record.table.invalid
 runtime.dataset.unavailable
 runtime.kanban.counts-unavailable
+runtime.kanban.lanes-folded
 runtime.kind.not-declared
 runtime.options.unresolved
 runtime.query.failed
