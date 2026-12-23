@@ -111,7 +111,7 @@ export const clicksMessages = {
   'dashboard.click.destination-unavailable':
     'The view a press goes to was deleted, or you may not open it.',
   'dashboard.click.scope-not-carried':
-    'The view a press goes to cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened.',
+    'What a press opens cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened.',
   'dashboard.click.destination-unsupported':
     'A view destination is a record or an analysis view; for a dashboard, choose “Dashboard”.',
   'dashboard.click.view-unknown':
