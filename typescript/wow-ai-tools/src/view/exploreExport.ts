@@ -12,17 +12,17 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { AggregationGroupTypes, AggregationMetricTypes } from './wire.js';
 import type {
-  AnalysisViewConfig,
   DataViewConfig,
-  FieldDefinition,
   FieldOption,
   RecordData,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
-import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
-import { serializeCsv } from '@ahoo-wang/wow-view-engine';
+import {
+  analysisScope,
+  plainFile,
+  type FileColumn,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewRuntime,
   RecordViewRuntime,
@@ -37,11 +37,12 @@ import {
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
-import { collectDefinitionFields } from './definitionFields.js';
+import type { ToolLocale } from './titles.js';
 import { withheldOnPanel } from './withheldBoard.js';
 import {
   maskMetricLabel,
   withheldAnalysisAliases,
+  withheldCurrencies,
   withheldPaths,
   withheldSafeError,
 } from './withheldConditions.js';
@@ -75,15 +76,16 @@ function resolveOptionLabel(
   return findLabel(value);
 }
 
-function formatCellValue(
+/** A cell where a surface's words would say it: a yes or no, a list, a record. */
+function cellWords(
   value: unknown,
-  field: FieldDefinition | undefined,
+  { options }: FileColumn,
   resolver: TextResolver,
 ): string {
   if (value === null || value === undefined) return '';
   if (value === REDACTED_VALUE) return REDACTED_VALUE;
-  if (field?.options && field.options.length > 0) {
-    const optionText = resolveOptionLabel(value, field.options, resolver);
+  if (options && options.length > 0) {
+    const optionText = resolveOptionLabel(value, options, resolver);
     if (optionText !== undefined) return optionText;
   }
   if (typeof value === 'boolean') {
@@ -93,38 +95,6 @@ function formatCellValue(
   if (typeof value === 'string') return resolveText(value, resolver);
   if (typeof value === 'number') return String(value);
   return JSON.stringify(value);
-}
-
-/**
- * Builds the alias-to-`FieldDefinition` display map for analysis CSV formatting.
- */
-export function buildAnalysisDisplayMap(
-  defFields: readonly FieldDefinition[],
-  config: AnalysisViewConfig,
-  reachable?: ReadonlyMap<string, FieldDefinition>,
-): ReadonlyMap<string, FieldDefinition> {
-  const allFields = new Map<string, FieldDefinition>();
-  collectDefinitionFields(defFields, '', allFields);
-  for (const [name, field] of reachable ?? []) allFields.set(name, field);
-  const displayMap = new Map<string, FieldDefinition>(allFields);
-  for (const group of config.groups) {
-    if (
-      group.type === AggregationGroupTypes.TERMS &&
-      'field' in group &&
-      typeof group.field === 'string'
-    ) {
-      const sourceField = allFields.get(group.field);
-      if (sourceField) displayMap.set(group.alias, sourceField);
-    }
-  }
-  for (const metric of config.metrics) {
-    if (metric.type === AggregationMetricTypes.DERIVED) continue;
-    if ('field' in metric) {
-      const sourceField = allFields.get(metric.field);
-      if (sourceField) displayMap.set(metric.alias, sourceField);
-    }
-  }
-  return displayMap;
 }
 
 const PREVIEW_ONLY_NOTE =
@@ -162,16 +132,37 @@ export const EXPORT_CSV_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[
     current => shrinkExportPreview(current, 0, 0),
   ];
 
+/** The rows a file is built from, as they are held and as they may be shown. */
+interface ExportRows {
+  readonly held: readonly RecordData[];
+  readonly shown: readonly ToolJsonObject[];
+}
+
+/**
+ * The CSV as the view's own export writes it, each cell read by the column of
+ * the view (`plainFile`): what is withheld is taken away first, and neither
+ * its name nor its currency is read.
+ */
 function buildCsvContent(
-  rows: readonly RecordData[],
-  columns: readonly ExportCsvColumn[],
-  fieldMap: ReadonlyMap<string, FieldDefinition>,
+  runtime: ViewRuntime<DataViewConfig>,
+  { held, shown }: ExportRows,
+  columns: readonly FileColumn[],
   resolver: TextResolver,
-): string {
-  return serializeCsv(
-    rows,
+  locale: ToolLocale,
+): { header: string[]; text: string } {
+  return plainFile(
+    held,
     columns,
-    (value, col) => formatCellValue(value, fieldMap.get(col.field), resolver),
+    {
+      context: {
+        locale,
+        timeZone: runtime.environment.timeZone,
+        labels: runtime.labels,
+        say: words => resolveText(words, resolver),
+      },
+      other: (value, column) => cellWords(value, column, resolver),
+      shown,
+    },
     { neutralizeFormulas: true },
   );
 }
@@ -223,6 +214,7 @@ export async function buildCsvExport(
   exportArg: Record<string, unknown> | null,
   resolver: TextResolver,
   signal: AbortSignal,
+  locale: ToolLocale,
 ): Promise<BuiltExport | ToolJsonObject> {
   const rawScope = exportArg?.scope;
   if (rawScope !== undefined && rawScope !== 'all' && rawScope !== 'selected') {
@@ -312,8 +304,6 @@ export async function buildCsvExport(
       rows = exported.rows;
       truncated = exported.capped;
     }
-    const fieldsByName = new Map<string, FieldDefinition>();
-    collectDefinitionFields(recordRuntime.definition.fields, '', fieldsByName);
     const withholdsPath = withheldPaths(recordRuntime.definition);
     const redactedRows = rows.map(
       row =>
@@ -322,7 +312,19 @@ export async function buildCsvExport(
           resolver,
         ) as ToolJsonObject,
     );
-    const csv = buildCsvContent(redactedRows, columns, fieldsByName, resolver);
+    const { header, text: csv } = buildCsvContent(
+      recordRuntime,
+      { held: rows, shown: redactedRows },
+      view.columns.map(({ currencyPath, ...column }, at) => ({
+        ...column,
+        label: columns[at].label,
+        ...(currencyPath !== undefined && !withholdsPath(currencyPath)
+          ? { currencyPath }
+          : {}),
+      })),
+      resolver,
+      locale,
+    );
     const baseWarnings: string[] = [
       ...(truncated
         ? [
@@ -357,6 +359,7 @@ export async function buildCsvExport(
         recordRuntime.definition.id,
       ),
       columns,
+      header,
       rows: redactedRows,
       csv,
       truncated,
@@ -385,11 +388,6 @@ export async function buildCsvExport(
   const appliedScope = def.analysis
     ? analysisScope(def, def.analysis, snap.applied)
     : null;
-  const displayMap = buildAnalysisDisplayMap(
-    def.fields,
-    snap.applied,
-    appliedScope?.reachable,
-  );
   const withholdsAlias = withheldAnalysisAliases(
     def,
     snap.applied,
@@ -402,7 +400,24 @@ export async function buildCsvExport(
         resolver,
       ) as ToolJsonObject,
   );
-  const csv = buildCsvContent(redactedRows, columns, displayMap, resolver);
+  const hidesCurrency = withheldCurrencies(
+    def,
+    snap.applied,
+    appliedScope?.reachable,
+  );
+  const { header, text: csv } = buildCsvContent(
+    analysisRuntime,
+    { held: view.rows, shown: redactedRows },
+    view.columns.map(({ currency, ...column }, at) => ({
+      ...column,
+      label: columns[at].label,
+      ...(currency !== undefined && !hidesCurrency(column.alias)
+        ? { currency }
+        : {}),
+    })),
+    resolver,
+    locale,
+  );
   const baseWarnings = view.truncated
     ? [
         'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
@@ -428,6 +443,7 @@ export async function buildCsvExport(
       analysisRuntime.definition.id,
     ),
     columns,
+    header,
     rows: redactedRows,
     csv,
     truncated: view.truncated,
@@ -443,6 +459,7 @@ export async function handleExportCsv(
   resolver: TextResolver,
   signal: AbortSignal,
   exportTool: boolean,
+  locale: ToolLocale,
 ): Promise<ToolJsonObject> {
   const previewLines = Math.min(
     20,
@@ -459,6 +476,7 @@ export async function handleExportCsv(
     exportArg,
     resolver,
     signal,
+    locale,
   );
   return isBuiltExport(built)
     ? exportPreviewResult(built, previewLines, exportTool)

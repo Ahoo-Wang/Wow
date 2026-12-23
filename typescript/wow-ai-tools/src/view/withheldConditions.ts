@@ -137,6 +137,35 @@ export function withheldAnalysisAliases(
   };
 }
 
+/**
+ * Whether the currency an analysis's column is in is withheld, by its alias:
+ * the field its money is kept beside (`FieldNumeric.currencyField`), or any of
+ * the definition's where the column is computed from several.
+ */
+export function withheldCurrencies(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  reachable: ReadonlyMap<string, FieldDefinition> = new Map(),
+): (alias: string) => boolean {
+  const withholds = withheldPaths(definition, reachable);
+  const fields = new Map<string, FieldDefinition>();
+  collectDefinitionFields(definition.fields, '', fields);
+  for (const [name, field] of reachable) fields.set(name, field);
+  const hidden = new Set<string>();
+  for (const [name, { numeric }] of fields) {
+    if (numeric?.type !== 'money' || numeric.currencyField === undefined)
+      continue;
+    const beside = name.slice(0, name.lastIndexOf('.') + 1);
+    if (withholds(`${beside}${numeric.currencyField}`)) hidden.add(name);
+  }
+  return alias => {
+    const metric = entriesOf(config.metrics).find(m => m.alias === alias);
+    return metric !== undefined && 'field' in metric
+      ? hidden.has(metric.field)
+      : hidden.size > 0;
+  };
+}
+
 /** Describes `tree` into one line per root condition with withheld values masked. */
 export function conditionLines(
   fields: readonly FieldDefinition[],
