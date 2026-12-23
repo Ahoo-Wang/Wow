@@ -295,7 +295,7 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 - **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写，每次插入的请求体流式写出到 ClickHouse，不在内存中拼装；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
 - **负载下每个 `wow.clickhouse.sink.insert-interval`（`PT1S`）最多插入一次**：一次插入不早于上一次开始之后这么久开始，除非已有满批在等待；其间到达的提交并入这次插入。一个提交到达 ClickHouse 的时间，最多比不限速时晚一个间隔。空闲的 Sink 立即插入；积压的提交以满批写入，按全速清空。
 - **因此负载下的上限**是节点数 × Sink 写入的聚合类型数 ÷ 间隔：三个节点写一个聚合类型，每秒最多插入三次，每秒九个 part。
-- **等待插入的提交连同状态留在堆中**，不论多大：`max-batch-bytes` 拆分的是插入，不是等待它的提交。每个聚合类型的 Sink 在节点运行的每个分区中至多持有 `wow.subscription.max-in-flight`（1,024）个提交。状态有几百 KB 时，按此[确定堆的大小](./kubernetes#memory)；或调低 `wow.subscription.max-in-flight`（它对服务的每个订阅都生效），并让 `batch-size` 不大于它，因为不满的批要等到间隔。只调低 `batch-size`，等待的不同聚合的提交仍一样多。
+- **等待插入的提交连同状态留在堆中**，不论多大：`max-batch-bytes` 拆分的是插入，不是等待它的提交。每个聚合类型的 Sink 在节点运行的每个分区中至多持有 `wow.subscription.max-in-flight`（1,024）个提交，被搁置聚合的重试还可能再持有同样多。状态有几百 KB 时，按此[确定堆的大小](./kubernetes#memory)；或调低 `wow.subscription.max-in-flight`（它对服务的每个订阅都生效），并让 `batch-size` 不大于它，因为不满的批要等到间隔。只调低 `batch-size`，等待的不同聚合的提交仍一样多。
 
 不设间隔（`0`）时，Sink 在每次插入返回后立即开始下一次，每次只携带上一次插入期间到达的提交：在发布演练中，这是每分钟数千次、每次几行的插入，内存限制为 2 GiB 的 ClickHouse 在负载下拒绝了它们（[#6494](https://github.com/Ahoo-Wang/Wow/issues/6494)）。限速后的 Sink 需要多少内存，在演练测得之前，这里不给数字。
 
