@@ -150,6 +150,7 @@ class AggregationQueryJavaBuilderTest {
         assertNull(tweaked.getHaving());
         assertEquals(query.getMetrics(), tweaked.getMetrics());
         assertEquals(query.getGroupBy(), tweaked.getGroupBy());
+        assertNull(AggregationQuery.builder().count("orders").build().getLimit());
     }
 
     @Test

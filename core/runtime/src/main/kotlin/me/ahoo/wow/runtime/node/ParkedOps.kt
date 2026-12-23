@@ -41,8 +41,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * subscription of one name, such as their `wow.snapshot`, and the ledger keys an entry by both, so each one's entries
  * are its own even when the two contexts share a store, and so a ledger. An entry is the subscription's in the ledger
  * of the context (or the topic) it reads. [retry] and [skip] act at once
- * when this node owns the entry's partition; otherwise they leave a request on the entry ([LedgerRequest]), which the
- * owner takes on its next scan of the parked entries, and answer [Outcome.REQUESTED]. Marking an entry
+ * when this node owns the entry's partition, a retry only once the partition is read up to where the aggregate is
+ * parked; otherwise they leave a request on the entry ([LedgerRequest]), which the owner takes on a scan of the parked
+ * entries, and answer [Outcome.REQUESTED]. Marking an entry
  * and applying a spec write the ledger directly: the owner reads them on its next scan.
  */
 @InternalWowApi
@@ -128,8 +129,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
     /**
      * Handles [subscription]'s parked [ref] again from where it is parked, whatever its retry spec says: at once when
-     * this node owns its partition, else by a request to the owner, which a partition handed off meanwhile also leaves
-     * for its next owner. With [failedAt], only the parking at that time
+     * this node owns its partition and has read it up to there, else by a request to the owner, which a partition
+     * handed off meanwhile also leaves for its next owner. With [failedAt], only the parking at that time
      * ([ParkedAggregate.failedAt], as the operator saw it): [Outcome.STALE] when the entry was parked at another.
      * Without, the current parking: a retry only handles the parked streams again.
      */
@@ -141,7 +142,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
         return when (runtime.retry(subscription.name, ref, failedAt)) {
-            // The partition stopped here since it was asked: its next owner retries it.
+            // The partition stopped here since it was asked, or is not read up to the parked entry yet: a scan of its
+            // owner retries it once it is.
             RetryOutcome.NOT_HERE -> request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
             RetryOutcome.RESOLVED -> Outcome.RESOLVED
             RetryOutcome.STALE -> Outcome.STALE
@@ -254,7 +256,10 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         /** Retried here and failed again: the entry stays parked, from where it failed. */
         PARKED,
 
-        /** Left for the owner of the entry's partition, which runs it on its next scan. */
+        /**
+         * Left for the owner of the entry's partition, which runs it on its next scan; a retry, once the partition is
+         * read up to where the aggregate is parked.
+         */
         REQUESTED,
 
         /** The aggregate is not parked by the subscription. */

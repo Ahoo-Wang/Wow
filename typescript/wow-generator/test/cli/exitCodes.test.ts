@@ -90,7 +90,24 @@ describe('a document the generator cannot turn into code', () => {
 
     expect(result.exitCode).toBe(EXIT_CODES.specification);
     expect(result.errors).toEqual([
-      'Unsupported schema reference: common.yaml#/components/schemas/User. Bundle or inline external schemas before generation.',
+      'Unsupported schema reference: common.yaml#/components/schemas/User. Bundle the document or write the schema in place before generation.',
+    ]);
+  });
+
+  it('fails with the specification exit code on an external parameter', async () => {
+    const result = await generateCold(
+      document({
+        '/items/{id}': {
+          parameters: [{ $ref: 'common.yaml#/components/parameters/Id' }],
+          get: { tags: ['Items'], operationId: 'item', responses: {} },
+        },
+      }),
+      directories,
+    );
+
+    expect(result.exitCode).toBe(EXIT_CODES.specification);
+    expect(result.errors).toEqual([
+      'Unsupported parameter reference: common.yaml#/components/parameters/Id. Bundle the document or write the parameter in place before generation.',
     ]);
   });
 });

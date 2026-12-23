@@ -13,7 +13,6 @@
 
 import { Query, find } from 'mingo';
 import {
-  AGGREGATION_LIMITS,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupScope,
@@ -41,6 +40,7 @@ import {
 } from './calendar.js';
 import { arithmetic, evaluated } from './expression.js';
 import { compares, criteria } from './filter.js';
+import { withinLimit } from './refusal.js';
 import {
   compareNumericValues,
   compareValues,
@@ -67,8 +67,8 @@ import { compareNumbers, isExactNumberText } from '../model/values.js';
  * 3. A `dense` date group fills its empty buckets; the derived metrics are
  *    computed over each grouped row; `having` keeps the rows it admits.
  * 4. The rows are sorted by the query's sort, then by every group alias it
- *    does not name, ascending, as Wow appends them; and cut to `limit`
- *    (Wow's default 100) — after the having, so the top five of what is
+ *    does not name, ascending, as Wow appends them; and held to the limit
+ *    ({@link withinLimit}) — after the having, so the top five of what is
  *    kept.
  *
  * An ungrouped aggregation always answers its one row, over nothing too: a
@@ -115,8 +115,7 @@ export function summarise(
   rows = rows.map(row => withDerived(row, query.metrics));
   const exact = exactMetricAliases(query.metrics);
   if (query.having) rows = rows.filter(row => keeps(query.having!, row, exact));
-  rows = sorted(rows, query.sort ?? [], groupBy, exact);
-  return rows.slice(0, query.limit ?? AGGREGATION_LIMITS.DEFAULT_LIMIT);
+  return withinLimit(sorted(rows, query.sort ?? [], groupBy, exact), query);
 }
 
 /**

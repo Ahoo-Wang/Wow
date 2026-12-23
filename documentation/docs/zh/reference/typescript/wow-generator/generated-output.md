@@ -101,7 +101,9 @@ search(@path('item-id') itemId: string, @query('q') q: string,
 - 名字会转为标识符：参数 `item-id` → `itemId`，schema `Page«User»` → `PageUser`，`1stThing` → `_1stThing`，Manifest 的命令 `PayOrder` → `payOrder`。描述中的 `*/` 会被转义。
 - 类型名中，schema 名以大写字母开头、不含分隔符的段按原样保留，缩写也不改：`MCPListTools` 仍是 `MCPListTools`，`OpenAIFile` 仍是 `OpenAIFile`。含分隔符或以小写开头的段才转成 PascalCase（`order_item` → `OrderItem`）。方法名、枚举成员、端点常量的规则不变。
 - 两个 schema 归一化后生成同一个模型时以退出码 4 失败。归一化后相同的枚举值会得到不同的成员。归一化后指向同一客户端的 tag 会生成带编号的类（`User2ApiClient`），并给出警告。
-- 指向不存在目标的 `$ref` 以退出码 4 失败，并列出这些引用。
+- `$ref` 指向同类组件时才会跟随：`#/components/` 下的 schema、参数、请求体或响应。指向不存在目标的 `$ref` 以退出码 4 失败，并列出这些引用。
+- 生成器读到的其他 `$ref` 同样以退出码 4 失败：指向其他文档或本文档其他位置的（`#/paths/~1items/get/parameters/0`），以及写在 `paths`、路径项、操作、`tags`、单个 tag、`parameters`、`responses`、`content`、JSON、通配符或 SSE 媒体类型、`components` 或其 `schemas` 位置上的。请先打包（bundle）文档，或把该部分就地写出。
+- 生成器不读的部分可以含有这样的 `$ref`：被跳过的操作的参数、成功响应以外的响应、表单的媒体类型。在 schema 内部，按 JSON Schema 的规定，`$ref` 只在 schema 的位置上才是引用：把 `properties` 或 `allOf` 写成 `$ref` 不受支持，也不会被拒绝。
 - `{ nullable: true, allOf: [{ $ref }] }` 允许 `null`。带 discriminator 的 `oneOf` 按判别属性收窄各分支。以自身为值的 map 生成带索引签名的接口。名为 `Record` 或 `Response` 的模型以别名导入，不会遮蔽全局类型。
 - Manifest 中没有属性的命令体为 `Record<string, never>`，因为服务拒绝请求体未声明的成员；空的事件保持 `Record<string, unknown>`，较新的服务可能为它增加成员。
 

@@ -25,7 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * A query the caller got right that the server failed to run: a cursor position that does not encode, a stored record
  * or backend row that breaks integrity (a non-finite number), a storage that failed. [QueryErrors.FAILED] (HTTP 500),
- * never a [me.ahoo.wow.query.schema.QueryViolation]: the caller cannot fix it by changing the request.
+ * never a [me.ahoo.wow.query.schema.QueryViolation]: the caller cannot fix it by changing the request, but where
+ * [message] asks for fewer records at a time.
  *
  * [message] is returned to clients, so it names what failed without internal detail; [cause] stays server-side.
  */

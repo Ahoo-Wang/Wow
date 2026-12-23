@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
@@ -31,14 +32,17 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.countBounded
+import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DAY
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.OTHER_TENANT
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.T0
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 
 /**
  * The record cases of the snapshot contract: sort, list, single and projection, offset pages and counts. They read only
@@ -156,6 +160,43 @@ abstract class SnapshotRecordCases internal constructor() : SnapshotFilterCases(
             ),
         ).single()
         projected.path("state").path("lines").toString().assert().isEqualTo("""[{"sku":"A"},{},{"sku":"C"}]""")
+        Unit
+    }
+
+    @Test
+    fun `every read answers a number as it was written, whatever its projection keeps`() = blocking {
+        // A trailing zero, and more digits than a double holds.
+        val state = """{"name":"N","amount":2.50,"lines":[{"sku":"A","price":12345678901234567890.123456789}]}"""
+        val fixture = given(listOf(snapshot("n1", state)))
+        val paging = fixture.schema.storage.paging
+        suspend fun reads(projection: Projection): Map<String, ObjectNode?> = buildMap {
+            put("list", fixture.list(ListQuery(MatchAllFilter, projection, limit = 1)).single())
+            if (paging.unboundedStream != SupportMode.NONE) {
+                put("stream", fixture.list(ListQuery(MatchAllFilter, projection)).single())
+            }
+            val single = QueryAdmission.Trusted.single(SingleQuery(MatchAllFilter, projection), fixture.schema)
+            put("single", fixture.backend.single(single))
+            val paged = QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter, projection), fixture.schema)
+            put("paged", fixture.backend.paged(paged).list.single())
+            if (paging.keyset != SupportMode.NONE) {
+                val query = CursorQuery(MatchAllFilter, projection, listOf(Sort(AMOUNT, Sort.Direction.ASC)))
+                val cursor = QueryAdmission.Trusted.cursor(query, fixture.schema)
+                put("cursor", fixture.backend.cursor(cursor).list.single())
+            }
+        }
+        listOf(
+            Projection(),
+            Projection(include = listOf(QueryField("state"))),
+            Projection(include = listOf(AMOUNT, QueryField("state.lines.price"))),
+            Projection(exclude = listOf(QueryField("state.name"))),
+        ).forEach { projection ->
+            reads(projection).forEach { (read, record) ->
+                val stored = checkNotNull(record).path("state")
+                listOf(stored.path("amount"), stored.path("lines").path(0).path("price")).map { it.decimalValue() }
+                    .assert().describedAs("$read, $projection")
+                    .containsExactly(BigDecimal("2.50"), BigDecimal("12345678901234567890.123456789"))
+            }
+        }
         Unit
     }
 

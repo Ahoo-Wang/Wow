@@ -94,6 +94,8 @@ class ElasticsearchDocumentFieldsTest {
         ElasticsearchSnapshotDocuments.snapshot(type, doc).assert().isEqualTo(snapshot)
 
         val record = ElasticsearchSnapshotDocuments.record(doc)
+        // Nothing the store keeps for itself: a search does not filter it out, so the record alone leaves it behind.
+        record.propertyNames().assert().containsExactlyElementsOf(ElasticsearchSnapshotDocuments.PHYSICAL.keys)
         record.path("tenantId").asString().assert().isEqualTo("tenant")
         record.path("aggregateId").asString().assert().isEqualTo("o-1")
         record.path("ownerId").asString().assert().isEqualTo("owner-1")
@@ -103,9 +105,6 @@ class ElasticsearchDocumentFieldsTest {
         record.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
         record.path("operator").path("actedElsewhere").booleanValue().assert().isTrue()
         record.path("firstOperator").path("tenantId").asString().assert().isEqualTo("t-1")
-        record.has("tenant_id").assert().isFalse()
-        record.has("access_present").assert().isFalse()
-        record.has("access_null").assert().isFalse()
 
         val partial = WowJson.mapper.createObjectNode().apply {
             set("operator", WowJson.mapper.createObjectNode().put("tenant_id", "t-2"))

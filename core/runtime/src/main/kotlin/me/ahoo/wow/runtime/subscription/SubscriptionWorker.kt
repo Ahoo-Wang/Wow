@@ -231,6 +231,9 @@ internal class SubscriptionWorker(
     /** Of a source whose aggregates' entries come at every version, the last version seen of each. Under the monitor. */
     private val gaps: VersionGaps? = if (source.contiguous) VersionGaps() else null
 
+    /** The sequence [hasReadTo] found for what each aggregate is parked from: it never changes, so it is asked once. */
+    private val parkedAt = recentlySeen<Pair<Pair<Int, Long?>, Long>>()
+
     /** Parked recovery, retries, skips, and resolved-elsewhere replays under this worker's monitor. */
     private val parkCoordinator = WorkerParkCoordinator(this)
 
@@ -316,6 +319,28 @@ internal class SubscriptionWorker(
             }
         }
     }
+
+    /**
+     * Whether everything of [parked]'s aggregate before the entry it is parked from was taken here, so that a retry
+     * may start ([WorkerParkCoordinator.retry]): the source was read up to that entry, or holds none
+     * ([EntrySource.sequenceOf]). One that can only be skipped, or lies in a partition its key left or in another
+     * incarnation of the topic, waits for nothing: its retry is refused at once.
+     */
+    suspend fun hasReadTo(parked: ParkedAggregate): Boolean {
+        if (parked.skipOnly || parked.partition != partition || source.ofAnotherIncarnation(parked)) return true
+        val from = parked.fromVersion to parked.fromPosition
+        val known = synchronized(this) { parkedAt[parked.ref] }?.takeIf { it.first == from }?.second
+        val sequence = known ?: source.sequenceOf(parked, cursor) ?: return true
+        synchronized(this) { parkedAt[parked.ref] = from to sequence }
+        return cursor >= sequence
+    }
+
+    /**
+     * Whether everything of [parked]'s aggregate before the entry it is parked from is done with: read ([hasReadTo]),
+     * and none of it left in its lane. What a scan claims for a retry then runs ([ParkedRetries]).
+     */
+    suspend fun hasHandledTo(parked: ParkedAggregate): Boolean =
+        hasReadTo(parked) && synchronized(this) { !queued.busyLocked(parked.ref) }
 
     /** Takes [entry] if there is room, without waiting; false when the in-flight bound is reached. */
     fun tryAccept(entry: SourcedEntry): Boolean {
@@ -411,9 +436,6 @@ internal class SubscriptionWorker(
     internal fun enqueueLocked(ref: AggregateRef, item: LaneItem, first: Boolean): Any? {
         val action = queued.enqueueLocked(ref, item, first)
         holds.queued(ref)
-        if (item is LaneItem.Live) {
-            parkCoordinator.wakeEarlierLocked(ref, item.entry)
-        }
         return action
     }
 
@@ -469,7 +491,8 @@ internal class SubscriptionWorker(
                         null
                     }
                 }
-                is LaneItem.Retry -> retryRun.runRetry(ref, item, lane)
+                is LaneItem.Retry ->
+                    if (parkCoordinator.wentBehindEarlier(item, lane)) null else retryRun.runRetry(ref, item, lane)
                 is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
         } finally {
@@ -533,7 +556,8 @@ internal class SubscriptionWorker(
     /**
      * Handles [ref]'s streams again from its parked version and resolves its ledger entry.
      *
-     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here.
+     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here, or is not read up to the parked
+     * version yet ([hasReadTo]).
      */
     suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome =
         parkCoordinator.retry(ref, acceptGaps, failedAt)

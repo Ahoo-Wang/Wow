@@ -52,7 +52,10 @@ import java.math.BigDecimal
 class MongoAggregationCompilerTest {
     private val schema = MongoQueryTestSchemas.SCHEMA
 
-    private fun pipeline(query: AggregationQuery, limit: Int? = query.limit): List<Bson> {
+    private fun pipeline(
+        query: AggregationQuery,
+        limit: Int? = query.limit ?: AggregationQuery.DEFAULT_LIMIT,
+    ): List<Bson> {
         val admitted = QueryAdmission.Trusted.aggregate(query, schema)
         return MongoAggregationCompiler.compile(admitted, limit)
     }

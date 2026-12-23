@@ -53,7 +53,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.query.failed` | 500 | `none` | Query failed | The query backend failed to run the query. |
 | `wow.query.not-found` | 404 | `none` | No matching record | A single query matched no record: a query result, not a statement that an aggregate does not exist. |
 | `wow.query.dataset-not-found` | 404 | `none` | Dataset not found | No dataset of that name is served to the caller. |
-| `wow.query.too-many-groups` | 400 | `none` | Too many groups | An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit. |
+| `wow.query.too-many-groups` | 400 | `none` | Too many groups | An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by default; name both for a top-N, or raise the limit. |
 | `wow.query.out-of-range` | 400 | `none` | Value out of range | A computed value went beyond a double's range on this backend; narrow the operands, or compute from stored fields. |
 | `wow.query.timeout` | 504 | `none` | Query timed out | The query ran longer than its budget allows; narrow it rather than run it again. |
 | `wow.query.min-version-not-reached` | 409 | `new-request` | Version not reached | The state read asked for a version the aggregate has not reached within the wait; the problem carries its current version: retry later. |

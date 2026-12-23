@@ -42,7 +42,7 @@
 | `pipeline/` | `CodeGenerator` 串起各段、记警告；`seams.ts` 的内部接缝 `PROJECT_SEAM`、`SIGNAL_SEAM`                                                             | 经各段                       |
 | `input/`    | 加载资源（文件、http）、JSON/YAML、文档校验、配置读取与校验（警告作为返回值）                                                                     | 否                           |
 | `manifest/` | V10 Manifest 的读取与校验（`document.ts`）、Manifest → `ManifestModel` 与警告（`analyze.ts`，类型文本 `schemaTypes.ts`），纯函数（§6）            | 否                           |
-| `openapi/`  | `OpenApiDocument`（endpoint 只算一次、合并路径级参数）、组件与引用、操作、响应、schema 判定                                                       | 否                           |
+| `openapi/`  | `OpenApiDocument`（endpoint 只算一次，路径级参数放在它旁边，方法读参数时才解析、合并）、组件与引用、操作、响应、schema 判定                       | 否                           |
 | `naming/`   | 标识符与大小写、固定的 en-US 排序、`ModelInfo`、文件布局（`modelFilePath`）与 `combinePaths`                                                      | 否                           |
 | `analysis/` | 文档 + 配置 → `GenerationModel` 与警告：模型、API 客户端；组件 key → 模型名                                                                       | 否                           |
 | `types/`    | `typeResolver.ts`：schema → 类型文本与它需要的导入，纯函数；作用域与导入 `typeContext.ts`，索引签名 `indexSignature.ts`，字面量 `literalTypes.ts` | 只借 `CodeBlockWriter.quote` |
