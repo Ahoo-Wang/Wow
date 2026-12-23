@@ -22,7 +22,7 @@ import { Button } from '../components/button.js';
 import { Skeleton } from '../components/skeleton.js';
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { EmptyResult } from './EmptyResult.js';
+import { EmptyResult, emptyWords } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { useOpenRows } from './openRows.js';
 import { RecordCard } from './RecordCard.js';
@@ -61,7 +61,11 @@ export interface RecordKanbanProps {
   rowActions?(row: RecordRow): React.ReactNode;
   /** Opens a card's detail: a press, or Enter/Space on the card. */
   onOpen?(row: RecordRow): void;
-  /** The empty result's wording, when the host has its own. */
+  /**
+   * The empty result's wording, when the host has its own. Left out while
+   * lanes are folded away: what they hold was not asked, so the kanban
+   * speaks of the lanes shown alone.
+   */
   emptyTitle?: string;
   emptyDescription?: string;
   /** Which way out an empty result offers; see `RecordTable`. */
@@ -104,6 +108,7 @@ export function RecordKanban({
   onEmptyAction,
   move,
 }: RecordKanbanProps) {
+  const messages = useViewMessages();
   const [held, setDropped] = useDroppedCard(
     move?.busy ?? false,
     table.status === 'loading',
@@ -119,15 +124,18 @@ export function RecordKanban({
         fields={table.card.fields.length}
       />
     );
-  if (table.status === 'success' && table.rows.length === 0)
+  if (table.status === 'success' && table.rows.length === 0) {
+    const words = { emptyTitle, emptyDescription };
+    const empty = emptyWords(kanban, words, messages);
     return (
       <EmptyResult
-        title={emptyTitle}
-        description={emptyDescription}
+        title={empty.emptyTitle}
+        description={empty.emptyDescription}
         wayOut={emptyWayOut}
         onAction={onEmptyAction}
       />
     );
+  }
 
   return (
     <KanbanDrag

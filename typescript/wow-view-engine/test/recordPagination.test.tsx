@@ -898,6 +898,14 @@ describe('RecordPagination under a source window', () => {
     expect((box as HTMLInputElement).value).toBe('500');
   });
 
+  it('draws no line where there are no pages to turn, only the count', () => {
+    render(<RecordPagination table={windowed(1)} controls="none" />);
+
+    const bar = screen.getByRole('navigation', { name: 'Pagination' });
+    expect(bar.textContent).toBe('624,100 records in all');
+    expect(bar.hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('draws no line where the window covers every page', () => {
     render(
       <RecordPagination

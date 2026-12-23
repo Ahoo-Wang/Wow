@@ -148,6 +148,7 @@ describe('useRecordKanban', () => {
         '',
       ]),
     );
+    expect(result.current.kanban.folded).toBe(true);
     act(() => result.current.kanban.setKanban({ hidden: [] }));
     expect(result.current.runtime?.getSnapshot().draft.kanban).toEqual({
       lane: 'stage',
@@ -212,6 +213,7 @@ describe('useRecordKanban without a runtime', () => {
     const { result } = renderHook(() => useRecordKanban(null));
     expect(result.current).toMatchObject({
       lanes: [],
+      folded: false,
       loadingLane: null,
       spec: null,
       laneFields: [],
@@ -268,7 +270,10 @@ describe("useRecordTable's switch into a kanban", () => {
   });
 
   it('runs a switch back out of it', async () => {
-    const result = await openHook();
+    const result = await openHook({
+      ...dealsKanban,
+      config: kanbanConfig({ kanban: { lane: 'stage', hidden: ['WON'] } }),
+    });
     act(() => result.current.table.setLayout('card'));
     await waitFor(() =>
       expect(result.current.runtime?.getSnapshot().result?.own.layout).toBe(
@@ -276,5 +281,7 @@ describe("useRecordTable's switch into a kanban", () => {
       ),
     );
     expect(result.current.kanban.lanes).toEqual([]);
+    // The kanban half is kept for the way back; the cards leave nothing out.
+    expect(result.current.kanban.folded).toBe(false);
   });
 });
