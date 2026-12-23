@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.inputExpression
+import me.ahoo.wow.query.aggregation.groupLimit
 import me.ahoo.wow.query.filter.budgetedValueCount
 import me.ahoo.wow.query.filter.hasArithmeticExpression
 import me.ahoo.wow.query.filter.isExpensive
@@ -156,7 +157,7 @@ class QueryBudget @InternalWowApi constructor(
     }
 
     internal fun check(query: AggregationQuery, scope: FilterExpression = MatchAllFilter) {
-        checkResultSize(query.limit, "aggregation")
+        checkResultSize(query.groupLimit, "aggregation")
         val filterNodes = checkFilters(
             listOf(query.filter) +
                 query.elements.map(AggregationElement::filter) +

@@ -101,7 +101,7 @@ object FrameworkCodes {
     /** No dataset of the requested name is served to the caller. */
     const val QUERY_DATASET_NOT_FOUND: String = "wow.query.dataset-not-found"
 
-    /** An unsorted aggregation exceeded its group limit. */
+    /** An aggregation that does not name both a sort and a limit exceeded its group limit. */
     const val QUERY_TOO_MANY_GROUPS: String = "wow.query.too-many-groups"
 
     /** A computed value of the query went beyond a double's range on its backend, which refused the query. */

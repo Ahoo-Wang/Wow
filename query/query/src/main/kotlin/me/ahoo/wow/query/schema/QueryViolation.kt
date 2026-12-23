@@ -685,8 +685,9 @@ sealed interface QueryViolation {
     }
 
     /**
-     * An aggregation that names no sort found more than its [limit] groups. Its first [limit] groups in key order would
-     * be a cut nobody asked for: a top-N needs a sort, and every group needs a higher limit.
+     * An aggregation that does not name both a sort and a limit found more than its [limit] groups, the default's when it
+     * names none. Its first [limit] groups would be a cut nobody asked for: a top-N names both, and every group needs a
+     * higher limit.
      */
     @Poko
     class TooManyGroups @InternalWowApi constructor(val limit: Int) : QueryViolation {
@@ -700,7 +701,8 @@ sealed interface QueryViolation {
             get() = QueryErrorCodes.TOO_MANY_GROUPS
 
         override val message: String
-            get() = "Aggregation has more than [$limit] groups and names no sort: add a sort for a top-N, or raise limit."
+            get() = "Aggregation has more than [$limit] groups and does not name both a sort and a limit: name both for a " +
+                "top-N, or raise the limit."
 
         /** Its own problem, not the generic invalid query: the query is well-formed, its answer too large. */
         override fun rejection(): RuntimeException =

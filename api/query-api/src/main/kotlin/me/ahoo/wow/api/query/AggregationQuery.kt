@@ -24,7 +24,12 @@ class AggregationQuery @InternalWowApi constructor(
     groupBy: List<AggregationGroup> = emptyList(),
     metrics: List<AggregationMetric>,
     sort: List<Sort> = emptyList(),
-    val limit: Int = DEFAULT_LIMIT,
+    /**
+     * The most groups, 1 to [MAX_LIMIT]; `null`, the default, names none and takes [DEFAULT_LIMIT]. Named with a [sort],
+     * it asks for the first groups in that order, a top-N. Any other query with more groups than its limit, one that
+     * names a sort and no limit among them, is refused as `wow.query.too-many-groups` rather than cut there.
+     */
+    val limit: Int? = null,
     val having: HavingExpression? = null,
 ) : FilterCapable<AggregationQuery>, SortCapable {
     // Each list is copied: one its caller changes later changes neither this query, which init has checked, nor its
@@ -40,7 +45,7 @@ class AggregationQuery @InternalWowApi constructor(
         require(metrics.isNotEmpty()) { "metrics must not be empty." }
         require(metrics.size <= MAX_METRICS) { "metrics must contain at most $MAX_METRICS entries." }
         require(sort.size <= Sort.MAX_FIELDS) { "sort must contain at most ${Sort.MAX_FIELDS} fields." }
-        require(limit in 1..MAX_LIMIT) { "limit must be between 1 and $MAX_LIMIT." }
+        require(limit == null || limit in 1..MAX_LIMIT) { "limit must be between 1 and $MAX_LIMIT." }
         require(groupBy.isNotEmpty() || sort.isEmpty()) { "sort requires at least one groupBy." }
         metrics.requireValidExpressions()
         metrics.requireValidDerivedMetrics(groupBy)
@@ -78,15 +83,8 @@ class AggregationQuery @InternalWowApi constructor(
         }
     }
 
-    override fun withFilter(newFilter: FilterExpression): AggregationQuery = AggregationQuery(
-        newFilter,
-        elements,
-        groupBy,
-        metrics,
-        sort,
-        limit,
-        having
-    )
+    override fun withFilter(newFilter: FilterExpression): AggregationQuery =
+        AggregationQuery(newFilter, elements, groupBy, metrics, sort, limit, having)
 
     fun effectiveSort(): List<Sort> = buildList {
         addAll(sort)
@@ -103,8 +101,8 @@ class AggregationQuery @InternalWowApi constructor(
         .groupBy(groupBy)
         .metrics(metrics)
         .sort(sort)
-        .limit(limit)
         .having(having)
+        .let { builder -> limit?.let(builder::limit) ?: builder }
 
     /**
      * Fluent builder of an [AggregationQuery]; [build] validates the query as
@@ -117,7 +115,7 @@ class AggregationQuery @InternalWowApi constructor(
         private val groups = mutableListOf<AggregationGroup>()
         private val metrics = mutableListOf<AggregationMetric>()
         private val sorts = mutableListOf<Sort>()
-        private var limit: Int = DEFAULT_LIMIT
+        private var limit: Int? = null
         private var having: HavingExpression? = null
 
         fun filter(filter: FilterExpression): Builder = apply { this.filter = filter }
@@ -438,6 +436,7 @@ class AggregationQuery @InternalWowApi constructor(
     }
 
     companion object {
+        /** The most groups of a query that names no [limit]; one with more is refused. */
         const val DEFAULT_LIMIT: Int = 100
         const val MAX_LIMIT: Int = 10_000
         const val MAX_ELEMENTS: Int = 5
@@ -460,7 +459,7 @@ class AggregationQuery @InternalWowApi constructor(
             groupBy: List<AggregationGroup> = emptyList(),
             metrics: List<AggregationMetric>,
             sort: List<Sort> = emptyList(),
-            limit: Int = DEFAULT_LIMIT,
+            limit: Int? = null,
             having: HavingExpression? = null,
         ): AggregationQuery = AggregationQuery(filter, elements, groupBy, metrics, sort, limit, having)
     }
@@ -473,7 +472,7 @@ class AggregationQuery @InternalWowApi constructor(
         groupBy: List<AggregationGroup> = this.groupBy,
         metrics: List<AggregationMetric> = this.metrics,
         sort: List<Sort> = this.sort,
-        limit: Int = this.limit,
+        limit: Int? = this.limit,
         having: HavingExpression? = this.having,
     ): AggregationQuery = AggregationQuery(filter, elements, groupBy, metrics, sort, limit, having)
 
