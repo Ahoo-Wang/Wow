@@ -768,6 +768,44 @@ describe('withDescriptor of a client given its own marks (#10453)', () => {
         await nestedCommand.list({ filter: filter.matchAll() })
       ).list[0]!.events.map(event => event.body),
     ).toEqual([{ command: { items: { x: '5', y: WIDE } } }]);
+
+    // Merging textNumbersMap on one side with legacy `'*'` on the other preserves both.
+    const wildcardOverMap = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', { attrs: { '*': true } })
+      .withDescriptor(
+        sampleDescriptor([], {
+          dynamic: [
+            {
+              pattern: 'attrs.{key}',
+              types: [QueryValueTypes.INTEGER],
+              kind: QueryValueKind.SCALAR,
+              nullable: false,
+              filter: { operators: [] },
+              sort: { paged: false, cursor: false },
+            },
+          ],
+        }),
+      );
+    stubFetch(() => jsonText(`{"list":[{"attrs":{"k":5}}],"limited":false}`));
+    expect(
+      (await wildcardOverMap.list({ filter: filter.matchAll() })).list,
+    ).toEqual([{ attrs: { k: '5' } }]);
+
+    const mapOverUndeclared = new QueryModelClient<{
+      events: { body: unknown }[];
+    }>('/wow/shop/order/events/query', clientOpts(), {
+      events: { '*': { body: { command: textNumbersMap({ a: true }) } } },
+    }).withDescriptor(eventsDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[{"name":"wow.schedule.ScheduleSet","body":{"command":{"k":{"a":5,"b":${WIDE}}}}}]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await mapOverUndeclared.list({ filter: filter.matchAll() })
+      ).list[0]!.events.map(event => event.body),
+    ).toEqual([{ command: { k: { a: '5', b: WIDE } } }]);
   });
 
   it('keeps `{}`, which reads every number as JSON does', async () => {

@@ -309,7 +309,10 @@ function mergeMarks(
     (Object.prototype.hasOwnProperty.call(descRecord, '*')
       ? descRecord['*']
       : undefined);
-  const mergedMap = mergeMarks(givenMap, descMap);
+  const mergedMap =
+    givenMap !== undefined || descMap !== undefined
+      ? mergeMarks(givenFallback, descFallback)
+      : undefined;
   const keys = new Set([
     ...Object.keys(givenRecord),
     ...Object.keys(descRecord),
