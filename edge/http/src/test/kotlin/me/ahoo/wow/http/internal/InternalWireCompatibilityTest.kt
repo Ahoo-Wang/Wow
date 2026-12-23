@@ -453,7 +453,14 @@ class InternalWireCompatibilityTest {
             router = CommandRouter { _, command, wait, local ->
                 local().also {
                     if (wait != null) {
-                        signalRegistry.signal(unknownWaitSignal(wait.waitId, command.id, command.requestId, command.ref))
+                        signalRegistry.signal(
+                            unknownWaitSignal(
+                                wait.waitId,
+                                command.id,
+                                command.requestId,
+                                command.ref,
+                            ),
+                        )
                     }
                 }
             },
