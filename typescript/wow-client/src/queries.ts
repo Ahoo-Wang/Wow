@@ -31,6 +31,7 @@ import {
   WowProblemError,
 } from './problem.js';
 import { bodyNumbers, rowNumbers } from './queryNumbers.js';
+import { sanitizeCause } from './sanitizeError.js';
 import type {
   CountQuery,
   CountResult,
@@ -518,12 +519,11 @@ export async function readQueryJson<T>(
   operation: string,
   fields: readonly ShapeField[],
 ): Promise<T> {
-  let data: unknown;
-  try {
-    data = await answer.json<unknown>();
-  } catch (error) {
+  const data = await answer.json<unknown>().catch((error: unknown) => {
+    // A connection lost past the head, or an abort, is told as it came.
+    if (!(error instanceof SyntaxError)) throw sanitizeCause(error);
     throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
-  }
+  });
   const issue = describeObjectShape(data, fields);
   if (issue !== undefined) {
     throw invalidQueryAnswer(operation, issue);
