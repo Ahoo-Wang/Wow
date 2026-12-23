@@ -288,19 +288,22 @@ internal class ClickHouseFilterCompiler(
     /**
      * [operand] of a float column by the bits of the float of the column's width nearest it: ClickHouse reads the text
      * of some floats as the one beside, which is neither equal to the value nor in its place in an order (#10805). One
-     * no double holds, past its range or rounding to zero, is refused, never its every digit written out (#7070), and
-     * so is a subnormal double, which a `Distributed` table sends its shards as a literal they do not read (#7009).
+     * no float of that width holds, past its range or rounding to zero, is refused, never its every digit written out
+     * (#7070), and so is a subnormal double, which a `Distributed` table sends its shards as a literal they do not read
+     * (#7009).
      */
     private fun float(operand: Any, column: TypedColumn, field: QueryField<*>): String {
+        val single = column.baseType == "Float32"
         // A cursor position past a long is its text.
-        val exact = (toBigDecimalOrNull(operand) ?: operand.toString().toBigDecimalOrNull())?.takeIf {
-            val double = it.toDouble()
-            double.isFinite() && (it.signum() == 0 || abs(double) >= java.lang.Double.MIN_NORMAL)
-        } ?: throw QueryViolation.StorageUnsupported("a numeric operand beyond a double's range", field).rejection()
-        return if (column.baseType == "Float32") {
-            "reinterpretAsFloat32(${parameters.bind(exact.toFloat().toRawBits().toUInt().toString(), "UInt32")})"
+        val exact = toBigDecimalOrNull(operand) ?: operand.toString().toBigDecimalOrNull()
+        val nearest = (if (single) exact?.toFloat()?.toDouble() else exact?.toDouble())?.takeIf {
+            // Every 32-bit float but zero is a normal double.
+            it.isFinite() && (exact?.signum() == 0 || abs(it) >= java.lang.Double.MIN_NORMAL)
+        } ?: throw QueryViolation.StorageUnsupported("a numeric operand beyond the column's range", field).rejection()
+        return if (single) {
+            "reinterpretAsFloat32(${parameters.bind(nearest.toFloat().toRawBits().toUInt().toString(), "UInt32")})"
         } else {
-            "reinterpretAsFloat64(${parameters.bind(exact.toDouble().toRawBits().toULong().toString(), "UInt64")})"
+            "reinterpretAsFloat64(${parameters.bind(nearest.toRawBits().toULong().toString(), "UInt64")})"
         }
     }
 

@@ -30,8 +30,8 @@ import java.math.BigInteger
  * A number operand of a `Float32` or `Float64` column (a dataset's, which the schema reads as a decimal field) is bound
  * as the bits of the float the column compares it as: ClickHouse reads the text of some floats as the one beside
  * (#10805). It is never its every digit written out either: `1e-1000000` would have been a string of a million
- * characters, `1e-500000000` half a gigabyte (#7070). One past a double's range, or a nonzero one that rounds to zero,
- * is refused, since the column holds neither.
+ * characters, `1e-500000000` half a gigabyte (#7070). One past the range of the column's width, or a nonzero one that
+ * rounds to zero there, is refused, since the column holds neither.
  */
 class ClickHouseFloatOperandTest {
     private val parameters = SqlParameters()
@@ -41,6 +41,7 @@ class ClickHouseFloatOperandTest {
         parameters,
     )
     private val float = TypedColumn(ClickHouseColumn("c", "Float64"))
+    private val single = TypedColumn(ClickHouseColumn("c", "Nullable(Float32)"))
 
     @Test
     fun `a number of a float column is bound by the bits of its double`() {
@@ -57,12 +58,16 @@ class ClickHouseFloatOperandTest {
 
     @Test
     fun `a number of a 32-bit float column is bound by the bits of the float nearest it`() {
-        val single = TypedColumn(ClickHouseColumn("c", "Nullable(Float32)"))
         compiler.bind(single, 0.1).assert().isEqualTo("reinterpretAsFloat32({p0:UInt32})")
         // The one float whose shortest text, read as a double, narrows to the float beside it.
         compiler.bind(single, 7.038531e-26)
         compiler.bind(single, -12.0 / 7)
-        bound().map { Float.fromBits(it.toUInt().toInt()) }.assert().containsExactly(0.1f, 7.038531e-26f, -12f / 7)
+        compiler.bind(single, BigDecimal.ZERO)
+        // The largest and the smallest, a subnormal, as a cursor's position holds them.
+        compiler.bind(single, 3.4028235e38)
+        compiler.bind(single, 1.4e-45)
+        bound().map { Float.fromBits(it.toUInt().toInt()) }.assert()
+            .containsExactly(0.1f, 7.038531e-26f, -12f / 7, 0f, Float.MAX_VALUE, Float.MIN_VALUE)
     }
 
     private fun bound(): List<String> = parameters.statement("").parameters.values.map(Any::toString)
@@ -75,5 +80,14 @@ class ClickHouseFloatOperandTest {
         assertThrows<QuerySchemaValidationException> { compiler.bind(float, BigDecimal("1e-310")) }
         // A cursor's position that is no number.
         assertThrows<QuerySchemaValidationException> { compiler.bind(float, "abc") }
+    }
+
+    /** As 32-bit floats `1e-50` is 0 and `1e39` an infinity: an equality found the rows that hold either. */
+    @Test
+    fun `a number a double holds and a 32-bit float does not is refused by a 32-bit column`() {
+        listOf("1e-50", "-1e-50", "1e39", "-1e39").map(::BigDecimal).forEach { number ->
+            compiler.bind(float, number)
+            assertThrows<QuerySchemaValidationException>("$number") { compiler.bind(single, number) }
+        }
     }
 }
