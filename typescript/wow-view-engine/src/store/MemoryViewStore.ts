@@ -13,7 +13,6 @@
 
 import {
   audienceOf,
-  isSystemInstanceId,
   isSystemScope,
   toSummary,
   ViewStoreError,
@@ -29,6 +28,7 @@ import {
   configRefusal,
   definitionRefusal,
   isConfigObject,
+  newIdRefusal,
   nextRevision,
   preferencesRefusal,
   preferencesRevisionRefusal,
@@ -164,9 +164,8 @@ export class MemoryViewStore implements ViewStore {
   private sequence = 0;
   /**
    * Each view's place in the order views were created or seeded in, given
-   * the first time it is seen and kept: a delete, a write undone or a
-   * reload moves no view, so a cursor can name one, and a deleted view's
-   * number goes to no other.
+   * once and kept: a delete, a write undone or a reload moves no view, so a
+   * cursor can name one, and a deleted view's number goes to no other.
    */
   private readonly places = new Map<string, number>();
 
@@ -277,11 +276,9 @@ export class MemoryViewStore implements ViewStore {
         id = `${input.definitionId}-${this.sequence}`;
       } while (this.places.has(id));
     const made = this.instances.get(id);
+    const unfit = newIdRefusal(id, context.requestId, input, made);
+    if (unfit) return Promise.reject(unfit);
     if (made) return Promise.resolve(copy(made));
-    if (isSystemInstanceId(id))
-      return Promise.reject(
-        new ViewStoreError('INVALID', `Reserved id namespace: ${id}`),
-      );
 
     // `stored` is the store's to say, never the caller's: a system view
     // created here is one it keeps, and nothing else is one.

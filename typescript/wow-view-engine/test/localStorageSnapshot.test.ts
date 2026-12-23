@@ -208,13 +208,41 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
   it('answers a create sent again through another store with the view it made', async () => {
     const context = { requestId: 'c-1' };
     const made = await tab().create(board(), context);
-    const renamed = await tab().rename(made.id, 'Renamed', '1', {
-      requestId: 'r-1',
-    });
 
-    expect(await tab().create(board(), context)).toEqual(renamed);
-    expect(stored().instances).toEqual([renamed]);
+    expect(await tab().create(board(), context)).toEqual(made);
+    expect(stored().instances).toEqual([made]);
   });
+
+  // A host's counter that starts again with each page load (`newRequestId`).
+  it.each<[string, Partial<ViewInstance>]>([
+    ['title', { title: 'Second' }],
+    ['config', { config: recordConfig({ pageSize: 50 }) }],
+    ['definition', { definitionId: 'returns' }],
+  ])(
+    'refuses a request id that made a view of another %s, and loses neither',
+    async (_what, other) => {
+      const context = { requestId: 'c-1' };
+      const made = await tab().create(board(), context);
+
+      await expect(
+        tab().create({ ...board(), ...other }, context),
+      ).rejects.toMatchObject({
+        code: 'INVALID',
+        message: expect.stringContaining('a request id must never repeat'),
+      });
+      expect(stored().instances).toEqual([made]);
+    },
+  );
+
+  it.each(['', '.', '..', 'system:x', 'x'.repeat(257)])(
+    'refuses a create whose request id %j names no view to open or show',
+    async requestId => {
+      await expect(tab().create(board(), { requestId })).rejects.toMatchObject({
+        code: 'INVALID',
+      });
+      expect(localStorage.getItem(KEY)).toBeNull();
+    },
+  );
 
   it("refuses tab B's stale save as a conflict carrying tab A's version", async () => {
     const a = tab();
