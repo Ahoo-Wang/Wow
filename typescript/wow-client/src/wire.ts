@@ -200,12 +200,7 @@ export interface CommandResult<R = Record<string, unknown>> {
   readonly duplicate: boolean;
   /** Set when `status` is `rejected` or `failed`. */
   readonly error?: ErrorInfo | null;
-  /**
-   * What the command's decide function answered with. The Manifest gives it no
-   * schema, so a number JavaScript's `number` does not hold, an integer past
-   * ±(2^53 − 1) or a decimal of more digits, comes as its digits, a `string`;
-   * every other is a `number`.
-   */
+  /** What decide answered with: a number JavaScript's `number` does not hold comes as its digits, a `string`. */
   readonly results: R;
   /** On a saga's hop, the ids of the commands it derived. */
   readonly derived: readonly string[];

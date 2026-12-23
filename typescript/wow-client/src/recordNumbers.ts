@@ -12,6 +12,7 @@
  */
 
 import {
+  parseJson,
   textNumbersBy,
   undeclaredNumbers,
   type TextNumbers,
@@ -37,6 +38,11 @@ export function recordNumbers(
  * are the framework's, which a `number` holds.
  */
 export const RESULT_NUMBERS: TextNumbers = { results: undeclaredNumbers };
+
+/** A problem's JSON text, the command's result it may carry read as an answered one. */
+export function parseProblem(text: string): unknown {
+  return parseJson(text, { result: RESULT_NUMBERS });
+}
 
 /**
  * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each

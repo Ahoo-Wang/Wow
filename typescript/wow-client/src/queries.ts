@@ -111,10 +111,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /**
    * Returns a new {@link QueryModelClient} bound to the same route and client
-   * options that reads its exact numbers without a `describe()` of its own: by
-   * the {@link textNumbers} this client was given, a generated client's say,
-   * whose types hold only with them, and by those of `descriptor`
-   * ({@link textNumbersFromDescriptor}) where it was given none.
+   * options that needs no `describe()` of its own: it reads exact numbers by
+   * the {@link textNumbers} this client was given, which a generated client's
+   * types rest on, else by `descriptor`'s ({@link textNumbersFromDescriptor}).
    *
    * @param descriptor - The capability descriptor returned by {@link describe}
    */
@@ -351,8 +350,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * `first` or `last` metric, a value of its field, are read as their text,
    * so two groups never read as one key. A `min`, `max` or `sum` of such a
    * field, exact wherever the store holds the field's decimals, is a `number`
-   * where one holds it and its digits otherwise: past ±(2^53 − 1), and for a
-   * decimal past what a double holds. Any other computed
+   * where one holds it and its digits where none does. Any other computed
    * value (a histogram's bucket, a count, an average, a percentile, a metric
    * of an expression) is read as a `number`.
    */

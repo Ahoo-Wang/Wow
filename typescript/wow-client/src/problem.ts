@@ -16,8 +16,7 @@ import {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
-import { parseJson, type TextNumbers } from './exactJson.js';
-import { RESULT_NUMBERS } from './recordNumbers.js';
+import { parseProblem } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -580,22 +579,18 @@ function hasUnsupportedResultFormat(value: unknown): boolean {
   return format !== undefined && format !== COMMAND_RESULT_FORMAT;
 }
 
-/** A problem's `result` is read as a command's answer is. */
-const PROBLEM_NUMBERS: TextNumbers = { result: RESULT_NUMBERS };
-
 /**
- * The problem a response that did not succeed carries: its body when it is
- * a problem (or a code the `type` names), else one made of its status. The
- * status is the response's, whatever the body says: a gateway's body may hold
- * a `status` of its own. A nested `result` of a format this client does not
- * read is dropped rather than misread, matching the Kotlin client.
+ * The problem a response that did not succeed carries: its body when it is a
+ * problem (or a code the `type` names), else one made of its status. The status
+ * is the response's: a gateway's body may hold one of its own. A nested `result`
+ * of a format this client does not read is dropped, as the Kotlin client does.
  *
  * @param response - A response that is not 2xx
  */
 export async function readProblem(response: Response): Promise<Problem> {
   let body: unknown;
   try {
-    body = parseJson(await response.clone().text(), PROBLEM_NUMBERS);
+    body = parseProblem(await response.clone().text());
   } catch {
     // Not JSON, or already read: the status is all there is.
   }
