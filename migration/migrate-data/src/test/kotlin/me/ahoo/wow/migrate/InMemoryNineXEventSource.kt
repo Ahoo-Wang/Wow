@@ -56,6 +56,8 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
                 .groupingBy { it.aggregateId.tenantId }.eachCount().mapValues { it.value.toLong() },
             broken = held.filter { it.aggregateId.tenantId.isNotBlank() }.groupBy { it.aggregateId }
                 .mapNotNull { (id, streams) -> breakOf(streams)?.let { id to it } }.toMap(),
+            headers = held.flatMap { it.header.keys }.filterNot(NineXHeaders::isFramework).groupingBy { it }.eachCount()
+                .mapValues { it.value.toLong() },
         )
     }
 
