@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { requestIdOf } from "@ahoo-wang/wow-client";
+import { requestIdOf, settlesCommand } from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
 import { Button } from "@/components/ui/button";
@@ -148,15 +148,15 @@ export function BasketPage() {
       } catch (error) {
         if (signal.aborted) return;
         const sent = requestIdOf(error);
-        if (reached === undefined || sent === undefined) {
-          // Refused at admission: no hop was reached.
-          setProgress(undefined);
-        } else {
-          // Hops were reached and then the stream was lost: what was
-          // reached stays, and the same request can be sent again.
-          setProgress({ ...reached, done: true });
-          setUnknownCheckout(sent);
-        }
+        // Hops were reached and then the stream was lost: what was reached
+        // stays, and the same request can be sent again. So can one sent
+        // again until the service itself answers it: what a gateway answers
+        // in its place says nothing of the checkout before.
+        const unknown =
+          reached !== undefined ||
+          (requestId !== undefined && !settlesCommand(error));
+        setProgress(reached && { ...reached, done: true });
+        if (unknown) setUnknownCheckout(sent);
         throw error;
       } finally {
         if (checkoutController.current === controller) {

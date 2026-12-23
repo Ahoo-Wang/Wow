@@ -257,6 +257,51 @@ describe('WriteLedger unknown outcomes', () => {
     expect(requestIds(store.save)).toEqual(['request-1', 'request-2']);
   });
 
+  it.each(['INVALID', 'FORBIDDEN', 'UNSUPPORTED', 'CONFLICT'] as const)(
+    'stays unknown when its retry is refused by what is not the store: %s (#10541)',
+    async code => {
+      const { ledger, store } = harness();
+      const refused = new ViewStoreError(code, 'Blocked', { undecided: true });
+      store.create
+        .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'Timeout'))
+        .mockRejectedValueOnce(refused);
+      const intent = 'first-save';
+      const create = { action: 'create', input: mine, intent } as const;
+      const lost = await expectWriteError(ledger.dispatch(create, undefined));
+
+      const again = await expectWriteError(ledger.retryWrite(lost.handle));
+
+      // The first may have landed: neither a refusal nor a conflict, and the
+      // reader is told why the retry did not settle it.
+      expect(again.state).toMatchObject({
+        kind: 'unknown',
+        requestId: lost.handle.id,
+        issue: { params: { reason: 'Blocked' } },
+      });
+      const held = await expectCommandError(ledger.dispatch(create, undefined));
+      expect(held.issue.code).toBe('view.write.unknown-pending');
+      await ledger.retryWrite(lost.handle);
+      expect(store.create.mock.calls.map(call => call[1].requestId)).toEqual([
+        'request-1',
+        'request-1',
+        'request-1',
+      ]);
+      expect(ledger.pendingWrites().size).toBe(0);
+    },
+  );
+
+  it('is refused at once by what is not the store, as nothing came before it', async () => {
+    const { ledger, store } = harness();
+    const refused = new ViewStoreError('INVALID', 'No', { undecided: true });
+    store.create.mockRejectedValue(refused);
+    const intent = 'first-save';
+    const create = { action: 'create', input: mine, intent } as const;
+    const first = await expectWriteError(ledger.dispatch(create, undefined));
+    expect(first.state.kind).toBe('rejected');
+    const again = await expectWriteError(ledger.retryWrite(first.handle));
+    expect(again.state.kind).toBe('rejected');
+  });
+
   it('does not hold a rejection against a new intent', async () => {
     const { ledger, store } = harness();
     const runtime = fakeRuntime();

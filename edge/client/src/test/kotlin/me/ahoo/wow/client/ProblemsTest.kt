@@ -236,6 +236,23 @@ class ProblemsTest {
     }
 
     @Test
+    fun `a problem should tell at any status whether a Wow service wrote its code (#10541)`() {
+        // Shared rows with TypeScript `problem.test.ts` (`serviceCode`): the answer's body, and the service's code.
+        val rows = mapOf(
+            """{"code":"NOT_FOUND","message":"no route"}""" to null,
+            """{"retry":"none"}""" to null,
+            """{"code":"wow.query.x"}""" to "wow.query.x",
+            """{"code":"a.b","retry":"none"}""" to "a.b",
+            """{"type":"urn:wow:error:a.b"}""" to "a.b",
+        )
+        listOf(404, 405, 502).forEach { status ->
+            rows.forEach { (body, serviceCode) ->
+                read(status, body).serviceCode.assert().describedAs("%s %s", status, body).isEqualTo(serviceCode)
+            }
+        }
+    }
+
+    @Test
     fun `a gateway's own code should be the detail of a body without one (#10541)`() {
         // Shared with TypeScript `problem.test.ts`: it decides nothing, and names the cause.
         read(503, """{"status":503,"code":"NO_UPSTREAM"}""").apply {

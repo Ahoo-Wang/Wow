@@ -401,6 +401,30 @@ describe("the basket", () => {
     );
   });
 
+  it("keeps the request of a lost checkout when a gateway answers in the service's place (#10541)", async () => {
+    const lost = hops(3)
+      .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)
+      .join("");
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { stream: lost },
+      { status: 400, json: { code: "Request.Invalid" } },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const sameRequest = { name: "Check out again as the same request" };
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText("Request.Invalid")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const ids = received
+      .filter((r) => r.path.endsWith("checkout-basket"))
+      .map((r) => r.headers["wow-request-id"]);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+  });
+
   it("shows the problem of a checkout refused at admission", async () => {
     const { transport } = basket(
       () =>

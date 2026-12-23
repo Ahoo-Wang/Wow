@@ -82,6 +82,7 @@ export {
   type PartitionedViolations,
   partitionViolations,
   problemOf,
+  settlesCommand,
   violationsMessage,
 } from './errorHelpers.js';
 export {

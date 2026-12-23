@@ -191,7 +191,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 ### 写入与重试 {#writes-and-retries}
 
-- 每次写入都把端口的请求 ID 作为 `Wow-Request-Id`、把 revision 作为 `If-Match` 发送，并等待快照。服务对请求 ID 去重（包括创建），所以重试得到的是第一次尝试的结果。
+- 每次写入都把端口的请求 ID 作为 `Wow-Request-Id`、把 revision 作为 `If-Match` 发送，并等待快照。服务对请求 ID 去重（包括创建），所以重试得到的是第一次尝试的结果。结果未知的写入保留它的请求 ID、一直是未知，直到服务自己回答了某次重试：网关的拒绝或登录过期都不算。
 - 过期的 revision 是 `CONFLICT`，并带上视图现在的样子。
 - 服务对一个定义最多列出 1,000 个存储的系统视图；共享与个人视图分页读取，总数最多到 `maxListedViews`。超出的视图仍可按 id 读取。
 
@@ -234,7 +234,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - `list` 一页一页地答：`{ items, nextCursor }`，第一页不带 `cursor`，之后每页带上一页的 `nextCursor`，最后一页之后为 `null`。顺序跨页不变（系统、共享、个人，各按最早创建的在前）。每个读都收 `{ signal }`，每个写都收 `{ requestId, signal }`；把 signal 交给请求。
 - 绝不签发以 `system:` 开头的 id，也不把已删除视图的 id 给别的视图：看板和偏好仍引用着它，会在原处显示新的视图。
 - 不是你签发的列表游标或 revision 以 `INVALID` 拒绝：它是格式错误，而不是过期。
-- 把后端的失败映射到引擎认识的错误码：
+- 把后端的失败映射到引擎认识的错误码；拒绝不是后端作出的（例如网关的 400，或 401），就设 `undecided: true`：重试时引擎会让这次写入保持未知，而不是当作被拒绝：
 
 <!-- typecheck: file=storeErrors.ts -->
 

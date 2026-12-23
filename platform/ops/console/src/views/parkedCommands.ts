@@ -15,6 +15,7 @@ import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
   requestIdOf,
+  settlesCommand,
   type CommandOptions,
   type Violation,
   WaitPlan,
@@ -86,9 +87,12 @@ export function isUnknownOutcome(error: unknown): boolean {
  * outcome is unknown (its answer was lost) keeps its request id: the next
  * press of the same command (the same action, entry and body, the parking
  * among it) sends it again under that id, which the service answers as the
- * first if that one committed, rather than as a second request. Another
- * body is another request: the service matches a request id by command
- * type, not by body, so it would be answered as the first's duplicate.
+ * first if that one committed, rather than as a second request. The id is
+ * let go once the service has answered the command, a refusal included; what
+ * a gateway answers in its place, or a sign-in that ran out, says nothing of
+ * the attempt before (#10541). Another body is another request: the service
+ * matches a request id by command type, not by body, so it would be answered
+ * as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
@@ -107,9 +111,9 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
       return result;
     } catch (error) {
       const sent = requestIdOf(error);
-      if (isUnknownOutcome(error) && sent !== undefined)
+      if (settlesCommand(error)) unknown.delete(sameAs);
+      else if (isUnknownOutcome(error) && sent !== undefined)
         unknown.set(sameAs, sent);
-      else unknown.delete(sameAs);
       throw error;
     }
   };

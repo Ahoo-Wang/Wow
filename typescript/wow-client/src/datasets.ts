@@ -168,7 +168,7 @@ export class DatasetClient {
    * ({@link QueryModelClient.describe}), and reads the descriptor first when
    * a read comes before any. A read whose descriptor cannot be read fails
    * with that answer, rather than read the rows rounded; where nothing
-   * serves the descriptor (a 404 or 405 without a code of Wow's), it reads as
+   * serves the descriptor (a 404 or 405 that names no error code), it reads as
    * earlier versions did, an integer past 2^53 and a decimal past a double
    * rounded. `textNumbers`
    * given, the client reads with those alone, and `{}` reads every number as
@@ -305,7 +305,7 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       try {
         await this.describe(undefined, options);
       } catch (error) {
-        if (!unserved(error)) throw error;
+        if (!unserved(error)) throw namingDescriptor(error, this.path);
       }
     }
     return this.described ?? undefined;
@@ -314,16 +314,41 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 
 /**
  * Whether a descriptor read failed because nothing serves it: a 404 or 405
- * with no code of a Wow service, as a gateway answers a method or route it
- * does not pass on, with or without a code of its own. A Wow service answers
- * its own refusals with a code, and those, a 5xx and a failure no server
- * answered still fail the read.
+ * with no code, as a gateway answers a method or route it does not pass on.
+ * A Wow service answers its own refusals with a code, and those, a 5xx and a
+ * failure no server answered still fail the read. So does a code of the
+ * gateway's own (`WowProblemError.serviceCode` absent): to read without
+ * marks rounds an integer past 2^53 with nothing to tell it by, so here what
+ * is not known for certain fails.
  */
 function unserved(error: unknown): boolean {
   return (
     error instanceof WowProblemError &&
     (error.status === 404 || error.status === 405) &&
-    error.serviceCode === undefined
+    error.code === undefined
+  );
+}
+
+/**
+ * `error`, of a descriptor read, as a query that needed it fails with it: a
+ * 404 or 405 no Wow service wrote names the route that was not served, which
+ * is not the query's.
+ */
+function namingDescriptor(error: unknown, path: string): unknown {
+  if (
+    !(error instanceof WowProblemError) ||
+    (error.status !== 404 && error.status !== 405) ||
+    error.serviceCode !== undefined
+  )
+    return error;
+  const { problem } = error;
+  const detail = `The dataset's descriptor, which its numbers are read by, was not served (GET ${path}).`;
+  return new WowProblemError(
+    {
+      ...problem,
+      detail: problem.detail ? `${detail} ${problem.detail}` : detail,
+    },
+    { cause: error },
   );
 }
 

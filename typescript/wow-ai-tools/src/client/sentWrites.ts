@@ -15,11 +15,11 @@ import {
   type CommandFailedError,
   type CommandRejectedError,
   FrameworkErrorCodes,
-  httpStatusOf,
   isCommandFailedError,
   isCommandRejectedError,
   isWowProblemError,
   newRequestId,
+  settlesCommand,
   type WowProblemError,
 } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
@@ -76,22 +76,12 @@ const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
  * says that the id is spent does, for a route as well, whose commands get
  * their ids from its own and would meet it each time. Else a route's handler
  * runs again for the second attempt, and what it meets says nothing of the
- * first. For a command the service looks for the id before it decides, so
- * its own word closes it, a command's result or a code. A page of a proxy
- * says nothing of the attempt before, whatever code it has of its own (it is
- * no `serviceCode`), and neither does an answer at the door, to the caller
- * (401, 403) or to one too many (any `retry`). An id left open costs nothing.
+ * first; a command's own does where {@link settlesCommand} says so. An id
+ * left open costs nothing.
  */
 function closes(error: unknown, kind: SentWrite['kind']): boolean {
   if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
-  if (kind === 'route') return false;
-  const status = httpStatusOf(error);
-  if (status === 401 || status === 403) return false;
-  if (!isWowProblemError(error)) return isAnswer(error);
-  const { serviceCode, retry } = error;
-  return (
-    retry === 'none' && serviceCode !== undefined && !isRelayed(serviceCode)
-  );
+  return kind === 'command' && settlesCommand(error);
 }
 
 /** What a write that left, and whose `error` decides nothing, tells the caller. */

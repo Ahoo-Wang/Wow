@@ -441,7 +441,10 @@ export class WriteLedger {
       // raising a `ViewStoreError`.
       return { kind: 'unknown', requestId, payload };
 
-    switch (error.code) {
+    // A retry refused by what is not the store leaves the first attempt open.
+    const open =
+      error.undecided && this.writes.get(requestId)?.kind === 'unknown';
+    switch (open ? 'UNAVAILABLE' : error.code) {
       case 'UNAVAILABLE':
         // The browser's own storage would not keep it (`storage`): nothing
         // was written, and the retry that follows writes it again once
@@ -458,7 +461,7 @@ export class WriteLedger {
         // The server answered with an error of its own: the outcome is
         // still unknown — a 5xx may come after the write — but the reader
         // is told it was the server, with its reason, not the network.
-        if (error.reachable === true)
+        if (error.reachable === true || open)
           return {
             kind: 'unknown',
             requestId,

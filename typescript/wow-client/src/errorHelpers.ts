@@ -334,6 +334,38 @@ export function isNotFoundProblem(error: unknown): boolean {
   );
 }
 
+/** The code of a peer's answer relayed with its status alone: no verdict. */
+const RELAYED_STATUS = /^http\.\d{3}$/;
+
+/**
+ * Whether `error`, what a command sent again under its request id failed
+ * with, is the service's own word on that command: what came of an earlier
+ * attempt under the id is then known, and the same command sent on purpose
+ * takes a new id. A service looks for the id before it decides, so its
+ * rejection, its failed result and its refusal with a code of its own settle
+ * the command. Nothing else does: no answer; one that a retry may get past
+ * ({@link WowProblemError.retry}); one at the door, to the caller (401, 403);
+ * a peer's, relayed with its status alone (`http.404`); a gateway's or a
+ * proxy's, whatever code it has ({@link WowProblemError.serviceCode}). Keep
+ * the id of a command whose outcome was unknown until this is `true`: sent
+ * under a new one, a command that did commit is carried out twice.
+ *
+ * @param error - What the command rejected with
+ */
+export function settlesCommand(error: unknown): boolean {
+  const status = httpStatusOf(error);
+  if (status === 401 || status === 403) return false;
+  if (!isWowProblemError(error)) {
+    return isCommandRejectedError(error) || isCommandFailedError(error);
+  }
+  const { serviceCode, retry } = error;
+  return (
+    retry === 'none' &&
+    serviceCode !== undefined &&
+    !RELAYED_STATUS.test(serviceCode)
+  );
+}
+
 /**
  * Normalized error fields extracted from a Wow error, RFC 9457 problem, or
  * nested `cause` / `exchange.error` chain.

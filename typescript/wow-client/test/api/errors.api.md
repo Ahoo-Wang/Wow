@@ -318,6 +318,9 @@ export type RetryAdvice = 'none' | 'same-request' | 'new-request';
 export function retryOf(problem: Problem): RetryAdvice;
 
 // @public
+export function settlesCommand(error: unknown): boolean;
+
+// @public
 const Stage: {
     readonly ACCEPTED: "accepted";
     readonly COMMITTED: "committed";

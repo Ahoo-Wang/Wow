@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CommandRejectedError,
   CommandResultStatus,
+  readProblem,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
 import { commandResultOf } from '@ahoo-wang/wow-client/testing';
@@ -94,6 +95,29 @@ describe('the V10 store reads a failure', () => {
     expect(answered(404, 'later.unknown-code').code).toBe('NOT_FOUND');
   });
 
+  it.each<[number, object, true | undefined]>([
+    [400, { code: 'Request.Invalid' }, true],
+    [403, { code: 'BLOCKED' }, true],
+    [404, { code: 'NOT_FOUND' }, true],
+    [409, { code: 'CONFLICT' }, true],
+    [422, {}, true],
+    // The door's word on the caller, a sign-in that ran out say.
+    [401, { code: 'wow.auth.unauthenticated' }, true],
+    [400, { code: 'view-store.invalid', retry: 'none' }, undefined],
+    [409, { code: 'wow.command.request-id-reused' }, undefined],
+    // Unknown by its code already.
+    [503, { code: 'wow.command.unknown' }, undefined],
+  ])(
+    'says when a %i %j is not the service’s word on the write (#10541)',
+    async (status, members, undecided) => {
+      const body = JSON.stringify(members);
+      const read = await failureOf(
+        new WowProblemError(await readProblem(new Response(body, { status }))),
+      );
+      expect(read.toStoreError().undecided).toBe(undecided);
+    },
+  );
+
   it('holds the problem’s code and whether the service answered', () => {
     expect(answered(503, 'wow.storage.unavailable').held()).toMatchObject({
       detail: { code: 'wow.storage.unavailable' },
@@ -137,6 +161,7 @@ describe('the V10 store reads a failure', () => {
     const without = await failureOf(new CommandRejectedError(result));
     expect(without.problem).toBeUndefined();
     expect(without.problemCode).toBe('view-store.app-required');
+    expect(without.toStoreError()).not.toHaveProperty('undecided');
     expect(without.reached).toBe(true);
     expect(without.message).toContain('rejected the command');
   });

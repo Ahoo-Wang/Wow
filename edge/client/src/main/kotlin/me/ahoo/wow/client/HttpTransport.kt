@@ -364,10 +364,10 @@ internal class HttpTransport(
      * ([EndpointResolver.unreachable]); so it does when the lookup lists no target ([NoNodeListed]). Either way the
      * request was not sent, and is retried. What the last target answered is then retried while [kind] says so, and
      * so is a request sent and not answered, as the problem its [kind] gives it (a command again with its request id;
-     * a saga's call never here). A request no attempt could send is `wow.peer.unavailable`. One an attempt sent and
-     * got no answer to, a command's outcome unknown, ends as that attempt's problem when the attempts after it send
-     * nothing or are answered only that they were not taken ([endOf]), so it stays unknown, retried with its request
-     * id, never a new request that could commit it twice (#6806).
+     * a saga's call never here). A request no attempt could send is `wow.peer.unavailable`. A command an attempt may
+     * have had carried out, unanswered or answered with a problem that asks for the same request id, ends as that
+     * attempt's problem when the attempts after it send nothing or are answered with nothing of what it did ([endOf]),
+     * so it stays unknown, retried with its request id, never a new request that could commit it twice (#6806).
      *
      * A request a node took and did not answer within its bound (the node went silent, [SilentPeers.silenced]) is never
      * sent to that node again. It is sent again under the same request id at most once, and only to another live node
@@ -381,49 +381,58 @@ internal class HttpTransport(
         attempt: suspend (base: String) -> Answer<T>,
     ): Answer<T> {
         var attempts = 1
-        // The problem of the last attempt that sent the request and got no answer, kept over unsent attempts after it.
-        var unanswered: Answer.Problem? = null
+        // The problem of an attempt that left the outcome open, kept over attempts after it that say nothing of it: the
+        // last that got no answer, else the first that was answered so ([openAfter]).
+        var open: Answer.Problem? = null
         // The nodes that took the request and went silent on it: the attempt after the first is the request's last.
         val silentOnIt = HashSet<String>()
         while (true) {
             val last = silentOnIt.isNotEmpty()
             val targets = targetsOf(request.context, except = silentOnIt)
             // No other live node: the request is not sent again to the silent one.
-            if (last && targets.isEmpty()) return checkNotNull(unanswered)
+            if (last && targets.isEmpty()) return checkNotNull(open)
             val answer = try {
                 failover(request, targets, silentOnIt, attempt)
             } catch (failure: IOException) {
                 if (failure.unsent()) {
                     // A connection that was not made sent nothing: refused, or not answered in time.
                     val wait = waitAfter(attempts, last, null)
-                        ?: return unanswered ?: unreached(request, failure)
+                        ?: return open ?: unreached(request, failure)
                     delay(wait)
                     attempts++
                     continue
                 }
                 // Sent and not answered: the problem its kind says, retried as an answered one is.
-                Answer.Problem(kind.unanswered(request, failure)).also { unanswered = it }
+                Answer.Problem(kind.unanswered(request, failure)).also { open = it }
             }
             if (answer is Answer.Problem && kind.retries(answer.problem)) {
-                val wait = waitAfter(attempts, last, answer.problem.retryAfter) ?: return endOf(answer, unanswered)
+                open = openAfter(open, answer, kind)
+                val wait = waitAfter(attempts, last, answer.problem.retryAfter) ?: return endOf(answer, open)
                 delay(wait)
                 attempts++
                 continue
             }
-            return endOf(answer, unanswered)
+            return endOf(answer, open)
         }
     }
 
     /**
-     * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it was sent and not
-     * answered ([unanswered]), its outcome one a retry with the same request id settles, and [answer] says only that
-     * its attempt was not taken ([PeerProblem.notTaken]), which is no word on the earlier attempt: then that attempt's
-     * problem, the command's outcome still unknown (#6806). A result, a refusal of the command itself, or a problem a
-     * retry with the same request id may get past is an answer about the request, and ends it as it is.
+     * The problem that leaves the outcome open after an [answer] the client sends the request again for: the one that
+     * did before it, [open], else [answer] itself, a command's that may have been carried out all the same.
      */
-    private fun <T> endOf(answer: Answer<T>, unanswered: Answer.Problem?): Answer<T> = when {
-        unanswered == null || unanswered.problem.retry != RetryAdvice.SAME_REQUEST -> answer
-        answer is Answer.Problem && answer.problem.notTaken -> unanswered
+    private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
+        open ?: answer.takeIf { kind == Exchange.COMMAND && !it.problem.notTaken }
+
+    /**
+     * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
+     * [open], one a retry with the same request id settles, and [answer] is no word on that attempt
+     * ([PeerProblem.notTaken]): then that attempt's problem, the command's outcome still unknown (#6806). A result, a
+     * refusal of the command by its service, or a problem a retry with the same request id may get past is an answer
+     * about the request, and ends it as it is.
+     */
+    private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> = when {
+        open == null || open.problem.retry != RetryAdvice.SAME_REQUEST -> answer
+        answer is Answer.Problem && answer.problem.notTaken -> open
         else -> answer
     }
 

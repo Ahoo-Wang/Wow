@@ -191,7 +191,7 @@ The engine reads a definition's saved views page by page, up to `RuntimeLimits.m
 
 ### Writes and retries
 
-- Every write sends the port's request id as `Wow-Request-Id` and the revision as `If-Match`, and waits for the snapshot. The service deduplicates request ids, creations included, so a retry is answered with the first attempt's outcome.
+- Every write sends the port's request id as `Wow-Request-Id` and the revision as `If-Match`, and waits for the snapshot. The service deduplicates request ids, creations included, so a retry is answered with the first attempt's outcome. A write whose outcome is unknown stays so, under its request id, until the service itself answers a retry: a gateway's refusal, or a sign-in that ran out, does not settle it.
 - A stale revision is `CONFLICT`, carrying the view as it is now.
 - The service lists at most 1,000 stored system views of a definition; shared and personal views are read page by page, up to `maxListedViews` in all. A view past the cut is still read by its id.
 
@@ -234,7 +234,7 @@ Not for a Wow backend: `WowViewStore` already handles replays, audience moves, s
 - Answer `list` a page at a time: `{ items, nextCursor }`, the first page without a `cursor` and each next one with the `nextCursor` before it, `null` after the last. Keep the order across pages (system, shared, personal, each oldest first). Every read takes `{ signal }` and every write `{ requestId, signal }`; hand the signal on to the request.
 - Never issue an id starting with `system:`, nor the id of a deleted view: boards and preferences keep naming it, and would show the new view in its place.
 - Refuse a list cursor or a revision you did not issue as `INVALID`: it is malformed, not stale.
-- Map the backend's failures onto the codes the engine knows:
+- Map the backend's failures onto the codes the engine knows, and set `undecided: true` on a refusal the backend did not decide, such as a gateway's 400 or a 401: on a retry, the engine then keeps the write unknown instead of refused:
 
 <!-- typecheck: file=storeErrors.ts -->
 

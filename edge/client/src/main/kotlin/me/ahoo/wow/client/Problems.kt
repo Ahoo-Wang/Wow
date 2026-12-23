@@ -65,6 +65,11 @@ class PeerProblem(
     val extensions: Map<String, Any?> = emptyMap(),
     /** The answer's `WWW-Authenticate` challenges, every line; none when it had none. */
     val challenges: List<String> = emptyList(),
+    /**
+     * The [code] where the problem shows that a Wow service wrote it, at any status: below 500 [code] may be a
+     * gateway's own, as on a 404 `NOT_FOUND` for a route it does not pass on, and this is null then (#10541).
+     */
+    val serviceCode: String? = code,
 ) {
     /**
      * Whether the client sends a command answered so again itself, with its request id: never a 504, nor a gateway's
@@ -94,11 +99,14 @@ class PeerProblem(
             (status == NOT_FOUND && code == FrameworkCodes.ROUTE_NOT_FOUND)
 
     /**
-     * Whether this answer says only that its request was not taken, and nothing of what an earlier attempt of it did: a
-     * node that refused it before handling ([refusedBeforeHandling]), or a problem whose retry is a new request, which
-     * says nothing was done (`wow.auth.unavailable`, `wow.request.rate-limited`, `wow.peer.unavailable`).
+     * Whether this answer says nothing of what an earlier attempt of its request did: a node refused it before handling
+     * ([refusedBeforeHandling]); its retry is a new request, which says nothing was done (`wow.auth.unavailable`,
+     * `wow.request.rate-limited`, `wow.peer.unavailable`); or no Wow service decided it, neither a [result] nor a
+     * [serviceCode] in it, as in a gateway's own 4xx, whatever code that has (#10541).
      */
-    internal val notTaken: Boolean get() = refusedBeforeHandling || retry == RetryAdvice.NEW_REQUEST
+    internal val notTaken: Boolean
+        get() = refusedBeforeHandling || retry == RetryAdvice.NEW_REQUEST ||
+            (retry == RetryAdvice.NONE && serviceCode == null && result == null)
 
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
@@ -190,18 +198,15 @@ object Problems {
 
     /** The problem of a response of [status] with [headers] and [body], whatever its body holds. */
     fun read(status: Int, headers: HttpHeaders, body: ByteArray): PeerProblem {
-        val node = try {
-            ClientJson.mapper.readTree(body)?.takeIf { it.isObject }
-        } catch (_: JacksonException) {
-            null
-        }
+        val node = objectOf(body)
         val result = node?.get("result")?.takeUnless { it.isNull }?.let(::resultOf)
-        val code = node?.let { codeOf(it, status) }
+        val serviceCode = node?.let(::serviceCodeOf)
+        // On a 5xx or a 429 a gateway's own code is none; at any other status it is what the body names.
+        val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
+        val code = serviceCode ?: node?.text("code").takeUnless { undecided }
         val retry = node?.text(RETRY)?.let { WireNames.entryOf<RetryAdvice>(it) }
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retry }
-            ?: RetryAdvice.SAME_REQUEST.takeIf {
-                code == null && (status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS)
-            }
+            ?: RetryAdvice.SAME_REQUEST.takeIf { code == null && undecided }
             ?: RetryAdvice.NONE
         val retryAfter = headers.firstValue("Retry-After").orElse(null)?.let(::retryAfterOf)
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retryAfter?.seconds }
@@ -224,22 +229,32 @@ object Problems {
                 ?.associate { (name, value) -> name to ClientJson.mapper.treeToValue(value, Any::class.java) }
                 .orEmpty(),
             challenges = headers.allValues("WWW-Authenticate"),
+            serviceCode = serviceCode,
         )
     }
 
+    private fun objectOf(body: ByteArray): JsonNode? = try {
+        ClientJson.mapper.readTree(body)?.takeIf { it.isObject }
+    } catch (_: JacksonException) {
+        null
+    }
+
+    /** The code a Wow service wrote in an answer's [body], whatever its status; null for any other body. */
+    internal fun serviceCodeOf(body: ByteArray): String? = objectOf(body)?.let(::serviceCodeOf)
+
     /**
-     * The Wow code of a problem's body: its `code`, else the one its `type` names. On a 5xx or a 429 it is the service's
-     * only when it is a framework one or stands beside a `type` of Wow's or a `retry`, which every problem of a Wow
-     * service carries; any other is a gateway's own word, which says nothing of what the service did, and is read as
-     * none (#10541), as the TypeScript client's `readProblem` reads it. CoSec's own problems carry neither and are
-     * taken for a gateway's, its refusals before any route among them: the same request id is safe either way.
+     * The Wow code of a problem's body, its `code`, else the one its `type` names, where the body shows that a Wow
+     * service wrote it: it is a framework one, or stands beside a `type` of Wow's or a `retry`, which every problem of a
+     * Wow service carries. Any other is a gateway's own word, which says nothing of what the service did (#10541), as
+     * the TypeScript client's `serviceCode` has it. CoSec's own problems carry neither and are taken for a gateway's,
+     * its refusals before any route among them: the same request id is safe either way.
      */
-    private fun codeOf(node: JsonNode, status: Int): String? {
+    private fun serviceCodeOf(node: JsonNode): String? {
         val named = node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
         val code = node.text("code") ?: named
-        val theirs = named != null || code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
-        val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
-        return code.takeIf { theirs || !undecided }
+        return code.takeIf {
+            named != null || code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
+        }
     }
 
     private fun violationOf(node: JsonNode): Violation =

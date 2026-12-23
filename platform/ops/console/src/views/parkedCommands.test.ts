@@ -252,6 +252,41 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(ids[2]).not.toBe(ids[0]);
   });
 
+  /** What answers in the service's place, or before it decides: `status` with `members`. */
+  const ANSWERED = (status: number, members: object) => () =>
+    new Response(JSON.stringify(members), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it.each([
+    ["a gateway's 400", ANSWERED(400, { code: "Request.Invalid" })],
+    ["a gateway's 404 with a status", ANSWERED(404, { status: 404, code: "NOT_FOUND" })],
+    ["a sign-in that ran out", ANSWERED(401, { code: "wow.auth.unauthenticated" })],
+    ["a rate limit", ANSWERED(429, { code: "wow.request.rate-limited" })],
+  ])("keeps its request id over %s (#10541)", async (_what, answer) => {
+    const answers = [LOST, answer, OK, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1");
+    await parked.skip(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  it("is none where no earlier answer was lost: a refusal opens no id", async () => {
+    const answers = [ANSWERED(400, { code: "Request.Invalid" }), OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
   it("is said as unknown, not as a failure of the action", async () => {
     service(LOST);
     const actions = parkedActions(commands(), () => true);

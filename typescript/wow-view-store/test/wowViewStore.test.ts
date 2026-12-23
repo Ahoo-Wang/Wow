@@ -22,10 +22,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { DevelopmentCallerHeaders, WowHeaders } from '@ahoo-wang/wow-client';
-import type {
-  ViewConfig,
-  ViewPermissions,
-  WriteOptions,
+import {
+  emptyDashboardConfig,
+  isViewWriteError,
+  type ViewConfig,
+  ViewEngine,
+  type ViewPermissions,
+  type ViewResource,
+  type WriteOptions,
 } from '@ahoo-wang/wow-view-engine';
 import {
   WowViewStore,
@@ -66,6 +70,12 @@ function storeOf(caller: Caller = ALICE): WowViewStore {
 
 function write(requestId = `r-${crypto.randomUUID()}`): WriteOptions {
   return { requestId };
+}
+
+async function failedWrite(write: Promise<unknown>) {
+  const error = await write.catch((thrown: unknown) => thrown);
+  if (!isViewWriteError(error)) throw new Error(`no failed write: ${error}`);
+  return error;
 }
 
 function personal(store: WowViewStore, title = 'Mine') {
@@ -737,6 +747,51 @@ describe('the V10 WowViewStore', () => {
 });
 
 describe('the V10 WowViewStore, a write’s revision and retry, and its list', () => {
+  it.each([
+    [400, 'Request.Invalid'],
+    [403, 'BLOCKED'],
+    [404, 'NOT_FOUND'],
+    [409, 'CONFLICT'],
+  ])(
+    'has the engine keep a lost create under its request id when a gateway answers its retry %i %s (#10541)',
+    async (status, code) => {
+      const fake = installFake();
+      const definition = { id: 'boards', title: 'Boards', kind: 'dashboard' };
+      const engine = new ViewEngine({
+        resources: [{ definition } as ViewResource],
+        store: storeOf(),
+      });
+      const board = engine.create('boards', {
+        title: 'Mine',
+        audience: 'personal',
+        config: emptyDashboardConfig(),
+      });
+      const creates = () =>
+        fake.requests.filter(({ path }) => path.endsWith('/create-view'));
+      // The first create lands, and its answer is lost.
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+        const answer = await fetch(...asked);
+        if (creates().length > 1) return answer;
+        throw new TypeError('Failed to fetch');
+      });
+      const lost = await failedWrite(engine.save(board));
+      expect(lost.state.kind).toBe('unknown');
+
+      fake.failNext(/create-view$/, () => Response.json({ code }, { status }));
+      const refused = await failedWrite(engine.retryWrite(lost.handle));
+      expect(refused.state.kind).toBe('unknown');
+
+      await engine.retryWrite(lost.handle);
+      const ids = creates().map(({ headers }) =>
+        headers.get(WowHeaders.REQUEST_ID),
+      );
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(1);
+      expect((await storeOf().list('boards')).items).toHaveLength(1);
+    },
+  );
+
   it('lands a write at a stored system view’s current revision after another tab changed it and changed it back, its content hash the same at a later version (#6916)', async () => {
     installFake();
     const mine = storeOf();

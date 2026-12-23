@@ -210,6 +210,35 @@ class AccessResolveClientTest {
     }
 
     @Test
+    fun `a gateway's own code should not be taken for the peer's refusal (#10541)`() = runTest {
+        val answer = AtomicReference(502 to "")
+        val (server, baseUrl) = startServer { _, _ -> answer.get() }
+        try {
+            val client = AccessResolveClient(
+                service = "insights-service",
+                endpoints = EndpointResolver.of(emptyMap(), mapOf("docs" to URI.create(baseUrl))),
+                identityHeaders = { mapOf("CoSec-Identity" to "token") },
+            )
+            // The code a read is refused with: the status's for a gateway's own word, the peer's for its problem.
+            listOf(
+                Triple(502, """{"code":"BAD_GATEWAY"}""", FrameworkCodes.PEER_UNAVAILABLE),
+                Triple(404, """{"status":404,"code":"NOT_FOUND"}""", FrameworkCodes.PEER_UNAVAILABLE),
+                Triple(403, """{"status":403,"code":"BLOCKED"}""", FrameworkCodes.AUTH_FORBIDDEN),
+                Triple(500, "null", FrameworkCodes.PEER_UNAVAILABLE),
+                Triple(503, """{"code":"wow.node.closing"}""", FrameworkCodes.NODE_CLOSING),
+                Triple(403, """{"code":"docs.closed","retry":"none"}""", "docs.closed"),
+            ).forEach { (status, body, code) ->
+                answer.set(status to body)
+                assertThrows<AccessResolveException> {
+                    client.resolve(alice, listOf(AccessResolveRequest.of(document, "LIST")))
+                }.code.assert().describedAs("%s %s", status, body).isEqualTo(code)
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `handles empty batch, upstream HTTP refusals, malformed responses, missing aggregates and value semantics`() =
         runTest {
             val statusToReturn = AtomicInteger(403)

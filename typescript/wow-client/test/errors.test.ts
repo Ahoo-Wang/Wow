@@ -40,6 +40,7 @@ describe('@ahoo-wang/wow-client/errors', () => {
     expect(errorsEntry.problemOf).toBe(rootEntry.problemOf);
     expect(errorsEntry.violationsMessage).toBe(rootEntry.violationsMessage);
     expect(errorsEntry.isNotFoundProblem).toBe(rootEntry.isNotFoundProblem);
+    expect(errorsEntry.settlesCommand).toBe(rootEntry.settlesCommand);
     expect(errorsEntry.extractWowError).toBe(rootEntry.extractWowError);
     expect(errorsEntry.partitionViolations).toBe(rootEntry.partitionViolations);
   });
@@ -464,6 +465,46 @@ describe('@ahoo-wang/wow-client/errors', () => {
       expect(errorsEntry.isNotFoundProblem(new Error('network'))).toBe(false);
       expect(errorsEntry.isNotFoundProblem(null)).toBe(false);
       expect(errorsEntry.isNotFoundProblem(404)).toBe(false);
+    });
+
+    it.each<[boolean, string, number, Record<string, unknown>]>([
+      [true, 'its own code', 422, { code: 'shop.full', retry: 'none' }],
+      [true, 'a framework code', 409, { code: 'wow.command.request-voided' }],
+      [true, 'its type alone', 400, { type: 'urn:wow:error:shop.full' }],
+      [false, 'a retry', 503, { code: 'shop.busy', retry: 'same-request' }],
+      [false, 'an unknown outcome', 503, { code: 'wow.command.unknown' }],
+      [false, 'a 401', 401, { code: 'wow.auth.unauthenticated' }],
+      [false, 'a 403', 403, { code: 'shop.closed', retry: 'none' }],
+      [false, 'no code', 500, { retry: 'none' }],
+      [false, "a gateway's code", 400, { code: 'Request.Invalid' }],
+      [false, "a gateway's 404", 404, { code: 'NOT_FOUND' }],
+      [false, "a gateway's 409", 409, { code: 'CONFLICT' }],
+      [false, "a peer's status", 404, { code: 'http.404', retry: 'none' }],
+    ])(
+      'settlesCommand is %s for an answer with %s (#10541)',
+      (settles, _what, status, members) => {
+        const problem = { type: 'about:blank', title: 'x', status, ...members };
+        expect(
+          errorsEntry.settlesCommand(new errorsEntry.WowProblemError(problem)),
+        ).toBe(settles);
+      },
+    );
+
+    it("settlesCommand takes a command's result, unless it is one to the caller, and no lost answer (#10541)", () => {
+      const refused = { code: 'shop.full', message: 'Full' };
+      const rejected = makeRefused(CommandResultStatus.REJECTED, refused);
+      const failed = makeRefused(CommandResultStatus.FAILED, refused);
+      const { CommandFailedError, CommandRejectedError } = errorsEntry;
+      const forbidden = { type: 'about:blank', title: 'x', status: 403 };
+      expect(
+        [
+          new CommandRejectedError(rejected),
+          new CommandFailedError(failed),
+          new CommandRejectedError(rejected, { problem: forbidden }),
+          new TypeError('Failed to fetch'),
+          undefined,
+        ].map(errorsEntry.settlesCommand),
+      ).toEqual([true, true, false, false, false]);
     });
 
     it('terminates safely on self-referential and mutual cause / exchange cycles', () => {

@@ -2100,6 +2100,9 @@ export interface ServiceRouteManifest {
 export function setDefaultWowClientOptions(options?: WowClientDefaults): void;
 
 // @public
+export function settlesCommand(error: unknown): boolean;
+
+// @public
 export function setWowClientOptions(fetcher: Fetcher, options?: WowClientDefaults): void;
 
 // @public

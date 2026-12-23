@@ -335,7 +335,8 @@ class AccessResolveClient(
 
         val (status, body) = exchange(builder.build(), uri, resolved, target)
         if (status != HTTP_OK) {
-            val code = parseProblemCode(body) ?: when (status) {
+            // A gateway's own code is no refusal of the peer's (#10541): the status says what it is.
+            val code = Problems.serviceCodeOf(body) ?: when (status) {
                 HTTP_UNAUTHORIZED -> FrameworkCodes.AUTH_UNAUTHENTICATED
                 HTTP_FORBIDDEN -> FrameworkCodes.AUTH_FORBIDDEN
                 else -> FrameworkCodes.PEER_UNAVAILABLE
@@ -509,12 +510,6 @@ class AccessResolveClient(
             out[item.aggregate] = item
         }
         return out
-    }
-
-    private fun parseProblemCode(body: ByteArray): String? = try {
-        ClientJson.mapper.readTree(body).get("code")?.takeIf { it.isString }?.asString()
-    } catch (_: JacksonException) {
-        null
     }
 
     /** Closes the default [HttpClient] when this client created it; leaves an injected [HttpClient] open. */

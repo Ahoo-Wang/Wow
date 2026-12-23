@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 171 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -178,6 +178,7 @@ Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the fir
 | `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or any other 5xx: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
 | `setDefaultWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default fetcher (constructed without `options.fetcher`), and any fetcher derived from it via `Object.create`. | — |
 | `setWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for every client sending through `fetcher` — and any derived fetcher created with `Object.create(fetcher)`. | — |
+| `settlesCommand` | function | Whether `error`, what a command sent again under its request id failed with, is the service's own word on that command: what came of an earlier attempt under the id is then known, and the same command sent on purpose takes a new id. | — |
 | `stringifyJson` | function | `value` written as `JSON.stringify` writes it, but each string `marks` marks goes on the wire as the JSON number it spells, unquoted: `{"price": "19.99"}` marked `{price: true}` is `{"price":19.99}`. | — |
 | `textNumbersBy` | function | The marks of an object chosen by the string value of its member `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body: { price: true } } })` reads an event by its name. | — |
 | `textNumbersFromDescriptor` | function | Derives `TextNumbers` marks for a query model's rows from its `QueryModelDescriptor`: | — |

@@ -14,6 +14,7 @@
 import {
   FrameworkErrorCodes,
   CommandRejectedError,
+  settlesCommand,
   toWowProblemError,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
@@ -153,21 +154,26 @@ export class Failure {
    * What {@link toStoreError} holds, for an error of another code: the
    * request's own failure as `cause`, the problem's code as `detail` (a
    * host tells `view-store.app-required` from `view-store.invalid` by it),
-   * and for `UNAVAILABLE` whether the server answered (`reachable`).
+   * for `UNAVAILABLE` whether the server answered (`reachable`), and for a
+   * refusal whether it is no word of the service's on the write
+   * (`undecided`), as a gateway's own code or a sign-in that ran out is.
    */
   held(): {
     cause: unknown;
     detail?: { code: string };
     reachable?: true;
+    undecided?: true;
   } {
     const code = this.problemCode;
-    return {
+    const held = {
       cause: this.cause,
       ...(code === undefined ? {} : { detail: { code } }),
-      ...(this.code === 'UNAVAILABLE' && this.reached
-        ? { reachable: true as const }
-        : {}),
     };
+    if (this.code === 'UNAVAILABLE')
+      return this.reached ? { ...held, reachable: true } : held;
+    return settlesCommand(this.rejection ?? this.problem)
+      ? held
+      : { ...held, undecided: true };
   }
 }
 
