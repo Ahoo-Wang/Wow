@@ -119,7 +119,8 @@ class MapKeySchemasTest {
 
     private fun gate(before: Manifest, after: Manifest): String {
         Baseline.of(before, 10).write(baseline)
-        ManifestJson.write(after.copyWith(service = ServiceInfo("shop", "10.1.0")), current.apply { parentFile.mkdirs() })
+        current.parentFile.mkdirs()
+        ManifestJson.write(after.copyWith(service = ServiceInfo("shop", "10.1.0")), current)
         return runCatching { ManifestTools.checkCompatibility(baseline, current, report, OWNER) }
             .exceptionOrNull()?.message.orEmpty()
     }

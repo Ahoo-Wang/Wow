@@ -241,11 +241,19 @@ internal object TypeArguments {
                     set(keyword, element(it, elementKotlinType, context, held))
                 }
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
-                if (keyword == ADDITIONAL_PROPERTIES) {
-                    MapKeys.schemaOf(type.typeParametersFor(Map::class.java)[0], context, authored)
-                        ?.let { set(SchemaShapes.PROPERTY_NAMES, it) }
-                }
+                putKey(this, type, context, authored)
             }
+        }
+
+        /** What the key of [type] is, in its [schema], when it is a map ([MapKeys.schemaOf]). */
+        private fun putKey(
+            schema: ObjectNode,
+            type: ResolvedType,
+            context: SchemaGenerationContext,
+            authored: Boolean,
+        ) {
+            val key = type.typeParametersFor(Map::class.java)?.firstOrNull() ?: return
+            MapKeys.schemaOf(key, context, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
         }
 
         /** What annotates [member]: its field, its getter and the constructor's parameter it is declared by. */

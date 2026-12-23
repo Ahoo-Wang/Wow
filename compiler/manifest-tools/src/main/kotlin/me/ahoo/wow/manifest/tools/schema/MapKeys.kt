@@ -86,24 +86,36 @@ internal object MapKeys {
     fun schemaOf(type: Type, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
         val key = rawOf(type) ?: return null
         val schema = context.generatorConfig.createObjectNode().put(TYPE, STRING)
-        if (authored) return schema.put(COMMENT, AUTHORED)
-        if (key == String::class.java) return schema
+        val member = memberTypeOf(key)
+        return when {
+            authored -> schema.put(COMMENT, AUTHORED)
+            member != null -> schemaOf(member, context)
+            isKeyedByAuthor(key) -> schema.put(WireTypes.CLASS_KEYWORD, key.name)
+            key.isEnum -> {
+                val names = key.enumConstants.map(::nameOf)
+                if (names.isNotEmpty()) schema.putArray(ENUM).let { names.forEach(it::add) }
+                schema
+            }
+            else -> WireTypes.SCALARS[key]?.let { scalar -> scalarOf(key, scalar, schema) }
+        }
+    }
+
+    /** The type of the member whose text a key of [key] is: its `@JsonKey` member, else a value type's. */
+    private fun memberTypeOf(key: Class<*>): Type? {
         keyMemberOf(key)?.let { member ->
-            return schemaOf(KotlinMembers.propertyOf(member)?.returnType?.let(::rawOf) ?: typeOf(member), context)
+            return KotlinMembers.propertyOf(member)?.returnType?.let(::rawOf) ?: typeOf(member)
         }
-        if (isKeyedByAuthor(key)) return schema.put(WireTypes.CLASS_KEYWORD, key.name)
-        if (key.isEnum) {
-            val names = key.enumConstants.map(::nameOf)
-            if (names.isNotEmpty()) schema.putArray(ENUM).let { names.forEach(it::add) }
-            return schema
-        }
-        ValueMember.of(key)?.let { member ->
-            return schemaOf(member.kotlinType?.let(::rawOf) ?: member.javaType, context)
-        }
-        val scalar = WireTypes.SCALARS[key] ?: return null
+        if (key.isEnum || isKeyedByAuthor(key)) return null
+        return ValueMember.of(key)?.let { member -> member.kotlinType?.let(::rawOf) ?: member.javaType }
+    }
+
+    /** [schema], a string's, with what tells a [scalar] of the class [key]: its format, its class, both or neither. */
+    private fun scalarOf(key: Class<*>, scalar: WireTypes.Scalar, schema: ObjectNode): ObjectNode {
         val text = scalar.type == WireTypes.JsonType.STRING
         if (text && scalar.format != null) schema.put(WireTypes.FORMAT, scalar.format)
-        if (!text || WireTypes.isNamed(key) || WireTypes.sharesFormat(key)) schema.put(WireTypes.CLASS_KEYWORD, key.kotlin.javaObjectType.name)
+        if (!text || WireTypes.isNamed(key) || WireTypes.sharesFormat(key)) {
+            schema.put(WireTypes.CLASS_KEYWORD, key.kotlin.javaObjectType.name)
+        }
         return schema
     }
 
