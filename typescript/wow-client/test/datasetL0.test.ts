@@ -409,6 +409,24 @@ describe('withDescriptor of a client given its own marks (#10453)', () => {
     ]);
   });
 
+  it('reads by the last of several descriptors, and by the marks it was given whatever they say', async () => {
+    const dataset = (path: string) =>
+      sampleDescriptor([{ path, types: [QueryValueTypes.INTEGER] }]);
+    const answer = `{"list":[{"id":${WIDE},"ticket":${WIDE}}],"limited":false}`;
+    const read = async (marks?: { id: true }) => {
+      stubFetch(() => jsonText(answer));
+      const twice = new DatasetClient(clientOpts())
+        .dataset('shop', 'orders', marks)
+        .withDescriptor(dataset('id'))
+        .withDescriptor(dataset('ticket'));
+      return (await twice.list({ filter: filter.matchAll() })).list;
+    };
+    expect(await read()).toEqual([{ id: Number(WIDE), ticket: WIDE }]);
+    expect(await read({ id: true })).toEqual([
+      { id: WIDE, ticket: Number(WIDE) },
+    ]);
+  });
+
   it('keeps `{}`, which reads every number as JSON does', async () => {
     const ready = new DatasetClient(clientOpts())
       .dataset('shop', 'orders', {})

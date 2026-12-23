@@ -18,7 +18,7 @@ import type {
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
 import type { TextNumbers } from './exactJson.js';
-import { textNumbersFromDescriptor } from './descriptorNumbers.js';
+import { marksWith } from './descriptorNumbers.js';
 import { marksNumberAt } from './numberPaths.js';
 import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import type {
@@ -113,7 +113,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * Returns a new {@link QueryModelClient} bound to the same route and client
    * options that needs no `describe()` of its own: it reads exact numbers by
    * the {@link textNumbers} this client was given, which a generated client's
-   * types rest on, else by `descriptor`'s ({@link textNumbersFromDescriptor}).
+   * types rest on, else by `descriptor`'s, in place of an earlier descriptor's.
    *
    * @param descriptor - The capability descriptor returned by {@link describe}
    */
@@ -123,7 +123,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     return new QueryModelClient<R, FIELDS>(
       this.path,
       this.options,
-      this.textNumbers ?? textNumbersFromDescriptor(descriptor),
+      marksWith(this.textNumbers, descriptor),
     );
   }
 
