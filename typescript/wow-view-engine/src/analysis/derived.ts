@@ -25,7 +25,6 @@ import { isPercentStacked } from './chartOptions.js';
 import { timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
-  hiddenMetricRoom,
   isPrevious,
   previousCompanion,
   serverLineAlias,
@@ -33,6 +32,7 @@ import {
   serverLineValues,
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
+import { countsCarried, hiddenMetricRoom } from './askedBeside.js';
 import { measuresExactText, projectedNull } from './chartRows.js';
 import {
   companionAliases,
@@ -296,7 +296,11 @@ export function draftGap(
       ? existing.map((line, at) => (at === index ? derived : line))
       : [...existing, derived];
   const alias = serverLineAlias(derived, targetWindow);
-  const room = hiddenMetricRoom(config, money.size, maxMetrics);
+  const room = hiddenMetricRoom(
+    config,
+    money.size * 2 + countsCarried(config, rows),
+    maxMetrics,
+  );
   const asked =
     spec !== undefined &&
     serverLineMetrics(

@@ -12,9 +12,10 @@
  */
 
 import { useEffect, useRef, type ReactElement, type RefObject } from 'react';
+import { countsCarried, hiddenMetricRoom } from '../../analysis/askedBeside.js';
 import { companionAliases } from '../../analysis/currency.js';
 import { draftGap, movingWindow } from '../../analysis/derived.js';
-import { hiddenMetricRoom, yearAgoGap } from '../../analysis/serverLines.js';
+import { yearAgoGap } from '../../analysis/serverLines.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { WindowFunctions } from '../../model/index.js';
 import type { AnalysisResultController } from '../../react/index.js';
@@ -168,7 +169,11 @@ export function visualizationPanel({
           rows.some(row => companionAliases(alias).count in row),
         ),
     );
-    const room = hiddenMetricRoom(drafted, money.size, maxMetrics);
+    const room = hiddenMetricRoom(
+      drafted,
+      money.size * 2 + countsCarried(drafted, rows),
+      maxMetrics,
+    );
     const gapOf: OptionsPageProps['gapOf'] =
       data &&
       (derived => {

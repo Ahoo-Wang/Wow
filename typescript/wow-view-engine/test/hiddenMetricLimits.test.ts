@@ -34,7 +34,8 @@ import {
 import { compileAnalysis } from '../src/analysis/compile.js';
 import { draftGap } from '../src/analysis/derived.js';
 import { shapeChart } from '../src/analysis/index.js';
-import { hiddenMetricRoom, yearAgoGap } from '../src/analysis/serverLines.js';
+import { hiddenMetricRoom } from '../src/analysis/askedBeside.js';
+import { yearAgoGap } from '../src/analysis/serverLines.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const DAY_MS = 86_400_000;
@@ -340,7 +341,7 @@ describe('hidden metric and window limits agree between compile and draft (#8014
         'total',
         new Set(),
         new Set(['total']),
-        hiddenMetricRoom(moneyCard, 1, 4),
+        hiddenMetricRoom(moneyCard, 2, 4),
       ),
     ).toBe('unsupported');
     expect(
@@ -356,7 +357,7 @@ describe('hidden metric and window limits agree between compile and draft (#8014
         'total',
         new Set(),
         new Set(['total']),
-        hiddenMetricRoom(moneyCard, 1, 5),
+        hiddenMetricRoom(moneyCard, 2, 5),
       ),
     ).toBeUndefined();
   });

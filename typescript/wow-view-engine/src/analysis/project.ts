@@ -35,7 +35,6 @@ import {
   readWith,
   rowReader,
   UNMEASURED,
-  wholeReader,
 } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
@@ -322,7 +321,7 @@ export function projectAnalysis(
       : undefined;
   // How the table and its file read these rows: as the charts read them.
   readWith(cut.rows, rowReader(config, numericMetrics));
-  if (whole) readWith([whole], wholeReader(config, numericMetrics));
+  if (whole) readWith([whole], rowReader(config, numericMetrics));
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,

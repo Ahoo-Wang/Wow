@@ -39,7 +39,6 @@ import {
   metricReader,
   rowReader,
   UNMEASURED,
-  wholeReader,
 } from '../src/analysis/chartRows.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { numericColumns } from '../src/analysis/columns.js';
@@ -241,7 +240,7 @@ describe('metric readers and field-kind awareness (#9149, #9152)', () => {
 
     const withArray = rowReader({ groups: [], metrics }, [...numeric]);
     expect(withArray(row, 'lastNum')).toBe(BIG_DOUBLE);
-    expect(wholeReader({ metrics }, numeric)(row, 'firstNum')).toBe(
+    expect(rowReader({ metrics }, numeric)(row, 'firstNum')).toBe(
       BIG_DEC_DOUBLE,
     );
   });

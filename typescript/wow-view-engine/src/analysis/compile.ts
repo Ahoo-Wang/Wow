@@ -76,7 +76,8 @@ import {
 import { limitBounds } from './limitBounds.js';
 import { movingWindow } from './derived.js';
 import { momentMetrics } from './metricFormat.js';
-import { hiddenMetricRoom, hiddenMetrics } from './serverLines.js';
+import { countedSums, hiddenMetricRoom, recordCounts } from './askedBeside.js';
+import { hiddenMetrics } from './serverLines.js';
 import { topRankMetric, withTopHaving } from './top.js';
 
 /**
@@ -112,7 +113,7 @@ export function compileAnalysis(
   const money = checkedMoney(definition, config);
   const room = hiddenMetricRoom(
     config,
-    money.size,
+    money.size * 2 + countedSums(definition, config, money.size).length,
     definition.analysis?.limits?.maxMetrics,
   );
   const lines = hiddenMetrics(
@@ -240,6 +241,7 @@ export function compileAnalysisTotals(
     config,
     kinds,
     context,
+    true,
   );
 }
 
@@ -272,6 +274,7 @@ function baseQuery(
   config: AnalysisViewConfig,
   kinds: FieldKindRegistry,
   context: FilterCompileContext,
+  ungrouped = config.groups.length === 0,
 ): AggregationQuery {
   const inner = innerPrefix(scope);
   const innerFields = relativeFields([...scope.fields.values()], inner);
@@ -285,11 +288,14 @@ function baseQuery(
 
   // Money in a currency each record holds asks, beside itself, which
   // currencies its records are in (`currencyCompanions`), so the answer can
-  // tell one currency from several.
+  // tell one currency from several. And a sum asks how many records it read,
+  // so its `null` can tell no records from none with a value (`countedSums`).
   const companions = currencyCompanions(definition, config).companions;
+  const sums = countedSums(definition, config, companions.length, ungrouped);
   const metrics = [
     ...config.metrics,
     ...companionMetrics(config, companions),
+    ...recordCounts(sums),
   ].map(metric => compileMetric(metric, compileTree, inner));
 
   return {

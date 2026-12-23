@@ -18,6 +18,7 @@ import type {
 } from '../model/index.js';
 import { SortDirections } from '../model/index.js';
 import { isExactNumberText, measuredNumber } from '../model/values.js';
+import { readsEveryRecord } from './askedBeside.js';
 import {
   absenceReader,
   answeredEmpty,
@@ -27,7 +28,6 @@ import {
   rowReader,
   type RowReader,
   UNMEASURED,
-  wholeReader,
 } from './chartRows.js';
 import {
   appliedWindow,
@@ -271,12 +271,11 @@ export function metricCard(
   // the metric's value is a number (#9149, #9152).
   const measured = metricReader(config, context.numericMetrics);
   // The ungrouped answer — the one row without a trend, the totals row
-  // over one — reads an additive metric it answered null over no records
-  // as its known 0 (`answeredEmpty`).
-  const read: RowReader = !trend
-    ? rowReader(config, context.numericMetrics)
-    : totals !== undefined && headline === totals
-      ? wholeReader(config, context.numericMetrics)
+  // over one — reads a sum it answered null over no records as its known 0
+  // (`answeredEmpty`); a bucket of the trend was read so already.
+  const read: RowReader =
+    !trend || (totals !== undefined && headline === totals)
+      ? rowReader(config, context.numericMetrics)
       : measured;
   const value = orNull(read(headline, spec.metric));
   const rawValue = exactMeasured(headline, spec.metric, read);
@@ -394,9 +393,9 @@ interface MetricContext {
 
 /**
  * The metrics `trendRows` filled in, by the row they were filled in: a
- * bucket the result lacks, or one the source answered as empty
- * (`answeredEmpty`). A sparkline point drawn from one is filled, not
- * measured.
+ * bucket the result lacks, or a sum of every record of one the source
+ * answered as empty (`answeredEmpty`). A sparkline point drawn from one is
+ * filled, not measured.
  */
 const FILLED = new WeakMap<RecordData, ReadonlySet<string>>();
 
@@ -423,9 +422,8 @@ function trendRows(
   const forward = forwardInTime(rows, row => row[x]);
   if (!axis) return forward;
   // A histogram the source filled (`dense`) answers an empty bucket with
-  // counts 0 and value metrics null: known empty unless the projection
-  // wrote the null, so what adds is 0 there too, filled — the cartesian
-  // projection's reading (`answeredEmpty`).
+  // counts 0 and value metrics null: a sum that read no records is 0 there
+  // too — the cartesian projection's reading (`answeredEmpty`).
   if (axis.dense === true) {
     const empty = answeredEmpty(config);
     return forward.map(row => knownEmpty(row, config, empty));
@@ -456,7 +454,10 @@ function trendRows(
   );
 }
 
-/** `row` with every metric the source answered as empty read as a filled 0. */
+/**
+ * `row` with every sum the source answered as empty read as 0, filled where
+ * the sum reads every record: only then did the bucket have none.
+ */
 function knownEmpty(
   row: RecordData,
   config: AnalysisViewConfig,
@@ -468,7 +469,15 @@ function knownEmpty(
   if (empty.length === 0) return row;
   const filled: RecordData = { ...row };
   for (const alias of empty) filled[alias] = 0;
-  FILLED.set(filled, new Set(empty));
+  FILLED.set(
+    filled,
+    new Set(
+      config.metrics
+        .filter(readsEveryRecord)
+        .map(metric => metric.alias)
+        .filter(alias => empty.includes(alias)),
+    ),
+  );
   return filled;
 }
 

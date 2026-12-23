@@ -35,7 +35,8 @@ import { checkedMoney } from '../analysis/currency.js';
 import { numericColumns } from '../analysis/columns.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
-import { hiddenMetricRoom, hiddenMetrics } from '../analysis/serverLines.js';
+import { countedSums, hiddenMetricRoom } from '../analysis/askedBeside.js';
+import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
   AnalysisGroup,
@@ -541,7 +542,8 @@ function asksMore(
   const money = definition ? checkedMoney(definition, ran) : new Set<string>();
   const room = hiddenMetricRoom(
     ran,
-    money.size,
+    money.size * 2 +
+      (definition ? countedSums(definition, ran, money.size).length : 0),
     definition?.analysis?.limits?.maxMetrics,
   );
   const aliases = (config: AnalysisViewConfig) =>
