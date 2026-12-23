@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.binding
 
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -80,6 +81,17 @@ class DerivedCommandsTest {
         WaitOptions(),
     )
     private val derived = DerivedCommands(listOf(cart), coordinator, admission = admissionOf())
+
+    /** A wallet, whose id is its owner's; its decision suspends, so that a command run beside it overtakes the next. */
+    private val wallet = aggregate<Any>(SHOP, "wallet") {
+        id(AggregateIdSource.OWNER)
+        initial { Any() }
+        decideSuspending<AddItems>(Creation.ALLOWED) { _, _ ->
+            delay(1.milliseconds)
+            Decision.events(ItemsAdded(listOf()))
+        }
+        evolve<ItemsAdded> { }
+    }
 
     /** A command a saga execution of the order `o-1` derived. */
     private fun command(id: String, body: Any) = Command(id, id, CART.ref(TENANT, "alice"), body, causation = root)
@@ -156,12 +168,6 @@ class DerivedCommandsTest {
     fun `a command to a wallet naming none and with no owner is rejected as malformed, not failed (#6558)`(): Unit =
         runBlocking {
             // A wallet's id is its owner's: a derived or scheduled command with no owner has none to take.
-            val wallet = aggregate<Any>(SHOP, "wallet") {
-                id(AggregateIdSource.OWNER)
-                initial { Any() }
-                decide<AddItems>(Creation.ALLOWED) { _, _ -> Decision.events(ItemsAdded(listOf())) }
-                evolve<ItemsAdded> { }
-            }
             val owning = DerivedCommands(listOf(wallet), coordinator, admission = admissionOf())
             val type = wallet.type
             val unowned = Command("w-1", "w-1", type.unassigned(TENANT), AddItems(listOf("apple")), causation = root)
@@ -180,12 +186,6 @@ class DerivedCommandsTest {
     fun `a command naming an id admission refuses, or taking such an owner's, is rejected as malformed`(): Unit =
         runBlocking {
             // #6594: a saga's command reaches no aggregate the gateway's routes could not, as admission refuses it.
-            val wallet = aggregate<Any>(SHOP, "wallet") {
-                id(AggregateIdSource.OWNER)
-                initial { Any() }
-                decide<AddItems>(Creation.ALLOWED) { _, _ -> Decision.events(ItemsAdded(listOf())) }
-                evolve<ItemsAdded> { }
-            }
             val deriving = DerivedCommands(listOf(wallet), coordinator, admission = admissionOf())
             val add = AddItems(listOf("apple"))
             val named = Command("w-1", "w-1", wallet.type.ref(TENANT, "a/b"), add, causation = root)
@@ -254,6 +254,33 @@ class DerivedCommandsTest {
                 .isEqualTo(commands.filter { it.ref.id == cart }.map { it.id })
         }
     }
+
+    @Test
+    fun `an owner's command that names no wallet should keep its place among those that name it (#10653)`(): Unit =
+        runBlocking {
+            val owning = DerivedCommands(listOf(wallet), coordinator, admission = admissionOf())
+            fun derivedFor(run: String): List<Command<*>> {
+                fun to(owner: String, step: Int, names: Boolean) = "$owner-$step".let { id ->
+                    val ref = if (names) wallet.type.ref(TENANT, owner) else wallet.type.unassigned(TENANT)
+                    Command(id, id, ref, AddItems(listOf(id)), scope = Scope(owner), causation = root)
+                }
+                val (alice, bob) = "alice-$run" to "bob-$run"
+                return listOf(
+                    to(alice, 1, names = true),
+                    to(bob, 1, names = false),
+                    to(alice, 2, names = true),
+                    to(alice, 3, names = false),
+                    to(bob, 2, names = true),
+                )
+            }
+            owning.execute(derivedFor("saga"), TENANT, null).rejected.assert().isEmpty()
+            owning.executeDetailed(derivedFor("job"), TENANT).rejected.assert().isEmpty()
+
+            listOf("alice-saga" to 3, "bob-saga" to 2, "alice-job" to 3, "bob-job" to 2).forEach { (owner, commands) ->
+                log.read(wallet.type.ref(TENANT, owner)).toList().map { it.requestId }.assert()
+                    .isEqualTo((1..commands).map { "$owner-$it" })
+            }
+        }
 
     @Test
     fun `a fan-out whose target was deleted midway should recompile every other target, the deleted one rejected`(): Unit =
