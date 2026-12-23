@@ -21,6 +21,8 @@
 
 import {
   DerivedExpressionType,
+  AggregationExpressionType,
+  AggregationFunction,
   AggregationGroupType,
   AggregationDateUnit,
   AggregationMetricType,
@@ -268,6 +270,51 @@ describe('the card says what it is measured against', () => {
 
   it('says there is no same period last year to compare with', () => {
     expect(draw([{ day: day(22), orders: 12 }], true)).toBe('没有去年同期可比');
+  });
+
+  it('does not carry mixedCurrency from the previous month onto a year-ago comparison (#10667)', () => {
+    const month: AnalysisGroup = {
+      type: AggregationGroupType.DATE_HISTOGRAM,
+      field: 'createdAt',
+      alias: 'month',
+      unit: AggregationDateUnit.MONTH,
+    };
+    const total: AnalysisMetric = {
+      type: AggregationMetricType.NUMERIC,
+      alias: 'total',
+      function: AggregationFunction.SUM,
+      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    };
+    const config = card(
+      { x: 'month', against: 'previous-year' },
+      { groups: [month], metrics: [total] },
+      'total',
+    );
+    const data = shape(config, [
+      {
+        month: Date.UTC(2026, 7, 1),
+        total: 1000,
+        total__currencies: 1,
+        total__currency: 'JPY',
+      },
+      {
+        month: Date.UTC(2026, 8, 1),
+        total: 20,
+        total__currencies: 1,
+        total__currency: 'USD',
+        total__previousYear: 15,
+        total__previousYear__currencies: 1,
+      },
+    ]);
+    expect(data.period?.mixedCurrency).toBeUndefined();
+    render(
+      <ViewSurface locale="en" timeZone="UTC">
+        <AnalysisChart data={data} spec={config.chart} columns={[]} />
+      </ViewSurface>,
+    );
+    expect(
+      document.querySelector('[data-slot="metric-change"]')?.textContent,
+    ).toBe('No number in the same period last year to compare with');
   });
 });
 
