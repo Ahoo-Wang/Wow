@@ -59,10 +59,6 @@ class CoCacheFrozenShapeGuardTest {
             fromSpec
         }
 
-        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, 1_766_400_000_000, "cmd-1", LogPosition(3, 42))
-        val held = Versioned(StateViewMarks.treeOf(mark), 42)
-        StateViewMarks.markOf(MarkKey(3), held).assert().isEqualTo(mark)
-
         val rawInput = """{"item":"coffee","quantity":2,"total":19.50,"additiveField":"v10.1"}"""
         val rawTree = WowJson.mapper.readTree(rawInput)
         val rawBytes = RawStateCodec.encode(rawTree)
@@ -102,10 +98,7 @@ class CoCacheFrozenShapeGuardTest {
                 "encoded_utf8" to rawBytes.toString(Charsets.UTF_8),
                 "projected_view" to linkedMapOf("item" to projected.item, "quantity" to projected.quantity),
             ),
-            "commit_mark" to linkedMapOf(
-                "key" to rawSpec.keyEncoder.encode(MarkKey(3)),
-                "encoded_utf8" to RawStateCodec.encode(StateViewMarks.treeOf(mark)).toString(Charsets.UTF_8),
-            ),
+            "commit_mark" to commitMark(rawSpec.keyEncoder.encode(MarkKey(3))),
             "state_views_manifest" to linkedMapOf(
                 "resource" to PeerContracts.STATE_VIEWS_RESOURCE,
                 "mark" to PeerContracts.STATE_VIEWS_MARK,
@@ -114,6 +107,14 @@ class CoCacheFrozenShapeGuardTest {
         )
         val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
         assertGolden(rendered, GOLDEN_DIR.resolve("cocache-shape.json"))
+    }
+
+    /** The mark of a commit in partition 3 under [key], which reads back as the commit it names. */
+    private fun commitMark(key: String): Map<String, Any?> {
+        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, 1_766_400_000_000, "cmd-1", LogPosition(3, 42))
+        val tree = StateViewMarks.treeOf(mark)
+        StateViewMarks.markOf(MarkKey(3), Versioned(tree, 42)).assert().isEqualTo(mark)
+        return linkedMapOf("key" to key, "encoded_utf8" to RawStateCodec.encode(tree).toString(Charsets.UTF_8))
     }
 
     private fun assertGolden(actual: String, file: Path) {

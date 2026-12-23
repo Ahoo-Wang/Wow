@@ -42,8 +42,13 @@ class StateViewMarksTest {
         runBlocking { use(StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)) }
     }
 
-    private fun markAt(sequence: Long, partition: Int = 0, id: String = "o-1") =
-        CommitMark(ORDER.ref("t", id), sequence.toInt(), 1_000 + sequence, "c-$sequence", LogPosition(partition, sequence))
+    private fun markAt(sequence: Long, partition: Int = 0, id: String = "o-1") = CommitMark(
+        ORDER.ref("t", id),
+        version = sequence.toInt(),
+        commitTime = 1_000 + sequence,
+        commandId = "c-$sequence",
+        position = LogPosition(partition, sequence),
+    )
 
     @Test
     fun `another node should read each partition's mark, which an earlier commit never takes back`() {
@@ -96,7 +101,8 @@ class StateViewMarksTest {
         listOf(ReadFailureMode.DEGRADE, ReadFailureMode.THROW).forEach { mode ->
             val down = HookedBackend(InMemoryBackend())
             CacheRuntime.builder().backend(down).build().use { runtime ->
-                val spec = StateViewCaches.rawSpecOf(ORDER) { mockk() }.toBuilder().policy { readFailure = mode }.build()
+                val spec = StateViewCaches.rawSpecOf(ORDER) { mockk() }.toBuilder()
+                    .policy { readFailure = mode }.build()
                 val cache = runtime.create(spec)
 
                 @Suppress("UNCHECKED_CAST")

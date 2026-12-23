@@ -116,10 +116,12 @@ class LostHistoryTest {
     }
 
     /** A log restored to its first [kept] commits of each partition. */
-    private suspend fun EventLog.restored(vararg kept: Int): InMemoryBackends = InMemoryBackends(PARTITIONS).also { to ->
+    private suspend fun EventLog.restored(vararg kept: Int): InMemoryBackends {
+        val to = InMemoryBackends(PARTITIONS)
         kept.forEachIndexed { partition, commits ->
             tail(partition).take(commits).toList().forEach { to.backends("shop").log.append(it.stream) }
         }
+        return to
     }
 
     private suspend fun eventually(condition: suspend () -> Boolean) = withTimeout(10.seconds) {
@@ -146,7 +148,7 @@ class LostHistoryTest {
         return log
     }
 
-    private fun refusedThenCleared(last: String?) = runBlocking {
+    private fun refusedThenCleared(last: String?): Unit = runBlocking {
         val shared = InMemoryBackend()
         val restored = filled(shared, last).restored(2, 1)
         // Neither lost commit is followed by another: only the start can tell.

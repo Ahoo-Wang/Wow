@@ -106,18 +106,21 @@ class SinkHistoryTest {
     }
 
     /** The backends of a log restored to its first [kept] commits of each partition. */
-    private suspend fun EventLog.restored(vararg kept: Int): InMemoryBackends = InMemoryBackends(PARTITIONS).also { to ->
+    private suspend fun EventLog.restored(vararg kept: Int): InMemoryBackends {
+        val to = InMemoryBackends(PARTITIONS)
         kept.forEachIndexed { partition, commits ->
             if (commits > 0) {
                 tail(partition).take(commits).toList().forEach { to.backends(SHOP).log.append(it.stream) }
             }
         }
+        return to
     }
 
     @Test
     fun `a commit is named before it is written, and the last one of each partition stays`(): Unit = runBlocking {
         filled()
-        destination.steps.filter { it.endsWith(" ${ids[0]}") }.assert().containsExactly("mark ${ids[0]}", "write ${ids[0]}")
+        val first = ids[0]
+        destination.steps.filter { it.endsWith(" $first") }.assert().containsExactly("mark $first", "write $first")
         destination.marks.mapValues { it.value.ref.id }.assert().isEqualTo(mapOf(0 to ids[1], 1 to ids[3]))
         destination.marks.values.map { it.position.sequence }.assert().containsExactly(2L, 2L)
     }
