@@ -186,7 +186,7 @@ function relativeWindow(
       )
     : bounds(
         anchorWall(today.add(-amount, unit).add(1, 'day'), timeZone),
-        anchorWall(wall.endOf('day'), timeZone),
+        beforeDay(anchorWall(today.add(1, 'day'), timeZone)),
       );
 }
 
@@ -215,8 +215,13 @@ function period(
     const end = shift === 0 ? dayjs.utc(now) : anchorWall(at, timeZone);
     return bounds(anchorWall(start, timeZone), end);
   }
-  const end = unit === 'isoWeek' ? at.endOf('isoWeek') : at.endOf(unit);
-  return bounds(anchorWall(start, timeZone), anchorWall(end, timeZone));
+  // The period ends the millisecond before the next one begins. Its end is
+  // anchored from that next start, not from a wall-clock `endOf`: in a repeated
+  // hour the earlier offset would put the end an hour early (#10811).
+  return bounds(
+    anchorWall(start, timeZone),
+    beforeDay(anchorWall(shiftWall(start, unit, 1), timeZone)),
+  );
 }
 
 /**
@@ -322,11 +327,12 @@ function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
   // An unparsable string is the validator's to report, not this function's to
   // guess at; passing it through keeps compilation total.
   if (!read.isValid()) return text;
-  const wholeDay = edge === 'end' && DATE_ONLY.test(text);
-  return anchorWall(
-    wholeDay ? read.endOf('day') : read,
-    timeZone,
-  ).toISOString();
+  // A whole day's end is the millisecond before the next day begins, anchored
+  // from that start: a repeated hour at midnight would put a wall-clock
+  // `endOf('day')` an hour early (#10811).
+  if (edge === 'end' && DATE_ONLY.test(text))
+    return beforeDay(anchorWall(read.add(1, 'day'), timeZone)).toISOString();
+  return anchorWall(read, timeZone).toISOString();
 }
 
 /**

@@ -429,6 +429,31 @@ describe('relative windows and named periods', () => {
     }
   });
 
+  it('ends a day read twice at its last millisecond (Santiago)', () => {
+    // America/Santiago's clocks go back at midnight on 2026-04-05, so 23:00 to
+    // 24:00 on 2026-04-04 is read twice. The day ends the millisecond before
+    // the next one begins at 04:00Z, not an hour before it.
+    const day = {
+      from: '2026-04-04T03:00:00.000Z',
+      to: '2026-04-05T03:59:59.999Z',
+    };
+    expect(
+      resolveDateTimeRange(
+        { type: 'absolute', from: '2026-04-04', to: '2026-04-04' },
+        new Date('2026-04-05T12:00:00.000Z'),
+        'America/Santiago',
+      ),
+    ).toEqual(day);
+    // Yesterday, asked on 5 April in the same zone.
+    expect(
+      resolveDateTimeRange(
+        { type: 'preset', preset: 'yesterday' },
+        new Date('2026-04-05T12:00:00.000Z'),
+        'America/Santiago',
+      ),
+    ).toEqual(day);
+  });
+
   it('refuses a direction it does not know', () => {
     expect(
       errors(
