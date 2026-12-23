@@ -109,9 +109,10 @@ export interface BulkOutcome {
   refused: readonly BulkFailure[];
   /**
    * Sent, and nobody knows whether it took: the request timed out, the
-   * network went, the action's `timeout` passed, or the reader stopped
-   * waiting. Let go of rather than left selected — sent again blind, a
-   * refund could be paid twice — to be checked against the refreshed rows.
+   * network went, a gateway answered in the service's place, the action's
+   * `timeout` passed, or the reader stopped waiting. Let go of rather than
+   * left selected — sent again blind, a refund could be paid twice — to be
+   * checked against the refreshed rows.
    */
   unknown: readonly BulkFailure[];
   /** Never started, because the command was stopped. */
@@ -218,12 +219,15 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * Whether a failure leaves the outcome unknown: the request may have
  * reached the service, and no answer came back — a timeout or an abort (by
  * name, on the error or what caused it), a request the network dropped
- * (fetch's `TypeError`), a gateway that gave up waiting (504), a Wow
- * client's `wow.command.unknown` (an answer lost after the head).
+ * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
+ * client's `wow.command.unknown` (an answer lost after the head) — or the
+ * answer says nothing of it: a 5xx without a Wow code, a gateway's own.
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
-  if (failure.unreachable === true || failure.status === 504) return true;
-  if (failure.code === 'wow.command.unknown') return true;
+  const { code, status = 0 } = failure;
+  if (failure.unreachable === true || status === 504) return true;
+  if (code === 'wow.command.unknown') return true;
+  if (code === undefined && status >= 500) return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
     if (cause === null) return false;

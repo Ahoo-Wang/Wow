@@ -332,7 +332,7 @@ When the service refuses what was typed anyway, `run` throws [`ActionInputError`
 | Done | `run` resolved | The view is read again |
 | Failed | `run` rejected: the service refused the command | The service's reason is shown; the record stays selected. Refused for what was typed (`ActionInputError`), the form comes back too |
 | Not run | The record no longer qualified when its turn came | The reason is shown; the record stays selected |
-| Unknown | No answer: a timeout, an abort, a dropped connection, the action's `timeout`, or **Stop waiting** | "Outcome unknown, refresh to check"; the record is deselected |
+| Unknown | No answer: a timeout, an abort, a dropped connection, the action's `timeout`, or **Stop waiting**; or one that says nothing of the command: a 5xx without a Wow code, such as a gateway's 502 | "Outcome unknown, refresh to check"; the record is deselected |
 
 **`run` resolves once the read model reflects the command**, or the refresh that follows reads the old state and the reader thinks nothing happened. A Wow command waits for `snapshot`, or for the subscription the view reads.
 

@@ -369,7 +369,9 @@ export function resumableQueryRows<T>(
             if (end.reason === HOLD_EXPIRED) delayMs = 0;
           } else if (event === ERROR_EVENT) {
             const error = problemOf(data);
-            if (error.retry === 'none') throw error;
+            if (error.retry === 'none' || fromGateway(error.problem)) {
+              throw error;
+            }
             stop = error;
             delayMs = error.retryAfterMs;
           } else {

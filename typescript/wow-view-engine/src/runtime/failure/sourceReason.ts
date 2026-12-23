@@ -91,8 +91,10 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
   // A rejection that carries its problem (a `WowProblemError`) names its
   // code and its status; an exchange's body is the service's problem.
   const problem = (error as { problem?: unknown } | null)?.problem;
+  let problemStatus: number | undefined;
   if (typeof problem === 'object' && problem !== null) {
-    const told = toldFailure(problem, statusOf(error) ?? statusOf(problem));
+    problemStatus = statusOf(error) ?? statusOf(problem);
+    const told = toldFailure(problem, problemStatus);
     if (told) return told;
   }
   const exchange = exchangeOf(error);
@@ -114,6 +116,9 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
       };
     }
   }
+  // A problem without words, a gateway's over HTTP/2, still has its status.
+  if (problemStatus !== undefined)
+    return { reason: `HTTP ${problemStatus}`, status: problemStatus };
   const reason = error instanceof Error ? error.message : String(error);
   return isNetworkFailure(error) ? { reason, unreachable: true } : { reason };
 }
