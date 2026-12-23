@@ -125,6 +125,8 @@ const MANIFEST = {
             { type: 'object', properties: { no: TEXT } },
           ],
         },
+        // As a schema written by hand may say it.
+        bare: { type: 'integer' },
         either: { ...DECIMAL, type: ['string', 'number'] },
         total: { ...DECIMAL, readOnly: true },
         meta: { type: 'object' },
@@ -241,6 +243,12 @@ describe.each([
       { textFirst: WIDE },
       `{"textFirst":"${WIDE}"}`,
     ],
+    [
+      'the digits of an integer without a format',
+      { bare: WIDE },
+      `{"bare":${WIDE}}`,
+    ],
+    ['a small integer without a format', { bare: 7 }, '{"bare":7}'],
     ['digits where a text may stand too', { either: '17' }, '{"either":17}'],
     ['a text where digits may stand too', { either: 'x' }, '{"either":"x"}'],
     ['what the service computes, as it is', { total: 19.5 }, '{"total":19.5}'],
@@ -254,6 +262,7 @@ describe.each([
   it.each<[string, ToolJsonObject, string?]>([
     ['amount', { amount: 19.5 }],
     ['count', { count: Number(WIDE) }, '42'],
+    ['bare', { bare: Number(WIDE) }, '42'],
     ['either', { either: Number(WIDE) }],
     ['lines[0].no', { lines: [{ kind: 'card', no: Number(WIDE) }] }, '42'],
     ['pair[1].no', { pair: ['card', { no: Number(WIDE) }] }, '42'],
@@ -411,6 +420,19 @@ describe('a route', () => {
       expect(output.data).toEqual([value]);
     },
   );
+
+  it('gives a wide number of its answer that the Manifest does not name as its digits', async () => {
+    const { ask } = serve(
+      answered(
+        `[{"bare":${WIDE},"meta":{"size":${WIDE},"pages":7}},{"bare":7}]`,
+      ),
+    );
+    const { output } = await ask('wow_service_route', settleArgs({}));
+    expect(output.data).toEqual([
+      { bare: WIDE, meta: { size: WIDE, pages: 7 } },
+      { bare: 7 },
+    ]);
+  });
 
   it.each<[string, (string | number)[], string]>([
     [
