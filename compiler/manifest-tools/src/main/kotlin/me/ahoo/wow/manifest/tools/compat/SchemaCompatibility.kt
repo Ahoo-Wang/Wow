@@ -15,12 +15,10 @@ package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
-import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.schema.QueryKeywords
-import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ALL_OF
@@ -50,6 +48,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.residualMembers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
+import me.ahoo.wow.manifest.tools.schema.StoredNames
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 
 /**
@@ -149,7 +148,10 @@ internal class SchemaCompatibility(
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
-     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]).
+     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]). With
+     * [event], it is an event's at the revision its records are stored at, whose names [lostEventFields] answers for:
+     * nothing is compared with a property the class computes now, which reads nothing, and a required one added is none
+     * the records lack when it takes over one they hold ([StoredNames.takenOver]).
      */
     fun compare(
         path: String,
@@ -159,8 +161,9 @@ internal class SchemaCompatibility(
         direction: SchemaDirection = SchemaDirection.INPUT,
         commandBody: Boolean = false,
         rewriteRevision: Int? = null,
+        event: Boolean = false,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision)
+        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision, event = event)
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
         return comparison.reported
     }
@@ -184,15 +187,17 @@ internal class SchemaCompatibility(
 
     /**
      * One comparison in [direction], of a command's body and the value types it reaches when [commandBody], of a state
-     * whose stored snapshots stay when a [rewriteRevision] is given. [comparing] holds the pairs of references being
-     * compared, each as written (a nullable reference is another pair than the bare one), so a recursive type ends the
-     * comparison instead of looping; a trial of one alternative starts with the pairs its enclosing comparison holds.
+     * whose stored snapshots stay when a [rewriteRevision] is given, of an [event]'s records. [comparing] holds the
+     * pairs of references being compared, each as written (a nullable reference is another pair than the bare one), so a
+     * recursive type ends the comparison instead of looping; a trial of one alternative starts with the pairs its
+     * enclosing comparison holds.
      */
     inner class Comparison(
         val direction: SchemaDirection,
         val commandBody: Boolean,
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
         val rewriteRevision: Int? = null,
+        val event: Boolean = false,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -226,8 +231,7 @@ internal class SchemaCompatibility(
          * A value the old schema accepted that the new one refuses, in what is read: breaking for an input; for a
          * stored record ([SchemaDirection.STORED]), unreadable, since Wow's JSON refuses to read a stored value of
          * that shape into the class, or reads it as another value (a number rounded) (#8431). A name the class no
-         * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), so a field removed
-         * or an object closed is its readers' break alone.
+         * longer has is not judged here, but for an event by [lostEventFields].
          */
         fun refused(path: String, description: String) =
             if (direction == SchemaDirection.STORED) unreadable(path, description) else breaking(path, description)
@@ -400,41 +404,40 @@ internal class SchemaCompatibility(
                 // A property write-only on both sides is never given to a reader: below it, its readers compare nothing.
                 if (compareWriteOnly(targetPath, schema, newProperties[target])) return@forEach
                 compareAliases(targetPath, schema, newProperties[target])
-                compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
+                compareValue(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
+            val held = heldBefore(new, newProperties, oldRequired)
             (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
-                added("$path.$name", newProperties[name], name in newRequired, unwrapped)
+                added("$path.$name", newProperties[name], name in newRequired, unwrapped, name in held)
             }
         }
 
+        /** A property's value on both sides; an [event]'s records are not read into one the class computes now. */
+        private fun compareValue(path: String, old: Any?, new: Any?, queryPath: String?) {
+            val before = changes.size
+            compare(path, old, new, queryPath)
+            if (event && isReadOnly(new, currentDefs)) {
+                changes.subList(before, changes.size).removeAll { it.kind == ChangeKind.UNREADABLE }
+            }
+        }
+
+        /** The [properties] of [new], an [event]'s, that take over a field [required] before, which every record holds. */
+        private fun heldBefore(new: Map<String, Any?>, properties: Map<String, Any?>, required: Set<String>) =
+            StoredNames.takenOver(SchemaShapes.parts(new, currentDefs), properties, currentDefs)
+                .filterKeys { event && it in required }.values.toSet()
+
         /**
-         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. Snapshots that
-         * stay without a required one are told of as of an optional one: most states are classes whose body declares their
-         * properties, and the schema requires each of those that is never null (#7706, #10332).
+         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not, its value
+         * [held] by the records under a former name or not. Snapshots that stay without a required one are told of as of
+         * an optional one: most states are classes whose body declares their properties, and the schema requires each of
+         * those that is never null (#7706, #10332).
          */
-        private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
+        private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean, held: Boolean) = when {
             !required -> rollout(path, property, unwrapped)
+            held -> additive(path, "required field added, held under a former name")
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
-        }
-
-        /**
-         * A property's write-only mark, resolved through its references and parts ([SensitiveSchemas.writeOnly]), to its
-         * readers ([SchemaDirection.OUTPUT]): no node answers or publishes a write-only property (#7711), so the mark
-         * added removes the property for them, and removed adds it. A client sends it either way, and the service reads
-         * its own records back with it, so an input and a stored record see no change. A generator change that alters
-         * how the mark is emitted bumps [SchemaIntrospector.REVISION], which [BaselineGate] reports as a generator
-         * revision mismatch instead of comparing across revisions (#8551). Whether the property is write-only on both
-         * sides, its readers then comparing nothing below it.
-         */
-        private fun compareWriteOnly(path: String, old: Any?, new: Any?): Boolean {
-            if (direction != SchemaDirection.OUTPUT) return false
-            val was = SensitiveSchemas.writeOnly(old, baselineDefs)
-            val now = SensitiveSchemas.writeOnly(new, currentDefs)
-            if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
-            if (was && !now) additive(path, WRITE_ONLY_REMOVED)
-            return was && now
         }
 
         /** The properties [schema] requires (excluding `readOnly` when reading). */

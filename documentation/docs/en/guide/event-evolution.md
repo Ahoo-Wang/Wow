@@ -20,10 +20,12 @@ Everything else (removing, renaming or retyping a field, a field whose meaning c
 
 Wow's JSON leaves out a name the class does not have. A field removed or renamed at the same revision would lose its value in every state replayed from the log, without a word, so `checkWowManifest` refuses it on every version. Where no upgrade is needed, the class that reads the value says what becomes of it:
 
-- `@JsonAlias("note")` on the property that takes the value over: a record that holds `note` is read into it. The property has to read what was stored.
-- `@JsonIgnoreProperties("note")` on the class: the value is given up. For a field that is now computed, `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written.
+- `@JsonAlias("note")` on the property that takes the value over: a record that holds `note` is read into it. The property has to read what was stored, and needs a default where `note` had one. It keeps one value: where the records hold another for it too, its own or that of a second alias, one of the two would be lost, so the build refuses that as well.
+- `@JsonIgnoreProperties("note")` on the class: the value is given up. For a field that is now computed, `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written. A request stays strict: a command's body that gives the name is refused as before, not read without it.
 
-Said once on a value type, it holds in every event that holds the type. `ignoreUnknown = true` names no field, so it gives none up. An object that held any name, such as a map, and now holds only its properties needs a new revision: no schema tells the names it held. So does a field lost in a union no type id tells apart, as a hand-written schema may hold.
+Said once on a value type, it holds in every event that holds the type. `ignoreUnknown = true` names no field, so it gives none up. An object that held any name, such as a map, and now holds only its properties needs a new revision: no schema tells the names it held. So does a field lost in a union no type id tells apart, as a hand-written schema may hold, and one whose JSON name holds `.`, `[` or `{`.
+
+Two things the build does not tell. That an alias meets a second value shows only in the release that drops the field: of one the baseline already lists as removed, nothing says what was stored beside it, so look at the class as it was. And a schema declared by hand is taken at its word: where it allows any name, a field removed from it passes.
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 

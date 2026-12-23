@@ -52,6 +52,9 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * `@JsonIgnoreProperties` or `@JsonIncludeProperties`. Beside a setter, a creator's parameter or an any-setter that may
  * read any member back, a member's own marks refuse it only where a round trip of an instance shows it lost (#10024).
  *
+ * What `@JsonAppend` writes beside the properties is refused as well, where no any-setter reads it: the class's schema
+ * then takes any name, so a field it loses could not be told from one it reads (#10338).
+ *
  * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
  * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
  * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. Computed
@@ -88,11 +91,16 @@ internal object UnheldEventMembers {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner).unheld() }
+            .flatMap { owner -> Judged(writing, reading, owner).unheld() + appendedOf(owner) }
             .map { (type, name, why) -> Found(label, type, name, why) }
             .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
             .distinctBy { it.type to it.name }
     }
+
+    /** The names `@JsonAppend` writes of [owner] that nothing reads back. */
+    private fun appendedOf(owner: Node.Object): List<Triple<Class<*>, String, Why>> =
+        owner.open?.appended.orEmpty().takeIf { owner.anySetter == null }.orEmpty()
+            .map { Triple(owner.type.rawClass, it, Why.APPENDED) }
 
     /** The failure of [problems]: each event's members, the cause and the ways out. */
     fun problem(found: List<Found>): String =

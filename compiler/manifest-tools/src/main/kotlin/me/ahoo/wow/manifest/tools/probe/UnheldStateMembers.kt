@@ -71,6 +71,7 @@ internal object UnheldStateMembers {
             "written by Wow's JSON and not read back (for example @JsonProperty(access = READ_ONLY), allowGetters, " +
                 "transient getter, or unpaired @JsonAnyGetter)",
         ),
+        APPENDED("written by @JsonAppend and not read back: hold it in a property, or drop it"),
         UNSEEN("not seen by Jackson (for example a private var or field with no setter/creator reading it back)"),
         UNPROBED(
             "not seen by Jackson: no property of its class reaches it, nor any setter, creator or any-setter of the " +

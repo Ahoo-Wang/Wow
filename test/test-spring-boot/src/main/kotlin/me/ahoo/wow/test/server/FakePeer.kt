@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.BodyAggregateIds
+import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.WowJson
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
@@ -58,7 +59,6 @@ import org.springframework.web.reactive.function.server.awaitBodyOrNull
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.core.JacksonException
-import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
@@ -404,8 +404,8 @@ class FakePeer internal constructor(
         const val LOOPBACK = "127.0.0.1"
         const val ID = "id"
 
-        /** Wow's JSON, refusing a property given twice in one object, as the peer's reader of a request does. */
-        val STRICT: ObjectReader = WowJson.mapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        /** The peer's own reader of a request. */
+        val STRICT: ObjectReader = JsonReadFailures(WowJson.mapper).requestReader
 
         private const val TAG_SEPARATORS = " \t,"
         private val ENTITY_TAG = Regex("""(?:(W)/)?"([\x21\x23-\x7E\x80-\xFF]*)"[ \t]*""")

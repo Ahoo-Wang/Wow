@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.CancelSchedule
@@ -48,6 +49,12 @@ class CommandBodiesTest {
     }
 
     data class ChangePin(val pin: Int)
+
+    /** A value type an event holds too, which lost `mode` and says so of what was stored (#10338). */
+    @JsonIgnoreProperties("mode")
+    data class Distribution(val channel: String)
+
+    data class Distribute(val distribution: Distribution)
 
     private val bodies = CommandBodies(WowJson.mapper)
 
@@ -119,6 +126,21 @@ class CommandBodiesTest {
             .containsExactly(
                 Violation.of("lines[0].quantity", "out-of-range", "Out of range: -2147483648 to 2147483647."),
             )
+    }
+
+    @Test
+    fun `a name a value type gives up for its history should be refused in a body, not dropped`() {
+        val json = """{"distribution":{"channel":"c","mode":"LIVE"}}"""
+        val refused = Violation.of("distribution.mode", "unknown-property", "Not a property of its type.")
+        val between = CommandBodies(WowJson.mapper, unknownNullIsAbsent = true)
+        listOf(bodies, between).forEach { reader ->
+            val read = reader.decode(CommandBody.Bytes(json.toByteArray()), Distribute::class.java)
+            (read as Undecodable).violations.assert().containsExactly(refused)
+        }
+        // A node of the release that had it writes what nobody set as null, which gives nothing up.
+        val unset = CommandBody.Bytes(json.replace("\"LIVE\"", "null").toByteArray())
+        (between.decode(unset, Distribute::class.java) as Decoded).value.assert()
+            .isEqualTo(Distribute(Distribution("c")))
     }
 
     @Test

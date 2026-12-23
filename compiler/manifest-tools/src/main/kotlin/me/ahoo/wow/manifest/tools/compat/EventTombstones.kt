@@ -217,8 +217,8 @@ internal object EventTombstones {
      * key kept at a type's own path named by the alternative its values are read as where [newSchema] makes the type
      * a union ([OwnPathKeys.persisted], #8980), less each that [newSchema] holds again, with the sub-fields the re-added
      * object leaves out; then the `$defs` those schemas reach. Both sorted, either empty. A field [newSchema] computes
-     * and the old one stored is removed as well: nothing reads the stored value back. What is lost under no name a
-     * schema tells is added to [closed], by its path ([recordRemoved]).
+     * and the old one stored is removed as well: nothing reads the stored value back. What is lost under no name a key
+     * tells is added to [closed], by its path ([recordRemoved]).
      */
     fun nextRemoved(
         oldSchema: String,
@@ -227,7 +227,7 @@ internal object EventTombstones {
         currentDefs: Map<String, Any?>,
         priorFields: Map<String, Any?>,
         priorDefs: Map<String, Any?>,
-        closed: MutableSet<String> = mutableSetOf(),
+        closed: MutableMap<String, Untold> = mutableMapOf(),
     ): Pair<Map<String, Any?>, Map<String, Any?>> {
         val fields = priorFields.toMutableMap()
         val defs = priorDefs.toMutableMap()
@@ -352,9 +352,8 @@ internal object EventTombstones {
     }
 
     /**
-     * Walks [oldRaw] and [newRaw] in parallel and snapshots every property removed from [oldRaw] into [fields]. The path
-     * of every object that no longer takes other names (`counts{}`), and of every alternative no type id tells that no
-     * alternative of [newRaw] reads whole (`payment.anyOf[0]`), is added to [closed].
+     * Walks [oldRaw] and [newRaw] in parallel and snapshots every property removed from [oldRaw] into [fields]. What a
+     * key does not tell is added to [closed] by its path, with what it is ([Untold]).
      */
     fun recordRemoved(
         prefix: String,
@@ -364,7 +363,7 @@ internal object EventTombstones {
         newDefs: Map<String, Any?>,
         fields: MutableMap<String, Any?>,
         tombstoneDefs: MutableMap<String, Any?>,
-        closed: MutableSet<String>,
+        closed: MutableMap<String, Untold>,
         seen: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
     ) {
         val pair = if (refers(oldRaw) && refers(newRaw)) oldRaw to newRaw else null
@@ -398,20 +397,18 @@ internal object EventTombstones {
         newDefs: Map<String, Any?>,
         fields: MutableMap<String, Any?>,
         tombstoneDefs: MutableMap<String, Any?>,
-        closed: MutableSet<String>,
+        closed: MutableMap<String, Untold>,
         seen: MutableSet<Pair<Any?, Any?>>,
     ) {
         val oldProps = objectProperties(old, oldDefs)
         val newProps = objectProperties(new, newDefs)
         oldProps.forEach { (name, oldProp) ->
             val propPath = join(prefix, name)
-            if (name !in newProps) {
+            val computed = isReadOnly(oldProp, oldDefs)
+            if (name !in newProps || isReadOnly(newProps[name], newDefs) && !computed) {
                 // What a removed computed property last was says nothing of a value stored before it was computed.
-                if (propPath !in fields || !isReadOnly(oldProp, oldDefs)) {
-                    fields[propPath] = snapshot(oldProp, oldDefs, tombstoneDefs)
-                }
-            } else if (isReadOnly(newProps[name], newDefs) && !isReadOnly(oldProp, oldDefs)) {
-                fields[propPath] = snapshot(oldProp, oldDefs, tombstoneDefs)
+                if (propPath !in fields || !computed) fields[propPath] = snapshot(oldProp, oldDefs, tombstoneDefs)
+                if (name.any { it in PATH_MARKS } && !isTold(oldProp, oldDefs)) closed[propPath] = Untold.NAME
             } else {
                 recordRemoved(propPath, oldProp, newProps[name], oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
             }
@@ -426,10 +423,12 @@ internal object EventTombstones {
         newDefs: Map<String, Any?>,
         fields: MutableMap<String, Any?>,
         tombstoneDefs: MutableMap<String, Any?>,
-        closed: MutableSet<String>,
+        closed: MutableMap<String, Untold>,
         seen: MutableSet<Pair<Any?, Any?>>,
     ) {
-        if (holdsOthers(old, oldDefs) && !holdsOthers(new, newDefs) && isObject(new, newDefs)) closed += "$prefix{}"
+        if (holdsOthers(old, oldDefs) && !holdsOthers(new, newDefs) && isObject(new, newDefs)) {
+            closed["$prefix{}"] = Untold.OTHERS
+        }
         if (ITEMS in old && ITEMS in new) {
             recordRemoved("$prefix[]", old[ITEMS], new[ITEMS], oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
         }
@@ -470,7 +469,7 @@ internal object EventTombstones {
         newDefs: Map<String, Any?>,
         fields: MutableMap<String, Any?>,
         tombstoneDefs: MutableMap<String, Any?>,
-        closed: MutableSet<String>,
+        closed: MutableMap<String, Untold>,
         seen: MutableSet<Pair<Any?, Any?>>,
     ) {
         val (before, after) = TombstoneAlternatives.paired(old, oldDefs, new, newDefs)
@@ -491,11 +490,11 @@ internal object EventTombstones {
             val whole = readers.any { reader ->
                 val lost = mutableMapOf<String, Any?>()
                 val defs = mutableMapOf<String, Any?>()
-                val shut = mutableSetOf<String>()
+                val shut = mutableMapOf<String, Untold>()
                 recordRemoved("", alternative, reader, oldDefs, newDefs, lost, defs, shut, seen.toMutableSet())
                 shut.isEmpty() && lost.values.all { isTold(it, defs) }
             }
-            if (readers.isNotEmpty() && !whole) closed += join(prefix, at)
+            if (readers.isNotEmpty() && !whole) closed[join(prefix, at)] = Untold.ALTERNATIVE
         }
     }
 

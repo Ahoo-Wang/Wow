@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.compat
 
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.CONSTRAINTS
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.HANDLED
@@ -20,6 +21,7 @@ import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.IGNORED
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.QUERY_SEMANTICS
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.SHAPES
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FORMAT
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.UPPER_BOUNDS
@@ -99,4 +101,22 @@ private fun Comparison.compareBound(path: String, keyword: String, oldValue: Any
     } else {
         widened(path, "$keyword ${if (lower) "lowered" else "raised"} from $oldValue to $newValue")
     }
+}
+
+/**
+ * A property's write-only mark, resolved through its references and parts ([SensitiveSchemas.writeOnly]), to its
+ * readers ([SchemaDirection.OUTPUT]): no node answers or publishes a write-only property (#7711), so the mark
+ * added removes the property for them, and removed adds it. A client sends it either way, and the service reads
+ * its own records back with it, so an input and a stored record see no change. A generator change that alters
+ * how the mark is emitted bumps [SchemaIntrospector.REVISION], which [BaselineGate] reports as a generator
+ * revision mismatch instead of comparing across revisions (#8551). Whether the property is write-only on both
+ * sides, its readers then comparing nothing below it.
+ */
+internal fun Comparison.compareWriteOnly(path: String, old: Any?, new: Any?): Boolean {
+    if (direction != SchemaDirection.OUTPUT) return false
+    val was = SensitiveSchemas.writeOnly(old, schemas.baselineDefs)
+    val now = SensitiveSchemas.writeOnly(new, schemas.currentDefs)
+    if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
+    if (was && !now) additive(path, WRITE_ONLY_REMOVED)
+    return was && now
 }

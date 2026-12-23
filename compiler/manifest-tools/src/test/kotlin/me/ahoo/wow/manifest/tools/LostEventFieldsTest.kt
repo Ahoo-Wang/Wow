@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import java.time.ZoneId
 
 data class LostLine(val sku: String, val qty: Int = 1)
 data class LostLineLess(val sku: String)
@@ -62,11 +63,45 @@ data class LostNoteComputedNamed(val sku: String, val line: LostLine? = null) {
     val note: String get() = "of $sku"
 }
 
+data class LostNoteCounted(val sku: String, val line: LostLine? = null) {
+    val note: Int get() = sku.length
+}
+
+@JsonIgnoreProperties(value = ["note"], allowGetters = true)
+data class LostNoteCountedNamed(val sku: String, val line: LostLine? = null) {
+    val note: Int get() = sku.length
+}
+
+/** Jackson reads a name into the property that lists it, whether the class gives it up or not. */
+@JsonIgnoreProperties("note")
+data class LostNoteBoth(val sku: String, @JsonAlias("note") val remark: ZoneId? = null, val line: LostLine? = null)
+
+data class LostNeed(val sku: String, val note: String)
+data class LostNeedAlias(val sku: String, @JsonAlias("note") val remark: String)
+
+/** Renamed, its former name kept for its readers. */
+data class LostNeedKept(val sku: String, @JsonAlias("note") val remark: String) {
+    val note: String get() = remark
+}
+
+/** [LostNeedKept] as a baseline of before #10338 has it, which tells no alias. */
+data class LostNeedUntold(val sku: String, val remark: String) {
+    val note: String get() = remark
+}
+
+data class LostPair(val sku: String, val note: String = "", val remark: String = "")
+data class LostPairAlias(val sku: String, @JsonAlias("note") val remark: String = "")
+data class LostHeldPair(val pair: LostPair)
+data class LostHeldPairAlias(val pair: LostPairAlias)
+data class LostTakenPairAlias(@JsonAlias("pair") val two: LostPairAlias)
+
 data class LostNoteLineLess(val sku: String, val note: String = "", val line: LostLineLess? = null)
 data class LostNoteLineNamed(val sku: String, val note: String = "", val line: LostLineNamed? = null)
 
 data class LostPrefixed(val qty: Int = 1, @JsonUnwrapped(prefix = "line_") val line: LostLine)
 data class LostPrefixedNamed(val qty: Int = 1, @JsonUnwrapped(prefix = "line_") val line: LostLineNamed)
+data class LostLineAlias(val sku: String, @JsonAlias("line_qty") val count: Int = 1)
+data class LostPrefixedAlias(val qty: Int = 1, @JsonUnwrapped(prefix = "line_") val line: LostLineAlias)
 data class LostPrefixedOwn(@JsonUnwrapped(prefix = "line_") val line: LostLineNamed)
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
@@ -146,6 +181,7 @@ class LostEventFieldsTest {
         LostNoteComputedNamed::class.java to mapOf("x-wow-given-up" to listOf("note")),
         LostNoteAlias::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
         LostNoteField::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
+        LostNeedKept::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
     ).map { (type, said) ->
         dynamicTest(type.simpleName) {
             defOf(completed(type), type).filterKeys { it in WORDS }.assert().isEqualTo(said)
@@ -163,6 +199,20 @@ class LostEventFieldsTest {
                 "note",
                 "@JsonIgnoreProperties(value = [\"note\"], allowGetters = true)",
             ),
+            Triple(
+                LostNote::class.java to LostNoteCounted::class.java,
+                "note",
+                "@JsonIgnoreProperties(value = [\"note\"], allowGetters = true)",
+            ),
+            Triple(
+                LostNote::class.java to LostNoteBoth::class.java,
+                "note",
+                "remark (@JsonAlias) reads the field now, and not every value stored there",
+            ),
+            // One property takes one value over, wherever the object stands.
+            Triple(LostPair::class.java to LostPairAlias::class.java, "note", INSTEAD),
+            Triple(LostHeldPair::class.java to LostHeldPairAlias::class.java, "pair.note", INSTEAD),
+            Triple(LostHeldPair::class.java to LostTakenPairAlias::class.java, "two.note", INSTEAD),
             Triple(LostNote::class.java to LostNoteLineLess::class.java, "line.qty", LostLineLess::class.java.name),
             Triple(
                 LostPaid::class.java to LostPaidLess::class.java,
@@ -195,6 +245,14 @@ class LostEventFieldsTest {
         LostNote::class.java to LostNoteLineNamed::class.java,
         LostPaid::class.java to LostPaidNamed::class.java,
         LostPrefixed::class.java to LostPrefixedNamed::class.java,
+        LostPrefixed::class.java to LostPrefixedAlias::class.java,
+        LostNote::class.java to LostNoteCountedNamed::class.java,
+        LostNeed::class.java to LostNeedAlias::class.java,
+        LostNeed::class.java to LostNeedKept::class.java,
+        // Read as before: what the class computes under the former name is no loss of this build's, kept or dropped.
+        LostNeedKept::class.java to LostNeedKept::class.java,
+        LostNeedKept::class.java to LostNeedAlias::class.java,
+        LostNeedUntold::class.java to LostNeedKept::class.java,
         // Nothing ever read a computed property back.
         LostNoteComputed::class.java to LostNoteGone::class.java,
         LostNoteGone::class.java to LostNote::class.java,
@@ -210,6 +268,12 @@ class LostEventFieldsTest {
         WowJson.mapper.readValue(stored, LostNoteNamed::class.java).assert().isEqualTo(LostNoteNamed("s"))
         val computed = WowJson.mapper.readValue(stored, LostNoteComputedNamed::class.java)
         WowJson.mapper.writeValueAsString(computed).assert().contains("\"note\":\"of s\"")
+        val prefixed = WowJson.mapper.writeValueAsString(LostPrefixed(2, LostLine("s", 3)))
+        WowJson.mapper.readValue(prefixed, LostPrefixedAlias::class.java).assert()
+            .isEqualTo(LostPrefixedAlias(2, LostLineAlias("s", 3)))
+        // Of two values one property reads, the later one alone is kept.
+        val pair = WowJson.mapper.writeValueAsString(LostPair("s", note = "gift", remark = "blue"))
+        WowJson.mapper.readValue(pair, LostPairAlias::class.java).assert().isEqualTo(LostPairAlias("s", "blue"))
     }
 
     @TestFactory
@@ -234,5 +298,6 @@ class LostEventFieldsTest {
 
     private companion object {
         val WORDS = setOf("x-wow-given-up", "x-wow-json-alias")
+        const val INSTEAD = "@JsonIgnoreProperties(\"note\") on the class, in place of the @JsonAlias, to give it up"
     }
 }

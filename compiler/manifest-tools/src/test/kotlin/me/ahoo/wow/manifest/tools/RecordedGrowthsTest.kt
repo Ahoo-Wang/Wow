@@ -89,6 +89,21 @@ class RecordedGrowthsTest {
             .contains(" has 1 field(s) of its stored events", "${Member.EVENT.path}.schema.$CARD_NUMBER: ")
     }
 
+    @Test
+    fun `the fields of a subtype removed whole are asked of none left`(@TempDir directory: File) {
+        val build = Build(directory)
+        ManifestJson.write(Member.EVENT.manifest(GrowHeldLessTwoHolder::class.java, "10.1.0"), build.current)
+        build.record()
+        // `card` alone, `iban` having been `bank`'s: what is left never had it (#10338).
+        ManifestJson.write(Member.EVENT.manifest(GrowHeldLessHolder::class.java, "11.0.0"), build.current)
+        requireNotNull(assertThrows<IllegalStateException> { build.record() }.message).assert()
+            .contains(UNREADABLE).doesNotContain("iban")
+        build.record(discardHistory = true)
+        build.fields(Member.EVENT).assert().contains("payment.anyOf[kind=\"bank\"].iban")
+        // Recorded, by this Wow or an earlier one, it is still nobody's.
+        build.check().assert().isZero()
+    }
+
     @ParameterizedTest
     @EnumSource(Member::class)
     fun `a field the one subtype lost comes back in another subtype`(member: Member, @TempDir directory: File) {

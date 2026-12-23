@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonDeserialize
 import kotlin.properties.Delegates
 
@@ -55,6 +56,15 @@ class UnheldEventMembersTest {
 
     /** The issue's event: an ignored constructor parameter with a default. */
     data class Opened(val level: Int, @JsonIgnore val tier: String = "default")
+
+    @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
+    data class Appended(val level: Int)
+
+    @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
+    data class AppendedRead(
+        val level: Int,
+        @get:JsonAnyGetter @field:JsonAnySetter val extra: Map<String, Any?> = mutableMapOf(),
+    )
 
     data class FieldIgnoredVal(val level: Int, @field:JsonIgnore val tier: String = "default")
 
@@ -327,6 +337,15 @@ class UnheldEventMembersTest {
         )
         valueOf(roundTrip(event)).assert().describedAs("$name: decoded event loses decided value")
             .isNotEqualTo(valueOf(event))
+    }
+
+    @Test
+    fun `what @JsonAppend writes of an event should fail the generation, unless an any-setter reads it`() {
+        complete(event = Appended::class.java).exceptionOrNull()?.message.assert()
+            .contains("shop.vault event Opened", "${Appended::class.java.name}#tenant (${Why.APPENDED.text})")
+        complete(event = AppendedRead::class.java).exceptionOrNull().assert().isNull()
+        // No history of one event: a command's body is read once.
+        complete(command = Appended::class.java).exceptionOrNull().assert().isNull()
     }
 
     @Test

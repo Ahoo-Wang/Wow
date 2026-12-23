@@ -13,6 +13,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -51,8 +52,14 @@ internal object StoredNames {
     fun givenUp(parts: List<Map<*, *>>): Set<String> =
         parts.flatMapTo(LinkedHashSet()) { part -> (part[GIVEN_UP] as? List<*>).orEmpty().map { "$it" } }
 
-    /** The property an object of [parts], its schema's, reads [name] as; null when it reads it as none. */
-    fun readAs(parts: List<Map<*, *>>, name: String): String? = parts.firstNotNullOfOrNull { part ->
-        (part[JSON_ALIAS] as? Map<*, *>)?.entries?.firstOrNull { (_, names) -> name in (names as? List<*>).orEmpty() }
-    }?.key?.toString()
+    /**
+     * The property that reads each name an object of [parts] and [properties], its schema's, takes over ([JSON_ALIAS]):
+     * a name one of its own properties reads is that one's, whatever another lists, and one it only computes is not.
+     */
+    fun takenOver(parts: List<Map<*, *>>, properties: Map<String, Any?>, defs: Map<String, Any?>): Map<String, String> =
+        parts.flatMap { (it[JSON_ALIAS] as? Map<*, *>).orEmpty().entries }
+            .filter { (property) -> "$property" in properties }
+            .flatMap { (property, names) -> (names as? List<*>).orEmpty().map { "$it" to "$property" } }
+            .filter { (name) -> name !in properties || isReadOnly(properties[name], defs) }
+            .toMap()
 }

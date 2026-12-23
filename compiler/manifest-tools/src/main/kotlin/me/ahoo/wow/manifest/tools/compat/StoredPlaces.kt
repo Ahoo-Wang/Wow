@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
+import me.ahoo.wow.manifest.tools.schema.StoredNames
 
 /** A property a body reads: its [schema], and the path [at] which the comparison reports it. */
 internal class LiveProperty(val schema: Any?, val at: String)
@@ -32,23 +33,54 @@ internal class LiveProperty(val schema: Any?, val at: String)
 /**
  * A value a stored body holds, as the body's schema reads it: its [key], the path the baseline keeps a removed field
  * under, which names an alternative by its type id ([TombstoneAlternatives]); [at], the path the comparison reports,
- * which names one by its index; and its schema [resolved].
+ * which names one by its index; its schema [resolved]; and the value [within] which it stands.
  */
 internal class StoredPlace(
     val key: String,
     val at: String,
     val resolved: Map<String, Any?>,
     private val defs: Map<String, Any?>,
+    private val within: StoredPlace?,
 ) {
     val properties: Map<String, Any?> = objectProperties(resolved, defs)
     val isObject: Boolean get() = StoredPlaces.isObject(resolved, defs)
+
+    /** The property that reads each name the object takes over ([StoredNames.takenOver]). */
+    val takenOver: Map<String, String> by lazy {
+        StoredNames.takenOver(SchemaShapes.parts(resolved, defs), properties, defs)
+    }
+
+    /** Whether the object computes the property [name], which nothing reads back. */
+    fun computes(name: String): Boolean = isReadOnly(properties[name], defs)
+
+    /** The path in the stored JSON. */
+    val stored: String by lazy { TombstoneAlternatives.placed(key).stored }
+    private val ids by lazy { TombstoneAlternatives.idsOf(resolved, defs) }
+
+    /**
+     * Whether a value here is of another subtype than [alternatives], the type ids a key names by where they stand:
+     * this value, or one it stands within, holds another one there, as the one subtype a type has does, which its key
+     * does not name.
+     */
+    fun isOther(alternatives: Map<Int, String>): Boolean = generateSequence(this) { it.within }.any { value ->
+        alternatives[value.stored.length]?.let { TombstoneAlternatives.differs(value.ids, it) } == true
+    }
+
+    /** Whether a value here may be one of [other], as another schema of the body has it: at one path, of one subtype. */
+    fun mayBe(other: StoredPlace): Boolean = stored == other.stored &&
+        generateSequence(other) { it.within }.none { value ->
+            value.ids.values.any { isOther(mapOf(value.stored.length to it)) }
+        }
 }
 
 /** The walk of what a stored body holds, through every reference, item, map value, position and alternative. */
 internal object StoredPlaces {
     /** The places of a body of [schema], a key of [defs], a computed property's own aside, which nothing reads. */
-    fun of(schema: String, defs: Map<String, Any?>): List<StoredPlace> =
-        mutableListOf<StoredPlace>().also { walk(mapOf(REF to schema), defs, "", "", mutableSetOf(), it) }
+    fun of(schema: String, defs: Map<String, Any?>): List<StoredPlace> = of(mapOf(REF to schema), defs, "")
+
+    /** The places of a value of [schema] at [key]. */
+    fun of(schema: Any?, defs: Map<String, Any?>, key: String): List<StoredPlace> =
+        mutableListOf<StoredPlace>().also { walk(schema, defs, key, key, null, mutableSetOf(), it) }
 
     /** Every live (non-`readOnly`) property of a body of [schema], by its key. */
     fun live(schema: String, defs: Map<String, Any?>): Map<String, LiveProperty> = buildMap {
@@ -72,6 +104,7 @@ internal object StoredPlaces {
         defs: Map<String, Any?>,
         key: String,
         at: String,
+        within: StoredPlace?,
         seen: MutableSet<Any?>,
         out: MutableList<StoredPlace>,
     ) {
@@ -80,21 +113,21 @@ internal object StoredPlaces {
         // A type that has one subtype: its one subtype, at the type's own key (#8960).
         val sole = soleMember(resolved)
         if (sole != null) {
-            walk(sole, defs, key, at, seen, out)
+            walk(sole, defs, key, at, within, seen, out)
         } else if (resolved !== SchemaShapes.FALSE) {
-            val place = StoredPlace(key, at, resolved, defs).also(out::add)
+            val place = StoredPlace(key, at, resolved, defs, within).also(out::add)
             place.properties.filterValues { !isReadOnly(it, defs) }.forEach { (name, property) ->
-                walk(property, defs, EventTombstones.join(key, name), EventTombstones.join(at, name), seen, out)
+                walk(property, defs, EventTombstones.join(key, name), EventTombstones.join(at, name), place, seen, out)
             }
-            if (ITEMS in resolved) walk(resolved[ITEMS], defs, "$key[]", "$at[]", seen, out)
+            if (ITEMS in resolved) walk(resolved[ITEMS], defs, "$key[]", "$at[]", place, seen, out)
             val additional = resolved[ADDITIONAL_PROPERTIES]
-            if (additional is Map<*, *>) walk(additional, defs, "$key{}", "$at{}", seen, out)
+            if (additional is Map<*, *>) walk(additional, defs, "$key{}", "$at{}", place, seen, out)
             requireList(resolved, PREFIX_ITEMS)?.forEachIndexed { index, item ->
-                walk(item, defs, "$key[$index]", "$at[$index]", seen, out)
+                walk(item, defs, "$key[$index]", "$at[$index]", place, seen, out)
             }
             TombstoneAlternatives.of(resolved, defs).forEach { alternative ->
                 val named = EventTombstones.join(key, alternative.key)
-                walk(alternative.schema, defs, named, EventTombstones.join(at, alternative.at), seen, out)
+                walk(alternative.schema, defs, named, EventTombstones.join(at, alternative.at), place, seen, out)
             }
         }
         if (refers(root)) seen.remove(root)

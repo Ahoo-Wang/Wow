@@ -291,6 +291,15 @@ internal object TombstoneAlternatives {
         return Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to propSchema)))
     }
 
+    /** The type ids every value of [resolved] holds, each as a key names it, by its place ([requires]). */
+    fun idsOf(resolved: Map<String, Any?>, defs: Map<String, Any?>): Map<String, String> =
+        tagsOf(resolved, defs).filter { requires(resolved, defs, it.place) }.associate { it.place to it.key }
+
+    /** Whether a value that holds [ids] ([idsOf]) is of another alternative than [id], a key's, at the same place. */
+    fun differs(ids: Map<String, String>, id: String): Boolean = ids.any { (place, own) ->
+        own != id && id.startsWith(if (place == WRAPPER_OBJECT_PLACE) "\"" else "$place=")
+    }
+
     private fun tagsOf(alternative: Any?, defs: Map<String, Any?>): List<Tag> {
         val resolved = resolve(alternative, defs)
         val properties = objectProperties(resolved, defs)

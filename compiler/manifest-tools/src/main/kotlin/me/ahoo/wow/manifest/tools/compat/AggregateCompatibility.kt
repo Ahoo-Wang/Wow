@@ -385,8 +385,13 @@ private fun Changes.compareEvent(
     same: (String, String) -> Boolean,
 ) {
     compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
-    val schemaChanges =
-        schemas.compare("$path.schema", baseline.schema, current.schema, direction = SchemaDirection.STORED)
+    val schemaChanges = schemas.compare(
+        "$path.schema",
+        baseline.schema,
+        current.schema,
+        direction = SchemaDirection.STORED,
+        event = current.revision == baseline.revision,
+    )
     val readers = exposure.events.joinToString(" and ")
     val own = when {
         current.revision < baseline.revision -> {

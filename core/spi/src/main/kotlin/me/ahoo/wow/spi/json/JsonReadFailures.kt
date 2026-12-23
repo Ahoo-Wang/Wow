@@ -99,12 +99,14 @@ class JsonReadFailure(val path: String, val reason: Reason, val message: String)
 class JsonReadFailures(private val mapper: JsonMapper) {
     private val located: JsonMapper by lazy { mapper.rebuild().addModule(LOCATED_NUMBERS).build() }
 
-    /** [mapper] capped at Jackson's default 1,000-digit number limit, for external request bodies. */
-    private val requestMapper: JsonMapper = WowJson.withRequestReadConstraints(mapper)
+    /** [mapper] capped at Jackson's default 1,000-digit number limit, for external request bodies ([GivenUpNames]). */
+    private val requestMapper: JsonMapper =
+        WowJson.withRequestReadConstraints(mapper).rebuild().addModule(GivenUpNames.MODULE).build()
 
     /**
      * The reader of a request's body: [mapper]'s, keeping Jackson's default 1,000-digit number limit and refusing a
      * property given more than once in one object, which Jackson would read as its last value ([duplicateIn] names it).
+     * A name a class gives up is one it does not have ([GivenUpNames]).
      */
     val requestReader: ObjectReader = requestMapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
 

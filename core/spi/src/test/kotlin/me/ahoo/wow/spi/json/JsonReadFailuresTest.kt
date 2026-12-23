@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.JsonReadFailure.Reason
@@ -194,6 +195,31 @@ class JsonReadFailuresTest {
     class Celsius(degrees: Double, offset: Double = 0.0) {
         private val value = degrees + offset
         val degrees: Double get() = value
+    }
+
+    /** A class that lost `note` and computes `label` now, and says so of what was stored. */
+    @JsonIgnoreProperties(value = ["note", "label"], allowGetters = true)
+    data class Relabelled(val sku: String) {
+        val label: String get() = "of $sku"
+    }
+
+    data class Relabelling(val items: List<Relabelled>)
+
+    @Test
+    fun `a name a class gives up should be refused in a request as one it does not have, but for one it computes`() {
+        val stored = """{"items":[{"sku":"s","note":"gift","label":"old"}]}"""
+        val read = Relabelling(listOf(Relabelled("s")))
+        WowJson.mapper.readValue(stored, Relabelling::class.java).assert().isEqualTo(read)
+        failures.requestReader.forType(Relabelling::class.java).readValue<Relabelling>(stored).assert().isEqualTo(read)
+        val reader = failures.requestReader.forType(Relabelling::class.java)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        val failure = assertThrows<JacksonException> { reader.readValue<Relabelling>(stored) }
+        failures.of(WowJson.mapper.readTree(stored), Relabelling::class.java, failure)!!.run {
+            path.assert().isEqualTo("items[0].note")
+            reason.assert().isEqualTo(Reason.UNKNOWN_PROPERTY)
+        }
+        // What the caller read hands back the computed one.
+        reader.readValue<Relabelling>(WowJson.mapper.writeValueAsString(read)).assert().isEqualTo(read)
     }
 
     @Test

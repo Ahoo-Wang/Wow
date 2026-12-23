@@ -240,16 +240,17 @@ internal class UnwrappedMembers(
     }
 
     /**
-     * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. Jackson
-     * reads an `@JsonAlias` of a prefixed member without them, so none names a property here ([StoredNames.readAs]). The
-     * properties are all taken before any is set under its new name, which may be another one's old name (`a` and
-     * `xa` under the prefix `x`).
+     * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. The
+     * names a property is read from beside its own (`@JsonAlias`) stay as they are, which is how Jackson reads those of a
+     * prefixed member. The names of an object are all taken before any is set again, since a new one may be another
+     * one's old name (`a` and `xa` under the prefix `x`).
      */
     private fun rename(schema: JsonNode, prefix: String, suffix: String, context: SchemaGenerationContext) {
-        (schema.get(context.getKeyword(SchemaKeyword.TAG_PROPERTIES)) as? ObjectNode)?.let { properties ->
-            val entries = properties.properties().map { (name, value) -> name to value }
-            properties.removeAll()
-            entries.forEach { (name, value) -> properties.set(prefix + name + suffix, value) }
+        listOf(context.getKeyword(SchemaKeyword.TAG_PROPERTIES), StoredNames.JSON_ALIAS).forEach { keyword ->
+            val named = schema.get(keyword) as? ObjectNode ?: return@forEach
+            val entries = named.properties().map { (name, value) -> name to value }
+            named.removeAll()
+            entries.forEach { (name, value) -> named.set(prefix + name + suffix, value) }
         }
         listOf(context.getKeyword(SchemaKeyword.TAG_REQUIRED), StoredNames.GIVEN_UP).forEach { keyword ->
             val listed = schema.get(keyword) as? ArrayNode ?: return@forEach
