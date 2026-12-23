@@ -61,7 +61,10 @@ export function headerSorted(
   base: readonly AnalysisSort[],
 ): AnalysisSort[] {
   const lead = current[0];
-  if (lead?.alias !== alias) return [{ alias, direction: SortDirections.ASC }];
+  if (lead?.alias !== alias) {
+    const existing = current.find(entry => entry.alias === alias);
+    return [{ ...existing, alias, direction: SortDirections.ASC }];
+  }
   if (lead.direction === SortDirections.ASC)
     return [{ ...lead, alias, direction: SortDirections.DESC }];
   return sameSort(base, current)

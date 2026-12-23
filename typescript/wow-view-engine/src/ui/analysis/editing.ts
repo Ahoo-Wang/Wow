@@ -34,8 +34,11 @@ import {
   AggregationGroupTypes,
   AggregationMetricTypes,
   AggregationExpressionTypes,
+  DerivedExpressionTypes,
   DEFAULT_APPROXIMATE_METRICS,
   type AggregationDateUnitName,
+  type AnalysisDerivedExpression,
+  type AnalysisExpression,
   type AnalysisGroup,
   type AnalysisMetric,
 } from '../../model/index.js';
@@ -131,6 +134,50 @@ export function keepingOwn(
       ? { filter: previous.filter }
       : {};
   return { ...unknown, ...next, ...label, ...filter };
+}
+
+const OPERAND_KNOWN_MEMBERS = new Set(['type', 'field', 'metric', 'value']);
+
+function keptOperand(node: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(node).filter(([key]) => !OPERAND_KNOWN_MEMBERS.has(key)),
+  );
+}
+
+/** Builds a formula operand from a pick or number, keeping unknown members. */
+export function formulaOperand(
+  pick: string | number,
+  previous: AnalysisExpression,
+): AnalysisExpression {
+  return typeof pick === 'number'
+    ? {
+        ...keptOperand(previous),
+        type: AggregationExpressionTypes.CONSTANT,
+        value: pick,
+      }
+    : {
+        ...keptOperand(previous),
+        type: AggregationExpressionTypes.FIELD,
+        field: pick,
+      };
+}
+
+/** Builds a derived operand from a pick or number, keeping unknown members. */
+export function derivedOperand(
+  pick: string | number,
+  previous: AnalysisDerivedExpression,
+): AnalysisDerivedExpression {
+  return typeof pick === 'number'
+    ? {
+        ...keptOperand(previous),
+        type: DerivedExpressionTypes.CONSTANT,
+        value: pick,
+      }
+    : {
+        ...keptOperand(previous),
+        type: DerivedExpressionTypes.METRIC_REF,
+        metric: pick,
+      };
 }
 
 /** The metric a field picked on the tray starts as: the first way it can be measured. */

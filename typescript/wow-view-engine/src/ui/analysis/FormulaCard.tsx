@@ -44,7 +44,7 @@ import { Input } from '../components/input.js';
 import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { CompactSelect } from './CompactSelect.js';
-import { metricReference } from './editing.js';
+import { derivedOperand, formulaOperand, metricReference } from './editing.js';
 
 /** The word the operand select shows for "a number typed here". */
 const NUMBER = '#number';
@@ -76,7 +76,7 @@ function BinaryEditor<E extends { type: string }>({
   choices: readonly { value: string; label: string }[];
   disabled?: boolean;
   /** Builds an operand from a pick, or from a typed number. */
-  operand(pick: string | number): E;
+  operand(pick: string | number, previous: E): E;
   /** Reads an operand back: a pick's value, a number, or null for a nested one. */
   read(operand: E): string | number | null;
   /** A nested operand said as its author would, since no control holds it. */
@@ -121,7 +121,7 @@ function BinaryEditor<E extends { type: string }>({
           items={items}
           value={typeof current === 'number' ? NUMBER : current}
           disabled={disabled}
-          onChange={pick => write(operand(pick === NUMBER ? 0 : pick))}
+          onChange={pick => write(operand(pick === NUMBER ? 0 : pick, value))}
         />
         {typeof current === 'number' && (
           <NumberInput
@@ -131,7 +131,7 @@ function BinaryEditor<E extends { type: string }>({
             disabled={disabled}
             value={current}
             onNumber={next => {
-              if (next !== null) write(operand(next));
+              if (next !== null) write(operand(next, value));
             }}
           />
         )}
@@ -210,11 +210,7 @@ export function FormulaControls({
         operator={metric.expression.operator}
         choices={fields}
         disabled={disabled}
-        operand={pick =>
-          typeof pick === 'number'
-            ? { type: AggregationExpressionTypes.CONSTANT, value: pick }
-            : { type: AggregationExpressionTypes.FIELD, field: pick }
-        }
+        operand={formulaOperand}
         read={operand =>
           operand.type === AggregationExpressionTypes.FIELD
             ? operand.field
@@ -418,11 +414,7 @@ export function DerivedControls({
         operator={metric.expression.operator}
         choices={earlier}
         disabled={disabled}
-        operand={pick =>
-          typeof pick === 'number'
-            ? { type: DerivedExpressionTypes.CONSTANT, value: pick }
-            : { type: DerivedExpressionTypes.METRIC_REF, metric: pick }
-        }
+        operand={derivedOperand}
         read={operand =>
           operand.type === DerivedExpressionTypes.METRIC_REF
             ? operand.metric

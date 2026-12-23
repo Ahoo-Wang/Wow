@@ -40,7 +40,12 @@ import {
   type ViewConfig,
   type ViewInstance,
 } from '../src/index.js';
-import { fitChartSlots, switchChartType } from '../src/analysis/index.js';
+import {
+  fitChartSlots,
+  havingRows,
+  switchChartType,
+  withHavingRows,
+} from '../src/analysis/index.js';
 import {
   bindPanel,
   clickDraftOf,
@@ -48,6 +53,7 @@ import {
   movePanelToTab,
   placePanelIn,
   retypeFilter,
+  setFilterMultiple,
   type MappingSources,
 } from '../src/dashboard/index.js';
 import {
@@ -80,6 +86,8 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  ComparisonOperator,
+  HavingExpressionType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 
@@ -816,6 +824,29 @@ describe('dashboard kernel edits keep unknown members', () => {
       'keep-field',
     );
 
+    const refMultiBoard = dashboardConfig({
+      fields: [
+        {
+          name: 'customer',
+          label: 'Customer',
+          kind: 'reference',
+          multiple: true,
+          default: {
+            items: [
+              { id: 'c1', label: 'A' },
+              { id: 'c2', label: 'B' },
+            ],
+            matchMode: 'exact',
+          } as never,
+        },
+      ],
+    });
+    const singleRef = setFilterMultiple(refMultiBoard, 'customer', false);
+    expect(singleRef.fields[0].default).toEqual({
+      items: [{ id: 'c1', label: 'A' }],
+      matchMode: 'exact',
+    });
+
     const placed = placePanelIn(board, 'p1', { x: 4, y: 0, w: 12, h: 5 });
     expect(
       (placed.panels[0].layout as unknown as Record<string, unknown>).minW,
@@ -864,5 +895,35 @@ describe('dashboard kernel edits keep unknown members', () => {
       interval: 30,
       backoff: 'linear',
     });
+  });
+
+  it('keeps unknown members on having CONDITION operands and AND root through havingRows and withHavingRows', () => {
+    const having = {
+      type: HavingExpressionType.AND,
+      andExtra: 'keep-and',
+      operands: [
+        {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.GT,
+          value: 10,
+          condExtra: 'keep-first',
+        },
+        {
+          type: HavingExpressionType.CONDITION,
+          metric: 'revenue',
+          operator: ComparisonOperator.GTE,
+          value: 100,
+          condExtra: 'keep-second',
+        },
+      ],
+    } as never;
+
+    const rows = havingRows(having);
+    expect(rows).toEqual([
+      { metric: 'orders', operator: ComparisonOperator.GT, value: 10 },
+      { metric: 'revenue', operator: ComparisonOperator.GTE, value: 100 },
+    ]);
+    expect(withHavingRows(rows!)).toEqual(having);
   });
 });

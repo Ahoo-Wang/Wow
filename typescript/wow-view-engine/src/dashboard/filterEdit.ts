@@ -209,7 +209,7 @@ export function setFilterMultiple(
       return { ...single, default: start.slice(0, 1) };
     if (isPlainObject(start) && Array.isArray(start.items))
       return start.items.length > 1
-        ? { ...single, default: { items: start.items.slice(0, 1) } }
+        ? { ...single, default: { ...start, items: start.items.slice(0, 1) } }
         : single;
     return single;
   });

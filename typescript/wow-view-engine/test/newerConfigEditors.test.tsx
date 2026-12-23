@@ -37,8 +37,10 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  ComparisonOperator,
   DerivedExpressionType,
   FilterOperator,
+  HavingExpressionType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -92,11 +94,17 @@ import { tableController } from './fixtures/columns.js';
 
 afterEach(cleanup);
 
-function engineWith(instances: ViewInstance[]): ViewEngine {
+function engineWith(
+  instances: ViewInstance[],
+  options?: { having?: boolean },
+): ViewEngine {
+  const orders = options?.having
+    ? ordersDefinition({
+        analysis: { ...ordersDefinition().analysis!, having: true },
+      })
+    : ordersDefinition();
   return new ViewEngine({
-    resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
-      testSource(),
-    ),
+    resources: resourcesOf([orders, overviewDefinition()], () => testSource()),
     store: new MemoryViewStore({ instances }),
     environment: testEnvironment().environment,
   });
@@ -268,8 +276,16 @@ describe('analysis view editors keep unknown members', () => {
           expression: {
             type: AggregationExpressionType.BINARY,
             operator: AggregationExpressionOperator.SUBTRACT,
-            left: { type: AggregationExpressionType.FIELD, field: 'amount' },
-            right: { type: AggregationExpressionType.CONSTANT, value: 1 },
+            left: {
+              type: AggregationExpressionType.FIELD,
+              field: 'amount',
+              operandExtra: 'keep-formula-left',
+            },
+            right: {
+              type: AggregationExpressionType.CONSTANT,
+              value: 1,
+              operandExtra: 'keep-formula-right',
+            },
             exprExtra: 'keep-formula-expr',
           },
           function: AggregationFunction.SUM,
@@ -280,8 +296,16 @@ describe('analysis view editors keep unknown members', () => {
           expression: {
             type: DerivedExpressionType.BINARY,
             operator: AggregationExpressionOperator.DIVIDE,
-            left: { type: DerivedExpressionType.METRIC_REF, metric: 'net' },
-            right: { type: DerivedExpressionType.METRIC_REF, metric: 'orders' },
+            left: {
+              type: DerivedExpressionType.METRIC_REF,
+              metric: 'net',
+              operandExtra: 'keep-derived-left',
+            },
+            right: {
+              type: DerivedExpressionType.METRIC_REF,
+              metric: 'orders',
+              operandExtra: 'keep-derived-right',
+            },
             derivedExprExtra: 'keep-derived-expr',
           },
           format: {
@@ -349,6 +373,24 @@ describe('analysis view editors keep unknown members', () => {
       ),
     ).toEqual([
       { alias: 'orders', direction: SortDirection.DESC, nulls: 'last' },
+    ]);
+
+    // Plain-clicking a secondary sort column keeps its unknown members too.
+    expect(
+      headerSorted(
+        [
+          { alias: 'warehouse', direction: SortDirection.ASC },
+          {
+            alias: 'orders',
+            direction: SortDirection.DESC,
+            nulls: 'first',
+          } as never,
+        ],
+        'orders',
+        [],
+      ),
+    ).toEqual([
+      { alias: 'orders', direction: SortDirection.ASC, nulls: 'first' },
     ]);
 
     const { result: headerResult } = renderHook(() => {
@@ -522,8 +564,29 @@ describe('analysis view editors keep unknown members', () => {
     expect(updateMetric.mock.calls[0][1].expression.exprExtra).toBe(
       'keep-formula-expr',
     );
+    const valueInput = screen.getByRole('textbox', { name: /number in net/i });
+    updateMetric.mockClear();
+    fireEvent.change(valueInput, { target: { value: '5' } });
+    fireEvent.blur(valueInput);
+    expect(
+      updateMetric.mock.calls[updateMetric.mock.calls.length - 1][1].expression
+        .right,
+    ).toEqual({
+      type: AggregationExpressionType.CONSTANT,
+      value: 5,
+      operandExtra: 'keep-formula-right',
+    });
+    updateMetric.mockClear();
+    await user.click(screen.getByRole('combobox', { name: /right side/i }));
+    await user.click(await screen.findByRole('option', { name: /amount/i }));
+    expect(updateMetric.mock.calls[0][1].expression.right).toEqual({
+      type: AggregationExpressionType.FIELD,
+      field: 'amount',
+      operandExtra: 'keep-formula-right',
+    });
     unmount();
 
+    updateMetric.mockClear();
     render(
       <DerivedControls
         analysis={{ ...result.current, updateMetric, replaceMetric }}
@@ -534,9 +597,25 @@ describe('analysis view editors keep unknown members', () => {
     );
     await user.click(screen.getByRole('combobox', { name: /operation/i }));
     await user.click(await screen.findByRole('option', { name: '+' }));
-    expect(updateMetric.mock.calls[1][1].expression.derivedExprExtra).toBe(
+    expect(updateMetric.mock.calls[0][1].expression.derivedExprExtra).toBe(
       'keep-derived-expr',
     );
+    await user.click(screen.getByRole('combobox', { name: /left side/i }));
+    await user.click(
+      await screen.findByRole('option', { name: /record count/i }),
+    );
+    expect(updateMetric.mock.calls[1][1].expression.left).toEqual({
+      type: DerivedExpressionType.METRIC_REF,
+      metric: 'orders',
+      operandExtra: 'keep-derived-left',
+    });
+    await user.click(screen.getByRole('combobox', { name: /right side/i }));
+    await user.click(await screen.findByRole('option', { name: /a number/i }));
+    expect(updateMetric.mock.calls[2][1].expression.right).toEqual({
+      type: DerivedExpressionType.CONSTANT,
+      value: 0,
+      operandExtra: 'keep-derived-right',
+    });
     await user.click(
       screen.getByRole('combobox', { name: 'How Avg Net reads' }),
     );
@@ -557,6 +636,135 @@ describe('analysis view editors keep unknown members', () => {
       config.metrics[0] as AnalysisMetric,
     ) as unknown as Record<string, unknown>;
     expect(swapped.metricExtra).toBe('keep-metric');
+  });
+
+  it('preserves unknown members on having conditions and AND root when editing a row in ResultSlot', async () => {
+    const config = {
+      ...newerAnalysisConfig(),
+      having: {
+        type: HavingExpressionType.AND,
+        andExtra: 'keep-and',
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.GT,
+            value: 10,
+            condExtra: 'keep-first',
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'net',
+            operator: ComparisonOperator.GTE,
+            value: 50,
+            condExtra: 'keep-second',
+          },
+        ],
+      },
+    } as unknown as AnalysisViewConfig;
+    const engine = engineWith(
+      [
+        {
+          id: 'ana-having',
+          definitionId: 'orders',
+          title: 'Analysis Having',
+          scope: 'personal',
+          revision: '1',
+          config,
+        },
+      ],
+      { having: true },
+    );
+    const runtime = (await engine.open('ana-having')) as AnalysisViewRuntime;
+    await nextTask();
+
+    function HavingHarness() {
+      const analysis = useAnalysisEditor(runtime);
+      return <ResultSlot analysis={analysis} />;
+    }
+
+    render(<HavingHarness />);
+    const inputs = screen.getAllByRole('textbox', { name: /value/i });
+    fireEvent.change(inputs[0], { target: { value: '25' } });
+    fireEvent.blur(inputs[0]);
+
+    await waitFor(() => {
+      expect(runtime.getSnapshot().draft.having).toEqual({
+        type: HavingExpressionType.AND,
+        andExtra: 'keep-and',
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.GT,
+            value: 25,
+            condExtra: 'keep-first',
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'net',
+            operator: ComparisonOperator.GTE,
+            value: 50,
+            condExtra: 'keep-second',
+          },
+        ],
+      });
+    });
+
+    // Clearing a row's value temporarily drops to one condition, then typing a
+    // new number restores both the row's and the AND root's unknown members.
+    fireEvent.change(inputs[0], { target: { value: '' } });
+    fireEvent.blur(inputs[0]);
+    await waitFor(() => {
+      expect(runtime.getSnapshot().draft.having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'net',
+        operator: ComparisonOperator.GTE,
+        value: 50,
+        condExtra: 'keep-second',
+      });
+    });
+    fireEvent.change(inputs[0], { target: { value: '30' } });
+    fireEvent.blur(inputs[0]);
+    await waitFor(() => {
+      expect(runtime.getSnapshot().draft.having).toEqual({
+        type: HavingExpressionType.AND,
+        andExtra: 'keep-and',
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.GT,
+            value: 30,
+            condExtra: 'keep-first',
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'net',
+            operator: ComparisonOperator.GTE,
+            value: 50,
+            condExtra: 'keep-second',
+          },
+        ],
+      });
+    });
+
+    // Removing all rows drops having cleanly (and does not resurrect old extras).
+    const removeButtons = screen.getAllByRole('button', { name: /remove/i });
+    fireEvent.click(removeButtons[1]);
+    await waitFor(() => {
+      expect(runtime.getSnapshot().draft.having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'orders',
+        operator: ComparisonOperator.GT,
+        value: 30,
+        condExtra: 'keep-first',
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /remove/i }));
+    await waitFor(() => {
+      expect(runtime.getSnapshot().draft.having).toBeUndefined();
+    });
   });
 });
 
