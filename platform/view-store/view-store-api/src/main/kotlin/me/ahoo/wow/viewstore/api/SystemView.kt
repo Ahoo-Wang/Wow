@@ -22,8 +22,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * owner `(system)` ([SystemViewSource.STORED]), global to every tenant. Its revision is a hash of its content, whatever
  * its source; a stored one also has the aggregate [version] its writes expect (`If-Match`).
  *
- * Its [id] is a configured view's own or a stored view's aggregate id, never `system:…`, which is kept for the views a
- * host declares in code; its [config] is the engine's `ViewConfig`.
+ * Its [id] is a configured view's own or a stored view's aggregate id. An id that starts with `system:` is kept for the
+ * views a host declares in code: neither the configuration nor a creation takes one, so a stored view has one only when
+ * an import brought it, and the view engine drops it from its lists. Its [config] is the engine's `ViewConfig`. A stored
+ * view is served as it is stored, whatever the checks of a write would say of it today.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -86,7 +88,7 @@ enum class SystemViewSource(@get:JsonValue val value: String) {
 }
 
 /**
- * What `GET /view-store/system-views` answers: the system views of the caller's tenant and application.
+ * What `GET /view-store/system-views` answers: every system view of the caller's tenant and application.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregateIdFilter
@@ -26,26 +24,12 @@ import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
-import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.client.EndpointResolver
-import me.ahoo.wow.client.UserCredential
-import me.ahoo.wow.client.WowClient
-import me.ahoo.wow.http.caller.DeclaredServices
-import me.ahoo.wow.http.internal.InternalServer
-import me.ahoo.wow.manifest.ManifestFragment
-import me.ahoo.wow.query.admission.QueryBudget
-import me.ahoo.wow.query.engine.QueryEngine
-import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.policy.QueryEntryPolicy
-import me.ahoo.wow.query.read.InProcessQueryApi
-import me.ahoo.wow.query.read.ReadModels
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.TestInstance
-import java.net.URI
 
 /**
  * A list that names no limit is read with the default list size, and says so when that is not every match: whichever
@@ -54,63 +38,17 @@ import java.net.URI
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DefaultListSizeTest {
-    private val storage = InMemoryQueryStorage()
-    private val node = QueryNode(storage, defaultListSize = DEFAULT).also { node ->
+    private val node = QueryNode(defaultListSize = DEFAULT).also { node ->
         (1..DEFAULT + 1).forEach { node.save("alice-$it") }
         (1..DEFAULT).forEach { node.save("bob-$it", owner = "bob") }
     }
-    private val inProcess = InProcessQueryApi(
-        QueryEngine.Builder(queryManifest()).snapshots(storage) { it == cartType }
-            // The host's default (`wow.query.budgets.in-process.*`).
-            .entryPolicy(QueryEntryPolicy(inProcess = QueryBudget.IN_PROCESS_DEFAULT))
-            .build(),
-        ReadModels.NONE,
-        defaultListSize = DEFAULT,
-    )
-    private val public = InternalServer(node.http.routes)
-    private val internal = InternalServer(
-        peerReadRoutes(
-            node.http.manifest,
-            node.http.gateway,
-            DeclaredServices.resolver(TENANT),
-            node.http.httpQueries,
-            node.http.reads,
-        ),
-    )
-    private val endpoints = EndpointResolver.of(
-        mapOf(CONTEXT to URI.create("http://${public.address}")),
-        mapOf(CONTEXT to URI.create("http://${internal.address}")),
-    )
-    private val contracts = listOf(ManifestFragment(CONTEXT, node.http.manifest))
-    private val service = WowClient.openService("orders", endpoints, contracts = contracts)
-    private val user = WowClient.openUser(
-        UserCredential { caller -> mapOf("X-User" to caller.subject!!) },
-        endpoints,
-        contracts = contracts,
-    )
+    private val reads = ProgramReads(node, DEFAULT)
 
     @AfterAll
-    fun close() {
-        listOf(service, user, internal, public).forEach(AutoCloseable::close)
-    }
-
-    private fun caller(name: String) = Caller.of(tenantId = TENANT, scope = Scope(name), subject = name)
-
-    /** Every way a program lists the rows of [name], who owns them. */
-    private fun entries(name: String): Map<String, RowQueries<*>> {
-        val callers = mapOf<String, Queries>(
-            "in process" to inProcess.of(caller(name)),
-            "the client in service mode" to service.queries.of(caller(name)),
-            "the client in user mode" to user.queries.of(caller(name)),
-        )
-        return callers.flatMap { (entry, queries) ->
-            val snapshots = queries.snapshots(cartType)
-            listOf(entry to snapshots, "$entry, its rows dynamic" to snapshots.dynamic(Map::class.java))
-        }.toMap()
-    }
+    fun close() = reads.close()
 
     private fun rows(name: String, each: suspend (RowQueries<*>) -> Unit): List<DynamicTest> =
-        entries(name).map { (entry, queries) -> DynamicTest.dynamicTest(entry) { runBlocking { each(queries) } } }
+        reads.of(name).map { (entry, queries) -> DynamicTest.dynamicTest(entry) { runBlocking { each(queries) } } }
 
     private fun list(filter: FilterExpression = MatchAllFilter, limit: Int? = null) = ListQuery(filter, limit = limit)
 

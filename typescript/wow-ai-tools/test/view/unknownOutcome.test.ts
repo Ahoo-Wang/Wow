@@ -183,7 +183,9 @@ describe('view_run_action', () => {
       failed: [{ key: 'o3', reason: 'Already refunded' }],
       warnings: [
         expect.stringContaining('1 failed'),
-        expect.stringContaining('gave no answer'),
+        expect.stringMatching(
+          /what came of them is not known.*still shows its old state proves nothing/,
+        ),
       ],
     });
   });

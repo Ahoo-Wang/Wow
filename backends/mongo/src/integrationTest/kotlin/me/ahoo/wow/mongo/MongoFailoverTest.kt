@@ -14,7 +14,11 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.MongoException
+import com.mongodb.MongoWriteException
+import com.mongodb.ServerAddress
 import com.mongodb.WriteConcern
+import com.mongodb.WriteError
+import com.mongodb.client.MongoClient
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -32,6 +36,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.log.faulty
 import me.ahoo.wow.mongo.query.MongoEventQueryStorage
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -40,6 +45,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import org.bson.BsonDocument
 import org.bson.Document
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -204,6 +210,55 @@ class MongoFailoverTest {
 
             tailed(log).assert().containsExactly(COMMITTED, AFTER)
         }
+
+    @Test
+    fun `a void is not answered by a stream that only the primary holds`(): Unit = runBlocking {
+        // A taker of an expired key gives it away when the stream it is answered does not hold the key. A stream only
+        // the primary holds may be rolled back, and then another attempt of the request commits with the key.
+        assumeTrue(System.getProperty(CONTAINER) != null, "Pauses members in the cluster's container: -D$CONTAINER.")
+        val context = MongoLogFixture.newContext()
+        val type = AggregateType(context, "order")
+
+        fun log(client: MongoClient) = MongoEventLog(
+            client,
+            MongoLogFixture.DATABASE,
+            context,
+            1,
+            options = MongoEventLogOptions(appendTimeout = APPEND_TIMEOUT),
+        ).also {
+            it.createSchema()
+            it.createCollection(type.name)
+        }
+
+        // The void meets the stream's key at once: a step-down answers its insert with the duplicate key alone, before
+        // a majority has what it met (the placeholder's test above).
+        val taker = log(faulty(insert = { document, write -> if (document.containsKey("void")) refuse() else write() }))
+        val log = log(client)
+        log.append(stream(type, COMMITTED)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val held = stream(type, UNCOMMITTED)
+        val secondaries = secondaryPorts()
+        secondaries.forEach { signal(it, "STOP") }
+        try {
+            log.append(held).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            runCatching { taker.voidRequest(held.ref, held.requestId) }.let { answered ->
+                answered.getOrNull().assert().isNull()
+                answered.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
+            }
+        } finally {
+            secondaries.forEach { signal(it, "CONT") }
+        }
+        awaitHealthy()
+        // The secondaries caught up, so the stream stands: it answers the void.
+        val settled = retrying { taker.voidRequest(held.ref, held.requestId) } as EventStreamRecord
+        settled.ref.assert().isEqualTo(held.ref)
+    }
+
+    /** The server's refusal of an insert whose key is taken. */
+    private fun refuse(): Nothing = throw MongoWriteException(
+        WriteError(DUPLICATE_KEY, "E11000 duplicate key error index: request_key dup key: {}", BsonDocument()),
+        ServerAddress(),
+        emptySet(),
+    )
 
     /** The ports of the members that are secondaries now. */
     private fun secondaryPorts(): List<String> {
@@ -401,6 +456,7 @@ class MongoFailoverTest {
 
     private companion object {
         const val MEMBERS = 3
+        const val DUPLICATE_KEY = 11_000
 
         /** The system property naming the cluster's container, which cluster.sh sets. */
         const val CONTAINER = "wow-test.mongo.container"

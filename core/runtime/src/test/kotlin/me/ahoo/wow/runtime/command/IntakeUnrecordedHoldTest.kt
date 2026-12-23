@@ -609,7 +609,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
         store.down = false
         val second = node("stock-2")
-        second.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        // Once the new owner read its partition up to the parked command (#10759).
+        eventually { second.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) == RetryOutcome.RESOLVED }
         eventually { handled(second) == 3L }
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
     }

@@ -175,7 +175,7 @@ class QueryViolationTest {
         ),
         QueryViolation.TooManyGroups(100) to Row(
             QueryErrorCodes.TOO_MANY_GROUPS,
-            "Aggregation has more than [100] groups and names no sort: add a sort for a top-N, or raise limit.",
+            "Aggregation has more than [100] groups: name a sort and a limit for a top-N, or raise the limit.",
             "limit",
         ),
         QueryViolation.InvalidCursor to Row(QueryErrorCodes.INVALID_CURSOR, "Invalid cursor.", "cursor"),

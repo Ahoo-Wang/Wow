@@ -16,62 +16,52 @@ package me.ahoo.wow.elasticsearch.query
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.query.schema.QueryModel
 import org.junit.jupiter.api.Test
 
 class ElasticsearchProjectionCompilerTest {
     private val schema = nativeSchema(
-        model = QueryModel.SNAPSHOT,
-        capabilities = emptySet(),
         fields = mapOf(
-            QueryField("state") to projectionFieldSchema(QueryField("document")),
-            QueryField("state.name") to projectionFieldSchema(QueryField("document.name")),
-            QueryField("state.lines.sku") to projectionFieldSchema(QueryField("document.lines.sku")),
+            QueryField("tenantId") to nativeBindings(QueryField("tenant_id")),
+            QueryField("access.region") to nativeBindings(QueryField("access.region")),
+            QueryField("access.team") to nativeBindings(QueryField("access.team")),
+            QueryField("state") to nativeBindings(QueryField(PAYLOAD)),
+            QueryField("state.name") to nativeBindings(QueryField("$PAYLOAD.name")),
         ),
     )
 
     @Test
-    fun `should fetch the subtrees of the includes, two segments deep at most, once each`() {
-        val include = listOf(QueryField("state"), QueryField("state.name"))
-        val projection = Projection(include = include)
-
-        // `document.name` is within `document`, so `document` alone is fetched; the record is projected after.
-        ElasticsearchProjectionCompiler.compile(projection, schema).includes().assert()
-            .containsExactly("document", "document.*")
-        ElasticsearchProjectionCompiler.compile(Projection(include = listOf(QueryField("state.lines.sku"))), schema)
-            .includes().assert().containsExactly("document.lines", "document.lines.*")
-        projection.include.assert().isEqualTo(include)
-    }
-
-    @Test
-    fun `should compile excluded logical subtrees to source filters`() {
-        ElasticsearchProjectionCompiler.compile(
-            Projection(exclude = listOf(QueryField("state"), QueryField("state.name"))),
-            schema,
-        ).excludes().assert().containsExactly(
-            "document",
-            "document.*",
-            "document.name",
-            "document.name.*",
-        )
-    }
-
-    @Test
-    fun `should leave to the record projection what the source filter cannot drop exactly`() {
-        // An exclude deeper than two segments may cross an array: the record is fetched whole and projected after.
-        ElasticsearchProjectionCompiler.compile(
-            Projection(exclude = listOf(QueryField("state.lines.sku"), QueryField("state.name"))),
-            schema,
-        ).excludes().assert().containsExactly("document.name", "document.name.*")
-        // With an include, the include's subtree is fetched and every exclude applies to the record.
-        ElasticsearchProjectionCompiler.compile(
-            Projection(include = listOf(QueryField("state")), exclude = listOf(QueryField("state.name"))),
-            schema,
-        ).let { filter ->
-            filter.includes().assert().containsExactly("document", "document.*")
-            filter.excludes().assert().isEmpty()
+    fun `should fetch the whole source for a projection that keeps any of the payload`() {
+        listOf(
+            Projection(),
+            including("state"),
+            including("tenantId", "state.name"),
+            excluding("tenantId"),
+            excluding("tenantId", "state.name"),
+        ).forEach { projection ->
+            compile(projection).assert().describedAs("$projection").isNull()
         }
     }
 
-    private fun projectionFieldSchema(field: QueryField<*>) = nativeBindings(field)
+    @Test
+    fun `should leave the payload on the server for a projection without it`() {
+        checkNotNull(compile(including("tenantId", "access.region", "access.team"))).let { filter ->
+            filter.includes().assert().containsExactly("tenant_id", "access")
+            filter.excludes().assert().isEmpty()
+        }
+        checkNotNull(compile(excluding("tenantId", "state"))).let { filter ->
+            filter.includes().assert().isEmpty()
+            filter.excludes().assert().containsExactly(PAYLOAD)
+        }
+    }
+
+    private fun compile(projection: Projection) =
+        ElasticsearchProjectionCompiler.compile(projection, PAYLOAD, schema)
+
+    private fun including(vararg paths: String) = Projection(include = paths.map { QueryField(it) })
+
+    private fun excluding(vararg paths: String) = Projection(exclude = paths.map { QueryField(it) })
+
+    private companion object {
+        const val PAYLOAD = "document"
+    }
 }

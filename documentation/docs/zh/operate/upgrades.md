@@ -14,7 +14,7 @@ outline: deep
 
 - **存储格式**按结构而不是按行做版本：每张日志、快照和定时器表都在 `wow_format` 中记录它的格式（Elasticsearch 索引记录在 `_meta.wow_index` / `_meta.wow_format`）。即使在 `ddl: none` 下，各存储仍会在接触已有结构时检查 `wow_format`，拒绝本版本读不懂的格式号。同一格式内，读者忽略不认识的字段，新增的列或字段必须可空或带默认值（绝不向非空基本类型写入 `null`，`access` 属性仅限 `String`、`Long`、`Boolean` 及其标量数组），且加在旧节点会整块回写的子文档（`holds`、`retry_spec`、定时器、快照）上的新字段在混跑完成前必须能容忍被旧节点覆盖。同一格式内新增的列或字段，在今天会这样做的存储里就地加上：PostgreSQL 的增量列（`ADD COLUMN IF NOT EXISTS`）、ClickHouse 的 `_state`（[状态 schema 变化时](./clickhouse#when-the-state-schema-changes)）和 Elasticsearch 的映射（[后来映射的字段](./elasticsearch#field-mapped-later)）。任何破坏性结构变化（删除、改名或收窄列、收紧约束、改变存储语义）都必须递增 `wow_format` 并分两个次版本滚动：第一个次版本先同时读新旧两种格式并继续写旧格式，等所有节点都升级完成后，下一个次版本再切换为写新格式。
 - **线上形式**（内部端口的转发、信号、成员与备机路由，以及 Kafka 信封、命令、回执、等待信号和 `Wow-Call`）也带着它们的格式并按增量演进：新增成员必须可选（旧读者忽略它，新读者定义它缺失时的行为）；带默认值的成员绝不写成 `null`；删除成员或改变含义分两个次版本（先读者，下一个次版本再写者）；转发的拒绝（`refused`）始终表示“未执行”；内部路由和 `Wow-` 请求头名在 10.x 内只增不删（内部端口与服务间调用路由忽略不认识的 `Wow-` 请求头）。
-- **枚举的新值**（例如结果的状态、跳的阶段、Manifest 的 `creation`）遵循同样的顺序：先读者，后写者。封闭的存储枚举（`Recoverable`、`SnapshotFill`）在 10.x 内绝不新增存储值。比写者旧的读者会宽容地读取开放枚举中不认识的值：Wow 的客户端和节点把未知的状态、阶段或函数种类读作 `UNKNOWN`（在节点侧，未知的结果状态绝不当作成功或终态拒绝：各运行时源按 `wow.command.unknown` 以同一请求 ID 重试，HTTP 与进程内应答返回不可重试的 502；未知的等待跳阶段会被丢弃，于是等待新阶段的请求在所有节点都认识它之前会安全超时，绝不给出错误结果），旧节点对不认识的 `LedgerRequest` 保留原值并跳过自动调度和重试，等待已升级的属主节点处理；Manifest 的读者略去未知值所属的部分（未知 `creation` 的命令、未知 `ownership` 的聚合、未知种类或 start 的订阅、未知 `retry` 的错误条目），并记录日志。TypeScript 生成器同样略去这样的错误码：在用更新的 `@ahoo-wang/wow-generator` 重新生成客户端之前，它没有常量。服务端仍会拒绝请求中的未知值。
+- **枚举的新值**（例如结果的状态、跳的阶段、Manifest 的 `creation`）遵循同样的顺序：先读者，后写者。封闭的存储枚举（`Recoverable`、`SnapshotFill`）在 10.x 内绝不新增存储值。比写者旧的读者会宽容地读取开放枚举中不认识的值：Wow 的客户端和节点把未知的状态、阶段或函数种类读作 `UNKNOWN`（在节点侧，未知的结果状态绝不当作成功或终态拒绝：各运行时源按 `wow.command.unknown` 以同一请求 ID 重试，HTTP 与进程内应答同两种客户端一样答 503 `wow.command.unknown`；未知的等待跳阶段会被丢弃，于是等待新阶段的请求在所有节点都认识它之前会安全超时，绝不给出错误结果），旧节点对不认识的 `LedgerRequest` 保留原值并跳过自动调度和重试，等待已升级的属主节点处理；Manifest 的读者略去未知值所属的部分（未知 `creation` 的命令、未知 `ownership` 的聚合、未知种类或 start 的订阅、未知 `retry` 的错误条目），并记录日志。TypeScript 生成器同样略去这样的错误码：在用更新的 `@ahoo-wang/wow-generator` 重新生成客户端之前，它没有常量。服务端仍会拒绝请求中的未知值。
 - **对端读按闭失败（fail closed）。** 对端读请求若带有目标节点不认识的查询成员、查询参数或 `Wow-Reveal` 取值，会返回 400 拒绝，绝不忽略后作答；新的查询特性需要两端都升级。
 - **定时规则与定时器状态不宽容读取。** 定时规则的种类、cron 规则的 `misfire` 和定时器的状态都先能读、后能写：旧节点遇到不认识的定时规则会按单条隔离跳过（快照回退日志重放、定时器延后跳过）而不拖垮整批或整分区，因此在所有节点都能读取之前启用写入会让受影响的调度在旧节点持有分区期间处于停滞。所以新的取值分两个次版本到来：第一个让每个节点都能读，下一个才让应用写。相邻的两个次版本并存，以及回退一个次版本，都读得了任何一方写下的值（[协议](../reference/protocols#format-versions)）。
 - **只有较新节点读得懂的 cron 规则**（某个次版本新增的 cron 语法，或较新 JDK 带来的时区数据）在拥有该分区的较旧节点上，会让定时器的尝试在时间槽发送之前失败，定时器在退避之后重试：尝试次数用尽之前（`wow.timers.max-attempts`，按默认配置退避合计约八分半钟：停放时账本写入失败、或目标繁忙而再试时更长；定时器已有发送失败时更短：发送失败计入同一个尝试次数）拥有该分区的较新节点会自行触发它。尝试次数先用尽的定时器停放在 `wow.timers.sends` 下，不会自动重试：发布完成之后重试这个条目。无论是在尝试次数之内被触发，还是从条目重试，它的时间槽都会被发送，或按它的 `misfire` 并入之后的时间槽，即使这个时间槽已经比 `wow.timers.expires-after` 更旧：过期从重试到期的时间算起，而不是从时间槽自己的时间算起。它并入的之后的时间槽从它自己的时间算起，比 `wow.timers.expires-after` 更旧时会过期。
@@ -37,8 +37,9 @@ outline: deep
 
 事件的类在你服务的两个版本之间可能改变，而发布期间两个版本都会读取日志：
 
-- 新增一个带默认值的可选字段，什么都不需要。
+- 新增一个带默认值的可选字段，什么都不需要。发布完成之前，旧节点计算状态时会略过它，新节点不从旧节点这样写的快照开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
 - 其他任何改变都要提高事件的修订号，并提供一个从旧修订号开始的升级函数（[演进事件](../guide/event-evolution)）。先部署读取的一方：每个节点都能读修订号 `n + 1` 之后，再部署写入它的代码。否则旧节点可能读到一条它没有升级函数的记录。
+- 新的事件类型也这样部署，先部署读取的一方。节点要读取它不认识的事件时会失败：这个聚合在该节点上的命令会失败，该节点的订阅会停放这个聚合。所以先部署一个聚合已有这个事件的类和演化函数的版本，再部署提交它的版本。
 - 让事件退役需要分两个发布：先部署一个停止产生该事件的版本（保留其类和演化函数），等这次滚动升级完成后，再在之后的发布中把它列入 `@AggregateRoot(retiredEvents = [...])`（[让事件退役](../guide/event-evolution#retire-an-event)）。如果在一个发布里退役了上一个版本仍在产生的事件，滚动期间旧节点提交的该事件会被新节点从发布的事件流中略去，也会在新节点加载聚合状态时被跳过，既不报错也不记日志。
 - 另一个服务中的消费者，在它的 api 升级之前，接收整个事件流的处理函数把新修订号读成 `PublishedEvent`，接收这个事件类的处理函数则在它上面失败，并停放聚合（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。所以先升级消费者：换上新 api 的类型化处理函数也能读较早的修订号，靠的是写在事件类上的升级函数，你的节点滚动升级期间什么都不挂起。要让升级函数到达它们，就把它写在那里，即事件的伴生对象里（[随类而行的升级函数](../guide/event-evolution#an-upgrade-that-travels)）。
 
@@ -179,6 +180,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 清空每个后端并让 10.0.0 干净地创建或校验 schema：
 
 - **Schema 校验严格执行。** 在 `ddl: auto` 与 `validate` 下，PostgreSQL、MongoDB、Elasticsearch 与 ClickHouse 都会把表键、列定义、索引定义和映射与 10.0.0 schema 比对，不符即在启动时拒绝。在 Elasticsearch 上，启动前先删除预发布版索引，避免与别名重名冲突（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#indices-and-aliases)、[ClickHouse](./clickhouse#schema-management)）。
+- **预留键保存成摘要。** 预发布版以原文保存了[预留键](../guide/unique-keys#what-is-stored-of-a-key)的预留会被拒绝：PostgreSQL 按表的列判断；MongoDB 在某个聚合类型第一次预留、确认或查找键时判断，因为其中的键按摘要一个也找不到。
 - **查询索引在后台构建。** 在 `wow.ddl: auto` 下，节点立即启动并在后台构建查询索引，索引建好之前保持未就绪；新版本不再计划的索引在不再有旧节点运行后，由运维调用 `POST /wow/ops/query-indexes/drop-unplanned` 显式删除（[ops 服务与控制台](./ops-console#query-indexes)）。
 - **重新创建 Kafka 主题。** 在首次启动正式版之前删除预发布版的状态主题、命令主题与回执主题，并按日志分区数重新创建（[创建主题](./kafka#creating-topics)）。
 

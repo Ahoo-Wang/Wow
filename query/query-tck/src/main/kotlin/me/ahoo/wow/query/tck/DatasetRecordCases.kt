@@ -83,13 +83,14 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
     @TestFactory
     fun `filter semantics matrix`(): List<DynamicTest> {
         val semantic = blocking { target(SEMANTIC) }
-        val unstored = SemanticProbe.ALL.flatMap { (shape, probes) -> probes - storedProbes(shape).toSet() }
+        val unstored = SEMANTIC_FIELDS.keys.flatMap { SemanticProbe.ALL.getValue(it) - storedProbes(it).toSet() }
         val stores = DynamicTest.dynamicTest("the probes a dataset stores") {
             Assumptions.assumeTrue(unstored.isEmpty()) {
                 "Not stored, as a dataset declares its array items not null: $unstored; the cases leave them out."
             }
         }
-        return listOf(stores) + FilterSemantics.CASES.map { case ->
+        // A dataset's arrays hold strings alone: the cases on an array of times are the snapshots'.
+        return listOf(stores) + FilterSemantics.CASES.filter { it.shape in SEMANTIC_FIELDS }.map { case ->
             DynamicTest.dynamicTest(case.id) {
                 standard(case.id, semanticDivergences, CANONICAL_SEMANTICS) {
                     val probes = storedProbes(case.shape)
@@ -498,6 +499,93 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
+    /**
+     * As a double, a 32-bit 0.1 is above 0.1 and a 32-bit 0.7 below 0.7: a position that keeps the short text of either
+     * repeats its rows in one direction and leaves some out in the other (#10638).
+     */
+    @Test
+    fun `a cursor and a stream by a 32-bit float give each record once, in both directions`() = blocking {
+        val singles = target(SINGLES)
+        assumeSupported(singles.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val ascending = listOf("s1", "s2", "s3", "s4")
+        val read = Sort.Direction.entries.associateWith { direction ->
+            val query = QueryAdmission.Trusted.cursor(byScore(MatchAllFilter, direction), singles.schema)
+            // Limited, as a stream that repeats a record never ends.
+            val stream = singles.backend.chunks(query, limit = MAX_LIST).toList()
+            mapOf(
+                "cursor" to walk(Sort(SCORE, direction), singles, size = 1),
+                "stream" to stream.map { it.record.path(ID).stringValue() },
+            )
+        }
+        read.assert().isEqualTo(
+            mapOf(
+                Sort.Direction.ASC to mapOf("cursor" to ascending, "stream" to ascending),
+                Sort.Direction.DESC to mapOf("cursor" to ascending.reversed(), "stream" to ascending.reversed()),
+            ),
+        )
+        Unit
+    }
+
+    @TestFactory
+    fun `a float that is not finite fails the query that returns it`(): List<DynamicTest> {
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        return refusesNotFinite(
+            "a list" to { table, filter -> target(table).list(ListQuery(filter)) },
+            "a single record" to { table, filter ->
+                val target = target(table)
+                val query = SingleQuery(filter, sort = byId)
+                listOfNotNull(target.backend.single(QueryAdmission.Trusted.single(query, target.schema)))
+            },
+            "a page" to { table, filter ->
+                val target = target(table)
+                target.backend.paged(QueryAdmission.Trusted.paged(PagedQuery(filter, sort = byId), target.schema)).list
+            },
+            "a cursor ascending" to { table, filter -> walkByScore(table, filter, Sort.Direction.ASC) },
+            "a cursor descending" to { table, filter -> walkByScore(table, filter, Sort.Direction.DESC) },
+            "a stream ascending" to { table, filter -> streamByScore(table, filter, Sort.Direction.ASC) },
+            "a stream descending" to { table, filter -> streamByScore(table, filter, Sort.Direction.DESC) },
+        )
+    }
+
+    /** The pages of one row a cursor by `score` answers, the column itself read by the position alone. */
+    private suspend fun walkByScore(
+        table: DatasetTable,
+        filter: FilterExpression,
+        direction: Sort.Direction,
+    ): List<ObjectNode> {
+        val target = target(table)
+        assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val rows = mutableListOf<ObjectNode>()
+        var cursor: String? = null
+        do {
+            val query = byScore(filter, direction, cursor)
+            val page = target.backend.cursor(QueryAdmission.Trusted.cursor(query, target.schema))
+            rows += page.list
+            cursor = page.nextCursor
+        } while (cursor != null)
+        return rows
+    }
+
+    /** As [walkByScore], the pages the server reads for itself to stream them. */
+    private suspend fun streamByScore(
+        table: DatasetTable,
+        filter: FilterExpression,
+        direction: Sort.Direction,
+    ): List<ObjectNode> {
+        val target = target(table)
+        assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val query = QueryAdmission.Trusted.cursor(byScore(filter, direction), target.schema)
+        return target.backend.chunks(query).toList().map { it.record }
+    }
+
+    private fun byScore(filter: FilterExpression, direction: Sort.Direction, cursor: String? = null) = CursorQuery(
+        filter,
+        projection = Projection(include = listOf(QueryField(ID))),
+        sort = listOf(Sort(SCORE, direction)),
+        size = 1,
+        cursor = cursor,
+    )
+
     private companion object {
         const val TEXT_COLUMN = "city"
 
@@ -545,6 +633,19 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
                     "rating" to 5.0
                 ),
             ),
+        )
+
+        /** Two records each of two 32-bit floats whose short text is not the double they compare as. */
+        val SINGLES = DatasetTable(
+            name = "singles",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT32),
+            ),
+            rows = listOf("s1" to 0.1, "s2" to 0.1, "s3" to 0.7, "s4" to 0.7).map { (id, score) ->
+                mapOf(ID to id, TENANT_COLUMN.path to "t1", SCORE.path to score)
+            },
         )
 
         val LABEL = QueryField("label")

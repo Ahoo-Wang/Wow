@@ -216,11 +216,7 @@ internal class UnstorableTextsStoreTest {
             """{ "excluded": [
               { "aggregate": "example-service.order", "stream": "y", "reason": "U+0000" },
               { "aggregate": "example-service.order", "stream": "z\u0000b", "reason": "U+0000" }],""",
-        ).replace(
-            "\"to\": \"example.order\",",
-            "\"to\": \"example.order\", " +
-                "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", \"ownerId\": \"orderId\" }],",
-        )
+        ).let(::reserving)
         postgresLog()
         val config = config(nineX.name, map, """"checkpoint": "target:orders", "pageSize": 1, "readParallelism": 1,""")
         run("check", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
@@ -247,6 +243,29 @@ internal class UnstorableTextsStoreTest {
         val ref = NineXExample.orderModel.type.ref(example.tenantId, example.id)
         runBlocking { postgresLog().read(ref).toList() }.assert().hasSize(4)
     }
+
+    /** #10387: a reserved key too long for the index of the reservations stopped the import; V10 indexes its digest. */
+    @Test
+    fun `a reserved key of any length goes into PostgreSQL, and compare finds it`() {
+        val nineX = NineXMongoStore.example()
+        val owner = Document("orderId", NineXExample.stream("order-stream-v1.json").aggregateId.id)
+        NineXMongoStore.prepare(nineX, "order_no", OverlongIdsTest.text(3000), owner, NineXPreparedKey.TTL_FOREVER)
+        postgresLog()
+        // The import's own record of the key, its text, is in the target too.
+        val config = config(nineX.name, reserving(NineXExample.MAP_TEXT), """"checkpoint": "target:orders",""")
+        listOf("check", "import", "compare").forEach { command ->
+            run(command, config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        }
+        output.toString().assert().contains("PrepareKey order_no reservations done: 1 keys, 1 imported")
+            .doesNotContain("UNRESOLVED")
+    }
+
+    /** [map] with the `PrepareKey` `order_no` of its orders. */
+    private fun reserving(map: String): String = map.replace(
+        "\"to\": \"example.order\",",
+        "\"to\": \"example.order\", " +
+            "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", \"ownerId\": \"orderId\" }],",
+    )
 
     /** What the tail reads of the log first names the stream's id and tenant, which PostgreSQL refuses as they are. */
     @ParameterizedTest(name = "{0}")

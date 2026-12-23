@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.PartitionOffsets
 
 /**
  * One entry a [SubscriptionRuntime] hands its subscriptions: a committed [stream] at its [position] in the source's
@@ -94,7 +95,7 @@ internal interface EntrySource {
      * What a record of a topic holds never throws out of the flow, nor out of [retryEntries] (#8127): a failure there
      * stops the partition's read, every aggregate of it waiting on the one record, with nothing an operator can skip.
      * A record that cannot be read or built into an entry is the entry of an [UndecodableMessage] when its key names
-     * an aggregate, which parks it there, and is passed over otherwise. The one exception is a record that is no Wow
+     * an aggregate, which parks it there, and of a [PassedOverMessage] otherwise. The one exception is a record that is no Wow
      * envelope at all on a published topic ([me.ahoo.wow.runtime.source.ForeignTopicRecordException]): it says the
      * topic is the wrong one, which parking its aggregates one by one would hide, so that read fails loudly until the
      * configuration is fixed. On the context's log ([LogSource]), a non-systemic decode failure of a single entry
@@ -111,6 +112,12 @@ internal interface EntrySource {
      * ([PartitionRunner]), never a start: a log's head may lie above a sequence that can still commit (#8429).
      */
     suspend fun headOf(partition: Int): Long
+
+    /**
+     * What each of [partitions] holds now, by partition: from where on it is still retained, and how far it reaches
+     * ([headOf]). What a node's sampler measures its subscriptions against, in as few calls as the source needs.
+     */
+    suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets>
 
     /**
      * The heads of the valid partitions among [partitions] (0 when empty; a partition this source does not have is
@@ -139,6 +146,13 @@ internal interface EntrySource {
 
     /** Where [entry] lies in the source when it cannot be read by aggregate: what a park records to retry from. */
     fun sourcePosition(entry: SourcedEntry): Long?
+
+    /**
+     * The sequence, in its partition, of the entry [parked] is parked from; null when the source holds none: a version
+     * the log does not have, or an offset past the partition's end, which is asked for one after [read] alone.
+     */
+    suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? =
+        parked.fromPosition?.let { it + 1 }?.takeIf { it <= read || it <= headOf(parked.partition) }
 
     /**
      * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: streamed by
@@ -249,6 +263,10 @@ internal class LogSource(private val log: EventLog) : EntrySource {
 
     override suspend fun headOf(partition: Int): Long = log.head(partition) ?: 0L
 
+    /** From the first entry on: a log drops none. */
+    override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+        log.heads(partitions).mapValues { PartitionOffsets.of(0L, it.value ?: 0L) }
+
     override suspend fun verifiedHeads(partitions: Collection<Int>): Map<Int, Long> {
         val valid = partitions.filter { it in 0 until log.partitions }
         return if (valid.isEmpty()) emptyMap() else log.heads(valid).mapValues { it.value ?: 0L }
@@ -257,6 +275,9 @@ internal class LogSource(private val log: EventLog) : EntrySource {
     override suspend fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, log.partitions)
 
     override fun sourcePosition(entry: SourcedEntry): Long? = null
+
+    override suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? =
+        log.positionOf(parked.ref, parked.fromVersion)?.sequence
 
     override suspend fun retryEntries(parked: ParkedAggregate): Flow<SourcedEntry> =
         log.readEntries(parked.ref, parked.fromVersion).map(::entryOf)

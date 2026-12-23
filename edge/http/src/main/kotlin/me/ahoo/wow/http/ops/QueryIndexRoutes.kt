@@ -24,16 +24,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
-import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.problem.answering
-import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -48,7 +45,6 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
-import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 
 /**
@@ -90,8 +86,9 @@ sealed interface QueryIndexDrop {
  * (a [CommandAction] of no instance, in the caller's tenant and scope), an operational one: without an [authorizer]
  * that decides operational commands it is refused, 403 `wow.auth.forbidden`, never allowed by default. The indexes are
  * every tenant's: a caller confined to one tenant ([TenantPolicy.confinedTo]) is refused before the [authorizer] is
- * asked, 403 `wow.auth.forbidden`, as by the subscriptions' route. It reads no
- * query parameter or `Wow-Scope`. The host registers it only where the stores drop what they manage, under `auto`.
+ * asked, 403 `wow.auth.forbidden`, as by the subscriptions' route. A query parameter, a `Wow-Scope` and a member of the
+ * body it does not take are refused with 400 ([OperatorRequests]). The host registers it only where the stores drop what
+ * they manage, under `auto`.
  */
 @InternalWowApi
 fun queryIndexRoutes(
@@ -106,7 +103,7 @@ fun queryIndexRoutes(
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = QueryIndexHandler(
         drops,
-        Authenticator.public(callerResolver, statuses, options),
+        OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
     )
@@ -119,13 +116,13 @@ fun queryIndexRoutes(
 
 private class QueryIndexHandler(
     private val drops: QueryIndexDrops,
-    private val authenticator: Authenticator,
+    private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
     private val statuses: ErrorStatuses,
 ) {
     suspend fun drop(request: ServerRequest): ServerResponse {
-        val caller = authenticator.authenticate(request)
-        val type = typeOf(body(request))
+        val (caller, body) = requests.read(request, MEMBERS)
+        val type = typeOf(body)
         authorize(caller, type)
         val drop = withContext(VirtualThreads.dispatcher) { drops.drop(type) }
         if (drop is QueryIndexDrop.Dropped) {
@@ -176,20 +173,6 @@ private class QueryIndexHandler(
         }
     }
 
-    private suspend fun body(request: ServerRequest): JsonNode {
-        Negotiation.checkJsonBody(request, "The body", typeRequired = true)
-        val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
-        val node = try {
-            HttpJson.failures.requestReader.readTree(bytes)
-        } catch (malformed: JacksonException) {
-            throw badRequest(malformed.describe("The body", bytes))
-        }
-        if (!node.isObject) {
-            throw badRequest("The body is a JSON object.")
-        }
-        return node
-    }
-
     private fun badRequest(detail: String) = ProblemException(
         statuses.problemOf(FrameworkCodes.COMMAND_MALFORMED, detail)
     )
@@ -197,7 +180,7 @@ private class QueryIndexHandler(
     private companion object {
         const val AGGREGATE = "aggregate"
         const val DROPPED = "dropped"
-        val EMPTY: JsonNode = HttpJson.mapper.createObjectNode()
+        val MEMBERS = setOf(AGGREGATE)
 
         /** The type the drop is authorized as: no command runs, so its class is what the drop answers. */
         val DROP_TYPE = CommandType(QueryIndexes.DROP_UNPLANNED, QueryIndexDrop.Dropped::class.java)

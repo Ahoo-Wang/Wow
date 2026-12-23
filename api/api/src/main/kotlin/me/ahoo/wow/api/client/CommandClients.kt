@@ -23,7 +23,9 @@ import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WaitHeader
 
 /**
@@ -109,6 +111,22 @@ fun sendable(request: CommandRequest<*>): CommandRequest<*> = request.also {
     val wait = request.wait ?: return@also
     requireUse(wait.hops.size == 1 && wait.hops.single().stage == Stage.ACCEPTED) {
         "send answers on acceptance: use wait() for the plan ${WaitHeader.format(wait)}."
+    }
+}
+
+/**
+ * The first hop of [wait] past the commit of a command of the aggregate type [type], which another service serves: a
+ * HANDLED hop, or one in a context other than the command's; null when it has none. Neither that service's command
+ * topic nor its internal port answers later than the commit, so a plan with such a hop is refused
+ * ([me.ahoo.wow.api.result.FrameworkCodes.WAIT_INVALID]) before the command is sent, never swapped for a shorter wait.
+ * No plan and [WaitPlan.DEFAULT], the plan of a caller that asked for none, have none: that command is answered at its
+ * commit. The rule of the command topic and of Wow's client in service mode.
+ */
+@InternalWowApi
+fun hopPastCommit(type: AggregateType, wait: WaitPlan?): Hop? {
+    if (wait == null || wait.isDefault) return null
+    return wait.hops.firstOrNull { hop ->
+        hop.stage == Stage.HANDLED || hop.context != null && hop.context != type.context
     }
 }
 

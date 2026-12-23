@@ -240,7 +240,7 @@ class CreationIds(
     /**
      * [command], a command of [model], with its aggregate id assigned when it names none
      * ([me.ahoo.wow.api.aggregate.AggregateRef.isAssigned]); fails for a command that does not create its aggregate.
-     * An aggregate whose id is its owner's takes the command's owner ([AdmissionIdentity.ownId]), and fails for a
+     * An aggregate whose id is its owner's takes the command's owner ([AdmissionIdentity.toItsOwners]), and fails for a
      * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]). Null when it names none and
      * its request was voided ([idOf]): its caller refuses it with [voided]. An id chosen here marks the command
      * [Command.assigned]: another attempt of its request may have been given another id. An owner's id does not: every
@@ -252,12 +252,9 @@ class CreationIds(
             return command
         }
         if (model.idSource == AggregateIdSource.OWNER) {
-            return when (val own = AdmissionIdentity.ownId(null, command.scope, command.caller)) {
-                is AdmissionIdentity.OwnId.Of -> command.copyWith(ref = ref.type.ref(ref.tenantId, own.id))
-                is AdmissionIdentity.OwnId.Refused -> error(
-                    "The command ${command.id} names no ${ref.type}, whose id is its owner's, and has no owner to " +
-                        "take it from."
-                )
+            return checkNotNull(AdmissionIdentity.toItsOwners(command)) {
+                "The command ${command.id} names no ${ref.type}, whose id is its owner's, and has no owner to " +
+                    "take it from."
             }
         }
         check(AdmissionIdentity.creates(model, command.body.javaClass)) {

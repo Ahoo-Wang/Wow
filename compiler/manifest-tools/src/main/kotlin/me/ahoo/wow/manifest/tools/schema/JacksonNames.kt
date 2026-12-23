@@ -28,18 +28,20 @@ import java.lang.reflect.Modifier
 /**
  * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
  * methods, the getters of the computed properties ([computed]), naming an unwrapped member's properties as
- * Jackson writes them ([UnwrappedMembers]), noting each class's any-getter, whose values [anyGetters] reads, and
- * marking `writeOnly` what Wow's JSON reads and does not write ([WriteOnlyMarks]).
+ * Jackson writes them and requiring none of a member in [leftOut] ([UnwrappedMembers]), noting each class's
+ * any-getter, whose values [anyGetters] reads, and marking `writeOnly` what Wow's JSON reads and does not write
+ * ([WriteOnlyMarks]).
  */
 internal class JacksonNames(
     private val anyGetters: AnyGetterValues,
     private val marks: WriteOnlyMarks,
+    private val leftOut: Set<String>,
     vararg options: JacksonOption,
 ) : JacksonSchemaModule(*options) {
     override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
         // A class's unwrapped members and @EnumNaming enumerations as Jackson writes them, ahead of the module's own.
         val general = builder.forTypesInGeneral()
-        general.withCustomDefinitionProvider(UnwrappedMembers(general))
+        general.withCustomDefinitionProvider(UnwrappedMembers(general, leftOut))
         general.withCustomDefinitionProvider(EnumNamingSchemas(general))
         // Keep transient fields in candidate scanning so one written through its public getter is described (#7961);
         // super.applyToConfigBuilder still ignores transient fields Jackson omits from BeanDescription.findProperties().

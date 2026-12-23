@@ -94,6 +94,7 @@ class TopicIncarnationsTest {
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
+            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
         }
 
     @Test
@@ -121,6 +122,20 @@ class TopicIncarnationsTest {
     }
 
     @Test
+    fun `each read and each look at the offsets asks anew, however soon after the one before`(): Unit = runBlocking {
+        val guarded = incarnations.guarded(told, A)
+        write(3)
+        guarded.offsets(TOPIC, 0).end.assert().isEqualTo(3L)
+        guarded.read(TOPIC, 0, 0).take(3).toList().size.assert().isEqualTo(3)
+
+        told.incarnation = B
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 0).take(3).toList() } }
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
+        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
+        told.asked.get().assert().isEqualTo(5)
+    }
+
+    @Test
     fun `a read of its own incarnation reads as the source does, and a source that tells none is not guarded`(): Unit =
         runBlocking {
             write(3)
@@ -142,6 +157,7 @@ class TopicIncarnationsTest {
         // The topic is another incarnation now: a read of another topic of the source is not its concern.
         told.incarnation = B
         guarded.offsets(OTHER, 0).end.assert().isEqualTo(1L)
+        guarded.offsets(OTHER, listOf(0)).getValue(0).end.assert().isEqualTo(1L)
         guarded.read(OTHER, 0, 0, 1).toList().map { it.offset }.assert().containsExactly(0L)
     }
 

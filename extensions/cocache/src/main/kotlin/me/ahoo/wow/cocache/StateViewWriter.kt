@@ -22,16 +22,20 @@ import java.time.Duration
 /**
  * Writes the states of one aggregate type into its cache at their versions, the owner's writes after each commit:
  * CoCache writes each only over an older version ([SuspendingVersionedCache.putIfNewer]), atomically, so a commit delivered
- * again, a replay, or an old owner beside the new one never takes the cache back. A deleted aggregate is a tombstone
+ * again, a replay, or an old owner beside the new one does not take an entry back while it lives: one written here for
+ * [ttl], a reader's fill or what an eviction leaves for [StateViewCaches.FILL_TTL] at most. A deleted aggregate is a tombstone
  * at its version ([SuspendingVersionedCache.invalidateIfNewer]), which reads as absent and which no older state undoes. A
  * reader's fill in flight holds the key's lease, which the write takes over: the fill is refused.
  *
- * Each write lives for [ttl] when given, else for the cache's lifetime (its `ttl`), the tombstone too.
+ * Each write lives for [ttl], the tombstone too: the cache's own lifetime is that of a reader's fill
+ * ([StateViewCaches.FILL_TTL]).
  */
 class StateViewWriter<V : Any> internal constructor(
     private val cache: SuspendingVersionedCache<StateKey, JsonNode>,
     private val codec: StateViewCodec<V>,
-    private val ttl: Duration?,
+    private val ttl: Duration,
+    /** The marks of the commits these writes come from. */
+    internal val marks: StateViewMarks,
 ) {
     /** Writes [view] under [key] at [version]: true when written, false when the cache holds that version or a later. */
     suspend fun write(key: StateKey, view: V, version: Int): Boolean = writeRaw(key, codec.treeOf(view), version)
@@ -48,8 +52,10 @@ class StateViewWriter<V : Any> internal constructor(
         cache.invalidateIfNewer(key, version.toLong(), ttl) == VersionedPut.Written
 
     /**
-     * Evicts [key]: it reads as a miss, which the owner's read fills, and the cache keeps its version, so no older state
-     * is written over it ([SuspendingVersionedCache.evict]).
+     * Evicts [key]: it reads as a miss, which the owner's read fills, and the cache keeps its version for as long as a
+     * fill lives ([StateViewCaches.FILL_TTL]), so no older state is written over it meanwhile
+     * ([SuspendingVersionedCache.evict]). A commit delivered again after that is followed by the one evicted here, which
+     * evicts again.
      */
     internal suspend fun evict(key: StateKey) = cache.evict(key)
 

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.QueryViolation
 import java.time.Duration
@@ -26,8 +30,29 @@ import kotlin.math.abs
  * One statement and its server-side parameters. Every caller value is bound as a typed parameter (`{p0:String}`);
  * the SQL text holds only identifiers from the compiled schema, function names and finite numeric constants.
  */
-internal class ClickHouseStatement(val sql: String, val parameters: Map<String, Any> = emptyMap()) {
+internal class ClickHouseStatement(
+    val sql: String,
+    val parameters: Map<String, Any> = emptyMap(),
+    /** The result's columns of a float type: a text one of them holds is a `NaN` or an infinity. */
+    val floats: Set<String> = emptySet(),
+) {
     override fun toString(): String = sql
+}
+
+/**
+ * The aliases of the floats no guard of the statement checks: a group's expression, a percentile, and the value FIRST or
+ * LAST picks from a float column, by the [family] of its field. ANY is admitted over no float column.
+ */
+internal fun AggregationQuery.floats(family: (QueryField<*>) -> ClickHouseTypeFamily): Set<String> = buildSet {
+    groupBy.forEach { if (it is AggregationGroup.Terms && it.expression != null) add(it.alias) }
+    metrics.forEach { metric ->
+        val float = when (metric) {
+            is AggregationMetric.Percentile -> true
+            is AggregationMetric.Edge -> family(metric.field) == ClickHouseTypeFamily.FLOAT
+            else -> false
+        }
+        if (float) add(metric.alias)
+    }
 }
 
 /** The parameters of one statement, named `p0`, `p1`, … in binding order. */
@@ -50,7 +75,7 @@ internal class SqlParameters {
      * - parameters of more than [MAX_PARAMETERS_URI_BYTES] bytes in all: the client sends each in the request's URI
      *   (`param_p0=…`), which ClickHouse reads up to its `http_max_uri_size`.
      */
-    fun statement(sql: String): ClickHouseStatement {
+    fun statement(sql: String, floats: Set<String> = emptySet()): ClickHouseStatement {
         val bytes = sql.toByteArray(Charsets.UTF_8).size
         if (bytes > MAX_QUERY_BYTES) {
             throw QueryViolation.StorageUnsupported(
@@ -58,7 +83,7 @@ internal class SqlParameters {
             ).rejection()
         }
         requireParametersFit()
-        return ClickHouseStatement(sql, values.toMap())
+        return ClickHouseStatement(sql, values.toMap(), floats)
     }
 
     private fun requireParametersFit() {

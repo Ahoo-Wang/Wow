@@ -27,7 +27,7 @@ outline: deep
 | `secondaryStores` | 从不：写入路径之外的每个存储实例（额外的快照存储、查询或搜索存储）按与 `stores` 相同的规则变为 `DOWN`，但它的故障只降级它所服务的读取，不影响节点，所以就绪检查不包含它 | 它在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
 | `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中 |
-| `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，或在某个分区停滞：一次尝试已运行 `wow.subscription.stalled-after`（1 分钟）及以上，列在 `stalled` 下，带分区与 `stalledMillis` |
+| `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，在某个分区停滞（一次尝试已运行 `wow.subscription.stalled-after`，即 1 分钟，及以上，列在 `stalled` 下，带分区与 `stalledMillis`），或者读不到：读取一直失败的分区列在 `failing` 下，带 `failingMillis` 与失败的类名，直到某次读取成功（没有条目可读、只是等待的读取，满 2 分钟算成功），需要你动手时还带 `remedy`；`unread` 表示读不到它的日志或主题的头部，因此落后多少未知 |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%） |
 | `liveness` | 节点卡住超过 `wow.health.liveness.stall-timeout`（3 分钟）：它的调度器没有运转，后端驱动调用的线程什么也不运行，分区的一次协调没有完成任何一步，或者在每个日志都有响应的情况下在途的命令没有完成。正在启动的节点只在它分区的一次调和这么久没有完成任何一步时失败，也就是一次永不返回的调用（失败的存储调用算一步，它让启动失败），详情为 `stalled: reconcile`、`group` 和 `stalledMillis`。或者节点遇到了[致命错误](#fatal-errors)，或者它的某个循环结束了（[见下文](#a-loop-that-ends)）：此后直到进程结束。只有这一项会让存活探针失败 | |
 
@@ -82,8 +82,8 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.command.refusals` | Counter | 在内核接收之前就结束的命令：拒绝、繁忙的车道或节点、不可用的存储 |
 | `wow.command.rejections` | Counter | 被聚合拒绝的命令（带或不带事件），按拒绝的错误码：是业务结果，不是失败 |
 | `wow.subscription.lag` | Timer | 从一次提交到订阅处理它；订阅的过滤条件跳过的提交（例如不含处理函数所写明事件的提交）没有 |
-| `wow.subscription.backlog` | Gauge | 分区中位于订阅位置之后的条目数 |
-| `wow.subscription.progress` | Gauge | 订阅的位置相对于日志头部的比例，0 到 1：重建的进度 |
+| `wow.subscription.backlog` | Gauge | 日志或主题的分区中，位于订阅位置之后的条目数 |
+| `wow.subscription.progress` | Gauge | 订阅的位置相对于分区头部的比例，0 到 1：重建的进度 |
 | `wow.subscription.parked.aggregates` | Gauge | 订阅停放的聚合数 |
 | `wow.subscription.paused.partitions` | Gauge | 订阅因系统性故障暂停的分区数 |
 | `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |

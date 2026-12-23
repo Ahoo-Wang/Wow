@@ -186,6 +186,7 @@ export interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;
@@ -832,7 +833,6 @@ export interface CrossDatasetDrillResult {
     readonly conditions: FilterLeaf[];
     // (undocumented)
     readonly matched: readonly CrossDatasetDrillMatch[];
-    // (undocumented)
     readonly unmatched: readonly string[];
 }
 

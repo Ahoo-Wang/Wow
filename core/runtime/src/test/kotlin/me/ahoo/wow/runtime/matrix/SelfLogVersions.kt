@@ -179,7 +179,7 @@ internal object SelfLogVersions {
             SelfLogRow.RENAME_SIMPLE, SelfLogRow.RENAME_FULL -> newerRenamed(recorder)
             SelfLogRow.REVISION -> newerRevision(recorder)
             SelfLogRow.RENAME_AND_REVISION -> newerRenameAndRevision(recorder)
-            SelfLogRow.OPTIONAL_PROPERTY -> newerOptionalProperty(recorder)
+            SelfLogRow.OPTIONAL_PROPERTY, SelfLogRow.OPTIONAL_PROPERTY_SOURCED -> newerOptionalProperty(row, recorder)
             SelfLogRow.SENSITIVE_ADDED -> newerSensitiveAdded(recorder)
             SelfLogRow.RETIRED -> retired(ITEM_ADDED)
             SelfLogRow.EVENT_ADDED -> newerEventAdded(recorder)
@@ -220,13 +220,14 @@ internal object SelfLogVersions {
         alias<SelfLogEvent.ItemPutSku>(ITEM_ADDED)
     }
 
-    private fun AggregateModelBuilder<SelfLogCart>.newerOptionalProperty(recorder: Recorder) {
+    private fun AggregateModelBuilder<SelfLogCart>.newerOptionalProperty(row: SelfLogRow, recorder: Recorder) {
         decide<SelfLogAdd>(Creation.ALLOWED) { _, body ->
             Decision.events(SelfLogEvent.ItemAddedNoted(body.n, NOTE))
         }
         evolve<SelfLogEvent.ItemAddedNoted>(ITEM_ADDED) {
             recorder.evolved += it
-            items += "item:${it.n}"
+            val sourced = it.note.takeIf { row == SelfLogRow.OPTIONAL_PROPERTY_SOURCED }
+            items += listOfNotNull("item:${it.n}", sourced).joinToString(":")
         }
     }
 
@@ -263,11 +264,17 @@ internal object SelfLogVersions {
         else -> SelfLogAdd(n)
     }
 
-    /** The item string expected in state after N+1 commits [n1Command] for [row] with [n]. */
+    /** The item string expected in N's state after N+1 commits [n1Command] for [row] with [n]. */
     fun n1Item(row: SelfLogRow, n: Int): String = when (row) {
         SelfLogRow.RETIRED -> "mark:$n"
         SelfLogRow.EVENT_ADDED -> "coupon:$n:$COUPON"
         else -> "item:$n"
+    }
+
+    /** The item string expected in N+1's own state after it commits [n1Command] for [row] with [n]. */
+    fun n1OwnItem(row: SelfLogRow, n: Int): String = when (row) {
+        SelfLogRow.OPTIONAL_PROPERTY_SOURCED -> "item:$n:$NOTE"
+        else -> n1Item(row, n)
     }
 
     /** The event class and values N+1 is promised when decoding N's `ItemAdded(n)` from the log; null when retired. */
@@ -275,7 +282,7 @@ internal object SelfLogVersions {
         SelfLogRow.RENAME_SIMPLE, SelfLogRow.RENAME_FULL -> SelfLogEvent.ItemPut(n)
         SelfLogRow.REVISION -> SelfLogEvent.ItemAddedSku(n, UPGRADED)
         SelfLogRow.RENAME_AND_REVISION -> SelfLogEvent.ItemPutSku(n, UPGRADED)
-        SelfLogRow.OPTIONAL_PROPERTY -> SelfLogEvent.ItemAddedNoted(n, null)
+        SelfLogRow.OPTIONAL_PROPERTY, SelfLogRow.OPTIONAL_PROPERTY_SOURCED -> SelfLogEvent.ItemAddedNoted(n, null)
         SelfLogRow.SENSITIVE_ADDED -> SelfLogEvent.ItemAddedCard(n, null)
         SelfLogRow.RETIRED -> null
         SelfLogRow.EVENT_ADDED, SelfLogRow.STATE_SCHEMA, SelfLogRow.STATE_SCHEMA_REVISION -> SelfLogEvent.ItemAdded(n)
@@ -283,8 +290,11 @@ internal object SelfLogVersions {
 
     /** The event class and values N is promised when decoding N+1's commit for readable rows; null when unreadable. */
     fun nEventOfN1(row: SelfLogRow, n: Int): SelfLogEvent? = when (row) {
-        SelfLogRow.OPTIONAL_PROPERTY, SelfLogRow.STATE_SCHEMA, SelfLogRow.STATE_SCHEMA_REVISION ->
-            SelfLogEvent.ItemAdded(n)
+        SelfLogRow.OPTIONAL_PROPERTY,
+        SelfLogRow.OPTIONAL_PROPERTY_SOURCED,
+        SelfLogRow.STATE_SCHEMA,
+        SelfLogRow.STATE_SCHEMA_REVISION,
+        -> SelfLogEvent.ItemAdded(n)
 
         SelfLogRow.RETIRED -> SelfLogEvent.Marked(n)
         else -> null
@@ -296,8 +306,12 @@ internal object SelfLogVersions {
         SelfLogRow.RENAME_AND_REVISION -> ITEM_PUT to 2
         SelfLogRow.REVISION, SelfLogRow.SENSITIVE_ADDED -> ITEM_ADDED to 2
         SelfLogRow.EVENT_ADDED -> COUPON_APPLIED to 1
-        SelfLogRow.OPTIONAL_PROPERTY, SelfLogRow.RETIRED, SelfLogRow.STATE_SCHEMA, SelfLogRow.STATE_SCHEMA_REVISION ->
-            null
+        SelfLogRow.OPTIONAL_PROPERTY,
+        SelfLogRow.OPTIONAL_PROPERTY_SOURCED,
+        SelfLogRow.RETIRED,
+        SelfLogRow.STATE_SCHEMA,
+        SelfLogRow.STATE_SCHEMA_REVISION,
+        -> null
     }
 
     private fun eventClassesOf(row: SelfLogRow, version: Version): List<Class<out SelfLogEvent>> = when {
@@ -312,7 +326,7 @@ internal object SelfLogVersions {
             SelfLogRow.RENAME_AND_REVISION ->
                 listOf(SelfLogEvent.ItemPutSku::class.java, SelfLogEvent.Marked::class.java)
 
-            SelfLogRow.OPTIONAL_PROPERTY ->
+            SelfLogRow.OPTIONAL_PROPERTY, SelfLogRow.OPTIONAL_PROPERTY_SOURCED ->
                 listOf(SelfLogEvent.ItemAddedNoted::class.java, SelfLogEvent.Marked::class.java)
 
             SelfLogRow.SENSITIVE_ADDED ->

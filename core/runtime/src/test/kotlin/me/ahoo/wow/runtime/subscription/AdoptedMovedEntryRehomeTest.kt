@@ -180,18 +180,36 @@ class AdoptedMovedEntryRehomeTest {
                 ),
             )
 
-            eventually(BOUND) { ledger.parked(sharedId, moved)?.partition == 1 }
+            // A scan re-homed it, then told partition 1's worker, then scheduled it: the ledger shows the entry in its
+            // new partition before the worker holds the aggregate, and only the schedule says that it does (#10534).
+            eventually(BOUND) { ledger.parked(sharedId, moved)?.nextAttemptAt != null }
             ledger.parked(memberId, moved).assert().isNull()
             val rehomed = ledger.parked(sharedId, moved)!!
+            rehomed.partition.assert().isEqualTo(1)
             rehomed.skipOnly.assert().isTrue()
             rehomed.fromPosition.assert().isNull()
             rehomed.reason.assert().contains("partition 0 from offset 11", "partition 1")
 
-            // Partition 1's worker was notified via parkedExternally and holds back `moved`'s later records.
+            // Partition 1's worker holds back `moved`'s later records.
             publishReceipt(moved, "c-later")
             publishReceipt(other, "c-other")
             eventually(BOUND) { "${other.id}:c-other" in handled }
             handled.assert().containsExactly("${other.id}:c-other")
+        }
+
+    @Test
+    fun `a retry of an entry parked in the partition its key left answers at once that it can only be skipped`(): Unit =
+        runBlocking {
+            val moved = orderIn(1)
+            val rt = runtime()
+            rt.start(setOf(0, 1))
+            // A node that read the topic before it grew parks after this run's listing, in partition 0, at its first
+            // offset; partition 1, where the key maps to now, holds nothing to read up to it.
+            publishReceipt(orderIn(0), "c-0")
+            ledger.park(ParkedAggregate(sharedId, moved, 0, 1, "failed", clock.millis(), fromPosition = 0L))
+
+            rt.retry(SHARED, moved).assert().isEqualTo(RetryOutcome.PARKED)
+            ledger.parked(sharedId, moved)!!.skipOnly.assert().isTrue()
         }
 
     @Test

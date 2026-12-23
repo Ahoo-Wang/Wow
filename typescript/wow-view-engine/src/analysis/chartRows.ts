@@ -23,7 +23,7 @@ import {
   SortDirections,
 } from '../model/index.js';
 import { measuredNumber } from '../model/values.js';
-import { isAdditiveMetric } from './additive.js';
+import { answersForNone, recordCounts } from './recordCounts.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -145,12 +145,14 @@ export type RowReader = (row: RecordData, alias: string) => Measured;
 /**
  * The nulls the projection wrote itself, by the row it wrote them in: the
  * aliases of a metric out of the question's dates (`withoutOutOfReach`) and
- * of a sum of several currencies (`settleRow`). Nothing measured those; the
- * mark is what keeps one from reading as the null the source answers for a
- * bucket with no records (`answeredEmpty`). By identity, as the card's
- * `FILLED` is: the rows are the projection's own objects from the moment it
- * writes the null to every shaper, and a copy made past them reads as a row
- * the source answered — a known 0 where nothing was measured.
+ * of a sum of several currencies (`settleRow`). Nothing measured those. A
+ * sum out of the question's dates read no records, so the source answers it
+ * as it does a bucket with none, count and all, and the mark is what keeps
+ * it from reading as that known 0 (`answeredEmpty`). Of both it tells which
+ * lines the source computed over them (`deriveLines`). By identity, as the
+ * card's `FILLED` is: the rows are the projection's own objects from the
+ * moment it writes the null to every shaper, and a copy made past them reads
+ * as a row the source answered — a known 0 where nothing was measured.
  *
  * Two sites shape a chart from those rows, and both rely on that identity:
  * `projectAnalysis`'s own `shapeChart` over the rows it kept, and
@@ -194,20 +196,19 @@ export function projectedNull(row: RecordData, alias: string): boolean {
 }
 
 /**
- * Whether the source answered `row[alias]` for a bucket it cut with no
- * records — so a metric that adds is a known 0 there. Only where it says
- * what it answers over no records (`EmptyAggregationValues`: counts 0,
- * value metrics null), in two places. A group it filled itself (`dense`,
- * a date histogram or a date part, which stands alone): it answers an
- * empty bucket so. An ungrouped question: Wow always answers its one
- * summary row, and over no records it answers it so (the core's
- * `QueryBackend.aggregate`, and `summarise` of `/testing`). A sum over
- * records that are there is at least 0 on Mongo and Elasticsearch, never
- * null. So a null there is known empty when the metric adds, and the
- * projection did not write it (`withProjectedNulls`): a sum out of the
- * question's dates or of several currencies is a bucket with records
- * nobody measured. What does not add — an average, a derived metric — has
- * no number over no records.
+ * Whether the source answered `row[alias]` over no records, so that a sum
+ * is a known 0 there: a `null`, and the count of the records it read
+ * (`recordCounts`) is 0. Only where the source answers for no records at all
+ * (`answersForNone`), with counts 0 and value metrics null
+ * (`EmptyAggregationValues`).
+ *
+ * A `null` alone does not say it: MongoDB and Elasticsearch answer one for
+ * records that are there and hold no value, and there the sum is no number
+ * (#10469). So is one without a count beside it — a source that offers none,
+ * a question at a limit of its source (`askedBeside`) — and one the
+ * projection wrote itself (`withProjectedNulls`): a sum out of the question's
+ * dates or of several currencies. What does not add — an average, a derived
+ * metric — has no number over no records.
  *
  * The one reading of such a bucket: the cartesian projection, the card's
  * trend, its headline and its summed whole, and every family on
@@ -217,17 +218,17 @@ export function projectedNull(row: RecordData, alias: string): boolean {
 export function answeredEmpty(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
 ): (row: RecordData, alias: string) => boolean {
-  const summary = config.groups.length === 0;
-  if (
-    !summary &&
-    !config.groups.some(group => 'dense' in group && group.dense === true)
-  )
-    return () => false;
-  const adds = new Set(
-    config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
-  );
-  return (row, alias) =>
-    row[alias] === null && adds.has(alias) && !projectedNull(row, alias);
+  if (!answersForNone(config.groups)) return () => false;
+  const counts = recordCounts(config).of;
+  return (row, alias) => {
+    const count = counts.get(alias);
+    return (
+      count !== undefined &&
+      row[count] === 0 &&
+      row[alias] === null &&
+      !projectedNull(row, alias)
+    );
+  };
 }
 
 /**
@@ -246,7 +247,7 @@ export function rowReader(
 
 /**
  * How the totals row is read: the ungrouped question's own summary row,
- * so an additive metric it answered null over no records is its known 0
+ * so a sum it answered null over no records is its known 0
  * (`answeredEmpty`), as on the rows of a question with no groups.
  */
 export function wholeReader(
@@ -290,8 +291,8 @@ export function analysisCellValue(row: RecordData, alias: string): unknown {
 
 /**
  * `row` without `aliases`, with the nulls the projection wrote in it still
- * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum of
- * several currencies as a bucket the source answered empty.
+ * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum out
+ * of the question's dates as a bucket the source answered empty.
  */
 export function withoutAliases(
   row: RecordData,

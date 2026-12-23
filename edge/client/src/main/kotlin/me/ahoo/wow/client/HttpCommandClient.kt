@@ -27,6 +27,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.client.hopPastCommit
 import me.ahoo.wow.api.client.sendable
 import me.ahoo.wow.api.client.targetTenantOf
 import me.ahoo.wow.api.client.typeOf
@@ -34,8 +35,8 @@ import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.RetryAdvice
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
@@ -45,6 +46,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -72,7 +74,8 @@ import kotlin.time.Duration.Companion.seconds
  *   where it lands, the aggregate's owner, space, access policy and authorizer, and its public port's refusals (#7509,
  *   #7692); a caller that is this client's own service identity sends the service's own call instead, which the peer
  *   trusts as a saga's; the peer answers once the command is committed, so [send], [wait] and [stream] answer that
- *   one result, whatever the request's wait plan;
+ *   one result, and a wait plan past the commit ([hopPastCommit]) is refused before the command is sent,
+ *   `wow.wait.invalid`: [wait] throws the rejection, [stream] emits it;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
  *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop; a
  *   command a decide function sends with no request id of its own is refused before it is sent, since the id derived
@@ -138,7 +141,7 @@ internal class HttpCommandClient(
         }
     }
 
-    /** The answer to [peer], or the refusal of its id, as its target would answer it, with nothing sent. */
+    /** The answer to [peer], or its refusal ([Sent.refused]), as its target would answer it, with nothing sent. */
     private suspend fun exchange(peer: Sent): Answer<ByteArray> = peer.refused?.let { refused ->
         val error = refused.error!!
         Answer.Problem(PeerProblem(HttpTransport.BAD_REQUEST, error.code, error.message, refused, RetryAdvice.NONE, null))
@@ -210,20 +213,17 @@ internal class HttpCommandClient(
 
     /**
      * The result [answer] holds when it succeeded; else the exception that says why it did not. A status this client
-     * does not know, a newer peer's, is not known to have succeeded: a problem that says the peer is newer, not
-     * retried, since sending again does not teach this client the status.
+     * does not know, a newer peer's, is known neither to have succeeded nor to have failed: whether the command
+     * committed is unknown (`wow.command.unknown`), and it may be sent again with its request id alone (#10379).
      */
     private fun settled(peer: Sent, answer: Answer<ByteArray>): CommandResult = when (answer) {
         is Answer.Ok -> decode(peer.what, answer.value).also { result ->
             when (result.status) {
                 CommandResult.Status.REJECTED -> throw CommandRejectedException(result)
-                CommandResult.Status.UNKNOWN -> throw WowProblemException(
-                    FrameworkCodes.COMMAND_FAILED,
-                    NEWER_PEER_STATUS,
-                    RetryAdvice.NONE,
-                    null,
-                    "${peer.what} was answered with a status this client does not know: the peer is newer than " +
-                        "this client, so upgrade it.",
+                CommandResult.Status.UNKNOWN -> throw FrameworkErrors.problemOf(
+                    FrameworkCodes.COMMAND_UNKNOWN,
+                    "${peer.what} was answered with a status this client does not know, so whether it committed is " +
+                        "unknown: the peer is newer than this client, so upgrade it.",
                     result,
                 )
                 else -> Unit
@@ -236,7 +236,7 @@ internal class HttpCommandClient(
     private class Sent(
         val http: PeerRequest,
         val what: String,
-        /** The refusal of the command's id, which no path carries; null when it is sent. */
+        /** The refusal of the command's id, which no path carries, or of its wait plan; null when it is sent. */
         val refused: CommandResult? = null,
     )
 
@@ -279,19 +279,46 @@ internal class HttpCommandClient(
             // longer, whatever the transport's timeout. wow.peer.timeout bounds what has no wait.
             timeout = plan?.timeout?.let { it + RESPONSE_GRACE },
         )
-        val refused = id?.takeIf { byId }?.let(HttpTransport::unsendable)?.let { refusal ->
-            val ref = type.ref(targetTenant ?: caller.tenantId, id)
-            val commandId = ids.next()
-            HttpTransport.refusedCommand(
-                commandId,
-                requestId ?: commandId,
-                ref,
-                nameOf(command),
-                refusal,
-                System.currentTimeMillis()
-            )
-        }
+        val refused = refusalOf(type, id?.takeIf { byId }, plan)
+            ?.let { refusedOf(request, type, targetTenant ?: caller.tenantId, requestId, it) }
         return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}", refused)
+    }
+
+    /** The answer to [request], whose request id is [requestId] when it has one, refused for [refusal] with nothing sent. */
+    private fun refusedOf(
+        request: CommandRequest<*>,
+        type: AggregateType,
+        tenant: String,
+        requestId: String?,
+        refusal: ErrorInfo,
+    ): CommandResult {
+        val commandId = ids.next()
+        return HttpTransport.refusedCommand(
+            commandId,
+            requestId ?: commandId,
+            request.aggregateId?.let { type.ref(tenant, it) } ?: type.unassigned(tenant),
+            nameOf(request.command),
+            refusal.message,
+            System.currentTimeMillis(),
+            refusal.code,
+        )
+    }
+
+    /**
+     * Why a command of [type] waiting with [plan], whose path names its aggregate [pathId], is refused before it is
+     * sent; null when it is sent: for an id no path carries, first, as its target decides them; else, in service mode,
+     * for a plan past the commit, where the internal port answers whatever the plan.
+     */
+    private fun refusalOf(type: AggregateType, pathId: String?, plan: WaitPlan?): ErrorInfo? {
+        pathId?.let(HttpTransport::unsendable)?.let { return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
+        if (transport.mode !is ClientMode.Service) return null
+        val hop = hopPastCommit(type, plan) ?: return null
+        return ErrorInfo(
+            FrameworkCodes.WAIT_INVALID,
+            "A command of $type goes to the internal port of the service that serves it, which answers at its " +
+                "COMMITTED; hop $hop is not followed. Wait for COMMITTED, then read state(id, minVersion) with the " +
+                "version of its result.",
+        )
     }
 
     /**
@@ -456,9 +483,6 @@ internal class HttpCommandClient(
 
         /** What a response may take beyond its wait's timeout, which the peer answers at (504). */
         val RESPONSE_GRACE = 5.seconds
-
-        /** The status of the problem of a result whose status this client does not know: a bad gateway, as a call's. */
-        private const val NEWER_PEER_STATUS = 502
 
         /**
          * The result [body] holds, the answer to [what]. An answer that holds none, or holds one of a format this

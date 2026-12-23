@@ -122,6 +122,8 @@ export interface BuiltExport {
   readonly scopeFilters: readonly string[];
   readonly filename: string;
   readonly columns: readonly ExportCsvColumn[];
+  /** The file's first line: the columns, a currency's beside its amount. */
+  readonly header: readonly string[];
   readonly rows: readonly Record<string, unknown>[];
   readonly csv: string;
   readonly truncated: boolean;

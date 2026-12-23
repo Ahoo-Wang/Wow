@@ -53,8 +53,12 @@ internal fun ElasticsearchSortCompiler.compileCursor(sort: List<Sort>, schema: Q
         schema
     ).let { compileCursor(it.query.sort, it) }
 
-internal fun ElasticsearchProjectionCompiler.compile(projection: Projection, schema: QueryModelSchema): SourceFilter =
-    QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, projection), schema).let { compile(it.query.projection, it) }
+internal fun ElasticsearchProjectionCompiler.compile(
+    projection: Projection,
+    payload: String,
+    schema: QueryModelSchema,
+): SourceFilter? = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, projection), schema)
+    .let { compile(it.query.projection, payload, it) }
 
 /** The settings of one index, declaring [maxResultWindow] as `index.max_result_window` unless it is `null`. */
 internal fun indexSettingsResponse(maxResultWindow: Int? = null): GetIndicesSettingsResponse =

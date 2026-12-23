@@ -158,7 +158,8 @@ internal class SchemaIntrospector(
         val overrides = SchemaOverrides(declaredOverrides, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
         val marks = WriteOnlyMarks()
-        val generator = generator(queryKeywords, overrides, anyGetters, marks, declaredOverrides.keys)
+        val leftOut = UnwrappedMembers.leftOutOf(responses, states + events + commands + requests, models)
+        val generator = generator(queryKeywords, overrides, anyGetters, marks, leftOut, declaredOverrides.keys)
         val generated = generated(generator, types, overrides, fragment.defs.keys)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
         anyGetters.requireUnsensitive { key, type ->
@@ -435,6 +436,7 @@ internal class SchemaIntrospector(
         overrides: SchemaOverrides,
         anyGetters: AnyGetterValues,
         marks: WriteOnlyMarks,
+        leftOut: Set<String>,
         declaredOverrides: Set<String>,
     ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
@@ -454,6 +456,7 @@ internal class SchemaIntrospector(
         val names = JacksonNames(
             anyGetters,
             marks,
+            leftOut,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )

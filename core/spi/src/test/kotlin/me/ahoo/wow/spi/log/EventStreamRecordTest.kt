@@ -69,19 +69,18 @@ class EventStreamRecordTest {
     }
 
     @Test
-    fun `reserved key values and encoded transport bytes do not appear in text representations (#8125)`() {
-        val secretEmail = "alice.secret@example.com"
-        val secretOld = "old.secret@example.com"
-        val reserved = ReservationKey.of("email", secretEmail)
-        val released = ReservationKey.of("email", secretOld, system = true)
-        val scope = ReservationScope.of(ref, reserved)
-        val reservation = Reservation.of(scope, secretEmail, ref, expiresAt = null, version = 1)
+    fun `a reserved key's digest and the transport's content do not appear in text representations (#8125)`() {
+        val scope = ReservationScope.of(ref.type, ref.tenantId, "email")
+        val reserved = ReservationKey.of("email", scope.digestOf("alice.secret@example.com"))
+        val released = ReservationKey.of("email", scope.digestOf("old.secret@example.com"), system = true)
+        val reservation = Reservation.of(scope, reserved.digest, ref, expiresAt = null, version = 1)
         val taken = ConfirmOutcome.Taken.of(reservation)
-        val transport = Transport.of(reservations = listOf(reserved), releases = listOf(released))
-        val encoded = TransportCodec.encode(transport)
-        val entry = LogEntry.of(LogPosition(0, 1L), stream(null), encoded)
+        val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released))
+        val changing = stream(null).copyWith(keyChanges = changes)
+        val encoded = TransportCodec.encode(Transport.of(trace = mapOf("traceparent" to "00-secret-01")))
+        val entry = LogEntry.of(LogPosition(0, 1L), changing, encoded)
         val entryNoTransport = LogEntry.of(LogPosition(0, 1L), stream(null), null)
-        val append = Append.of(stream(null), encoded)
+        val append = Append.of(changing, encoded)
         val appendNoTransport = Append.of(stream(null), null)
 
         listOf(
@@ -89,15 +88,21 @@ class EventStreamRecordTest {
             released.toString(),
             reservation.toString(),
             taken.toString(),
-            transport.toString(),
         ).forEach { text ->
-            text.assert().contains("email").doesNotContain(secretEmail).doesNotContain(secretOld)
+            text.assert().contains("email").doesNotContain(reserved.digest).doesNotContain(released.digest)
+        }
+        listOf(changes.toString(), changing.toString()).forEach { text ->
+            text.assert()
+                .contains("${changes.text.length} characters")
+                .doesNotContain(reserved.digest)
+                .doesNotContain(released.digest)
         }
         listOf(entry.toString(), append.toString()).forEach { text ->
             text.assert()
                 .contains("${encoded.size} bytes")
-                .doesNotContain(secretEmail)
-                .doesNotContain(secretOld)
+                .doesNotContain(reserved.digest)
+                .doesNotContain(released.digest)
+                .doesNotContain("00-secret-01")
         }
         entryNoTransport.toString().assert().contains("transport=null")
         appendNoTransport.toString().assert().contains("transport=null")

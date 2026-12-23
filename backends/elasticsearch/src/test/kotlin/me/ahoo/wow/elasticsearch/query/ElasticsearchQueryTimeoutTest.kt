@@ -73,7 +73,7 @@ import java.util.concurrent.TimeoutException
 internal class ElasticsearchQueryTimeoutTest {
     private val documents = object : ElasticsearchQueryDocuments {
         override val tieBreakers = listOf("aggregateId")
-        override val storeFields = emptyList<String>()
+        override val payload = "state"
         override fun record(source: ObjectNode): ObjectNode = source
     }
 

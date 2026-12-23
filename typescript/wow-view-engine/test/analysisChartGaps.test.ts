@@ -35,6 +35,7 @@ import {
   HavingExpressionType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
+import { overNoRecords } from './fixtures/analysis.js';
 
 /**
  * What the chart projection puts where the rows have nothing: a group of no
@@ -508,8 +509,8 @@ describe('shapeChart', () => {
 
     /**
      * A histogram Wow filled itself (`dense`) answers an empty bucket the
-     * way `EmptyAggregationValues` does: counts 0, value metrics null. That
-     * bucket is known to have had no records, so a sum over it is 0 as a
+     * way `EmptyAggregationValues` does: counts 0, value metrics null. The
+     * count asked beside a sum says that it read no records, so it is 0 as a
      * count is (Q14: 0 only where it is known) — filled and said so, which
      * also keeps a running total going through it. A metric that does not
      * add is still no number there (retail scenes, scenarios.md 6.4 item 9).
@@ -518,7 +519,7 @@ describe('shapeChart', () => {
       const dense = daily({ dense: true });
       const answered: RecordData[] = [
         { day: day(1), orders: 1, total: 10, average: 10 },
-        { day: day(2), orders: 0, total: null, average: null },
+        overNoRecords({ day: day(2), orders: 0, average: null }, 'total'),
         { day: day(3), orders: 3, total: 30, average: 10 },
       ];
 

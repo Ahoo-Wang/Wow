@@ -476,7 +476,9 @@ class PostgresDatasetSchemaAndBackendTest {
                     every { getObject("p_uuid") } returns uuid
                     every { getObject("p_int") } returns 7
                     every { getObject("p_dbl") } returns 3.25
-                    every { getObject("p_flt") } returns 1.25f
+                    every { getObject("p_flt") } returns 0.1f
+                    every { getObject("p_nan") } returns Double.NaN
+                    every { getObject("p_inf") } returns Float.POSITIVE_INFINITY
                     every { getObject("p_bad") } returns Any()
                 }
                 readColumn(nullRs, PostgresDatasetColumn("day", "date", NULLABLE)).isNull.assert().isTrue()
@@ -494,8 +496,12 @@ class PostgresDatasetSchemaAndBackendTest {
                 readPosition(nullRs, "p_uuid", textCol).assert().isEqualTo(uuid.toString())
                 readPosition(nullRs, "p_int", textCol).assert().isEqualTo(BigDecimal.valueOf(7L))
                 readPosition(nullRs, "p_dbl", textCol).assert().isEqualTo(BigDecimal.valueOf(3.25))
-                readPosition(nullRs, "p_flt", textCol).assert().isEqualTo(BigDecimal("1.25"))
+                readPosition(nullRs, "p_flt", textCol).assert().isEqualTo(BigDecimal("0.10000000149011612"))
                 assertThrows<QueryExecutionException> { readPosition(nullRs, "p_bad", textCol) }
+                listOf("p_nan", "p_inf").forEach { alias ->
+                    assertThrows<QueryExecutionException> { readPosition(nullRs, alias, textCol) }
+                        .message.assert().isEqualTo("Query result [k] must be finite.")
+                }
             }
             Unit
         }

@@ -36,7 +36,10 @@ internal class MigrationPlan(
     val manifest: Manifest,
     /** The fixed tenants of `migrate-data.json`'s `tenants`, by the name of their type ([MigrationConfig.tenants]). */
     tenants: Map<String, String> = emptyMap(),
-    /** Whether the target keeps a text holding U+0000, and one of any length in an index ([keepsNul]). */
+    /**
+     * Whether the target is MongoDB ([keepsNul]): it keeps a text holding U+0000, and one of any length in an index,
+     * and no event payload but an object. PostgreSQL is the other way round.
+     */
     val keepsNul: Boolean = true,
 ) {
     /**

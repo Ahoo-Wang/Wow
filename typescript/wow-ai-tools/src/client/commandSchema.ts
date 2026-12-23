@@ -76,7 +76,7 @@ export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
     body: {
       type: 'object',
       description:
-        'Command payload validated against Manifest $defs; pass exact int64/bigint/decimal values as strings.',
+        'Command payload validated against Manifest $defs. Pass the digits of every int64/bigint/decimal value, or integer without a format where no text may stand too, as a string ("19.90"), as you read them: a JSON number there is refused unless it is a whole number up to 9007199254740991, and one rounded to a whole number before it came here cannot be told.',
     },
     expectedVersion: {
       type: 'integer',

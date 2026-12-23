@@ -10,20 +10,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { MetricCondition } from '../../analysis/index.js';
-import type { MessageFormatters } from './MessagesProvider.js';
 
-/** A metric's title and, after a 「·」, the condition it counts under. */
-export function conditionedTitle(
-  metric: string,
-  condition: Pick<MetricCondition, 'value'> | undefined,
-  messages: MessageFormatters,
-): string {
-  if (condition === undefined) return metric;
-  return condition.value === undefined
-    ? messages.label('label.analysis.metric-conditioned', { metric })
-    : messages.label('label.analysis.metric-where', {
-        metric,
-        value: condition.value,
-      });
+package me.ahoo.wow.manifest.tools;
+
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/** A state whose final field holds a collection Wow's JSON does not show, which the build cannot tell is filled. */
+public class JavaHiddenSet {
+    private final Set<String> refunded = new LinkedHashSet<>();
+
+    public String id = "i";
+
+    public void refund(String line) {
+        refunded.add(line);
+    }
+
+    public Set<String> refundedOf() {
+        return Set.copyOf(refunded);
+    }
 }

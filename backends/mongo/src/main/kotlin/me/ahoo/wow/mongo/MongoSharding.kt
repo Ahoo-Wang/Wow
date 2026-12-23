@@ -104,11 +104,11 @@ internal object MongoShards {
     fun checkSnapshots(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, SNAPSHOT_INDEX)
 
     /**
-     * Shards the reservation collection [collection] by tenant, then the key's hash, as the snapshots
+     * Shards the reservation collection [collection] by tenant, then the hash of the key's digest, as the snapshots
      * are: every write names both, with the `_id` they derive from, so it routes to the one shard the key lives on.
      */
     fun shardReservations(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
-        shard(client, database, collection, Document(TENANT_ID, 1).append(KEY, HASHED), RESERVATION_INDEX)
+        shard(client, database, collection, Document(TENANT_ID, 1).append(KEY_DIGEST, HASHED), RESERVATION_INDEX)
 
     /** Checks the `shard_key` index of a reservation collection when the collection and index exist. */
     fun checkReservations(database: MongoDatabase, collection: MongoCollection<Document>) =
@@ -191,7 +191,7 @@ internal object MongoShards {
     private const val PARTITION = "partition"
     private const val TENANT_ID = "tenant_id"
     private const val AGGREGATE_ID = "aggregate_id"
-    private const val KEY = "key"
+    private const val KEY_DIGEST = "key_digest"
     private const val REQUEST_ID = "request_id"
     private const val HASHED = "hashed"
     private const val ADMIN = "admin"
@@ -208,7 +208,7 @@ internal object MongoShards {
         IndexOptions().name(SHARD_KEY),
     )
     private val RESERVATION_INDEX = MongoIndexDefinition(
-        Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(KEY)),
+        Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(KEY_DIGEST)),
         IndexOptions().name(SHARD_KEY),
     )
     private val CLAIM_INDEX = MongoIndexDefinition(

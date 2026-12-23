@@ -23,7 +23,6 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -68,16 +67,14 @@ class EnvelopeCodecTest {
         causation = Causation("root", "shop.cart/t1/alice@3"),
         headers = mapOf("app" to "web"),
         operator = Operator("alice", "t0", actedElsewhere = true),
-        transport = Transport(wait, listOf(ReservationKey("email", "a@b")), mapOf("traceparent" to "00-1-2-01")),
+        transport = Transport(wait, mapOf("traceparent" to "00-1-2-01")),
     )
 
     @Test
     fun `a state event should keep its facts, state and numbers through the wire`() {
         val record = record()
         val read = EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record)))
-        read.assert().isEqualTo(
-            record.copyWith(transport = Transport(wait, trace = mapOf("traceparent" to "00-1-2-01")))
-        )
+        read.assert().isEqualTo(record)
         read.id.assert().isEqualTo("shop.order/t1/o-1@2")
         val state = WowJson.mapper.writeValueAsString(read.state!!.state)
         ExactJson.of(state).assert().isEqualTo(ExactJson.of(ExactJson.NUMBERS))
@@ -359,8 +356,7 @@ class EnvelopeCodecTest {
     fun `a record of a commit whose events were all retired should hold none, and read back so`() {
         val retired = record().copyWith(events = emptyList())
         val read = EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(retired)))
-        // The transport's reservations stay in the context: the envelope carries the rest of it.
-        read.copyWith(transport = retired.transport).assert().isEqualTo(retired)
+        read.assert().isEqualTo(retired)
         tree(String(EnvelopeCodec.message(retired).value))["payload"]["events"].size().assert().isZero()
     }
 

@@ -117,9 +117,13 @@ interface DecideScope {
      *
      * The reservation is pending, with an expiry, until the events are appended; then it is confirmed. When they are
      * surely not appended this attempt gives its reservation up, without touching another attempt's of the same
-     * aggregate, and if the process dies first it expires. A key the aggregate already holds confirmed
-     * stays held whatever this attempt does. A rename reserves the new key and [release]s the old one in one
-     * decision.
+     * aggregate, and if the process dies first it expires. A key the aggregate already holds stays held, whether this
+     * attempt commits or not. A rename reserves the new key and [release]s the old one in one decision; when the two
+     * are one key, the aggregate keeps it.
+     *
+     * [key] itself is stored nowhere: the log and the reservations hold a digest of it alone, as it is often an e-mail
+     * address or a user name and the log is never erased. A key that is empty, or no well-formed text (half of a
+     * surrogate pair), fails the command.
      */
     suspend fun reserve(
         namespace: String,
@@ -133,6 +137,10 @@ interface DecideScope {
      * another aggregate may then reserve it. The release commits with the events: it is recorded with them and
      * applied again after a crash, as a confirmation is; nothing is released when they are not
      * appended, or by a decision that appends no event. A key the aggregate does not hold stays as it is.
+     *
+     * A key this decision [reserve]s as well is not released: one the aggregate held before the decision stays held,
+     * whichever of the two is called first. One this decision itself reserved first, and releases after, is given up,
+     * as if it had never been reserved.
      *
      * Deleting an aggregate releases none of its keys, so a restored aggregate still holds them: its delete command
      * releases the keys it should give up.

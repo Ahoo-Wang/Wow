@@ -32,7 +32,6 @@ import type {
 } from '../runtime/index.js';
 import {
   type MountedDashboardSurface,
-  type SurfaceSwitchResult,
   useDashboard,
   useRegisterMountedSurface,
   useSurfaceHost,
@@ -45,6 +44,7 @@ import { RefreshControl } from './workbench/RefreshControl.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
+import { surfaceViews } from './workbench/surfaceViews.js';
 import { useRoutedNavigate } from './workbench/ViewEngineProvider.js';
 import {
   boardKey,
@@ -514,38 +514,6 @@ function useDashboardWorkbenchToolRegistration({
   const uid = useId();
   const binding = useMemo<MountedDashboardSurface | null>(() => {
     if (!surfaceHost || !board) return null;
-    const switchView = (
-      targetInstanceId: string,
-      options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<SurfaceSwitchResult> => {
-      const target = workbench.list.items.find(
-        item => item.id === targetInstanceId,
-      );
-      if (!target) {
-        return Promise.resolve({
-          ok: false,
-          blockedBy: 'not_found',
-          message: `Dashboard "${targetInstanceId}" was not found in "${definitionId}".`,
-        });
-      }
-      const dirty = board.getSnapshot().dirty;
-      if (dirty && options?.forceDiscardDirty !== true) {
-        return Promise.resolve({
-          ok: false,
-          blockedBy: 'dirty',
-          message: 'Current dashboard has unsaved changes.',
-        });
-      }
-      if (dirty && options?.forceDiscardDirty === true) {
-        board.revert();
-      }
-      workbench.choose(targetInstanceId);
-      return Promise.resolve({
-        ok: true,
-        instanceId: target.id,
-        title: target.title,
-      });
-    };
     const openPanelInWorkbench = onNavigate
       ? (panelId: string): boolean => {
           const panelRt = board.panelRuntime(panelId);
@@ -580,8 +548,7 @@ function useDashboardWorkbenchToolRegistration({
       engine,
       runtime: board,
       ...(wording ? { textWords: wording } : {}),
-      listViews: () => workbench.list.items,
-      switchView,
+      ...surfaceViews(workbench, board, definitionId, 'dashboard'),
       ...(openPanelInWorkbench ? { openPanelInWorkbench } : {}),
     };
   }, [

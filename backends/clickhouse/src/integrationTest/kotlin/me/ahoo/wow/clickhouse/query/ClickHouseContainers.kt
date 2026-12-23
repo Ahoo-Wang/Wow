@@ -57,6 +57,7 @@ object ClickHouseContainers {
             DatasetColumn.Type.STRING -> "String"
             DatasetColumn.Type.INTEGER -> "Int64"
             DatasetColumn.Type.FLOAT -> "Float64"
+            DatasetColumn.Type.FLOAT32 -> "Float32"
             DatasetColumn.Type.DECIMAL -> "Decimal(18, 2)"
             DatasetColumn.Type.BOOLEAN -> "Bool"
             // Microseconds, so a position finer than a millisecond is tested.

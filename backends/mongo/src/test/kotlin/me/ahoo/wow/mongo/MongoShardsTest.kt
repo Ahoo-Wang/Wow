@@ -166,12 +166,12 @@ class MongoShardsTest {
     }
 
     @Test
-    fun `a reservation collection is sharded by tenant and the key's hash, and left to the balancer`() {
+    fun `a reservation collection is sharded by tenant and the hash of the key's digest, and left to the balancer`() {
         MongoShards.shardReservations(client, database, collection)
         index.captured.toBsonDocument().assert()
-            .isEqualTo(BsonDocument("tenant_id", BsonInt32(1)).append("key", BsonString("hashed")))
+            .isEqualTo(BsonDocument("tenant_id", BsonInt32(1)).append("key_digest", BsonString("hashed")))
         commands.single { it.containsKey("shardCollection") }["key"].assert()
-            .isEqualTo(Document("tenant_id", 1).append("key", "hashed"))
+            .isEqualTo(Document("tenant_id", 1).append("key_digest", "hashed"))
         commands.filter { it.containsKey("split") || it.containsKey("moveChunk") }.assert().isEmpty()
     }
 
@@ -267,7 +267,7 @@ class MongoShardsTest {
             .message().contains("its key is")
 
         listedIndexes = listOf(
-            Document("name", MongoShards.SHARD_KEY).append("key", Document("tenant_id", 1).append("key", 1)),
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("tenant_id", 1).append("key_digest", 1)),
         )
         assertThrownBy<IllegalStateException> { MongoShards.checkReservations(database, collection) }
             .message().contains("its key is")

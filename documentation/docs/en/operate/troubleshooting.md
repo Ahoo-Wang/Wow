@@ -40,7 +40,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 - A wait for a later stage (`HANDLED`, a saga's hop, `SNAPSHOT`) waits for subscriptions too. A parked or lagging subscription on the chain makes it time out ([Waiting for Outcomes](../concepts/waits)).
 
 `wow.command.decide-timeout` (504) is another answer: the command's decision ran past `wow.executor.decide-timeout` (2 minutes), a store stopped one of its statements, a query it made ran out of time, or a call it bounded with `withTimeout` did not answer. **Nothing was committed**; the node logs a WARN line naming the command and the cause. Find the call the decide function waits on; an aggregate type whose decisions legitimately run longer raises its own `wow.aggregates.[<context>.<aggregate>].decide-timeout` ([Aggregates](../guide/aggregates)).
-- `wow.command.unknown` (503) means whether the command committed is unknown: a forward to the owner got no answer in time, the command topic did not acknowledge it, or a store did not say how its append ended. A retry with the same request id is safe. A retry of a command that transferred an aggregate under an access policy is answered so every time when the state before the transfer cannot be replayed (more than 10,000 commits, or one that cannot be read): it did commit, but whether its caller may be told cannot be decided. The node's log says which. Read again from a command topic, such a command parks its aggregate under `wow.commands`, and a retry of the entry parks it again: check in the log that the request committed, then skip the entry, which drops nothing.
+- `wow.command.unknown` (503) means whether the command committed is unknown: a forward to the owner got no answer in time, the command topic did not acknowledge it, a store did not say how its append ended, or a newer node or service answered a status this one does not know, as the problem's `detail` then says: finish the upgrade. A retry with the same request id is safe. A retry of a command that transferred an aggregate under an access policy is answered so every time when the state before the transfer cannot be replayed (more than 10,000 commits, or one that cannot be read): it did commit, but whether its caller may be told cannot be decided. The node's log says which. Read again from a command topic, such a command parks its aggregate under `wow.commands`, and a retry of the entry parks it again: check in the log that the request committed, then skip the entry, which drops nothing.
 
 ## Commands are refused
 
@@ -84,6 +84,8 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 ## A subscription falls behind
 
 `wow.subscription.backlog` grows and the subscriptions health component is degraded. The handler is slower than the log grows: a slow external call, writes to a store that needs an index, or a downstream that pushes back (`wow.subscription.throttled.partitions` above zero). Speed up the handler, then add nodes to spread its partitions ([Scaling and Capacity](./scaling#subscriptions)).
+
+A partition its health lists under `failing` is not read at all: the subscription's log says why, and it goes on by itself once a read succeeds. One with a `remedy` waits for you, such as a state view cache that outlived a restore of the log, whose keys have to be deleted ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
 ## A partition has no owner
 

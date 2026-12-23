@@ -112,7 +112,8 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
  * snapshots from the log, not what the readers were built against. A lowered revision breaks. A constraint counts
  * for the readers alone, as no stored snapshot is checked against one. No state change leaves history unreadable: a
  * snapshot is a cache, and one that no longer reads is dropped and the state replayed from the log (#8431), so what
- * the comparison of stored records finds unreadable is breaking here.
+ * the comparison of stored records finds unreadable is breaking here. Only a raised revision has the snapshots written
+ * again, so a field added without one says that they stay without it, where that shows ([snapshotsStay], #10332).
  */
 private fun Changes.compareState(
     path: String,
@@ -120,15 +121,17 @@ private fun Changes.compareState(
     current: AggregateManifest,
     exposure: Exposure
 ) {
+    val old = baseline.snapshot.stateRevision
+    val new = current.snapshot.stateRevision
+    val stay = old == new && baseline.snapshot.enabled && current.snapshot.enabled
     val schemaChanges = schemas.compare(
         "$path.state",
         baseline.state.schema,
         current.state.schema,
         queryRoot = true,
         direction = SchemaDirection.STORED,
+        rewriteRevision = (new + 1).takeIf { stay },
     ).map { if (it.kind == ChangeKind.UNREADABLE) it.copy(kind = ChangeKind.BREAKING) else it }
-    val old = baseline.snapshot.stateRevision
-    val new = current.snapshot.stateRevision
     val readers = exposure.state.joinToString(" and ")
     when {
         new < old -> {
@@ -151,10 +154,12 @@ private fun Changes.compareState(
         }
 
         else -> list += schemaChanges.map {
-            if (it.kind != ChangeKind.BREAKING) {
-                it
-            } else {
-                it.copy(
+            when {
+                it.kind != ChangeKind.BREAKING -> it
+                // It names the state revision to write, for the snapshots: the change is a break at that one too.
+                SNAPSHOTS_STAY in it.description ->
+                    it.copy(description = "${it.description}; the change stays breaking, as $readers read the state")
+                else -> it.copy(
                     description = "${it.description}: $readers read the state, which a new state revision " +
                         "does not change",
                 )
@@ -163,6 +168,17 @@ private fun Changes.compareState(
     }
     readerBreaks("$path.state", baseline.state.schema, current.state.schema, schemaChanges, exposure.state)
 }
+
+/** The mark of [snapshotsStay] in a change, additive or breaking: [BaselineGate] warns of each one it records. */
+internal const val SNAPSHOTS_STAY = "stored snapshots stay without it"
+
+/**
+ * What a state's field leaves behind when it is added without a new state revision, and is never null, required or
+ * computed: for how long, what a query makes of it, and the [stateRevision] to write to have the snapshots written again.
+ */
+internal fun snapshotsStay(stateRevision: Int): String =
+    "$SNAPSHOTS_STAY until their aggregates commit again, and a query takes it as null there: one by its value misses " +
+        "them; write @AggregateRoot(stateRevision = $stateRevision) to have them written again"
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
 internal fun String.isUnder(ancestor: String): Boolean =
