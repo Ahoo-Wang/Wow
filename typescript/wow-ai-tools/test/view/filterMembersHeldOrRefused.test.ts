@@ -241,21 +241,31 @@ async function viewQuery(
   };
 }
 
-async function openAdHoc(place: Place, filter: unknown): Promise<Outcome> {
+/** Members a call gives beside those of the tool, at each level of it. */
+interface Beside {
+  readonly call?: object;
+  readonly spec?: object;
+  readonly owned?: object;
+}
+
+async function openAdHoc(
+  config: object,
+  { call, spec }: Beside = {},
+): Promise<Outcome> {
   const { queries, run } = await setup();
   const out = await run('view_explore', {
     action: 'open_ad_hoc',
     targetDefinitionId: 'orders',
-    adHoc: {
-      kind: 'analysis',
-      config: PLACES[place].config(filter),
-      showInWorkbench: false,
-    },
+    adHoc: { kind: 'analysis', config, showInWorkbench: false, ...spec },
+    ...call,
   });
   return { out, asked: lastOf(queries), changed: false };
 }
 
-async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
+async function addPanel(
+  config: object,
+  { call, spec, owned }: Beside = {},
+): Promise<Outcome> {
   const { engine, registry, queries, run } = await setup();
   const runtime = await engine.open('system:board:main');
   if (runtime.kind !== 'dashboard') throw new Error('expected dashboard');
@@ -274,9 +284,12 @@ async function addPanel(place: Place, filter: unknown): Promise<Outcome> {
       kind: 'view',
       owned: {
         definitionId: 'orders',
-        config: { ...analysisConfig(), ...PLACES[place].config(filter) },
+        config: { ...analysisConfig(), ...config },
+        ...owned,
       },
+      ...spec,
     },
+    ...call,
   });
   const added = lastOf(runtime.getSnapshot().draft.panels) as
     { owned?: { config: AnalysisViewConfig } } | undefined;
@@ -304,8 +317,14 @@ const TOOLS: readonly [
         ? viewQuery('all', { filter })
         : viewQuery('count', { analysis: PLACES[place].config(filter) }),
   ],
-  ['view_explore open_ad_hoc', openAdHoc],
-  ['dashboard_control add_panel', addPanel],
+  [
+    'view_explore open_ad_hoc',
+    (place, filter) => openAdHoc(PLACES[place].config(filter)),
+  ],
+  [
+    'dashboard_control add_panel',
+    (place, filter) => addPanel(PLACES[place].config(filter)),
+  ],
 ];
 
 function expectRefused({ out, asked, changed }: Outcome, member: string) {
@@ -920,6 +939,155 @@ describe('what the refusal of a time zone says to write instead', () => {
     const { out, asked } = await viewQuery('all', { filter });
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(asked?.filter).toEqual(expected);
+  });
+});
+
+describe('a filter given where none is read', () => {
+  const COUNT = { alias: 'orders', type: 'count' };
+  const ANALYSIS_TOOLS: readonly [
+    string,
+    (config: object) => Promise<Outcome>,
+  ][] = [
+    ['view_query', config => viewQuery('count', { analysis: config })],
+    ['view_explore open_ad_hoc', openAdHoc],
+    ['dashboard_control add_panel', addPanel],
+  ];
+
+  describe.each(ANALYSIS_TOOLS)('%s', (_name, ask) => {
+    it.each<[string, object, string, string]>([
+      [
+        'where of a metric',
+        { metrics: [{ ...COUNT, where: PAID }] },
+        'where',
+        'write it as its "filter"',
+      ],
+      [
+        'conditions of a metric',
+        {
+          metrics: [
+            {
+              ...COUNT,
+              conditions: [{ field: 'status', operator: 'eq', value: 'PAID' }],
+            },
+          ],
+        },
+        'conditions',
+        'write it as its "filter"',
+      ],
+      [
+        'filter of a derived metric',
+        {
+          metrics: [
+            COUNT,
+            {
+              alias: 'share',
+              type: 'derived',
+              expression: {
+                type: 'binary',
+                operator: 'divide',
+                left: { type: 'metric', metric: 'orders' },
+                right: { type: 'metric', metric: 'orders' },
+              },
+              filter: PAID,
+            },
+          ],
+        },
+        'filter',
+        'give those the filter',
+      ],
+      [
+        'filter of a group',
+        {
+          groups: [
+            { alias: 'wh', type: 'terms', field: 'warehouse', filter: PAID },
+          ],
+        },
+        'filter',
+        'give the',
+      ],
+      [
+        'where of an element',
+        {
+          elements: [{ path: 'items', where: dsl.eq('items.sku', 'a') }],
+          groups: [],
+          metrics: [COUNT],
+        },
+        'where',
+        'write it as its "filter"',
+      ],
+      ['where of the view', { where: PAID }, 'where', 'give the'],
+      [
+        'where of a metric that keeps no record',
+        { metrics: [{ ...COUNT, where: dsl.matchNone() }] },
+        'where',
+        'write it as its "filter"',
+      ],
+    ])('refuses the %s', async (_n, config, member, belongs) => {
+      const outcome = await ask(config);
+      expectRefused(outcome, member);
+      expect(outcome.out.message).toContain(belongs);
+    });
+
+    it.each([
+      ['null', null],
+      ['an empty list', []],
+      ['an empty object', {}],
+      ['a group of no conditions', { op: 'and', conditions: [] }],
+    ])('passes over a where that is %s', async (_n, where) => {
+      const { out, asked } = await ask({
+        groups: [],
+        metrics: [{ ...COUNT, where }],
+      });
+      expect(out.ok, JSON.stringify(out)).toBe(true);
+      expect(asked?.metrics?.[0].filter).toBeUndefined();
+    });
+  });
+
+  it.each<[string, () => Promise<Outcome>, string]>([
+    [
+      'record of view_query',
+      () => viewQuery('all', { record: { filter: PAID } }),
+      'filter',
+    ],
+    [
+      'a summary of view_query',
+      () =>
+        viewQuery('all', {
+          record: {
+            summaries: [{ field: 'amount', function: 'sum', filter: PAID }],
+          },
+        }),
+      'filter',
+    ],
+    [
+      'analysis of view_query',
+      () => viewQuery('count', { analysis: { filter: PAID } }),
+      'filter',
+    ],
+    [
+      'the call of view_query, by another name',
+      () => viewQuery('all', { where: PAID }),
+      'where',
+    ],
+    [
+      'the call of open_ad_hoc',
+      () => openAdHoc({}, { call: { filter: PAID } }),
+      'filter',
+    ],
+    ['adHoc', () => openAdHoc({}, { spec: { filter: PAID } }), 'filter'],
+    [
+      'the call of add_panel',
+      () => addPanel({}, { call: { filter: PAID } }),
+      'filter',
+    ],
+    ['panelSpec', () => addPanel({}, { spec: { filter: PAID } }), 'filter'],
+    [
+      'panelSpec.owned',
+      () => addPanel({}, { owned: { filter: PAID } }),
+      'filter',
+    ],
+  ])('refuses one in %s', async (_n, ask, member) => {
+    expectRefused(await ask(), member);
   });
 });
 

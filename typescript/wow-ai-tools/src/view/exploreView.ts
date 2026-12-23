@@ -43,6 +43,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
+import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
 import { switchedTitle } from './withheldTitles.js';
 import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
@@ -338,6 +339,15 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
             },
           );
         }
+        const misplaced = misplacedFilterRefusal(
+          "give the view's filter as adHoc.config.filter",
+          [
+            { name: 'the call', given: args },
+            { name: 'adHoc', given: adHoc },
+          ],
+          [{ name: 'adHoc.config', given: adHoc.config, isRead: true }],
+        );
+        if (misplaced) return misplaced;
         const resolvedSurface = deps.registry.resolveSurface(targetId);
         // A surface's scope is not left behind by naming a surface that is
         // not there, or none among several (#9914): asked which, instead.

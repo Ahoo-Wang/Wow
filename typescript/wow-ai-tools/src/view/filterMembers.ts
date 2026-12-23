@@ -141,7 +141,7 @@ function unheld(member: string, on: string, why: string): string {
 }
 
 /** Whether `value` says nothing: absent, or as an editor leaves it unfilled. */
-function isNothing(value: unknown): boolean {
+export function isNothing(value: unknown): boolean {
   const held = isRecordObject(value)
     ? (value.children ?? value.items ?? value)
     : (value ?? '');

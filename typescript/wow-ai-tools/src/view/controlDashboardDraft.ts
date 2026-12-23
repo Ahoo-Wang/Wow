@@ -28,6 +28,7 @@ import {
   validatePanelSpecUrls,
 } from './controlDashboardPanelValidation.js';
 import { dateValueRefusal } from './filterMembers.js';
+import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { isDateField } from './normalizeDateValue.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
@@ -60,6 +61,17 @@ function handlePanelDraftEdit(
     if (!validated.ok) {
       return toolError('invalid_arguments', validated.message);
     }
+    const owned = isRecordObject(spec.owned) ? spec.owned : {};
+    const misplaced = misplacedFilterRefusal(
+      'give the filter of a view the panel owns as panelSpec.owned.config.filter; a saved view (instanceId) keeps its own',
+      [
+        { name: 'the call', given: args },
+        { name: 'panelSpec', given: spec },
+        { name: 'panelSpec.owned', given: owned },
+      ],
+      [{ name: 'panelSpec.owned.config', given: owned.config, isRead: true }],
+    );
+    if (misplaced) return misplaced;
     const read = readOwnedPanel(binding.engine, validated.panel);
     if ('error' in read) return read.error;
     if (

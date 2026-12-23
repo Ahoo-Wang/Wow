@@ -169,20 +169,18 @@ describe('#9913 a strict date bound keeps its meaning', () => {
   });
 
   it.each([
-    [{ type: 'absolute', from: '2026-09-17', timeZone: 'Asia/Shanghai' }],
-    [{ type: 'absolute', from: '2026-09-17', to: '2026-09-17' }],
-  ])('moves the one day %j names, and nothing else of it', value => {
-    const { to, ...named } = { to: undefined, ...value };
-    expect(to === undefined || to === value.from).toBe(true);
+    [
+      { type: 'absolute', from: '2026-09-17', timeZone: 'Asia/Shanghai' },
+      { type: 'absolute', from: '2026-09-18', timeZone: 'Asia/Shanghai' },
+    ],
+    [
+      { type: 'absolute', from: '2026-09-17', to: '2026-09-17' },
+      { type: 'absolute', from: '2026-09-18' },
+    ],
+  ])('moves the one day %j names, and nothing else of it', (value, moved) => {
     expect(leaf('gt', value)).toEqual({
       op: 'and',
-      children: [
-        {
-          field: 'createdAt',
-          operator: 'gte',
-          value: { ...named, from: '2026-09-18' },
-        },
-      ],
+      children: [{ field: 'createdAt', operator: 'gte', value: moved }],
     });
   });
 

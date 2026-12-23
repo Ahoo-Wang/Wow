@@ -21,6 +21,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { filterRefusal } from './filterShape.js';
+import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import {
@@ -264,6 +265,15 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         return filterRefusal(
           'The "filter" is no object, and could not be read. Nothing was changed.',
         );
+      const misplaced = misplacedFilterRefusal(
+        `give the view's filter as the "filter" of the call itself`,
+        [{ name: 'the call', given: args, isRead: true }],
+        [
+          { name: 'record', given: args.record },
+          { name: 'analysis', given: args.analysis },
+        ],
+      );
+      if (misplaced) return misplaced;
       const { entry } = resolved;
       const binding = entry.binding as
         RecordSurfaceBinding | AnalysisSurfaceBinding;
