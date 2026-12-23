@@ -162,7 +162,7 @@ export const fileWords = {
     'label.analysis.metric-where': '{metric} · {value}',
     'label.analysis.metric-conditioned': '{metric} · 有条件',
   },
-} as const;
+};
 
 /** The key of a word a file is written in. */
 export type FileWordKey = keyof (typeof fileWords)['en'];
