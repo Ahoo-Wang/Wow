@@ -276,7 +276,8 @@ class DatasetCompilerTest {
             "n.a between (n.note is null) and (n.a not in (2))" to
                 "(`n`.`a` BETWEEN (`n`.`note` IS NULL) AND (`n`.`a` NOT IN (2)))",
             // What keeps a null row has its own.
-            "(n.b not in (1)) = true" to "((`n`.`b` NOT IN (1) OR isNull(`n`.`b`)) = true)",
+            "true = (n.b not in (1))" to "(true = (`n`.`b` NOT IN (1) OR isNull(`n`.`b`)))",
+            "n.a = n.b + 1" to "(`n`.`a` = (`n`.`b` + 1))",
             // The text of a definition that needs none stays, as a published version's is compared with it.
             "(n.note is not null) = n.a" to "(`n`.`note` IS NOT NULL = `n`.`a`)",
             "(n.a in (1)) in (0)" to "`n`.`a` IN (1) IN (0)",

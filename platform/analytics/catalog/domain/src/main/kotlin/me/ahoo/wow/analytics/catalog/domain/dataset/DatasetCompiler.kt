@@ -447,7 +447,8 @@ object DatasetCompiler {
      * [expression] on the right of a comparison, beside arithmetic or as a bound of `BETWEEN`, where ClickHouse can take
      * part of a bare `IS NULL` or `IN` for its neighbour's operand: these two stand in parentheses there. Elsewhere it
      * reads them as meant and they stay bare, as a published view's text is compared with this one. Only `position(x IN`
-     * it takes for the start of its own `position(needle IN haystack)`; a call that works has a text there, not an `in`.
+     * it takes for the start of its own `position(needle IN haystack)`: with a second argument it refuses the text, and
+     * alone the call answers as that form does.
      */
     private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
         val sql = expression(expression, dataset)
