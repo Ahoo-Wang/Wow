@@ -334,7 +334,6 @@ export function unreadViewArguments(
     ];
   } else {
     const isRecord = binding.kind === 'record';
-    const words = pageWords(binding, args);
     parts = [
       part('', args, isRecord ? ON_RECORD : ON_ANALYSIS),
       ...entriesIn('sort', args.sort, allOf('field', 'alias', 'direction')),
@@ -343,7 +342,8 @@ export function unreadViewArguments(
         : analysisParts(binding, args.analysis)),
     ].map(each => ({
       ...each,
-      instead: member => ownValue(words, member) ?? each.instead?.(member),
+      instead: member =>
+        ownValue(pageWords(binding, args), member) ?? each.instead?.(member),
     }));
   }
   const refused = unreadRefusal('view_query', parts);
