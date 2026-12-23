@@ -13,16 +13,19 @@
 
 package me.ahoo.wow.kernel
 
-import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.bean.BeanDeserializer
+import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.TypeDeserializer
+import tools.jackson.databind.jsontype.impl.SimpleNameIdResolver
+import tools.jackson.databind.jsontype.impl.TypeNameIdResolver
+import java.io.Serializable
 import java.lang.reflect.Modifier
 import java.util.Optional
 import java.util.TreeSet
@@ -78,7 +81,9 @@ private class FieldWalk(private val mapper: JsonMapper) {
 
     /** Follows what a value of [type] is read into; false when that is not told. */
     private fun follow(type: JavaType): Boolean {
-        if (type.isMapLikeType || type.isJavaLangObject || !followSubtypes(reading.findTypeDeserializer(type), type)) {
+        if (takesAnyField(type) || hasOwnReader(reading.introspectClassAnnotations(type)) ||
+            !followSubtypes(reading.findTypeDeserializer(type), type)
+        ) {
             return false
         }
         val reader = reading.findContextualValueDeserializer(type, null)
@@ -96,6 +101,10 @@ private class FieldWalk(private val mapper: JsonMapper) {
             raw.declaredFields.any { it.name == "INSTANCE" && it.type == raw }
     }
 
+    /** Whether a value of [type] is read whatever its fields are: a map or an entry of one, or an untyped value. */
+    private fun takesAnyField(type: JavaType): Boolean = type.isMapLikeType || type.isJavaLangObject ||
+        type.hasRawClass(Serializable::class.java) || type.isTypeOrSubTypeOf(Map.Entry::class.java)
+
     private fun followBean(reader: BeanDeserializer): Boolean {
         if (reader.hasAnySetter()) return false
         reader.collectAllPropertyNamesTo(fields)
@@ -109,7 +118,7 @@ private class FieldWalk(private val mapper: JsonMapper) {
 
     private fun followProperty(property: BeanPropertyDefinition): Boolean {
         val member = property.primaryMember
-        if (hasOwnReader(member)) return false
+        if (hasOwnReader(member) || hasOwnContentReader(member)) return false
         val type = reading.config.annotationIntrospector
             .refineDeserializationType(reading.config, member, property.primaryType)
         meet(type)
@@ -121,21 +130,25 @@ private class FieldWalk(private val mapper: JsonMapper) {
         }
     }
 
-    /** Whether the property [member] itself names a reader or a converter of its value. */
-    private fun hasOwnReader(member: AnnotatedMember): Boolean = with(reading.config.annotationIntrospector) {
-        findDeserializer(reading.config, member) != null ||
-            findContentDeserializer(reading.config, member) != null ||
-            findDeserializationConverter(reading.config, member) != null ||
+    /** Whether [annotated], a class or a property, names a reader or a converter of its value itself. */
+    private fun hasOwnReader(annotated: Annotated): Boolean = with(reading.config.annotationIntrospector) {
+        findDeserializer(reading.config, annotated) != null ||
+            findDeserializationConverter(reading.config, annotated) != null
+    }
+
+    /** Whether the property [member] names a reader or a converter of its value's elements. */
+    private fun hasOwnContentReader(member: AnnotatedMember): Boolean = with(reading.config.annotationIntrospector) {
+        findContentDeserializer(reading.config, member) != null ||
             findDeserializationContentConverter(reading.config, member) != null
     }
 
     /**
      * Follows the classes a value of [type], that of the property [member] if given, is read as by the type id in its
-     * JSON, which [typed] reads: true without one, false when the id is no name of a listed class.
+     * JSON, which [typed] reads: true without one, false when Jackson does not read the id as a listed class's name.
      */
     private fun followSubtypes(typed: TypeDeserializer?, type: JavaType, member: AnnotatedMember? = null): Boolean {
         if (typed == null) return true
-        if (typed.typeIdResolver?.mechanism !in NAMED) return false
+        if (typed.typeIdResolver?.javaClass !in NAMES) return false
         typed.propertyName?.let(fields::add)
         typed.defaultImpl?.let { meet(mapper.constructType(it)) }
         val config = reading.config
@@ -150,6 +163,7 @@ private class FieldWalk(private val mapper: JsonMapper) {
     }
 
     private companion object {
-        val NAMED = setOf(JsonTypeInfo.Id.NAME, JsonTypeInfo.Id.SIMPLE_NAME)
+        /** Jackson's own readers of a type id that is a name; one of the domain may know classes that nothing lists. */
+        val NAMES = setOf<Class<*>>(TypeNameIdResolver::class.java, SimpleNameIdResolver::class.java)
     }
 }

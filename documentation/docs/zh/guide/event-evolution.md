@@ -22,13 +22,15 @@ outline: deep
 
 节点对它略过的每个字段记一行 `WARN` 日志，写明事件、类和字段。出路有两条：完成升级；或者，当以后的版本都不再读这个字段时，在类上用 `@JsonIgnoreProperties("field")` 点名它。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，在这里不起作用。
 
-反过来也一样。新版本从事件的类里去掉了一个字段时，它的快照会写明这个字段；仍然读取它的旧节点就从日志计算状态。如果这时日志里已有旧节点不认识的事件，读取就会失败，这个聚合在旧节点上的命令也会失败。所以去掉字段时应提高修订号，或在 `@JsonIgnoreProperties` 里点名它；[新的事件](../operate/upgrades#your-code-events)则要先让每个节点都能读取，再由节点提交。
+反过来也一样。新版本从事件的类里去掉了一个字段时，它的快照会写明这个字段；仍然读取它的旧节点就从日志计算状态。如果这时日志里已有旧节点不认识的事件，读取就会失败，这个聚合在旧节点上的命令也会失败。所以去掉字段时应提高修订号，或在 `@JsonIgnoreProperties` 里点名它。新的修订号和新的事件，都要先让每个节点能读取，再由节点提交：先部署读取的一方（[升级部署](../operate/upgrades#your-code-events)）。
 
 能说明的只有字段。还有一些值，旧节点会读成别的而没有任何提示，所以依赖它们的改变也要提高修订号：
 
 - 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）；
 - 给这几种类新增字段：接收任何字段的（`@JsonAnySetter`）、列出要读哪些字段的（`@JsonIncludeProperties`），以及带有 `@JsonUnwrapped` 成员、又像 data class 那样经构造函数读取的；
 - 旧的类有同名属性、却不读取它的字段：计算属性，或标了 `@JsonIgnore`、`@JsonProperty(access = READ_ONLY)` 的属性。
+
+升级函数在较早修订号的记录里留下的字段，例如改名字段的旧名，也不会说明。这些记录已经在日志里，提高事件的修订号没有用：以后的版本要重新读取这样的字段时，[提高状态的修订号](#change-the-state-s-structure)，让快照重新计算。
 
 ## 提高修订号 {#raise-the-revision}
 

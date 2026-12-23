@@ -73,9 +73,10 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
 
     /**
      * The event [record] holds, as [decode] gives it, for a state to evolve: a [PartlyRead] that names the fields left
-     * out, those its class does not know ([LeftOutFields]). Of a record of the current revision alone: a node of an
-     * earlier release wrote every older one, and what an upgrade leaves over in it is no later release's. A field the
-     * class names in `@JsonIgnoreProperties` is not told.
+     * out, those its class does not know ([LeftOutFields]). Of a record of the current revision alone: what
+     * an upgrade leaves over in an older one, most often the old name of a field it renamed, is not told, so a release
+     * that reads such a field again raises the state's revision. A field the class names in `@JsonIgnoreProperties` is
+     * not told either.
      */
     internal fun read(model: AggregateModel<*>, record: EventRecord): Any {
         val type = model.eventType(record.name)

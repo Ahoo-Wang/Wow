@@ -30,11 +30,16 @@ import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import tools.jackson.core.JsonParser
+import tools.jackson.databind.DatabindContext
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonTypeIdResolver
+import tools.jackson.databind.jsontype.impl.TypeIdResolverBase
 import tools.jackson.databind.util.StdConverter
+import java.io.Serializable
 import java.time.Instant
 
 /**
@@ -149,6 +154,36 @@ class ReadFieldsTest {
             ReadByItself(ctxt.readValue(p, Knowing::class.java).amount)
     }
 
+    /** Reads its value by itself, whatever the value is made of. */
+    class ByItself : ValueDeserializer<Any>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any = ctxt.readTree(p)
+    }
+
+    @JsonDeserialize(using = ByItself::class)
+    class Lines : ArrayList<Money>()
+
+    @JsonDeserialize(using = ByItself::class)
+    enum class Level { LOW }
+
+    @JvmInline
+    @JsonDeserialize(using = ByItself::class)
+    value class Code(val text: String)
+    data class Coded(val code: Code)
+
+    class WayIds : TypeIdResolverBase() {
+        override fun idFromValue(ctxt: DatabindContext, value: Any?): String = "way"
+        override fun idFromValueAndType(ctxt: DatabindContext, value: Any?, suggestedType: Class<*>?): String = "way"
+        override fun typeFromId(ctxt: DatabindContext, id: String?): JavaType = ctxt.constructType(Knowing::class.java)
+        override fun getMechanism(): JsonTypeInfo.Id = JsonTypeInfo.Id.NAME
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.CUSTOM)
+    @JsonTypeIdResolver(WayIds::class)
+    interface Resolved
+
+    data class AsSerializable(val sum: Serializable)
+    data class WithEntry(val sum: Map.Entry<String, Knowing>)
+
     data class WithReader(@param:JsonDeserialize(using = Reader::class) val sum: Money)
     data class WithReaders(@param:JsonDeserialize(contentUsing = Reader::class) val sums: List<Money>)
     data class WithConverter(@param:JsonDeserialize(converter = Converter::class) val sum: Money)
@@ -184,6 +219,12 @@ class ReadFieldsTest {
         "an untyped value" to Untyped::class.java to false,
         "the value of a delegating creator" to Delegating::class.java to false,
         "a class with a reader of its own" to ReadByItself::class.java to false,
+        "a collection with a reader of its own" to Lines::class.java to false,
+        "an enum with a reader of its own" to Level::class.java to false,
+        "a value class with a reader of its own" to Coded::class.java to false,
+        "a type id the domain resolves" to Resolved::class.java to false,
+        "a value of any serializable type" to AsSerializable::class.java to false,
+        "an entry of a map" to WithEntry::class.java to false,
         "a property with a reader of its own" to WithReader::class.java to false,
         "a property with a reader of its elements" to WithReaders::class.java to false,
         "a property with a converter" to WithConverter::class.java to false,
