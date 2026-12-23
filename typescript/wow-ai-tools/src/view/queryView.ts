@@ -337,11 +337,11 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           : handleAnalysisQuery(binding, args, ctx.signal, dryRun);
       // A refused call changes nothing, so it is judged before a reset, a
       // cleanup or a refresh has run (#10407). What the first two may mend, a
-      // draft in error or a layout the tools keep off, is judged after them.
+      // draft in error or a kanban the tools keep off, is judged after them.
       const judged = await handle(true);
       const mendable =
         (args.reset === true || args.removeUnavailable === true) &&
-        (judged.code === 'forbidden' ||
+        ((binding.kind === 'record' && judged.code === 'forbidden') ||
           (judged.code === 'validation_failed' &&
             binding.runtime
               .getSnapshot()

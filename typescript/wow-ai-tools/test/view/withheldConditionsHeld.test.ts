@@ -404,6 +404,15 @@ describe('a withheld part of an analysis', () => {
       expect(JSON.stringify(refused)).not.toContain(String(PRICE));
     }
     expect(draftOf(runtime)).toBe(before);
+    // Refused before a cleanup has run: it says that nothing was changed.
+    const untouched = runtime.getSnapshot();
+    expect(
+      await call('view_query', {
+        removeUnavailable: true,
+        analysis: { metrics },
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(runtime.getSnapshot()).toBe(untouched);
     // With a having of its own the name is free, and one equal to the value
     // held is answered as any other.
     for (const value of [PRICE, 1]) {
