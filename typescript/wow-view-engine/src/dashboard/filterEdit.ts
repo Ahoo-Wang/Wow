@@ -96,6 +96,15 @@ export function renameFilter(
  * too — each was to a field of the old type. The same type keeps it as it
  * is.
  */
+const RETYPE_CLEARED = new Set([
+  'default',
+  'options',
+  'remote',
+  'oneDay',
+  'required',
+  'multiple',
+]);
+
 export function retypeFilter(
   config: DashboardViewConfig,
   name: string,
@@ -103,7 +112,11 @@ export function retypeFilter(
 ): DashboardViewConfig {
   const field = fieldsOf(config).find(entry => entry.name === name);
   if (!field || filterTypeOf(field.kind) === type) return config;
+  const kept = Object.fromEntries(
+    Object.entries(field).filter(([key]) => !RETYPE_CLEARED.has(key)),
+  );
   const retyped: DashboardField = {
+    ...kept,
     name: field.name,
     label: field.label,
     kind: DASHBOARD_FILTER_KINDS[type][0],

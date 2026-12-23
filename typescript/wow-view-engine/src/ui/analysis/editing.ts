@@ -100,21 +100,37 @@ export function defaultGroup(
   );
 }
 
+const METRIC_KNOWN_MEMBERS = new Set([
+  'type',
+  'alias',
+  'field',
+  'function',
+  'expression',
+  'percentile',
+  'orderBy',
+  'format',
+  'label',
+  'filter',
+]);
+
 /**
  * `next`, a metric a swap built afresh (a change of summary), with what the
- * analyst set on the card it replaces: its display name and its own
- * condition, which count under an average exactly as under a sum (#9953).
+ * analyst set on the card it replaces: its display name, its own condition
+ * (#9953) and any unknown members from a newer engine.
  */
 export function keepingOwn(
   next: AnalysisMetric,
   previous: AnalysisMetric,
 ): AnalysisMetric {
+  const unknown = Object.fromEntries(
+    Object.entries(previous).filter(([key]) => !METRIC_KNOWN_MEMBERS.has(key)),
+  );
   const label = previous.label === undefined ? {} : { label: previous.label };
   const filter =
     'filter' in previous && previous.filter !== undefined
       ? { filter: previous.filter }
       : {};
-  return { ...next, ...label, ...filter };
+  return { ...unknown, ...next, ...label, ...filter };
 }
 
 /** The metric a field picked on the tray starts as: the first way it can be measured. */

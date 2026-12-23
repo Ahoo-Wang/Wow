@@ -25,6 +25,7 @@ import {
   MAX_DERIVED_DECIMALS,
   isDateCell,
   isValueMetric,
+  overlaid,
   without,
   AggregationExpressionTypes,
   AggregationFunctions,
@@ -232,6 +233,7 @@ export function FormulaControls({
         onChange={(left, operator, right) =>
           analysis.updateMetric(index, {
             expression: {
+              ...metric.expression,
               type: AggregationExpressionTypes.BINARY,
               operator,
               left,
@@ -441,6 +443,7 @@ export function DerivedControls({
         onChange={(left, operator, right) =>
           analysis.updateMetric(index, {
             expression: {
+              ...metric.expression,
               type: DerivedExpressionTypes.BINARY,
               operator,
               left,
@@ -487,7 +490,9 @@ function DerivedFormatControls({
   const write = (format: DerivedFormat) =>
     analysis.replaceMetric(
       index,
-      format.style === 'number' && format.decimals === undefined
+      format.style === 'number' &&
+        format.decimals === undefined &&
+        Object.keys(format).length === 1
         ? without(metric, 'format')
         : { ...metric, format },
     );
@@ -496,11 +501,11 @@ function DerivedFormatControls({
   const decimals = metric.format?.decimals;
   const currency =
     metric.format?.style === 'currency' ? metric.format.currency : undefined;
-  const styled = (next: DerivedFormat['style']): DerivedFormat => ({
-    style: next,
-    ...(decimals === undefined ? {} : { decimals }),
-    ...(next === 'currency' && currency !== undefined ? { currency } : {}),
-  });
+  const styled = (next: DerivedFormat['style']): DerivedFormat =>
+    overlaid(
+      { ...metric.format, style: next },
+      { decimals, currency: next === 'currency' ? currency : undefined },
+    );
   return (
     <>
       <CompactSelect
@@ -549,12 +554,11 @@ function DerivedFormatControls({
           defaultValue={currency ?? ''}
           onBlur={event => {
             const code = event.currentTarget.value.trim().toUpperCase();
-            const money = {
-              style: 'currency' as const,
-              ...(decimals === undefined ? {} : { decimals }),
-            };
             if (code === (currency ?? '')) return;
-            write(code === '' ? money : { ...money, currency: code });
+            const base: Record<string, unknown> = styled('currency');
+            write(
+              overlaid(base, { currency: code || undefined }) as DerivedFormat,
+            );
           }}
         />
       )}
