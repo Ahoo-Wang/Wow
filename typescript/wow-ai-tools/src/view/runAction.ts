@@ -24,7 +24,7 @@ import type {
   RecordKey,
   RecordRow,
 } from '@ahoo-wang/wow-view-engine';
-import { isNamedError, runOne } from '@ahoo-wang/wow-view-engine/spi';
+import { runOne, settleAction } from '@ahoo-wang/wow-view-engine/spi';
 import {
   buildActionPlan,
   type ResolvedActionPlan,
@@ -38,11 +38,13 @@ import { stableFingerprint } from '../core/snapshots.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
+  CHECK_UNKNOWN_HINT,
   resolveText,
   toolError,
   toToolJsonObject,
 } from './text.js';
 import { collectLoadedRows } from './actionInput.js';
+import type { WorkbenchActionRunResult } from './types.js';
 import {
   buildActionUnavailableConfirmationPrompt,
   buildViewActionConfirmationPrompt,
@@ -129,26 +131,52 @@ async function runResolvedActionPlan(
   nowDate: Date,
   ctx: ToolCallContext,
 ): Promise<ToolJsonObject> {
+  const resolver = buildTextResolver(
+    plan.binding.textWords ?? deps.textWords,
+    deps.registry.getHostContext().textWords,
+    plan.binding.engine,
+  );
   const providerRunAction = plan.binding.actionProvider?.runAction;
   if (
     providerRunAction !== undefined &&
     (plan.declaredAction === undefined || plan.hasForm)
   ) {
-    const result = await providerRunAction({
-      actionId: plan.actionId,
-      place: plan.place,
-      ...(plan.resolvedRowKeys.length > 0
-        ? { rowKeys: plan.resolvedRowKeys }
-        : {}),
-      ...(plan.moveToLane !== undefined ? { moveToLane: plan.moveToLane } : {}),
-      signal: ctx.signal,
-    });
+    let result: WorkbenchActionRunResult;
+    try {
+      result = await providerRunAction({
+        actionId: plan.actionId,
+        place: plan.place,
+        ...(plan.resolvedRowKeys.length > 0
+          ? { rowKeys: plan.resolvedRowKeys }
+          : {}),
+        ...(plan.moveToLane !== undefined
+          ? { moveToLane: plan.moveToLane }
+          : {}),
+        signal: ctx.signal,
+      });
+    } catch (error) {
+      const settled = await settleAction(() => Promise.reject(error as Error), {
+        signal: ctx.signal,
+      });
+      // Stopped with a reason of the host's own, it is thrown as that reason.
+      const lost =
+        settled.kind === 'unknown' ||
+        (ctx.signal.aborted && error === ctx.signal.reason);
+      // An action with a form only opens it here, which sends nothing.
+      if (!lost || settled.kind === 'done' || plan.hasForm) throw error;
+      return toolError(
+        'outcome_unknown',
+        resolveText(settled.reason, resolver),
+        { hint: CHECK_UNKNOWN_HINT },
+      );
+    }
     if (!result.ok) {
       const codeMap: Record<typeof result.code, WowToolErrorCode> = {
         not_found: 'not_found',
         disabled: 'disabled',
         refused: 'refused',
         failed: 'failed',
+        outcome_unknown: 'outcome_unknown',
       };
       const hintMap: Record<typeof result.code, string> = {
         not_found:
@@ -159,6 +187,7 @@ async function runResolvedActionPlan(
           'Action was refused by business rules; review the message and do not retry unchanged.',
         failed:
           'Action execution failed; inspect the error message and refresh view state via view_inspect before retrying.',
+        outcome_unknown: CHECK_UNKNOWN_HINT,
       };
       return toolError(codeMap[result.code], result.message, {
         hint: hintMap[result.code],
@@ -174,12 +203,11 @@ async function runResolvedActionPlan(
         ...(result.message !== undefined ? { message: result.message } : {}),
       });
     }
-    const providerWarnings =
-      result.failed && result.failed.length > 0
-        ? [
-            `Action completed partially: ${result.succeededKeys?.length ?? 0} succeeded, ${result.failed.length} failed. Inspect "failed" for per-row reasons.`,
-          ]
-        : [];
+    const providerWarnings = partlyDone(
+      result.succeededKeys?.length ?? 0,
+      result.failed?.length ?? 0,
+      result.unknown?.length ?? 0,
+    );
     return toToolJsonObject({
       ok: true,
       kind: 'completed',
@@ -189,6 +217,7 @@ async function runResolvedActionPlan(
         ? { succeededKeys: result.succeededKeys }
         : {}),
       ...(result.failed !== undefined ? { failed: result.failed } : {}),
+      ...(result.unknown !== undefined ? { unknown: result.unknown } : {}),
       ...(providerWarnings.length > 0 ? { warnings: providerWarnings } : {}),
     });
   }
@@ -213,70 +242,98 @@ async function runResolvedActionPlan(
     );
   }
 
-  const resolver = buildTextResolver(
-    plan.binding.textWords ?? deps.textWords,
-    deps.registry.getHostContext().textWords,
-    plan.binding.engine,
-  );
   const input: ActionInput = plan.input;
 
   const succeededKeys: RecordKey[] = [];
   const failed: { key: RecordKey; reason: string }[] = [];
-  for (const key of plan.resolvedRowKeys) {
-    if (ctx.signal.aborted) {
-      return toolError('aborted', 'Action execution was aborted.', {
-        succeededKeys,
-        failed,
-        hint: 'Execution was cancelled; check succeededKeys/failed before deciding whether to retry remaining rows.',
+  const unknown: { key: RecordKey; reason: string }[] = [];
+  const keys = plan.resolvedRowKeys;
+  let started = 0;
+  while (started < keys.length && !ctx.signal.aborted) {
+    const key = keys[started];
+    started += 1;
+    const settled = await settleAction(
+      options =>
+        runOne(
+          declared,
+          confirmedRows.get(key),
+          input,
+          nowDate,
+          options,
+          // Read at the record's turn: the view may be read again meanwhile.
+          collectLoadedRows(plan.binding).get(key),
+        ),
+      { timeout: declared.timeout, signal: ctx.signal },
+    );
+    if (settled.kind === 'done') succeededKeys.push(key);
+    else
+      (settled.kind === 'unknown' ? unknown : failed).push({
+        key,
+        reason: resolveText(settled.reason, resolver),
       });
-    }
-    try {
-      await runOne(
-        declared,
-        confirmedRows.get(key),
-        input,
-        nowDate,
-        { signal: ctx.signal },
-        // Read at the record's turn: the view may be read again meanwhile.
-        collectLoadedRows(plan.binding).get(key),
-      );
-      succeededKeys.push(key);
-    } catch (error) {
-      const reason =
-        isNamedError(error, 'ActionRefusedError') &&
-        typeof (error as { readonly reason?: unknown }).reason === 'string'
-          ? resolveText((error as { readonly reason: string }).reason, resolver)
-          : error instanceof Error
-            ? error.message
-            : String(error);
-      failed.push({ key, reason });
-    }
   }
 
-  if (succeededKeys.length > 0) {
+  if (succeededKeys.length > 0 || unknown.length > 0) {
     plan.binding.runtime.refresh();
+  }
+  const notStarted = keys.slice(started);
+  const records = {
+    succeededKeys,
+    ...(failed.length > 0 ? { failed } : {}),
+    ...(unknown.length > 0 ? { unknown } : {}),
+    ...(notStarted.length > 0 ? { notStarted } : {}),
+  };
+  if (
+    unknown.length > 0 &&
+    (succeededKeys.length === 0 || notStarted.length > 0)
+  ) {
+    return toolError('outcome_unknown', unknown[0].reason, {
+      ...records,
+      hint: CHECK_UNKNOWN_HINT,
+    });
+  }
+  if (notStarted.length > 0) {
+    return toolError('aborted', 'Action execution was aborted.', {
+      ...records,
+      hint: 'Execution was cancelled; check succeededKeys/failed before deciding whether to run the action for "notStarted".',
+    });
   }
   if (succeededKeys.length === 0 && failed.length > 0) {
     return toolError('failed', failed[0].reason, {
-      succeededKeys,
-      failed,
+      ...records,
       hint: 'Inspect the per-row reasons in "failed" and verify row state with view_inspect before retrying.',
     });
   }
-  const warnings =
-    failed.length > 0
-      ? [
-          `Action completed partially: ${succeededKeys.length} row(s) succeeded, ${failed.length} failed. Inspect "failed" for per-row reasons.`,
-        ]
-      : [];
+  const warnings = partlyDone(
+    succeededKeys.length,
+    failed.length,
+    unknown.length,
+  );
   return toToolJsonObject({
     ok: true,
     kind: 'completed',
     actionId: plan.actionId,
-    succeededKeys,
-    ...(failed.length > 0 ? { failed } : {}),
+    ...records,
     ...(warnings.length > 0 ? { warnings } : {}),
   });
+}
+
+/** What a run that was not done for every record says beside its lists. */
+function partlyDone(
+  succeeded: number,
+  failed: number,
+  unknown: number,
+): string[] {
+  const warnings: string[] = [];
+  if (failed > 0)
+    warnings.push(
+      `Action completed partially: ${succeeded} row(s) succeeded, ${failed} failed. Inspect "failed" for per-row reasons.`,
+    );
+  if (unknown > 0)
+    warnings.push(
+      `${unknown} row(s) of "unknown" were sent and gave no answer. ${CHECK_UNKNOWN_HINT}`,
+    );
+  return warnings;
 }
 
 function actionEffectKey(plan: ResolvedActionPlan): string {

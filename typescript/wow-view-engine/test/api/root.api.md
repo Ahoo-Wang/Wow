@@ -1189,6 +1189,11 @@ export interface DatasetDuplicate {
 }
 
 // @public
+export interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
@@ -1324,7 +1329,7 @@ export function defineDataset(descriptor: QueryModelDescriptor, spec: DefineData
 // @public
 export interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -2270,17 +2275,6 @@ export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
 } : T;
 
 // @public
-export function localSource<T extends RecordData = RecordData>(load: readonly T[] | ((options?: SourceOptions) => Promise<readonly T[]> | readonly T[]), options?: LocalSourceOptions): LocalViewSource;
-
-// @public
-export interface LocalSourceOptions {
-    readonly cache?: boolean;
-    readonly descriptor?: QueryModelDescriptor;
-    readonly fullRecords?: boolean;
-    readonly now?: () => Date;
-}
-
-// @public
 export function localStorageSnapshot(key: string, options?: LocalStorageSnapshotOptions): MemorySnapshot;
 
 // @public
@@ -2299,11 +2293,6 @@ export interface LocalStorageSnapshotOptions {
         getItem(key: string): string | null;
         setItem(key: string, value: string): void;
     };
-}
-
-// @public
-export interface LocalViewSource extends ViewSource {
-    invalidate(): void;
 }
 
 // @public

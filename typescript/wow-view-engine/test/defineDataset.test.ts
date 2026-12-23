@@ -26,6 +26,7 @@ import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
   defineDataset,
+  type DefineDatasetSpec,
   defineView,
 } from '../src/index.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
@@ -182,6 +183,60 @@ describe('defineDataset', () => {
     expect(
       definition.described?.findings.filter(f => f.severity === 'error'),
     ).toEqual([]);
+  });
+
+  // A store may answer an object's keys in an order of its own: PostgreSQL's
+  // `jsonb` gives the shorter ones first.
+  it.each<{
+    row: string;
+    fields: DefineDatasetSpec['fields'];
+    first: string[];
+  }>([
+    {
+      row: 'by their positions, whatever the order of the keys',
+      fields: {
+        city: { position: 2 },
+        amount: { label: 'Revenue', position: 1 },
+        updated_at: { position: 0 },
+      },
+      first: ['updated_at', 'amount', 'city'],
+    },
+    {
+      row: 'those without a position after, in key order',
+      fields: {
+        phone: 'Phone',
+        updated_at: false,
+        city: {},
+        amount: { position: 5 },
+        depts: { position: 0 },
+      },
+      first: ['depts', 'amount', 'phone', 'city'],
+    },
+    {
+      row: 'in key order where none has one, as wordings were stored before',
+      fields: { amount: 'Revenue', phone: false, city: {} },
+      first: ['amount', 'city'],
+    },
+    {
+      row: 'a position that is no number read as none',
+      fields: {
+        phone: { position: '0' as never },
+        city: { position: null as never },
+        amount: { position: 1 },
+      },
+      first: ['amount', 'phone', 'city'],
+    },
+  ])('puts the fields named first: $row (#10474)', ({ fields, first }) => {
+    const definition = defineDataset(dataset(), {
+      id: 'analytics.order_wide',
+      source: 'analytics.order_wide',
+      title: 'Orders',
+      fields,
+    });
+    expect(
+      definition.fields.map(field => field.name).slice(0, first.length),
+    ).toEqual(first);
+    expect(definition.described?.findings).toEqual([]);
   });
 
   /**

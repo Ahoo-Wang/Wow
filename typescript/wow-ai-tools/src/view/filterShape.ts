@@ -34,18 +34,15 @@ import { isRecordObject, toolError } from './text.js';
 /**
  * The operator of a filter group given as input, as Wow spells it, in any
  * case: `and` where none is given or the input is a leaf (whose `op` is its
- * comparison), `undefined` for one that is not and, or, nor, and for a
- * leaf given a group operator (`{ op: "nor", field, ... }`), whose sense
- * would be lost.
+ * comparison), `undefined` for one that is not and, or, nor.
  */
 export function groupOperatorOf(
   input: Readonly<Record<string, unknown>>,
 ): FilterGroupOperator | undefined {
   const raw = input.op ?? input.logic;
   const op = typeof raw === 'string' ? raw.toLowerCase() : raw;
-  if (typeof input.field === 'string')
-    return op === FilterOperators.NOR ? undefined : FilterOperators.AND;
-  if (op === undefined) return FilterOperators.AND;
+  if (typeof input.field === 'string' || op === undefined)
+    return FilterOperators.AND;
   // A leaf with no field (match-all, search, id, ...) is no group.
   if (!NESTS.some(key => input[key] !== undefined)) return FilterOperators.AND;
   return typeof op === 'string' && GROUP_OPS.has(op)
@@ -57,15 +54,13 @@ export function groupOperatorOf(
 export function unknownGroupOp(
   input: Readonly<Record<string, unknown>>,
 ): string {
-  return typeof input.field === 'string'
-    ? 'A condition cannot carry the group operator "nor": put it in a group, { op: "nor", children: [ ... ] }.'
-    : `Filter group operator "${String(input.op ?? input.logic)}" is not one of and, or, nor.`;
+  return `Filter group operator "${String(input.op ?? input.logic)}" is not one of and, or, nor.`;
 }
 
 /** Formats a refused filter input as a tool error payload. */
 export function filterRefusal(refused: string): ToolJsonObject {
   return toolError('invalid_arguments', refused, {
-    hint: 'Use op "and", "or" or "nor" for a filter group.',
+    hint: 'Give the filter as { op, conditions: [{ field, operator, value }] }, op being "and", "or" or "nor".',
   });
 }
 
@@ -96,7 +91,11 @@ export function readFilterNodes(
     const nodes: FilterNode[] = [];
     for (const item of input.conditions) {
       const read = isRecordObject(item)
-        ? normalizeQueryCondition(item, fields)
+        ? normalizeQueryCondition(
+            item,
+            fields,
+            groupOperatorOf(input) === FilterOperators.AND,
+          )
         : null;
       if (read === null) return unreadable(item);
       nodes.push(...read);

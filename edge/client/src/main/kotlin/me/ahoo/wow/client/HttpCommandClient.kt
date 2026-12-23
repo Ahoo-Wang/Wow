@@ -88,10 +88,10 @@ import kotlin.time.Duration.Companion.seconds
  * rejected, a [me.ahoo.wow.api.problem.WowProblemException] otherwise, with the retry of its code; one a retry with the
  * same request id may get past is retried first, as the transport's [RetryPolicy] says (never a 504). A connection that
  * cannot be made is `wow.peer.unavailable` once the retries are spent, one lost before the answer `wow.command.unknown`;
- * so is a user-mode [stream] whose connection is lost after its head, that passes its bound, whose event holds no
- * result, or that ends, however cleanly, without the `end` event its peer writes after the last result once the stream
- * is whole (#6808): the client reads results until `end` and emits results alone, never inferring the end from the
- * plan. A context the endpoints give no URL is an [IllegalStateException].
+ * so is an answer too large to read, and a user-mode [stream] whose connection is lost after its head, that passes its
+ * bound, whose event holds no result, or that ends, however cleanly, without the `end` event its peer writes after the
+ * last result once the stream is whole (#6808): the client reads results until `end` and emits results alone, never
+ * inferring the end from the plan. A context the endpoints give no URL is an [IllegalStateException].
  *
  * A peer described by its Manifest alone ([WowClientOptions.manifestPeers]) takes [NamedCommand]s, named by their
  * type and checked against its Manifest before any request; a command object to it is a configuration error.
@@ -160,11 +160,11 @@ internal class HttpCommandClient(
             // A result is a stage's named event alone; unnamed (`message`) or newer events are skipped.
             .filter { event -> event.event in RESULTS }
             .map { event -> decode(peer.what, event.data.toByteArray()) }
-            // Upstream of the collector: oversized lines/events fail non-retryably; connection failures are unknown.
+            // Upstream of the collector: past an oversized line or event, or a lost connection, the outcome is unknown.
             .catch { lost ->
                 throw when (lost) {
                     is ResponseTooLargeException ->
-                        transport.responseTooLarge(Exchange.COMMAND, lost).exception(peer.what)
+                        PeerProblem.tooLarge(Exchange.COMMAND, lost).exception(peer.what)
                     is IOException -> unknown(peer, lost).exception(peer.what)
                     else -> lost
                 }

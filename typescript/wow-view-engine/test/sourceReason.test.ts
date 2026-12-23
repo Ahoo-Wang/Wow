@@ -105,6 +105,13 @@ describe('sourceReason', () => {
     }
   });
 
+  it('keeps the status of a problem without words, a gateway’s over HTTP/2', async () => {
+    const problem = { type: 'about:blank', title: '', status: 502 };
+    await expect(
+      sourceFailure(Object.assign(new Error('502 '), { problem })),
+    ).resolves.toEqual({ reason: 'HTTP 502', status: 502 });
+  });
+
   it('marks fetch’s own TypeError unreachable, bare or as an exchange’s cause', async () => {
     await expect(
       sourceFailure(new TypeError('Failed to fetch')),

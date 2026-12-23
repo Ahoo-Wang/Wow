@@ -48,8 +48,8 @@ internal object MongoTimerDiscovery {
         val missing = candidates.filter { it !in recorded }
         check(missing.isEmpty()) {
             "The timer store of $context found timer collection(s) not listed in $REGISTRY: " +
-                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore their " +
-                "record(s) in $REGISTRY ({_id, context, aggregate}), or drop unused collection(s)."
+                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore a complete " +
+                "backup, which holds $REGISTRY with its collections, or drop unused collection(s)."
         }
     }
 }

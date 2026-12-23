@@ -19,6 +19,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readProblem, WowProblemError } from '@ahoo-wang/wow-client';
 import type { RecordKey } from '../src/index.js';
 import type {
   ActionRunner,
@@ -365,6 +366,72 @@ describe('an outcome nobody knows', () => {
     ]);
     expect(result.current.outcome?.failed).toEqual([]);
   });
+
+  it.each<[string, Response, 'unknown' | 'failed']>([
+    [
+      'a gateway’s 502 page',
+      new Response('<html></html>', { status: 502, statusText: 'Bad Gateway' }),
+      'unknown',
+    ],
+    [
+      'a gateway’s 502 page over HTTP/2',
+      new Response('<html></html>', { status: 502 }),
+      'unknown',
+    ],
+    [
+      'a gateway’s 504 page over HTTP/2',
+      new Response('<html></html>', { status: 504 }),
+      'unknown',
+    ],
+    [
+      'a proxy’s 503 page',
+      new Response('Unavailable', { status: 503 }),
+      'unknown',
+    ],
+    [
+      'a CDN’s 524 whose body has its own status',
+      new Response('{"status":1,"message":"x"}', { status: 524 }),
+      'unknown',
+    ],
+    ...[500, 502].map((status): [string, Response, 'unknown'] => [
+      `a peer’s bare ${status} the service passed on (#10539)`,
+      new Response(
+        `{"status":${status},"code":"http.${status}","retry":"same-request"}`,
+        { status },
+      ),
+      'unknown',
+    ]),
+    [
+      'a failed command',
+      new Response('{"status":500,"code":"wow.command.failed"}', {
+        status: 500,
+      }),
+      'failed',
+    ],
+    [
+      'a service’s own code that only begins as a relayed one',
+      new Response('{"status":502,"code":"http.upstream-refused"}', {
+        status: 502,
+      }),
+      'failed',
+    ],
+    ['a proxy’s 403 page', new Response('No', { status: 403 }), 'failed'],
+  ])(
+    'reads what the Wow client was answered by whether it says what became of the command: %s',
+    async (_name, response, outcome) => {
+      const { result } = renderHook(() => useActionRunner());
+      const picked = selection(['a']);
+      const run = gated();
+      const error = new WowProblemError(await readProblem(response));
+      act(() => result.current.run(picked, run.command));
+      await run.settle('a', error);
+      expect(result.current.outcome?.[outcome]).toHaveLength(1);
+      // Sent again blind, one that did commit could be applied twice.
+      expect(picked.select).toHaveBeenCalledWith(
+        outcome === 'failed' ? ['a'] : [],
+      );
+    },
+  );
 
   it('tells the host nothing of an action’s own refusal', async () => {
     const onError = vi.fn();

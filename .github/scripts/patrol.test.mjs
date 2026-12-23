@@ -278,11 +278,13 @@ const RUNS = [
   ['not-merged', '5', 'failure', '1'],
 ];
 
-test('the results are counted over the changes of code alone', () => {
+test('the results are counted over the changes of code, the lines over all', () => {
   const code = (headRefName, findings, title = 'fix(kernel): x') => ({
     headRefName,
     findings,
     title,
+    grown: 0,
+    pages: 0,
   });
   assert.equal(
     results(
@@ -291,18 +293,22 @@ test('the results are counted over the changes of code alone', () => {
         code('a', 3),
         code('b', 0, 'refactor!: x'),
         code('c', undefined, 'feat(api): x'),
-        code('d'),
-        code('e'),
-        code('docs', 97, 'docs: x'),
+        { ...code('d'), grown: 1300, pages: -8 },
+        { ...code('e'), grown: -65 },
+        { ...code('docs', 97, 'docs: x'), grown: 0, pages: -3 },
       ],
       RUNS,
     ),
-    // a was run again after a failure, and has two commits; d has no run.
-    '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% |',
+    // a was run again after a failure, and has two commits; d has no run. The
+    // lines are those of every change, documents too.
+    '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% | +1,235 | -11 |',
   );
+  // A row that a column more was not given breaks the table for good.
+  for (const row of [...RESULTS.head, RESULTS.first])
+    assert.equal(row.split('|').length, 10, row);
   assert.equal(
     results('2027-01-01T00:00:00Z', [], RUNS),
-    '| 2027-01-01 | 0 | - | - | - | - |',
+    '| 2027-01-01 | 0 | - | - | - | - | 0 | 0 |',
   );
   for (const title of ['feat: x', 'perf(http)!: x', 'refactor(a, b): x'])
     assert.ok(isCode(title), title);
@@ -325,12 +331,30 @@ test('each patrol puts its row under those of the patrols before', () => {
         body: 'Review: none x\r\n- **Review: deep abcdef1 3**',
       }),
       pull(2, { ...read, body: '<!--\nReview: quick abcdef1 9\n-->' }),
+      pull(4, {
+        headRefName: 'grows',
+        title: 'docs: x',
+        files: [
+          { path: 'a/page.md', additions: 9, deletions: 2 },
+          { path: 'a/test/api/root.api.md', additions: 50, deletions: 0 },
+          {
+            path: 'core/spi/src/main/kotlin/A.kt',
+            additions: 30,
+            deletions: 10,
+          },
+          {
+            path: 'core/spi/src/test/kotlin/ATest.kt',
+            additions: 99,
+            deletions: 0,
+          },
+        ],
+      }),
       pull(3, { headRefName: 'renovate/x', title: 'feat: x' }),
     ],
   });
   assert.deepEqual(rows(first), [
     RESULTS.first,
-    '| 2026-12-22 | 102 | 1% | 3.00 | 0% | 50% |',
+    '| 2026-12-22 | 102 | 1% | 3.00 | 0% | 50% | +20 | +109 |',
   ]);
   const days = asked.filter(question => question.includes('/runs?'));
   assert.equal(
@@ -369,7 +393,7 @@ test('each patrol puts its row under those of the patrols before', () => {
   assert.deepEqual(rows(second), [
     ...rows(first),
     // From the day the last one was opened: what merged until it was done counts.
-    '| 2027-01-04 | 100 | 0% | - | - | - |',
+    '| 2027-01-04 | 100 | 0% | - | - | - | 0 | +100 |',
   ]);
   assert.match(second.body, /the two patrols before this one #8 #9: /);
 });

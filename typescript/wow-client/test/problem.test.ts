@@ -62,17 +62,6 @@ describe('problems', () => {
     expect(
       retryOf(problem(503, { code: 'wow.node.later', retry: 'new-request' })),
     ).toBe('new-request');
-    // A body that is no Wow problem: a proxy's 503 or 429.
-    expect(retryOf(problem(503, {}))).toBe('same-request');
-    expect(retryOf(problem(429, {}))).toBe('same-request');
-    expect(retryOf(problem(500, {}))).toBe('none');
-    // A gateway's bare 502 or 504: whether its node took the command is
-    // unknown, and the same request id is safe either way.
-    expect(retryOf(problem(502, {}))).toBe('same-request');
-    expect(retryOf(problem(504, {}))).toBe('same-request');
-    expect(fromGateway(problem(502, {}))).toBe(true);
-    expect(fromGateway(problem(504, {}))).toBe(true);
-    expect(fromGateway(problem(503, {}))).toBe(false);
     expect(fromGateway(problem(504, { code: 'wow.query.timeout' }))).toBe(
       false,
     );
@@ -86,6 +75,70 @@ describe('problems', () => {
       ).retryAfterMs,
     ).toBeUndefined();
   });
+
+  // Shared rows with Kotlin `ProblemsTest`, by name: the answer's status and
+  // body, what a retry may do, and whether a client itself asks again (here a
+  // query's stream alone: a command is never sent again by this package).
+  it.each<
+    [name: string, status: number, body: string, RetryAdvice, again: boolean]
+  >([
+    ["a proxy's 500 page", 500, '<html>Oops</html>', 'same-request', false],
+    [
+      "a gateway's 502 page",
+      502,
+      '<html>Bad Gateway</html>',
+      'same-request',
+      false,
+    ],
+    [
+      "a gateway's 504 page",
+      504,
+      '<html>Gateway Timeout</html>',
+      'same-request',
+      false,
+    ],
+    [
+      "a CDN's 524 page",
+      524,
+      '<html>A timeout occurred</html>',
+      'same-request',
+      false,
+    ],
+    [
+      'a 502 whose body has its own status',
+      502,
+      '{"status":1,"message":"x"}',
+      'same-request',
+      false,
+    ],
+    ["a proxy's 503 page", 503, 'Unavailable', 'same-request', true],
+    ["a proxy's 429 page", 429, 'Slow down', 'same-request', true],
+    ["a proxy's 403 page", 403, '<html>Forbidden</html>', 'none', false],
+    [
+      "a service's 500 without a code",
+      500,
+      '{"type":"about:blank","title":"Internal Server Error","status":500,"retry":"none"}',
+      'none',
+      false,
+    ],
+    [
+      'a failed command',
+      500,
+      '{"status":500,"code":"wow.command.failed"}',
+      'none',
+      false,
+    ],
+  ])(
+    "reads an answer that says nothing of a command's outcome as no decided failure (#10452): %s",
+    async (_name, status, body, retry, again) => {
+      const error = new WowProblemError(
+        await readProblem(new Response(body, { status })),
+      );
+      expect(error.status).toBe(status);
+      expect(error.retry).toBe(retry);
+      expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
+    },
+  );
 
   it('reads Retry-After as seconds or a date', () => {
     expect(parseRetryAfter('2')).toBe(2000);

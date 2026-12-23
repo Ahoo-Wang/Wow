@@ -158,8 +158,9 @@ const HINT_BUSY_RETRY =
   'Service is busy or rate-limited; wait (respecting retryAfterMs) and retry.';
 const HINT_COMMAND_SCHEMA =
   'Command body failed validation; inspect schema via catalog_discover(action: "command_schema").';
-const HINT_OUTCOME_UNKNOWN =
-  'Command timed out or outcome unknown; check wow_query(mode: "state") before retrying.';
+/** What to do of a write whose outcome is unknown: look first, then the same request again. */
+export const HINT_OUTCOME_UNKNOWN =
+  'It may have been applied: look at the state first, for a command with wow_query(mode: "state"), and do not send it again if it shows. If it does not, make the same call with exactly the same arguments: as long as the host has kept these tools since, it goes out under the same request id, and a command is not applied twice under one (what a route does with it is up to the route). After a reload or a restart it would be a new request: then only the state can tell, so ask the user.';
 const HINT_METRIC_FILTER =
   'Metric filters only allow scalar predicates (no "search", "element-match", or array fields); move to top-level filter or elements[].filter.';
 const HINT_SORT_LIMITS =
@@ -172,8 +173,6 @@ const HINT_TOO_MANY_GROUPS =
   'Unsorted aggregation exceeded limit; add sort ([{ "field": "<metricAlias>", "direction": "desc" }]), narrow filter, or raise limit.';
 const HINT_CURSOR_RESET =
   'Restart cursor pagination from page 1 (omit cursor) with unique cursor-sortable fields, or use mode: "paged".';
-const HINT_FRESH_RETRY =
-  'Request ID conflict or expired reservation; retry as a fresh call.';
 const HINT_ROUTE_SCHEMA =
   'Request inputs failed validation; inspect schema via catalog_discover(action: "routes").';
 const HINT_AGGREGATE_DELETED =
@@ -252,15 +251,18 @@ export const PROBLEM_CODE_HINTS: Readonly<Record<string, string>> = {
     'Aggregate does not handle this command; verify name/targetAggregate via catalog_discover(action: "list", scope: "commands").',
   [FrameworkErrorCodes.WAIT_INVALID]:
     'Set wait to "default", "accepted", "committed", or "snapshot".',
-  [FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED]: HINT_FRESH_RETRY,
-  [FrameworkErrorCodes.COMMAND_REQUEST_VOIDED]: HINT_FRESH_RETRY,
+  [FrameworkErrorCodes.COMMAND_REQUEST_ID_REUSED]:
+    'A command was committed under this request id already: look at the state first, for a command with wow_query(mode: "state"). The same call from now on is a new write.',
+  [FrameworkErrorCodes.COMMAND_REQUEST_VOIDED]:
+    'Nothing was applied under this request id, and nothing will be: the same call from now on is a new write.',
   [FrameworkErrorCodes.COMMAND_CONTENDED]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.COMMAND_BUSY]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.REQUEST_RATE_LIMITED]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.QUERY_BUSY]: HINT_BUSY_RETRY,
   [FrameworkErrorCodes.COMMAND_UNKNOWN]: HINT_OUTCOME_UNKNOWN,
   [FrameworkErrorCodes.WAIT_TIMEOUT]: HINT_OUTCOME_UNKNOWN,
-  [FrameworkErrorCodes.COMMAND_DECIDE_TIMEOUT]: HINT_OUTCOME_UNKNOWN,
+  [FrameworkErrorCodes.COMMAND_DECIDE_TIMEOUT]:
+    'The decision did not finish in time and committed nothing; make the same call again shortly.',
   [FrameworkErrorCodes.QUERY_TIMEOUT]:
     'Query timed out; narrow filter, reduce size/limit, or simplify groupBy.',
   [FrameworkErrorCodes.QUERY_TOO_MANY_GROUPS]: HINT_TOO_MANY_GROUPS,
