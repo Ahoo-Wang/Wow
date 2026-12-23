@@ -44,6 +44,10 @@ The route sends the system command `wow.snapshot.RebuildSnapshot` to the context
 
 A store a type's snapshots are first written to is filled from the beginning of the log. That is a type's own store changed to another (`wow.snapshot.store`, or `wow.aggregates.[<context>.<aggregate>].snapshot.store`), or a copy its queries read (`.query.snapshot.store`), an Elasticsearch index beside PostgreSQL, say. A new store's own snapshot subscription starts at the beginning. For a store whose subscription is already past it, the default store's included, a subscription of its own does, and stops once the store has caught up. Meanwhile the type's snapshot queries answer `rebuilding`. A changed store is so a backfill from the log: the commands that load an aggregate before its snapshot is written there replay its history, and the old store is left as it was.
 
+**Move a type in two steps.** The default wait of a type's commands ends once its own store has the commit, so in one step it may time out until the new store has caught up with the log, the command committed all the same. Name the new store as the type's `.query.snapshot.store` first, and as its `.snapshot.store` once its snapshot queries no longer answer `rebuilding`. A type whose queries already read a copy keeps that key and moves in one step.
+
+**A store the type left is not filled again by itself.** Back on a store that held the type's snapshots before, as its own or as its copy, what was committed meanwhile may be missing until each aggregate commits again, and the queries do not say so ([#10376](https://github.com/Ahoo-Wang/Wow/issues/10376)). In the step that goes back, raise the table's generation above the one it had ([how](#fill-it-again-raise-its-generation)).
+
 ## A snapshot table removed under its record
 
 A store creates an aggregate type's snapshot table (an Elasticsearch index, a PostgreSQL table, a MongoDB collection) before it records the table in `wow_snapshot_table`, and never creates it again after that. A table missing while its record is kept was removed under it: it holds nothing the log committed before, so it is never served empty.
