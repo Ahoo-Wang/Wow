@@ -23,10 +23,13 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.tck.ExactJson
@@ -35,7 +38,8 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * The record cases of the [EventLog] contract: a stream reads back exactly as appended, its versions, payload, scope,
- * headers, operator, access attributes and schedule events, and one aggregate id under two types is two streams. They
+ * headers, operator, access attributes, schedule events and changed keys, and one aggregate id under two types is two
+ * streams. They
  * read only [EventLogFixtures]' fixtures, hooks and constants; see [EventLogFixtures] for the chain of families this
  * class is part of.
  */
@@ -224,4 +228,83 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
             appended.requestId
         ).committed().assert().isNull()
     }
+
+    /**
+     * What a commit's keys decide outlives its delivery: whether an expired reservation may be taken over is read from
+     * the stream a request's lookup answers. So no read that answers a stream loses them, and they need no transport,
+     * which a store or a copy of its log may drop.
+     */
+    @Test
+    fun `the keys a commit reserved and released are given back by every read, with no transport`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val both = KeyChanges.of(
+                reserved = listOf(
+                    reservedKey("user-name", "ahoo"),
+                    reservedKey("email", "a@b.c ü", ReservationTenancy.SYSTEM),
+                ),
+                released = listOf(reservedKey("user-name", "old")),
+            )
+            val appended = listOf(
+                stream("a", 1).copyWith(keyChanges = both),
+                stream("a", 2),
+                stream("a", 3).copyWith(keyChanges = KeyChanges.of(released = both.reserved)),
+            )
+            log.append(appended.first()).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.appendAll(appended.drop(1).map { Append.of(it) })
+                .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+
+            val ref = appended.first().ref
+            val tailed = withTimeout(tailTimeout) { log.tail(0).take(appended.size).toList() }
+            val recovered = log.readEntries(ref).toList()
+            (tailed + recovered).map { it.transport }.assert().containsOnlyNulls()
+            listOf(
+                log.read(ref).toList(),
+                log.readTail(ref, fromVersion = 1, earlier = 0).streams,
+                recovered.map { it.stream },
+                tailed.map { it.stream },
+                appended.map { checkNotNull(log.findByRequestId(ref, it.requestId).committed()) },
+                appended.map { checkNotNull(log.findByRequestId(type, ref.tenantId, it.requestId).committed()) },
+                appended.map { checkNotNull(log.voidRequest(ref, it.requestId).committed()) },
+                appended.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
+            ).forEach { read ->
+                read.map { it.keyChanges }.assert().isEqualTo(appended.map { it.keyChanges })
+                read.zip(appended).forEach { (stream, expected) -> stream.assertSameAs(expected) }
+            }
+        }
+
+    /**
+     * A log never reads into the text of a stream's changed keys: one it cannot read (damaged, or a later version's)
+     * stops no read, which every other aggregate of the partition waits on, and comes back as it is, unknown members
+     * included.
+     */
+    @Test
+    fun `changed keys this version cannot read stop no read of the log, and are given back as they are`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val appended = listOf(
+                "not JSON",
+                """{"reserved":[{"namespace":"user-name","digest":"no digest"}]}""",
+                """{"moved":[{"namespace":"user-name"}],"reserved":[]}""",
+            ).mapIndexed { n, text -> stream("a", n + 1).copyWith(keyChanges = KeyChanges.ofText(text)) } +
+                stream("b", 1)
+            log.append(appended.first()).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.appendAll(appended.drop(1).map { Append.of(it) })
+                .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+
+            val ofA = appended.dropLast(1)
+            val ref = ofA.first().ref
+            withTimeout(tailTimeout) { log.tail(0).take(appended.size).toList() }.map { it.stream }
+                .zip(appended).forEach { (read, expected) -> read.assertSameAs(expected) }
+            listOf(
+                log.read(ref).toList(),
+                log.readTail(ref, fromVersion = 1, earlier = 0).streams,
+                log.readEntries(ref).toList().map { it.stream },
+                ofA.map { checkNotNull(log.findByRequestId(ref, it.requestId).committed()) },
+                ofA.map { checkNotNull(log.voidRequest(ref, it.requestId).committed()) },
+                ofA.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
+            ).forEach { read ->
+                read.map { it.keyChanges?.text }.assert().isEqualTo(ofA.map { it.keyChanges?.text })
+            }
+        }
 }

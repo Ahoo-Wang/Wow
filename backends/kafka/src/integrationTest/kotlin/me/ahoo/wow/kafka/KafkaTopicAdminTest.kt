@@ -16,12 +16,16 @@ package me.ahoo.wow.kafka
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.NewPartitions
+import org.apache.kafka.clients.admin.RecordsToDelete
+import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.config.ConfigResource
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -67,6 +71,26 @@ class KafkaTopicAdminTest {
         val failure = runCatching { admin.topicId("wow.it.admin.never.created.state") }.exceptionOrNull()
         failure.assert().isNotNull()
     }
+
+    @Test
+    fun `the offsets of a topic's partitions start at the first record retained, and a missing topic's fail`(): Unit =
+        runBlocking {
+            val topic = KafkaFixture.newTopic(2, "wow.it.admin")
+            KafkaTopicProducer.create(KafkaFixture.options).use { producer ->
+                producer.send(topic, (0 until 3).map { TopicMessage.of("k", byteArrayOf(1), partition = 1) })
+            }
+            val deleted = mapOf(TopicPartition(topic, 1) to RecordsToDelete.beforeOffset(2))
+            KafkaFixture.admin.deleteRecords(deleted).all().get()
+
+            admin.offsets(topic, listOf(0, 1)).assert()
+                .isEqualTo(mapOf(0 to PartitionOffsets.of(0, 0), 1 to PartitionOffsets.of(2, 3)))
+
+            // A client may ask for a missing topic's leaders until its own timeout: the caller's ends it before.
+            val missing = withTimeoutOrNull(1.seconds) {
+                runCatching { admin.offsets("wow.it.admin.never.created.state", listOf(0)) }
+            }
+            (missing == null || missing.isFailure).assert().isTrue()
+        }
 
     @Test
     fun `asking a source about a topic should not create it, and partitions added later should be seen`(): Unit =

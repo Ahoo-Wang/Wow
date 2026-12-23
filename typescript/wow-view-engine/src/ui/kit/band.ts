@@ -12,8 +12,9 @@
  */
 
 import type { NumberFormat } from '../../model/index.js';
-import { type DisplayContext } from './display.js';
-import { compactFormat, numberFormatter } from './numbers.js';
+import { type DisplayContext } from '../../runtime/reading/display.js';
+import { compactFormat } from './numbers.js';
+import { numberFormatter } from '../../runtime/reading/numbers.js';
 import type { MessageFormatters } from './MessagesProvider.js';
 
 /**

@@ -149,7 +149,7 @@ class ClickHouseSink internal constructor(
         if (records.isEmpty()) {
             return
         }
-        ClickHouseRows.requireHeld(records, schema.flatColumns)
+        HeldNumbers.require(records, schema.flatColumns)
         prepare()
         val table = schema.qualified(schema.target)
         val history = schema.aggregate.history

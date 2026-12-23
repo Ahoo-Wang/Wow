@@ -20,8 +20,8 @@ import java.io.PrintStream
 /**
  * `check` ([MigrateData]), and what of it `import` asks first: the map against the 9.x store and the V10 Manifests
  * ([mapping]), then the 9.x streams themselves ([DecodeCheck]): read with the V10 models under `--decode`, and without
- * it converted alone, when the target does not keep every text 9.x's store holds ([conversion]). It prints to [out],
- * writes nothing, and stops at a page of the streams once [running] says the stop signal came.
+ * it converted alone ([conversion]). It prints to [out], writes nothing, and stops at a page of the streams once
+ * [running] says the stop signal came.
  */
 internal class CheckCommand(
     private val out: PrintStream,
@@ -39,9 +39,7 @@ internal class CheckCommand(
             return FAILED
         }
         val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
-        if (!plan.keepsNul) {
-            blocking { leftOut() }
-        }
+        leftOut()
         return if (passed) OK else FAILED
     }
 
@@ -64,34 +62,44 @@ internal class CheckCommand(
         connections.source::ownersOtherThanIds,
         connections.source::instancesOwnedById,
         connections.source::instancesOutsideTenant,
+        connections.reservations::undated,
     )
 
     /**
-     * Warns of each reserved key and each unresolved execution the target cannot hold: the import leaves them out, each
-     * by its name (`UNRESOLVED`), and goes on, so a person learns of them, and of the way out, before it starts.
+     * Reads each reserved key and each unresolved execution as the import does, which comes to them after the streams:
+     * one that does not read, or that V10 cannot park, ends the check by its name (#10410). Warns of each the target
+     * cannot hold: the import leaves them out, each by its name (`UNRESOLVED`), and goes on, so a person learns of
+     * them, and of the way out, before it starts.
      */
-    private fun leftOut() {
+    private suspend fun leftOut() {
         val keys = connections.reservations
         plan.reservations.keys.forEach { name ->
-            pages({ after: NineXPreparedKey? -> keys.keys(name, after?.key, config.pageSize) }) { key ->
+            pages({ after: NineXPreparedKey? -> blocking { keys.keys(name, after?.key, config.pageSize) } }) { key ->
                 key.takeIf { it.confirmed }?.holdingNul()
                     ?.let { warnLeftOut("PrepareKey $key", it, "reserve another key for its owner in 9.x") }
             }
         }
         connections.compensation?.let { executions ->
-            pages({ after: NineXExecutionFailed? -> executions.unresolved(after?.id, config.pageSize) }) { execution ->
-                execution.takeIf { plan.compensation.covers(it.function) }?.holdingNul()
-                    ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
+            pages({ after: NineXExecutionFailed? ->
+                blocking { executions.unresolved(after?.id, config.pageSize) }
+            }) { execution ->
+                if (plan.compensation.covers(execution.function)) {
+                    // Throws for one that would stop the import; the import names each it leaves out.
+                    plan.compensation.parkedOf(execution) { 0 }
+                    execution.holdingNul()
+                        ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
+                }
             }
         }
     }
 
     private fun warnLeftOut(subject: String, reason: String, way: String) {
+        if (plan.keepsNul) return
         out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason; $way before the cut-over")
     }
 
     /** Hands [each] item of the pages [read] gives after the last item of the one before, from the first, to the end. */
-    private fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
+    private inline fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
         var last: T? = null
         do {
             val page = read(last)
@@ -106,7 +114,7 @@ internal class CheckCommand(
      */
     suspend fun conversion(checkpoints: ImportCheckpoints): Boolean {
         val (begun, first) = plan.aggregates.keys.partition { checkpoints.of(it) != null }
-        if (!plan.keepsNul && begun.isNotEmpty()) {
+        if (begun.isNotEmpty()) {
             out.println(
                 "The import of $begun has begun, so their 9.x streams are not converted first again: after a change of " +
                     "the map, check converts them.",
@@ -116,18 +124,19 @@ internal class CheckCommand(
     }
 
     /**
-     * Whether every stream of [aggregates] converts to what the target keeps, each that does not printed. A target that
-     * keeps every text of 9.x's store has nothing to find there, and none is read for it.
+     * Whether every stream of [aggregates] converts to what the target keeps, each that does not printed: the import
+     * appends in order, so one it met on its way would stop it after others were imported (#10410).
      */
     private suspend fun conversion(aggregates: Collection<NineXAggregate>): Boolean {
-        if (plan.keepsNul || aggregates.isEmpty()) {
+        if (aggregates.isEmpty()) {
             return true
         }
-        out.println("Converting the 9.x streams of $aggregates, as PostgreSQL does not keep every text MongoDB does.")
+        out.println("Converting the 9.x streams of $aggregates, as the import converts them.")
         val unconverted = streams(aggregates, null).sumOf { it.unconverted }
         out.println(
             if (unconverted == 0L) {
-                "Conversion check passed: every 9.x stream converts, and none holds \\u0000 where PostgreSQL keeps none."
+                "Conversion check passed: every 9.x stream converts" +
+                    if (plan.keepsNul) "." else ", and none holds a text PostgreSQL does not take."
             } else {
                 "Conversion check failed: $unconverted 9.x streams would stop the import, each named above."
             },

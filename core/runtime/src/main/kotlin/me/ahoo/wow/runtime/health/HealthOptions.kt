@@ -32,8 +32,8 @@ import kotlin.time.Duration.Companion.seconds
  *   `DOWN` when the node owns none of a share that is not empty (a hand-over within it is normal).
  * - [topicsRequired]: whether a topic the node is still joining makes it not ready.
  * - [executorSaturation]: the share of `wow.executor.max-in-flight` at which the executor is `DEGRADED`.
- * - [lagDegradedAt], [parkedDegradedAt]: the entries behind the log's head, and the parked entries (counted up to
- *   it), at which a subscription is `DEGRADED`.
+ * - [lagDegradedAt], [parkedDegradedAt]: the entries behind the log's or the topic's head, and the parked entries
+ *   (counted up to it), at which a subscription is `DEGRADED`.
  * - [stallTimeout]: the liveness fails when the node's dispatcher, or the dispatcher of its backends' blocking driver
  *   calls, has not ticked for this long, when a reconcile has finished no step in this long, or when commands are in
  *   flight, the stores answer, and none has finished for this long. Three minutes by default: a store call that is slow

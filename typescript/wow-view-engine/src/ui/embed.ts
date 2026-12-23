@@ -71,14 +71,14 @@ export {
 } from './kit/ViewSurface.js';
 export { type ViewExpansion, useViewExpansion } from './kit/ViewExpansion.js';
 export { cellValue, type CellSurface } from './record/cells.js';
+export { cellText } from './kit/display.js';
 export {
-  cellText,
   displayValue,
   type DisplayContext,
   type DisplayField,
   type ElementField,
   type ElementTitleField,
-} from './kit/display.js';
+} from '../runtime/reading/display.js';
 export {
   type MessageKey,
   type MessageOverrides,

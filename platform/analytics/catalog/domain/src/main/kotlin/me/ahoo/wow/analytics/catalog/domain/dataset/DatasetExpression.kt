@@ -31,7 +31,9 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
  * are `GT GTE LT LTE`, `in`/`not in` are `IN`/`NOT_IN`, `between` is `BETWEEN` (both bounds included), `is null`/
  * `is not null` are `IS_NULL`/`IS_NOT_NULL`, `and`/`or` are `AND`/`OR`, `not` is a `NOR` of one, and `contains`,
  * `startsWith`, `endsWith` are `CONTAINS`, `STARTS_WITH`, `ENDS_WITH` (case-insensitive in their `…IgnoreCase` form).
- * As there, `!=` and `not in` keep the rows whose value is null, and `in`/`not in` take no `null` literal.
+ * As there, `not`, `!=` and `not in` keep the rows whose value is null, and `in`/`not in` take no `null` literal. A
+ * computed value is one like any other here, so they keep the rows where it is null, which an `EXPRESSION` filter of the
+ * query protocol does not match, not even under `NE`.
  */
 internal sealed interface DatasetExpression {
     /** The value at [path] (empty for the whole column) of [alias]'s [column]. */
@@ -53,12 +55,26 @@ internal sealed interface DatasetExpression {
         enum class Kind { NUMBER, STRING, BOOLEAN, NULL }
     }
 
-    data class Call(val function: String, val arguments: List<DatasetExpression>) : DatasetExpression
+    data class Call(val function: String, val arguments: List<DatasetExpression>) : DatasetExpression {
+        /** Whether it turns a number into another type digit by digit, and so reads it as it is, not its nearest double. */
+        val converts: Boolean get() = function in EXACT_CONVERSIONS
+
+        private companion object {
+            val EXACT_CONVERSIONS = setOf("toString", "toInt32", "toInt64", "toUInt32", "toUInt64", "toDecimal64")
+        }
+    }
 
     data class Unary(val operator: String, val operand: DatasetExpression) : DatasetExpression
 
     data class Binary(val operator: String, val left: DatasetExpression, val right: DatasetExpression) :
-        DatasetExpression
+        DatasetExpression {
+        /** What `= null` and `!= null` ask, with the `null` on either side: `is null` and `is not null`; else null. */
+        fun asIsNull(): IsNull? {
+            if (operator != "=" && operator != "!=") return null
+            val operand = if (right.isNull) left else right.takeIf { left.isNull }
+            return operand?.let { IsNull(it, negated = operator == "!=") }
+        }
+    }
 
     data class In(val operand: DatasetExpression, val values: List<DatasetExpression>, val negated: Boolean) :
         DatasetExpression
@@ -68,6 +84,9 @@ internal sealed interface DatasetExpression {
     /** [operand] between [lower] and [upper], both included. */
     data class Between(val operand: DatasetExpression, val lower: DatasetExpression, val upper: DatasetExpression) :
         DatasetExpression
+
+    /** Whether the expression is the literal `null`. */
+    val isNull: Boolean get() = this is Literal && kind == Literal.Kind.NULL
 
     /** Every reference of the expression, in the order it reads them. */
     fun refs(): List<Ref> = when (this) {

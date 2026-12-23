@@ -75,11 +75,12 @@ class ExactFlatColumnsTest {
             }
             DECIMALS.forEach { field(it) { types(QueryValueType.DECIMAL) } }
             INTEGERS.forEach { field(it) { types(QueryValueType.INTEGER) } }
+            field("status") { types(QueryValueType.STRING) }
         },
         ClickHouseDatasetBindings(ClickHouseContainers.client),
     )
 
-    /** One tenant for each number of the table: four wallets that hold it, or one where four would not fit a column. */
+    /** One tenant for each number of the table: four wallets that hold it, beside a text. */
     @BeforeAll
     fun write(): Unit = runBlocking {
         ClickHouseContainers.execute("DROP DATABASE IF EXISTS $DATABASE")
@@ -90,8 +91,9 @@ class ExactFlatColumnsTest {
             ClickHouseSinkOptions(database = DATABASE),
         ).sinkOf(StateSpellings.WALLET.context, StateSpellings.WALLET.name)
         val records = ExactNumbers.HELD.flatMapIndexed { at, (property, number) ->
-            wallets("held-$at", List(copiesOf(number)) { """{"$property":$number}""" })
-        } + wallets("computed", COMPUTED.map { """{"amount":$it,"maybeAmount":$it,"rate":$it}""" }) +
+            wallets("held-$at", List(COPIES) { """{"$property":$number,"status":"OPEN"}""" })
+        } + (COMPUTED.mapValues { (_, numbers) -> numbers.map { """{"amount":$it,"maybeAmount":$it,"rate":$it}""" } })
+            .flatMap { (tenant, states) -> wallets(tenant, states) } +
             wallets("partly", listOf("0.1", "null", "99.9").map { """{"maybeAmount":$it}""" })
         sink.write(records)
     }
@@ -99,8 +101,6 @@ class ExactFlatColumnsTest {
     private fun wallets(tenant: String, states: List<String>) = states.mapIndexed { at, state ->
         SinkFixtures.recordOf(id = "w-$at", tenantId = tenant, state = state, type = StateSpellings.WALLET)
     }
-
-    private fun copiesOf(number: String): Int = if (number.length > WIDE) 1 else 4
 
     private suspend fun rows(filter: FilterExpression): List<ObjectNode> =
         target.backend.list(QueryAdmission.Trusted.list(ListQuery(filter), target.schema())).toList()
@@ -118,23 +118,22 @@ class ExactFlatColumnsTest {
             DynamicTest.dynamicTest("$property, $why") {
                 runBlocking {
                     val exact = BigDecimal(number)
-                    val copies = copiesOf(number)
                     val operand: Any = if (property in INTEGERS) exact.toBigInteger() else exact
                     // Its digits alone: the column's scale adds no zeros.
-                    rows(TenantIdFilter("held-$at")).map { it.path(property).asString() }.assert()
-                        .isEqualTo(List(copies) { plain(exact) })
+                    val rows = rows(TenantIdFilter("held-$at"))
+                    rows.map { it.path(property).asString() }.assert().isEqualTo(List(COPIES) { plain(exact) })
+                    // Nor does the number take the state's other columns with it.
+                    rows.map { it.path("status").asString() }.assert().isEqualTo(List(COPIES) { "OPEN" })
                     val field = AggregationExpression.Field(QueryField(property))
                     val row = metrics(
                         "held-$at",
                         AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"),
                         AggregationMetric.Numeric(AggregationFunction.MAX, field, "max"),
                     )
-                    row.path("sum").asString().assert().isEqualTo(plain(exact * copies.toBigDecimal()))
+                    row.path("sum").asString().assert().isEqualTo(plain(exact * COPIES.toBigDecimal()))
                     row.path("max").asString().assert().isEqualTo(plain(exact))
-                    // An operand of the 77 digits only an `Int256` holds is refused, never compared as another number.
-                    if (exact.precision() > MAX_OPERAND_DIGITS) return@runBlocking
                     val equal = EqualFilter(QueryField(property), operand)
-                    rows(AndFilter(listOf(TenantIdFilter("held-$at"), equal))).size.assert().isEqualTo(copies)
+                    rows(AndFilter(listOf(TenantIdFilter("held-$at"), equal))).size.assert().isEqualTo(COPIES)
                 }
             }
         }
@@ -165,11 +164,11 @@ class ExactFlatColumnsTest {
             "a deviation" to numeric(AggregationFunction.STDDEV),
             "a variance" to numeric(AggregationFunction.VARIANCE),
         ).flatMap { (name, metric) ->
-            listOf("amount", "maybeAmount").map { property ->
-                DynamicTest.dynamicTest("$name of $property") {
+            COMPUTED.keys.flatMap { tenant -> listOf("amount", "maybeAmount").map { tenant to it } }.map { (tenant, property) ->
+                DynamicTest.dynamicTest("$name of $property, $tenant") {
                     runBlocking {
-                        val double = metrics("computed", of("rate", metric)).path("value").doubleValue()
-                        metrics("computed", of(property, metric)).path("value").doubleValue().assert().isEqualTo(double)
+                        val double = metrics(tenant, of("rate", metric)).path("value").doubleValue()
+                        metrics(tenant, of(property, metric)).path("value").doubleValue().assert().isEqualTo(double)
                     }
                 }
             }
@@ -199,6 +198,8 @@ class ExactFlatColumnsTest {
             row.path("sum").asString().assert().isEqualTo("100.3")
             listOf("mean", "ratio").forEach { row.path(it).doubleValue().assert().describedAs(it).isEqualTo(100.3 / 4) }
             row.path("least").doubleValue().assert().isEqualTo(0.1)
+            metrics("whole", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean")).path("mean").doubleValue()
+                .assert().isEqualTo(TWO_TO_65)
             // No rows have no mean, as before.
             val none: JsonNode = metrics("nobody", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean"))
             none.path("mean").isNull.assert().isTrue()
@@ -231,7 +232,7 @@ class ExactFlatColumnsTest {
             val above = AndFilter(
                 listOf(TenantIdFilter("computed"), ExpressionFilter(tripled, ComparisonOperator.GT, 0.3)),
             )
-            rows(above).size.assert().describedAs(property).isEqualTo(COMPUTED.size)
+            rows(above).size.assert().describedAs(property).isEqualTo(COMPUTED.getValue("computed").size)
         }
     }
 
@@ -240,12 +241,16 @@ class ExactFlatColumnsTest {
         val DECIMALS = listOf("amount", "price", "ratio", "maybeAmount", "rate")
         val INTEGERS = listOf("supply", "maybeSupply", "count")
 
-        const val MAX_OPERAND_DIGITS = 76
+        const val COPIES = 4
+        const val TWO_TO_65 = 36893488147419103232.0
 
-        /** Digits of a number of which one row alone fits its column's sum. */
-        const val WIDE = 70
-
-        /** Numbers a `Decimal(76, 38)` turns into another double than their nearest: 0.1 into 0.09999999999999999. */
-        val COMPUTED = listOf("0.1", "0.1", "0.2", "99.9")
+        /**
+         * By their tenant, numbers a `Decimal(76, 38)` turns into another double than their nearest, 0.1 into
+         * 0.09999999999999999, and whole ones past 64 bits, which ClickHouse's JSON functions read as 0.
+         */
+        val COMPUTED = mapOf(
+            "computed" to listOf("0.1", "0.1", "0.2", "99.9"),
+            "whole" to listOf("36893488147419103231.5", "36893488147419103232.0", "36893488147419103232.5"),
+        )
     }
 }

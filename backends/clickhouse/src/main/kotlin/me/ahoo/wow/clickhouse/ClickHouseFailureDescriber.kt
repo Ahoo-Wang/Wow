@@ -15,7 +15,7 @@ package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.ServerException
 import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
-import me.ahoo.wow.clickhouse.sink.FlatColumnOverflowException
+import me.ahoo.wow.clickhouse.sink.UnheldNumberException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code
@@ -28,7 +28,7 @@ internal enum class ClickHousePhrase {
     CODE,
     HTTP_STATUS,
     STATE_PROPERTY,
-    DOES_NOT_FIT_ITS_COLUMN,
+    HAS_A_NUMBER_CLICKHOUSE_DOES_NOT_HOLD,
 }
 
 /**
@@ -42,8 +42,8 @@ internal enum class ClickHousePhrase {
  * explain) is described by its HTTP status; a statement that failed after its first rows were sent
  * ([ClickHouseStreamException]) by the code its text starts with, when it does.
  *
- * The Sink's own refusal of a number its flat column does not hold ([FlatColumnOverflowException]) is described by the
- * state's property, left out when it is no name a description takes, and never by the number.
+ * The Sink's own refusal of a number ClickHouse does not hold ([UnheldNumberException]) is described by the state's
+ * property, left out when it is no name a description takes, and never by the number.
  *
  * Found by `ServiceLoader`, from this module's `META-INF/services/me.ahoo.wow.spi.subscription.FailureDescriber`.
  */
@@ -60,10 +60,10 @@ internal class ClickHouseFailureDescriber : FailureDescriber {
         }
         is ClickHouseStreamException -> failure.code?.let(::withCode)
             ?: FailureDescription.of(phrase(ClickHousePhrase.CLICKHOUSE_SERVER_ERROR))
-        is FlatColumnOverflowException -> listOfNotNull(
+        is UnheldNumberException -> listOfNotNull(
             phrase(ClickHousePhrase.STATE_PROPERTY),
             runCatching { name(failure.property) }.getOrNull(),
-            phrase(ClickHousePhrase.DOES_NOT_FIT_ITS_COLUMN),
+            phrase(ClickHousePhrase.HAS_A_NUMBER_CLICKHOUSE_DOES_NOT_HOLD),
         ).let { FailureDescription.of(*it.toTypedArray()) }
         else -> null
     }

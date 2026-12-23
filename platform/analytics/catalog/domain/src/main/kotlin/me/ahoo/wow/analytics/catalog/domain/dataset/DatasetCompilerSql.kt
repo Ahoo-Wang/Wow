@@ -18,9 +18,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 
 /** SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`) and pre-aggregated `rollup` subqueries. */
 internal object DatasetCompilerSql {
-    /** A `Decimal` of 39 to 76 digits. */
-    private val WIDE_DECIMAL = Regex("^(Nullable\\()?Decimal\\((39|[4-7]\\d),")
-
     fun unnestClause(unnest: BoundUnnest, dataset: BoundDataset): String {
         val parentExpr = if (unnest.parentAlias in dataset.unnestsByAlias) {
             DatasetCompiler.quote(unnest.parentAlias)
@@ -37,19 +34,36 @@ internal object DatasetCompilerSql {
     }
 
     /**
-     * Whether [ref] is a source's column of a `Decimal` of more than 38 digits, as a Wow table's of a `BigDecimal` is, or
-     * a rollup's key, total or edge of one.
+     * A `Decimal` of 39 to 76 digits, as a Wow table's of a `BigDecimal` is, or a state of one in an aggregating table
+     * (`SimpleAggregateFunction(f, T)`).
      */
-    fun wideDecimal(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
+    private val WIDE_DECIMAL = Regex("^(SimpleAggregateFunction\\(\\w+, ?)?(Nullable\\()?Decimal\\((39|[4-7]\\d),")
+
+    /**
+     * [sql], the text of [expression], as an operator or a function computes with it: a [WIDE_DECIMAL] as the double
+     * nearest it, as every value the query language computes is. ClickHouse itself multiplies and divides two such
+     * decimals past their 256 bits without an error (10.5 * 2 of `Decimal(76, 38)`s is -2.16), and turns one into
+     * another double than its nearest. Read as JSON, as a state's number is, its text is the nearest; with an exponent,
+     * as the JSON functions read a whole number past 64 bits as 0.
+     */
+    fun value(expression: DatasetExpression, sql: String, dataset: BoundDataset): String =
+        if (expression is DatasetExpression.Ref && isWideDecimal(expression, dataset)) {
+            "JSONExtractFloat(concat(toString($sql), 'e0'))"
+        } else {
+            sql
+        }
+
+    /** Whether [ref] is a source's column of a [WIDE_DECIMAL], or a rollup's key, total or edge of one. */
+    private fun isWideDecimal(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
         if (ref.alias in dataset.unnestsByAlias) return false
         val rollup = dataset.rollupsByAlias[ref.alias]
-        val metric = rollup?.metricByName(ref.column)
-        if (metric?.function == DatasetRollupFunction.COUNT) return false
-        val column = if (rollup == null) ref else metric?.ref ?: rollup.keyByName(ref.column)?.ref ?: return false
-        val source = rollup?.source ?: dataset.sources.first { it.alias == ref.alias }
-        return column.path.isEmpty() &&
-            WIDE_DECIMAL.containsMatchIn(source.state.columns.first { it.name == column.column }.type)
+        val read = if (rollup == null) ref else rollup.nullFrom(ref.column) ?: return false
+        return read.path.isEmpty() && WIDE_DECIMAL.containsMatchIn(typeOf(ref.alias, read.column, dataset))
     }
+
+    /** The ClickHouse type of [column] of the source [alias], a rollup's source by the rollup's alias. */
+    fun typeOf(alias: String, column: String, dataset: BoundDataset): String =
+        dataset.sources.first { it.alias == alias }.state.columns.first { it.name == column }.type
 
     fun rollupSource(
         rollup: BoundRollup,

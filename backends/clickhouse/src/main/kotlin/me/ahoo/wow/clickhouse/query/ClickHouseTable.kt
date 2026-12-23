@@ -112,10 +112,11 @@ internal class TypedColumn(val column: ClickHouseColumn) {
     /**
      * [value], of this column's type, as the double nearest it, which every computed value reads. ClickHouse turns a
      * [wideDecimal] into another: it divides one rounded double by another, and 0.1 of a `Decimal(76, 38)` is
-     * 0.09999999999999999. Such a one is read from its text, as the state's JSON is.
+     * 0.09999999999999999. Such a one is read from its text, as the state's JSON is; with an exponent, since
+     * ClickHouse's JSON functions read a whole number past 64 bits as 0.
      */
     fun double(value: String): String =
-        if (wideDecimal) "JSONExtractFloat(toString($value))" else "toFloat64($value)"
+        if (wideDecimal) "JSONExtractFloat(concat(toString($value), 'e0'))" else "toFloat64($value)"
 
     /** The type an operand of this column is bound as: its base type, except where the text form differs. */
     val parameterType: String

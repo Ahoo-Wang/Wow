@@ -31,35 +31,22 @@ data class FlatColumn(
     val property: String = name,
     val writeOnly: Boolean = false,
 ) {
-    /** Whether a number of the property may be one the column does not hold ([holds]): the Manifest bounds the others. */
-    internal val bounded: Boolean get() = FlatColumns.DECIMAL in type || FlatColumns.BIG_INTEGER in type
-
     /**
-     * Whether the column holds [number] with its every digit. ClickHouse does not say when it does not: it cuts what
-     * is past a decimal's scale, wraps an integer around, and reads a decimal of too many whole digits as 0 or `NULL`.
+     * Whether the column, an exact number's, holds [number] with its every digit, and the sum of 2^32 such numbers too.
+     * ClickHouse does not say when it does not: it cuts what is past a decimal's scale, reads a decimal of too many
+     * whole digits as 0 or `NULL`, and wraps a sum past 256 bits around. The Manifest bounds the other columns' numbers.
      */
     internal fun holds(number: BigDecimal): Boolean {
         val exact = number.stripTrailingZeros()
         val whole = exact.precision().toLong() - exact.scale()
         return when {
             FlatColumns.DECIMAL in type ->
-                whole <= FlatColumns.DECIMAL_PRECISION - FlatColumns.DECIMAL_SCALE && exact.scale() <= FlatColumns.DECIMAL_SCALE
-            // Its text is an integer's, or ClickHouse reads it as 0; its digits first, as an exponent may name millions.
-            FlatColumns.BIG_INTEGER in type ->
-                number.scale() <= 0 && whole <= FlatColumns.BIG_INTEGER_DIGITS &&
-                    number.toBigInteger().bitLength() <= FlatColumns.BIG_INTEGER_BITS
+                whole <= FlatColumns.DECIMAL_WHOLE_DIGITS && exact.scale() <= FlatColumns.DECIMAL_SCALE
+            // Its text is an integer's, or ClickHouse reads it as 0.
+            FlatColumns.BIG_INTEGER in type -> number.scale() <= 0 && whole <= FlatColumns.BIG_INTEGER_DIGITS
             else -> true
         }
     }
-}
-
-/**
- * A number of the state's [property] its flat [column][FlatColumn] does not hold: the cause of the refusal of its
- * commit, by which the reason the aggregate parks with names the property (`ClickHouseFailureDescriber`).
- */
-internal class FlatColumnOverflowException(column: FlatColumn) :
-    ArithmeticException("The state's ${column.property} does not fit the column ${column.name} ${column.type}.") {
-    val property: String = column.property
 }
 
 /**
@@ -86,7 +73,7 @@ internal class FlatColumnOverflowException(column: FlatColumn) :
  * An exact number's column follows its `format` alone, never the scale it is shown with (`x-wow-decimal`,
  * `x-wow-money`), and is read from the record's `state_numbers`, the exact text of each top-level number: ClickHouse's
  * JSON functions parse numbers as `Float64` (27 digits become `1.23e26`). The Sink writes no number its column does not
- * hold ([FlatColumn.holds]), so its 0 is a 0, or a property left out.
+ * hold ([HeldNumbers]), so its 0 is a 0, or a property left out.
  *
  * **Its name** is the property's, with the prefix `state_` exactly when the name is Wow's ([isWows]) or would be without
  * the `state_` it starts with: `version` is `state_version`, `state_version` is `state_state_version`, and `state_note`
@@ -94,15 +81,17 @@ internal class FlatColumnOverflowException(column: FlatColumn) :
  * column, and two properties never share a name.
  */
 internal object FlatColumns {
-    /** The widest `Decimal`, half of its digits fraction digits: a quotient of `MathContext.DECIMAL128` fits. */
-    const val DECIMAL_PRECISION: Int = 76
+    /**
+     * The widest `Decimal`, half of its digits fraction digits: a quotient of `MathContext.DECIMAL128` fits. Of the other
+     * half the Sink fills [DECIMAL_WHOLE_DIGITS]: 2^32 numbers of 29 whole digits add up to less than 2^255 / 10^38.
+     */
     const val DECIMAL_SCALE: Int = 38
-    const val DECIMAL: String = "Decimal($DECIMAL_PRECISION, $DECIMAL_SCALE)"
+    const val DECIMAL: String = "Decimal(76, $DECIMAL_SCALE)"
+    const val DECIMAL_WHOLE_DIGITS: Int = 29
 
-    /** The widest signed integer: its bits but the sign's, and the most digits they write. */
+    /** The widest signed integer. Of its 77 digits the Sink fills 67, for a sum of 2^32 numbers to fit too. */
     const val BIG_INTEGER: String = "Int256"
-    const val BIG_INTEGER_BITS: Int = 255
-    const val BIG_INTEGER_DIGITS: Int = 77
+    const val BIG_INTEGER_DIGITS: Int = 67
     private const val PREFIX = "state_"
     private const val FORMAT = "format"
 

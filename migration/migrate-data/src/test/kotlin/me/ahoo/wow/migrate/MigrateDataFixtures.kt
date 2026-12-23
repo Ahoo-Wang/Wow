@@ -121,6 +121,16 @@ internal abstract class MigrateDataFixtures {
         }
     }
 
+    /** [config], its target a MongoDB one. */
+    protected fun mongo(config: Path): String {
+        val text = Files.readString(config).replace(
+            """"type": "postgres", "jdbcUrl": "jdbc:postgresql://localhost:5432/wow"""",
+            """"type": "mongo", "uri": "mongodb://localhost:27017", "database": "v10"""",
+        )
+        Files.writeString(config, text)
+        return config.toString()
+    }
+
     /** How a command forces the files it writes itself, the map draft. */
     protected var files: DurableFiles = DurableFiles()
 

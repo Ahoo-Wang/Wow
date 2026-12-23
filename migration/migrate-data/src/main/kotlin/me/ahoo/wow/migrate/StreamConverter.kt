@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.api.aggregate.AggregateIdLimits.utf8Length
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -52,8 +54,9 @@ import tools.jackson.databind.node.ObjectNode
  * - **Tags.** A stream's tags reach V10 as the map says, or the stream fails as the check fails the store
  *   ([tagsProblem]): the tail checks only the map's targets ([MappingCheck.mapProblems]), so a key 9.x began to write since is never dropped unsaid.
  *
- * - **Texts.** Kept as they are. A stream with one the target does not keep ([MigrationPlan.keepsNul]) fails, naming
- *   each: the log would refuse it half-way through the import. [DecodeCheck] lists such streams before it starts.
+ * - **Texts.** Kept as they are. A stream with one the target does not keep, or cannot index ([MigrationPlan.keepsNul]),
+ *   fails, naming each: the log would refuse it half-way through the import. [DecodeCheck] lists such streams before it
+ *   starts.
  *
  * Every failure is a [MigrationException] naming the stream: the mapping check passed, so one means the store changed
  * since, or a stream is malformed. A stream of an aggregate id V10 refuses ([RefusedIds]) fails too, naming the entry
@@ -114,6 +117,7 @@ internal class StreamConverter(
         )
         if (!plan.keepsNul) {
             refuseNul(stream, record, converted, subject)
+            refuseLong(stream, record, subject)
         }
         return record to converted
     }
@@ -153,6 +157,35 @@ internal class StreamConverter(
             throw MigrationException(
                 "$subject: PostgreSQL keeps no text holding \\u0000, and this stream's holds it in " +
                     "${(fields + payloads).joinToString()}; $MEND_TEXT or exclude it with ${exclusionOf(stream)}.",
+            )
+        }
+    }
+
+    /**
+     * Fails [stream], which [subject] names, when its [record] fills a row of an index of PostgreSQL's log or snapshots
+     * past [MAX_INDEXED]. Each such index leads with the tenant, then holds one more of its ids: the request id with the
+     * stream's id, as [InstanceAppends] writes it when another instance holds it, and the owner and the space as V10
+     * records them, which it takes no longer than [AccessValues.MAX_VALUE_BYTES] each. The fields are named with their
+     * lengths, and never with their values. PostgreSQL compresses a long text first, by what it holds, so a row that
+     * would have fitted is refused too.
+     */
+    private fun refuseLong(stream: NineXStream, record: EventStreamRecord, subject: String) {
+        val tenant = "tenantId" to record.ref.tenantId
+        val request = if (stream.requestId.isBlank()) "commandId" else "requestId"
+        val scope = listOf("ownerId" to record.scope.ownerId.orEmpty(), "spaceId" to record.scope.spaceId.orEmpty())
+        val rows = listOf(
+            listOf(tenant, "aggregateId" to record.ref.id),
+            listOf(tenant, request to record.requestId, "_id" to stream.id),
+        ) + scope.map { listOf(tenant, it) }
+        val long = rows.filter { row -> row.sumOf { (_, text) -> utf8Length(text) } > MAX_INDEXED }.flatten() +
+            scope.filter { (_, text) -> utf8Length(text) > AccessValues.MAX_VALUE_BYTES }
+        if (long.isNotEmpty()) {
+            throw MigrationException(
+                "$subject: PostgreSQL's indexes take no row longer than $INDEX_ROW bytes, so a stream's texts in one " +
+                    "are at most $MAX_INDEXED bytes together, an owner or a space ${AccessValues.MAX_VALUE_BYTES} " +
+                    "alone, and this one's are longer: " +
+                    "${long.distinct().joinToString { (field, text) -> "$field (${utf8Length(text)} bytes)" }}; $MEND_TEXT or " +
+                    "exclude it with ${exclusionOf(stream)}.",
             )
         }
     }
@@ -275,6 +308,7 @@ internal class StreamConverter(
      * ([TagValues]), none when the event holds no such key: 9.x replaced the whole map.
      */
     private fun tagged(event: NineXEvent, mapping: EventMapping, aggregate: AggregatePlan, at: String): String {
+        requireObject(event, at, "which its tags are read from")
         val written = aggregate.mapping.tags.filter { it.written }
         val payload = renamed(event, mapping, at, written.associate { it.to!! to it.key })
         val tags = NineXTags.of(event.body.get(TAGS))
@@ -337,7 +371,17 @@ internal class StreamConverter(
         }
     }
 
+    private fun requireObject(event: NineXEvent, at: String, reason: String) {
+        if (event.body is ObjectNode) return
+        throw MigrationException(
+            "$at (${event.name}): its payload is no JSON object (${event.body.nodeType}), $reason; drop the event in " +
+                "the map, correct it in the 9.x store, or exclude the instance.",
+        )
+    }
+
+    /** [event]'s payload as V10 holds it. MongoDB's log stores an object alone, so any other value is refused for it. */
     private fun payload(event: NineXEvent, mapping: EventMapping, at: String): String {
+        if (plan.keepsNul) requireObject(event, at, "and V10's log on MongoDB stores no other")
         if (mapping.fields.isEmpty() || event.body !is ObjectNode) {
             return WowJson.mapper.writeValueAsString(event.body)
         }
@@ -399,6 +443,15 @@ internal class StreamConverter(
 
 /** What mends a 9.x text the target cannot hold, but for leaving its instance out. */
 private const val MEND_TEXT = "correct it in the 9.x store, in the instance's streams and its snapshot,"
+
+/** The most bytes a row of a PostgreSQL index takes, a third of its page: a longer one is `SQLSTATE 54000`. */
+private const val INDEX_ROW = 2704
+
+/**
+ * The most bytes of a stream's texts, in UTF-8, in one row of an index of PostgreSQL's: [INDEX_ROW] less room for the
+ * row's header, its padding and a version. V10's own ids fit: admission takes 256 characters of each, 768 bytes at most.
+ */
+internal const val MAX_INDEXED = 2600
 
 /** The field of 9.x's tags event that holds the tags: `ResourceTagsApplied.tags`. */
 internal const val TAGS = "tags"

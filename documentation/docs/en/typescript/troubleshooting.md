@@ -37,11 +37,11 @@ Search this page for the message you see.
 
 ## Service answers
 
-A command rejected by its aggregate or at admission (`wow.command.invalid` among them) rejects with a `CommandRejectedError`, with its `code`, its `error`, its `violations`, its `result` and the `problem` the service answered; every other refusal, and a query's, rejects with a `WowProblemError`. The `code` is one of these, or a domain code of the generated `<Context>Contract.<Aggregate>.Errors`. [Error Codes](../reference/error-codes) lists them all.
+A command rejected by its aggregate or at admission (`wow.command.invalid` among them) rejects with a `CommandRejectedError`, with its `code`, its `error`, its `violations`, its `result` and the `problem` the service answered; every other refusal, and a query's, rejects with a `WowProblemError`. Either may speak of [what came after the command](../guide/calling-services#when-what-failed-came-after-the-command), which has then committed: do not send it again as a new request. The `code` is one of these, or a domain code of the generated `<Context>Contract.<Aggregate>.Errors`. [Error Codes](../reference/error-codes) lists them all.
 
 | `code` | Status | Cause | Fix |
 | --- | --- | --- | --- |
-| A domain code, `<context>.<aggregate>.<name>` | 422 unless the service says otherwise | The aggregate rejected the command | Show `error.error.message`; the request itself has to change |
+| A domain code, `<context>.<aggregate>.<name>` | 422 unless the service says otherwise | The aggregate rejected the command, or [what came after it](../guide/calling-services#when-what-failed-came-after-the-command) was refused | Show `error.error.message`; the request itself has to change |
 | `wow.command.invalid` | 400 | The command failed validation | Show each of `error.violations` beside its `path` |
 | `wow.aggregate.not-found` | 404 | No aggregate with that id | Handle the absence |
 | `wow.aggregate.version-mismatch` | 409, or 412 with `expectedVersion` | Another write came first | Read the state again and decide again |

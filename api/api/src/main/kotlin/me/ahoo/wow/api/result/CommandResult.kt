@@ -190,7 +190,11 @@ class CommandResult @InternalWowApi constructor(
         /** The hop is reached. */
         SUCCEEDED,
 
-        /** The command was refused by a rule: a business outcome, nothing was written. */
+        /**
+         * Refused by a rule: a business outcome. The command itself was refused, and wrote nothing but the events its
+         * rejection carries, when the hop is `ACCEPTED` or `COMMITTED` and the command id is the correlation id.
+         * Otherwise a handler of its commit, or a command a saga derived from it, was, and the command has committed.
+         */
         REJECTED,
 
         /** The hop was not reached for a technical reason, or not in time. */

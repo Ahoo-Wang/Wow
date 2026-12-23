@@ -38,6 +38,9 @@ data class OtherOrderView(val item: String)
 
 val ORDER = AggregateType("shop", "order")
 
+/** How long the owner's states live in the tests that do not ask. */
+val HOUR: java.time.Duration = java.time.Duration.ofHours(1)
+
 /** The node's queries, as the owner answers them: [snapshots] for every tenant. */
 fun queryApiOf(snapshots: TenantSnapshotQueries<ObjectNode>, type: AggregateType = ORDER): TenantQueryApi = mockk {
     every { tenant(any()) } answers {

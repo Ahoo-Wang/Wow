@@ -11,10 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  AggregationFunctions,
-  AggregationMetricTypes,
-} from '../../../model/index.js';
+import { AggregationMetricTypes } from '../../../model/index.js';
 import { wireKey } from '../wireKey.js';
 import type { recordMessages } from '../record.js';
 
@@ -113,14 +110,10 @@ export const recordZhCN = {
   'label.copy-of': '复制 {value}',
   'label.copied': '已复制',
   'label.copy-failed': '复制失败，请选中后手动复制',
-  'label.summary.of': '{field}的{fn}',
-  'label.value.yes': '是',
-  'label.value.no': '否',
   'label.value.items': '{count} 项',
   'label.value.items-one': '1 项',
   'label.value.fields': '{count} 个字段',
   'label.value.fields-one': '1 个字段',
-  'label.value.mixed-currencies': '多种货币',
   'label.value.untitled': '未命名',
   'label.value.more': '+{count}',
   // The column's label leads, set off by a comma, so a word segmenter never merges it with the verb before it:
@@ -141,21 +134,6 @@ export const recordZhCN = {
   'label.summary.scope.page': '本页',
   'label.summary.scope.total': '全部',
   'label.summary.fn.none': '不汇总',
-  [wireKey('label.summary.fn', AggregationFunctions.SUM)]: '总和',
-  [wireKey('label.summary.fn', AggregationFunctions.AVG)]: '平均',
-  [wireKey('label.summary.fn', AggregationFunctions.MIN)]: '最小',
-  [wireKey('label.summary.fn', AggregationFunctions.MAX)]: '最大',
-  [wireKey('label.summary.fn', AggregationMetricTypes.COUNT)]: '计数',
-  [wireKey('label.summary.fn.date', AggregationFunctions.MIN)]: '最早',
-  [wireKey('label.summary.fn.date', AggregationFunctions.MAX)]: '最晚',
-  [wireKey('label.summary.fn', AggregationFunctions.STDDEV)]: '标准差',
-  [wireKey('label.summary.fn', AggregationFunctions.VARIANCE)]: '方差',
-  [wireKey('label.summary.fn', AggregationMetricTypes.DISTINCT_COUNT)]:
-    '去重计数',
-  [wireKey('label.summary.fn', AggregationMetricTypes.PERCENTILE)]: '百分位',
-  [wireKey('label.summary.fn', AggregationMetricTypes.FIRST)]: '期初值',
-  [wireKey('label.summary.fn', AggregationMetricTypes.LAST)]: '期末值',
-  [wireKey('label.summary.fn', AggregationMetricTypes.ANY)]: '任一值',
   [`${wireKey('label.summary.fn', AggregationMetricTypes.ANY)}.item` as const]:
     '任一值（不保证每次一样）',
   'label.summary.unavailable': '—',

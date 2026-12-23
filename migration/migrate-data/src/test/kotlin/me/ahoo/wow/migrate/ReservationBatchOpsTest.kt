@@ -65,6 +65,10 @@ class ReservationBatchOpsTest {
     private val type = NineXExample.orderModel.type
     private val scopeT1 = ReservationScope.of(type, "t1", "order.no")
     private val scopeSys = ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, "order.code")
+    private val k1 = scopeT1.digestOf("K-1")
+    private val k2 = scopeT1.digestOf("K-2")
+    private val c1 = scopeSys.digestOf("C-1")
+    private val conflict = scopeT1.digestOf("K-conflict")
     private val owner1 = type.ref("t1", "o-1")
     private val owner2 = type.ref("t1", "o-2")
 
@@ -85,23 +89,23 @@ class ReservationBatchOpsTest {
         ops.findAll(type, emptyList()).assert().isEmpty()
         ops.confirmAll(type, emptyList()).assert().isEmpty()
 
-        store.confirm(scopeT1, "K-1", owner1, ReservationStore.UNVERSIONED)
+        store.confirm(scopeT1, k1, owner1, ReservationStore.UNVERSIONED)
         val found = ops.findAll(
             type,
             listOf(
-                ReservationKeyRef(scopeT1, "K-1"),
-                ReservationKeyRef(scopeT1, "K-1"),
-                ReservationKeyRef(scopeT1, "K-2")
+                ReservationKeyRef(scopeT1, k1),
+                ReservationKeyRef(scopeT1, k1),
+                ReservationKeyRef(scopeT1, k2)
             ),
         )
-        found.keys.assert().containsExactly(ReservationKeyRef(scopeT1, "K-1"))
-        found.getValue(ReservationKeyRef(scopeT1, "K-1")).owner.assert().isEqualTo(owner1)
+        found.keys.assert().containsExactly(ReservationKeyRef(scopeT1, k1))
+        found.getValue(ReservationKeyRef(scopeT1, k1)).owner.assert().isEqualTo(owner1)
 
         val outcomes = ops.confirmAll(
             type,
             listOf(
-                ReservationConfirm(scopeT1, "K-1", owner2),
-                ReservationConfirm(scopeT1, "K-2", owner2),
+                ReservationConfirm(scopeT1, k1, owner2),
+                ReservationConfirm(scopeT1, k2, owner2),
             ),
         )
         outcomes[0].assert().isInstanceOf(ConfirmOutcome.Taken::class.java)
@@ -113,16 +117,16 @@ class ReservationBatchOpsTest {
         val collectionName = reservationStorageName(type)
         val now = 1_700_000_000_000L
         val storedDocs = listOf(
-            Document("_id", Document("t", "t1").append("n", "order.no").append("k", "K-1"))
+            Document("_id", Document("t", "t1").append("n", "order.no").append("k", k1))
                 .append("tenant_id", "t1")
-                .append("key", "K-1")
+                .append("key_digest", k1)
                 .append("aggregate", Document("tenant_id", "t1").append("id", "o-1"))
                 .append("expires_at", null)
                 .append("holds", emptyList<Document>())
                 .append("version", 0),
-            Document("_id", Document("t", "").append("n", "order.code").append("k", "C-1"))
+            Document("_id", Document("t", "").append("n", "order.code").append("k", c1))
                 .append("tenant_id", "")
-                .append("key", "C-1")
+                .append("key_digest", c1)
                 .append("aggregate", Document("tenant_id", "t1").append("id", "o-2"))
                 .append("expires_at", now + 60_000)
                 .append(
@@ -148,14 +152,14 @@ class ReservationBatchOpsTest {
         ops.findAll(type, emptyList()).assert().isEmpty()
         val found = ops.findAll(
             type,
-            listOf(ReservationKeyRef(scopeT1, "K-1"), ReservationKeyRef(scopeSys, "C-1")),
+            listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)),
         )
         found.size.assert().isEqualTo(2)
-        found.getValue(ReservationKeyRef(scopeT1, "K-1")).also {
+        found.getValue(ReservationKeyRef(scopeT1, k1)).also {
             it.confirmed.assert().isTrue()
             it.owner.assert().isEqualTo(owner1)
         }
-        found.getValue(ReservationKeyRef(scopeSys, "C-1")).also {
+        found.getValue(ReservationKeyRef(scopeSys, c1)).also {
             it.confirmed.assert().isFalse()
             it.owner.assert().isEqualTo(owner2)
             it.holds.single().attempt.assert().isEqualTo(ReservationAttempt.of("a-1", "r-1", 1))
@@ -181,8 +185,8 @@ class ReservationBatchOpsTest {
         val store = mockk<ReservationStore>(relaxed = true) { coEvery { find(any(), any()) } returns null }
         val ops = MongoReservationBatchOps(client, "wow", store)
         val entries = listOf(
-            ReservationConfirm(scopeT1, "K-2", owner1),
-            ReservationConfirm(scopeSys, "C-2", owner2),
+            ReservationConfirm(scopeT1, k2, owner1),
+            ReservationConfirm(scopeSys, scopeSys.digestOf("C-2"), owner2),
         )
 
         ops.confirmAll(type, emptyList()).assert().isEmpty()
@@ -191,9 +195,9 @@ class ReservationBatchOpsTest {
         capturedOptions!!.isOrdered.assert().isFalse()
         val insertedDocs = capturedModels!!.map { (it as InsertOneModel<Document>).document }
         insertedDocs[0].get("_id", Document::class.java).assert()
-            .isEqualTo(Document("t", "t1").append("n", "order.no").append("k", "K-2"))
+            .isEqualTo(Document("t", "t1").append("n", "order.no").append("k", k2))
         insertedDocs[0].getString("tenant_id").assert().isEqualTo("t1")
-        insertedDocs[0].getString("key").assert().isEqualTo("K-2")
+        insertedDocs[0].getString("key_digest").assert().isEqualTo(k2)
         insertedDocs[0].get("aggregate", Document::class.java).assert()
             .isEqualTo(Document("tenant_id", "t1").append("id", "o-1"))
         insertedDocs[0].containsKey("expires_at").assert().isTrue()
@@ -206,11 +210,11 @@ class ReservationBatchOpsTest {
         val collectionName = reservationStorageName(type)
         val now = 1_700_000_000_000L
         val entries = listOf(
-            ReservationConfirm(scopeT1, "K-2", owner1),
-            ReservationConfirm(scopeSys, "C-2", owner2),
+            ReservationConfirm(scopeT1, k2, owner1),
+            ReservationConfirm(scopeSys, scopeSys.digestOf("C-2"), owner2),
         )
         val backingStore = InMemoryReservationStore()
-        backingStore.reserve(scopeSys, "C-2", owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
+        backingStore.reserve(scopeSys, scopeSys.digestOf("C-2"), owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
         val dupException = MongoBulkWriteException(
             BulkWriteResult.acknowledged(1, 0, 0, 0, emptyList(), emptyList()),
             listOf(BulkWriteError(11000, "E11000 duplicate key", BsonDocument(), 1)),
@@ -259,7 +263,7 @@ class ReservationBatchOpsTest {
                 every { next() } answers { ++rowIndex < 2 }
                 every { getString("tenant_id") } answers { if (rowIndex == 0) "t1" else "" }
                 every { getString("namespace") } answers { if (rowIndex == 0) "order.no" else "order.code" }
-                every { getString("key") } answers { if (rowIndex == 0) "K-1" else "C-1" }
+                every { getString("key_digest") } answers { if (rowIndex == 0) k1 else c1 }
                 every { getString("aggregate_tenant_id") } returns "t1"
                 every { getString("aggregate_id") } answers { if (rowIndex == 0) "o-1" else "o-2" }
                 every { getObject("expires_at") } answers { if (rowIndex == 0) null else (now + 60_000) }
@@ -283,7 +287,7 @@ class ReservationBatchOpsTest {
             }
             val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
             val backingStore = InMemoryReservationStore()
-            backingStore.reserve(scopeT1, "K-conflict", owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
+            backingStore.reserve(scopeT1, conflict, owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
 
             val ops = PostgresReservationBatchOps(dataSource, backingStore, clock = { now })
             ops.findAll(type, emptyList()).assert().isEmpty()
@@ -291,16 +295,16 @@ class ReservationBatchOpsTest {
 
             val found = ops.findAll(
                 type,
-                listOf(ReservationKeyRef(scopeT1, "K-1"), ReservationKeyRef(scopeSys, "C-1")),
+                listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)),
             )
             found.size.assert().isEqualTo(2)
-            found.getValue(ReservationKeyRef(scopeT1, "K-1")).confirmed.assert().isTrue()
-            found.getValue(ReservationKeyRef(scopeSys, "C-1")).holds.single().attempt.id.assert().isEqualTo("a-1")
+            found.getValue(ReservationKeyRef(scopeT1, k1)).confirmed.assert().isTrue()
+            found.getValue(ReservationKeyRef(scopeSys, c1)).holds.single().attempt.id.assert().isEqualTo("a-1")
 
             val entries = listOf(
-                ReservationConfirm(scopeT1, "K-new", owner1),
-                ReservationConfirm(scopeT1, "K-conflict", owner2),
-                ReservationConfirm(scopeT1, "K-unknown-count", owner2),
+                ReservationConfirm(scopeT1, scopeT1.digestOf("K-new"), owner1),
+                ReservationConfirm(scopeT1, conflict, owner2),
+                ReservationConfirm(scopeT1, scopeT1.digestOf("K-unknown-count"), owner2),
             )
             val outcomes = ops.confirmAll(type, entries)
             outcomes[0].assert().isEqualTo(ConfirmOutcome.Confirmed)
@@ -308,7 +312,7 @@ class ReservationBatchOpsTest {
             outcomes[2].assert().isEqualTo(ConfirmOutcome.Confirmed)
             verify(exactly = 1) { statement.executeBatch() }
             // Row 2 fell back to backingStore.confirm because JDBC returned SUCCESS_NO_INFO.
-            backingStore.find(scopeT1, "K-unknown-count")!!.owner.assert().isEqualTo(owner2)
+            backingStore.find(scopeT1, scopeT1.digestOf("K-unknown-count"))!!.owner.assert().isEqualTo(owner2)
         }
 
     @Test

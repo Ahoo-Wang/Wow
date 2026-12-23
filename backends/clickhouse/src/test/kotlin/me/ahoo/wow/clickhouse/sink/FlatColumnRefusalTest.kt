@@ -26,8 +26,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 
 /**
- * An exact number of the state its flat column does not hold refuses its commit, by name and for good, before anything
- * is sent: ClickHouse would cut it, wrap it around or read it as 0, and say nothing (#10400).
+ * A number of the state ClickHouse does not hold refuses its commit, by name and for good, before anything is sent:
+ * ClickHouse would cut it, read it as 0, or read nothing of the state, and say nothing (#10400).
  */
 class FlatColumnRefusalTest {
     private val manifest = StateSpellings.inline(ExactNumbers.PROPERTIES)
@@ -55,11 +55,11 @@ class FlatColumnRefusalTest {
                     val refusal = runCatching { sink.write(listOf(fits, beyond)) }.exceptionOrNull()
                     // Refused for good, so the subscription parks the aggregate at once, and writes the other alone.
                     refusal.assert().isInstanceOf(StorageRefusedException::class.java)
-                    refusal?.message.assert().contains("shop.wallet/tenant-1/w-2@1", "its state's $property")
+                    refusal?.message.assert().contains("shop.wallet/tenant-1/w-2@1", "its state's $property has a number")
                         .doesNotContain("w-1", number)
                     // What the entry it parks with says, which never holds a failure's message.
                     refusal?.cause?.let(ClickHouseFailureDescriber()::describe)?.text.assert()
-                        .isEqualTo("state property '$property' does not fit its column")
+                        .isEqualTo("state property '$property' has a number clickhouse does not hold")
                     statements.inserts.assert().isEmpty()
                     sink.write(listOf(fits))
                     statements.inserts.size.assert().isEqualTo(1)
@@ -70,11 +70,11 @@ class FlatColumnRefusalTest {
     @TestFactory
     fun `a number its column holds, and what is no column, should be written`(): List<DynamicTest> {
         val unbounded = listOf(
-            // A double's column takes what a double holds, and no column holds a number of a list.
+            // What is no exact number's column takes what a double holds.
             Triple("rate", "1.7976931348623157E308", "a double"),
-            Triple("lines", "[1E+400]", "a list"),
+            Triple("lines", "[1E+300,{\"amount\":1E-300}]", "a list"),
             Triple("maybeAmount", "null", "nothing"),
-            Triple("unknown", "1E+400", "no property of the schema"),
+            Triple("unknown", "1E+300", "no property of the schema"),
         )
         return (ExactNumbers.HELD + unbounded).map { (property, number, why) ->
             DynamicTest.dynamicTest("$property, $why") {

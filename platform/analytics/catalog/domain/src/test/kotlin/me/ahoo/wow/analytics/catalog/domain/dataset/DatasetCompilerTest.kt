@@ -22,6 +22,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
@@ -152,18 +156,54 @@ class DatasetCompilerTest {
             .problems.assert().containsExactly("The subject x is not an alias of the sources.")
     }
 
-    /** Each filter operator of the query protocol, rendered with its semantics there (`ClickHouseFilterCompiler`). */
-    @Test
-    fun `filters should mean in the view what the query protocol's filters mean`() {
+    /** Notes joined, as [kind] says, with a rollup of themselves by their note, and filtered by [filter]. */
+    private fun notesFiltered(filter: String, kind: DatasetJoinKind = DatasetJoinKind.INNER): String {
         val notes = DatasetFixtures.analyst(
             "notes",
             listOf(
                 SourceColumn("tenant", "String"),
                 SourceColumn("a", "Int64"),
-                SourceColumn("note", "Nullable(String)")
+                SourceColumn("b", "Nullable(Int64)"),
+                SourceColumn("note", "Nullable(String)"),
+                SourceColumn("latest", "SimpleAggregateFunction(anyLast, Nullable(String))"),
+                SourceColumn("grouped", "SimpleAggregateFunction(anyLast, LowCardinality(Nullable(String)))"),
+                SourceColumn("first", "SimpleAggregateFunction(any, String)"),
+                SourceColumn("any", "Dynamic"),
+                SourceColumn("either", "Variant(Int64, String)"),
+                SourceColumn("doc", "JSON"),
             ),
             tenant = "tenant",
         )
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("n", "notes")),
+            subject = "n",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "r",
+                    sourceId = "notes",
+                    groupBy = listOf(
+                        DatasetRollupKey("tenant", "r.tenant"),
+                        DatasetRollupKey("key", "r.note"),
+                        DatasetRollupKey("city", "r.doc.city"),
+                    ),
+                    metrics = listOf(
+                        DatasetRollupMetric("total", DatasetRollupFunction.SUM, "r.b"),
+                        DatasetRollupMetric("least", DatasetRollupFunction.MIN, "r.a"),
+                        DatasetRollupMetric("counted", DatasetRollupFunction.COUNT, "r.b"),
+                        DatasetRollupMetric("rows", DatasetRollupFunction.COUNT),
+                    ),
+                ),
+            ),
+            joins = listOf(DatasetJoin("r", on = listOf(DatasetJoinKey("n.tenant", "r.tenant")), kind = kind)),
+            columns = listOf(DatasetColumn("a", from = "n.a")),
+            filters = listOf(filter),
+        )
+        return DatasetCompiler.compile(bound(definition, mapOf("notes" to notes)), "shop", "notes", 1).ddl
+    }
+
+    /** Each filter operator of the query protocol, rendered with its semantics there (`ClickHouseFilterCompiler`). */
+    @Test
+    fun `filters should mean in the view what the query protocol's filters mean`() {
         val table = listOf(
             "n.a = 1" to "(`n`.`a` = 1)",
             "n.note = null" to "`n`.`note` IS NULL",
@@ -172,7 +212,6 @@ class DatasetCompilerTest {
             "n.note != 'x'" to "((`n`.`note` != 'x') OR isNull(`n`.`note`))",
             "n.note not in ('x')" to "(`n`.`note` NOT IN ('x') OR isNull(`n`.`note`))",
             "n.a not in (1)" to "`n`.`a` NOT IN (1)",
-            "lower(n.note) not in ('x')" to "lower(`n`.`note`) NOT IN ('x')",
             "n.a in (1, 2)" to "`n`.`a` IN (1, 2)",
             "n.a between 1 and 2" to "(`n`.`a` BETWEEN 1 AND 2)",
             "contains(n.note, 'x')" to "(position(`n`.`note`, 'x') > 0)",
@@ -181,16 +220,90 @@ class DatasetCompilerTest {
             "startsWithIgnoreCase(n.note, 'x')" to "match(`n`.`note`, '^[Xx]')",
             "endsWith(n.note, 'x')" to "endsWith(`n`.`note`, 'x')",
             "endsWithIgnoreCase(n.note, 'x')" to "match(`n`.`note`, '[Xx]$')",
+            // not is a NOR of one: what a null leaves undecided does not hold, so not holds (#10444).
+            "not (n.note = 'x')" to "(NOT ifNull((`n`.`note` = 'x'), 0))",
+            "not n.note in ('x')" to "(NOT ifNull(`n`.`note` IN ('x'), 0))",
+            "not n.note between 'x' and 'y'" to "(NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0))",
+            "not contains(n.note, 'x')" to "(NOT ifNull((position(`n`.`note`, 'x') > 0), 0))",
+            // In parentheses, since ClickHouse would deny all that follows a bare NOT.
+            "(not (n.note = 'x')) * n.a = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * `n`.`a`) = 1)",
+            "(not (n.note = 'x')) != true" to "((NOT ifNull((`n`.`note` = 'x'), 0)) != true)",
+            // What is computed, by a call, arithmetic or a comparison, can be null.
+            "lower(n.note) not in ('x')" to "ifNull(lower(`n`.`note`) NOT IN ('x'), 1)",
+            "lower(n.note) != 'x'" to "ifNull((lower(`n`.`note`) != 'x'), 1)",
+            "'x' != lower(n.note)" to "ifNull(('x' != lower(`n`.`note`)), 1)",
+            "n.b + 1 != 2" to "ifNull(((`n`.`b` + 1) != 2), 1)",
+            "(n.b > 1) != true" to "ifNull(((`n`.`b` > 1) != true), 1)",
+            // Written once at each level, not twice.
+            "((n.b != 1) != 1) != 1" to
+                "ifNull((ifNull((((`n`.`b` != 1) OR isNull(`n`.`b`)) != 1), 1) != 1), 1)",
+            "n.a != -1" to "(`n`.`a` != -(1))",
+            "-n.b != 1" to "ifNull((-(`n`.`b`) != 1), 1)",
+            "n.note != lower(n.note)" to
+                "ifNull((`n`.`note` != lower(`n`.`note`)), (isNull(`n`.`note`) != isNull(lower(`n`.`note`))))",
+            "null not in ('x')" to "ifNull(NULL NOT IN ('x'), 1)",
+            "n.latest != 'x'" to "((`n`.`latest` != 'x') OR isNull(`n`.`latest`))",
+            "n.grouped not in ('x')" to "(`n`.`grouped` NOT IN ('x') OR isNull(`n`.`grouped`))",
+            "n.any != 'x'" to "((`n`.`any` != 'x') OR isNull(`n`.`any`))",
+            "n.either != 'x'" to "((`n`.`either` != 'x') OR isNull(`n`.`either`))",
+            "n.first != 'x'" to "(`n`.`first` != 'x')",
+            // A rollup's key or metric can be null when the column it reads can; a count never is.
+            "r.key != 'x'" to "((`r`.`key` != 'x') OR isNull(`r`.`key`))",
+            "r.city != 'x'" to "((`r`.`city` != 'x') OR isNull(`r`.`city`))",
+            "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",
+            "r.tenant != 'x'" to "(`r`.`tenant` != 'x')",
+            "r.least not in (0)" to "`r`.`least` NOT IN (0)",
+            "r.counted != 0" to "(`r`.`counted` != 0)",
+            "r.rows != 0" to "(`r`.`rows` != 0)",
         )
         table.forEach { (filter, sql) ->
-            val definition = DatasetDefinition(
-                sources = listOf(DatasetSource("n", "notes")),
-                subject = "n",
-                columns = listOf(DatasetColumn("a", from = "n.a")),
-                filters = listOf(filter),
-            )
-            DatasetCompiler.compile(bound(definition, mapOf("notes" to notes)), "shop", "notes", 1).ddl.assert()
-                .describedAs(filter).endsWith("WHERE ($sql)")
+            notesFiltered(filter).assert().describedAs(filter).endsWith("WHERE ($sql)")
+        }
+    }
+
+    /**
+     * ClickHouse can take a bare `IS NULL` or `IN` apart on the right of a comparison, beside arithmetic and as a bound of
+     * `BETWEEN`, so these stand in parentheses there (#10596); `DatasetOperatorsTest` asks ClickHouse of every pair.
+     */
+    @Test
+    fun `is null and in should stand in parentheses where ClickHouse can take them apart, and in none elsewhere`() {
+        val table = listOf(
+            "n.a != (n.note is null)" to "(`n`.`a` != (`n`.`note` IS NULL))",
+            "n.a = (n.note = null)" to "(`n`.`a` = (`n`.`note` IS NULL))",
+            "n.a = (null != n.note)" to "(`n`.`a` = (`n`.`note` IS NOT NULL))",
+            "1 + (n.a in (1)) = 2" to "((1 + (`n`.`a` IN (1))) = 2)",
+            "(n.a not in (1)) * 2 = 2" to "(((`n`.`a` NOT IN (1)) * 2) = 2)",
+            "n.a between (n.note is null) and (n.a not in (2))" to
+                "(`n`.`a` BETWEEN (`n`.`note` IS NULL) AND (`n`.`a` NOT IN (2)))",
+            // What keeps a null row has its own.
+            "true = (n.b not in (1))" to "(true = (`n`.`b` NOT IN (1) OR isNull(`n`.`b`)))",
+            "n.a = n.b + 1" to "(`n`.`a` = (`n`.`b` + 1))",
+            // The text of a definition that needs none stays, as a published version's is compared with it.
+            "(n.note is not null) = n.a" to "(`n`.`note` IS NOT NULL = `n`.`a`)",
+            "(n.a in (1)) in (0)" to "`n`.`a` IN (1) IN (0)",
+            "(n.note is null) not in (0)" to "`n`.`note` IS NULL NOT IN (0)",
+            "(n.a in (1)) between 0 and 1" to "(`n`.`a` IN (1) BETWEEN 0 AND 1)",
+            "n.note is null and n.a in (1)" to "(`n`.`note` IS NULL AND `n`.`a` IN (1))",
+            "n.a not in (1) or n.note != null" to "(`n`.`a` NOT IN (1) OR `n`.`note` IS NOT NULL)",
+            "(n.a in (1)) is null" to "`n`.`a` IN (1) IS NULL",
+            "-(n.a in (1)) = 0" to "(-(`n`.`a` IN (1)) = 0)",
+            "n.a in (n.note is null, 2)" to "`n`.`a` IN (`n`.`note` IS NULL, 2)",
+            "if(n.note is null, n.a in (1), 0) = 1" to "(if(`n`.`note` IS NULL, `n`.`a` IN (1), 0) = 1)",
+        )
+        table.forEach { (filter, sql) ->
+            notesFiltered(filter).assert().describedAs(filter).endsWith("WHERE ($sql)")
+        }
+    }
+
+    @Test
+    fun `a left joined rollup's values should keep their nulls under != and not in, a count's too`() {
+        val table = listOf(
+            "r.tenant != 'x'" to "((`r`.`tenant` != 'x') OR isNull(`r`.`tenant`))",
+            "r.total not in (0)" to "(`r`.`total` NOT IN (0) OR isNull(`r`.`total`))",
+            "r.rows != 0" to "((`r`.`rows` != 0) OR isNull(`r`.`rows`))",
+        )
+        table.forEach { (filter, sql) ->
+            notesFiltered(filter, DatasetJoinKind.LEFT).assert().describedAs(filter).contains("WHERE ($sql)\n")
         }
     }
 
@@ -204,11 +317,12 @@ class DatasetCompilerTest {
                 SourceColumn("total", "Decimal(76, 38)"),
                 SourceColumn("rate", "Nullable(Decimal(76, 38))"),
                 SourceColumn("paid", "Decimal(38, 2)"),
+                SourceColumn("sum", "SimpleAggregateFunction(sum, Decimal(76, 38))"),
             ),
             tenant = "tenant",
         )
-        val total = "JSONExtractFloat(toString(`p`.`total`))"
-        val rate = "JSONExtractFloat(toString(`p`.`rate`))"
+        val total = "JSONExtractFloat(concat(toString(`p`.`total`), 'e0'))"
+        val rate = "JSONExtractFloat(concat(toString(`p`.`rate`), 'e0'))"
         listOf(
             "p.total * p.rate" to "($total * $rate)",
             "-p.total / p.paid" to "(-($total) / `p`.`paid`)",
@@ -218,6 +332,11 @@ class DatasetCompilerTest {
             "p.total in (0.1, p.rate)" to "$total IN (0.1, $rate)",
             "p.total between 0.1 and p.rate" to "($total BETWEEN 0.1 AND $rate)",
             "p.rate is null" to "`p`.`rate` IS NULL",
+            "p.sum * 2" to "(JSONExtractFloat(concat(toString(`p`.`sum`), 'e0')) * 2)",
+            // A conversion computes nothing: it reads every digit, where 0.29 as a double is 0.28 of two digits.
+            "toDecimal64(p.total, 2)" to "toDecimal64(`p`.`total`, 2)",
+            "toString(p.total)" to "toString(`p`.`total`)",
+            "toFloat64(p.total)" to "toFloat64($total)",
         ).forEach { (expression, sql) ->
             val definition = DatasetDefinition(
                 sources = listOf(DatasetSource("p", "prices")),

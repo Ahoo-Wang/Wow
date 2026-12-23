@@ -267,7 +267,11 @@ class DatasetViewIntegrationTest {
             "CREATE TABLE $DATABASE.prices (tenant String, id String, price Decimal(76, 38), rate Nullable(Decimal(76, 38))) " +
                 "ENGINE = MergeTree ORDER BY (tenant, id)",
         )
-        execute("INSERT INTO $DATABASE.prices VALUES ('t1', 'p1', 10.5, 2), ('t1', 'p2', 0.1, NULL)")
+        // A whole number past 64 bits, which ClickHouse's JSON functions read as 0, and a rate whose double is below 4.35.
+        execute(
+            "INSERT INTO $DATABASE.prices VALUES " +
+                "('t1', 'p1', 10.5, 2), ('t1', 'p2', 0.1, NULL), ('t1', 'p3', '36893488147419103232', 4.35)",
+        )
         val prices = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "prices")
         val columns = listOf(
             SourceColumn("tenant", "String"),
@@ -299,6 +303,7 @@ class DatasetViewIntegrationTest {
                 DatasetColumn("product", expression = "p.price * p.rate"),
                 DatasetColumn("quotient", expression = "sold.total / p.rate"),
                 DatasetColumn("tenth", expression = "p.price = 0.1"),
+                DatasetColumn("shown", expression = "toString(toDecimal64(p.rate, 2))"),
             ),
         )
         val sources = mapOf(prices to analyst("prices", columns, tenant = "tenant"))
@@ -306,11 +311,14 @@ class DatasetViewIntegrationTest {
         val artifact = (compiled as DatasetCompilation.Compiled).artifact
         execute(artifact.ddl)
         val rows = client.queryAll("SELECT * FROM ${artifact.database}.${artifact.view} ORDER BY price DESC")
-        rows.map { it.getDouble("price") to it.getDouble("total") }.assert().containsExactly(10.5 to 10.5, 0.1 to 0.1)
-        rows[0].getDouble("product").assert().isEqualTo(21.0)
-        rows[0].getDouble("quotient").assert().isEqualTo(5.25)
-        rows[1].hasValue("product").assert().isFalse()
-        rows.map { it.getBoolean("tenth") }.assert().containsExactly(false, true)
+        val great = 36893488147419103232.0
+        rows.map { it.getDouble("price") to it.getDouble("total") }.assert()
+            .containsExactly(great to great, 10.5 to 10.5, 0.1 to 0.1)
+        rows.take(2).map { it.getDouble("product") }.assert().containsExactly(great * 4.35, 21.0)
+        rows.take(2).map { it.getDouble("quotient") }.assert().containsExactly(great / 4.35, 5.25)
+        rows[2].hasValue("product").assert().isFalse()
+        rows.map { it.getBoolean("tenth") }.assert().containsExactly(false, false, true)
+        rows.map { it.getString("shown") }.assert().containsExactly("4.35", "2", null)
     }
 
     private fun prepareNestedJoinKeySources(): Map<String, SourceState> {

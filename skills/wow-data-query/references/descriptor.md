@@ -6,7 +6,7 @@
 | --- | --- |
 | A model's descriptor | `GET {base}/{context}/{aggregate}/{snapshot\|events}/query` (`ETag` = version; `If-None-Match` answers 304 while unchanged) |
 | A query | `POST` on the same route, a JSON body with `kind` |
-| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`) |
+| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`; merged from several services, also `missing: [service]` when some gave no listing: name them, their datasets may exist) |
 | A dataset's descriptor and queries | `GET` / `POST {base}/wow/dataset/{context}/{dataset}/query` |
 | One aggregate's state, at a version or time, and its trace | `GET {base}/{context}/{aggregate}/{id}/state`, `?version=`, `?at=`, `…/state/trace` |
 

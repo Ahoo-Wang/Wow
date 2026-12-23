@@ -66,14 +66,15 @@ import java.math.BigDecimal
 
 /**
  * Compiles the admitted filters and expressions of one statement to SQL over a query table, with the canonical
- * semantics of the filter matrix (`FilterSemantics`, MongoDB's): a missing field and a JSON `null` are both null, a
+ * semantics of the filter matrix (`FilterSemantics`): a missing field and a JSON `null` are both null, a
  * negation matches the records without the field, a range or a literal match never does, and on a multi-valued
  * field a scalar operand matches any element while an array operand of `EQ` / `NE` is the whole array.
  *
  * A single-valued field compares its typed value ([PostgresSnapshotQueryExpressions.value]), the expression its
  * index is created on; a multi-valued one compares its `jsonb` node: containment (`@>`) for equality, `EXISTS` over its
- * elements for a range or a literal match. Every operand is bound ([SqlParameters]); an operand whose JSON type is not
- * the field's binds as a typed `NULL`, so it matches nothing, as a value of another type never equals it.
+ * elements for a range or a literal match, one `EXISTS` for both bounds of a `BETWEEN`. Every operand is bound
+ * ([SqlParameters]); an operand whose JSON type is not the field's binds as a typed `NULL`, so it matches nothing, as a
+ * value of another type never equals it.
  *
  * Fields inside an `ELEMENT_MATCH` or an expanded aggregation element read the element: [enter] maps the element's
  * physical container to the SQL alias of the element row.
@@ -186,6 +187,7 @@ internal class PostgresFilterCompiler(
     @Suppress("CyclomaticComplexMethod")
     private fun predicate(filter: FieldPredicate): String {
         val field = query.field(filter.field)
+        if (filter is BetweenFilter) return between(field, filter)
         nulPredicate(field, filter)?.let { return it }
         return when (filter) {
             is EqualFilter -> equal(field, filter.value.json())
@@ -197,8 +199,6 @@ internal class PostgresFilterCompiler(
             is GreaterThanOrEqualFilter -> range(field, ">=", filter.value.json())
             is LessThanFilter -> range(field, "<", filter.value.json())
             is LessThanOrEqualFilter -> range(field, "<=", filter.value.json())
-            is BetweenFilter -> "(" + range(field, ">=", filter.lowerBound.json()) + " AND " +
-                range(field, "<=", filter.upperBound.json()) + ")"
             is ContainsFilter -> literal(field, filter.value, filter.stringComparison, leading = true, trailing = true)
             is StartsWithFilter ->
                 literal(field, filter.value, filter.stringComparison, leading = false, trailing = true)
@@ -220,9 +220,14 @@ internal class PostgresFilterCompiler(
      * (#7594). No stored text holds one either, and text compares by code point (`COLLATE "C"`), where a NUL is the
      * least: an equality, a containment or a literal match of such an operand matches nothing, its negation matches
      * as no equality would, a membership drops it, and a range compares with what precedes the first NUL (`< "a\u0000b"`
-     * is `<= "a"`, `> "a\u0000b"` is `> "a"`). `null` where no operand holds a NUL.
+     * is `<= "a"`, `> "a\u0000b"` is `> "a"`). `null` where no operand holds a NUL. [compare] compares the field with an
+     * operand.
      */
-    private fun nulPredicate(field: ResolvedField, filter: FieldPredicate): String? = compileNulPredicate(
+    private fun nulPredicate(
+        field: ResolvedField,
+        filter: FieldPredicate,
+        compare: (String, JsonNode) -> String = { operator, operand -> range(field, operator, operand) },
+    ): String? = compileNulPredicate(
         filter = filter,
         toOperand = { it.json() },
         hasNul = { it.holdsNul() },
@@ -230,8 +235,8 @@ internal class PostgresFilterCompiler(
             if (node.isString && node.holdsNul()) node.stringValue().substringBefore(POSTGRES_NUL) else null
         },
         compileIn = { held -> member(field, held) },
-        compileRange = { operator, operand -> range(field, operator, operand) },
-        compilePrefixRange = { operator, prefix -> range(field, operator, nodes.stringNode(prefix)) },
+        compileRange = compare,
+        compilePrefixRange = { operator, prefix -> compare(operator, nodes.stringNode(prefix)) },
     )
 
     /** Admission lowers an `EQ` or `NE` of `null` to `IS_NULL` / `IS_NOT_NULL`, so [operand] is never null here. */
@@ -271,6 +276,16 @@ internal class PostgresFilterCompiler(
 
     private fun range(field: ResolvedField, operator: String, operand: JsonNode): String =
         anyValue(field) { value, type -> "$value $operator ${scalar(type, operand)}" }
+
+    /**
+     * One value of [field] within both bounds of [filter]: of a multi-valued field one element meets both, so they are
+     * compared in one `EXISTS`, where one for each bound would take an element below the range and one above it.
+     */
+    private fun between(field: ResolvedField, filter: BetweenFilter): String = anyValue(field) { value, type ->
+        val compare = { operator: String, operand: JsonNode -> "$value $operator ${scalar(type, operand)}" }
+        nulPredicate(field, filter, compare)
+            ?: "${compare(">=", filter.lowerBound.json())} AND ${compare("<=", filter.upperBound.json())}"
+    }
 
     /**
      * A literal match of [operand], after anything when [leading], before anything when [trailing] ([literalMatchSql]).

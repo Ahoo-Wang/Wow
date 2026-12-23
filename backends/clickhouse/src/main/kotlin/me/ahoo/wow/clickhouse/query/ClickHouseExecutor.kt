@@ -95,7 +95,7 @@ internal class ClickHouseExecutor(
                 ).awaitResponse()
                 response.use { open ->
                     open.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).forEach { line ->
-                        emit(row(line))
+                        emit(row(line).withFloats(statement.floats))
                     }
                 }
                 finished.set(true)
@@ -120,6 +120,14 @@ internal class ClickHouseExecutor(
     private fun row(line: String): ObjectNode {
         if (!line.startsWith('{')) throw ClickHouseStreamException(line)
         return WowJson.mapper.readTree(line) as? ObjectNode ?: throw ClickHouseStreamException(line)
+    }
+
+    /**
+     * This row with each `NaN` and infinity of [floats], which the server writes as text, as a double that is not
+     * finite, so that the core refuses the row. Any text is one, however spelled: a float is never written as text else.
+     */
+    private fun ObjectNode.withFloats(floats: Set<String>): ObjectNode = apply {
+        floats.forEach { if (path(it).isString) put(it, Double.NaN) }
     }
 
     suspend fun all(statement: ClickHouseStatement, timeout: Duration? = null): List<ObjectNode> =
@@ -226,11 +234,12 @@ internal class ClickHouseExecutor(
          */
         private val DATE_SETTINGS: Map<String, String> = mapOf("enable_extended_results_for_datetime_functions" to "1")
 
-        /** How every statement writes its rows: plain JSON numbers, ISO-8601 instants. */
+        /** How every statement writes its rows: plain JSON numbers, ISO-8601 instants, no number as `null`. */
         private val OUTPUT_SETTINGS: Map<String, String> = mapOf(
             "output_format_json_quote_64bit_integers" to "0",
             "output_format_json_quote_decimals" to "0",
-            "output_format_json_quote_denormals" to "0",
+            // A NaN or an infinity comes as text ([ClickHouseStatement.floats]); unquoted it would be a null.
+            "output_format_json_quote_denormals" to "1",
             "date_time_output_format" to "iso",
             // A Decimal is its value, 2.5, without the zeros that fill its column's scale: an exact one's has 38.
             "output_format_decimal_trailing_zeros" to "0",

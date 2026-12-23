@@ -124,6 +124,11 @@ reject（它的 `code`、`error`、`violations`、`result`，服务回答了问�
 客户端丢弃其正文并立即以不可重试的 `wow.query.failed`（502）`WowProblemError` 失败，与
 Kotlin 客户端一致。
 
+两种错误说的都可能是命令之后的一步：处理这次提交的函数，或者 Saga 派生的命令。
+这时命令本身已经提交：结果的 `hop.stage` 是 `handled`，或者它的 `commandId` 不是
+`correlationId`。`wow.subscription.parked` 无论在哪一跳，都不表示命令被拒绝。
+不要把这样的命令作为新的请求再发一次；用它发送时的请求 ID 再发，会作为重复被答复。
+
 ```ts
 import { FrameworkErrorCodes, WowProblemError } from '@ahoo-wang/wow-client';
 

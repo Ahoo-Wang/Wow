@@ -121,6 +121,22 @@ internal class StoreCheck(private val plan: MigrationPlan) {
     }
 
     /**
+     * The problem of the keys of the `PrepareKey` [name] whose `ttlAt` is no date ([undated], each with the type it
+     * has), which the import refuses: how many, and the first [MappingCheck.LISTED] by name. Null when there is none.
+     */
+    fun undatedProblem(name: String, undated: Map<String, String>): String? {
+        if (undated.isEmpty()) {
+            return null
+        }
+        val listed = undated.entries.take(MappingCheck.LISTED).joinToString(", ") { (key, type) ->
+            "${NineXPreparedKey.shown(name, key)} ($type)"
+        }
+        val more = undated.size - MappingCheck.LISTED
+        return "the 9.x PrepareKey $name holds ${undated.size} keys whose ttlAt is no date, so the import would stop " +
+            "at them: ${NineXPreparedKey.MEND_TTL}: $listed" + if (more > 0) " and $more more" else ""
+    }
+
+    /**
      * The problems of [aggregate]'s instances V10 cannot take, which the map does not exclude: those whose id it
      * refuses, those whose streams record no tenant, and those that lack a version.
      */

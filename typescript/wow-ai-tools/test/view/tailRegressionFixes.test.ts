@@ -431,7 +431,7 @@ describe('#9667 #2: view_query never discards unsaved changes and emits query/sc
     expect(blocked.hint).toBe(UNSAVED_WORK_HINT);
     expect(switchView).toHaveBeenCalledWith('system:orders:by-status');
 
-    // forceDiscardDirty: true is not passed on: still blocked
+    // forceDiscardDirty: true is refused by its name, and never passed on
     const forced = (await viewQuery.execute(
       {
         targetId: 'rec-qv-force',
@@ -440,8 +440,9 @@ describe('#9667 #2: view_query never discards unsaved changes and emits query/sc
       },
       callCtx(),
     )) as ToolJsonObject;
-    expect(forced.code).toBe('blocked_dirty');
-    expect(switchView).toHaveBeenLastCalledWith('system:orders:by-status');
+    expect(forced.code).toBe('invalid_arguments');
+    expect(forced.message).toContain('"forceDiscardDirty"');
+    expect(switchView).toHaveBeenCalledTimes(1);
 
     // Trigger refusedScopeFilter + query error -> warnings emitted
     rt.setScopeFilter({

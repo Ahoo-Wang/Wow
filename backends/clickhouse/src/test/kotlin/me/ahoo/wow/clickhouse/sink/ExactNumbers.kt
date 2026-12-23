@@ -18,7 +18,7 @@ object ExactNumbers {
     private val DECIMAL = mapOf("type" to "number", "format" to "decimal")
     private val BIGINT = mapOf("type" to "integer", "format" to "bigint")
 
-    /** The properties of a state: exact numbers however each is declared, a double, and a list, which is no column. */
+    /** The properties of a state: exact numbers however each is declared, a double, a text, and a list, no column. */
     val PROPERTIES: Map<String, Any?> = linkedMapOf(
         "amount" to DECIMAL,
         "price" to DECIMAL + ("x-wow-money" to mapOf("currency" to "USD")),
@@ -29,15 +29,12 @@ object ExactNumbers {
         // No format: any integer, as JSON Schema says.
         "count" to mapOf("type" to "integer"),
         "rate" to mapOf("type" to "number"),
+        "status" to mapOf("type" to "string"),
         "lines" to mapOf("type" to "array", "items" to DECIMAL),
     )
 
-    private val NINES = "9".repeat(38)
-
-    /** 2^255: one past the widest integer. */
-    private const val PAST_INT256 = "57896044618658097711785492504343953926634992332820282019728792003956564819968"
-    private const val PAST_MIN_INT256 = "-57896044618658097711785492504343953926634992332820282019728792003956564819969"
-    private const val MAX_INT256 = "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+    private val WHOLE = "9".repeat(29)
+    private val FRACTION = "9".repeat(38)
 
     /** Each number with its property and why it is told: one the property's column holds with its every digit. */
     val HELD: List<Triple<String, String, String>> = listOf(
@@ -46,28 +43,34 @@ object ExactNumbers {
         Triple("ratio", "12345.6", "more whole digits than its display scale leaves"),
         Triple("maybeAmount", "12345678901234567890.5", "more digits than a double's"),
         Triple("amount", "0.3333333333333333333333333333333333", "a quotient of 34 digits"),
-        Triple("amount", "$NINES.$NINES", "the most digits"),
-        Triple("maybeAmount", "-$NINES.$NINES", "the most digits below zero"),
+        Triple("amount", "$WHOLE.$FRACTION", "the most digits"),
+        Triple("maybeAmount", "-$WHOLE.$FRACTION", "the most digits below zero"),
         Triple("amount", "1.5${"0".repeat(60)}", "zeros past the scale"),
-        Triple("amount", "1E+37", "an exponent"),
+        Triple("amount", "1E+28", "an exponent"),
         Triple("amount", "0E-60", "a zero"),
         Triple("supply", "9223372036854775808", "one past a Long"),
         Triple("maybeSupply", "18446744073709551615", "the greatest ULong"),
         Triple("count", "9223372036854775808", "one past a Long"),
-        Triple("supply", MAX_INT256, "the greatest"),
-        Triple("maybeSupply", "-$PAST_INT256", "the least"),
+        Triple("supply", "18446744073709551615", "the greatest"),
+        Triple("maybeSupply", "-9223372036854775808", "the least"),
     )
 
     /** Each number with its property and why it is told: one the property's column does not hold. */
     val BEYOND: List<Triple<String, String, String>> = listOf(
-        Triple("amount", "1$NINES", "a whole digit too many"),
+        Triple("amount", "1$WHOLE.0", "a whole digit too many"),
         Triple("price", "0.${"0".repeat(38)}1", "a fraction digit too many"),
-        Triple("ratio", "-1$NINES.5", "a whole digit too many below zero"),
+        Triple("ratio", "-1$WHOLE.5", "a whole digit too many below zero"),
         Triple("maybeAmount", "1E+400", "past a double"),
         Triple("maybeAmount", "1E-400", "below a double"),
         Triple("amount", "1E+2147483647", "the greatest exponent"),
-        Triple("supply", PAST_INT256, "2^255"),
-        Triple("maybeSupply", PAST_MIN_INT256, "one below -2^255"),
-        Triple("count", PAST_INT256, "2^255"),
+        Triple("supply", "1E+67", "a digit too many"),
+        Triple("maybeSupply", "1.5", "no integer"),
+        // What ClickHouse's JSON functions read nothing of the state for, wherever it is.
+        Triple("supply", "18446744073709551616", "2^64"),
+        Triple("maybeSupply", "-9223372036854775809", "one below -2^63"),
+        Triple("count", "18446744073709551616", "2^64"),
+        Triple("amount", "18446744073709551616", "a whole number of 2^64"),
+        Triple("lines", "[1.5,18446744073709551616]", "2^64 in a list"),
+        Triple("unknown", """{"deep":[{"n":1E+400}]}""", "past a double, deep in what is no property of the schema"),
     )
 }

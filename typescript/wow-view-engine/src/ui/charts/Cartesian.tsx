@@ -25,7 +25,7 @@ import {
   useViewMessages,
   type MessageFormatters,
 } from '../kit/MessagesProvider.js';
-import { formatNumber } from '../kit/numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { axisId, specTick } from './axis.js';
 import { brushedSpan, useCoarsePointer } from './cartesianBrush.js';

@@ -16,7 +16,7 @@ import type { AnalysisColumnView } from '../../analysis/index.js';
 import { readInstant } from '../../filter/index.js';
 import type { AggregationDateUnitName } from '../../model/index.js';
 import { AggregationDateUnits } from '../../model/index.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 
 /**

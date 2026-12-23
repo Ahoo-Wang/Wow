@@ -134,7 +134,7 @@ internal class ClickHouseAggregationCompiler(
             }
             if (window is GroupWindow.First) append(" LIMIT ").append(window.limit)
         }
-        return parameters.statement(sql)
+        return parameters.statement(sql, query.floats { filters.columnOf(it).family })
     }
 
     /**
@@ -382,7 +382,8 @@ internal class ClickHouseAggregationCompiler(
     /**
      * The guard of the metrics computed in floating point, a Float column's or an expression's, which can leave the
      * double range: a group the query keeps whose metric is not finite fails the statement (`throwIf`), since the
-     * output format would write it as `NULL`. Last of the conditions, it reads only the groups the others kept.
+     * output format writes it as text, which the core would pass. Last of the conditions, it reads only the groups the
+     * others kept.
      */
     private fun finite(): String? {
         val floating = query.metrics.withIndex().filter { (_, metric) ->

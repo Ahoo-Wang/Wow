@@ -11,10 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  AggregationFunctions,
-  AggregationMetricTypes,
-} from '../../model/index.js';
+import { AggregationMetricTypes } from '../../model/index.js';
 import { wireKey } from './wireKey.js';
 
 /** The record view: its layouts, toolbar, paging, rows and summaries. */
@@ -166,9 +163,6 @@ export const recordMessages = {
   // that worked. The value stays selectable text either way.
   'label.copy-failed': 'Could not copy — select the value and copy it',
 
-  'label.summary.of': '{fn} of {field}',
-  'label.value.yes': 'Yes',
-  'label.value.no': 'No',
   // What an array of objects or an object holds, when the definition names
   // no element title to read it by: counted, never written out as JSON.
   // The catalogue has no plural rule, so the one is its own key.
@@ -176,9 +170,6 @@ export const recordMessages = {
   'label.value.items-one': '1 item',
   'label.value.fields': '{count} fields',
   'label.value.fields-one': '1 field',
-  // An aggregate of money whose records are in several currencies: no
-  // amount, so it says what it is instead of a number.
-  'label.value.mixed-currencies': 'Mixed currencies',
   // An element whose title field is empty: still an element, still counted.
   'label.value.untitled': 'Untitled',
   // How many elements a table cell leaves to its title and the card.
@@ -222,30 +213,6 @@ export const recordMessages = {
   'label.summary.scope.page': 'This page',
   'label.summary.scope.total': 'All rows',
   'label.summary.fn.none': 'No summary',
-  [wireKey('label.summary.fn', AggregationFunctions.SUM)]: 'Sum',
-  [wireKey('label.summary.fn', AggregationFunctions.AVG)]: 'Average',
-  [wireKey('label.summary.fn', AggregationFunctions.MIN)]: 'Min',
-  [wireKey('label.summary.fn', AggregationFunctions.MAX)]: 'Max',
-  [wireKey('label.summary.fn', AggregationMetricTypes.COUNT)]: 'Count',
-  // The same two functions over a column of moments. A date has no smallest
-  // and no largest: it has a first and a last, and «Min of Created» reads as
-  // a number that column never held. One word per meaning, so the number
-  // keeps Min and Max and the moment gets its own pair; which of the two a
-  // column speaks is decided by how it reads its cells (`display.ts`).
-  [wireKey('label.summary.fn.date', AggregationFunctions.MIN)]: 'Earliest',
-  [wireKey('label.summary.fn.date', AggregationFunctions.MAX)]: 'Latest',
-  // The analysis view's summaries are this same set, not a second one
-  // (D20: one meaning per word). A record column offers the first five; an
-  // analysis metric offers these as well, and both compose their header with
-  // `label.summary.of`, so "Average of Amount" says one thing on either
-  // screen. They live here because `label.summary.*` is one prefix family.
-  [wireKey('label.summary.fn', AggregationFunctions.STDDEV)]:
-    'Standard deviation',
-  [wireKey('label.summary.fn', AggregationFunctions.VARIANCE)]: 'Variance',
-  [wireKey('label.summary.fn', AggregationMetricTypes.DISTINCT_COUNT)]:
-    'Distinct count',
-  [wireKey('label.summary.fn', AggregationMetricTypes.PERCENTILE)]:
-    'Percentile',
   // "Any one of them", and the stress is on *any*: the backend returns some
   // value from the group and does not promise the same one twice.
   //
@@ -255,11 +222,6 @@ export const recordMessages = {
   // summary menu picks one choice out of six and is exactly where the caveat
   // belongs, so the item carries it and the card at rest spells it out
   // (`label.analysis.any-note`).
-  // The value on a group's earliest and latest record (FIRST / LAST): an
-  // opening and a closing value, as a period's are named.
-  [wireKey('label.summary.fn', AggregationMetricTypes.FIRST)]: 'Opening value',
-  [wireKey('label.summary.fn', AggregationMetricTypes.LAST)]: 'Closing value',
-  [wireKey('label.summary.fn', AggregationMetricTypes.ANY)]: 'Any value',
   [`${wireKey('label.summary.fn', AggregationMetricTypes.ANY)}.item` as const]:
     'Any value (not stable)',
   'label.summary.unavailable': '—',

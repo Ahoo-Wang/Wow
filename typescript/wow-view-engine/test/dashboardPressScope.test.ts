@@ -18,6 +18,10 @@
  * refused and said, rather than opened over more than the board showed
  * (#9891, the owner's decision of 2026-12-20). The reader's own values are
  * still carried where they can be, and left out where they cannot.
+ *
+ * A press that opens another board is held to the same (#10238, the owner's
+ * decision of 2026-12-22): a filter the page holds to a value goes along where
+ * the author mapped it, or the press opens nothing and names it.
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
@@ -25,8 +29,12 @@ import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  type DashboardField,
   type DashboardPanel,
+  type DashboardValueSource,
   type FilterTree,
+  type HeldFilters,
+  type PanelClick,
   type ViewInstance,
 } from '../src/index.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
@@ -80,9 +88,35 @@ const views: ViewInstance[] = [
     revision: '1',
     config: recordConfig(),
   },
+  // Another board: an area that takes one value, and a stage with a default.
+  {
+    id: 'regional',
+    definitionId: 'overview',
+    title: 'Regional',
+    scope: 'shared',
+    revision: '1',
+    config: dashboardConfig({
+      fields: [
+        { name: 'area', label: 'Area', kind: 'string' },
+        { name: 'stage', label: 'Stage', kind: 'string', default: ['OPEN'] },
+        { name: 'settled', label: 'Settled', kind: 'boolean' },
+      ],
+    }),
+  },
 ];
 
-async function harness(target: string, fixed?: FilterTree) {
+const FILTERS: DashboardField[] = [
+  { name: 'region', label: 'Region', kind: 'string', multiple: true },
+  { name: 'stage', label: 'Stage', kind: 'string' },
+  // Wired to no panel here.
+  { name: 'customer', label: 'Customer', kind: 'string' },
+];
+
+async function harness(
+  target: string | PanelClick,
+  fixed?: FilterTree,
+  fields: DashboardField[] = FILTERS,
+) {
   const panel = {
     id: 'chart',
     kind: 'view',
@@ -92,13 +126,13 @@ async function harness(target: string, fixed?: FilterTree) {
       { dashboardField: 'stage', panelField: 'status' },
     ],
     layout: { x: 0, y: 0, w: 8, h: 4 },
-    click: { kind: 'view', instanceId: target },
+    click:
+      typeof target === 'string'
+        ? { kind: 'view', instanceId: target }
+        : target,
   } as DashboardPanel;
   const config = dashboardConfig({
-    fields: [
-      { name: 'region', label: 'Region', kind: 'string' },
-      { name: 'stage', label: 'Stage', kind: 'string' },
-    ],
+    fields,
     panels: [panel],
     ...(fixed ? { fixed } : {}),
   });
@@ -184,6 +218,139 @@ describe('a press that opens a view the held scope cannot be carried onto (#9891
           { field: 'warehouse', operator: FilterOperator.IN, value: ['CN'] },
         ],
       },
+    });
+  });
+});
+
+describe('a press that opens another board leaves nothing the page holds behind (#10238)', () => {
+  const toRegional = (
+    values: Record<string, DashboardValueSource> = {},
+  ): PanelClick => ({ kind: 'dashboard', instanceId: 'regional', values });
+  const press = async (
+    held: HeldFilters | null,
+    values?: Record<string, DashboardValueSource>,
+    fields?: DashboardField[],
+  ) => {
+    const runtime = await harness(toRegional(values), undefined, fields);
+    runtime.holdFilters(held);
+    return runtime.destination('chart', { warehouse: 'CN' });
+  };
+  const started = FILTERS.map(field =>
+    field.name === 'region' ? { ...field, default: ['CN'] } : field,
+  );
+
+  it.each<
+    [
+      string,
+      HeldFilters,
+      Record<string, DashboardValueSource>,
+      string,
+      DashboardField[]?,
+    ]
+  >([
+    ['is mapped to none', { values: { region: ['CN'] } }, {}, 'Region'],
+    [
+      'is mapped to none, though the group pressed is',
+      { values: { region: ['CN'] } },
+      { area: { dimension: 'warehouse' } },
+      'Region',
+    ],
+    [
+      'is mapped to one that takes fewer values',
+      { values: { region: ['CN', 'EU'] } },
+      { area: { filter: 'region' } },
+      'Region',
+    ],
+    [
+      'is held to its default',
+      { values: { region: null } },
+      {},
+      'Region',
+      started,
+    ],
+    [
+      'is held to a value this board does not take',
+      { values: { customer: 7 } },
+      { area: { filter: 'customer' } },
+      'Customer',
+    ],
+    [
+      'does not reach the panel pressed',
+      { values: { customer: ['C1'] } },
+      {},
+      'Customer',
+    ],
+    [
+      'is one of two, the other mapped',
+      { values: { region: ['CN'], stage: ['PAID'] } },
+      { area: { filter: 'region' } },
+      'Stage',
+    ],
+    [
+      'has the value of another filter, which is mapped',
+      { values: { paid: false, vip: false } },
+      { settled: { filter: 'vip' } },
+      'Paid',
+      [
+        ...FILTERS,
+        { name: 'paid', label: 'Paid', kind: 'boolean' },
+        { name: 'vip', label: 'VIP', kind: 'boolean' },
+      ],
+    ],
+    [
+      'is not the only one',
+      { values: { region: ['CN'], stage: ['PAID'] } },
+      {},
+      'Region, Stage',
+    ],
+  ])(
+    'refuses it, naming the filter, where a held one %s',
+    async (_where, held, values, named, fields) => {
+      const pressed = await press(held, values, fields);
+      expect(pressed && 'refused' in pressed && pressed.refused).toMatchObject({
+        code: 'dashboard.click.scope-not-carried',
+        params: { fields: named },
+      });
+    },
+  );
+
+  it.each<
+    [
+      string,
+      HeldFilters | null,
+      Record<string, DashboardValueSource>,
+      Record<string, unknown>,
+    ]
+  >([
+    [
+      'takes what the page holds',
+      { values: { region: ['CN'], stage: ['PAID'] } },
+      { area: { filter: 'region' }, stage: { filter: 'stage' } },
+      { area: ['CN'], stage: ['PAID'] },
+    ],
+    [
+      'is asked for no more than a filter held blank',
+      { values: { region: null } },
+      {},
+      { stage: ['OPEN'] },
+    ],
+    ['finds nothing held', null, {}, { stage: ['OPEN'] }],
+  ])('opens the board where it %s', async (_where, held, values, opened) => {
+    const pressed = await press(held, values);
+    expect(pressed && 'to' in pressed && pressed.to).toMatchObject({
+      kind: 'dashboard',
+      instanceId: 'regional',
+      filters: { values: opened },
+    });
+  });
+
+  it('leaves the reader’s own value behind where nothing maps it, as before', async () => {
+    const runtime = await harness(toRegional());
+    runtime.setFilterValue('region', ['CN']);
+    const pressed = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(pressed && 'to' in pressed && pressed.to).toMatchObject({
+      kind: 'dashboard',
+      filters: { values: { stage: ['OPEN'] } },
     });
   });
 });
