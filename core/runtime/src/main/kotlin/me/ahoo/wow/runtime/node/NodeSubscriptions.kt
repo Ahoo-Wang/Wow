@@ -99,7 +99,7 @@ private fun logViews(
                     partition,
                     watermark,
                     runs = true,
-                    head = sample.heads[runtime.shown() to partition],
+                    head = sample.heads[runtime.shown() to partition]?.end,
                     paused = paused[key],
                     throttled = throttled[key],
                     stalledFor = stalled[key]?.stalledFor,

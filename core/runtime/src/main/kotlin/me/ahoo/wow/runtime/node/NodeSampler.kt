@@ -19,13 +19,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.subscription.SubscriptionPosition
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
@@ -34,15 +41,16 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One sampler of what a [node] reports that is read rather than heard, every [interval]: the head of each partition of
- * each log group the node has positions in, and how many entries each subscription has parked, by its group and name
- * ([ParkedSubscription]: each context has its own `snapshot`), counted up to [maxParked]. Both its health and its
+ * One sampler of what a [node] reports that is read rather than heard, every [interval]: the head of each partition the
+ * node has positions in, of a log or of a topic, and how many entries each subscription has parked, by its group and
+ * name ([ParkedSubscription]: each context has its own `snapshot`), counted up to [maxParked]. Both its health and its
  * gauges read the one sample ([latest]), so the ledgers are read once per interval, whoever reports them.
  *
  * Each [listen]er is told every sample, in order, a failing one isolated from the others. A read that fails or takes
  * longer than [readTimeout] (at most [interval]) is left out of its sample, named among what it could not read
  * ([NodeSample.unreadHeads], [NodeSample.unreadParked]), and the next one tries again, so a store that hangs delays its
- * readers by that much at most. A read logs a warning as it starts failing and a line as it reads again, debug for the
+ * readers by that much at most; the heads are read at once, so any number of logs and topics that hang delay the sample
+ * by that much together. A read logs a warning as it starts failing and a line as it reads again, debug for the
  * samples between, so a store down a while logs twice, not every sample. While the node is not running, a sample reads
  * nothing. [start] samples at once, then every [interval]; [close] stops it.
  */
@@ -95,9 +103,9 @@ class NodeSampler(
 
     /** Takes one sample, keeps it as [latest] and tells every listener of it. */
     suspend fun sample(): NodeSample {
-        val made = HashSet<String>()
+        val made = ConcurrentHashMap.newKeySet<String>()
         val sample = if (node.state == ServiceNode.State.RUNNING) {
-            val unreadHeads = HashSet<CheckpointGroup>()
+            val unreadHeads = ConcurrentHashMap.newKeySet<CheckpointGroup>()
             val unreadParked = HashSet<ParkedSubscription>()
             val heads = heads(made, unreadHeads)
             val parked = parked(made, unreadParked)
@@ -113,25 +121,28 @@ class NodeSampler(
     }
 
     /**
-     * The head of each partition of each log group the node has positions in, by group and partition: one read of the
-     * group's log for all its partitions ([me.ahoo.wow.spi.log.EventLog.heads]); a group it could not read in [unread].
+     * What each partition the node has positions in holds, by the group its runtime is shown under and the partition:
+     * one read of each runtime's log or topic for all its partitions ([SubscriptionRuntime.progressOf]), every runtime's at
+     * once, so that none waits for another's; a group it could not read in [unread].
      */
     private suspend fun heads(
         made: MutableSet<String>,
         unread: MutableSet<CheckpointGroup>,
-    ): Map<Pair<CheckpointGroup, Int>, Long> {
-        val heads = HashMap<Pair<CheckpointGroup, Int>, Long>()
-        node.contexts.values.flatMap { it.logGroups }.forEach { group ->
-            val name = group.subscriptions.group
-            val answered = read(made, "read the heads of ${name.display}") {
-                val partitions = group.subscriptions.positions().map { it.partition }.distinct()
-                if (partitions.isNotEmpty()) {
-                    group.log.heads(partitions).forEach { (partition, head) ->
-                        heads[name to partition] = head ?: 0L
+    ): Map<Pair<CheckpointGroup, Int>, PartitionOffsets> {
+        val heads = ConcurrentHashMap<Pair<CheckpointGroup, Int>, PartitionOffsets>()
+        coroutineScope {
+            node.runtimes.forEach { runtime ->
+                val partitions = runtime.positions().mapTo(HashSet()) { it.partition }
+                if (partitions.isEmpty()) return@forEach
+                val group = runtime.shown()
+                launch {
+                    val offsets = read(made, "read the heads of ${group.display}") {
+                        runtime.progressOf.offsets(partitions)
                     }
+                    if (offsets == null) unread += group
+                    offsets?.forEach { (partition, held) -> heads[group to partition] = held }
                 }
             }
-            if (!answered) unread += name
         }
         return heads
     }
@@ -147,37 +158,37 @@ class NodeSampler(
         val parked = HashMap<ParkedSubscription, Int>()
         node.parked.groupedSubscriptions.forEach { subscription ->
             val counted = read(made, "count the parked entries of ${subscription.group.display}/${subscription.name}") {
-                parked[subscription] = node.parked.count(subscription, maxParked)
+                node.parked.count(subscription, maxParked)
             }
-            if (!counted) unread += subscription
+            if (counted == null) unread += subscription else parked[subscription] = counted
         }
         return parked
     }
 
     /**
-     * [block], the sample's read to [action], recorded in [made]: whether it read, in [readTimeout]. One that fails or
-     * takes longer is left out of the sample, and the next tries again ([failed]); one that reads after failing says
-     * so, and since when it failed.
+     * [block], the sample's read to [action], recorded in [made]: what it read, null when it did not in [readTimeout].
+     * One that fails, a cancellation of its own included, or takes longer is left out of the sample, and the next tries
+     * again ([failed]); one that reads after failing says so, and since when it failed.
      */
     @Suppress("TooGenericExceptionCaught") // Left out of the sample; the next one tries again.
-    private suspend fun read(made: MutableSet<String>, action: String, block: suspend () -> Unit): Boolean {
+    private suspend fun <T : Any> read(made: MutableSet<String>, action: String, block: suspend () -> T): T? {
         made += action
-        val answered = try {
-            withTimeoutOrNull(readTimeout) { block() } != null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+        val answer = try {
+            withTimeoutOrNull(readTimeout) { block() }
         } catch (failure: Exception) {
+            // The sample's own cancellation ends it; one the read ended with is a failure of the read.
+            currentCoroutineContext().ensureActive()
             failed(action, failure)
-            return false
+            return null
         }
-        if (!answered) {
+        if (answer == null) {
             failed(action, null)
-            return false
+            return null
         }
         failing.remove(action)?.let { since ->
             logger.info { "Node ${node.node} can $action again, after ${(nanos() - since).nanoseconds}." }
         }
-        return true
+        return answer
     }
 
     /**
@@ -225,24 +236,36 @@ class NodeSampler(
 }
 
 /**
- * One sample of a node, taken [at] (`System.nanoTime()`): the [heads] of the partitions of its log groups, by group and
- * partition, and the [parked] entries of each subscription, by its group and name; a read that failed is missing, and
- * named in [unreadHeads] or [unreadParked], so a reader tells a subject it could not read from one that is gone.
- * [previous] is the sample before it, for what grows.
+ * One sample of a node, taken [at] (`System.nanoTime()`): the [heads] of the partitions its subscriptions read, by the
+ * group they are shown under and the partition, and the [parked] entries of each subscription, by its group and name; a
+ * read that failed is missing, and named in [unreadHeads] or [unreadParked], so a reader tells a subject it could not
+ * read from one that is gone. [previous] is the sample before it, for what grows.
  */
 @InternalWowApi
 class NodeSample internal constructor(
     val at: Long,
-    val heads: Map<Pair<CheckpointGroup, Int>, Long>,
+    val heads: Map<Pair<CheckpointGroup, Int>, PartitionOffsets>,
     val parked: Map<ParkedSubscription, Int>,
     previous: NodeSample?,
-    /** The log groups whose heads this sample could not read. */
+    /** The groups whose log's or topic's heads this sample could not read. */
     val unreadHeads: Set<CheckpointGroup>,
     /** The subscriptions whose parked entries this sample could not count. */
     val unreadParked: Set<ParkedSubscription>,
 ) {
     /** The parked entries of the sample before this one, by subscription. */
     val previousParked: Map<ParkedSubscription, Int> = previous?.parked.orEmpty()
+
+    /**
+     * What a subscription of [group] at [position] has yet to handle of its partition, up to the head the sample read:
+     * empty once it has caught up, also with what retention left of a topic, and never less than the entries it has in
+     * hand, which retention may have passed meanwhile. Null when the sample has no head of the partition: it could not
+     * read it, or the node has taken the partition since.
+     */
+    fun remaining(group: CheckpointGroup, position: SubscriptionPosition): PartitionOffsets? =
+        heads[group to position.partition]?.let { held ->
+            val next = position.watermark.coerceIn(held.start, held.end)
+            PartitionOffsets.of(minOf(next, held.end - position.inFlight).coerceAtLeast(0), held.end)
+        }
 
     @InternalWowApi
     companion object {
