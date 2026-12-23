@@ -47,7 +47,7 @@ Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the fir
 | `Creation` | type | Whether a command creates its aggregate. | — |
 | `DatasetClient` | class | The datasets of a Wow service: registered at run time, so not in the Manifest. | — |
 | `DatasetEntry` | interface | One dataset of `GET /wow/dataset`. | — |
-| `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees. | — |
+| `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees, and whose are missing among them. | — |
 | `DatasetListOptions` | interface | Options for listing datasets (`GET /wow/dataset`). | — |
 | `DatasetListResult` | type | Conditional read result of `GET /wow/dataset` (`ETag` / `304`): the dataset list and its current entity tag, or `notModified` when the caller's version is still current. | — |
 | `DatasetOpenResult` | interface | Result of `DatasetClient.open`: the dataset's capability descriptor, its `ETag` version when provided, and a query client pre-configured via `QueryModelClient.withDescriptor`. | — |

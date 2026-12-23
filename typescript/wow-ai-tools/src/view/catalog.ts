@@ -27,9 +27,11 @@ import {
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewListing } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { missingServices } from './hostDatasets.js';
 import { viewListingFields, viewListingWarnings } from './viewListing.js';
 import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { missingListingNote } from '../core/textUtils.js';
 import {
   describeViewSchemaPayload,
   summarizeDefinition,
@@ -255,9 +257,22 @@ async function executeCatalogList(
     }
   }
 
-  if ((scope === 'all' || scope === 'datasets') && hostCtx.listDatasets) {
-    const listed = await hostCtx.listDatasets();
-    out.datasets = listed
+  const listed =
+    scope === 'all' || scope === 'datasets'
+      ? await hostCtx.listDatasets?.()
+      : undefined;
+  // A dataset is a definition, too, and has views.
+  const missing =
+    scope === 'definitions' || scope === 'views'
+      ? await missingServices(hostCtx)
+      : (listed?.missing ?? []);
+  if (missing === 'unread')
+    warnings.push(
+      'The list of datasets could not be read: some may exist that are not in this list.',
+    );
+  else if (missing.length > 0) warnings.push(missingListingNote(missing));
+  if (listed) {
+    out.datasets = listed.datasets
       .filter(item => (!tag ? true : (item.tags ?? []).includes(tag)))
       .filter(item =>
         matchesKeyword(keyword, [
@@ -417,7 +432,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         typeof args.definitionId === 'string' ? args.definitionId : undefined;
 
       if (action === 'view_schema') {
-        const schemaResult = describeViewSchemaPayload(
+        const schemaResult = await describeViewSchemaPayload(
           definitionId,
           engine,
           deps.registry,

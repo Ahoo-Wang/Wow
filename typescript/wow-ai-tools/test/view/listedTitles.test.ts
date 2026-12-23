@@ -118,6 +118,7 @@ describe('a listed view’s title', () => {
             entry,
             { action, instanceId: saved.id },
             signal,
+            {},
           ),
         ),
       ).not.toContain(PHONE);
@@ -130,6 +131,7 @@ describe('a listed view’s title', () => {
           entry,
           { action: 'delete', instanceId: plain.id },
           signal,
+          {},
         ),
       ),
     ).toContain('Team');
@@ -210,6 +212,7 @@ describe('a listed view’s title', () => {
       entry,
       { action: 'duplicate', instanceId: 'system:orders:vip' },
       new AbortController().signal,
+      {},
     )) as { effect?: { newTitle?: string } };
     expect(effect.effect?.newTitle).toBe(`${listed.title} (Copy)`);
   });
@@ -242,6 +245,7 @@ describe('a listed view’s title', () => {
         } as never,
         { action: 'delete', instanceId: saved.id },
         new AbortController().signal,
+        {},
       ),
     );
     expect(answer).not.toContain('Team');

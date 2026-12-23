@@ -128,14 +128,16 @@ describe('catalog_discover and field_lookup_values', () => {
     registry.setHostContext({
       engine,
       listDatasets: () =>
-        Promise.resolve([
-          {
-            id: 'analytics.sales',
-            title: 'Sales',
-            tags: ['revenue'],
-            description: 'Daily sales',
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              id: 'analytics.sales',
+              title: 'Sales',
+              tags: ['revenue'],
+              description: 'Daily sales',
+            },
+          ],
+        }),
     });
 
     const catalogProvider: WowCatalogProvider = {
@@ -177,6 +179,7 @@ describe('catalog_discover and field_lookup_values', () => {
       callCtx(),
     )) as ToolJsonObject;
     expect((listDs.datasets as unknown[]).length).toBe(1);
+    expect(listDs).not.toHaveProperty('warnings');
 
     // 3. view_schema (data + dashboard)
     const dataSchema = (await discover.execute(
