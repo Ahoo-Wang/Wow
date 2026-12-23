@@ -256,7 +256,7 @@ export const record: Partial<RecordCapability> = {
 
 ### A kanban layout
 
-Where records move through stages, offer a third layout, `'kanban'`: the cards in one lane per option of an enum field, each lane with its count and its own "Load more":
+Where records move through stages, offer a third layout, `'kanban'`: the cards in one lane per option of an enum field, up to 12 at a time, each lane with its count and its own "Load more":
 
 ```ts
 import type { RecordCapability } from '@ahoo-wang/wow-view-engine';
@@ -267,6 +267,8 @@ export const pipeline: Partial<RecordCapability> = {
   layouts: ['kanban', 'table', 'card'],
 };
 ```
+
+Of a field with more options, a new view shows the first 12 and folds the rest away; which are shown is chosen in **Kanban settings**. The records of a folded lane are not on the board, and the view says how many lanes are folded.
 
 Each lane is a query of its own, so a cursor reads its next cards best. Moving a card to another lane is a declared action that sets the lane field ([Actions](./actions#kanban)).
 

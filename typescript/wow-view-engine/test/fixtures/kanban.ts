@@ -18,6 +18,7 @@ import type {
   RecordViewConfig,
   ViewInstance,
 } from '../../src/index.js';
+import { defaultKanbanSpec } from '../../src/record/index.js';
 import { ordersDefinition, recordConfig } from '../fixtures.js';
 import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 
@@ -88,6 +89,33 @@ export const dealsKanban: ViewInstance = {
   scope: 'personal',
   revision: '1',
   config: kanbanConfig({ pageSize: 2 }),
+};
+
+/** The deals with fourteen stages, two more than a kanban shows (#10664). */
+export function manyStagesDefinition(): DataViewDefinition {
+  const base = dealsDefinition();
+  return dealsDefinition({
+    fields: base.fields.map(field =>
+      field.name === 'stage'
+        ? {
+            ...field,
+            options: Array.from({ length: 14 }, (_unused, index) => ({
+              value: `S${index + 1}`,
+              label: `Stage ${index + 1}`,
+            })),
+          }
+        : field,
+    ),
+  });
+}
+
+/** A new kanban of those deals: the last two stages folded by the default. */
+export const manyStagesKanban: ViewInstance = {
+  ...dealsKanban,
+  config: kanbanConfig({
+    pageSize: 2,
+    kanban: defaultKanbanSpec(manyStagesDefinition()),
+  }),
 };
 
 /** The deals over a source that pages by number, so each lane has a total. */

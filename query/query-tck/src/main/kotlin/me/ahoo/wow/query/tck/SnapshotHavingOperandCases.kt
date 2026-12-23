@@ -70,6 +70,32 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
     }
 
     @Test
+    fun `a sum of whole numbers past 2^63 keeps its digits, and a HAVING operand meets it so`(): Unit = blocking {
+        // Each value fits 64 bits; no sum of two does (#10641).
+        val fixture = given(
+            listOf(
+                snapshot("past-1", """{"status":"PAST","quantity":5000000000000000001}"""),
+                snapshot("past-2", """{"status":"PAST","quantity":5000000000000000001}"""),
+                snapshot("even-1", """{"status":"EVEN","quantity":5000000000000000000}"""),
+                snapshot("even-2", """{"status":"EVEN","quantity":5000000000000000000}"""),
+            ),
+        )
+        val past = BigDecimal("10000000000000000002")
+        val even = BigDecimal("10000000000000000000")
+        val quantity = AggregationExpression.Field(QUANTITY)
+        val doubles = EXACT_PLAIN_AGGREGATE in semanticDivergences
+        fixture.aggregate(sum(quantity)).associate {
+            it.status() to it.path(TOTAL).decimalValue().setScale(0)
+        }.assert().isEqualTo(mapOf("PAST" to if (doubles) even else past, "EVEN" to even))
+
+        val kept = fixture.aggregate(
+            sum(quantity, HavingExpression.Condition.of(TOTAL, ComparisonOperator.EQ, past))
+        ).map { it.status() }.sorted()
+        // In doubles both sums and the operand are 10^19.
+        kept.assert().isEqualTo(if (doubles) listOf("EVEN", "PAST") else listOf("PAST"))
+    }
+
+    @Test
     fun `a HAVING operand meets a sum computed in doubles as its double`(): Unit = blocking {
         val fixture = given(
             listOf(
@@ -91,7 +117,7 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
         fixture.aggregate(sum(doubled, tiny)).map { it.status() }.assert().containsExactly("BOTH")
     }
 
-    private fun sum(expression: AggregationExpression, having: HavingExpression) = AggregationQuery(
+    private fun sum(expression: AggregationExpression, having: HavingExpression? = null) = AggregationQuery(
         groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
         metrics = listOf(AggregationMetric.Numeric(AggregationFunction.SUM, expression, TOTAL)),
         having = having,

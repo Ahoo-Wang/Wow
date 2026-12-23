@@ -265,7 +265,8 @@ internal class ClickHouseFilterCompiler(
      * An operand of [column], bound in a type that holds it exactly, never narrowed to the column's own: the comparison
      * decides, not the bind. A date-time is a `DateTime64` at every digit it has (#6304), an epoch number its
      * milliseconds; a whole number of an integer column is an `Int256`, and any other number a `Decimal(76, s)` at its
-     * own scale, whatever the column's width or scale (#6321); anything else is bound as its column's parameter type.
+     * own scale, whatever the column's width or scale (#6321); a float is its bits ([float]); anything else is bound as
+     * its column's parameter type.
      */
     fun bind(column: TypedColumn, value: Any?, field: QueryField<*> = QueryField(column.name)): String {
         val operand = value.operandValue() ?: throw QueryExecutionException("A null operand cannot be bound.")
@@ -276,9 +277,7 @@ internal class ClickHouseFilterCompiler(
         if (column.family == ClickHouseTypeFamily.INTEGER || column.family == ClickHouseTypeFamily.DECIMAL) {
             return number(operand, column, field)
         }
-        if (column.family == ClickHouseTypeFamily.FLOAT && operand is Number) {
-            return parameters.bind(float(operand, field).toString(), column.parameterType)
-        }
+        if (column.family == ClickHouseTypeFamily.FLOAT) return float(operand, column, field)
         val text = when (operand) {
             is BigDecimal -> operand.toPlainString()
             else -> operand.toString()
@@ -287,20 +286,25 @@ internal class ClickHouseFilterCompiler(
     }
 
     /**
-     * [operand] of a float column as the double the column compares it as, never its every digit written out (#7070):
-     * one past a double's range, or a nonzero one that rounds to zero or to a subnormal double, which ClickHouse reads
-     * as zero (#7009), is refused, since the column holds neither.
+     * [operand] of a float column by the bits of the float of the column's width nearest it: ClickHouse reads the text
+     * of some floats as the one beside, which is neither equal to the value nor in its place in an order (#10805). One
+     * no float of that width holds, past its range or rounding to zero, is refused, never its every digit written out
+     * (#7070), and so is a subnormal double, which a `Distributed` table sends its shards as a literal they do not read
+     * (#7009).
      */
-    private fun float(operand: Number, field: QueryField<*>): Double {
-        val value = operand.toDouble()
-        val zero = when (operand) {
-            is BigDecimal -> operand.signum() == 0
-            else -> value == 0.0
+    private fun float(operand: Any, column: TypedColumn, field: QueryField<*>): String {
+        val single = column.baseType == "Float32"
+        // A cursor position past a long is its text.
+        val exact = toBigDecimalOrNull(operand) ?: operand.toString().toBigDecimalOrNull()
+        val nearest = (if (single) exact?.toFloat()?.toDouble() else exact?.toDouble())?.takeIf {
+            // Every 32-bit float but zero is a normal double.
+            it.isFinite() && (exact?.signum() == 0 || abs(it) >= java.lang.Double.MIN_NORMAL)
+        } ?: throw QueryViolation.StorageUnsupported("a numeric operand beyond the column's range", field).rejection()
+        return if (single) {
+            "reinterpretAsFloat32(${parameters.bind(nearest.toFloat().toRawBits().toUInt().toString(), "UInt32")})"
+        } else {
+            "reinterpretAsFloat64(${parameters.bind(nearest.toRawBits().toULong().toString(), "UInt64")})"
         }
-        if (!value.isFinite() || !zero && abs(value) < java.lang.Double.MIN_NORMAL) {
-            throw QueryViolation.StorageUnsupported("a numeric operand beyond a double's range", field).rejection()
-        }
-        return value
     }
 
     private fun instant(operand: Any, column: TypedColumn, field: QueryField<*>): String = when (operand) {

@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 170 names, from src/index.ts.
+# @ahoo-wang/wow-client — from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest

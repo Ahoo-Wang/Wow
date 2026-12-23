@@ -243,6 +243,11 @@ function systemDefinitionOf(
   return parts.length === 3 && parts[0] === 'system' ? parts[1] : undefined;
 }
 
+const UNREAD_VIEW: ReadonlySet<string> = new Set([
+  'dashboard.panel.failed',
+  'dashboard.panel.view-unknown',
+]);
+
 /** Whether a panel's saved view reference is still awaiting resolution. */
 export function awaitsPanelDefinition(
   panel: DashboardViewPanel,
@@ -258,9 +263,9 @@ export function awaitsPanelDefinition(
   }
   const snap = runtime.getSnapshot();
   const state = (snap.panels ?? []).find(entry => entry.id === panel.id);
-  // A saved view that could not be opened: its data is not known, and may
-  // withhold what the panel is wired to.
-  if (state?.issues.some(found => found.code === 'dashboard.panel.failed')) {
+  // A saved view that could not be opened, or whose data is not registered:
+  // that data is not known, and may withhold what the panel is wired to.
+  if (state?.issues.some(found => UNREAD_VIEW.has(found.code))) {
     return true;
   }
   if (!snap.resolving) return false;

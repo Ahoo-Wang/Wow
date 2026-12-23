@@ -96,9 +96,10 @@ function boxPart(metric: AnalysisMetric):
 /**
  * Every complete set of five numbers the metrics hold, one per field (and
  * condition) that has them: its `MIN`, its `MAX` and three `PERCENTILE`s —
- * the lowest the lower quartile, the highest the upper, and of the ones
- * between, the one nearest 50 the median. Only `quantities` are read: the
- * earliest and the latest of a date are moments, which no box measures.
+ * 25, 50 and 75 when the field has all three, and otherwise the lowest as the
+ * lower edge, the highest as the upper, and of the ones between, the one
+ * nearest 50 as the median. Only `quantities` are read: the earliest and the
+ * latest of a date are moments, which no box measures.
  *
  * In the order the metrics name their fields, so the first set is the one
  * the analyst added first.
@@ -133,6 +134,20 @@ export function fiveNumberSets(
   for (const { low, high, percentiles } of byField.values()) {
     if (low === undefined || high === undefined || percentiles.length < 3)
       continue;
+    const quartiles = BOX_PERCENTILES.map(at =>
+      percentiles.find(one => one.at === at),
+    );
+    if (quartiles.every(one => one !== undefined)) {
+      const [q1, median, q3] = quartiles;
+      sets.push({
+        low,
+        q1: q1.alias,
+        median: median.alias,
+        q3: q3.alias,
+        high,
+      });
+      continue;
+    }
     const sorted = [...percentiles].sort((a, b) => a.at - b.at);
     const inner = sorted.slice(1, -1);
     const median = inner.reduce((best, one) =>
@@ -254,20 +269,26 @@ export function fiveNumberMetrics(
 }
 
 /**
- * The five numbers a boxplot draws (`fitChartSlots`): the set the spec
- * names while every alias of it is still one of the sets the metrics hold,
- * the first set otherwise — a box is five numbers of one field, so a set
- * is kept or replaced whole, never patched. Empty slots, which validation
- * names, when there is none.
+ * The five numbers a boxplot draws (`fitChartSlots`): the five slots the spec
+ * names for as long as `isFiveNumberSet` still accepts them, the first set
+ * otherwise — a box is five numbers of one field, so a set is kept or
+ * replaced whole, never patched. Empty slots, which validation names, when
+ * there is none.
  */
 export function boxSet(
   spec: FiveNumbers | undefined,
   sets: readonly FiveNumbers[],
+  metricOf: (alias: string) => AnalysisMetric | undefined,
 ): FiveNumbers {
-  const kept = sets.find(
-    set => spec && FIVE_NUMBER_SLOTS.every(slot => set[slot] === spec[slot]),
-  );
-  return kept ?? sets[0] ?? { low: '', q1: '', median: '', q3: '', high: '' };
+  if (spec && isFiveNumberSet(spec, metricOf))
+    return {
+      low: spec.low,
+      q1: spec.q1,
+      median: spec.median,
+      q3: spec.q3,
+      high: spec.high,
+    };
+  return sets[0] ?? { low: '', q1: '', median: '', q3: '', high: '' };
 }
 
 /** One box: a group and its five numbers, lowest first. */

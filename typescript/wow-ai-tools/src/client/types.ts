@@ -212,7 +212,7 @@ export interface WowCatalogDegradedItem {
     'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
   /** Optional HTTP status code reported by the gateway or service (for example `403` or `404`). */
   readonly status?: number;
-  /** Optional target identifier (for example a dataset name, command name, or `<kind>:<context>.<name>`). */
+  /** Optional target identifier (for example a dataset name, a service a dataset listing misses, a command name, or `<kind>:<context>.<name>`). */
   readonly target?: string;
   /** Human-readable explanation of the degradation. */
   readonly message: string;

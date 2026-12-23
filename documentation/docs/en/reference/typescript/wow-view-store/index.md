@@ -18,7 +18,7 @@ description: 'WowViewStore, the @ahoo-wang/wow-view-store package: the view engi
 | `WowViewStore` | The store: `new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize? })`, handed to `new ViewEngine({ store })` |
 | `WowViewStoreOptions` | wow-client's `WowClientOptions`, as every Wow client takes them: `fetcher`, required here, whose interceptors carry the authorization, a token issued for the front end's app; `basePath`, a gateway's prefix before every route; `defaultWaitMs`, the service's default wait. And the store's own: `permissions`, which buttons are enabled; `pageSize`, the views one `list` page holds |
 | `WowViewStoreErrorCodes`, `WowViewStoreErrorCode` | The view store's own problem codes, beside Wow's, and their union type |
-| `datasetCatalogOf(client)` | The view engine's dataset catalog over a `DatasetClient`: the datasets a Wow service serves (`GET /wow/dataset`) and a source for each |
+| `datasetCatalogOf(client)` | The view engine's dataset catalog over a `DatasetClient`: the datasets a Wow service serves (`GET /wow/dataset`), a source for each on the path it lists, and the services a dataset BFF could not list (`missing`) |
 | `WowDatasetWordings`, `WowDatasetWordingsOptions` | The view engine's `DatasetWordingStore` on the view store: a tenant's wording of each dataset, one per dataset and application; it takes wow-client's options, as `WowViewStore` does, the `fetcher` required |
 
 ```ts

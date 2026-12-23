@@ -18,7 +18,7 @@ description: '@ahoo-wang/wow-view-store 包的 WowViewStore：视图引擎的 Vi
 | `WowViewStore` | store 本身：`new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize? })`，交给 `new ViewEngine({ store })` |
 | `WowViewStoreOptions` | wow-client 的 `WowClientOptions`，与每个 Wow 客户端接收的一样：`fetcher`，这里必填，由它的拦截器带上授权信息，即为前端的应用签发的令牌；`basePath`：每条路由前面的网关前缀；`defaultWaitMs`：服务的默认等待。再加 store 自己的：`permissions`：哪些按钮可用；`pageSize`：`list` 一页的视图数 |
 | `WowViewStoreErrorCodes`、`WowViewStoreErrorCode` | 视图存储自己的 problem 错误码，与 Wow 的并列，以及它们的联合类型 |
-| `datasetCatalogOf(client)` | 基于 `DatasetClient` 的视图引擎数据集目录：Wow 服务提供的数据集（`GET /wow/dataset`），以及每个数据集的数据源 |
+| `datasetCatalogOf(client)` | 基于 `DatasetClient` 的视图引擎数据集目录：Wow 服务提供的数据集（`GET /wow/dataset`）、每个数据集在它所列路径上的数据源，以及数据集 BFF 没拿到清单的服务（`missing`） |
 | `WowDatasetWordings`、`WowDatasetWordingsOptions` | 视图引擎落在视图存储上的 `DatasetWordingStore`：租户对每个数据集的措辞，每个数据集与应用一份；它与 `WowViewStore` 一样接收 wow-client 的选项，`fetcher` 必填 |
 
 ```ts

@@ -15,9 +15,9 @@ import dayjs from 'dayjs';
 import type { RecordData } from '../model/record.js';
 import {
   compareNumbers,
-  doubleHolds,
   exactDecimalSum,
   isExactNumberText,
+  settleExact,
 } from '../model/values.js';
 
 /** A field of a document by its dotted path; `undefined` where the path ends early. */
@@ -128,9 +128,7 @@ export function sumField(
     if (value !== null) values.push(value);
   }
   if (values.length === 0) return null;
-  const total = exactDecimalSum(values);
-  if (total === null) return null;
-  return doubleHolds(total) ? Number(total) : total;
+  return settleExact(exactDecimalSum(values));
 }
 
 /**

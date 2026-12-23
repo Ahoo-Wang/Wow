@@ -58,6 +58,7 @@ export {
   type FormSubmitPolicy,
   type FormSubmitResult,
   type FormToolHandle,
+  type HostDatasetList,
   type HostDatasetSummary,
   type ProjectViewOptions,
   type ProjectedAnalysisElement,

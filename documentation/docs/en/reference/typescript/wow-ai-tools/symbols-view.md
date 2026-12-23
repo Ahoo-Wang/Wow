@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-ai-tools/view exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/view` exports — 80 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/view` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/view.api.md). This index is English only.
 
 ::: v-pre
 
@@ -41,6 +41,7 @@ Every name `@ahoo-wang/wow-ai-tools/view` exports — 80 — with its kind and t
 | `FormSubmitPolicy` | interface | Policy gating `form_submit` mutations (fail-closed by default). | — |
 | `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
 | `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
+| `HostDatasetList` | interface | The datasets a host serves, exposed by host context for catalog discovery. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
 | `ProjectViewOptions` | interface | Options controlling `projectRecordView`, `projectAnalysisView`, and `projectForAssistant`. | — |
 | `ProjectedAnalysisElement` | interface | Assistant-safe projection of an analysis element filter summary. | — |

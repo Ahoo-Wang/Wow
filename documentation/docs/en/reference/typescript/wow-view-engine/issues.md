@@ -315,7 +315,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.link.label-empty` | A link needs a label. |
 | `dashboard.links.too-many` | A links panel holds at most {max} links. |
 | `dashboard.markdown.too-long` | A text panel holds at most {max} characters. |
-| `dashboard.panel.definition-unknown` | The data the analysis in this panel was built on is no longer available. |
+| `dashboard.panel.definition-unknown` | The data the analysis in this panel reads is not served here now. |
 | `dashboard.panel.failed` | The view this panel shows could not be opened. |
 | `dashboard.panel.id-duplicate` | Two panels share the id {id}. |
 | `dashboard.panel.id-empty` | A panel needs an id. |
@@ -334,7 +334,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.panel.unavailable` | The view this panel shows was deleted, or you do not have access to it. |
 | `dashboard.panel.unknown-kind` | This type of panel is not available. |
 | `dashboard.panel.view-undeclared` | “{definition}” has no view like the one this panel shows. |
-| `dashboard.panel.view-unknown` | The view this panel shows cannot be found in this application. |
+| `dashboard.panel.view-unknown` | The data the view in this panel reads is not served here now. |
 | `dashboard.panels.too-many` | A dashboard holds at most {max} panels. |
 | `dashboard.scope.unsupported` | A dashboard takes no outer condition: lock or hide its filters instead. |
 | `dashboard.shape.invalid` | This part of the dashboard is not in the expected shape. |
@@ -523,6 +523,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 |---|---|
 | `runtime.dataset.unavailable` | This dataset is currently updating or initializing. Please try again in a moment. |
 | `runtime.kanban.counts-unavailable` | The lane counts could not be fetched, so each lane shows only the cards loaded. |
+| `runtime.kanban.lanes-folded` | {count} lanes are folded away, and their records are not shown. |
 | `runtime.kind.not-declared` | {definition} does not offer a {kind} view. |
 | `runtime.options.unresolved` | No candidate source is configured for {source}. |
 | `runtime.query.failed` | Could not load the data: {reason} |
@@ -602,7 +603,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.config.too-large` | This view is too large to save: {size} KB, where the store keeps at most {max} KB. |
 | `view.create.forbidden` | You may not create views here. |
 | `view.definition.invalid` | The {id} definition has {issues} problem(s) and cannot be opened. |
-| `view.definition.not-found` | No definition named {id}. |
+| `view.definition.not-found` | No definition named {id} is served here now. |
+| `view.definition.unlisted` | No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs. |
 | `view.delete.failed` | This view could not be deleted. |
 | `view.delete.forbidden` | You may not delete this view; ask whoever owns it to remove it. |
 | `view.field.deprecated` | This view uses {field}, which its data source deprecates. |

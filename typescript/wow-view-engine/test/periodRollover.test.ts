@@ -96,6 +96,25 @@ describe('periodRollover', () => {
     expect(periodRollover(card(), ROWS, context)).toBe(LEFT);
   });
 
+  it('returns the time left in today even when future rows lie ahead (#10667)', () => {
+    const withFuture: RecordData[] = [
+      { day: day(22), orders: 7 },
+      { day: day(18), orders: 4 },
+      ...ROWS,
+    ];
+    expect(periodRollover(card(), withFuture, context)).toBe(LEFT);
+    expect(
+      periodRollover(
+        card(),
+        [
+          { day: day(16), orders: 3 },
+          { day: day(22), orders: 7 },
+        ],
+        context,
+      ),
+    ).toBe(LEFT);
+  });
+
   it('says nothing when every period has ended, or the card reads the whole', () => {
     expect(
       periodRollover(card(), ROWS, {

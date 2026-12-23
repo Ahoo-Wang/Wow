@@ -48,6 +48,10 @@ export const datasetMessages = {
   'label.dataset.plaza.total-one': '1 dataset',
   'label.dataset.none': 'No dataset yet',
   'label.dataset.none-hint': 'A dataset appears here once a catalog serves it.',
+  // A listing that misses services, whose datasets may exist: said above the
+  // datasets listed, and beside 'No dataset yet'.
+  'label.dataset.missing':
+    'Datasets may be missing here: {services} gave no listing.',
   'label.dataset.loading': 'Reading the datasets…',
   'label.dataset.refresh': 'Read the datasets again',
   'label.dataset.view.overview': 'Overview',
