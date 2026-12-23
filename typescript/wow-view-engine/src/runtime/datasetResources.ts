@@ -54,8 +54,9 @@ export interface DatasetCatalog {
    * Where a tenant's administrators keep their wording over the datasets
    * (D91), such as wow-view-store's `WowDatasetWordings`: read whole before
    * each `refresh` registers, by definition id. A dataset's stored wording
-   * stands in place of `overrides`. Given, each dataset registers with an
-   * editor of its wording (`DatasetWordingEditor`).
+   * stands in place of `overrides`, but for the host's `valueLabels`, which
+   * no wording editor shows: they stand beside it. Given, each dataset
+   * registers with an editor of its wording (`DatasetWordingEditor`).
    */
   wordings?: DatasetWordingStore;
 }
@@ -414,7 +415,7 @@ export class DatasetResources {
     if (this.inForce(options, ticket)) this.stored = read;
   }
 
-  /** The wording a dataset registers in: its catalog's stored one, else the host's. */
+  /** A dataset's wording as its editor gets it: its catalog's stored one, else the host's. */
   private wordingOf(id: string, listed: Listed): StoredDatasetWording {
     return (
       this.stored.get(listed.catalog)?.get(id) ?? {
@@ -422,6 +423,20 @@ export class DatasetResources {
         revision: '0',
       }
     );
+  }
+
+  /**
+   * The words a dataset registers in: its wording, with the host's labels for
+   * the values. The form that saves a wording neither shows nor keeps them, so
+   * a stored one alone would drop them for every reader (#10475).
+   */
+  private registeredIn(id: string, listed: Listed): StoredDatasetWording {
+    const { wording, revision } = this.wordingOf(id, listed);
+    const words: DatasetOverrides = isPlainObject(wording) ? wording : {};
+    const host = this.catalogs[listed.catalog].overrides?.(listed.entry);
+    if (!host?.valueLabels) return { wording: words, revision };
+    const valueLabels = { ...words.valueLabels, ...host.valueLabels };
+    return { wording: { ...words, valueLabels }, revision };
   }
 
   private async serve(
@@ -435,7 +450,7 @@ export class DatasetResources {
     if (
       held?.catalog === catalog &&
       held.entry.version === entry.version &&
-      this.worded.get(id) === wordedAs(this.wordingOf(id, listed))
+      this.worded.get(id) === wordedAs(this.registeredIn(id, listed))
     )
       return;
     if (!held && this.engine.definitions.has(id)) return;
@@ -463,13 +478,13 @@ export class DatasetResources {
     if (!derived) return;
     const { entry, catalog, source, descriptor } = derived;
     const current = this.wordingOf(id, { entry, catalog });
-    const wording = isPlainObject(current.wording) ? current.wording : {};
+    const words = this.registeredIn(id, { entry, catalog });
     const title = nonBlank(entry.title) ?? entry.dataset;
     const definition = defineDataset(descriptor, {
       id,
       source: id,
-      ...wording,
-      title: nonBlank(wording.title) ?? title,
+      ...words.wording,
+      title: nonBlank(words.wording.title) ?? title,
     });
     this.engine.register({
       definition,
@@ -479,7 +494,7 @@ export class DatasetResources {
         : {}),
     });
     this.held.set(id, { id, entry, catalog });
-    this.worded.set(id, wordedAs(current));
+    this.worded.set(id, wordedAs(words));
   }
 
   private editorOf(
