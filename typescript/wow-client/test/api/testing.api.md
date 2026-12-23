@@ -72,7 +72,6 @@ interface CommandResult<R = Record<string, unknown>> {
     readonly ref: AggregateRef;
     // (undocumented)
     readonly requestId: string;
-    // (undocumented)
     readonly results: R;
     readonly signalTime: number;
     readonly status: CommandResultStatus | (string & {});

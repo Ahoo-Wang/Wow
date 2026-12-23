@@ -401,6 +401,7 @@ describe('a sum past what a double holds', () => {
         ordersDefinition(),
         analysisConfig({
           metrics: [total],
+          layout: 'chart',
           chart: {
             type: 'bar',
             cartesian: { x: 'warehouse', series: [{ metric: 'total' }] },
