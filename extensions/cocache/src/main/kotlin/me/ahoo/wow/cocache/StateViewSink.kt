@@ -46,10 +46,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * still masked), holds a value the mask left out that the view requires: either a write-only property the view
  * requires (which no read answers: drop the field from the view), or a stored value Wow's JSON writes otherwise than
  * the schema describes. A read of the owner leaves the same value out, so a miss fails as that read does. The sink
- * evicts the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then loads
- * from the owner, never an earlier state, which the evicted version fences out. One WARN line says so for the view;
- * each read that misses fails at the owner, and for an undescribed value the masks' own WARN line names the path once.
- * Any other failure to read the view fails the write as before, a value the view cannot hold once masked among them.
+ * evicts the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then
+ * loads from the owner, never an earlier state, which the evicted version fences out ([StateViewWriter.evict] says how
+ * long). One WARN line says so for the view; each read that misses fails at the owner, and for an undescribed value
+ * the masks' own WARN line names the path once. Any other failure to read the view fails the write as before, a value
+ * the view cannot hold once masked among them.
  */
 internal class StateViewSink<V : Any>(
     private val viewType: Class<V>,

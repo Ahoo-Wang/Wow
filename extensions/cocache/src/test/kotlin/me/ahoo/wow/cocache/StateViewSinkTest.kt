@@ -170,7 +170,7 @@ class StateViewSinkTest {
             val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
             val autoSink = WowCoCacheAutoConfiguration.sinksByTypeOf(
                 publish = listOf("shop.order"),
-                ttl = null,
+                ttl = HOUR,
                 manifest = fingerprinted,
                 views = mapOf(ORDER to OrderView::class.java),
                 caches = nodeCaches,
