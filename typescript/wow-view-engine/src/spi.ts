@@ -149,3 +149,9 @@ export {
   withScopeFilter,
   withoutScopeModeWarning,
 } from './runtime/scope.js';
+export {
+  type FileColumn,
+  type PlainFile,
+  type PlainReading,
+  plainFile,
+} from './runtime/viewFile.js';

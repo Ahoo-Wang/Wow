@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/spi — 117 names, from src/spi.ts.
+# @ahoo-wang/wow-view-engine/spi — 121 names, from src/spi.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AbsoluteDateTimeValue
@@ -19,6 +19,7 @@ type  DateTimeFilterValue
 type  DescribeFilterOptions
 type  DrillGap
 type  DrilledGroup
+type  FileColumn
 type  KernelContext
 value LedgerFeed
 value MAX_HEADING_LENGTH
@@ -27,6 +28,8 @@ value MAX_PANEL_LINKS
 type  MappedFilter
 type  MetricFunction
 type  PanelTime
+type  PlainFile
+type  PlainReading
 type  PresetDateTimeValue
 type  QueryFailureReporter
 type  QueryReadOperation
@@ -91,6 +94,7 @@ value offeredAt
 value operatorsOf
 value panelTab
 value panelsOf
+value plainFile
 value readInstant
 value refusalsByReason
 value rootSearch

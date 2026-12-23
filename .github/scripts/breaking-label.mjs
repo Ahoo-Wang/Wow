@@ -98,26 +98,18 @@ export function stripCodeFences(text) {
   return kept.join('\n');
 }
 
-/**
- * Whether a pull request description declares a breaking change: a
- * `BREAKING CHANGE:` line, the template's breaking box ticked, or a
- * `## Breaking` / `## Breaking changes` section (level 2 or 3) whose body is
- * not empty and does not open with None/No/N/A as a sentence of its own
- * (`NOTHING`). Text inside code fences and HTML comments does not count.
- */
-export function isBreakingBody(body) {
-  const prose = stripCodeFences((body ?? '').replace(/\r\n?/g, '\n')).replace(
+/** A description without what a code fence or an HTML comment hides. */
+const proseOf = body =>
+  stripCodeFences((body ?? '').replace(/\r\n?/g, '\n')).replace(
     /<!--[\s\S]*?-->/g,
     '',
   );
-  if (
-    /^BREAKING[ -]CHANGE:/m.test(prose) ||
-    /^\s*[-*]\s+\[[xX]\]\s+\*\*Breaking\*\*/m.test(prose)
-  )
-    return true;
-  const lines = prose.split('\n');
-  return lines.some((line, index) => {
-    if (!BREAKING_HEADING.test(line.trim())) return false;
+
+/** The bodies of a description's `## Breaking` / `## Breaking changes` sections (level 2 or 3). */
+export function breakingSections(body) {
+  const lines = proseOf(body).split('\n');
+  return lines.flatMap((line, index) => {
+    if (!BREAKING_HEADING.test(line.trim())) return [];
     // The section runs to the next heading of the same or a higher level;
     // its subsections ("### SPI" under "## Breaking") are part of it.
     const level = line.trim().match(HEADING)[1].length;
@@ -126,12 +118,29 @@ export function isBreakingBody(body) {
       return at > index && heading !== null && heading[1].length <= level;
     });
     // Joined with its line breaks: a bare "None" ends a line.
-    const section = lines
+    return lines
       .slice(index + 1, end < 0 ? undefined : end)
       .join('\n')
       .trim();
-    return section !== '' && !NOTHING.test(section);
   });
+}
+
+/**
+ * Whether a pull request description declares a breaking change: a
+ * `BREAKING CHANGE:` line, the template's breaking box ticked, or a
+ * `## Breaking` section whose body is not empty and does not open with
+ * None/No/N/A as a sentence of its own (`NOTHING`). Text inside code fences and
+ * HTML comments does not count.
+ */
+export function isBreakingBody(body) {
+  const prose = proseOf(body);
+  return (
+    /^BREAKING[ -]CHANGE:/m.test(prose) ||
+    /^\s*[-*]\s+\[[xX]\]\s+\*\*Breaking\*\*/m.test(prose) ||
+    breakingSections(body).some(
+      section => section !== '' && !NOTHING.test(section),
+    )
+  );
 }
 
 // Public surface records, one declaration per line.
@@ -189,9 +198,9 @@ function keysOf(patch, sign) {
  * A file is judged by its own diff, so a renamed or moved record with the
  * same content removes nothing, and a deleted one removes every line. Lines
  * that do not count: blank lines; the `#` header of a surface list (it
- * carries the name count, which an addition changes); the `//` comments of an
- * API report (release tags and `(undocumented)` markers, which change when
- * TSDoc is added; a removed declaration still shows its own line); the bare
+ * carries the name count, which an addition changes); the comments of an API
+ * report (release tags, `(undocumented)` markers and TSDoc, which change with
+ * the words; a removed declaration still shows its own line); the bare
  * braces of the routes; and a removed line
  * that comes back as an added line of the same file once whitespace is
  * collapsed (re-indented, or moved within the file). Anything else,
@@ -225,17 +234,13 @@ export function removedSurfaceLines(file, files = [file]) {
       removed.push(...declarations(line.slice(1), file.filename));
   }
   const comment = /\.txt$/.test(file.filename)
-    ? '#'
+    ? /^#/
     : /\.api\.md$/.test(file.filename)
-      ? '//'
+      ? /^(\/\/|\/?\*)/
       : null;
   const opens = file.filename.endsWith('.json') ? '"' : '';
   return removed.filter(key => {
-    if (
-      key === '' ||
-      (comment !== null && key.startsWith(comment)) ||
-      !key.startsWith(opens)
-    )
+    if (key === '' || comment?.test(key) || !key.startsWith(opens))
       return false;
     const count = added.get(key) ?? 0;
     if (count === 0) return true;

@@ -54,14 +54,14 @@ outline: deep
 
 | 请求头 | 用于 | 含义 |
 | --- | --- | --- |
-| `Wow-Request-Id` | 命令 | 调用方给请求的 ID：它标识的是请求本身，而非请求体的摘要。修改后的命令请使用新的 ID 发送；同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答（`duplicate`，不比较命令体），而用于另一种命令类型或同类型的另一个聚合（MongoDB 上为同一分区的聚合）时是 `409 wow.command.request-id-reused`。它从不以 `wow:` 开头：框架给自己的命令（定时器的、Saga 的）的请求 ID 以它开头；以它开头的请求 ID 是 `400 wow.command.malformed` |
+| `Wow-Request-Id` | 命令、服务路由 | 调用方给请求的 ID：它标识的是请求本身，而非请求体的摘要。修改后的命令请使用新的 ID 发送；同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答（`duplicate`，不比较命令体），而用于另一种命令类型或同类型的另一个聚合（MongoDB 上为同一分区的聚合）时是 `409 wow.command.request-id-reused`。它从不以 `wow:` 开头：框架给自己的命令（定时器的、Saga 的）的请求 ID 以它开头；以它开头的请求 ID 是 `400 wow.command.malformed`。在服务路由上它是这次调用的 ID，处理函数发送的命令的 ID 由它推导，所以用它来重试调用（[服务路由](../guide/service-routes#parameters)）；在那里以 `wow:` 开头的是 `400 wow.request.malformed` |
 | `Wow-Wait` | 命令 | 回答之前要等到哪里（见下文）；默认 `snapshot`，没有快照的聚合为 `committed`，在那里显式的 `snapshot` 是 `wow.wait.invalid` |
 | `Wow-Wait-Timeout` | 命令 | 等待多久：`500ms`、`10s`、`1m`（单位紧跟数字）或 ISO-8601，至少 1 毫秒（`10 s` 和 `PT0.0001S` 是 `wow.wait.invalid`）；默认 `wow.wait.default-timeout`（10 秒）。更长的会被截到 `wow.wait.max-timeout`（1 分钟）：超时是客户端给自己的等待设的上限，节点的最大值再给它设上限 |
 | `If-Match` | 命令 | 聚合必须所处的版本，写成强标签：`"3"`，或状态读取写出的 `"3-…"`，其中的摘要不做比较；聚合处于其他版本时返回 `412 wow.aggregate.version-mismatch`。不指版本的标签（`W/"3"`、`"03"`、`"2147483648"`）或指两个版本时返回 `400 wow.request.malformed`。它的多行是一个列表（[实体标签](./protocols#entity-tags)）。快照重建和任务命令不接受它（`400 wow.request.malformed`）：它们作用于 Wow 的内置聚合，其版本没有状态读取能看到 |
-| `If-None-Match` | 状态读取、能力描述 | 上一次的 `ETag`；仍然有效时返回 `304`。无法解析的会被忽略：缓存条件失败时放行（[实体标签](./protocols#entity-tags)） |
+| `If-None-Match` | 状态读取、能力描述、`GET /wow/dataset` | 上一次的 `ETag`；仍然有效时返回 `304`。无法解析的会被忽略：缓存条件失败时放行（[实体标签](./protocols#entity-tags)） |
 | `Accept: text/event-stream` | 命令、`list` 查询 | 服务端推送事件（见下文） |
 | `Last-Event-ID` | 流式的 `list` 查询 | 从哪个位置之后续读 |
-| `Wow-Scope` | 每个路由 | 对被允许跨作用域行事的调用方：要在其中行事的租户、所有者和空间，一个 RFC 8941 字典，`tenant="t1", owner="u1", space="s1"`。只写租户时保留调用方自己的所有者与空间，`?0` 表示没有所有者或没有空间（[见下文](#wow-scope)）。无法解析的在每个路由上都是 `400 wow.request.malformed` |
+| `Wow-Scope` | 命令、状态读取、查询、数据集路由、服务路由 | 对被允许跨作用域行事的调用方：要在其中行事的租户、所有者和空间，一个 RFC 8941 字典，`tenant="t1", owner="u1", space="s1"`。只写租户时保留调用方自己的所有者与空间，`?0` 表示没有所有者或没有空间（[见下文](#wow-scope)）。无法解析的在每个路由上都是 `400 wow.request.malformed`；不读取它的路由[见下文](#refused) |
 | `Wow-Space` | 每个路由 | 在调用方自己的空间中，要在其中行事的那个（在 CoSec 宿主上是 `CoSec-Space-Id`，其 OpenAPI 文档列出 `CoSec-Space-Id` 而非 `Wow-Space`，发送 `Wow-Space` 返回 `400 wow.request.malformed`） |
 | `traceparent`、`tracestate`、`baggage` | 命令 | W3C 追踪上下文，保存为命令的追踪；没有 `traceparent` 时不读取另外两个 |
 
@@ -95,13 +95,13 @@ Wow 的客户端把字符串能写的 ID 写成字符串，其他 ID（可打印
 
 Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用域：目标自己的作用域，否则在租户旁写出该调用方拥有的每个成员（`tenant="t2", owner="u1"`），只有没有所有者也没有空间的调用方才只写租户。只写该调用方自己租户的目标什么也没指明，不发送这个请求头；写了作用域时，两种客户端都按准入的读法保留指明的租户。在用户模式下，该调用方只用来选择客户端转发的凭据，节点从凭据解析出它自己的调用方：两者是同一个时，本版本的节点与上一个版本的节点读到同一个作用域。没有给出调用方的客户端只写租户，两种节点读得不同，与读 TypeScript 客户端写的一样。可打印 ASCII 之外的 ID 写成 Display String，上一个版本的节点拒绝它。TypeScript 客户端写出应用指明的内容：只写租户时，本版本的节点保留调用方自己的所有者与空间，上一个版本的节点把它读作没有所有者、没有空间；在可能由这样的节点回答的地方，请写明所有者和空间。
 
-恰好在调用方自己的租户与作用域里行事的 `Wow-Scope`（例如租户 `t1` 的调用方只写 `tenant="t1"`）不是目标：请求就是调用方自己的，任何调用方都可以发送。其他的都是目标，只有被允许跨作用域行事的调用方可以指明，否则返回 `403 wow.auth.forbidden`；服务保留的目标除外（[平台角色](../operate/security#platform-roles)）。保留目标的租户是调用方自己的时，请求头写不写这个租户都认作这个保留目标：`(platform)` 的调用方写 `owner="(system)"`，指明的就是 `tenant="(platform)", owner="(system)"`；`t1` 的调用方写 `tenant="t1", owner="(shared)"`，指明的就是保留的 `(shared)`，租户仍是指明的，所以固定在另一个租户的类型会拒绝它，正如它拒绝任何写在作用域旁的租户。调用方自己的租户与作用域没有完全按保留形式写出时，即使那个位置是保留的，仍是调用方自己的请求：例如自己的所有者就是 `(shared)` 的 `t1` 调用方写 `tenant="t1", owner="(shared)"`。完全按保留形式写出的则是目标：`owner="(shared)"`，或 `tenant="(platform)", owner="(system)"`。
+在读取它的路由上，恰好在调用方自己的租户与作用域里行事的 `Wow-Scope`（例如租户 `t1` 的调用方只写 `tenant="t1"`）不是目标：请求就是调用方自己的，任何调用方都可以发送。其他的都是目标，只有被允许跨作用域行事的调用方可以指明，否则返回 `403 wow.auth.forbidden`；服务保留的目标除外（[平台角色](../operate/security#platform-roles)）。保留目标的租户是调用方自己的时，请求头写不写这个租户都认作这个保留目标：`(platform)` 的调用方写 `owner="(system)"`，指明的就是 `tenant="(platform)", owner="(system)"`；`t1` 的调用方写 `tenant="t1", owner="(shared)"`，指明的就是保留的 `(shared)`，租户仍是指明的，所以固定在另一个租户的类型会拒绝它，正如它拒绝任何写在作用域旁的租户。调用方自己的租户与作用域没有完全按保留形式写出时，即使那个位置是保留的，仍是调用方自己的请求：例如自己的所有者就是 `(shared)` 的 `t1` 调用方写 `tenant="t1", owner="(shared)"`。完全按保留形式写出的则是目标：`owner="(shared)"`，或 `tenant="(platform)", owner="(system)"`。
 
-在每个路由上返回 `400 wow.request.malformed` 的：这三个之外的成员；没有值的成员（`owner`，RFC 8941 的 true）、`?1`，或写在 `tenant` 上、写在列表里的 `?0`；不是这三种写法的值，例如含有 ASCII 之外字符的字符串或 token（`owner=ü`）、转义不是 `%` 加两位小写十六进制的 Display String、不是 UTF-8 的字节或空白的 ID；解码出含控制字符、行分隔符或段分隔符的 ID 的 Display String；不是裸 token 的租户 `*`（`tenant="*"`、`tenant=%"*"`），或列表里的 `*`；带参数的成员；写了两次的成员（否则由追加一行的代理来选）；没有任何成员；在查询之外的路由上指明多个租户。早于 `?0` 和 Display String 的节点同样拒绝它们，所以先升级节点，再升级它们的客户端。
+在每个路由上返回 `400 wow.request.malformed` 的：这三个之外的成员；没有值的成员（`owner`，RFC 8941 的 true）、`?1`，或写在 `tenant` 上、写在列表里的 `?0`；不是这三种写法的值，例如含有 ASCII 之外字符的字符串或 token（`owner=ü`）、转义不是 `%` 加两位小写十六进制的 Display String、不是 UTF-8 的字节或空白的 ID；解码出含控制字符、行分隔符或段分隔符的 ID 的 Display String；不是裸 token 的租户 `*`（`tenant="*"`、`tenant=%"*"`），或列表里的 `*`；带参数的成员；写了两次的成员（否则由追加一行的代理来选）；没有任何成员。在命令、状态读取和服务路由上指明多个租户，也这样被拒绝。早于 `?0` 和 Display String 的节点同样拒绝它们，所以先升级节点，再升级它们的客户端。
 
 ### 公开端口拒绝什么 {#refused}
 
-客户端在请求体之外发送的内容，不会被当作别的东西读取，也不会被丢弃。不读取查询参数的路由拒绝每一个查询参数；以后新增的路由在声明它读取哪些之前，一个也不读取。这些是公开端口的规则：内部端口的发送方是 Wow 节点，它的路由继续读取下一个次版本的节点新增的内容。
+客户端在请求体之外发送的内容，不会被当作别的东西读取；端口不认识的会被拒绝，而不是丢弃。不读取查询参数的路由拒绝每一个查询参数；以后新增的路由在声明它读取哪些之前，一个也不读取。端口认识的请求头，在不读取它的路由上不起作用（例如查询上的 `Wow-Wait`、运维路由上的 `Wow-Request-Id`）；但 `Wow-Scope` 说的是请求作用于谁的数据，运维路由会拒绝它，否则答复就不是发送方要的那个。有三种路由接受能解析的 `Wow-Scope`（指明多个租户的也算），答复与没有它时一样，因为它们的答复在每个作用域里都相同：聚合的查询模型的描述符（对其查询路径的 `GET`；数据集的描述符读取这个请求头）、`GET /wow/manifest` 和 `GET /wow/openapi`。这些是公开端口的规则：内部端口的发送方是 Wow 节点，它的路由继续读取下一个次版本的节点新增的内容。
 
 | 请求 | 回答 |
 | --- | --- |
@@ -111,7 +111,7 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 | 任何路由上的 `Wow-Reveal`（服务读取对端 `DISPLAY` 值的请求头） | `403 wow.auth.forbidden`，无论凭据如何：公共端口上的读取是调用方的读取，`DISPLAY` 值会被掩码 |
 | 任何路由上（包括运维路由）的 `Wow-Service`（发往内部端口的请求指明的服务） | `403 wow.auth.forbidden`，无论凭据如何：公开端口不接受任何服务的请求 |
 | 路径中的矩阵参数（`/shop/cart/c-1;x=1/add-item`），包括不带参数名的 `;`（`c-1;`、`c-1;=v`），内部端口的调用路由也一样 | `400 wow.request.malformed`：没有路由接收它们 |
-| 类型不是 `application/json` 或 `application/<name>+json` 的请求体，参数不计（`*/*`、`application/*`、`image/x+json`），或者根本没有 `Content-Type` 的请求体（`Content-Length` 大于零，或带 `Transfer-Encoding`），在命令、查询、服务路由与运营路由上，内部端口的调用与读取也是 | `415`：浏览器不经预检发送的跨站请求体只能是简单类型或不带类型。没有请求体的请求不需要 `Content-Type`，发往命令或服务路由的 `POST` 除外 |
+| 类型不是 `application/json` 或 `application/<name>+json` 的请求体，参数不计（`*/*`、`application/*`、`image/x+json`），或者根本没有 `Content-Type` 的请求体（`Content-Length` 大于零，或带 `Transfer-Encoding`），在命令、查询、服务路由与运维路由上，内部端口的调用与读取也是 | `415`：浏览器不经预检发送的跨站请求体只能是简单类型或不带类型。没有请求体的请求不需要 `Content-Type`，发往命令或服务路由的 `POST` 除外 |
 | 发往命令（聚合的命令、生命周期命令或作业命令）或服务路由、不带 `Content-Type` 的 `POST`，无论有没有请求体；内部端口的命令路由也是 | `415`，同上：浏览器会不经预检、带着用户的 cookie 跨站发送这样的 `POST`，而路由会把空请求体读作 `{}`（[跨站请求](../operate/security#cross-site-requests)）。`PUT`、`PATCH` 与 `DELETE` 总要预检，所以不带请求体时不需要类型 |
 | 编码不是 UTF-8 的命令请求体：含零字节的请求体，UTF-16 或 UTF-32 的 JSON 一定含有零字节，不论其 `Content-Type` 声明什么 `charset` | `400 wow.command.malformed`，"The body is not UTF-8: …"。日志保存命令的请求体，所以端口只按 UTF-8 读取它，它对 `\u0000` 的检查（拒绝，因为 PostgreSQL 不保存它而 MongoDB 保存）读的正是存储会保存的内容。不读取 `charset` 参数：UTF-8 的请求体不论声明什么都被接受。查询和服务路由的请求体没有地方保存，按 JSON 允许的任何编码读取 |
 | [ID 规则](#aggregate-ids)拒绝的聚合 ID：含控制字符（`a%00b`）、两端有空白（`%20c-1`）、`.` 或 `..`、含 `/`、`;` 或 `\`（`a%2Fb`）、长于 256 个字符，或者 UTF-8 编码后长于 512 字节 | `400 wow.command.malformed`。Unicode ID（`%E8%B4%AD`）按原样接收：客户端会编码它发送的 ID。没有任何编码能阻止代理把 `.` 或 `..` 解析掉，所以 Wow 的 JVM 客户端在发送之前就自行拒绝它们，以及在分隔符之间含有它们的 ID：命令按这里的答案拒绝，状态读取以 `wow.query.malformed` 拒绝。长到使请求行超过其上限的 ID 会先被拒绝：`414`（[路由之前](#server-refusals)） |
@@ -120,8 +120,10 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 | 不是不带符号、不带前导零的 ASCII 数字的 `version`、`minVersion`、`from`、`to` 或 `limit`（`%2B1`、`001`、`١`） | `400 wow.query.invalid`，违规项指出它 |
 | 命令路由上的查询参数（`/shop/cart/c-1/add-item?x=1`），内部端口上也一样：命令只读取请求体和请求头 | `400 wow.request.malformed`，违规项指明它；命令不会执行 |
 | 服务路由没有声明的查询参数（`?limt=1`），或给了两次的已声明参数（`?limit=1&limit=2`） | `400 wow.route.malformed`，违规项指明它；处理器不会执行 |
-| 查询路由、查询模型的描述符或数据集路由（包括 `GET /wow/dataset`）上的查询参数：它们都不读取查询参数 | `400 wow.query.invalid`，违规项指明它；查询不会执行 |
-| `/wow/manifest`、`/wow/openapi` 或运营路由（`/wow/ops/…`）上的查询参数：它们都不读取查询参数 | `400 wow.request.malformed`，违规项指明它 |
+| 查询路由、查询模型的描述符或数据集路由上的查询参数：它们都不读取查询参数，只有 `GET /wow/dataset` 读取 `tag` | `400 wow.query.invalid`，违规项指明它；查询不会执行 |
+| `/wow/manifest`、`/wow/openapi` 或运维路由（`/wow/ops/…`）上的查询参数：它们都不读取查询参数 | `400 wow.request.malformed`，违规项指明它 |
+| 运维路由上的 `Wow-Scope`，无论它指明什么，包括调用方自己的租户 | `400 wow.request.malformed`：这些路由都不读取它，什么也不会执行或写入。在一个租户里行事的路由，从请求体的 `tenantId` 读取租户，这时 `detail` 会指出它 |
+| 请求体里有运维路由不接收的成员（把 `aggregateIds` 写成 `aggregateID`），值为 `null` 的也算 | `400 wow.command.malformed`，违规项（`unknown-property`）指出它；什么也不会执行或写入 |
 | 服务路由的数字参数不是 JSON 写法的数字（`NaN`、`Infinity`、空格、`+1`、`01`；整数带小数或指数） | `400 wow.route.malformed`，违规项指出它 |
 
 ### 服务器在路由之前拒绝什么 {#server-refusals}
@@ -202,7 +204,7 @@ hop  := "accepted" ["(" context ")"]
 
 | 响应头 | 用于 | 含义 |
 | --- | --- | --- |
-| `ETag` | 状态读取、描述符 | 应答的版本，强标签（状态读取写的是 `"3-…"`），供 `If-None-Match` 使用，也供命令的 `If-Match` 使用（[实体标签](./protocols#entity-tags)） |
+| `ETag` | 状态读取、描述符、`GET /wow/dataset` | 应答的版本，强标签（状态读取写的是 `"3-…"`），供 `If-None-Match` 使用，也供命令的 `If-Match` 使用（[实体标签](./protocols#entity-tags)） |
 | `Cache-Control` | 状态读取、描述符，以及它们的 `304`；Wow 的路由或错误处理所答的、没有自己设置它的其他 `GET` 或 `HEAD`。服务路由不能自己设置它 | `private, no-cache`：谁能读到这个应答、读到的是什么（状态读取所在的租户和作用域，调用方能看到的数据集），都取决于调用方。共享缓存不存储它；私有缓存可以保留它，但每次都带 `If-None-Match` 重新询问（[实体标签](./protocols#entity-tags)） |
 | `Wow-Rebuilding` | 快照查询、描述符 | 聚合类型的快照正在重建或回填时为 `true`：应答可能缺少重建尚未到达的内容 |
 | `Retry-After` | problem | 重试何时可能越过这个 problem，以整秒计 |

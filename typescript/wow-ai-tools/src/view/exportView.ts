@@ -105,6 +105,7 @@ async function buildFor(
     },
     resolver,
     signal,
+    deps.locale,
   );
 }
 
@@ -151,9 +152,9 @@ function linesOf(
     },
     {
       label: zh
-        ? `列（${built.columns.length}）`
-        : `Columns (${built.columns.length})`,
-      value: visibleText(built.columns.map(col => col.label).join(', ')),
+        ? `列（${built.header.length}）`
+        : `Columns (${built.header.length})`,
+      value: visibleText(built.header.join(', ')),
     },
     { label: zh ? '文件' : 'File', value: visibleText(built.filename) },
   );
