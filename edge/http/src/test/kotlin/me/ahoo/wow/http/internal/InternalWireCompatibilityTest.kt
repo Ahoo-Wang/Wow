@@ -419,6 +419,21 @@ class InternalWireCompatibilityTest {
         forwardProblem["result"]["status"].asString().assert().isEqualTo("unknown")
     }
 
+    private fun unknownWaitSignal(waitId: String, commandId: String, requestId: String, ref: AggregateRef): WaitSignal =
+        WaitSignal(
+            waitId = waitId,
+            result = CommandResult(
+                commandId = commandId,
+                requestId = requestId,
+                correlationId = commandId,
+                ref = ref,
+                hop = Hop.handled("audit", CONTEXT),
+                function = FunctionInfo(FunctionKind.PROJECT, CONTEXT, "audit", "on"),
+                status = CommandResult.Status.UNKNOWN,
+                signalTime = 200L,
+            ),
+        )
+
     @Test
     fun `CommandHandler should say that the outcome is unknown when a wait signal carries an unknown status (#10379)`() {
         val executor = Executor(Kernel(InMemoryEventLog()))
@@ -436,25 +451,11 @@ class InternalWireCompatibilityTest {
             SignalSender.NONE,
             Origin("shop-service", "node-1"),
             router = CommandRouter { _, command, wait, local ->
-                val result = local()
-                if (wait != null) {
-                    signalRegistry.signal(
-                        WaitSignal(
-                            waitId = wait.waitId,
-                            result = CommandResult(
-                                commandId = command.id,
-                                requestId = command.requestId,
-                                correlationId = command.id,
-                                ref = command.ref,
-                                hop = Hop.handled("audit", CONTEXT),
-                                function = FunctionInfo(FunctionKind.PROJECT, CONTEXT, "audit", "on"),
-                                status = CommandResult.Status.UNKNOWN,
-                                signalTime = 200L,
-                            ),
-                        ),
-                    )
+                local().also {
+                    if (wait != null) {
+                        signalRegistry.signal(unknownWaitSignal(wait.waitId, command.id, command.requestId, command.ref))
+                    }
                 }
-                result
             },
         )
         val signalGateway = CommandGateway(
