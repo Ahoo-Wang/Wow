@@ -56,7 +56,7 @@ One defect may be guarded where that is cheap and declared where it is not.
 
 **When a rule or a Skill is wrong, missing or useless, change it**, with a measurement, a real use, simpler code or the owner's word as proof; without one, open an issue `Rule: <file or kind>` with what it cost. **A new one says how it will show that it works**, and goes when it does not ([how](CONTRIBUTING.md#how-the-rules-correct-themselves)). Private memory holds only how to work with the owner: what the owner corrects about the project is in a pull request or an issue before the chat ends.
 
-**Language**: talk to the owner in Chinese. Code, commits and pull requests are in English, with no tool or AI attribution; the design pages are in Chinese.
+**Language**: talk to the owner in Chinese. Code, commits and all on GitHub are in English, with no tool or AI attribution; the design pages are in Chinese.
 
 ## Hard limits
 
@@ -79,11 +79,11 @@ This is the only such list. What is not on it, you decide.
 - Splitting or merging published modules
 - Loosening a check that guards against lost data, crossed access or a changed frozen format
 - A new third-party dependency
-- Introducing a GitHub Action, a secret, a manually dispatched workflow or a repository setting
+- Introducing a GitHub Action, a secret, a manually dispatched workflow or a repository setting; the machines CI runs on (`.github/gcp-ci`)
 - A release candidate or a stable release
 - Until 10.0.0 every stored format keeps the number 1 and changes in place, and what a release candidate stored is not carried over. From 10.0.0 on, also ask for: the published API, the configuration keys, and how a published event is written
 
-Ask with the issue form "Ask the owner". It needs all five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link, and open the pull request after the answer. Trying things out and measuring need no answer; while you wait, do something else.
+Ask with the issue form "Ask the owner". It needs all five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link, and open the pull request after the answer. Trying things out and measuring need no answer.
 
 ## Build and test
 
