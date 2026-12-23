@@ -202,11 +202,10 @@ class ClickHouseMaterializedViewTest {
 
     @Test
     fun `sink should validate materialized views against local tables when tables are Distributed`(): Unit = runTest {
-        var now = 0L
         val statements = RecordingStatements()
-        val schema = ClickHouseSinks(statements, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
-            .schemaOf(SinkFixtures.ORDER)
-        val sink = ClickHouseSink(schema, statements, Ddl.VALIDATE, clock = { now })
+        val sink = ClickHouseSinks(statements, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+            .sinkOf("shop", "order")
+        val schema = sink.schema
         statements.create(schema)
         statements.engines[schema.stateEvents] = distributedEngine(
             null,
@@ -239,7 +238,7 @@ class ClickHouseMaterializedViewTest {
                     "where the Sink writes to `default`.`shop__order__events_local`",
             )
 
-        // Local MVs match -> passes validate once refusal backoff elapses.
+        // Local MVs match -> passes validate.
         val localSource = "`default`.`shop__order__state_events_local`"
         statements.views["default.${schema.stateView}"] = checkNotNull(
             schema.expectedView(schema.stateView, localSource, "`default`.`shop__order__state_local`"),
@@ -247,7 +246,6 @@ class ClickHouseMaterializedViewTest {
         statements.views["default.${schema.eventsView}"] = checkNotNull(
             schema.expectedView(schema.eventsView, localSource, "`default`.`shop__order__events_local`"),
         )
-        now += ClickHouseSink.DEFAULT_REFUSAL_INITIAL_BACKOFF.inWholeMilliseconds
         sink.prepare()
     }
 

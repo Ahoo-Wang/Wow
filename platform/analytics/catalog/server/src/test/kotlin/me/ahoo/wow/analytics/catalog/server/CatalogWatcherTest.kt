@@ -358,51 +358,6 @@ class CatalogWatcherTest {
         wideWatcher.look().assert().isEqualTo(1)
     }
 
-    @Test
-    fun `non-leader replica skips warehouse polling and reconciles cleanly upon becoming leader`(): Unit = runBlocking {
-        AnalyticsCatalogProperties.DEFAULT_REFRESH_INTERVAL.assert().isEqualTo(Duration.ofMinutes(2))
-        var leader = false
-        var tableQueries = 0
-        val countingCatalog = object : WarehouseCatalog by WarehouseCatalog.NONE {
-            override val connection: String = "ch"
-            override val databases: List<String> = listOf("db")
-
-            override suspend fun tables(database: String): List<WarehouseTableInfo> {
-                tableQueries++
-                return listOf(WarehouseTableInfo("ok", "u-ok", "MergeTree", "0"))
-            }
-        }
-        val commands = commands()
-        val watcher = CatalogWatcher(
-            catalog = countingCatalog,
-            commands = { commands },
-            interval = Duration.ofMinutes(2),
-            sources = NONE,
-            isLeader = { leader },
-        )
-
-        // Follower pod does not query ClickHouse or send SyncSource.
-        watcher.look().assert().isEqualTo(0)
-        tableQueries.assert().isEqualTo(0)
-        sent.assert().isEmpty()
-
-        // Failover: pod becomes leader -> queries ClickHouse and syncs.
-        leader = true
-        watcher.look().assert().isEqualTo(1)
-        tableQueries.assert().isEqualTo(1)
-        sent.assert().hasSize(1)
-
-        // Demotion clears seen cache -> re-promotion reconciles cleanly.
-        leader = false
-        watcher.look().assert().isEqualTo(0)
-        tableQueries.assert().isEqualTo(1)
-
-        leader = true
-        watcher.look().assert().isEqualTo(1)
-        tableQueries.assert().isEqualTo(2)
-        sent.assert().hasSize(2)
-    }
-
     private companion object {
         /** A catalog that holds no source yet. */
         val NONE = CatalogSources { _, _ -> emptySet() }

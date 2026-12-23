@@ -24,6 +24,7 @@ import {
 } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { WowCatalogModelKind } from '../core/contract.js';
+import { readOptions } from './readOptions.js';
 import {
   buildMissingModelError,
   type DatasetListCacheEntry,
@@ -233,9 +234,11 @@ export class ServiceRegistry {
     if (endpoint.allowManifestFetch === false) {
       return undefined;
     }
-    const manifest = await fetchManifest(this.clientOptionsOf(endpoint), {
-      signal,
-    });
+    // The bound of a number may be one a double does not hold.
+    const manifest = await fetchManifest(
+      this.clientOptionsOf(endpoint),
+      readOptions(signal),
+    );
     this.manifests.set(serviceName, manifest);
     return manifest;
   }

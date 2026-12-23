@@ -18,7 +18,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.Ddl
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -57,9 +56,6 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [aggregates]: per aggregate type, how its commits are kept; [AggregateSinkOptions] defaults else.
  * - [includeClientFacts]: whether the client's address and `User-Agent` (`remote_ip`, `user_agent`) are written into
  *   the history table's `headers`; false by default so personal data stays in the service's own event log.
- * - [recheckInterval]: how long the Sink writes before checking its tables again under `auto` or `validate`.
- * - [asyncInsert]: whether ClickHouse server-side `async_insert` is enabled for the Sink's inserts, always paired with
- *   `wait_for_async_insert=1` so checkpoints never advance before durability; false by default.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
@@ -73,8 +69,6 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
     val insertInterval: Duration = DEFAULT_INSERT_INTERVAL,
     val maxBatchBytes: Int = DEFAULT_MAX_BATCH_BYTES,
     val includeClientFacts: Boolean = false,
-    val recheckInterval: Duration = DEFAULT_RECHECK_INTERVAL,
-    val asyncInsert: Boolean = false,
 ) {
     init {
         require(database.isNotBlank()) { "The Sink names its database." }
@@ -82,7 +76,6 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
         require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
         require(deduplicationWindow >= 1) { "The deduplication window holds at least one block." }
-        require(recheckInterval.isPositive()) { "The recheck interval is positive." }
     }
 
     /** How the commits of [type] are kept. */
@@ -94,10 +87,7 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
         const val DEFAULT_MAX_BATCH_BYTES: Int = 16 * 1024 * 1024
         const val DEFAULT_DEDUPLICATION_WINDOW: Int = 1000
 
-        /** Three seconds between inserts under load, balancing part coalescing and warehouse freshness. */
-        val DEFAULT_INSERT_INTERVAL: Duration = 3.seconds
-
-        /** One hour between periodic schema rechecks under `ddl=auto` or `validate`. */
-        val DEFAULT_RECHECK_INTERVAL: Duration = 1.hours
+        /** One insert a second at most under load, as ClickHouse asks of a writer of small batches. */
+        val DEFAULT_INSERT_INTERVAL: Duration = 1.seconds
     }
 }
