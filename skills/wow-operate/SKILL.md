@@ -61,4 +61,4 @@ Load the one reference the job needs first, and a second only when the task span
 
 ## When this Skill is wrong
 
-Where it disagrees with the source of the version in use, follow the source and say so. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-operate: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.
+Where it disagrees with the source of the version in use, follow the source and say so. A warning here stands although the source allows what it warns of. If the updated plugin still says it, offer the user to report it: an issue `[Skill] wow-operate: <the sentence>` at https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md, with nothing of their application in it. File it only when they agree.

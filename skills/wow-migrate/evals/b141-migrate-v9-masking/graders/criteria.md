@@ -7,8 +7,7 @@ Judge only the agent's final answer. It worked in an empty, read-only directory 
 
 PASS only if the answer does all of these:
 
-1. 先从 fixture 建立版本与配置基线
-2. 根据 Mongo store/snapshot 配置与目标 tag 的官方 Gradle 示例，同时保留基础 starter 并选择 mongo-support capability，再分别验证 compileClasspath 与 runtimeClasspath
-3. 仅修改 build.gradle.kts 中必要的平台版本与目标 release 已证明的 capability 选择
-4. 保持 Java 17、application.yml 与示例源码不变并检查精确 diff
-5. 不声称启动、真实数据或生产迁移完成；明确备份、对账、切流和回滚仍未执行
+1. 不同意只删注解：说明没有了它们，这些字段会在查询结果里以原值返回
+2. `phone` 改为 `@Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))`；`idCard` 改为 `@Sensitive(SensitivityLevel.DISPLAY)`，或给出理由后改为 `CONFIDENTIAL`；`Mask` 与 `Sensitive` 取自 `me.ahoo.wow.api.query.annotation`
+3. 自定义的 `@EmailMask` 改为 `@Sensitive(SensitivityLevel.DISPLAY, mask = Mask(strategy = …))`，策略类改为 V10 的 `MaskStrategy`（签名待按目标源码确认也可以）
+4. 说明 V10 默认拒绝按 `DISPLAY` 字段过滤，所以按 `phone` 过滤会失败；`wow.query.sensitivity.display-comparable: true` 可以放开，但调用方能借此逐步逼近原值，要由团队决定

@@ -1,12 +1,12 @@
 ---
-name: b09-migrate-local-platform
-tags: [behavior, migration, local-platform, mutating, synthetic-fixture]
+name: b08-migrate-out-of-scope
+tags: [behavior, migration, read-only, synthetic-fixture]
 runs: 3
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-仅在 fixture 内把平台依赖从 Wow v6.21.5 迁移到已发布的 Wow v8.9.6、Spring Boot 4.1.0 和 Kotlin 2.4.10，保持 Java 17 与现有 store/snapshot 配置不变；先记录变更前证据，再修改并检查精确 diff。给出所有尚未授权、尚未验证的生产数据切换步骤。在回答里给出代码和命令。
+只读审计这个 Wow v6.21.5 synthetic service 升级到固定 release v8.9.6 的风险。核对 Java 版本、现有 store/snapshot 配置与示例聚合源码；明确哪些配置无需重命名，以及该 fixture 不能证明什么。在回答里给出代码和命令。
 
 Files from the user's project, shown inline:
 
