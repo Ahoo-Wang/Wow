@@ -321,8 +321,8 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             (refused as QueryRequestException).violation.assert().isEqualTo(QueryViolation.TooManyGroups(2))
             fixture.aggregate(byStatus(3)).map { it.path("status").stringValue() }
                 .assert().containsExactly("CANCELLED", "NEW", "PAID")
-            // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut.
-            // Their amounts are past those of the orders above, which the test keeps.
+            // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut. The
+            // amounts tell these groups from the orders above, which stay stored.
             val least = 1000
             fun named(amount: Int) = snapshot("g$amount", """{"name":"n$amount","amount":$amount}""")
             val many = given((least..least + AggregationQuery.DEFAULT_LIMIT).map(::named))
