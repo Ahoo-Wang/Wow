@@ -18,7 +18,8 @@ import type { MessageFormatters } from '../kit/MessagesProvider.js';
  * The number a result's bar and its announcement both say: the source's
  * total when it gave one — "at least" when that is a lower bound, as Wow's
  * default `BOUNDED` count is past its budget — and the rows that did arrive
- * when it gave none (a cursor source, or a route that counts nothing).
+ * when it gave none (a cursor source, a route that counts nothing, or a
+ * kanban, whose lanes count their own).
  */
 export function resultCount(
   messages: Pick<MessageFormatters, 'label'>,

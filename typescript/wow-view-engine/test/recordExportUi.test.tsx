@@ -32,6 +32,7 @@ import {
   type RuntimeLimits,
   type ViewSource,
 } from '../src/index.js';
+import { memorySource } from '../src/testing/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import {
   ordersDefinition,
@@ -39,6 +40,11 @@ import {
   testSource,
   resourcesOf,
 } from './fixtures.js';
+import {
+  dealsKanban,
+  LANE_TOTALS,
+  pagedDealsDefinition,
+} from './fixtures/kanban.js';
 import { mine, setup } from './fixtures/ui.js';
 
 afterEach(() => {
@@ -467,6 +473,46 @@ describe('DataWorkbench export', () => {
       'The file holds the first 3 of the 10 records that match.',
     );
   });
+
+  // The export asks for every lane's records, and no lane's total is theirs.
+  it.each(LANE_TOTALS)(
+    'counts nothing over a kanban, before or after: %s',
+    async (_name, documents) => {
+      stubObjectUrls();
+      render(
+        <DataWorkbench
+          engine={
+            new ViewEngine({
+              resources: resourcesOf([pagedDealsDefinition()], () =>
+                memorySource(documents),
+              ),
+              store: new MemoryViewStore({ instances: [dealsKanban] }),
+              limits: { ...DEFAULT_RUNTIME_LIMITS, maxExportRows: 2 },
+            })
+          }
+          definitionId="deals"
+          instanceId={dealsKanban.id}
+        />,
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="record-kanban"]'),
+        ).not.toBeNull(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(
+        dialog.querySelector('[data-slot="export-rows"]')?.textContent,
+      ).toBe('Whatever the current conditions match');
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+
+      await within(dialog).findByText('2 records exported');
+      expect(
+        dialog.querySelector('[data-slot="export-capped"]')?.textContent,
+      ).toBe('The file holds the first 2 records; more match than that.');
+    },
+  );
 
   it('shows the pages coming in, and Escape stops them', async () => {
     stubObjectUrls();

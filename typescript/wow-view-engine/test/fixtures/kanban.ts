@@ -89,3 +89,27 @@ export const dealsKanban: ViewInstance = {
   revision: '1',
   config: kanbanConfig({ pageSize: 2 }),
 };
+
+/** The deals over a source that pages by number, so each lane has a total. */
+export function pagedDealsDefinition(): DataViewDefinition {
+  return dealsDefinition({
+    record: {
+      rowKey: 'id',
+      paging: 'paged',
+      layouts: ['table', 'card', 'kanban'],
+    },
+  });
+}
+
+/**
+ * Kanbans whose first lane's total is not the whole's (#10466): what each is,
+ * its documents and the cards its lanes' first pages hold.
+ */
+export const LANE_TOTALS: readonly (readonly [
+  string,
+  readonly RecordData[],
+  number,
+])[] = [
+  ['lanes of different totals', DEALS, 5],
+  ['an empty first lane', DEALS.filter(deal => deal.stage !== 'LEAD'), 3],
+];
