@@ -19,6 +19,11 @@ import {
   textNumbersOr,
   type TextNumbers,
 } from './exactJson.js';
+import {
+  COMMIT_NUMBERS,
+  eventNumbers,
+  SNAPSHOT_NUMBERS,
+} from './recordNumbers.js';
 
 /**
  * The marks of a member path, built up path by path: whether its own value
@@ -134,8 +139,12 @@ export function textNumbersFromDescriptor(
     : marks(root);
 }
 
-/** The marks {@link marksWith} took from a descriptor, by identity. */
-const DESCRIBED = new WeakSet<object>();
+/**
+ * The marks a descriptor's take the place of, by identity: those
+ * {@link marksWith} took from an earlier one, and those of a type that has
+ * none, whose model's descriptor marks the same.
+ */
+const REPLACED = new WeakSet<object>([SNAPSHOT_NUMBERS, COMMIT_NUMBERS]);
 
 /**
  * The marks a client that reads by `held` reads by once it is handed
@@ -147,11 +156,26 @@ export function marksWith(
   held: TextNumbers | undefined,
   descriptor: QueryModelDescriptor,
 ): TextNumbers | undefined {
-  const described = typeof held === 'object' && DESCRIBED.has(held);
-  if (held !== undefined && !described) return held;
-  const marks = textNumbersFromDescriptor(descriptor);
-  if (typeof marks === 'object') DESCRIBED.add(marks);
+  const replaced = typeof held === 'object' && REPLACED.has(held);
+  if (held !== undefined && !replaced) return held;
+  const read = textNumbersFromDescriptor(descriptor);
+  const marks = descriptor.model === 'events' ? commitOf(read) : read;
+  if (typeof marks === 'object') REPLACED.add(marks);
   return marks;
+}
+
+/** A commit's marks as a descriptor gives them, a `ScheduleSet`'s own among them ({@link eventNumbers}). */
+function commitOf(described: TextNumbers | undefined): TextNumbers {
+  const commit = described as Record<string, TextNumbers> | undefined;
+  const events = commit?.events as Record<string, TextNumbers> | undefined;
+  const event = events?.['*'];
+  return {
+    ...commit,
+    events: {
+      ...events,
+      ...eventNumbers(event === undefined ? {} : { '*': event }),
+    },
+  };
 }
 
 function step(at: Node, name: string): Node {

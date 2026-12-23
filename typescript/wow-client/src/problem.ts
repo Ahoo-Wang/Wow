@@ -17,7 +17,7 @@ import {
   type RetryAdvice,
 } from './frameworkErrors.js';
 import { codeOf, FRAMEWORK_ERROR_PREFIX } from './problemCode.js';
-import { parseProblem } from './recordNumbers.js';
+import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -75,21 +75,6 @@ export interface Problem {
    */
   readonly extensions?: Readonly<Record<string, unknown>>;
 }
-
-/** The members of a problem that are not extension members. */
-const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
-  'type',
-  'title',
-  'status',
-  'detail',
-  'instance',
-  'code',
-  'retry',
-  'violations',
-  'result',
-  'version',
-  'extensions',
-]);
 
 /**
  * `problem` with its extension members gathered as `extensions` (internal):
