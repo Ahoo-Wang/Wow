@@ -167,8 +167,8 @@ class View(private val state: ViewState) {
     )
 
     /**
-     * The prefix `system:` is kept for the system views declared in code: a stored view of that id
-     * would not be a system view the service can list, so it is refused whoever creates it.
+     * The prefix `system:` is kept for the system views declared in code: the view engine drops a stored view of such
+     * an id from its lists, so it is refused whoever creates it.
      */
     private fun idProblem(id: String): String? = if (id.startsWith(SystemView.CODE_SYSTEM_VIEW_PREFIX)) {
         "A view's id [$id] must not start with [${SystemView.CODE_SYSTEM_VIEW_PREFIX}]: the prefix is kept for the " +

@@ -166,12 +166,6 @@ const KINDS = ['record', 'analysis', 'dashboard'];
 /** `ViewConfigs.MAX_TITLE_LENGTH` and `MAX_CONFIG_BYTES` of the service. */
 const MAX_TITLE = 120;
 const MAX_CONFIG_BYTES = 240 * 1024;
-/**
- * `StoredSystemViews.MAX_STORED`: the most stored system views one
- * application lists of a definition, the oldest; one read by id is not
- * bound by it.
- */
-const MAX_STORED_SYSTEM_VIEWS = 1000;
 
 class Answer {
   constructor(readonly response: Response) {}
@@ -1229,9 +1223,8 @@ export function fakeViewStore(
   }
 
   /**
-   * The caller's system views, as `StoredSystemViews` answers them: of
-   * `definitionId` when it is given, at most the oldest
-   * `MAX_STORED_SYSTEM_VIEWS` stored ones; of `id` alone when it is given.
+   * The caller's system views, as `StoredSystemViews` answers them, every
+   * stored one: of `definitionId` when it is given, of `id` alone when it is.
    */
   function systemViews(
     caller: Caller,
@@ -1278,7 +1271,6 @@ export function fakeViewStore(
       .sort(
         (a, b) => a.firstEventTime - b.firstEventTime || (a.id < b.id ? -1 : 1),
       )
-      .slice(0, MAX_STORED_SYSTEM_VIEWS)
       .map(view => ({
         id: view.id,
         definitionId: view.state.definitionId,
