@@ -140,6 +140,11 @@ const MANIFEST = {
         either: { ...DECIMAL, type: ['string', 'number'] },
         total: { ...DECIMAL, readOnly: true },
         meta: { type: 'object' },
+        closed: {
+          type: 'object',
+          properties: { no: INT64 },
+          additionalProperties: false,
+        },
       },
     },
     Address: {
@@ -421,6 +426,13 @@ it.each<[string, string]>([
 ])('holds the digits %s to the bounds of the number', async (share, why) => {
   const { precheck } = await pay({ share });
   expect(precheck.reason).toBe(`Field "share" ${why}.`);
+});
+
+it('says of a wide number under a name the schema does not have that the name is unknown, and no more', async () => {
+  const { precheck } = await pay({ closed: { on: Number(WIDE) } });
+  expect(precheck.reason).toBe(
+    'Unknown property "closed.on" is not allowed. Allowed properties: no.',
+  );
 });
 
 it('shows the bound of a Manifest it reads with every digit', async () => {
