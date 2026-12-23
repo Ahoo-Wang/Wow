@@ -454,10 +454,8 @@ class ParkedRetryRunTest {
             runtime.start(setOf(0, 1))
             eventually { inner.parked(ID, cart("x")) != null }
             failing.set(false)
-            // Resolved behind the worker, so the retry is a replay: no ledger entry parks x's new entries, which queue
-            // behind it rather than being held (#9782).
-            inner.resolveAnywhere(ID, cart("x"))
-
+            // Held at its own read of the entry, the third, the retry has not started: x's new entries queue behind it
+            // rather than being held (#9782).
             val currentEntryReached = CompletableDeferred<Unit>()
             val currentEntryContinue = CompletableDeferred<Unit>()
             reads.set(0)

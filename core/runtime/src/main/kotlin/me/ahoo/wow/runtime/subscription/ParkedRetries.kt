@@ -57,9 +57,8 @@ import java.util.concurrent.ConcurrentHashMap
  * live entries never keeps a retry from starting, nor a recovery after an outage a live entry from being admitted:
  * a partition holds at most `maxInFlight` live entries and `maxInFlight` parked ones in hand. An entry due when no
  * retry permit is free is left as read, neither claimed nor its request taken, so no retry is spent and no claim
- * runs out while it waits; the next scan starts it once one is. The replay an entry held back starts
- * ([WorkerParkCoordinator.handledSinceGone]) takes none: that entry's live permit bounds it. The handler's attempts of
- * both, live or retried, stay under the one [PartitionThrottle], the bound on what runs in the handler at once.
+ * runs out while it waits; the next scan starts it once one is. The handler's attempts of both, live or retried, stay
+ * under the one [PartitionThrottle], the bound on what runs in the handler at once.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first

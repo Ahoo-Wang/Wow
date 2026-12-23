@@ -295,6 +295,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
         "(?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) " +
         "WHERE $MATCH AND revision = ? AND failed_at = ?"
 
+    /** Says that an entry is held back behind whichever parking is there: the key. */
+    val hold = "UPDATE $table SET $NEXT_REVISION WHERE $MATCH RETURNING *"
+
     /** Takes a request: the key, the revision read, and the parking's failure time. */
     val takeRequest = "UPDATE $table SET request = NULL, $NEXT_REVISION " +
         "WHERE $MATCH AND revision = ? AND $OF_PARKING RETURNING *"

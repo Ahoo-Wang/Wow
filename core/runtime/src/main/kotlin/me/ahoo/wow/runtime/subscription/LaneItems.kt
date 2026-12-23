@@ -45,9 +45,9 @@ internal sealed interface LaneItem {
 
     /**
      * A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver; a
-     * [replay] of a parking whose ledger entry is gone, as it is queued or as it runs, which ends otherwise
-     * ([ParkedRetryRun]); [failedAt] when an operator named the parking to retry (#8996); [held] when the worker held
-     * the aggregate back by its parking as it was queued.
+     * [replay] of a parking whose ledger entry went behind the worker, which put it back, as it is queued or as it runs
+     * ([ParkedRetryRun]); [failedAt] when it names the parking to retry (#8996); [held] when the worker held the
+     * aggregate back by its parking as it was queued.
      */
     class Retry(
         val parked: ParkedAggregate,

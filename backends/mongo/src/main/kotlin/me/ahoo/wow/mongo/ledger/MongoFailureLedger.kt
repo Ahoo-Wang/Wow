@@ -355,87 +355,12 @@ class MongoFailureLedger(
         if (sorted.isEmpty()) {
             return emptyList()
         }
-        val filter = dueFilter(subscription, sorted, now, after) ?: return emptyList()
+        val filter = dueFilter(of(subscription), sorted, now, after) ?: return emptyList()
         return dispatcher.mongo {
             ledger.find(filter)
                 .sort(DUE_SORT)
                 .limit(limit)
                 .mapClosing { entryOf(it) }
-        }
-    }
-
-    /**
-     * Prefix filter over [DUE_INDEX] for [subscription]'s due entries in [sorted] partitions up to [now] after
-     * [after]; `null` when no partition in [sorted] can hold an entry after [after]. When [now] is
-     * [ParkedAggregate.NEVER] and [after] is null, every `next_attempt_at` matches so the filter collapses to a single
-     * tight prefix equality/in scan with no `$or`; otherwise every `$or` branch is a tight prefix equality + range
-     * scan on [DUE_INDEX], so MongoDB merges them in [DUE_SORT] order with no blocking sort.
-     */
-    private fun dueFilter(
-        subscription: SubscriptionId,
-        sorted: List<Int>,
-        now: Long,
-        after: DueCursor?,
-    ): Bson? {
-        val prefix = of(subscription)
-        val branches = if (after == null) {
-            fullPartitionBranches(prefix, sorted, now)
-        } else {
-            samePartitionBranches(prefix, sorted, now, after) +
-                fullPartitionBranches(prefix, sorted.filter { it > after.partition }, now)
-        }
-        return when (branches.size) {
-            0 -> null
-            1 -> branches.single()
-            else -> Filters.or(branches)
-        }
-    }
-
-    private fun fullPartitionBranches(prefix: List<Bson>, partitions: List<Int>, now: Long): List<Bson> {
-        if (partitions.isEmpty()) {
-            return emptyList()
-        }
-        val inParts = if (partitions.size == 1) {
-            Filters.eq(PARTITION, partitions.single())
-        } else {
-            Filters.`in`(PARTITION, partitions)
-        }
-        if (now == ParkedAggregate.NEVER) {
-            return listOf(Filters.and(prefix + inParts))
-        }
-        return listOf(
-            Filters.and(prefix + listOf(inParts, Filters.eq(NEXT_ATTEMPT_AT, null))),
-            Filters.and(prefix + listOf(inParts, Filters.lte(NEXT_ATTEMPT_AT, now))),
-        )
-    }
-
-    private fun samePartitionBranches(
-        prefix: List<Bson>,
-        sorted: List<Int>,
-        now: Long,
-        after: DueCursor,
-    ): List<Bson> {
-        val at = after.nextAttemptAt
-        if (after.partition !in sorted || at != null && at > now) {
-            return emptyList()
-        }
-        val inSame = prefix + Filters.eq(PARTITION, after.partition)
-        if (at == null) {
-            val unscheduled = inSame + Filters.eq(NEXT_ATTEMPT_AT, null)
-            return afterBranches(after.ref).map { Filters.and(unscheduled + it) } +
-                Filters.and(inSame + Filters.lte(NEXT_ATTEMPT_AT, now))
-        }
-        val atTime = inSame + Filters.eq(NEXT_ATTEMPT_AT, at)
-        val afterRef = afterBranches(after.ref).map { Filters.and(atTime + it) }
-        return if (at < now) {
-            val later = if (now == ParkedAggregate.NEVER) {
-                listOf(Filters.gt(NEXT_ATTEMPT_AT, at))
-            } else {
-                listOf(Filters.gt(NEXT_ATTEMPT_AT, at), Filters.lte(NEXT_ATTEMPT_AT, now))
-            }
-            afterRef + Filters.and(inSame + later)
-        } else {
-            afterRef
         }
     }
 
@@ -512,6 +437,8 @@ class MongoFailureLedger(
                 Updates.set(NEXT_ATTEMPT_AT, amendment.until)
             is ParkedAmendment.TakeRequest -> ofParking(at(key, amendment.revision), amendment.failedAt) to
                 Updates.set(REQUEST, null)
+            // Whichever parking is there: its next revision alone.
+            ParkedAmendment.Hold -> key to Updates.combine()
             // The caller's statement of the entry's new state: its mark written as given, as a MarkRecoverable's.
             is ParkedAmendment.Restate -> ofParking(at(key, amendment.revision), amendment.parking) to Updates.combine(
                 Updates.set(REASON, amendment.reason),
@@ -577,20 +504,6 @@ class MongoFailureLedger(
 
     /** The aggregates ordered after [ref]: the row comparison (context, name, tenant, id) > ref's, spelled out. */
     private fun after(ref: AggregateRef): Bson = Filters.or(afterBranches(ref))
-
-    /** The four disjoint prefix-equality + strict-greater branches of `(context, aggregate, tenant, id) > ref`. */
-    private fun afterBranches(ref: AggregateRef): List<Bson> {
-        val key = listOf(
-            CONTEXT to ref.type.context,
-            AGGREGATE_NAME to ref.type.name,
-            TENANT_ID to ref.tenantId,
-            AGGREGATE_ID to ref.id,
-        )
-        return key.indices.map { index ->
-            val (field, value) = key[index]
-            Filters.and(key.take(index).map { (equal, same) -> Filters.eq(equal, same) } + Filters.gt(field, value))
-        }
-    }
 
     private fun entryOf(document: Document): ParkedAggregate {
         val storedRequest = document.getString(REQUEST)

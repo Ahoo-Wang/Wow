@@ -31,7 +31,8 @@ import java.time.Clock
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
  * retry of a parked aggregate ends, where the aggregate is parked now and why, when it did not handle all of it, else
  * its resolution. A park and a repark wait for the partition to run again ([PartitionPause]) and are retried until they
- * are stored. So is that the worker holds an entry back ([holds]), which waits for no pause to end.
+ * are stored. So is that the worker holds an entry back ([holds]), and a parking put back that went from the ledger
+ * behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by the partition the retry read the entry in ([FailureLedger.repark], [FailureLedger.resolve]): an
  * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
@@ -132,6 +133,33 @@ internal class ParkWrites(
     }
 
     /**
+     * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
+     * parks it no more ([holds]), resolved behind the worker (#10760). At a failure time of its own, later than the one
+     * resolved: whoever reads both takes an earlier one for a late record of that. Its automatic retries start anew, and
+     * a request left for the one resolved went with it. Returns the entry stored; null when another writer's parks the
+     * aggregate by now.
+     */
+    suspend fun putBack(parked: ParkedAggregate): ParkedAggregate? {
+        val entry = parked.copyWith(
+            failedAt = maxOf(clock.millis(), parked.failedAt + 1),
+            retries = 0,
+            lastRetryAt = null,
+            request = null,
+            unknownRequest = null,
+            nextAttemptAt = null,
+            revision = 0,
+        )
+        val stored = retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { ledger.park(entry) }
+        if (!stored) return null
+        workerLogger.warn {
+            "Subscription ${subscription.name} in partition $partition has no ledger entry of ${entry.ref} any more, " +
+                "parked from version ${entry.fromVersion}: resolved elsewhere. It is replayed from there, as a retry, " +
+                "with the entries it held back, and parked again until then."
+        }
+        return entry
+    }
+
+    /**
      * Resolves [ref]'s entry when it is of another incarnation of the topic (#7410). The start re-parks such an entry as
      * skip-only, holding nothing back, so the aggregate's records of this incarnation are handled; left there, it would
      * keep the ledger from taking this parking ([FailureLedger.park] keeps the entry there), which no operator would see
@@ -159,8 +187,8 @@ internal class ParkWrites(
     /**
      * Records in the ledger that a retry failed again at [sourced], from where the aggregate is now parked, at
      * [fromVersion] and, in a topic, [fromPosition], while it is parked in partition [from], the one the retry read
-     * it in, by the parking that failed at [parking]; returns the entry that parks the aggregate now: this one, or the
-     * one another writer parked it by meanwhile ([standing]).
+     * it in, by the parking that failed at [parking]; returns the entry that parks the aggregate now, and whether it is
+     * this one, or the one another writer parked it by meanwhile ([standing]).
      */
     suspend fun repark(
         sourced: SourcedEntry,
@@ -169,7 +197,7 @@ internal class ParkWrites(
         parking: Long,
         fromVersion: Int,
         fromPosition: Long?,
-    ): ParkedAggregate {
+    ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
         if (failure is UnreadableScheduleRuleException) {
             logger.warn {
@@ -194,7 +222,7 @@ internal class ParkWrites(
         )
         val standing = standing(entry, from, parking)
         if (!unrecoverable || standing !== entry) {
-            return standing
+            return standing to (standing === entry)
         }
         // A repark keeps the entry's recoverability ([FailureLedger.repark]); a failure no retry changes is marked as a
         // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's failure time:
@@ -206,7 +234,7 @@ internal class ParkWrites(
                 ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE, entry.failedAt),
             )
         }
-        return marked ?: entry
+        return (marked ?: entry) to true
     }
 
     /**

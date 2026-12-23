@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -23,17 +24,26 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -64,6 +74,9 @@ class HeldEntriesTest {
 
     /** Run once, before the ledger is next told of an entry held back. */
     private val beforeHold = AtomicReference<(suspend () -> Unit)?>()
+
+    /** Run once, after the ledger was next told of an entry held back, with the parking it answered. */
+    private val afterHold = AtomicReference<(suspend (ParkedAggregate?) -> Unit)?>()
     private val ledger = object : FailureLedger by inner {
         override suspend fun park(entry: ParkedAggregate): Boolean =
             inner.park(entry).also { afterPark.getAndSet(null)?.invoke(it) }
@@ -73,10 +86,13 @@ class HeldEntriesTest {
             ref: AggregateRef,
             amendment: ParkedAmendment,
         ): ParkedAggregate? {
-            if (amendment == ParkedAmendment.Hold) beforeHold.getAndSet(null)?.invoke()
-            return inner.amend(subscription, ref, amendment)
+            if (amendment != ParkedAmendment.Hold) return inner.amend(subscription, ref, amendment)
+            beforeHold.getAndSet(null)?.invoke()
+            return inner.amend(subscription, ref, amendment).also { afterHold.getAndSet(null)?.invoke(it) }
         }
     }
+
+    private val fatals = NodeFatals("node-1")
 
     private fun runtime(subscription: Subscription, log: EventLog = this.log) = SubscriptionRuntime(
         testGroup("group"),
@@ -86,6 +102,7 @@ class HeldEntriesTest {
         listOf(subscription),
         testOptions(maxAttempts = 1, stopTimeout = 100.milliseconds)
             .copyWith(parked = ParkedRetryOptions(scanInterval = 1.hours)),
+        fatals = fatals,
     ).also { started += it }
 
     /** Each entry handled alone, recorded in [handled], `x` failing at [failing] and held in its handler by [before]. */
@@ -151,36 +168,142 @@ class HeldEntriesTest {
         }
 
     @Test
-    fun `an entry held back by a parking that is gone is passed only once its replay handled it`(): Unit = runBlocking {
+    fun `an entry held back by a parking that is gone is parked again with it, for whoever runs the partition next`():
+        Unit = runBlocking {
         failing += 1
-        val replaying = CompletableDeferred<Unit>()
         appender.append("x")
-        val first = runtime(
-            recording(Handled()) {
-                if (failing.isEmpty()) {
-                    replaying.complete(Unit)
-                    awaitCancellation()
-                }
-            },
-        )
+        val first = runtime(recording(Handled()))
         first.start(setOf(0))
         eventually { parked() != null }
         passed(first)
-        failing.clear()
-        resolvedElsewhere()
-        val x2 = appender.append("x")
+        val gone = checkNotNull(inner.resolveAnywhere(ID, cart("x")))
+        appender.append("x")
+        passed(first)
 
-        eventually { replaying.isCompleted || first.positions().single().watermark >= x2 }
-        first.positions().single().watermark.assert().isLessThan(x2)
-        // So a stop before the replay ends leaves it to the next owner.
+        // From where it was, for its reason, and later than the one resolved, which ops would else take it for.
+        parked()!!.let {
+            it.assert().isEqualTo(gone.copyWith(failedAt = it.failedAt, revision = 0))
+            it.failedAt.assert().isGreaterThan(gone.failedAt)
+        }
         first.stop()
+        failing.clear()
         val handled = Handled()
-        runtime(recording(handled)).start(setOf(0))
-        eventually { handled.versionsOf("x") == listOf(2) }
+        val next = runtime(recording(handled))
+        next.start(setOf(0))
+        next.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2)
+        parked().assert().isNull()
     }
 
     @Test
-    fun `a partition that stops replays nothing, and leaves what it held back to the next owner`(): Unit = runBlocking {
+    fun `a parking put back starts its retries anew, without what was asked of the one resolved`(): Unit =
+        runBlocking {
+            val spec = ParkedRetrySpec(maxRetries = 3)
+            val before = ParkedAggregate(
+                ID,
+                cart("x"),
+                0,
+                fromVersion = 1,
+                reason = "elsewhere",
+                failedAt = System.currentTimeMillis() + 1.hours.inWholeMilliseconds,
+                retries = 3,
+                lastRetryAt = 5L,
+                retrySpec = spec,
+                recoverable = Recoverable.UNRECOVERABLE,
+                request = LedgerRequest.SKIP,
+                nextAttemptAt = ParkedAggregate.NEVER,
+            )
+            inner.park(before)
+            val runtime = runtime(recording(Handled()))
+            runtime.start(setOf(0))
+            resolvedElsewhere()
+            appender.append("x")
+            passed(runtime)
+
+            // By a clock behind the one that parked it, too, it failed later.
+            parked().assert().isEqualTo(
+                before.copyWith(
+                    failedAt = before.failedAt + 1,
+                    retries = 0,
+                    lastRetryAt = null,
+                    request = null,
+                    nextAttemptAt = null,
+                ),
+            )
+        }
+
+    @Test
+    fun `a parking landed after the ledger answered that there is none is not taken for the one gone`(): Unit =
+        runBlocking {
+            failing += listOf(1, 3)
+            val attempts = CopyOnWriteArrayList<Int>()
+            val sent = CopyOnWriteArrayList<String>()
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                checkpoints,
+                ledger,
+                listOf(recording(Handled()) { attempts += it.version }),
+                testOptions(maxAttempts = 1, stopTimeout = 100.milliseconds)
+                    .copyWith(parked = ParkedRetryOptions(scanInterval = 1.hours)),
+                signals = SignalSender { _, signal, _ -> sent += signal.waitId },
+            ).also { started += it }
+            appender.append("x")
+            runtime.start(setOf(0))
+            eventually { parked() != null }
+            passed(runtime)
+            val holding = CompletableDeferred<Unit>()
+            val resolved = CompletableDeferred<Unit>()
+            val answered = CompletableDeferred<ParkedAggregate?>()
+            val parkedAnew = CompletableDeferred<Unit>()
+            beforeHold.set {
+                holding.complete(Unit)
+                resolved.await()
+            }
+            afterHold.set {
+                answered.complete(it)
+                parkedAnew.await()
+            }
+            // x2 waits for the ledger, while the worker's own retry handles x1 and x2 and resolves the parking.
+            appender.append("x")
+            holding.await()
+            failing -= 1
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            resolved.complete(Unit)
+            answered.await().assert().isNull()
+
+            // Then x3 parks x anew, before the worker takes up that answer: its wait is told once it did.
+            val waits = WaitContext("w-3", Origin("shop", "node-1"), listOf(Hop.handled(NAME, "shop")), Long.MAX_VALUE)
+            appender.append("x", transport = Transport(waits))
+            eventually { "w-3" in sent }
+            val anew = parked()!!
+            parkedAnew.complete(Unit)
+            passed(runtime)
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+
+            // One attempt as it came, and the one just asked for.
+            anew.fromVersion.assert().isEqualTo(3)
+            attempts.assert().containsExactly(1, 1, 2, 3, 3)
+        }
+
+    @Test
+    fun `a ledger call that ends the loop of what is held back takes the node's liveness down`(): Unit = runBlocking {
+        failing += 1
+        val runtime = runtime(recording(Handled()))
+        appender.append("x")
+        runtime.start(setOf(0))
+        eventually { parked() != null }
+        passed(runtime)
+        // A cancellation of its own, as of a timeout that escaped a service's ledger, while the partition runs.
+        beforeHold.set { throw CancellationException("a timeout that escaped") }
+        appender.append("x")
+
+        eventually { fatals.endedLoop != null }
+        fatals.endedLoop!!.loop.assert().isEqualTo("entries held back by $NAME in partition 0")
+    }
+
+    @Test
+    fun `a partition that stops puts nothing back, and leaves what it held back to the next owner`(): Unit = runBlocking {
         failing += 1
         val handled = Handled()
         val holding = CompletableDeferred<Unit>()
@@ -228,14 +351,14 @@ class HeldEntriesTest {
     }
 
     @Test
-    fun `a replay whose entries end unrecorded goes on past what waited for it`(): Unit = runBlocking {
-        failing += 1
+    fun `a retry waits for nothing held back that it, or one before it, handled`(): Unit = runBlocking {
+        failing += listOf(1, 4)
         val handled = Handled()
         val runtime = runtime(
             Subscription.saga(NAME, SubscriptionFilter("shop")) { entry ->
-                if (entry.version in failing) error("x-1 is broken")
+                if (failing.remove(entry.version)) error("x-${entry.version} is broken once")
                 handled.record(entry)
-                HandledEntry.UNRECORDED
+                if (entry.version < 4) HandledEntry.NOTHING else HandledEntry.UNRECORDED
             },
         )
         appender.append("x")
@@ -248,16 +371,19 @@ class HeldEntriesTest {
             holding.complete(Unit)
             release.await()
         }
-        repeat(2) { appender.append("x") }
+        repeat(4) { appender.append("x") }
         holding.await()
-        eventually { runtime.positions().single().inFlight == 2 }
-        failing.clear()
-        resolvedElsewhere()
-        release.complete(Unit)
+        eventually { runtime.positions().single().inFlight == 4 }
 
-        // The replay takes x3 only once the checkpoint stored is past x2, which waits for the replay (#8967).
+        // The first handles x2 and x3 and stops at x4. The second goes on from there, and takes x5 only once the
+        // checkpoint stored is past x4 (#8967), so past x2 and x3 too, which wait for the ledger's answer.
+        withTimeout(10.seconds) {
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4, 5)
+        release.complete(Unit)
         passed(runtime)
-        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 
     @Test
@@ -301,25 +427,6 @@ class HeldEntriesTest {
             handled.versionsOf("x").assert().containsExactly(1, 2, 3)
         }
 
-    @Test
-    fun `a replay that fails again parks what it held back, and the checkpoint passes it`(): Unit = runBlocking {
-        failing += 1
-        val handled = Handled()
-        val runtime = runtime(recording(handled))
-        appender.append("x")
-        runtime.start(setOf(0))
-        eventually { parked() != null }
-        passed(runtime)
-        resolvedElsewhere()
-        appender.append("x")
-        passed(runtime)
-
-        parked()!!.fromVersion.assert().isEqualTo(1)
-        failing.clear()
-        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
-        handled.versionsOf("x").assert().containsExactly(1, 2)
-    }
-
     /** How a lane hands its entries to the subscription. */
     enum class Lanes {
         ALONE, COALESCING, BATCHING;
@@ -344,7 +451,7 @@ class HeldEntriesTest {
 
     @ParameterizedTest
     @EnumSource
-    fun `an entry held back in its lane by a parking that is gone is handled by its replay`(lanes: Lanes): Unit =
+    fun `an entry held back in its lane by a parking that is gone is parked again with it`(lanes: Lanes): Unit =
         runBlocking {
             failing += 1
             val entered = CompletableDeferred<Unit>()
@@ -373,6 +480,7 @@ class HeldEntriesTest {
             release.complete(Unit)
 
             passed(runtime)
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
             handled.versionsOf("x").assert().containsExactly(1, 2)
         }
 
@@ -414,7 +522,7 @@ class HeldEntriesTest {
         }
 
     @Test
-    fun `a skip that finds the parking gone discards nothing, and what it held back is replayed`(): Unit = runBlocking {
+    fun `a skip that finds the parking gone discards nothing, and what it held back is parked again`(): Unit = runBlocking {
         failing += 1
         val handled = Handled()
         val runtime = runtime(recording(handled))
@@ -428,6 +536,7 @@ class HeldEntriesTest {
         runtime.skip(NAME, cart("x")).assert().isFalse()
         appender.append("x")
         passed(runtime)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 

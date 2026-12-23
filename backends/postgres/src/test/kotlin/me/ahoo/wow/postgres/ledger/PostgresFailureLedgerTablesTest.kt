@@ -167,6 +167,8 @@ class PostgresFailureLedgerTablesTest {
             verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 1, 5L) }
             verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 103L) }
         }
+        // Sent for whatever a parked aggregate holds back, it is one write too (#10760).
+        runAmend(ParkedAmendment.Hold).let { (sql, _) -> sql.assert().isEqualTo(tables.hold) }
         runAmend(
             ParkedAmendment.Restate(6L, "restated", 200L, 1, 150L, spec, Recoverable.UNRECOVERABLE, 104L),
         ).let { (sql, stmt) ->

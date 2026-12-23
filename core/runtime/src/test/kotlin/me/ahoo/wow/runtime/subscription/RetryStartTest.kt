@@ -342,10 +342,12 @@ class RetryStartTest {
             runtime.start(setOf(0))
             inner.resolveAnywhere(ID, cart("x")).assert().isNotNull()
 
-            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            // Parked again as one resolved elsewhere is, it waits for the backlog as any retry does.
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
+            inner.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
             handled.versionsOf("x").assert().isEmpty()
 
-            // The scan replays what the worker holds back once it is read, as for any parking resolved elsewhere.
+            // The scan replays it once the source is read up to it.
             gate.complete(Unit)
             eventually { handled.versionsOf("x").size == 3 }
             handled.versionsOf("x").assert().containsExactly(1, 2, 3)

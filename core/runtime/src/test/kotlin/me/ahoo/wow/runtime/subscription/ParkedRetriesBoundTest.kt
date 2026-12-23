@@ -41,8 +41,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * How many parked entries a worker runs at once: at most its in-flight bound, each holding a retry permit of its own
- * from before it is claimed, apart from the permits its live entries hold, so neither keeps the other waiting. A replay
- * that an entry held back starts takes none: that entry's own permit bounds it.
+ * from before it is claimed, apart from the permits its live entries hold, so neither keeps the other waiting.
  */
 class ParkedRetriesBoundTest {
     /** One partition, so one worker holds every entry. */
@@ -172,21 +171,21 @@ class ParkedRetriesBoundTest {
     }
 
     @Test
-    fun `replays of parkings resolved elsewhere should be bounded by the in-flight bound`(): Unit = runBlocking {
+    fun `replays of parkings resolved elsewhere should be bounded by retryPermits`(): Unit = runBlocking {
         val ids = listOf("a", "b", "c", "d", "e")
         ids.forEach { reads[it] = CompletableDeferred() }
         parked(*ids.toTypedArray(), due = false)
-        // Resolve every entry behind the worker, then hold back a second entry for each: all 5 are to be replayed.
+        // Resolve every entry behind the worker, then hold back a second entry for each so all 5 are due for replay.
         ids.forEach { ledger.resolveAnywhere(id, cart(it)) }
         ids.forEach { appender.append(it) }
 
         eventually { openedReads.size == IN_FLIGHT }
-        // Multiple scans later, excess aggregates wait for room rather than fanning out all 5 reads at once.
+        // Multiple scans later, excess due aggregates wait for permits rather than fanning out all 5 reads at once.
         repeat(SCANS) { delay(5) }
         openedReads.size.assert().isEqualTo(IN_FLIGHT)
         maxConcurrentReads.get().assert().isEqualTo(IN_FLIGHT)
 
-        // Release the first wave: the next wave takes the room it leaves, still bounded.
+        // Release the first wave: the next wave takes up to IN_FLIGHT permits, still bounded.
         openedReads.toList().forEach { reads.getValue(it).complete(Unit) }
         eventually { openedReads.size == IN_FLIGHT * 2 }
         repeat(SCANS) { delay(5) }
@@ -199,47 +198,47 @@ class ParkedRetriesBoundTest {
         maxConcurrentReads.get().assert().isLessThanOrEqualTo(IN_FLIGHT)
     }
 
-    /** The retries of `a` and `b`, asked for by an operator, hold every retry permit: each waits in its read. */
-    private suspend fun holdingEveryPermit() {
-        listOf("a", "b").forEach { ref ->
-            reads[ref] = CompletableDeferred()
-            ledger.amend(id, cart(ref), ParkedAmendment.Request(LedgerRequest.RETRY))
-        }
-        eventually { openedReads.size == IN_FLIGHT }
-    }
-
     @Test
     fun `a resolved-elsewhere replay should wait while scheduled retries hold all permits then run on the next scan`():
         Unit = runBlocking {
+        reads["a"] = CompletableDeferred()
+        reads["b"] = CompletableDeferred()
         parked("a", "b", "c", due = false)
-        holdingEveryPermit()
-        // c's second entry is held back before its parking goes behind the worker: only a scan notices that.
-        val held = appender.append("c")
-        eventually { runtime.positions().single().watermark >= held }
+        // Resolve c behind the worker and hold back a second entry for c, while a and b hold all retry permits.
         ledger.resolveAnywhere(id, cart("c"))
+        clock.advance(SPEC.initialBackoff)
+        eventually { retries("a") == 1 && retries("b") == 1 }
+        appender.append("c")
 
         repeat(SCANS) { delay(5) }
         ("c" in openedReads).assert().isFalse()
 
         // Once a permit frees, c is replayed promptly (dueAgain kept it due for the next scan).
-        reads.values.forEach { it.complete(Unit) }
+        reads.getValue("a").complete(Unit)
+        reads.getValue("b").complete(Unit)
         eventually { "c" in handled && ledger.list(id).isEmpty() }
     }
 
     @Test
-    fun `a replay the checkpoint waits for should start though retries hold all permits`(): Unit = runBlocking {
-        parked("a", "b", "c", due = false)
-        holdingEveryPermit()
-        // Such a retry may itself wait for the checkpoint to pass an entry behind this one (#8967).
-        ledger.resolveAnywhere(id, cart("c"))
-        val held = appender.append("c")
+    fun `an entry whose parking is gone should wait for no permit, nor for the replay that does (#10760)`(): Unit =
+        runBlocking {
+            reads["a"] = CompletableDeferred()
+            reads["b"] = CompletableDeferred()
+            parked("a", "b", "c", due = false)
+            listOf("a", "b").forEach { ledger.amend(id, cart(it), ParkedAmendment.Request(LedgerRequest.RETRY)) }
+            eventually { openedReads.size == IN_FLIGHT }
+            ledger.resolveAnywhere(id, cart("c")).assert().isNotNull()
 
-        eventually { "c" in handled && runtime.positions().single().watermark >= held }
-        ledger.list(id).map { it.ref.id }.assert().containsExactlyInAnyOrder("a", "b")
+            // The checkpoint passes it, parked again: the retries that hold the permits may wait for that (#8967).
+            val held = appender.append("c")
+            eventually { runtime.positions().single().watermark >= held }
+            ledger.parked(id, cart("c"))!!.fromVersion.assert().isEqualTo(1)
+            repeat(SCANS) { delay(5) }
+            ("c" in openedReads).assert().isFalse()
 
-        reads.values.forEach { it.complete(Unit) }
-        eventually { ledger.list(id).isEmpty() }
-    }
+            reads.values.forEach { it.complete(Unit) }
+            eventually { "c" in handled && ledger.list(id).isEmpty() }
+        }
 
     private companion object {
         const val NAME = "bounded"

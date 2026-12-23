@@ -355,6 +355,8 @@ class PostgresFailureLedger(
             setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
         }
 
+        ParkedAmendment.Hold -> tables.hold to { setKey(subscription, ref) }
+
         is ParkedAmendment.Restate -> tables.restate to {
             setString(1, amendment.reason)
             setLong(2, amendment.failedAt)
