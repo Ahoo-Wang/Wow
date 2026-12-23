@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.runtime.source
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Causation
@@ -27,6 +29,7 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.command.ITEM
@@ -36,16 +39,18 @@ import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.util.concurrent.CopyOnWriteArrayList
@@ -72,17 +77,16 @@ class TopicBeginningsTest {
     @AfterEach
     fun stop(): Unit = runBlocking { started.forEach { it.stop() } }
 
-    private fun entriesOf(read: Read): EntrySource {
-        val observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                observed += event
-            }
+    private val observer = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            observed += event
         }
-        return when (read) {
-            Read.STREAM -> TopicEntries(TOPIC, source, 1, observer)
-            Read.COMMANDS -> MessageEntries.commands(TOPIC, source, 1, observer)
-            Read.RECEIPTS -> MessageEntries.receipts(TOPIC, source, 1, observer)
-        }
+    }
+
+    private fun entriesOf(read: Read): EntrySource = when (read) {
+        Read.STREAM -> TopicEntries(TOPIC, source, 1, observer)
+        Read.COMMANDS -> MessageEntries.commands(TOPIC, source, 1, observer)
+        Read.RECEIPTS -> MessageEntries.receipts(TOPIC, source, 1, observer)
     }
 
     /** Sends the topic [count] more records, each of an aggregate of its own. */
@@ -130,6 +134,69 @@ class TopicBeginningsTest {
 
     private suspend fun checkpoint(): Long? = checkpoints.load(GROUP, NAME, 0)
 
+    @Test
+    fun `where a partition's first read began past records deleted is told once, by a line and a count`(): Unit =
+        runBlocking {
+            topics.create(OTHER, 3)
+            (0..2).forEach { partition ->
+                topics.send(OTHER, List(4) { TopicMessage.of("k", byteArrayOf(1), partition = partition) })
+            }
+            topics.retain(OTHER, 1, 2)
+            // Emptied by its retention: read from its end.
+            topics.retain(OTHER, 2, 4)
+            val beginnings = TopicBeginnings(OTHER, topics, observer)
+
+            LoggedEvents.of<TopicBeginnings>().use { logged ->
+                // Each of two subscriptions asks for every partition.
+                val starts = List(2) { (0..2).map { beginnings.checkpointIn(it) } }
+
+                starts.toSet().assert().containsExactly(listOf(0L, 2L, 4L))
+                logged.messages.map { it.substringBefore(", ") }.assert().containsExactly(
+                    "Partition 1 of $OTHER is read from offset 2",
+                    "Partition 2 of $OTHER is read from offset 4",
+                )
+            }
+            observed.assert().containsExactly(TrimmedStart(OTHER, 1, 2), TrimmedStart(OTHER, 2, 4))
+        }
+
+    /**
+     * A partition without a leader, a broker that refuses, a client that was closed: its start does not wait for them,
+     * and takes nothing deleted for granted.
+     */
+    @ParameterizedTest
+    @EnumSource(Read::class)
+    fun `a partition whose first offset cannot be read is read from 0, and stops there once its first records are gone`(
+        read: Read,
+    ): Unit = runBlocking {
+        val ways = listOf<suspend () -> Nothing>(
+            { throw TransportUnavailableException("The broker refuses.") },
+            { throw CancellationException("The client was closed.") },
+        )
+        for (way in ways) {
+            source.undescribed = way
+            entriesOf(read).checkpointOf(SubscriptionStart.Beginning, 0).assert().isEqualTo(0L)
+        }
+        send(read, 5)
+        topics.retain(TOPIC, 0, 3)
+
+        start(read)
+        eventually { source.gaps.size >= 3 }
+
+        source.gaps.toSet().assert().containsExactly(0L)
+        handled.assert().isEmpty()
+        observed.assert().isEmpty()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the start.
+    @Test
+    fun `a broker that does not answer holds a partition's start up for a bounded time`() = runTest {
+        source.undescribed = { awaitCancellation() }
+
+        entriesOf(Read.STREAM).checkpointOf(SubscriptionStart.Beginning, 0).assert().isEqualTo(0L)
+
+        currentTime.assert().isEqualTo(TopicBeginnings.READ_WITHIN.inWholeMilliseconds)
+    }
+
     @ParameterizedTest
     @EnumSource(Read::class)
     fun `a new subscription of a topic whose first records are deleted reads on from the first one retained`(
@@ -145,6 +212,7 @@ class TopicBeginningsTest {
 
         handled.assert().containsExactly(3L, 4L, 5L)
         source.gaps.assert().isEmpty()
+        observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
     }
 
     /** A checkpoint of 0 is one as any other: it is never taken for a start from the beginning. */
@@ -180,6 +248,8 @@ class TopicBeginningsTest {
         source.gaps.toSet().assert().containsExactly(first)
         handled.assert().isEmpty()
         checkpoint().assert().isEqualTo(first)
+        // Told as where the first start began, when it was past records deleted; the second start is none.
+        observed.assert().isEqualTo(if (first == 0L) emptyList() else listOf(TrimmedStart(TOPIC, 0, first)))
     }
 
     @ParameterizedTest
@@ -199,30 +269,9 @@ class TopicBeginningsTest {
             checkpoint().assert().isEqualTo(2L)
         }
 
-    /**
-     * [topics] as Kafka's source reads them under `wow.kafka.offset-gap: fail`: a read from an offset the partition no
-     * longer retains fails. While [down], every read does, as with a broker that is away.
-     */
-    private class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by topics {
-        /** The offsets the reads that met a gap were to start from. */
-        val gaps = CopyOnWriteArrayList<Long>()
-
-        @Volatile
-        var down = false
-
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
-            check(!down) { "The broker is away." }
-            val start = topics.offsets(topic, partition).start
-            if (from < start) {
-                gaps += from
-                error("Partition $partition of $topic no longer retains offset $from: it starts at $start.")
-            }
-            emitAll(topics.read(topic, partition, from))
-        }
-    }
-
     private companion object {
         const val TOPIC = "test.wow.trimmed"
+        const val OTHER = "test.wow.other"
         const val NAME = "Board.onOrder"
         val GROUP = testGroup("trimmed")
     }

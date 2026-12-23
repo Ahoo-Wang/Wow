@@ -13,15 +13,22 @@
 
 package me.ahoo.wow.runtime.source
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** The aggregate another context publishes, and its topic. */
 val ORDER = AggregateType("sales", "order")
@@ -67,4 +74,36 @@ suspend fun <T> T.publish(vararg records: StateEventRecord, topic: String = ORDE
     where T : TopicProducer, T : PartitionedSource {
     val partitions = partitions(topic).size
     send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
+}
+
+/**
+ * [topics] as Kafka's source reads them under `wow.kafka.offset-gap: fail`: a read from an offset the partition no
+ * longer retains fails.
+ */
+class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by topics {
+    /** The offsets the reads that met a gap were to start from. */
+    val gaps = CopyOnWriteArrayList<Long>()
+
+    /** While set, every read fails, as with a broker that is away. */
+    @Volatile
+    var down = false
+
+    /** What asking how far partitions reach comes to, when set. */
+    @Volatile
+    var undescribed: (suspend () -> Nothing)? = null
+
+    override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+        undescribed?.invoke()
+        return topics.offsets(topic, partitions)
+    }
+
+    override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
+        check(!down) { "The broker is away." }
+        val start = topics.offsets(topic, partition).start
+        if (from < start) {
+            gaps += from
+            error("Partition $partition of $topic no longer retains offset $from: it starts at $start.")
+        }
+        emitAll(topics.read(topic, partition, from))
+    }
 }
