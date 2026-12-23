@@ -53,6 +53,11 @@ import {
   resolveText,
   toolError,
 } from './text.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -219,7 +224,9 @@ function buildInspectBase(
       dirty: runtimeState.dirty,
       ...(page ? { page } : {}),
     },
-    ...(views ? { views } : {}),
+    ...(views
+      ? { views, ...viewListingFields(surfaceListingGaps(entry.binding)) }
+      : {}),
     outputTruncated: false,
   };
 }
@@ -422,11 +429,12 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         storedDefault,
       );
       const finalize = (raw: ToolJsonObject) =>
-        finalizeInspectOutput(
-          raw,
-          maxBytes,
-          storedDefault?.isRead === false ? [DEFAULT_UNREAD] : [],
-        );
+        finalizeInspectOutput(raw, maxBytes, [
+          ...(storedDefault?.isRead === false ? [DEFAULT_UNREAD] : []),
+          ...(base.views
+            ? viewListingWarnings(surfaceListingGaps(entry.binding))
+            : []),
+        ]);
 
       if (entry.binding.kind === 'record') {
         const out = buildRecordInspect({

@@ -24,6 +24,7 @@ import { isSystemInstanceId } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { viewListingFields, viewListingWarnings } from './viewListing.js';
 import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import {
@@ -42,6 +43,8 @@ import {
 
 const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
+/** How many definitions are asked for their views when none is named. */
+const MAX_LISTED_DEFINITIONS = 5;
 const CATALOG_SCOPES = [
   'all',
   'definitions',
@@ -269,13 +272,20 @@ async function executeCatalogList(
   }
 
   if (engine && (scope === 'views' || (scope === 'all' && definitionId))) {
+    const all = [...engine.definitions.keys()];
     const targetDefs = definitionId
       ? [definitionId]
-      : [...engine.definitions.keys()].slice(0, 5);
+      : all.slice(0, MAX_LISTED_DEFINITIONS);
+    const failed: { definitionId: string; code: string }[] = [];
+    const cut: { definitionId: string; at: number }[] = [];
     const views: ToolJsonObject[] = [];
     for (const defId of targetDefs) {
       if (!engine.definitions.has(defId)) continue;
       const listing = await engine.list(defId, { signal: ctx.signal });
+      if (listing.failed)
+        failed.push({ definitionId: defId, code: listing.failed.code });
+      if (listing.cut !== undefined)
+        cut.push({ definitionId: defId, at: listing.cut });
       const permissions = engine.permissions(defId);
       const definition = engine.definitions.get(defId)!;
       const words = (text: Parameters<typeof resolveText>[0]) =>
@@ -288,6 +298,7 @@ async function executeCatalogList(
           words(definition.title),
         );
         if (!matchesKeyword(keyword, [summary.id, title, defId])) continue;
+        if (views.length >= limit) break;
         views.push(
           toToolJsonObject({
             id: summary.id,
@@ -305,11 +316,20 @@ async function executeCatalogList(
             },
           }),
         );
-        if (views.length >= limit) break;
       }
-      if (views.length >= limit) break;
     }
-    out.views = views;
+    const gaps = {
+      notAsked: definitionId ? [] : all.slice(MAX_LISTED_DEFINITIONS),
+      failed,
+      cut,
+    };
+    const warnings = viewListingWarnings(gaps);
+    Object.assign(
+      out,
+      { views },
+      viewListingFields(gaps),
+      warnings.length > 0 ? { warnings } : {},
+    );
   }
 
   const protocolScopes = new Set<string>([
