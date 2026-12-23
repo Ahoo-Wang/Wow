@@ -227,7 +227,7 @@ class DatasetRollupAccessTest {
         fun source(table: String, aggregate: String, columns: List<SourceColumn>, governed: Boolean): SourceState {
             val region = AccessAttribute.single<PaymentState, String>("region", String::class.java)
             val rule = accessPolicy<PaymentState> {
-                read(region eq callerClaim("region"))
+                read(region isIn callerClaims("region"))
                 write(denyAll())
             }.readRule!!
             val attributes = listOf(

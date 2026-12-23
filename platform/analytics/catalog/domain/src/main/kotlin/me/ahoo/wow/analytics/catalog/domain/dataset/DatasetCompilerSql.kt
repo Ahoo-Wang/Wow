@@ -88,12 +88,11 @@ internal object DatasetCompilerSql {
     private fun accessRecords(rollup: BoundRollup, access: PublishedDatasetAccessSource?): String? {
         val columns = accessColumns(access).keys.ifEmpty { return null }
         val types = rollup.source.state.columns.associate { it.name to it.type }
-        val parts = columns.joinToString(", ") {
-            "${DatasetCompiler.quote(rollup.alias)}.${DatasetCompiler.quote(it)}"
-        }
+        val alias = DatasetCompiler.quote(rollup.alias)
+        val values = columns.joinToString(", ") { "$alias.${DatasetCompiler.quote(it)}" }
         // The parts keep the columns' names: a server set to name the tuple itself does so too, and casts it by name.
-        val type = columns.joinToString(", ", "Array(Tuple(", "))") { "${DatasetCompiler.quote(it)} ${types.getValue(it)}" }
-        return "CAST(groupUniqArray(tuple($parts)), ${DatasetCompiler.literal(type)}) AS " +
+        val parts = columns.joinToString(", ") { "${DatasetCompiler.quote(it)} ${types.getValue(it)}" }
+        return "CAST(groupUniqArray(tuple($values)), ${DatasetCompiler.literal("Array(Tuple($parts))")}) AS " +
             DatasetCompiler.quote(DatasetBinder.accessRecordsOf(rollup.alias))
     }
 

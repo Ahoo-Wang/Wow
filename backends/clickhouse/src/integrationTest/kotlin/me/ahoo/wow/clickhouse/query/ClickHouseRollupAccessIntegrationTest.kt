@@ -197,7 +197,10 @@ class ClickHouseRollupAccessIntegrationTest {
                     "${field}_total",
                 )
             }
-            val totals = east.aggregate(AggregationQuery(filter = MatchAllFilter, metrics = sums), service).toList().single()
+            val totals = east.aggregate(
+                AggregationQuery(filter = MatchAllFilter, metrics = sums),
+                service
+            ).toList().single()
             totals["amount_total"].asLong().assert().isEqualTo(1000L)
             totals["paid_total"].asLong().assert().isEqualTo(3L)
 
@@ -271,7 +274,12 @@ class ClickHouseRollupAccessIntegrationTest {
                 .queryAll("SELECT name FROM system.columns WHERE database = '$DB' AND table = '$view'")
                 .map { it.getString("name") }
             columns.assert().contains("order_id", "paid").doesNotContain(RAW, "${PREFIX}region")
-            listOf("isNull($RAW)", "isNotNull($RAW)", "$RAW != ''", "${PREFIX}region IN ('east')").forEach { condition ->
+            listOf(
+                "isNull($RAW)",
+                "isNotNull($RAW)",
+                "$RAW != ''",
+                "${PREFIX}region IN ('east')"
+            ).forEach { condition ->
                 assertThrows<Exception> {
                     ClickHouseContainers.client.queryAll("SELECT count() FROM $DB.$view WHERE $condition")
                 }.stackTraceToString().assert().describedAs(condition).contains("UNKNOWN_IDENTIFIER")

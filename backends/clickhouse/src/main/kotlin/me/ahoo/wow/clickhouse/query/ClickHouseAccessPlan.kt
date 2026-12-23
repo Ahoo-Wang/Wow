@@ -252,7 +252,7 @@ private class RowAccess(
 
 /**
  * The access records of the rows a group of a rolled-up source adds up, in the view's one column `<prefix>_records`: an
- * array of tuples, whose [parts] are the source's own access columns (`access`, `access_<name>`). What the group comes
+ * array of tuples, whose parts are the source's own access columns (`access`, `access_<name>`). What the group comes
  * to is a value of all of its rows, so a predicate holds where it holds of every record, each tested as a whole:
  * attribute by attribute, over all of them, one record's department would vouch for another's region. A record of no
  * access makes [raw] empty. The array is empty, never `NULL`, where a left join matched nothing, and [raw] is `NULL`.
