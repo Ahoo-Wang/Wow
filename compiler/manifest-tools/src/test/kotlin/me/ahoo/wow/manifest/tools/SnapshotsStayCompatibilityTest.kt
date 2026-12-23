@@ -77,6 +77,11 @@ class SnapshotsStayCompatibilityTest {
             "@AggregateRoot(stateRevision = 2) to have them written again; the change stays breaking, as the state " +
             "read's clients and the snapshot query's clients and the subscribers of its published stream read the state"
 
+    private fun refused(path: String): String =
+        "BREAKING $CART.state.$path: alternative no longer accepted: the state read's clients and the snapshot query's " +
+            "clients and the subscribers of its published stream read the state, which a new state revision does not " +
+            "change"
+
     private fun plain(path: String): String = "ADDITIVE $CART.state.$path: optional field added"
 
     @TestFactory
@@ -211,6 +216,33 @@ class SnapshotsStayCompatibilityTest {
         }
     }
 
+    @TestFactory
+    fun `a field added to a subtype is named beside what else breaks the subtype`(): List<DynamicTest> {
+        val union = "paid" to mapOf("anyOf" to listOf(mapOf("\$ref" to "#/\$defs/shop.Card"), STRING))
+        fun paidBy(card: Map<String, Any?>): Manifest = service(union).def("shop.Card", card)
+        val before = paidBy(schema("price" to INTEGER, "note" to nullable))
+        return listOf(
+            Triple(
+                "a field removed",
+                schema("price" to INTEGER, "urgent" to urgent),
+                stays("paid.anyOf[0].urgent"),
+            ),
+            Triple(
+                "a field retyped",
+                schema("price" to STRING, "note" to nullable, "opened" to urgent, required = listOf("opened")),
+                breaks("paid.anyOf[0].opened"),
+            ),
+        ).map { (name, after, named) ->
+            dynamicTest(name) {
+                changesOfState(before, paidBy(after)).assert().containsExactlyInAnyOrder(
+                    refused("paid.anyOf[0]"),
+                    named,
+                    "ADDITIVE $CART.state.paid.anyOf[0]: alternative added",
+                )
+            }
+        }
+    }
+
     @Test
     fun `a subtype taken away from a state's value is no field added, and still breaks`() {
         // The one that stays holds all its fields and one more, which is never null.
@@ -218,11 +250,7 @@ class SnapshotsStayCompatibilityTest {
         changesOfState(
             service("paid" to mapOf("anyOf" to listOf(money, wallet))),
             service("paid" to mapOf("anyOf" to listOf(wallet))),
-        ).assert().containsExactly(
-            "BREAKING $CART.state.paid.anyOf[0]: alternative no longer accepted: the state read's clients and the " +
-                "snapshot query's clients and the subscribers of its published stream read the state, which a new " +
-                "state revision does not change",
-        )
+        ).assert().containsExactly(refused("paid.anyOf[0]"))
     }
 
     @Test
