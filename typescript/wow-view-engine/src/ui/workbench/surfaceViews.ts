@@ -12,7 +12,7 @@
  */
 
 import type {
-  MountedRecordSurface,
+  MountedSurfaceBase,
   WorkbenchController,
 } from '../../react/index.js';
 
@@ -29,7 +29,7 @@ export function surfaceViews(
   runtime: { getSnapshot(): { readonly dirty: boolean }; revert(): void },
   definitionId: string,
   noun: keyof typeof NOUNS,
-): Pick<MountedRecordSurface, 'listViews' | 'viewListState' | 'switchView'> {
+): Pick<MountedSurfaceBase, 'listViews' | 'viewListState' | 'switchView'> {
   return {
     listViews: () => workbench.list.items,
     viewListState: () => workbench.list,

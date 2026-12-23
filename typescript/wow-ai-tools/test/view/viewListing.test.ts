@@ -180,6 +180,14 @@ describe('the views of an open surface', () => {
       });
       expect(missed).toMatchObject({ code: 'not_found', viewListing: gaps });
       expect(missed.hint).toContain(words);
+
+      const navigated = await run('view_explore', {
+        targetId: 'view',
+        action: 'navigate',
+        navigation: { instanceId: 'mine' },
+      });
+      expect(navigated).toMatchObject({ code: 'refused', viewListing: gaps });
+      expect(navigated.hint).toContain(words);
     },
   );
 

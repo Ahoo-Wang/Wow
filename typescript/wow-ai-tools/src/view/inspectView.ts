@@ -164,6 +164,7 @@ function buildInspectBase(
   include: ReadonlySet<string>,
   resolver: TextResolver,
   storedDefault: StoredDefault | undefined,
+  listingGaps: ReturnType<typeof surfaceListingGaps> | undefined,
 ): ViewInspectBase {
   const snapshot = registry.getSnapshot();
   const runtime = entry.binding.runtime;
@@ -225,7 +226,10 @@ function buildInspectBase(
       ...(page ? { page } : {}),
     },
     ...(views
-      ? { views, ...viewListingFields(surfaceListingGaps(entry.binding)) }
+      ? {
+          views,
+          ...(listingGaps ? viewListingFields(listingGaps) : {}),
+        }
       : {}),
     outputTruncated: false,
   };
@@ -421,19 +425,22 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         include.has('views') && entry.binding.listViews
           ? await readStoredDefault(entry.binding, ctx.signal)
           : undefined;
+      const listingGaps =
+        include.has('views') && entry.binding.listViews
+          ? surfaceListingGaps(entry.binding)
+          : undefined;
       const base = buildInspectBase(
         deps.registry,
         entry,
         include,
         resolver,
         storedDefault,
+        listingGaps,
       );
       const finalize = (raw: ToolJsonObject) =>
         finalizeInspectOutput(raw, maxBytes, [
           ...(storedDefault?.isRead === false ? [DEFAULT_UNREAD] : []),
-          ...(base.views
-            ? viewListingWarnings(surfaceListingGaps(entry.binding))
-            : []),
+          ...(listingGaps ? viewListingWarnings(listingGaps) : []),
         ]);
 
       if (entry.binding.kind === 'record') {

@@ -82,23 +82,26 @@ async function inspected(kind: 'data' | 'board', isDown: boolean) {
   });
   const registry = createViewToolRegistry();
   const Workbench = kind === 'data' ? DataWorkbench : DashboardWorkbench;
-  render(
-    <ViewHost engine={engine} surfaceHost={registry}>
-      <Workbench definitionId={definitionId} />
-    </ViewHost>,
-  );
-  await waitFor(() =>
-    expect(registry.getSnapshot().surfaces.length).toBeGreaterThan(0),
-  );
-  const inspect = createViewEngineTools({ registry }).find(
-    tool => tool.name === 'view_inspect',
-  )!;
-  const out = (await inspect.execute(
-    { include: ['views'] },
-    { signal: new AbortController().signal },
-  )) as ToolJsonObject;
-  engine.dispose();
-  return { out, definitionId };
+  try {
+    render(
+      <ViewHost engine={engine} surfaceHost={registry}>
+        <Workbench definitionId={definitionId} />
+      </ViewHost>,
+    );
+    await waitFor(() =>
+      expect(registry.getSnapshot().surfaces.length).toBeGreaterThan(0),
+    );
+    const inspect = createViewEngineTools({ registry }).find(
+      tool => tool.name === 'view_inspect',
+    )!;
+    const out = (await inspect.execute(
+      { include: ['views'] },
+      { signal: new AbortController().signal },
+    )) as ToolJsonObject;
+    return { out, definitionId };
+  } finally {
+    engine.dispose();
+  }
 }
 
 describe.each([['data'], ['board']] as const)(
