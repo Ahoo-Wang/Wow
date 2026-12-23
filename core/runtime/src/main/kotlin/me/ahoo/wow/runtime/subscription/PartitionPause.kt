@@ -220,6 +220,11 @@ internal class PartitionPause(
         val ended = synchronized(this) {
             val current = pause ?: return@synchronized null
             current.failed(kind, probing, clock.millis())
+            if (failure is LostHistoryException && current.remedy == null) {
+                // What an outage hid until a probe got through: the pause now waits for the operator, and says for what.
+                current.found(describe(failure), failure)
+                logger.warn { "Subscription $subscription keeps partition $partition paused: ${failure.message}" }
+            }
             if (!current.ranOut(clock.millis(), options.maxInferredPause)) {
                 logger.debug(failure) {
                     "Subscription $subscription keeps partition $partition paused: $ref failed (${current.probes} " +
@@ -325,12 +330,25 @@ internal class PartitionPause(
     }
 
     /** A pause since [since], held from [heldSince] on by its failures classified systemic. Guarded by the monitor. */
-    private class Pause(val since: Long, val reason: String, val failure: String, val remedy: String?) {
+    private class Pause(val since: Long, reason: String, failure: String, remedy: String?) {
+        var reason = reason
+            private set
+        var failure = failure
+            private set
+        var remedy = remedy
+            private set
         val resumed = CompletableDeferred<Unit>()
         var probes = 0
 
         /** When the pause began, or the last failure classified systemic during it: the bound runs from there. */
         private var heldSince = since
+
+        /** Takes [failure], which only the operator ends, for what holds the pause from now on. */
+        fun found(reason: String, failure: LostHistoryException) {
+            this.reason = "a systemic failure: $reason"
+            this.failure = failure.javaClass.name
+            remedy = failure.remedy
+        }
 
         /** Records a failure of class [kind] at [now], a failed probe when [probing]. */
         fun failed(kind: FailureClass, probing: Boolean, now: Long) {
