@@ -213,7 +213,7 @@ fun onOrderSubmitted(
 
 9.x 服务在 Simba 或 `@Scheduled` 里运行的周期作业，如果是从到期的内容推导命令，就是 Saga 的一个 `@OnSchedule` 处理函数，按 cron 规则运行；要等每条命令的结果再发下一条的作业，留在 Wow 之外，通过 `CommandClient` 发送（[定时命令](../guide/scheduling)）。
 
-9.x 把已存储事件重新投递给某个处理函数的回填（`DomainEventCompensator`），不能移植成一个新名字的处理函数：Saga 或反应器无论声明怎样的 `start`，都会跳过从 9.x 导入的历史，而且没有任何提示（[启动 V10 并切换流量](./data#_8-start-v10-and-switch-traffic)）。把它移植成 Saga 的一个 `@OnSchedule` 作业，由它返回这些命令，再按需运行。作业通过 `context.queries.trusted().unbounded()` 读取快照或事件，因为其他列表和页都有上限；怎样覆盖每个租户、怎样运行，见[定时作业](#scheduled-jobs)。每次运行都用新的 ID 把命令再发一遍，作业自己的 cron 到期时也一样：所以要让目标对已经生效过的命令不做任何改变，给作业一个很少到期的 cron（`cron = "@yearly"`），并在之后的版本里移除这个作业。启用的作业会产生一次 9.x 没有对应形式的提交，因此会关闭用 `export` 退回的路（[回滚](./cutover#roll-back)）：等不再需要退回时再发布这个作业。填充读模型的回填就是投影，不需要这些：新的投影从开头读取导入的历史（[重建与重放](../operate/replay)）。
+9.x 把已存储事件重新投递给某个处理函数的回填（`DomainEventCompensator`），不能移植成一个新名字的处理函数：Saga 或反应器无论声明怎样的 `start`，都会跳过从 9.x 导入的历史，而且没有任何提示（[启动 V10 并切换流量](./data#_8-start-v10-and-switch-traffic)）。把它移植成 Saga 的一个 `@OnSchedule` 作业，由它返回这些命令，再按需运行。作业通过 `context.queries.trusted().unbounded()` 读取快照或事件，因为其他列表和页都有上限；怎样覆盖每个租户、怎样运行，见[定时作业](#scheduled-jobs)。每次运行都用新的 ID 把命令再发一遍，作业自己的 cron 到期时也一样：所以要让目标对已经生效过的命令不做任何改变，给作业一个很少到期的 cron（`cron = "@yearly"`），并在之后的版本里移除这个作业。启用的作业会产生一次 9.x 没有对应形式的提交，因此会关闭用 `export` 退回的路（[回退](./cutover#roll-back)）：等不再需要退回时再发布这个作业。填充读模型的回填就是投影，不需要这些：新的投影从开头读取导入的历史（[重建与重放](../operate/replay)）。
 
 ### 定时作业 {#scheduled-jobs}
 
