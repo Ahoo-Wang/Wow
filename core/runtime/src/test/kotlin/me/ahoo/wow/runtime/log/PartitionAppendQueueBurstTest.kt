@@ -158,9 +158,12 @@ class PartitionAppendQueueBurstTest {
     fun `high backlog should wake burst mergers up to catchUp with disjoint partitions and retire cleanly`(): Unit =
         runBlocking {
             val log = BurstHeldLog(InMemoryEventLog(PARTITIONS), catchUpAppendsInFlight = 6)
+            // One lane or merger runs at a time: a woken merger takes its share of what was handed, not of what is
+            // handed while it takes, which could be all of the flood.
             val queue = PartitionAppendQueue(
                 log,
                 AppendQueueOptions(maxBatch = 2, mergers = 2, mergeMax = 64, shareFloor = 2),
+                Dispatchers.Default.limitedParallelism(1),
             )
             val counts = queue.counts()
             try {
@@ -169,16 +172,20 @@ class PartitionAppendQueueBurstTest {
                     append(queue, refIn(partition))
                         .also { eventually(5.seconds) { log.inFlight.get() == partition + 1 } }
                 }
-                // Flood the remaining 14 partitions with 2 streams each (28 streams total): wakes burst up to 6.
-                val flood = (2 until PARTITIONS).flatMap { partition ->
-                    refsIn(partition, 2).map { ref -> append(queue, ref) }
+                // Flood the remaining 14 partitions with 2 streams each (28 streams total): wakes burst up to 6. Both are
+                // one aggregate's, so one group: groups of one stream can leave too few to wake the sixth (#10624).
+                val flood = (2 until PARTITIONS).map { partition ->
+                    val ref = refIn(partition)
+                    val pair = listOf(1, 2).map { Append.of(stream(ref, version = it)) }
+                    async(Dispatchers.Default) { queue.appendAll(pair) }
                 }
                 eventually(5.seconds) { log.inFlight.get() == 6 }
                 queue.activeMergerCount.assert().isEqualTo(6)
                 log.maxPerPartition.get().assert().isEqualTo(1)
 
                 log.releaseAll()
-                (held + flood).awaitAll().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+                (held.awaitAll() + flood.awaitAll().flatten())
+                    .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
 
                 // All burst mergers retire cleanly back to the steady count once the queue drains.
                 eventually(5.seconds) { queue.activeMergerCount == 2 }
@@ -346,20 +353,15 @@ class PartitionAppendQueueBurstTest {
     private fun CoroutineScope.append(queue: PartitionAppendQueue, ref: AggregateRef): Deferred<AppendOutcome> =
         async(Dispatchers.Default) { queue.append(stream(ref)) }
 
-    private fun refIn(partition: Int, from: Int = 0): AggregateRef = refsIn(partition, 1, from).single()
+    private fun refIn(partition: Int, from: Int = 0): AggregateRef = generateSequence(from) { it + 1 }
+        .map { type.ref("tenant", "account-$it") }
+        .first { Partitioner.partitionOf(it, PARTITIONS) == partition }
 
-    private fun refsIn(partition: Int, count: Int, from: Int = 0): List<AggregateRef> =
-        generateSequence(from) { it + 1 }
-            .map { type.ref("tenant", "account-$it") }
-            .filter { Partitioner.partitionOf(it, PARTITIONS) == partition }
-            .take(count)
-            .toList()
-
-    private fun stream(ref: AggregateRef) = EventStreamRecord(
+    private fun stream(ref: AggregateRef, version: Int = 1) = EventStreamRecord(
         ref = ref,
-        version = 1,
-        commandId = "command-${ref.id}",
-        requestId = ref.id,
+        version = version,
+        commandId = "command-${ref.id}-$version",
+        requestId = "${ref.id}-$version",
         commandType = "bank.Deposit",
         commitTime = 1L,
         events = listOf(EventRecord("bank.Deposited", 1, """{"amount":1}""")),
