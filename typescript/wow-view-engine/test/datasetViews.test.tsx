@@ -349,6 +349,25 @@ describe('DatasetWorkbench (D93)', () => {
     expect(screen.getByLabelText('Reading the datasets…')).toBeTruthy();
   });
 
+  it('names once a service two catalogs miss, and keeps it said when the next read fails', () => {
+    const missing = [0, 1].map(catalog => ({
+      kind: 'upstream' as const,
+      catalog,
+      upstream: 'ordering',
+    }));
+    const error = issue('dataset.read.failed', [], { reason: 'no catalog' });
+    render(
+      <DatasetWorkbench
+        engine={engineOf()}
+        datasets={datasetsState([ORDERS], { status: 'error', error, missing })}
+      />,
+    );
+    expect(screen.getAllByRole('alert').map(each => each.textContent)).toEqual([
+      'The datasets served could not be read: no catalog',
+      'Datasets may be missing here: ordering gave no listing.',
+    ]);
+  });
+
   it('says why the datasets could not be read, over what was read before', async () => {
     const error = issue('dataset.read.failed', [], { reason: 'no catalog' });
     const { rerender } = render(
