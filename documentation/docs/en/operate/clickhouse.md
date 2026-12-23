@@ -166,9 +166,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
     `note` Nullable(String) MATERIALIZED JSONExtract(state, 'note', 'Nullable(String)') COMMENT 'wow:8e528fd6dd433f30',
     `quantity` Int64 MATERIALIZED JSONExtract(state, 'quantity', 'Int64') COMMENT 'wow:de224aeb8bf7629c',
-    `total` Decimal(38, 2) MATERIALIZED toDecimal128OrZero(state_numbers['total'], 2) COMMENT 'wow:336ba53b0b5c800e',
-    `price` Decimal(38, 0) MATERIALIZED toDecimal128OrZero(state_numbers['price'], 0) COMMENT 'wow:f273feebcfeba26b',
-    `discount` Nullable(Decimal(38, 18)) MATERIALIZED toDecimal128OrNull(state_numbers['discount'], 18) COMMENT 'wow:f41862a517046c64',
+    `total` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['total'], 38) COMMENT 'wow:4911008890d2a307',
+    `price` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['price'], 38) COMMENT 'wow:a1b2e1adf56199e7',
+    `discount` Nullable(Decimal(76, 38)) MATERIALIZED toDecimal256OrNull(state_numbers['discount'], 38) COMMENT 'wow:a539c666b4fa2204',
     `rate` Float64 MATERIALIZED JSONExtract(state, 'rate', 'Float64') COMMENT 'wow:7bd9491e8e41a742',
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'
@@ -249,7 +249,7 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
 | `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape; empty for an aggregate that publishes no state |
-| `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
+| `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes, and in one of `_state_events` written before the column was added |
 | `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |
 
@@ -259,19 +259,24 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 
 - **`replacing_order`**, read from `version`, `access_as_of` and `access_is_stamp`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, a stamp's over the commit's own; of two stamps as of one version, the one inserted last. So attributes of an earlier version never replace newer ones, whatever order the inserts arrive in.
 - **an access column per access attribute**, `access_<name>`, read from `access`: the built-in `owner` and `space` first, `Nullable(String)`, then each the aggregate declares, `Nullable(String)`, `Nullable(Int64)` or `Nullable(Bool)` by the attribute's type, or `Array(String)`, `Array(Int64)` or `Array(Bool)` for a multiple one. A row without the attribute has `NULL`, or an empty array. A declared attribute is never named `owner` or `space`, so no two columns share a name. A dataset bound to the aggregate reads its access policy's restriction from these columns ([Datasets](../guide/datasets)).
-- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (a decimal from `state_numbers`), named and typed as below.
+- **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (an exact number from `state_numbers`), named and typed as below.
 
 **`_state_flat`** is a view of `_state FINAL`: `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted` and `access`, then the flat columns:
 
 | The property | Its column |
 | --- | --- |
 | `string`, an enum | `String` |
-| `integer` | `Int64` |
-| `number` with `x-wow-decimal` or `x-wow-money` | `Decimal(38, scale)`: the keyword's scale, else the currency's default fraction digits, else 18 |
-| any other `number` | `Float64` |
+| `integer` of `format` `int32` or `int64`: an `Int`, a `Long` | `Int64` |
+| any other `integer`: a `BigInteger`, a `ULong` | `Int256` |
+| `number` of `format` `decimal`: a `BigDecimal` | `Decimal(76, 38)` |
+| any other `number`: a `Double` | `Float64` |
 | `boolean` | `Bool` |
 
 A property that admits `null` is `Nullable`. In any other column, a property the state's JSON leaves out, as Jackson leaves out those of an unwrapped member that is `null`, reads as its type's empty value (`''`, `0`, `false`). The column follows the property's type, not how the schema spells it: a type written in place, a `$ref` to a shared definition such as an enumeration the module uses twice, a nullable reference and the properties of an unwrapped member (`@JsonUnwrapped`) all give the same columns. Objects, arrays and values of several types are not columns, nor is a union (`anyOf` or `oneOf` of more than one schema besides `null`), even when each of its schemas is of the same type; read them from `state` with ClickHouse's JSON functions.
+
+**An exact number is stored with its every digit, or its commit is not written.** The scale that `@QueryDecimal` or `@QueryMoney` declares is for display and sets no column. A decimal of more than 38 whole or 38 fraction digits does not fit its column, nor does an integer past 255 bits: ClickHouse would cut the one, wrap the other around or write 0, and say nothing. So the sink checks each itself and refuses the commit before it sends anything. The subscription parks that aggregate at once and goes on with the others. The reason of the parked entry names the property, `state property '<property>' does not fit its column`, and the node's log its commit and column too. Round such a value where the domain computes it, or hold it as a `String`, then skip the parked entry ([The Ops Service and Console](./ops-console)): a retry meets the same commit again. The warehouse then lacks the commits the entry held back, and shows the aggregate as it was before them until its next commit.
+
+**In SQL of your own, convert a decimal before you compute with it.** ClickHouse does not check the arithmetic of 256-bit decimals: a product or a quotient of two `Decimal(76, 38)` passes their digits and comes out as another number, without an error (`10.5 * 2` is `-2.158…`). Write `multiplyDecimal(a, b)` and `divideDecimal(a, b)`, or convert both to the digits you need, `toDecimal128(total, 4)`. Compare with a decimal, `total = toDecimal256('0.1', 38)`: `total = 0.1` compares doubles and is false. Sums, minima, maxima, additions, and a product with an integer are exact. A dataset's queries and the expressions of the analytics catalog need none of this: they compute with the double nearest each value.
 
 **A column's name** is its property's. It takes the prefix `state_` when the name is one of Wow's own, or would be without the `state_` it starts with:
 
@@ -308,16 +313,16 @@ The sink does not use ClickHouse's `async_insert`, and does not need it: it batc
 
 Every table and view the sink keeps says the format of the sink's tables in its comment, `wow-sink-format:1`. A table or view the sink expects is the sink's when it exists, has at least the columns above, each of its type, in any order, and says that format: other columns, an operator's own (stored, `MATERIALIZED` or `ALIAS`) or a later version's within the format, are no reason. Otherwise the sink refuses to write, naming each one and what is wrong with it (`<table> is not of format 1`, `<table> has no <column> <type>`, `<table> has <column> <type>, not <type>`). A table is the sink's only when it also keeps its rows as the sink's does: its engine (`ReplacingMergeTree`, with `replacing_order` for `_state`; a `Replicated…` or `Shared…` one is the same engine), its `ORDER BY` and its `PARTITION BY` (`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`), since a read with `FINAL` counts otherwise under another; a `Distributed` table is checked by the local table it names, on the node the sink reaches. A materialized view (`_state_mv`, `_events_mv`) is the sink's only when its engine is `MaterializedView`, its `TO` clause targets `_state` or `_events` (resolved to the local table when the table is `Distributed`), and its `SELECT` matches the sink's definition (`<view> is a View, where the Sink makes a MaterializedView`, `<view> writes to …, where the Sink writes to …`, `<view> selects (…), where the Sink selects (…)`). `auto` creates what is missing with the comment; of a table that exists, it adds only a column Wow adds within the format, with its default (`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`; in 10.0, `access_as_of` of `_state_events`), and the computed columns below, and `validate` names those statements. A table of another format, or one that lacks another column of the format or has one of another type, is refused under every mode and left as it is. The tables hold nothing the log does not: drop them, and a new generation of the sink fills them again ([Rebuild the warehouse](#rebuild-the-warehouse)). `none` checks nothing before a write, but no write loses a value without a word: every insert sets `input_format_skip_unknown_fields=0` and `input_format_json_ignore_unknown_keys_in_named_tuple=0`, so a field the table has no column for, or no element of its named tuple, refuses the insert, naming the field; the subscription retries it and parks the aggregate in the end. The parked entry's reason names ClickHouse's error code, `com.clickhouse.client.api.ServerException: clickhouse server error code 117`, never the field, since ClickHouse's message may go on to quote the row; the field is in the node's warning of the park, `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`, whose exception is ClickHouse's message. A column the sink does not write, an operator's own, takes its default.
 
-A `_state` a 10.0 pre-release created is a `ReplacingMergeTree(version)`, and ClickHouse cannot change a table's engine: the sink refuses to write it (`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`), and the datasets that read it stay as they were until it is rebuilt. Plan the rebuild with the upgrade: with every node of the earlier version stopped, drop the aggregate's `_state` and `_state_mv`, or all of its tables and views, and raise the sink's generation, which fills them again from the log ([Rebuild the warehouse](#rebuild-the-warehouse)). Until the replay has caught up, a dataset that reads `_state`, or whose rows an access policy restricts by it, answers fewer rows, never more. Under `ddl: validate`, and on a cluster, the sink creates nothing: with the nodes stopped, drop all of the aggregate's tables and views and create them from [the DDL](#the-columns-and-the-ddl). Under `ddl: none` the inserts are refused instead, since the table has no `access_as_of`.
+A `_state` a 10.0 pre-release created is a `ReplacingMergeTree(version)`, and ClickHouse cannot change a table's engine: the sink refuses to write it (`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`), and the datasets that read it stay as they were until it is rebuilt. Plan the rebuild with the upgrade: with every node of the earlier version stopped, drop the aggregate's `_state`, `_state_mv` and `_state_flat`, or all of its tables and views, and raise the sink's generation, which fills them again from the log ([Rebuild the warehouse](#rebuild-the-warehouse)). A flat view left in place keeps the types its columns had, and is refused. Until the replay has caught up, a dataset that reads `_state`, or whose rows an access policy restricts by it, answers fewer rows, never more. Under `ddl: validate`, and on a cluster, the sink creates nothing: with the nodes stopped, drop all of the aggregate's tables and views and create them from [the DDL](#the-columns-and-the-ddl). Under `ddl: none` the inserts are refused instead, since the table has no `access_as_of`.
 
 For every aggregate of a database at once, with the nodes stopped and before the first node of the new version starts, this writes the statements to run, the views first:
 
 ```sql
-SELECT concat('DROP ', if(engine = 'MaterializedView', 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
+SELECT concat('DROP ', if(endsWith(engine, 'View'), 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
 FROM system.tables
 WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
-  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv'))
-ORDER BY engine = 'MaterializedView' DESC, name
+  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv') OR endsWith(name, '__state_flat'))
+ORDER BY endsWith(engine, 'View') DESC, name
 FORMAT TSVRaw
 ```
 
@@ -351,7 +356,7 @@ The old tables cannot be kept by renaming them: a release candidate's `_state` i
 `_state` is the sink's when it has at least the computed columns a writer expects, each with its fingerprint. A computed column it does not expect, another writer's, is left as it is.
 
 - **A property or an access attribute added.** `auto` adds its column, `ALTER TABLE <db>.<ctx>__<agg>__state ADD COLUMN IF NOT EXISTS <column> <type> MATERIALIZED <expression> COMMENT 'wow:<fingerprint>' AFTER <the column before it>`, before the flat view selects it. This changes metadata only: a part written before is computed when it is read, until a merge rewrites it, which `_state`'s merges do as rows are written. To compute it in every part at once, run `ALTER TABLE <db>.<ctx>__<agg>__state MATERIALIZE COLUMN <column>`, a mutation, which is optional. With `validate`, the sink refuses to write and names the statements that add the columns. An older writer finds a column it does not compute, and writes on.
-- **A property's type changed** (a field that became nullable, a decimal of another scale, a string that became a number). The column is of another definition, and ClickHouse cannot change it without rewriting every row: the sink refuses to write, naming the column, its type and the one this version computes. A type change cannot roll: the older writers keep writing until they are replaced; then drop the tables and raise the sink's generation ([Rebuild the warehouse](#rebuild-the-warehouse)).
+- **A property's type changed** (a field that became nullable, a `Double` that became a `BigDecimal`, a string that became a number). The column is of another definition, and ClickHouse cannot change it without rewriting every row: the sink refuses to write, naming the column, its type and the one this version computes. A type change cannot roll: the older writers keep writing until they are replaced; then drop the tables and raise the sink's generation ([Rebuild the warehouse](#rebuild-the-warehouse)).
 - **A property removed.** Its column stays, and is still computed on every insert, until you drop it: `ALTER TABLE <db>.<ctx>__<agg>__state DROP COLUMN <column>`, once no writer computes it.
 - **An access attribute declared later** has its column at once, but a row keeps the attributes it was written with: an aggregate's newest row has no value of it until the access walk of the new version stamps it, once the last node of the earlier version has stopped ([Replay](./replay#access-attributes)), or until its next commit.
 
@@ -441,9 +446,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
     `note` Nullable(String) MATERIALIZED JSONExtract(state, 'note', 'Nullable(String)') COMMENT 'wow:8e528fd6dd433f30',
     `quantity` Int64 MATERIALIZED JSONExtract(state, 'quantity', 'Int64') COMMENT 'wow:de224aeb8bf7629c',
-    `total` Decimal(38, 2) MATERIALIZED toDecimal128OrZero(state_numbers['total'], 2) COMMENT 'wow:336ba53b0b5c800e',
-    `price` Decimal(38, 0) MATERIALIZED toDecimal128OrZero(state_numbers['price'], 0) COMMENT 'wow:f273feebcfeba26b',
-    `discount` Nullable(Decimal(38, 18)) MATERIALIZED toDecimal128OrNull(state_numbers['discount'], 18) COMMENT 'wow:f41862a517046c64',
+    `total` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['total'], 38) COMMENT 'wow:4911008890d2a307',
+    `price` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['price'], 38) COMMENT 'wow:a1b2e1adf56199e7',
+    `discount` Nullable(Decimal(76, 38)) MATERIALIZED toDecimal256OrNull(state_numbers['discount'], 38) COMMENT 'wow:a539c666b4fa2204',
     `rate` Float64 MATERIALIZED JSONExtract(state, 'rate', 'Float64') COMMENT 'wow:7bd9491e8e41a742',
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'

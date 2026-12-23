@@ -105,6 +105,18 @@ internal class TypedColumn(val column: ClickHouseColumn) {
             return precision to sized.groupValues[2].toInt()
         }
 
+    /** Whether the column is a `Decimal` of more than 38 digits, such as the Sink's flat column of an exact decimal. */
+    val wideDecimal: Boolean
+        get() = decimal?.let { (precision, _) -> precision > DECIMAL_PRECISION.getValue(DECIMAL128) } == true
+
+    /**
+     * [value], of this column's type, as the double nearest it, which every computed value reads. ClickHouse turns a
+     * [wideDecimal] into another: it divides one rounded double by another, and 0.1 of a `Decimal(76, 38)` is
+     * 0.09999999999999999. Such a one is read from its text, as the state's JSON is.
+     */
+    fun double(value: String): String =
+        if (wideDecimal) "JSONExtractFloat(toString($value))" else "toFloat64($value)"
+
     /** The type an operand of this column is bound as: its base type, except where the text form differs. */
     val parameterType: String
         get() = when (family) {
@@ -129,7 +141,8 @@ internal class TypedColumn(val column: ClickHouseColumn) {
         val ENUM_LABEL = Regex("""'((?:[^'\\]|\\.)*)'\s*=\s*-?\d+""")
         val DECIMAL_PS = Regex("""Decimal\((\d+),\s*(\d+)\)""")
         val DECIMAL_N = Regex("""Decimal(32|64|128|256)\((\d+)\)""")
-        val DECIMAL_PRECISION = mapOf(32 to 9, 64 to 18, 128 to 38, 256 to 76)
+        const val DECIMAL128 = 128
+        val DECIMAL_PRECISION = mapOf(32 to 9, 64 to 18, DECIMAL128 to 38, 256 to 76)
 
         fun familyOf(baseType: String): ClickHouseTypeFamily = when {
             baseType in STRING_TYPES || baseType.startsWith("FixedString(") -> ClickHouseTypeFamily.STRING

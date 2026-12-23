@@ -266,13 +266,13 @@ class ClickHouseSinkSchemaTest {
         before.assert().containsExactly(
             FlatColumn("owner", "String", "JSONExtractString(state, 'owner')"),
             FlatColumn("limit", "Int64", "JSONExtract(state, 'limit', 'Int64')"),
-            FlatColumn("balance", "Decimal(38, 2)", "toDecimal128OrZero(state_numbers['balance'], 2)"),
+            FlatColumn("balance", "Decimal(76, 38)", "toDecimal256OrZero(state_numbers['balance'], 38)"),
             FlatColumn("count", "Int64", "JSONExtract(state, 'count', 'Int64')"),
         )
         since.assert().containsExactly(
             FlatColumn("owner", "Nullable(String)", "JSONExtract(state, 'owner', 'Nullable(String)')"),
             FlatColumn("limit", "Nullable(Int64)", "JSONExtract(state, 'limit', 'Nullable(Int64)')"),
-            FlatColumn("balance", "Nullable(Decimal(38, 2))", "toDecimal128OrNull(state_numbers['balance'], 2)"),
+            FlatColumn("balance", "Nullable(Decimal(76, 38))", "toDecimal256OrNull(state_numbers['balance'], 38)"),
             FlatColumn("count", "Int64", "JSONExtract(state, 'count', 'Int64')"),
         )
         // A table an earlier release created holds the earlier columns: this release refuses it until an operator
@@ -285,7 +285,7 @@ class ClickHouseSinkSchemaTest {
         problem.assert().contains(
             "owner String (${created[0].computed}), which this version computes as Nullable(String)",
             "limit Int64 (${created[1].computed}), which this version computes as Nullable(Int64)",
-            "balance Decimal(38, 2) (${created[2].computed}), which this version computes as Nullable(Decimal(38, 2))",
+            "balance Decimal(76, 38) (${created[2].computed}), which this version computes as Nullable(Decimal(76, 38))",
             "cannot change a column's definition without rewriting every row",
         )
         problem.assert().doesNotContain("count")

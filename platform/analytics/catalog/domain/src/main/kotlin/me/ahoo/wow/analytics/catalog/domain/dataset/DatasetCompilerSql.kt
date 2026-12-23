@@ -18,6 +18,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 
 /** SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`) and pre-aggregated `rollup` subqueries. */
 internal object DatasetCompilerSql {
+    /** A `Decimal` of 39 to 76 digits. */
+    private val WIDE_DECIMAL = Regex("^(Nullable\\()?Decimal\\((39|[4-7]\\d),")
+
     fun unnestClause(unnest: BoundUnnest, dataset: BoundDataset): String {
         val parentExpr = if (unnest.parentAlias in dataset.unnestsByAlias) {
             DatasetCompiler.quote(unnest.parentAlias)
@@ -31,6 +34,21 @@ internal object DatasetCompilerSql {
             "JSONExtractArrayRaw($parentExpr, $args)"
         }
         return "LEFT ARRAY JOIN $extract AS ${DatasetCompiler.quote(unnest.alias)}"
+    }
+
+    /**
+     * Whether [ref] is a source's column of a `Decimal` of more than 38 digits, as a Wow table's of a `BigDecimal` is, or
+     * a rollup's key, total or edge of one.
+     */
+    fun wideDecimal(ref: DatasetExpression.Ref, dataset: BoundDataset): Boolean {
+        if (ref.alias in dataset.unnestsByAlias) return false
+        val rollup = dataset.rollupsByAlias[ref.alias]
+        val metric = rollup?.metricByName(ref.column)
+        if (metric?.function == DatasetRollupFunction.COUNT) return false
+        val column = if (rollup == null) ref else metric?.ref ?: rollup.keyByName(ref.column)?.ref ?: return false
+        val source = rollup?.source ?: dataset.sources.first { it.alias == ref.alias }
+        return column.path.isEmpty() &&
+            WIDE_DECIMAL.containsMatchIn(source.state.columns.first { it.name == column.column }.type)
     }
 
     fun rollupSource(

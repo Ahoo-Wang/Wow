@@ -73,6 +73,33 @@ class ManifestSchemaShapesTest {
     }
 
     @Test
+    fun `an integer of the bigint format should say it may be past a Long, whatever else is said of it`() {
+        runTest {
+            val big = mapOf("type" to "integer", "format" to "bigint")
+            val schema = schema(
+                mapOf(
+                    "plain" to big,
+                    "nullable" to big + ("type" to listOf("integer", "null")),
+                    "money" to big + (ManifestQueryKeywords.MONEY to mapOf("currency" to "USD")),
+                    "referred" to mapOf("\$ref" to "#/\$defs/Supply"),
+                    "part" to mapOf("description" to "A supply.", "allOf" to listOf(mapOf("\$ref" to "#/\$defs/Supply"))),
+                    "list" to mapOf("type" to "array", "items" to big),
+                    "long" to mapOf("type" to "integer", "format" to "int64"),
+                    "decimal" to mapOf("type" to "number", "format" to "decimal"),
+                ),
+                mapOf("Supply" to big),
+            )
+            listOf("plain", "nullable", "money", "referred", "part").forEach {
+                schema.value("state.$it").bigInteger.assert().describedAs(it).isTrue()
+            }
+            schema.value("state.list").items?.bigInteger.assert().isEqualTo(true)
+            listOf("long", "decimal").forEach {
+                schema.value("state.$it").bigInteger.assert().describedAs(it).isFalse()
+            }
+        }
+    }
+
+    @Test
     fun `sensitivity reaches each alternative of a union that is not all strings`() {
         runTest {
             val schema = schema(

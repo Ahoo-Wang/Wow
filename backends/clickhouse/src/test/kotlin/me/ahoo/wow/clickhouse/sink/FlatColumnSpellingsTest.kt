@@ -37,17 +37,17 @@ class FlatColumnSpellingsTest {
     private val scalars = linkedMapOf<String, Any?>(
         "status" to mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED")),
         "note" to mapOf("type" to listOf("string", "null")),
-        "count" to mapOf("type" to "integer"),
-        "total" to mapOf("type" to "number", "x-wow-decimal" to mapOf("scale" to 2)),
-        "price" to mapOf("type" to "number", "x-wow-money" to mapOf("currency" to "JPY")),
+        "count" to mapOf("type" to "integer", "format" to "int32"),
+        "total" to mapOf("type" to "number", "format" to "decimal", "x-wow-decimal" to mapOf("scale" to 2)),
+        "supply" to mapOf("type" to "integer", "format" to "bigint"),
         "rate" to mapOf("type" to "number"),
         "open" to mapOf("type" to "boolean"),
-        "version" to mapOf("type" to "integer"),
+        "version" to mapOf("type" to "integer", "format" to "int32"),
     )
 
     /** A write-only value of each type, and a sensitive one: what no column may hold without its mark. */
     private val protected = linkedMapOf<String, Any?>(
-        "pin" to mapOf("type" to "integer", "writeOnly" to true),
+        "pin" to mapOf("type" to "integer", "format" to "int32", "writeOnly" to true),
         "code" to mapOf("type" to "string", "writeOnly" to true),
         "version" to mapOf("type" to "integer", "writeOnly" to true),
         "phone" to mapOf(
@@ -128,7 +128,7 @@ class FlatColumnSpellingsTest {
         )
         columnsOf(manifest).assert().containsExactly(
             FlatColumn("status", "Nullable(String)", "JSONExtract(state, 'status', 'Nullable(String)')"),
-            FlatColumn("total", "Nullable(Decimal(38, 2))", "toDecimal128OrNull(state_numbers['total'], 2)"),
+            FlatColumn("total", "Nullable(Decimal(76, 38))", "toDecimal256OrNull(state_numbers['total'], 38)"),
             FlatColumn("pin", "Nullable(Int64)", "JSONExtract(state, 'pin', 'Nullable(Int64)')", writeOnly = true),
         )
         sourceOf(manifest, "shop__wallet__state_flat").assert().isEqualTo(mapOf("pin" to writeOnly("pin")))

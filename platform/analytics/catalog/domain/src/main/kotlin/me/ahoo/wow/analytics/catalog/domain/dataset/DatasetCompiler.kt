@@ -417,16 +417,16 @@ object DatasetCompiler {
         is DatasetExpression.Call -> call(expression, dataset)
 
         is DatasetExpression.Unary -> if (expression.operator == "NOT") {
-            "NOT (${expression(expression.operand, dataset)})"
+            "NOT (${operand(expression.operand, dataset)})"
         } else {
-            "-(${expression(expression.operand, dataset)})"
+            "-(${operand(expression.operand, dataset)})"
         }
 
         is DatasetExpression.Binary -> binary(expression, dataset)
 
         is DatasetExpression.In -> {
-            val operand = expression(expression.operand, dataset)
-            val values = expression.values.joinToString(", ") { expression(it, dataset) }
+            val operand = operand(expression.operand, dataset)
+            val values = expression.values.joinToString(", ") { operand(it, dataset) }
             if (expression.negated) {
                 keepingNull(expression.operand, "$operand NOT IN ($values)", dataset)
             } else {
@@ -434,11 +434,23 @@ object DatasetCompiler {
             }
         }
 
-        is DatasetExpression.Between -> "(${expression(expression.operand, dataset)} BETWEEN " +
-            "${expression(expression.lower, dataset)} AND ${expression(expression.upper, dataset)})"
+        is DatasetExpression.Between -> "(${operand(expression.operand, dataset)} BETWEEN " +
+            "${operand(expression.lower, dataset)} AND ${operand(expression.upper, dataset)})"
 
         is DatasetExpression.IsNull ->
             "${expression(expression.operand, dataset)} ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
+    }
+
+    /**
+     * [expression] as an operator or a function reads it: a decimal of more than 38 digits
+     * ([DatasetCompilerSql.wideDecimal]) as the double nearest it, as every value the query language computes is.
+     * ClickHouse itself multiplies and divides two such decimals past their 256 bits without an error (10.5 * 2 of
+     * `Decimal(76, 38)`s is -2.16), and turns one into another double than its nearest.
+     */
+    private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
+        val sql = expression(expression, dataset)
+        val wide = expression is DatasetExpression.Ref && DatasetCompilerSql.wideDecimal(expression, dataset)
+        return if (wide) "JSONExtractFloat(toString($sql))" else sql
     }
 
     private const val NULLABLE = "Nullable("
@@ -481,8 +493,8 @@ object DatasetCompiler {
     private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
         val operator = expression.operator
         nullComparison(operator, expression.left, expression.right, dataset)?.let { return it }
-        val left = expression(expression.left, dataset)
-        val right = expression(expression.right, dataset)
+        val left = operand(expression.left, dataset)
+        val right = operand(expression.right, dataset)
         val sql = "($left $operator $right)"
         return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
     }
@@ -554,7 +566,7 @@ object DatasetCompiler {
      */
     @OptIn(WowSpi::class)
     private fun call(call: DatasetExpression.Call, dataset: BoundDataset): String {
-        val arguments = call.arguments.map { expression(it, dataset) }
+        val arguments = call.arguments.map { operand(it, dataset) }
         if (call.function.endsWith(DatasetExpression.IGNORE_CASE)) {
             val pattern = CaseFolding.pattern((call.arguments[1] as DatasetExpression.Literal).text)
             val anchored = when (call.function.removeSuffix(DatasetExpression.IGNORE_CASE)) {

@@ -357,7 +357,7 @@ internal class ClickHouseFilterCompiler(
      * through a date difference.
      */
     fun expression(expression: AggregationExpression): String = when (expression) {
-        is AggregationExpression.Field -> "toFloat64(${column(expression.field)})"
+        is AggregationExpression.Field -> columnOf(expression.field).double(column(expression.field))
         is AggregationExpression.Constant -> expression.value.sqlLiteral()
         is AggregationExpression.Binary -> {
             val left = expression(expression.left)

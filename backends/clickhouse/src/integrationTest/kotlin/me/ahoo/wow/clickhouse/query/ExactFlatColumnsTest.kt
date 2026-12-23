@@ -1,0 +1,251 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.clickhouse.query
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
+import me.ahoo.wow.clickhouse.sink.ClientStatements
+import me.ahoo.wow.clickhouse.sink.ExactNumbers
+import me.ahoo.wow.clickhouse.sink.SinkFixtures
+import me.ahoo.wow.clickhouse.sink.StateSpellings
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.TestInstance
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+
+/**
+ * The exact numbers of a state, written by the Sink to a ClickHouse server and read through a dataset over its
+ * `_state_flat`: each is listed, compared and totalled with its every digit, as a snapshot query does, and computed
+ * with as the double nearest it, as every backend computes (#10400).
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class ExactFlatColumnsTest {
+    private val target = DatasetTarget(
+        QueryDataset.of(AggregateType("shop", "wallets")) {
+            tenant("tenant_id")
+            identity("aggregate_id")
+            storage(WowJson.mapper.createObjectNode().put("table", "$DATABASE.shop__wallet__state_flat"))
+            listOf("tenant_id", "aggregate_id").forEach { name ->
+                field(name) {
+                    types(QueryValueType.STRING)
+                    nullable(false)
+                }
+            }
+            DECIMALS.forEach { field(it) { types(QueryValueType.DECIMAL) } }
+            INTEGERS.forEach { field(it) { types(QueryValueType.INTEGER) } }
+        },
+        ClickHouseDatasetBindings(ClickHouseContainers.client),
+    )
+
+    /** One tenant for each number of the table: four wallets that hold it, or one where four would not fit a column. */
+    @BeforeAll
+    fun write(): Unit = runBlocking {
+        ClickHouseContainers.execute("DROP DATABASE IF EXISTS $DATABASE")
+        ClickHouseContainers.execute("CREATE DATABASE $DATABASE")
+        val sink = ClickHouseSinks(
+            ClientStatements(ClickHouseSinkIntegrationTest.client),
+            StateSpellings.inline(ExactNumbers.PROPERTIES),
+            ClickHouseSinkOptions(database = DATABASE),
+        ).sinkOf(StateSpellings.WALLET.context, StateSpellings.WALLET.name)
+        val records = ExactNumbers.HELD.flatMapIndexed { at, (property, number) ->
+            wallets("held-$at", List(copiesOf(number)) { """{"$property":$number}""" })
+        } + wallets("computed", COMPUTED.map { """{"amount":$it,"maybeAmount":$it,"rate":$it}""" }) +
+            wallets("partly", listOf("0.1", "null", "99.9").map { """{"maybeAmount":$it}""" })
+        sink.write(records)
+    }
+
+    private fun wallets(tenant: String, states: List<String>) = states.mapIndexed { at, state ->
+        SinkFixtures.recordOf(id = "w-$at", tenantId = tenant, state = state, type = StateSpellings.WALLET)
+    }
+
+    private fun copiesOf(number: String): Int = if (number.length > WIDE) 1 else 4
+
+    private suspend fun rows(filter: FilterExpression): List<ObjectNode> =
+        target.backend.list(QueryAdmission.Trusted.list(ListQuery(filter), target.schema())).toList()
+
+    private suspend fun metrics(tenant: String, vararg metrics: AggregationMetric): ObjectNode = target.backend.aggregate(
+        QueryAdmission.Trusted.aggregate(
+            AggregationQuery(filter = TenantIdFilter(tenant), metrics = metrics.toList()),
+            target.schema(),
+        ),
+    ).toList().single()
+
+    @TestFactory
+    fun `a dataset should list, compare and total an exact number with its every digit`(): List<DynamicTest> =
+        ExactNumbers.HELD.mapIndexed { at, (property, number, why) ->
+            DynamicTest.dynamicTest("$property, $why") {
+                runBlocking {
+                    val exact = BigDecimal(number)
+                    val copies = copiesOf(number)
+                    val operand: Any = if (property in INTEGERS) exact.toBigInteger() else exact
+                    // Its digits alone: the column's scale adds no zeros.
+                    rows(TenantIdFilter("held-$at")).map { it.path(property).asString() }.assert()
+                        .isEqualTo(List(copies) { plain(exact) })
+                    val field = AggregationExpression.Field(QueryField(property))
+                    val row = metrics(
+                        "held-$at",
+                        AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"),
+                        AggregationMetric.Numeric(AggregationFunction.MAX, field, "max"),
+                    )
+                    row.path("sum").asString().assert().isEqualTo(plain(exact * copies.toBigDecimal()))
+                    row.path("max").asString().assert().isEqualTo(plain(exact))
+                    // An operand of the 77 digits only an `Int256` holds is refused, never compared as another number.
+                    if (exact.precision() > MAX_OPERAND_DIGITS) return@runBlocking
+                    val equal = EqualFilter(QueryField(property), operand)
+                    rows(AndFilter(listOf(TenantIdFilter("held-$at"), equal))).size.assert().isEqualTo(copies)
+                }
+            }
+        }
+
+    private fun plain(number: BigDecimal): String = number.stripTrailingZeros().toPlainString()
+
+    @TestFactory
+    fun `a value computed from an exact number should be the one computed from its nearest double`(): List<DynamicTest> {
+        fun of(field: String, metric: (AggregationExpression) -> AggregationMetric) =
+            metric(AggregationExpression.Field(QueryField(field)))
+        fun numeric(function: AggregationFunction) = { input: AggregationExpression ->
+            AggregationMetric.Numeric(function, input, "value")
+        }
+        val tripled = { input: AggregationExpression ->
+            AggregationMetric.Numeric(
+                AggregationFunction.MAX,
+                AggregationExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    input,
+                    AggregationExpression.Constant(1.0),
+                ),
+                "value",
+            )
+        }
+        return mapOf(
+            "an expression" to tripled,
+            "a percentile" to { input -> AggregationMetric.Percentile(input, 50.0, "value") },
+            "a deviation" to numeric(AggregationFunction.STDDEV),
+            "a variance" to numeric(AggregationFunction.VARIANCE),
+        ).flatMap { (name, metric) ->
+            listOf("amount", "maybeAmount").map { property ->
+                DynamicTest.dynamicTest("$name of $property") {
+                    runBlocking {
+                        val double = metrics("computed", of("rate", metric)).path("value").doubleValue()
+                        metrics("computed", of(property, metric)).path("value").doubleValue().assert().isEqualTo(double)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a mean and a derived metric should divide the exact total`(): Unit = runBlocking {
+        listOf("amount", "maybeAmount").forEach { property ->
+            val field = AggregationExpression.Field(QueryField(property))
+            val row = metrics(
+                "computed",
+                AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean"),
+                AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"),
+                AggregationMetric.Numeric(AggregationFunction.MIN, field, "min"),
+                AggregationMetric.Count("count"),
+                AggregationMetric.Derived(
+                    "ratio",
+                    DerivedExpression.Binary(
+                        AggregationExpressionOperator.DIVIDE,
+                        DerivedExpression.MetricRef("sum"),
+                        DerivedExpression.MetricRef("count"),
+                    ),
+                ),
+                AggregationMetric.Derived("least", DerivedExpression.MetricRef("min")),
+            )
+            row.path("sum").asString().assert().isEqualTo("100.3")
+            listOf("mean", "ratio").forEach { row.path(it).doubleValue().assert().describedAs(it).isEqualTo(100.3 / 4) }
+            row.path("least").doubleValue().assert().isEqualTo(0.1)
+            // No rows have no mean, as before.
+            val none: JsonNode = metrics("nobody", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean"))
+            none.path("mean").isNull.assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `a mean should count the values it is of, not the records`(): Unit = runBlocking {
+        val field = QueryField("maybeAmount")
+        fun mean(alias: String, filter: FilterExpression = MatchAllFilter) = AggregationMetric.Numeric(
+            AggregationFunction.AVG,
+            AggregationExpression.Field(field),
+            alias,
+            filter,
+        )
+        val row = metrics("partly", mean("all"), mean("great", GreaterThanFilter(field, 1)))
+        row.path("all").doubleValue().assert().isEqualTo(50.0)
+        row.path("great").doubleValue().assert().isEqualTo(99.9)
+    }
+
+    @Test
+    fun `a filter on a computed value should compare its nearest double`(): Unit = runBlocking {
+        // 0.1 * 3 is 0.30000000000000004 in doubles, on every backend: more than 0.3.
+        listOf("amount", "maybeAmount", "rate").forEach { property ->
+            val tripled = AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QueryField(property)),
+                AggregationExpression.Constant(3.0),
+            )
+            val above = AndFilter(
+                listOf(TenantIdFilter("computed"), ExpressionFilter(tripled, ComparisonOperator.GT, 0.3)),
+            )
+            rows(above).size.assert().describedAs(property).isEqualTo(COMPUTED.size)
+        }
+    }
+
+    private companion object {
+        const val DATABASE = "wow_exact"
+        val DECIMALS = listOf("amount", "price", "ratio", "maybeAmount", "rate")
+        val INTEGERS = listOf("supply", "maybeSupply", "count")
+
+        const val MAX_OPERAND_DIGITS = 76
+
+        /** Digits of a number of which one row alone fits its column's sum. */
+        const val WIDE = 70
+
+        /** Numbers a `Decimal(76, 38)` turns into another double than their nearest: 0.1 into 0.09999999999999999. */
+        val COMPUTED = listOf("0.1", "0.1", "0.2", "99.9")
+    }
+}

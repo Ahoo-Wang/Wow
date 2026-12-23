@@ -35,11 +35,10 @@ private const val PREFIX_ITEMS = "prefixItems"
  * hold a sensitive one, which no mask path below it would reach), `anyOf`
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
  * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
- * `description`,
- * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
- * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
- * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property ([SensitiveSchemas.writeOnly]) is never answered nor published,
+ * `description`, `deprecated`, the `bigint` format as [QueryValueSchema.bigInteger], the `date`/`date-time` formats as
+ * [Temporal.Date], the `duration` format and the `time` format of a time with its offset as [UnorderedText] (the `time`
+ * of a `LocalTime`, named by `x-wow-class`, orders as its text), and the `x-wow-*` keywords ([ManifestQueryKeywords]). A
+ * `writeOnly` property ([SensitiveSchemas.writeOnly]) is never answered nor published,
  * sensitive or not (#7711): it is left out of the queries, and its object's declaration names it removed, so a masked
  * read and a writer's mask remove a stored value of it, by its name; a shape where that would not be decided
  * ([SensitiveSchemas.removals]) is refused. A property whose name is not a query path segment is left out of the
@@ -241,6 +240,7 @@ internal class ManifestSchemaReader(
                     DeclarationValue.Set(UnorderedText(format))
                 else -> DeclarationValue.Unset
             },
+            bigInteger = types == setOf(QueryValueType.INTEGER) && format == "bigint",
         )
     }
 

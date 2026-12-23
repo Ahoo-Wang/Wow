@@ -260,6 +260,59 @@ class DatasetViewIntegrationTest {
         rows[2].hasValue("paid_total").assert().isFalse()
     }
 
+    /** Two `Decimal(76, 38)`, as a Wow table holds an exact decimal: ClickHouse's own 10.5 * 2 is -2.16 (#10400). */
+    @Test
+    fun `a view should compute with wide decimals, a source's or a rollup's, and keep their digits`() {
+        execute(
+            "CREATE TABLE $DATABASE.prices (tenant String, id String, price Decimal(76, 38), rate Nullable(Decimal(76, 38))) " +
+                "ENGINE = MergeTree ORDER BY (tenant, id)",
+        )
+        execute("INSERT INTO $DATABASE.prices VALUES ('t1', 'p1', 10.5, 2), ('t1', 'p2', 0.1, NULL)")
+        val prices = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "prices")
+        val columns = listOf(
+            SourceColumn("tenant", "String"),
+            SourceColumn("id", "String"),
+            SourceColumn("price", "Decimal(76, 38)"),
+            SourceColumn("rate", "Nullable(Decimal(76, 38))"),
+        )
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("p", prices)),
+            subject = "p",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "sold",
+                    sourceId = prices,
+                    groupBy = listOf(DatasetRollupKey("tenant", "sold.tenant"), DatasetRollupKey("id", "sold.id")),
+                    metrics = listOf(DatasetRollupMetric("total", DatasetRollupFunction.SUM, "sold.price")),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "sold",
+                    kind = DatasetJoinKind.LEFT,
+                    on = listOf(DatasetJoinKey("p.tenant", "sold.tenant"), DatasetJoinKey("p.id", "sold.id")),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("price", from = "p.price"),
+                DatasetColumn("total", from = "sold.total"),
+                DatasetColumn("product", expression = "p.price * p.rate"),
+                DatasetColumn("quotient", expression = "sold.total / p.rate"),
+                DatasetColumn("tenth", expression = "p.price = 0.1"),
+            ),
+        )
+        val sources = mapOf(prices to analyst("prices", columns, tenant = "tenant"))
+        val compiled = DatasetCompiler.compile(definition, sources, "shop", "prices", 1)
+        val artifact = (compiled as DatasetCompilation.Compiled).artifact
+        execute(artifact.ddl)
+        val rows = client.queryAll("SELECT * FROM ${artifact.database}.${artifact.view} ORDER BY price DESC")
+        rows.map { it.getDouble("price") to it.getDouble("total") }.assert().containsExactly(10.5 to 10.5, 0.1 to 0.1)
+        rows[0].getDouble("product").assert().isEqualTo(21.0)
+        rows[0].getDouble("quotient").assert().isEqualTo(5.25)
+        rows[1].hasValue("product").assert().isFalse()
+        rows.map { it.getBoolean("tenth") }.assert().containsExactly(false, true)
+    }
+
     private fun prepareNestedJoinKeySources(): Map<String, SourceState> {
         execute(
             "CREATE TABLE $DATABASE.erp__po__state (aggregate_id String, tenant_id String, version UInt32, state String) " +

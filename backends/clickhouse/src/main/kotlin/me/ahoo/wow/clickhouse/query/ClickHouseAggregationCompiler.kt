@@ -258,7 +258,7 @@ internal class ClickHouseAggregationCompiler(
         val condition = metric.filter.takeUnless { it == MatchAllFilter }?.let(filters::compile)
         return when (metric) {
             is AggregationMetric.Count -> condition?.let { "countIf($it)" } ?: "count()"
-            is AggregationMetric.Numeric -> aggregate(metric.function.native(), metric.input(), condition)
+            is AggregationMetric.Numeric -> numeric(metric, condition)
             is AggregationMetric.DistinctCount -> {
                 val input = metric.expression.nativeInput()
                 condition?.let { "uniqExactIf($input, $it)" } ?: "uniqExact($input)"
@@ -273,6 +273,29 @@ internal class ClickHouseAggregationCompiler(
             is AggregationMetric.Derived -> throw QueryExecutionException(
                 "A derived metric is computed by the outer query."
             )
+        }
+    }
+
+    /** The [TypedColumn.wideDecimal] this aggregates, or null. */
+    private fun AggregationMetric.Numeric.wideDecimal(): TypedColumn? =
+        (expression as? AggregationExpression.Field)?.let { filters.columnOf(it.field) }?.takeIf { it.wideDecimal }
+
+    /**
+     * A Numeric [metric], as ClickHouse computes it; but of a column it does not turn into its nearest double
+     * ([TypedColumn.double]), AVG is the exact sum by the count of values, and STDDEV and VARIANCE are of each value's
+     * double.
+     */
+    private fun numeric(metric: AggregationMetric.Numeric, condition: String?): String {
+        val wide = metric.wideDecimal()
+        val function = metric.function
+        return when {
+            wide == null || function in EXACT_FUNCTIONS -> aggregate(function.native(), metric.input(), condition)
+            function == AggregationFunction.AVG -> {
+                val input = metric.input()
+                val values = condition?.let { "countIf(isNotNull($input) AND $it)" } ?: "count($input)"
+                "${wide.double(aggregate("sum", input, condition))} / $values"
+            }
+            else -> aggregate(function.native(), filters.expression(metric.expression), condition)
         }
     }
 
@@ -387,7 +410,8 @@ internal class ClickHouseAggregationCompiler(
             when (val metric = query.metrics[index]) {
                 // A derived metric has no inner column: its arithmetic is inlined.
                 is AggregationMetric.Derived -> derived(metric.expression)
-                else -> "toFloat64(${metricNames[index]})"
+                else -> (metric as? AggregationMetric.Numeric)?.takeIf { it.function in EXACT_FUNCTIONS }
+                    ?.wideDecimal()?.double(metricNames[index]) ?: "toFloat64(${metricNames[index]})"
             }
         }
         is DerivedExpression.Constant -> expression.value.sqlLiteral()

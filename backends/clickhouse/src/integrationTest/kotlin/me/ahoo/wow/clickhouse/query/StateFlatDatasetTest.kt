@@ -162,7 +162,7 @@ class StateFlatDatasetTest {
         ).toList()
         rows.map { it.get("aggregate_id").stringValue() }.assert().containsExactly("order-1", "order-3", "order-2")
         rows.map { it.get("total").decimalValue() }.assert()
-            .containsExactly(BigDecimal("99.90"), BigDecimal("5.55"), BigDecimal("0.10"))
+            .containsExactly(BigDecimal("99.9"), BigDecimal("5.55"), BigDecimal("0.1"))
         rows.first().get("version").longValue().assert().isEqualTo(2L)
         rows.first().propertyNames().assert().containsExactlyInAnyOrder("aggregate_id", "total", "version")
 
@@ -190,7 +190,7 @@ class StateFlatDatasetTest {
             ),
         ).toList()
         sums.map { it.get("tenant").stringValue() }.assert().containsExactly("tenant-1", "tenant-2")
-        sums.map { it.get("gmv").decimalValue() }.assert().containsExactly(BigDecimal("100.00"), BigDecimal("5.55"))
+        sums.map { it.get("gmv").decimalValue() }.assert().containsExactly(BigDecimal("100"), BigDecimal("5.55"))
     }
 
     @Test

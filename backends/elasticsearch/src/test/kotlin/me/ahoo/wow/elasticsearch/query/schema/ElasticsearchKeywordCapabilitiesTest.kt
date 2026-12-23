@@ -59,6 +59,33 @@ class ElasticsearchKeywordCapabilitiesTest {
     }
 
     @Test
+    fun `an integer that may be past a Long keeps its presence alone, whatever number field maps it`() {
+        // The index leaves 2^63 out of a `long` without an error (ignore_malformed): a range, a sort or a sum would miss
+        // its record, and a match by its value would find none.
+        val big = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER), bigInteger = true)
+        val logical = logical("supply" to big, "supplies" to QueryValueSchema(QueryValueKind.ARRAY, items = big))
+        listOf(
+            TypeMapping.of {
+                it.properties("supply") { p -> p.long_ { l -> l } }
+                    .properties("supplies") { p -> p.long_ { l -> l } }
+            },
+            TypeMapping.of {
+                it.properties("supply") { p -> p.unsignedLong { l -> l } }
+                    .properties("supplies") { p -> p.unsignedLong { l -> l } }
+            },
+        ).forEach { mapping ->
+            val schema = bind(logical, mapping)
+            listOf("supply", "supplies").forEach { field ->
+                schema.field(QueryField(field))!!.bindings.keys.assert().describedAs(field)
+                    .containsOnly(QueryCapability.PRESENCE)
+            }
+        }
+        // Nor before the first write, when the index maps nothing yet.
+        big.provesSomeKind(QueryCapability.RANGE).assert().isFalse()
+        scalar(QueryValueType.INTEGER).provesSomeKind(QueryCapability.RANGE).assert().isTrue()
+    }
+
+    @Test
     fun `unindexed keyword keeps doc value operations while literal and text require indexing`() {
         val schema =
             bind(

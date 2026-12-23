@@ -16,6 +16,8 @@ package me.ahoo.wow.clickhouse
 import com.clickhouse.client.api.ServerException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
+import me.ahoo.wow.clickhouse.sink.FlatColumn
+import me.ahoo.wow.clickhouse.sink.FlatColumnOverflowException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
@@ -63,6 +65,13 @@ class ClickHouseFailureDescriberTest {
         told(ClickHouseStreamException("Code: 159. DB::Exception: Timeout exceeded: alice@example.com")).assert()
             .isEqualTo("clickhouse server error code 159")
         told(ClickHouseStreamException("not a row: alice@example.com")).assert().isEqualTo("clickhouse server error")
+    }
+
+    @Test
+    fun `a number its flat column does not hold should be its property, when that is a name`() {
+        fun overflowOf(property: String) = FlatColumnOverflowException(FlatColumn(property, "Int256", "", property))
+        told(overflowOf("supply")).assert().isEqualTo("state property 'supply' does not fit its column")
+        told(overflowOf("供应量")).assert().isEqualTo("state property does not fit its column")
     }
 
     @Test

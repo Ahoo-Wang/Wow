@@ -194,6 +194,41 @@ class DatasetCompilerTest {
         }
     }
 
+    /** A Wow table's exact decimal is a `Decimal(76, 38)`, whose product and quotient ClickHouse overflows (#10400). */
+    @Test
+    fun `an expression should compute with the double of a wide decimal, and a column keep the decimal`() {
+        val prices = DatasetFixtures.analyst(
+            "prices",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("total", "Decimal(76, 38)"),
+                SourceColumn("rate", "Nullable(Decimal(76, 38))"),
+                SourceColumn("paid", "Decimal(38, 2)"),
+            ),
+            tenant = "tenant",
+        )
+        val total = "JSONExtractFloat(toString(`p`.`total`))"
+        val rate = "JSONExtractFloat(toString(`p`.`rate`))"
+        listOf(
+            "p.total * p.rate" to "($total * $rate)",
+            "-p.total / p.paid" to "(-($total) / `p`.`paid`)",
+            "round(p.total, 2)" to "round($total, 2)",
+            "p.rate = 0.1" to "($rate = 0.1)",
+            "p.rate != 0.1" to "(($rate != 0.1) OR isNull($rate))",
+            "p.total in (0.1, p.rate)" to "$total IN (0.1, $rate)",
+            "p.total between 0.1 and p.rate" to "($total BETWEEN 0.1 AND $rate)",
+            "p.rate is null" to "`p`.`rate` IS NULL",
+        ).forEach { (expression, sql) ->
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("p", "prices")),
+                subject = "p",
+                columns = listOf(DatasetColumn("total", from = "p.total"), DatasetColumn("v", expression = expression)),
+            )
+            DatasetCompiler.compile(bound(definition, mapOf("prices" to prices)), "shop", "prices", 1).ddl.assert()
+                .describedAs(expression).contains("    `p`.`total` AS `total`,\n    $sql AS `v`\n")
+        }
+    }
+
     @Test
     fun `a left join's values should keep their nulls under != and not in`() {
         val definition = DEFINITION.copy(filters = listOf("m.state.customer.name not in ('x')", "m.id != 'y'"))

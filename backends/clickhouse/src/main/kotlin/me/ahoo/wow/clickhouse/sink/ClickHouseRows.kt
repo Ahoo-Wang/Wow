@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
@@ -31,6 +32,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -54,7 +56,7 @@ import java.time.format.DateTimeFormatter
  * | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | the operator; empty and false when none |
  * | `events` | each event's `(name, revision, body)`, the body as JSON text; in the history only |
  * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
- * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads decimals from |
+ * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
  * | `access_as_of` | the version the access attributes are of ([StateEventRecord.accessVersion]); 0 when the record has none |
  * | `access_is_stamp` | false: a commit's row, not an access stamp's ([ClickHouseAccessStamps]); in `_state` only |
  *
@@ -187,32 +189,51 @@ internal object ClickHouseRows {
         generator.writeEndObject()
     }
 
-    /**
-     * Writes the exact text of each top-level number of [state] into `state_numbers`. When [state] carries its codec's
-     * JSON text ([PublishedState.stateText]), scans only top-level fields with a streaming parser (skipping nested
-     * objects and arrays) so wide states are never parsed into a full [JsonNode] tree.
-     */
+    /** Writes the exact text of each top-level number of [state] into `state_numbers`. */
     private fun writeStateNumbers(generator: JsonGenerator, state: PublishedState?) {
         generator.writeObjectPropertyStart("state_numbers")
-        if (state != null) {
-            val text = state.stateText
-            if (text != null) {
-                topLevelNumbersOf(text).forEach { (name, number) ->
-                    generator.writeStringProperty(name, number)
-                }
-            } else {
-                state.state.properties().forEach { (name, value) ->
-                    if (value.isNumber) {
-                        generator.writeStringProperty(name, value.decimalValue().toPlainString())
-                    }
-                }
-            }
+        state?.let(::numbersOf)?.forEach { (name, number) ->
+            generator.writeStringProperty(name, number.toPlainString())
         }
         generator.writeEndObject()
     }
 
-    private fun topLevelNumbersOf(text: String): Map<String, String> {
-        val numbers = LinkedHashMap<String, String>()
+    /**
+     * Each top-level number of [state], by its property. When [state] carries its codec's JSON text
+     * ([PublishedState.stateText]), scans only top-level fields with a streaming parser (skipping nested objects and
+     * arrays) so wide states are never parsed into a full [JsonNode] tree.
+     */
+    fun numbersOf(state: PublishedState): Map<String, BigDecimal> = state.stateText?.let(::topLevelNumbersOf)
+        ?: state.state.properties().filter { (_, value) -> value.isNumber }
+            .associate { (name, value) -> name to value.decimalValue() }
+
+    /**
+     * Refuses [records] for good when a number of a state is one its column of [columns] does not hold
+     * ([FlatColumn.holds]), naming the commit and the property: ClickHouse would write another number in its place, and
+     * say nothing. The subscription then writes each aggregate alone, and parks that one.
+     */
+    fun requireHeld(records: List<StateEventRecord>, columns: List<FlatColumn>) {
+        val bounded = columns.filter { it.bounded }.associateBy { it.property }
+        if (bounded.isEmpty()) {
+            return
+        }
+        records.forEach { record ->
+            val beyond = record.state?.let(::numbersOf).orEmpty().firstNotNullOfOrNull { (name, number) ->
+                bounded[name]?.takeUnless { it.holds(number) }
+            }
+            if (beyond != null) {
+                throw StorageRefusedException(
+                    "The commit ${record.id} is not written to ClickHouse: its state's ${beyond.property} does not fit " +
+                        "the column ${beyond.name} ${beyond.type}. A decimal has at most 38 whole and 38 fraction digits " +
+                        "there, and an integer 255 bits; no digit of a number is dropped to fit.",
+                    FlatColumnOverflowException(beyond),
+                )
+            }
+        }
+    }
+
+    private fun topLevelNumbersOf(text: String): Map<String, BigDecimal> {
+        val numbers = LinkedHashMap<String, BigDecimal>()
         STREAMING_FACTORY.createParser(ObjectReadContext.empty(), text).use { parser ->
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return emptyMap()
@@ -221,7 +242,7 @@ internal object ClickHouseRows {
                 val name = parser.currentName()
                 when (parser.nextToken()) {
                     JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT ->
-                        numbers[name] = parser.decimalValue.toPlainString()
+                        numbers[name] = parser.decimalValue
                     JsonToken.START_OBJECT, JsonToken.START_ARRAY -> {
                         numbers.remove(name)
                         parser.skipChildren()
