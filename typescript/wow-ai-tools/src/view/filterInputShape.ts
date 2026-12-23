@@ -86,7 +86,8 @@ export function lowerGroupOps(input: unknown): unknown {
 /**
  * Why a filter input cannot be read as one meaning, at any depth: a group
  * that gives its conditions more than one way (`conditions`, `children`,
- * `operands`), that also names a field, or whose `op` and `logic` differ.
+ * `operands`) or as no list, that also names a field, or whose `op` and
+ * `logic` differ.
  * `undefined` where none of these is found.
  */
 export function filterShapeRefusal(input: unknown): string | undefined {
@@ -97,6 +98,11 @@ export function filterShapeRefusal(input: unknown): string | undefined {
     const given = NESTS.filter(key => next[key] !== undefined);
     if (given.length > 1)
       return "Give a filter group's conditions one way: conditions, children or operands.";
+    const unlisted = given.find(
+      key => next[key] !== null && !Array.isArray(next[key]),
+    );
+    if (unlisted)
+      return `A filter group gives its "${unlisted}" as no list: write { op, ${unlisted}: [ ... ] }, one condition too. Nothing was changed.`;
     if (given.length === 1 && typeof next.field === 'string')
       return `A filter group cannot also name a field ("${next.field}"): put that condition among its ${given[0]}.`;
     if (

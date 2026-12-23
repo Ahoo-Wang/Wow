@@ -597,7 +597,11 @@ const REFUSED: readonly [string, unknown, string][] = [
   ],
   [
     'both ends of a range given to gte',
-    dsl.gte('createdAt', { from: '2026-09-17', to: '2026-09-20' } as never),
+    {
+      op: 'gte',
+      field: 'createdAt',
+      value: { from: '2026-09-17', to: '2026-09-20' },
+    },
     'between',
   ],
   [
@@ -916,6 +920,43 @@ describe('what the refusal of a time zone says to write instead', () => {
     const { out, asked } = await viewQuery('all', { filter });
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(asked?.filter).toEqual(expected);
+  });
+});
+
+describe('a group gives its conditions as a list', () => {
+  const VALUE = { field: 'status', operator: 'eq', value: 'PAID' };
+  const KEYS = [
+    ['children', VALUE],
+    ['operands', PAID],
+    ['conditions', VALUE],
+  ] as const;
+
+  for (const [name, ask] of TOOLS)
+    for (const [key, one] of KEYS) {
+      it.each<[string, unknown]>([
+        ['one condition', { [key]: one }],
+        ['one condition under an operator', { op: 'or', [key]: one }],
+        ['a text', { op: 'and', [key]: 'status = PAID' }],
+        [
+          'one condition, in a group inside it',
+          { op: 'and', children: [{ op: 'nor', [key]: one }] },
+        ],
+      ])(`${name} refuses ${key} given as %s`, async (_n, filter) => {
+        expectRefused(await ask('view', filter), key);
+      });
+    }
+
+  it.each([
+    [{ children: null }],
+    [{ operands: null }],
+    [{ children: [] }],
+    [{ operands: [] }],
+    [{ conditions: [] }],
+    [{ op: 'or', conditions: [] }],
+  ])('view_query reads %j as no condition', async filter => {
+    const { out, asked } = await viewQuery('all', { filter });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(asked?.filter).toEqual(dsl.matchAll());
   });
 });
 
