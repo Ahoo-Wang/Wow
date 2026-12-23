@@ -35,7 +35,6 @@ import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.RetryAdvice
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
