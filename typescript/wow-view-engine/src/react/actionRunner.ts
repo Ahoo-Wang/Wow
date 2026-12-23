@@ -221,13 +221,15 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * name, on the error or what caused it), a request the network dropped
  * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
  * client's `wow.command.unknown` (an answer lost after the head) — or the
- * answer says nothing of it: a 5xx without a Wow code, a gateway's own.
+ * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
+ * `http.<status>`, a peer's that the service passed on (#10539).
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
   if (failure.unreachable === true || status === 504) return true;
   if (code === 'wow.command.unknown') return true;
-  if (code === undefined && status >= 500) return true;
+  if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
+    return true;
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && typeof cause === 'object'; depth += 1) {
     if (cause === null) return false;

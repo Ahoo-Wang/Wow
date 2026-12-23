@@ -393,10 +393,25 @@ describe('an outcome nobody knows', () => {
       new Response('{"status":1,"message":"x"}', { status: 524 }),
       'unknown',
     ],
+    ...[500, 502].map((status): [string, Response, 'unknown'] => [
+      `a peer’s bare ${status} the service passed on (#10539)`,
+      new Response(
+        `{"status":${status},"code":"http.${status}","retry":"same-request"}`,
+        { status },
+      ),
+      'unknown',
+    ]),
     [
       'a failed command',
       new Response('{"status":500,"code":"wow.command.failed"}', {
         status: 500,
+      }),
+      'failed',
+    ],
+    [
+      'a service’s own code that only begins as a relayed one',
+      new Response('{"status":502,"code":"http.upstream-refused"}', {
+        status: 502,
       }),
       'failed',
     ],
