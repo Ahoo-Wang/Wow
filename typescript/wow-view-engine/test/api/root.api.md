@@ -534,6 +534,13 @@ export interface CachedDatasetEntry {
 }
 
 // @public
+export interface CachedDatasetList {
+    // (undocumented)
+    readonly datasets: readonly CachedDatasetEntry[];
+    readonly missing: readonly string[];
+}
+
+// @public
 export interface CalendarData {
     days: CalendarDay[];
     // (undocumented)
@@ -1157,7 +1164,7 @@ export type DashboardWidth = 'fixed' | 'full';
 
 // @public
 export interface DatasetCatalog {
-    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    list(options?: ReadOptions): Promise<DatasetDirectoryList>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
@@ -1171,12 +1178,20 @@ export interface DatasetDirectoryEntry {
     dataset: string;
     // (undocumented)
     description?: string;
+    path?: string;
     // (undocumented)
     tags?: readonly string[];
     // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
+}
+
+// @public
+export interface DatasetDirectoryList {
+    // (undocumented)
+    datasets: readonly DatasetDirectoryEntry[];
+    missing?: readonly string[];
 }
 
 // @public
@@ -1194,12 +1209,21 @@ export interface DatasetFieldSpec extends FieldSpec {
 }
 
 // @public
+export interface DatasetMissing {
+    catalog: number;
+    // (undocumented)
+    kind: 'upstream';
+    upstream: string;
+}
+
+// @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 export interface DatasetRefresh {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
+    missing: readonly DatasetMissing[];
 }
 
 // @public
@@ -2276,7 +2300,7 @@ export function listDatasetsCached(fetcher: HttpFetcherLike, options?: {
     tag?: string;
     signal?: AbortSignal;
     force?: boolean;
-}): Promise<readonly CachedDatasetEntry[]>;
+}): Promise<CachedDatasetList>;
 
 // @public
 export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {

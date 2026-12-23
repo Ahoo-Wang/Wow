@@ -391,7 +391,13 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         hint: 'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
       };
     }
-    const resolved = await resolveManageEffect(engine, entry, args, signal);
+    const resolved = await resolveManageEffect(
+      engine,
+      entry,
+      args,
+      signal,
+      deps.registry.getHostContext(),
+    );
     if (!resolved.ok) return resolved;
     return {
       ok: true,

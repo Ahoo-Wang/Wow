@@ -56,6 +56,14 @@ export interface SurfaceHostDatasetSummary {
   readonly description?: string;
 }
 
+/** The datasets a host serves, exposed through {@link SurfaceHostContextData}. */
+export interface SurfaceHostDatasetList {
+  /** The datasets served. */
+  readonly datasets: readonly SurfaceHostDatasetSummary[];
+  /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */
+  readonly missing?: readonly string[];
+}
+
 /** Host-level context attached to a {@link ViewSurfaceHost}. */
 export interface SurfaceHostContextData {
   /** Active view engine instance. */
@@ -65,7 +73,7 @@ export interface SurfaceHostContextData {
   /** Optional host text wording overrides. */
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Optional provider listing available host datasets. */
-  readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+  readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
 }
 
 /** Result of switching the active view inside a workbench. */

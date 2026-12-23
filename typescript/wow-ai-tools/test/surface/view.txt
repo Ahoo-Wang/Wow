@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-ai-tools/view — 80 names, from src/view.ts.
+# @ahoo-wang/wow-ai-tools/view — 81 names, from src/view.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AnalysisInspectOutput
@@ -27,6 +27,7 @@ type  FormSnapshot
 type  FormSubmitPolicy
 type  FormSubmitResult
 type  FormToolHandle
+type  HostDatasetList
 type  HostDatasetSummary
 type  ProjectViewOptions
 type  ProjectedAnalysisElement
