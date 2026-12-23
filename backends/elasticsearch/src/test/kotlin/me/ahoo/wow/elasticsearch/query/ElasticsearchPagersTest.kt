@@ -14,6 +14,9 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch.core.ClosePointInTimeRequest
 import co.elastic.clients.elasticsearch.core.ClosePointInTimeResponse
 import co.elastic.clients.elasticsearch.core.OpenPointInTimeRequest
@@ -23,25 +26,32 @@ import co.elastic.clients.elasticsearch.core.SearchResponse
 import co.elastic.clients.elasticsearch.core.search.Hit
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.count
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ListQuery
-import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
 import me.ahoo.wow.elasticsearch.query.aggregation.epochFactors
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.CursorPosition
+import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.json.WowJson
+import org.apache.hc.core5.http.ContentTooLongException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import kotlin.math.min
 
-/** The pagers refuse a batch or a keep-alive no search can run with, and a list's pages fit the client's buffer. */
+/** The pagers refuse a batch or a keep-alive no search can run with, and read an answer too large for memory in parts. */
 class ElasticsearchPagersTest {
     private val client = mockk<ElasticsearchAsyncClient>()
 
@@ -58,26 +68,13 @@ class ElasticsearchPagersTest {
         }
     }
 
-    @Test
-    fun `a list asks for whole documents in smaller pages than for documents without their payload`() {
-        val status = Projection(include = listOf(QueryField("state.status")))
-        listOf(Projection(), status, Projection(exclude = listOf(QueryField("tenantId")))).forEach { whole ->
-            sizes(whole, limit = null, stored = 1_200).assert().describedAs("$whole").containsExactly(500, 500, 500)
-            sizes(whole, limit = 501, stored = 1_200).assert().describedAs("$whole").containsExactly(500, 1)
-            sizes(whole, limit = 500, stored = 1_200).assert().describedAs("$whole").containsExactly(500)
-        }
-        listOf(
-            Projection(include = listOf(QueryField("tenantId"))),
-            Projection(exclude = listOf(QueryField("state"))),
-        ).forEach { slim ->
-            sizes(slim, limit = null, stored = 1_200).assert().describedAs("$slim").containsExactly(10_000)
-            sizes(slim, limit = 10_000, stored = 1_200).assert().describedAs("$slim").containsExactly(10_000)
-        }
-    }
-
-    /** The size of each search a list of [projection] and [limit] sends over [stored] matches, all of which it reads. */
-    private fun sizes(projection: Projection, limit: Int?, stored: Int): List<Int?> = runBlocking {
-        val requests = mutableListOf<SearchRequest>()
+    /** An index of hits of [weights], and a client that answers no search for more than [fits] together. */
+    private inner class Index(
+        private val weights: List<Int>,
+        private val fits: Int,
+        private val refusal: () -> Exception,
+    ) {
+        val sizes = mutableListOf<Int?>()
         val client = mockk<ElasticsearchAsyncClient> {
             every { openPointInTime(any<OpenPointInTimeRequest>()) } returns CompletableFuture.completedFuture(
                 OpenPointInTimeResponse.of { it.id("pit").shards { s -> s.total(1).successful(1).failed(0) } },
@@ -87,35 +84,120 @@ class ElasticsearchPagersTest {
             )
             every { search(any<SearchRequest>(), ObjectNode::class.java) } answers {
                 val request = firstArg<SearchRequest>()
-                val left = stored - requests.sumOf { checkNotNull(it.size()) }
-                requests += request
-                CompletableFuture.completedFuture(page(min(checkNotNull(request.size()), left)))
+                sizes += request.size()
+                val from = request.searchAfter().firstOrNull()?.let { it.longValue().toInt() + 1 } ?: 0
+                val hits = weights.indices.drop(from).take(checkNotNull(request.size()))
+                if (hits.sumOf(weights::get) > fits) {
+                    CompletableFuture.failedFuture(refusal())
+                } else {
+                    CompletableFuture.completedFuture(page(hits))
+                }
             }
         }
-        val documents = object : ElasticsearchQueryDocuments {
-            override val tieBreakers = listOf("aggregate_id")
-            override val payload = "state"
-            override fun record(source: ObjectNode): ObjectNode = source
+        val type = AggregateType("shop", "cart")
+        val backend = ElasticsearchQueryBackend(type, client, "index", documents, batchSize = 100)
+
+        fun list(limit: Int?): List<Int> = runBlocking {
+            backend.stream(QueryAdmission.Trusted.list(ListQuery(limit = limit), nativeSchema())).toList().numbers()
         }
-        val schema = nativeSchema(
-            fields = listOf("tenantId", "state", "state.status").associate { path ->
-                QueryField(path) to nativeBindings(QueryField(path))
-            },
-        )
-        val query = QueryAdmission.Trusted.list(ListQuery(projection = projection, limit = limit), schema)
-        ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
-            .stream(query).count().assert().isEqualTo(min(limit ?: stored, stored))
-        requests.map { it.size() }
+
+        fun page(window: PageWindow) = runBlocking {
+            val tenant = QueryField("tenantId")
+            val query = ListQuery(sort = listOf(Sort(tenant, Sort.Direction.ASC)))
+            val schema = nativeSchema(fields = mapOf(tenant to nativeBindings(tenant, QueryCapability.SORT)))
+            backend.page(QueryAdmission.Trusted.list(query, schema), window)
+        }
     }
 
-    private fun page(hits: Int): SearchResponse<ObjectNode> {
-        val source = WowJson.mapper.createObjectNode()
-        val hit = Hit.of<ObjectNode> { it.index("index").source(source).sort { sort -> sort.longValue(1) } }
-        return SearchResponse.of { response ->
-            response.took(0).timedOut(false)
-                .shards { it.total(1).successful(1).failed(0) }
-                .hits { it.hits(List(hits) { hit }) }
+    private val documents = object : ElasticsearchQueryDocuments {
+        override val tieBreakers = listOf("aggregate_id")
+        override val payload = "state"
+        override fun record(source: ObjectNode): ObjectNode = source
+    }
+
+    private fun List<ObjectNode>.numbers() = map { it.path("n").intValue() }
+
+    private fun page(hits: List<Int>): SearchResponse<ObjectNode> = SearchResponse.of { response ->
+        response.took(0).timedOut(false)
+            .shards { it.total(1).successful(1).failed(0) }
+            .hits {
+                it.hits(
+                    hits.map { n ->
+                        val source = WowJson.mapper.createObjectNode().put("n", n)
+                        Hit.of { hit -> hit.index("index").source(source).sort { sort -> sort.longValue(n.toLong()) } }
+                    },
+                )
+            }
+    }
+
+    /** The two refusals of an answer that does not fit in memory, as the client and Elasticsearch 9.5 give them. */
+    private val refusals: List<() -> Exception> = listOf(
+        { ContentTooLongException(TOO_LONG) },
+        {
+            ElasticsearchException(
+                "es/search",
+                ErrorResponse.of { response ->
+                    response.status(429).error { error ->
+                        error.type("search_phase_execution_exception").reason("all shards failed")
+                            .rootCause { it.type("circuit_breaking_exception").reason("[request] Data too large") }
+                    }
+                },
+            )
+        },
+    )
+
+    @Test
+    fun `a list whose answer does not fit in memory is asked for in tenths, and comes whole and in order`() {
+        refusals.forEach { refusal ->
+            // Each search is of the whole page until one does not fit; the rest keep the size that did.
+            val late = Index(List(100) { 1 } + List(25) { 9 }, fits = 100, refusal)
+            late.list(limit = null).assert().isEqualTo((0 until 125).toList())
+            late.sizes.assert().containsExactly(100, 100, 10, 10, 10)
+
+            val limited = Index(List(80) { 9 }, fits = 100, refusal)
+            limited.list(limit = 60).assert().isEqualTo((0 until 60).toList())
+            limited.sizes.assert().containsExactly(60, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6)
+
+            val heavy = Index(List(3) { 60 }, fits = 100, refusal)
+            heavy.list(limit = null).assert().isEqualTo((0 until 3).toList())
+            heavy.sizes.assert().containsExactly(100, 10, 1, 1, 1, 1)
         }
+        // One that fits is one search, whatever its limit.
+        val small = Index(List(80) { 1 }, fits = 100, refusals.first())
+        small.list(limit = 60).assert().hasSize(60)
+        small.list(limit = null).assert().hasSize(80)
+        small.sizes.assert().containsExactly(60, 100)
+    }
+
+    @Test
+    fun `a cursor page is asked for in tenths too, each row with its position`() {
+        refusals.forEach { refusal ->
+            val index = Index(List(80) { 9 }, fits = 100, refusal)
+            val after = CursorPosition(listOf(FieldValue.of(9L)))
+            val page = index.page(PageWindow.Keyset(after, limit = 25))
+            page.rows.numbers().assert().isEqualTo((10 until 35).toList())
+            checkNotNull(page.positions).map { (it.values.single() as FieldValue).longValue() }
+                .assert().isEqualTo((10L until 35L).toList())
+            index.sizes.assert().containsExactly(25, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1)
+        }
+    }
+
+    @Test
+    fun `an answer that cannot be split fails naming the limit, and not as an outage`() {
+        val index = Index(List(3) { 101 }, fits = 100, refusals.first())
+        listOf(
+            { index.list(limit = null) },
+            { index.list(limit = 1) },
+            { index.page(PageWindow.Keyset(after = null, limit = 1)) },
+            // Its rows and its total are of one moment, so it is one search.
+            { index.page(PageWindow.Offset(0, 3, withTotal = true)) },
+        ).forEach { read ->
+            val failure = assertThrows<QueryExecutionException> { read() }
+            failure.errorCode.assert().isEqualTo(QueryErrors.FAILED)
+            failure.message.assert().contains(TOO_LONG)
+        }
+        // The cluster's own refusal may be other requests' doing: a retry may pass.
+        assertThrows<StorageBusyException> { Index(List(3) { 101 }, fits = 100, refusals.last()).list(limit = null) }
     }
 
     @Test
@@ -131,5 +213,9 @@ class ElasticsearchPagersTest {
     fun `a keep-alive is written in minutes when it is whole minutes`() {
         ElasticsearchPointInTime(client, "index", Duration.ofMinutes(2)).keepAliveValue.assert().isEqualTo("2m")
         ElasticsearchPointInTime(client, "index", Duration.ofMillis(1500)).keepAliveValue.assert().isEqualTo("1500ms")
+    }
+
+    private companion object {
+        const val TOO_LONG = "entity content is too long [104867393] for the configured buffer limit [104857600]"
     }
 }

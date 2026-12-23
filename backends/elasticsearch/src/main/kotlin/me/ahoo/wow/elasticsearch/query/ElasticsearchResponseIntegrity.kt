@@ -20,6 +20,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.ResponseBody
 import kotlinx.coroutines.future.await
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.spi.StorageTimeoutException
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -53,13 +54,17 @@ internal fun isQueryTimeout(failure: Throwable): Boolean =
 
 /**
  * Awaits a query request to Elasticsearch: maps transport-level timeouts and timeout HTTP statuses under [timeout] to
- * [StorageTimeoutException], and all other transient/store failures through [ElasticsearchFailures.translate].
+ * [StorageTimeoutException], an answer longer than the client holds to a failure that names the limit, since no retry
+ * gets past it, and all other transient/store failures through [ElasticsearchFailures.translate].
  */
 internal suspend fun <T> CompletableFuture<T>.awaitElasticsearchQuery(timeout: Duration?): T = try {
     await()
 } catch (failure: ElasticsearchException) {
     throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
 } catch (failure: IOException) {
+    ElasticsearchFailures.tooLarge(failure)?.let {
+        throw QueryExecutionException("Elasticsearch's answer to the query is too large to read: ${it.message}.", it)
+    }
     throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
 } catch (failure: TimeoutException) {
     throw StorageTimeoutException(timeout ?: Duration.ZERO, failure)

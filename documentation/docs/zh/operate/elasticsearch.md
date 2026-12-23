@@ -98,9 +98,12 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 `query.snapshot.store` 指向 Elasticsearch 存储的聚合，它的快照查询就从那里提供，使用与任何后端相同的[查询语言](../reference/query-language)和能力描述符。存储的查询在它的查询舱壁下运行：`wow.stores.<name>.query.max-concurrent`，默认为写连接池每个路由连接数的四分之一，至少为 2；有 `query-client` 时则是它的整个连接池。超出的查询会短暂等待，然后以 429 `wow.query.busy` 回答。
 
-**投影省下什么。** 记录里的数字按写入时的样子读回，小数位数也不变。Elasticsearch 只给出文档的一部分时，会把其中的小数变成双精度，所以投影只要保留状态的任何字段，查询就从它那里读取完整的快照，再由节点裁剪：一页 100 份、每份 8 KB 的快照，在这条连接上约为 860 KB，无论显示的字段多么少。只含状态以外字段的投影（例如 `aggregateId` 和 `version`）把状态留在 Elasticsearch 里，同样一页约 10 KB。`events` 查询对提交的事件也是如此。
+**投影省下什么。** 快照里的数字按写入时的样子读回，小数位数也不变。Elasticsearch 只给出文档的一部分时，会把其中的小数变成双精度，所以投影只要保留状态的任何字段，查询就从它那里读取完整的快照，再由节点裁剪：一页 100 份、每份 8 KB 的快照，在这条连接上约为 860 KB，无论显示的字段多么少。只含状态以外字段的投影（例如 `aggregateId` 和 `version`）把状态留在 Elasticsearch 里，同样一页约 10 KB。`events` 查询对提交的事件也是如此。提交里的数字按提交时的样子读回，直到它的访问属性被重新盖章：那时 Elasticsearch 会重写整个文档，其中的小数变成双精度（[#10647](https://github.com/Ahoo-Wang/Wow/issues/10647)）。
 
-列表读取完整的快照时，每个请求至多 500 份，因为客户端把每个应答都放在内存里，且不接受超过 100 MiB 的应答。平均超过约 200 KB 的快照，500 份就会超出，列表以 `wow.storage.unavailable` 失败，重试多少次都一样：改用 `size` 更小的 `cursor` 读取。
+**内存放不下的应答。** 客户端把每个应答都放在内存里，不接受超过 100 MiB 的应答，约合 10,000 份 10 KB 的快照；Elasticsearch 也会拒绝它自己的内存放不下的检索（它的熔断器）。列表每个请求至多要 10,000 条记录。放不下时，它改要其中的十分之一再问一次，最少到一条，之后一直用这个大小，所以快照再大，列表也能完整返回。`cursor` 的一页和可续读的流也是如此。
+
+- **`paged` 查询是一个请求**，它的行和总数属于同一时刻。每份快照约 1 MB 起，100 条的一页就超出上限；约 100 KB 起，1,000 条的一页也是，无论它显示的状态字段多么少。它以 `wow.query.failed` 失败，消息写明上限；拒绝的是 Elasticsearch 时则为 `wow.storage.unavailable`；重试的结果相同。改用更小的 `size`，或用 `cursor` 读取。
+- **堆不比第一个请求大多少的 Elasticsearch 节点**，可能连之后更小的请求也拒绝。列表这时以 `wow.storage.unavailable` 失败：给节点更大的堆，或用 `size` 较小的 `cursor` 读取。
 
 忽略大小写的 `contains`、`starts-with` 或 `ends-with` 以 `regexp` 发送，`value` 的每个字母成为与它折叠在一起的所有字符组成的字符类（`äR` 即 `[Ää][Rr]`），因为 Elasticsearch 自己的 `case_insensitive` 只折叠 ASCII 字母。它与每个后端的比较方式相同，都按 Unicode 的简单大小写折叠（[查询语言](../reference/query-language#strings)）。它的模式最多 1,000 个字符，即 Elasticsearch 默认的 `index.max_regex_length`，约合 `value` 的 250 个字母：更长的 `value` 在发出任何请求之前就被回答 `storage-unsupported`。调高索引设置不会调高这个上限。
 
