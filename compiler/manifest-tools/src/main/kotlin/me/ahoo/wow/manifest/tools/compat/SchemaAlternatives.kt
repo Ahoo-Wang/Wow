@@ -105,14 +105,14 @@ internal fun Comparison.compareAlternatives(
         }
         return
     }
+    val now by lazy { sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives) }
     // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
     val matched = mutableMapOf<Int, Boolean>()
     oldAlternatives.forEachIndexed { index, alternative ->
         val attempts = newAlternatives.mapIndexed { at, candidate ->
             attempt("$path.$keyword[$at]", alternative, candidate)
         }
-        // With the current one still written as it was, whose class may have gained fields.
-        val own = attempts.getOrNull(newAlternatives.indexOf(alternative))
+        val own = rewriteRevision?.let { attempts.getOrNull(now[index]) }
         val match = matching(attempts, own)
         if (match == null) {
             // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
@@ -137,9 +137,30 @@ internal fun Comparison.compareAlternatives(
 }
 
 /**
+ * Where each of [oldAlternatives], [old]'s, stands in [newAlternatives], [new]'s, whatever fields its class gained and
+ * lost, -1 for nowhere: at the one of its type id ([TombstoneAlternatives.paired]), since the fields of a subtype its
+ * union alone holds are written within the alternative and change its text, else at the one written as it was, which
+ * refers to its class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares.
+ */
+private fun Comparison.sameSubtypes(
+    keyword: String,
+    old: Map<String, Any?>,
+    oldAlternatives: List<*>,
+    new: Map<String, Any?>,
+    newAlternatives: List<*>,
+): List<Int> {
+    val (before, after) = TombstoneAlternatives.paired(old, schemas.baselineDefs, new, schemas.currentDefs)
+    return oldAlternatives.mapIndexed { index, alternative ->
+        val typeId = before.firstOrNull { it.at == "$keyword[$index]" }?.key
+        val at = after.firstOrNull { it.key == typeId }?.at
+        newAlternatives.indices.firstOrNull { "$keyword[$it]" == at } ?: newAlternatives.indexOf(alternative)
+    }
+}
+
+/**
  * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
  * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
- * `number`, which accepts it too, #6880), else its [own], still written as it was, when its class breaks only by fields
+ * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
  * that the stored snapshots stay without ([snapshotsStay]): each is named, breaking as it is, rather than the
  * alternative reported as no longer accepted (#10332). Null for none.
  */

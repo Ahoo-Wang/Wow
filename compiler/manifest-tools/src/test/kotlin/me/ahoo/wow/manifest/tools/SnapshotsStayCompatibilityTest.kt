@@ -163,7 +163,13 @@ class SnapshotsStayCompatibilityTest {
         JsonSubTypes.Type(Payment.Transfer::class, name = "transfer"),
     )
     sealed interface Payment {
-        data class Card(val price: Price?) : Payment
+        /** Held by its union alone, so the build writes its fields within the union, not in a definition of its own. */
+        data class Card(
+            val price: Price?,
+            val note: String?,
+            val urgent: Boolean = false,
+            val opened: Boolean,
+        ) : Payment
 
         data class Transfer(val account: String) : Payment
     }
@@ -175,6 +181,17 @@ class SnapshotsStayCompatibilityTest {
         var payment: Payment = Payment.Transfer("a")
     }
 
+    /** A state that holds the union twice, once with `null` beside its subtypes. */
+    class RefundedState {
+        var payment: Payment = Payment.Transfer("a")
+        var refund: Payment? = null
+    }
+
+    private val card = Payment.Card::class.java
+
+    /** Where [RefundedState] holds a [card]. */
+    private val refunded = listOf("payment.anyOf[0]", "refund.anyOf[1]")
+
     /** A service whose cart has the state [type], its schema as the build writes it. */
     private fun generated(type: Class<*>): Manifest {
         val written = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type))
@@ -182,18 +199,24 @@ class SnapshotsStayCompatibilityTest {
             .def("shop.CartState", SchemaIntrospectorFixtures.defOf(written, type))
     }
 
-    /** This service before [type] had [property]. */
+    /** This service with no [property] in [type], wherever the build writes [type]: in a definition or where it is held. */
     private fun Manifest.without(type: Class<*>, property: String): Manifest {
-        val def = SchemaIntrospectorFixtures.defOf(this, type)
-
-        @Suppress("UNCHECKED_CAST")
-        val properties = def.getValue("properties") as Map<String, Any?>
-        properties.keys.assert().contains(property)
-        val before = def + mapOf(
-            "properties" to properties - property,
-            "required" to (def["required"] as? List<*>).orEmpty() - property,
-        )
-        return copyWith(defs = defs.mapValues { (_, schema) -> if (schema == def) before else schema })
+        fun written(schema: Any?): Any? = when (schema) {
+            is List<*> -> schema.map(::written)
+            is Map<*, *> -> {
+                val properties = (schema["properties"] as? Map<*, *>).orEmpty()
+                if (schema["x-wow-class"] == type.name && property in properties) {
+                    val required = (schema["required"] as? List<*>).orEmpty() - property
+                    schema + mapOf("properties" to properties - property, "required" to required)
+                } else {
+                    schema.mapValues { written(it.value) }
+                }
+            }
+            else -> schema
+        }
+        val without = defs.mapValues { written(it.value) }
+        without.assert().isNotEqualTo(defs)
+        return copyWith(defs = without)
     }
 
     @TestFactory
@@ -206,6 +229,24 @@ class SnapshotsStayCompatibilityTest {
             Triple(ConstructorState::class.java, ConstructorState::class.java to "opened", listOf(breaks("opened"))),
             Triple(HoldingState::class.java, Price::class.java to "rounded", held.map { stays("$it.rounded") }),
             Triple(HoldingState::class.java, Price::class.java to "currency", held.map { breaks("$it.currency") }),
+            Triple(HoldingState::class.java, card to "opened", listOf(breaks("payment.anyOf[0].opened"))),
+            Triple(RefundedState::class.java, card to "opened", refunded.map { breaks("$it.opened") }),
+            // The other forms of a type id, and a type of one subtype beside null.
+            Triple(
+                GrowArrayTwoHolder::class.java,
+                GrowArrayTwo.Card::class.java to "number",
+                listOf(breaks("payment.anyOf[1][1].number")),
+            ),
+            Triple(
+                GrowObjectTwoHolder::class.java,
+                GrowObjectTwo.Card::class.java to "number",
+                listOf(breaks("payment.anyOf[1].card.number")),
+            ),
+            Triple(
+                GrowNullableOneHolder::class.java,
+                GrowPropertyOne.Card::class.java to "number",
+                listOf(breaks("payment.anyOf[1].number")),
+            ),
         ).map { (state, added, expected) ->
             val (type, property) = added
             dynamicTest("${type.simpleName}.$property of ${state.simpleName}") {
@@ -221,23 +262,38 @@ class SnapshotsStayCompatibilityTest {
         val union = "paid" to mapOf("anyOf" to listOf(mapOf("\$ref" to "#/\$defs/shop.Card"), STRING))
         fun paidBy(card: Map<String, Any?>): Manifest = service(union).def("shop.Card", card)
         val before = paidBy(schema("price" to INTEGER, "note" to nullable))
+        val retyped = schema("price" to STRING, "note" to nullable, "opened" to urgent, required = listOf("opened"))
+
+        // [state] before and after its card loses a field and gains another.
+        fun changed(state: Class<*>): Pair<Manifest, Manifest> =
+            generated(state).let { it.without(card, "urgent") to it.without(card, "note") }
         return listOf(
             Triple(
                 "a field removed",
-                schema("price" to INTEGER, "urgent" to urgent),
-                stays("paid.anyOf[0].urgent"),
+                before to paidBy(schema("price" to INTEGER, "urgent" to urgent)),
+                mapOf("paid.anyOf[0]" to stays("paid.anyOf[0].urgent")),
             ),
             Triple(
                 "a field retyped",
-                schema("price" to STRING, "note" to nullable, "opened" to urgent, required = listOf("opened")),
-                breaks("paid.anyOf[0].opened"),
+                before to paidBy(retyped),
+                mapOf("paid.anyOf[0]" to breaks("paid.anyOf[0].opened")),
             ),
-        ).map { (name, after, named) ->
+            Triple(
+                "a field removed of a subtype written within its union",
+                changed(HoldingState::class.java),
+                mapOf("payment.anyOf[0]" to stays("payment.anyOf[0].urgent")),
+            ),
+            Triple(
+                "a field removed of a subtype written within a union held twice",
+                changed(RefundedState::class.java),
+                refunded.associateWith { stays("$it.urgent") },
+            ),
+        ).map { (name, sides, named) ->
             dynamicTest(name) {
-                changesOfState(before, paidBy(after)).assert().containsExactlyInAnyOrder(
-                    refused("paid.anyOf[0]"),
-                    named,
-                    "ADDITIVE $CART.state.paid.anyOf[0]: alternative added",
+                changesOfState(sides.first, sides.second).assert().containsExactlyInAnyOrderElementsOf(
+                    named.flatMap { (subtype, line) ->
+                        listOf(refused(subtype), line, "ADDITIVE $CART.state.$subtype: alternative added")
+                    },
                 )
             }
         }

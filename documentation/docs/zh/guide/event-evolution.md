@@ -131,7 +131,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 快照按状态被序列化时的样子保存它。当存储的快照不再能读成状态，或者不再包含状态现在要推出的东西（某个演化函数的含义变了、字段被重命名或改了类型、历史必须计算出的新字段）时，提高 `@AggregateRoot(stateRevision = n)`。服务随后在后台原地从日志重建存储的快照。
 
-给状态增加一个可选字段，不提高修订号服务也能运行，但存储的快照保持原样，直到各自的聚合再次提交。在那之前，无论加的是什么字段，这样的聚合每次未命中缓存的加载都从版本 1 重放它的日志，而对其历史状态的读取是[有上限的](./reading-state#replaying-is-bounded)：历史很长的类型也要提高修订号。查询在那些快照里把这个字段当作 null。对还没有人设置过的可空字段，这是对的；对从不为空的字段（`val urgent: Boolean = false`）和计算属性，这是错的：查询 `urgent = false` 会漏掉快照里没有这个字段的每个聚合。`checkWowManifest` 的报告会指出每个这样的字段，以及能让快照重写的状态修订号；`updateWowManifestBaseline` 记录这项改变时会就它告警。在类体中声明的（`var urgent: Boolean = false`）或由没有默认值的构造参数声明的从不为空的字段不是可选的，而是必填的：报告同样会为它指出修订号，并且无论修订号如何都把这项改变视为[破坏性的](./manifest#the-compatibility-check)。这两个任务都看不出本应有值的可空字段：默认值不是 null 的（`val level: Int? = 0`），或者历史必须计算出的。这样的字段要由你自己提高修订号。
+给状态增加一个可选字段，不提高修订号服务也能运行，但存储的快照保持原样，直到各自的聚合再次提交。在那之前，这样的聚合每次未命中缓存的加载都从版本 1 重放它的日志，可空字段也一样，而对其历史状态的读取是[有上限的](./reading-state#replaying-is-bounded)：历史很长的类型也要提高修订号。查询在那些快照里把这个字段当作 null。对还没有人设置过的可空字段，这是对的；对从不为空的字段（`val urgent: Boolean = false`）和计算属性，这是错的：查询 `urgent = false` 会漏掉快照里没有这个字段的每个聚合。`checkWowManifest` 的报告会指出每个这样的字段，以及能让快照重写的状态修订号；`updateWowManifestBaseline` 记录这项改变时会就它告警。在类体中声明的（`var urgent: Boolean = false`）或由没有默认值的构造参数声明的从不为空的字段不是可选的，而是必填的：报告同样会为它指出修订号，并且无论修订号如何都把这项改变视为[破坏性的](./manifest#the-compatibility-check)。这两个任务都看不出本应有值的可空字段：默认值不是 null 的（`val level: Int? = 0`），或者历史必须计算出的。这样的字段要由你自己提高修订号。
 
 ## 对端也看得到 {#peers-see-it-too}
 
