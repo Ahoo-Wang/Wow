@@ -391,6 +391,7 @@ export class WowProblemError extends Error {
     readonly result?: RefusedResult;
     readonly retry: RetryAdvice;
     readonly retryAfterMs?: number;
+    get serviceCode(): string | undefined;
     readonly status: number;
     // (undocumented)
     readonly violations: readonly Violation[];

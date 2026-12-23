@@ -168,7 +168,7 @@ export class DatasetClient {
    * ({@link QueryModelClient.describe}), and reads the descriptor first when
    * a read comes before any. A read whose descriptor cannot be read fails
    * with that answer, rather than read the rows rounded; where nothing
-   * serves the descriptor (a 404 or 405 that names no error code), it reads as
+   * serves the descriptor (a 404 or 405 without a code of Wow's), it reads as
    * earlier versions did, an integer past 2^53 and a decimal past a double
    * rounded. `textNumbers`
    * given, the client reads with those alone, and `{}` reads every number as
@@ -314,15 +314,16 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 
 /**
  * Whether a descriptor read failed because nothing serves it: a 404 or 405
- * with no Wow code, as a gateway answers a method or route it does not pass
- * on. A Wow service answers its own refusals with a code, and those, a 5xx
- * and a failure no server answered still fail the read.
+ * with no code of a Wow service, as a gateway answers a method or route it
+ * does not pass on, with or without a code of its own. A Wow service answers
+ * its own refusals with a code, and those, a 5xx and a failure no server
+ * answered still fail the read.
  */
 function unserved(error: unknown): boolean {
   return (
     error instanceof WowProblemError &&
     (error.status === 404 || error.status === 405) &&
-    error.code === undefined
+    error.serviceCode === undefined
   );
 }
 

@@ -156,8 +156,8 @@ const REMEMBERED_PLACES = 1024;
  *
  * **Errors** are read by the problem's code onto the port's codes, by the
  * HTTP status only for an answer without a code the store knows; a `404`
- * without a code is a route the service does not serve (`UNSUPPORTED`), and
- * a request that got no answer is `UNAVAILABLE`.
+ * without a code of the service's is a route it does not serve
+ * (`UNSUPPORTED`), and a request that got no answer is `UNAVAILABLE`.
  */
 export class WowViewStore implements ViewStore {
   /** The host's {@link WowViewStoreOptions.permissions}, when it gave any. */

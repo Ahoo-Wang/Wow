@@ -91,10 +91,11 @@ export class Failure {
    * application alike). Only an answer without a code the store knows — a
    * gateway's own page, a proxy, a code a later server adds — falls back to
    * the status; a problem the service says a retry may get past is
-   * `UNAVAILABLE` whatever its status. A `404` without a code is a route the server does not serve:
-   * no view store there (or, on the memory backend, no snapshot query), so
-   * `UNSUPPORTED`. No answer at all is `UNAVAILABLE`: the outcome is
-   * unknown, and a retry under the same request id is safe, since the
+   * `UNAVAILABLE` whatever its status. A `404` without a code of the
+   * service's is a route the server does not serve, whatever code a gateway
+   * gives it: no view store there (or, on the memory backend, no snapshot
+   * query), so `UNSUPPORTED`. No answer at all is `UNAVAILABLE`: the outcome
+   * is unknown, and a retry under the same request id is safe, since the
    * server deduplicates it.
    */
   get code(): ViewStoreErrorCode {
@@ -119,7 +120,9 @@ export class Failure {
       case 403:
         return 'FORBIDDEN';
       case 404:
-        return code === undefined ? 'UNSUPPORTED' : 'NOT_FOUND';
+        return this.problem.serviceCode === undefined
+          ? 'UNSUPPORTED'
+          : 'NOT_FOUND';
       case 410:
         return 'NOT_FOUND';
       case 409:

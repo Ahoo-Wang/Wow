@@ -233,6 +233,14 @@ const NO_ANSWER: [string, Answer][] = [
     "a handler that threw is answered with the service's own 500, without a code",
     () => problemOf(500, { type: 'about:blank', retry: 'none' }),
   ],
+  ...[{}, { status: 502 }].map((own): [string, Answer] => [
+    `a gateway answers a 502 of its own with a null result and ${JSON.stringify(own)}`,
+    () =>
+      new Response(
+        JSON.stringify({ ...own, code: 'SYSTEM_ERROR', result: null }),
+        { status: 502 },
+      ),
+  ]),
   [
     'the answer cannot be read',
     () =>

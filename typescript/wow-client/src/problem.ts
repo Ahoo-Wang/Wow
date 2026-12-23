@@ -16,7 +16,11 @@ import {
   FrameworkErrorCodes,
   type RetryAdvice,
 } from './frameworkErrors.js';
-import { codeOf, FRAMEWORK_ERROR_PREFIX } from './problemCode.js';
+import {
+  codeOf,
+  FRAMEWORK_ERROR_PREFIX,
+  serviceCodeOf,
+} from './problemCode.js';
 import { parseProblem } from './recordNumbers.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
@@ -45,7 +49,10 @@ export interface Problem {
   readonly title: string;
   readonly status: number;
   readonly detail?: string;
-  /** The Wow code; absent for an error that is only HTTP's. */
+  /**
+   * The Wow code; absent for an error that is only HTTP's, and on a 5xx or a
+   * 429 for a gateway's own, which is then the `detail` of a body without one.
+   */
   readonly code?: string;
   /**
    * What a retry may do, as the error catalog declares it for the code: every
@@ -169,7 +176,7 @@ export class WowProblemError extends Error {
   readonly problem: Problem;
   /** The HTTP status. */
   readonly status: number;
-  /** The Wow code; absent for an error that is only HTTP's. */
+  /** The Wow code; absent where {@link Problem.code} is. */
   readonly code?: string;
   readonly violations: readonly Violation[];
   /** The command's result, when the command had a ref ({@link RefusedResult}). */
@@ -228,6 +235,15 @@ export class WowProblemError extends Error {
       this.retryAfterMs = retryAfterMs;
     }
     if (options.cause !== undefined) this.cause = sanitizeCause(options.cause);
+  }
+
+  /**
+   * The {@link WowProblemError.code} where the problem shows that a Wow
+   * service wrote it: below 500 `code` may be a gateway's own, as on a 404
+   * `NOT_FOUND` for a route it does not pass on, and this is absent then.
+   */
+  get serviceCode(): string | undefined {
+    return serviceCodeOf(this.problem);
   }
 
   /** Whether the code is a framework one (`wow.*`) rather than the domain's. */
@@ -567,20 +583,22 @@ export function parseRetryAfter(
 /** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
 const COMMAND_RESULT_FORMAT = 1;
 
-/** Whether `value` is a `CommandResult` object naming a format other than {@link COMMAND_RESULT_FORMAT}. */
-function hasUnsupportedResultFormat(value: unknown): boolean {
+/** Whether `value` is a JSON object that names no format but {@link COMMAND_RESULT_FORMAT}. */
+function isReadableResult(value: unknown): value is RefusedResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
   const format = (value as { format?: unknown }).format;
-  return format !== undefined && format !== COMMAND_RESULT_FORMAT;
+  return format === undefined || format === COMMAND_RESULT_FORMAT;
 }
 
 /**
  * The problem a response that did not succeed carries: its body when it is
  * a JSON object, whatever members it has, else one made of its status. The status
- * is the response's: a gateway's body may hold one of its own. A nested `result`
- * of a format this client does not read is dropped, as the Kotlin client does.
+ * is the response's: a gateway's body may hold one of its own. A gateway's own
+ * `code` on a 5xx or a 429 is the `detail` of a body without one. A nested
+ * `result` that is no object, or of a format this client does not read, is
+ * dropped. The Kotlin client does all of it alike.
  *
  * @param response - A response that is not 2xx
  */
@@ -594,25 +612,17 @@ export async function readProblem(response: Response): Promise<Problem> {
   if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const record = body as Record<string, unknown>;
     const code = codeOf(record, response.status);
-    const dropResult = hasUnsupportedResultFormat(record.result);
-    const sanitized = Object.fromEntries(
-      Object.entries(record).filter(([key, value]) => {
-        if (key === 'result' && dropResult) return false;
-        if (key === 'code' && code === undefined) return false;
-        if (
-          (key === 'detail' || key === 'retry') &&
-          typeof value !== 'string'
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    ) as unknown as Problem;
+    const { code: word, detail, retry, result, ...members } = record;
+    const told =
+      stringOf(detail) ?? (code === undefined ? stringOf(word) : undefined);
     return withExtensions({
-      ...sanitized,
-      type: stringOf(record.type) ?? 'about:blank',
-      title: stringOf(record.title) ?? response.statusText,
+      ...members,
+      type: stringOf(members.type) ?? 'about:blank',
+      title: stringOf(members.title) ?? response.statusText,
       status: response.status,
+      ...(told === undefined ? {} : { detail: told }),
+      ...(typeof retry === 'string' ? { retry } : {}),
+      ...(isReadableResult(result) ? { result } : {}),
       ...(code === undefined ? {} : { code }),
     });
   }

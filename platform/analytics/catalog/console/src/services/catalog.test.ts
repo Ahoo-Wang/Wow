@@ -200,17 +200,20 @@ describe("the catalog services", () => {
     expect(services.settings.get()).toEqual({ status: "reading" });
   });
 
-  it("say a node without a dataset backend serves none, rather than its 404", async () => {
-    // What the web server answers for a path no route serves.
-    service(
-      404,
-      JSON.stringify({
+  it.each([
+    [
+      "the web server's",
+      {
         type: "about:blank",
         title: "Not Found",
         status: 404,
         detail: "No static resource wow/dataset.",
-      }),
-    );
+      },
+    ],
+    ["a gateway's, with a code of its own", { code: "NOT_FOUND", message: "no route" }],
+  ])("say a node without a dataset backend serves none, rather than its 404: %s", async (_whose, body) => {
+    // What is answered for a path no route serves.
+    service(404, JSON.stringify(body));
     const services = createCatalogServices(
       undefined,
       new CallerStore(null, new TokenStorage()),

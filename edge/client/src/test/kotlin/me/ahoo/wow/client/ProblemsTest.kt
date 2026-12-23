@@ -179,6 +179,46 @@ class ProblemsTest {
             false,
         ),
         GatewayRow("an advice alone", 502, """{"retry":"none"}""", null, RetryAdvice.NONE, false),
+        GatewayRow(
+            "a domain's 503 only its type tells as Wow's",
+            503,
+            """{"type":"urn:wow:error:shop.cart.busy","status":503,"code":"shop.cart.busy"}""",
+            "shop.cart.busy",
+            RetryAdvice.NONE,
+            false,
+        ),
+        GatewayRow(
+            "a gateway's 502 whose result is null",
+            502,
+            """{"code":"SYSTEM_ERROR","message":"x","result":null}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "the same with a status",
+            502,
+            """{"status":502,"code":"SYSTEM_ERROR","message":"x","result":null}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "CoSec's own 503",
+            503,
+            """{"type":"https://cosec.ahoo.me/problems/unavailable","status":503,"code":"UNAVAILABLE"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "CoSec's own 429",
+            429,
+            """{"type":"https://cosec.ahoo.me/problems/too-many-requests","status":429,"code":"TOO_MANY_REQUESTS"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
     )
 
     @Test
@@ -188,9 +228,26 @@ class ProblemsTest {
         gatewayRows.forEach { row ->
             read(row.status, row.body).apply {
                 code.assert().describedAs(row.name).isEqualTo(row.code)
+                result.assert().describedAs(row.name).isNull()
                 retry.assert().describedAs(row.name).isEqualTo(row.retry)
                 retriesCommand.assert().describedAs(row.name).isEqualTo(row.again)
             }
+        }
+    }
+
+    @Test
+    fun `a gateway's own code should be the detail of a body without one (#10541)`() {
+        // Shared with TypeScript `problem.test.ts`: it decides nothing, and names the cause.
+        read(503, """{"status":503,"code":"NO_UPSTREAM"}""").apply {
+            code.assert().isNull()
+            detail.assert().isEqualTo("NO_UPSTREAM")
+            exception("The command").message.assert().isEqualTo("The command was answered HTTP 503: NO_UPSTREAM")
+        }
+        read(502, """{"code":"BAD_GATEWAY","detail":"reset"}""").detail.assert().isEqualTo("reset")
+        // One that is read as the code is not said twice.
+        read(403, """{"code":"BLOCKED"}""").apply {
+            code.assert().isEqualTo("BLOCKED")
+            detail.assert().isNull()
         }
     }
 

@@ -273,7 +273,8 @@ describe('queryFailureIssue', () => {
   it("keeps the service's reason for a 409 whose code is not a dataset updating (#9901)", async () => {
     const unsettled = (code: string | undefined) =>
       new WowProblemError({
-        type: `urn:wow:error:${code ?? 'conflict'}`,
+        // A type of Wow's names a code of itself: none here.
+        type: code ? `urn:wow:error:${code}` : 'about:blank',
         title: 'Conflict',
         status: 409,
         ...(code ? { code } : {}),

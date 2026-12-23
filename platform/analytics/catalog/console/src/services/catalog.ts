@@ -70,11 +70,11 @@ export class ServingStore {
   };
 }
 
-/** Whether `error` is the web server's 404 for a route nobody serves: a problem with no Wow code. */
+/** Whether `error` is the web server's or a gateway's 404 for a route nobody serves: no Wow service gave it a code. */
 export function unrouted(error: unknown): boolean {
   for (let cause = error; cause instanceof Error; cause = cause.cause)
     if (cause instanceof WowProblemError)
-      return cause.problem.status === 404 && !cause.code;
+      return cause.problem.status === 404 && !cause.serviceCode;
   return false;
 }
 

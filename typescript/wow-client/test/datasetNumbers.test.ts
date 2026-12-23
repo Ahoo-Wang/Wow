@@ -494,7 +494,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
 
   it('reads as earlier versions did where nothing serves the descriptor, and asks once', async () => {
     // What a gateway answers a route or a method it does not pass on: as
-    // text, or as JSON with no error code (Spring Cloud Gateway's, say).
+    // text, or as JSON with no error code (Spring Cloud Gateway's, say) or
+    // with a code of its own (#10541).
     const unrouted = [
       () => new Response('Not Found', { status: 404 }),
       () => new Response('Method Not Allowed', { status: 405 }),
@@ -503,6 +504,13 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
           '{"timestamp":"2026-12-12T00:00:00Z","path":"/x","status":404,"error":"Not Found"}',
           { status: 404, headers: { 'Content-Type': 'application/json' } },
         ),
+      ...[404, 405].map(
+        status => () =>
+          new Response('{"code":"NOT_FOUND","message":"no route"}', {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
     ];
     for (const answer of unrouted) {
       const { requests } = service(

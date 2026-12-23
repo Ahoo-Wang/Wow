@@ -208,9 +208,9 @@ object Problems {
         return PeerProblem(
             status = status,
             code = code,
-            // A body that is no problem, such as a proxy's, is its own detail.
+            // A body that is no problem, such as a proxy's, is its own detail; of a gateway's JSON, its own code is.
             detail = if (node != null) {
-                node.text("detail")
+                node.text("detail") ?: node.text("code").takeIf { code == null }
             } else {
                 body.decodeToString().truncateUtf16(MAX_DETAIL).takeIf { it.isNotBlank() }
             },
@@ -229,14 +229,15 @@ object Problems {
 
     /**
      * The Wow code of a problem's body: its `code`, else the one its `type` names. On a 5xx or a 429 it is the service's
-     * only when it is a framework one or stands beside a `retry`, which every problem of a Wow service carries; any
-     * other is a gateway's own word, which says nothing of what the service did, and is read as none (#10541), as the
-     * TypeScript client's `readProblem` reads it.
+     * only when it is a framework one or stands beside a `type` of Wow's or a `retry`, which every problem of a Wow
+     * service carries; any other is a gateway's own word, which says nothing of what the service did, and is read as
+     * none (#10541), as the TypeScript client's `readProblem` reads it. CoSec's own problems carry neither and are
+     * taken for a gateway's, its refusals before any route among them: the same request id is safe either way.
      */
     private fun codeOf(node: JsonNode, status: Int): String? {
-        val code = node.text("code")
-            ?: node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
-        val theirs = code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
+        val named = node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
+        val code = node.text("code") ?: named
+        val theirs = named != null || code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
         val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
         return code.takeIf { theirs || !undecided }
     }

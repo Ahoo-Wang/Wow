@@ -83,6 +83,14 @@ describe('the V10 store reads a failure', () => {
 
   it('reads a 404 without a code as a route the service does not serve', () => {
     expect(answered(404).code).toBe('UNSUPPORTED');
+    // A gateway's own code is none of the service's (#10541).
+    const routeless = { type: 'about:blank', title: 'x', status: 404 };
+    expect(
+      new Failure(
+        new Error('failed'),
+        new WowProblemError({ ...routeless, code: 'NOT_FOUND' }),
+      ).code,
+    ).toBe('UNSUPPORTED');
     expect(answered(404, 'later.unknown-code').code).toBe('NOT_FOUND');
   });
 
