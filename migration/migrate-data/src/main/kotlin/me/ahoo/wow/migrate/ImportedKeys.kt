@@ -28,8 +28,9 @@ import java.nio.file.StandardOpenOption
 /**
  * A key of the 9.x `PrepareKey` [name] that the reservation import confirmed in V10: [key] in the
  * scope ([context] and [aggregate], the owner's type, [tenantId], [namespace]) for the instance ([ownerTenantId],
- * [ownerId]) of that type. The V10 reservation store keeps no origin, so the import records what it confirmed here, and a later import
- * releases what 9.x has released or given to another owner since, and nothing V10 took itself.
+ * [ownerId]) of that type. The [key] is 9.x's own text, by which a later import asks 9.x for it again; V10 stores its
+ * [digest] alone. The V10 reservation store keeps no origin, so the import records what it confirmed here, and a later
+ * import releases what 9.x has released or given to another owner since, and nothing V10 took itself.
  */
 internal data class ImportedKey(
     val name: String,
@@ -45,6 +46,9 @@ internal data class ImportedKey(
     fun scope(): ReservationScope = ReservationScope.of(AggregateType(context, aggregate), tenantId, namespace)
 
     fun owner(): AggregateRef = AggregateType(context, aggregate).ref(ownerTenantId, ownerId)
+
+    /** The digest V10 stores the key as, in its [scope]. */
+    fun digest(): String = scope().digestOf(key)
 
     override fun toString(): String = "$name/$key of ${owner()} ($tenantId/$namespace)"
 

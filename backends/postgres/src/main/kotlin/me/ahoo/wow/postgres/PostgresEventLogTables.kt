@@ -443,17 +443,18 @@ internal class PostgresEventLogTables(val context: String) {
 
         private const val GROUP_VALUE_TAIL =
             ", ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
-                "?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, ?::integer)"
+                "?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
+                "?::integer)"
 
         private const val ACROSS_VALUE_TAIL =
             ", ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
-                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
+                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
                 "?::jsonb, ?::integer)"
 
         private const val STREAM_UNNEST_PARAMS =
             "?::text[], ?::text[], ?::integer[], ?::text[], ?::text[], ?::text[], ?::bigint[], ?::jsonb[], " +
                 "?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
-                "?::boolean[], ?::jsonb[], ?::integer[]"
+                "?::text[], ?::boolean[], ?::jsonb[], ?::integer[]"
 
         private val UNNEST_INPUT =
             "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
@@ -500,7 +501,9 @@ internal class PostgresEventLogTables(val context: String) {
  * caller. The schedules are among the events. The aggregate's access attributes are a nullable `jsonb` column,
  * `{name: value | [values]}` in their stored form ([me.ahoo.wow.spi.access.AccessValues]): null for a stream not
  * stamped (imported without them); `access_version` the version they are of, the stream's own when appended with
- * them, a later one's once a stamp wrote them ([stamp]). The transport is its own nullable `bytea` column: the bytes
+ * them, a later one's once a stamp wrote them ([stamp]). The keys its commit reserved and released are a nullable
+ * `text` column, `key_changes`: the text of the stream's [me.ahoo.wow.spi.log.KeyChanges], stored and given back
+ * unchanged, never read into, null for a commit that changed none. The transport is its own nullable `bytea` column: the bytes
  * the runtime encoded, stored and given back unchanged; only the tail and the recovery read return it. The table has
  * no aggregate name column: the table is the aggregate type. Its keys are the position `(partition, sequence)`, the
  * version `(tenant_id, aggregate_id, version)` and the request `(tenant_id, request_id)`, all within the type, the
@@ -540,6 +543,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             correlation_id text,
             causation_id text,
             headers text,
+            key_changes text,
             transport bytea,
             operator_id text,
             operator_tenant_id text,
@@ -578,9 +582,9 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             RETURNING sequence
         )
         INSERT INTO $log (partition, sequence, tenant_id, aggregate_id, version, command_id, request_id,
-            command_type, commit_time, events, owner_id, space_id, correlation_id, causation_id, headers, transport,
-            operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version)
-        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?
+            command_type, commit_time, events, owner_id, space_id, correlation_id, causation_id, headers, key_changes,
+            transport, operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version)
+        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?
         FROM bump
         RETURNING sequence
     """.trimIndent()
@@ -602,7 +606,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
      */
     val tail = "SELECT 0 AS part, $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version >= ? " +
         "UNION ALL (SELECT 1 AS part, tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
-        "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM $log WHERE aggregate_id = ? " +
+        "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM $log WHERE aggregate_id = ? " +
         "AND tenant_id = ? AND version < ? ORDER BY version DESC LIMIT ?) ORDER BY part, version"
 
     /**
@@ -629,7 +633,8 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             "SELECT 0 AS part, $FACTS, $typedNulls FROM $log WHERE aggregate_id = ? AND tenant_id = ? " +
             "AND version >= coalesce((SELECT version FROM s), 1) " +
             "UNION ALL (SELECT 1 AS part, tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
-            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $nulls FROM $log WHERE aggregate_id = ? " +
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $nulls FROM $log " +
+            "WHERE aggregate_id = ? " +
             "AND tenant_id = ? AND version < (SELECT version FROM s) ORDER BY version DESC LIMIT ?) " +
             "UNION ALL SELECT 2 AS part, $factNulls, $read FROM s ORDER BY part, version"
     }
@@ -704,7 +709,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
         /** The columns a stream is written to besides its position, in the order of its parameters. */
         const val COLUMNS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
-            "events, owner_id, space_id, correlation_id, causation_id, headers, transport, operator_id, " +
+            "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, transport, operator_id, " +
             "operator_tenant_id, operator_acted_elsewhere, access, access_version"
 
         /** [COLUMNS] qualified with `fits.` for group-append inserts, precomputed once. */
@@ -716,11 +721,11 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         }
 
         /** The parameters of one stream in [PostgresEventLogTables.appendGroup]: one per column of [COLUMNS]. */
-        const val STREAM_PARAMETERS = 19
+        const val STREAM_PARAMETERS = 20
 
         /** The facts of a stream: every column but the position and the transport. */
         const val FACTS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
-            "events, owner_id, space_id, correlation_id, causation_id, headers, operator_id, operator_tenant_id, " +
-            "operator_acted_elsewhere, access, access_version"
+            "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, operator_id, " +
+            "operator_tenant_id, operator_acted_elsewhere, access, access_version"
     }
 }

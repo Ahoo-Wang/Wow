@@ -104,11 +104,11 @@ class KernelReservationReplayTest {
             }
             store.beforeConfirm[3] = {
                 if (replay == Replay.CONFIRM_THEN_RELEASE) {
-                    reservations.confirm(scope, "ahoo", owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+                    reservations.confirm(scope, scope.digestOf("ahoo"), owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
                 }
-                reservations.release(scope, "ahoo", owner, 2)
+                reservations.release(scope, scope.digestOf("ahoo"), owner, 2)
                 val asked = ReservationAttempt.of("thief", "r-thief", 1)
-                reservations.reserve(scope, "ahoo", thief, asked, 30.seconds)
+                reservations.reserve(scope, scope.digestOf("ahoo"), thief, asked, 30.seconds)
                     .assert().isInstanceOf(ReserveOutcome.Held::class.java)
             }
             val lost = mutableListOf<ObservedEvent>()
@@ -123,7 +123,7 @@ class KernelReservationReplayTest {
             }
             store.failing.assert().isEmpty()
             lost.assert().isEmpty()
-            reservations.find(scope, "ahoo")!!.let {
+            reservations.find(scope, scope.digestOf("ahoo"))!!.let {
                 it.owner.assert().isEqualTo(owner)
                 it.version.assert().isEqualTo(3)
             }
@@ -146,18 +146,18 @@ class KernelReservationReplayTest {
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
         ): ConfirmOutcome {
             if (failing.remove("confirm@$version")) throw IOException("The reservation store is down for one confirm.")
             beforeConfirm.remove(version)?.invoke()
-            return delegate.confirm(scope, key, owner, version)
+            return delegate.confirm(scope, digest, owner, version)
         }
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean {
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
             if (failing.remove("release@$version")) throw IOException("The reservation store is down for one release.")
-            return delegate.release(scope, key, owner, version)
+            return delegate.release(scope, digest, owner, version)
         }
     }
 
