@@ -43,9 +43,15 @@ internal class InMemoryNineXSnapshotSource(
     override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? =
         snapshots.lastOrNull { it.aggregate == aggregate && it.aggregateId.id == id }
 
-    override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int): List<NineXSnapshot> =
+    override fun takenSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        after: String?,
+        limit: Int,
+        excluded: Set<String>,
+    ): List<NineXSnapshot> =
         snapshots(aggregate, after?.let { NineXAggregateId(it, "") }, Int.MAX_VALUE)
-            .filter { (it.snapshotTime ?: from) >= from }
+            .filter { (it.snapshotTime ?: from) >= from && it.aggregateId.id !in excluded }
             .take(limit)
 
     override fun instances(aggregate: NineXAggregate): Long =
