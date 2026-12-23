@@ -30,11 +30,15 @@ import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.SecurityHeaders
+import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
+import me.ahoo.wow.http.assertScopeRefused
+import me.ahoo.wow.http.assertUnknownMember
 import me.ahoo.wow.http.headerCallers
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
@@ -267,7 +271,9 @@ class ScheduleOpsRoutesTest {
         tenant: String? = null,
         crossScope: Boolean = false,
         contentType: String? = "application/json",
+        scope: String? = null,
     ): Answer = post().uri(path).headers { headers ->
+        scope?.let { headers.set(WowHeaders.SCOPE, it) }
         user?.let { headers.set("X-User", it) }
         tenant?.let { headers.set("X-Tenant", it) }
         if (crossScope) headers.set("X-Admin", "true")
@@ -517,6 +523,67 @@ class ScheduleOpsRoutesTest {
             firePath,
             """{"context":"shop","aggregate":"missing","id":"1","key":"k"}""",
         ).status.assert().isEqualTo(404)
+    }
+
+    /** An order of [tenant], open, whose grace period is a pending timer. */
+    private suspend fun openOrder(node: ServiceNode, timers: InMemoryTimerStore, tenant: String, id: String) {
+        val ref = orderType.ref(tenant, id)
+        node.context("shop").coordinator.execute(
+            model,
+            Command(
+                "c-$id",
+                "r-$id",
+                ref,
+                CreateOrder(50),
+                operator = Operator("admin", tenant),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+        awaitUntil { timers.find(ref, "payment-grace-period")?.status == TimerStatus.PENDING }
+    }
+
+    /**
+     * An operator who may act across scopes runs a job of the whole service, and fires a timer: a filter, a tenant or
+     * a time it misspelt, or a tenant it named in `Wow-Scope`, was dropped, and the job ran for every aggregate.
+     */
+    @Test
+    fun `a body member or a Wow-Scope the routes do not read is refused, and nothing is run`(): Unit = runBlocking {
+        val (node, timers) = startNode()
+        openOrder(node, timers, "t1", "o-1")
+        openOrder(node, timers, "t2", "o-victim")
+        val web = client(node)
+        val run = """"context":"shop","job":"multi-tenant-sweep""""
+        val fire = """"context":"shop","aggregate":"order","tenantId":"t1","id":"o-1","key":"payment-grace-period""""
+        val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+        val firePath = "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}"
+
+        listOf(
+            Triple(runPath, "aggregateID", """{$run,"aggregateID":["o-1"]}"""),
+            Triple(runPath, "partitions", """{$run,"partitions":0}"""),
+            Triple(runPath, "Now", """{$run,"Now":"2026-10-20T06:00:00Z"}"""),
+            Triple(runPath, "tenant", """{$run,"tenant":"t1"}"""),
+            // A null is refused too: it can be a misspelt member meant to say something.
+            Triple(runPath, "aggregates", """{$run,"aggregates":null}"""),
+            Triple(firePath, "Now", """{$fire,"Now":"2026-10-20T06:00:00Z"}"""),
+            Triple(firePath, "job", """{$fire,"job":"sweep"}"""),
+        ).forEach { (path, unknown, body) ->
+            web.postOps(path, body, crossScope = true).assertUnknownMember(unknown)
+        }
+
+        listOf("tenant=\"t1\"", "tenant=*", "tenant=\"$TENANT\"").forEach { scope ->
+            listOf(runPath to "{$run}", firePath to "{$fire}").forEach { (path, body) ->
+                web.postOps(path, body, crossScope = true, scope = scope).assertScopeRefused(takesTenant = true)
+            }
+        }
+
+        // Refused before anything is authorized, and nothing ran: each order's next version is its first since it opened.
+        actions.assert().isEmpty()
+        timers.find(orderType.ref("t1", "o-1"), "payment-grace-period")!!.status.assert().isEqualTo(TimerStatus.PENDING)
+        val ran = web.postOps(runPath, "{$run}", crossScope = true)
+        ran.status.assert().isEqualTo(200)
+        val versions = ran.body!!["commands"].toList().filter { it["aggregate"]["tenantId"].asString() in setOf("t1", "t2") }
+            .map { it["version"].asInt() }
+        versions.assert().containsExactly(2, 2)
     }
 
     @Test

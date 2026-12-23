@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -37,6 +38,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
@@ -621,6 +623,25 @@ val NOT_JSON: Map<String, String> = linkedMapOf(
     """{"a":${"9".repeat(DEEP)}}""" to TOO_LARGE,
     """{"secret12a4":1,"secret12a4":2}""" to "gives a property twice (line 1, column 29).",
 )
+
+/** Asserts an operator's route refused a body for [member], which it does not take: as malformed, naming it. */
+fun Answer.assertUnknownMember(member: String) {
+    status.assert().describedAs(member).isEqualTo(400)
+    body!!["code"].asString().assert().describedAs(member).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    body["detail"].asString().assert().contains("'$member'")
+    val violation = body["violations"].toList().single()
+    violation["path"].asString().assert().isEqualTo(member)
+    violation["code"].asString().assert().isEqualTo("unknown-property")
+}
+
+/** Asserts an operator's route refused a request for its `Wow-Scope`, naming the body's `tenantId` if it [takesTenant]. */
+fun Answer.assertScopeRefused(takesTenant: Boolean) {
+    status.assert().isEqualTo(400)
+    body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+    val detail = body["detail"].asString()
+    detail.assert().contains(WowHeaders.SCOPE)
+    ("the body's tenantId" in detail).assert().describedAs(detail).isEqualTo(takesTenant)
+}
 
 private const val TOO_LARGE = "nests too deep, or holds a number or a name that is too long."
 

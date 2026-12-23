@@ -17,10 +17,12 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.answer
+import me.ahoo.wow.http.assertScopeRefused
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.headerCallers
@@ -162,6 +164,14 @@ class SubscriptionRoutesTest {
         }
         client.get().uri(OpsPaths.SUBSCRIPTIONS).header("X-User", "root").header("X-Admin", "true")
             .header("Accept", "text/html").answer().status.assert().isEqualTo(406)
+    }
+
+    /** The view is the whole service's: an operator who names a tenant would take it for that tenant's. */
+    @Test
+    fun `a Wow-Scope is refused, and nothing is read`() {
+        client.get().uri(OpsPaths.SUBSCRIPTIONS).header("X-User", "root").header("X-Admin", "true")
+            .header(WowHeaders.SCOPE, "tenant=\"other\"").answer().assertScopeRefused(takesTenant = false)
+        actions.assert().isEmpty()
     }
 
     @Test
