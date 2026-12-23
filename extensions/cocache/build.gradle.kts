@@ -24,6 +24,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-test")
     // The generator of this module's configuration metadata, and the host's check of the keys against it (D302).
     testImplementation(testFixtures(project(":spring-boot")))
+    // The owner's node in memory, whose log a test restores to an earlier point.
+    testImplementation(testFixtures(project(":runtime")))
     // The owner's gateway in a test: the real query engine over snapshots in memory.
     testImplementation(project(":test-query"))
     integrationTestImplementation("me.ahoo.cocache:cocache-redis")

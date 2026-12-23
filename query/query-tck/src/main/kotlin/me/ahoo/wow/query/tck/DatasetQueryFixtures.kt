@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
@@ -39,6 +41,7 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -51,9 +54,11 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.CONTEXT
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ORDERS
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DynamicTest
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.time.Instant
 
 /**
  * The fixtures and hooks of the dataset contract ([DatasetQueryBackendSpec], the class a backend's test extends): the
@@ -159,6 +164,24 @@ abstract class DatasetQueryFixtures internal constructor() {
         return ids
     }
 
+    /**
+     * Each of [queries] over each table of [NOT_FINITE]: the query that returns the row whose `score` is no number
+     * fails, instead of answering a `null` that reads as no value; over the other rows it answers.
+     */
+    internal fun refusesNotFinite(
+        vararg queries: Pair<String, suspend (DatasetTable, FilterExpression) -> List<*>>,
+    ): List<DynamicTest> = NOT_FINITE.flatMap { table ->
+        queries.map { (name, query) ->
+            DynamicTest.dynamicTest("$name over ${table.name}") {
+                blocking { query(table, NotEqualFilter(QueryField(ID), NOT_FINITE_ID)) }.assert()
+                    .describedAs("the finite rows").isNotEmpty()
+                val answered = runCatching { blocking { query(table, MatchAllFilter) } }
+                answered.exceptionOrNull().assert().describedAs("$answered")
+                    .isInstanceOf(QueryExecutionException::class.java)
+            }
+        }
+    }
+
     private suspend fun dataset(table: DatasetTable): QueryDataset {
         val storage = createTable(table)
         return QueryDataset.of(AggregateType(CONTEXT, table.name)) {
@@ -201,6 +224,35 @@ abstract class DatasetQueryFixtures internal constructor() {
         val CITY = QueryField("city")
         val AMOUNT = QueryField("amount")
         val CREATED_AT = QueryField("created_at")
+        val SCORE = QueryField("score")
+
+        /** The row of a [NOT_FINITE] table whose `score` is no number: the first by its key. */
+        const val NOT_FINITE_ID = "s1"
+
+        /** A table for each float that is no number, held by one row beside two finite ones. */
+        val NOT_FINITE: List<DatasetTable> = listOf(
+            "score_nan" to Double.NaN,
+            "score_infinity" to Double.POSITIVE_INFINITY,
+            "score_negative_infinity" to Double.NEGATIVE_INFINITY,
+        ).map { (name, value) ->
+            DatasetTable(
+                name = name,
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT),
+                    DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+                ),
+                rows = listOf(NOT_FINITE_ID to value, "s2" to 1.5, "s3" to 4.5).map { (id, score) ->
+                    mapOf(
+                        ID to id,
+                        TENANT_COLUMN.path to "t1",
+                        SCORE.path to score,
+                        CREATED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    )
+                },
+            )
+        }
     }
 }
 

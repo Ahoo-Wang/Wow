@@ -357,7 +357,7 @@ internal object DatasetBinder {
             .forEach { problems += "The source $it is never joined." }
 
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
-        checkHiddenAccessCollisions(subject, joins, problems)
+        checkHiddenAccessCollisions(subject, joins, rollups.keys, problems)
 
         // The columns: each from a source's value or computed from them, its protection from its lineage.
         val columns = mutableListOf<BoundColumn>()
@@ -564,6 +564,7 @@ internal object DatasetBinder {
     private fun checkHiddenAccessCollisions(
         subject: BoundSource?,
         joins: List<BoundJoin>,
+        rollups: Set<String>,
         problems: MutableList<String>,
     ) {
         val seen = HashMap<String, String>()
@@ -573,14 +574,13 @@ internal object DatasetBinder {
                 .forEach { add(it.source) }
         }
         governedSources.forEach { bound ->
-            val rawName = "${HIDDEN_ACCESS_PREFIX}${bound.alias}__raw"
-            seen.put(rawName, bound.alias)?.let { prev ->
-                problems += "Hidden access column $rawName collides between aliases $prev and ${bound.alias}."
-            }
-            bound.state.enrichment?.accessAttributes.orEmpty().forEach { attr ->
-                val attrCol = "${HIDDEN_ACCESS_PREFIX}${bound.alias}_${attr.name}"
-                seen.put(attrCol, bound.alias)?.let { prev ->
-                    problems += "Hidden access column $attrCol collides between aliases $prev and ${bound.alias}."
+            val names = listOf("${HIDDEN_ACCESS_PREFIX}${bound.alias}__raw") +
+                listOfNotNull(DatasetCompilerSql.recordsColumn(bound.alias).takeIf { bound.alias in rollups }) +
+                bound.state.enrichment?.accessAttributes.orEmpty()
+                    .map { "${HIDDEN_ACCESS_PREFIX}${bound.alias}_${it.name}" }
+            names.forEach { name ->
+                seen.put(name, bound.alias)?.let { prev ->
+                    problems += "Hidden access column $name collides between aliases $prev and ${bound.alias}."
                 }
             }
         }

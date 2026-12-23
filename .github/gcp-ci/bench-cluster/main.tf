@@ -366,8 +366,8 @@ resource "google_compute_instance" "app" {
 }
 
 # Attached Hyperdisk Balanced volumes for store calibration mode (store_disk_mode = "hyperdisk").
-# Managed by Terraform (deleted on `terraform destroy`), and cluster-bench.sh also enforces
-# GCE `set-disk-auto-delete --auto-delete` so even max_run_duration termination leaves zero orphans.
+# Managed by Terraform (deleted on `terraform destroy`). Once the whole apply has succeeded, cluster-bench.sh sets
+# GCE `set-disk-auto-delete --auto-delete`, and max_run_duration deletes them too; before that, only a destroy does.
 resource "google_compute_disk" "store_data" {
   count                  = var.store_disk_mode == "hyperdisk" ? var.store_node_count : 0
   name                   = "${var.cluster_name}-store-${count.index + 1}-data"

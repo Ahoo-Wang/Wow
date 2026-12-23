@@ -13,27 +13,16 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  extractPathParameters,
   inPathOrder,
   resolvePathParameterType,
   operationEndpointComparator,
   OperationEndpoint,
 } from '../../src/openapi/operations';
-import {
-  Operation,
-  Components,
-  Parameter,
-  Reference,
-} from '@ahoo-wang/fetcher-openapi';
-import { extractParameter } from '../../src/openapi/components';
+import { Parameter } from '@ahoo-wang/fetcher-openapi';
 import { isReference } from '../../src/openapi/references';
 import { isPrimitive, resolvePrimitiveType } from '../../src/openapi/schemas';
 
 // Mock the dependencies
-vi.mock('../../src/openapi/components', () => ({
-  extractParameter: vi.fn(),
-}));
-
 vi.mock('../../src/openapi/references', () => ({
   isReference: vi.fn(),
 }));
@@ -44,105 +33,6 @@ vi.mock('../../src/openapi/schemas', () => ({
 }));
 
 describe('operations', () => {
-  describe('extractPathParameters', () => {
-    it('should return empty array if operation has no parameters', () => {
-      const operation: Operation = {
-        responses: {},
-      };
-      const components: Components = {};
-
-      const result = extractPathParameters(operation, components);
-      expect(result).toEqual([]);
-    });
-
-    it('should extract path parameters from operation parameters', () => {
-      const pathParameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: { type: 'string' },
-      };
-      const queryParameter: Parameter = {
-        name: 'filter',
-        in: 'query',
-        schema: { type: 'string' },
-      };
-      const operation: Operation = {
-        parameters: [pathParameter, queryParameter],
-        responses: {},
-      };
-      const components: Components = {};
-
-      const result = extractPathParameters(operation, components);
-      expect(result).toEqual([pathParameter]);
-    });
-
-    it('should resolve reference parameters', () => {
-      const reference: Reference = {
-        $ref: '#/components/parameters/UserId',
-      };
-      const resolvedParameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: { type: 'integer' },
-      };
-
-      vi.mocked(isReference).mockImplementation(
-        (param: any): param is Reference => {
-          return param && '$ref' in param;
-        },
-      );
-      vi.mocked(extractParameter).mockReturnValue(resolvedParameter);
-
-      const operation: Operation = {
-        parameters: [reference],
-        responses: {},
-      };
-      const components: Components = {};
-
-      const result = extractPathParameters(operation, components);
-      expect(isReference).toHaveBeenCalledWith(reference);
-      expect(extractParameter).toHaveBeenCalledWith(reference, components);
-      expect(result).toEqual([resolvedParameter]);
-    });
-
-    it('should filter out non-path parameters after resolving references', () => {
-      const pathParameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: { type: 'string' },
-      };
-      const queryParameter: Parameter = {
-        name: 'filter',
-        in: 'query',
-        schema: { type: 'string' },
-      };
-      const referenceToQueryParameter: Reference = {
-        $ref: '#/components/parameters/Filter',
-      };
-      const resolvedQueryParameter: Parameter = {
-        name: 'resolvedFilter',
-        in: 'query',
-        schema: { type: 'integer' },
-      };
-
-      vi.mocked(isReference).mockImplementation(
-        (param: any): param is Reference => {
-          return param && '$ref' in param;
-        },
-      );
-      vi.mocked(extractParameter).mockReturnValue(resolvedQueryParameter);
-
-      const operation: Operation = {
-        parameters: [pathParameter, queryParameter, referenceToQueryParameter],
-        responses: {},
-      };
-      const components: Components = {};
-
-      const result = extractPathParameters(operation, components);
-      expect(result).toEqual([pathParameter]);
-    });
-  });
-
   describe('resolvePathParameterType', () => {
     it('should return default type when parameter has no schema', () => {
       const parameter: Parameter = {

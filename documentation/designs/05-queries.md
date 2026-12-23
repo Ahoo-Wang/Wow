@@ -14,7 +14,7 @@
 - **服务端新加或放宽一条对查询的拒绝**，同一个 PR 里改 `typescript/wow-client/test/dsl/conformance/`；漏了新加的，没有测试会红。
 - **计数有缓存**：快照订阅的检查点没动就照用，所以别的节点刚写的，最多晚 30 秒才数到；分页的总数默认不走它，免得与同页的行对不上。
 - **一套 Kotlin 接口**：进程内与读别的服务都用 `QueryApi`，先说替哪个调用方读，看见的与公开端口一样。订阅与 Saga 的处理函数没有调用方，拿到的是 `SubscriptionQueries`：受信，只钉在那次提交的租户上。查询的写法与准入都是同一套；受信的读见[数据权限与敏感值](10-data-access.md)。
-- [准则](principles.md)第八条要求近似、截断与落后都判得出。今天还差三处：排了序、没写条数的汇总被默认上限截断却不说（#10314）；Elasticsearch 把小数按双精度合计，描述符不说（#10333）；落后只有重建中的快照在 `Wow-Rebuilding` 里说，客户端也不读（#10343）。
+- [准则](principles.md)第八条要求近似、截断与落后都判得出。今天还差两处：Elasticsearch 把小数按双精度合计，描述符不说（#10333）；落后只有重建中的快照在 `Wow-Rebuilding` 里说，客户端也不读（#10343）。
 
 ### `events` 查询的一条记录是一次提交，不是一个事件
 
@@ -82,7 +82,7 @@
 
 ### Kotlin 的汇总直接答一组组的流，不套外壳
 
-HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`。哪些指标是近似的写在描述符里，没有排序而分组多过上限就拒绝，所以答复里没有要另说的话，只差上面 #10314 那一处。以后要给分组翻页，另加一个方法。
+HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`。哪些指标是近似的写在描述符里，没有同时写明排序与条数、分组又多过上限（没写条数就是默认的 100）就拒绝，所以答复里没有要另说的话。以后要给分组翻页，另加一个方法。
 
 - 没取：Kotlin 也返回外壳对象，公开接口多一层，流变成一次收齐
 - 来历：D623
@@ -94,10 +94,10 @@ HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`
 
 ### 64 位整数与小数在 TypeScript 里是文本，线上仍是数字
 
-`Long`、`BigDecimal` 一类的字段，生成的类型是 `string`：读成 `number` 会悄悄舍入，金额与超过 2^53 的 ID 就变了。`parseJson` 按 Manifest 标出的字段取原文，`stringifyJson` 写回时不带引号。数据集没有生成的类型：只有数字装不下的值才读成文本，它的合计与极值也是；要固定成文本的字段，描述符标 `exactNumber`。命令结果的 `results` 没有 schema，按同一条规则读。
+`Long`、`BigDecimal` 一类的字段，生成的类型是 `string`：读成 `number` 会悄悄舍入金额与超过 2^53 的 ID。`parseJson` 按 Manifest 标出的字段取原文，`stringifyJson` 写回时不带引号。数据集没有生成的类型：只有数字装不下的值才读成文本，合计与极值也是；要固定成文本的字段，描述符标 `exactNumber`。命令的 `results`、拒绝的 `extensions`、定时的规则与命令，也这样读。
 
-- 没取：生成 `number`（9.x）；为它依赖一个 JSON 库，自己写的小解析器够用；数据集的整数也一律读成文本，把数当数用的图表、看板筛选与单元格会坏；服务端改答文本，要改冻结的答复
-- 守住：`exactJson.test.ts` `datasetNumbers.test.ts` `datasetDecimals.test.ts` `metricNumbers.test.ts` `commandResults.test.ts`
+- 没取：生成 `number`（9.x）；为它依赖一个 JSON 库，自己写的小解析器够用；数据集的整数一律读成文本，把数当数用的图表、筛选与单元格会坏；服务端改答文本，要改冻结的答复
+- 守住：`exactJson.test.ts` `datasetNumbers.test.ts` `datasetDecimals.test.ts` `metricNumbers.test.ts` `commandResults.test.ts` `wideNumbers.test.ts`
 - 来历：D254、D601、D605、#8975、#9021、#9023
 
 ### 助手工具不绑任何 AI、聊天或 MCP 的 SDK

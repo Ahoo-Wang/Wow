@@ -32,12 +32,13 @@ import {
   extractParameters,
   inPathOrder,
 } from '../openapi/operations';
-import { isReference } from '../openapi/references';
+import { isReference, refuseReference } from '../openapi/references';
 import {
   APPLICATION_JSON,
   extractResponseEventStreamSchema,
   extractResponseJsonSchema,
   extractResponseWildcardSchema,
+  findContentSchema,
   findMediaType,
   hasTextResponse,
   isJsonContentType,
@@ -68,7 +69,8 @@ const RESERVED_PARAMETER_NAMES = ['httpRequest', 'attributes'];
  * @param warnings - Receives a line for every operation left out and every
  * client renamed
  * @throws GeneratorError when two operations of a client name the same
- * method, or a configured or extension method name is not one
+ * method, a configured or extension method name is not one, or a part of an
+ * operation is a reference that is not followed
  */
 export function analyzeApiClients(
   document: OpenApiDocument,
@@ -227,7 +229,7 @@ class ApiClientAnalysis {
     used: Set<string>,
   ): { parameter: ParameterModel; description?: string }[] {
     const declared = extractParameters(
-      endpoint.operation,
+      endpoint,
       this.document.components ?? {},
     );
     const parameters: { parameter: ParameterModel; description?: string }[] =
@@ -279,33 +281,34 @@ class ApiClientAnalysis {
    * `text/*`, or anything else.
    */
   private body(operation: Operation, used: Set<string>): BodyModel | undefined {
-    if (!operation.requestBody) {
-      return undefined;
-    }
     const requestBody: RequestBody | undefined = isReference(
       operation.requestBody,
     )
-      ? extractRequestBody(operation.requestBody, this.document.components!)
+      ? extractRequestBody(
+          operation.requestBody,
+          this.document.components ?? {},
+        )
       : operation.requestBody;
     if (!requestBody) {
       return undefined;
     }
     const required = requestBody.required === true;
     const content = requestBody.content ?? {};
-    const json = findMediaType(content, APPLICATION_JSON, isJsonContentType);
+    const json = findContentSchema(
+      content,
+      APPLICATION_JSON,
+      isJsonContentType,
+    );
     const name = uniqueParameterName('body', used);
-    if (json?.schema) {
+    if (json) {
       return {
         name,
         required,
         content: {
           kind: 'json',
-          schema: json.schema,
-          optionalFields: resolveOptionalFields(
-            json.schema,
-            this.document.components,
-          ),
-          ...requiredFieldsOf(json.schema, this.document.components),
+          schema: json,
+          optionalFields: resolveOptionalFields(json, this.document.components),
+          ...requiredFieldsOf(json, this.document.components),
         },
       };
     }
@@ -342,20 +345,18 @@ class ApiClientAnalysis {
     }
     const eventStreamSchema = extractResponseEventStreamSchema(okResponse);
     if (eventStreamSchema) {
+      // An array written in place gives its events no type.
       if (isReference(eventStreamSchema)) {
-        const schema = extractSchema(
-          eventStreamSchema,
-          this.document.components!,
-        )!;
-        if (isArray(schema) && isReference(schema.items)) {
-          const modelInfo = resolveReferenceModelInfo(
-            schema.items,
-            this.document.components,
-          );
+        const { components } = this.document;
+        // Refuses an external schema; an alias of one is refused as a model.
+        resolveReferenceModelInfo(eventStreamSchema);
+        const schema = extractSchema(eventStreamSchema, components!);
+        if (schema && isArray(schema) && isReference(schema.items)) {
+          const { name } = resolveReferenceModelInfo(schema.items, components);
           return {
             kind: 'eventStream',
             items: schema.items,
-            serverSentEvent: modelInfo.name.includes('ServerSentEvent'),
+            serverSentEvent: name.includes('ServerSentEvent'),
           };
         }
       }
@@ -391,6 +392,7 @@ class ApiClientAnalysis {
         continue;
       }
       for (const tagName of operationTags) {
+        refuseReference(tagName, 'tag');
         if (!operations.has(tagName)) {
           operations.set(tagName, new Set());
         }
@@ -413,7 +415,11 @@ class ApiClientAnalysis {
         }
       });
     }
-    this.document.openAPI.tags?.forEach(tag => tags.set(tag.name, tag));
+    refuseReference(this.document.openAPI.tags, 'tags');
+    this.document.openAPI.tags?.forEach(tag => {
+      refuseReference(tag, 'tag');
+      tags.set(tag.name, tag);
+    });
     return tags;
   }
 }

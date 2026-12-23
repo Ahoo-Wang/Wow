@@ -104,6 +104,23 @@ public final class me/ahoo/wow/client/DatasetEntry$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/client/DatasetEntry$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/client/DatasetEntry;
 }
 
+public final class me/ahoo/wow/client/DatasetList {
+	public static final field Companion Lme/ahoo/wow/client/DatasetList$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDatasets ()Ljava/util/List;
+	public final fun getMissing ()Ljava/util/List;
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/client/DatasetList;
+	public static final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/client/DatasetList;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/client/DatasetList$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/client/DatasetList;
+	public final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/client/DatasetList;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/DatasetList$Companion;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/client/DatasetList;
+}
+
 public abstract interface class me/ahoo/wow/client/EndpointResolver {
 	public static final field Companion Lme/ahoo/wow/client/EndpointResolver$Companion;
 	public static final field NONE Lme/ahoo/wow/client/EndpointResolver;

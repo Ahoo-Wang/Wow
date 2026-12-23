@@ -21,7 +21,11 @@ import {
   WowHeaders,
 } from './http.js';
 import type { TextNumbers } from './exactJson.js';
-import { eventNumbers, recordNumbers } from './recordNumbers.js';
+import {
+  commitNumbers,
+  recordNumbers,
+  snapshotNumbers,
+} from './recordNumbers.js';
 import { FrameworkErrorCodes, WowProblemError } from './problem.js';
 import type {
   AccessValues,
@@ -255,7 +259,7 @@ async function readState<S, A>(
           ? undefined
           : `"${options.ifNoneMatch}"`,
     },
-    numbers: { answer: stateNumbers(route.type) },
+    numbers: { answer: snapshotNumbers(route.type) },
     options,
     notModified: true,
   });
@@ -324,23 +328,10 @@ async function traceState<S, E extends CommittedEvent, A>(
   return answer.json<StateTrace<S, E, A>>();
 }
 
-/** The exact numbers of a state read: its state's and its access attributes'. */
-function stateNumbers(type: AggregateType): TextNumbers | undefined {
-  return recordNumbers({
-    state: type.textNumbers?.state,
-    access: type.textNumbers?.access,
-  });
-}
-
-/** The exact numbers of a trace: each commit's state, events and access attributes. */
-function traceNumbers(type: AggregateType): TextNumbers | undefined {
-  const events = eventNumbers(type);
-  const commit = recordNumbers({
-    state: type.textNumbers?.state,
-    events: events === undefined ? undefined : { '*': events },
-    access: type.textNumbers?.access,
-  });
-  return commit === undefined ? undefined : { commits: { '*': commit } };
+/** The exact numbers of a trace: each commit's, and those of the state after it. */
+function traceNumbers(type: AggregateType): TextNumbers {
+  const state = recordNumbers({ state: type.textNumbers?.state });
+  return { commits: { '*': { ...commitNumbers(type), ...state } } };
 }
 
 /**

@@ -276,8 +276,8 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.QUERY_TOO_MANY_GROUPS,
             400,
-            "An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise " +
-                "limit.",
+            "An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by " +
+                "default; name both for a top-N, or raise the limit.",
         ),
         ErrorManifest(
             FrameworkCodes.QUERY_OUT_OF_RANGE,

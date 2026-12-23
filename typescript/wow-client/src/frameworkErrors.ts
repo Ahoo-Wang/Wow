@@ -97,7 +97,7 @@ export const FrameworkErrorCodes = {
   QUERY_NOT_FOUND: 'wow.query.not-found',
   /** 404 Dataset not found: No dataset of that name is served to the caller. */
   QUERY_DATASET_NOT_FOUND: 'wow.query.dataset-not-found',
-  /** 400 Too many groups: An aggregation that names no sort has more groups than its limit; add a sort for a top-N, or raise limit. */
+  /** 400 Too many groups: An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by default; name both for a top-N, or raise the limit. */
   QUERY_TOO_MANY_GROUPS: 'wow.query.too-many-groups',
   /** 400 Value out of range: A computed value went beyond a double's range on this backend; narrow the operands, or compute from stored fields. */
   QUERY_OUT_OF_RANGE: 'wow.query.out-of-range',
