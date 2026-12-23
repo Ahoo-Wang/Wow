@@ -24,9 +24,12 @@ class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type
      * A date column stores instants and is declared with the `TEMPORAL_DATE` semantic (a string at the query
      * interface). A backend whose arrays cannot be null stores a null string array as an empty array.
      *
+     * A `FLOAT` column holds 64-bit floats and a `FLOAT32` one 32-bit floats, each a `Double` in the rows; a storage
+     * without a 32-bit float stores both alike.
+     *
      * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
      */
-    enum class Type { STRING, INTEGER, FLOAT, DECIMAL, BOOLEAN, DATE, STRING_ARRAY }
+    enum class Type { STRING, INTEGER, FLOAT, FLOAT32, DECIMAL, BOOLEAN, DATE, STRING_ARRAY }
 
     companion object {
         /** A [DatasetColumn] of the given values. */
