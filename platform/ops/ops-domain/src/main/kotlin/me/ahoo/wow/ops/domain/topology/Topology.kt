@@ -31,7 +31,7 @@ import me.ahoo.wow.ops.api.topology.TopologySynced
  * while active) appends no event. An operator may remove a decommissioned context with [RemoveTopology], and a later
  * [SyncTopology] brings it back to active.
  */
-@AggregateRoot(lifecycle = [], published = false, ownership = Ownership.TENANT)
+@AggregateRoot(lifecycle = [], ownership = Ownership.TENANT)
 @Description("A bounded context's static topology, synced from its owning service on startup")
 class Topology(private val state: TopologyState) {
     fun onCommand(command: Command<SyncTopology>): TopologySynced? {

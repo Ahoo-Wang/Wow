@@ -15,7 +15,6 @@ package me.ahoo.wow.ops.server
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.ops.api.OpsContext
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -24,7 +23,6 @@ import org.junit.jupiter.api.Test
 /** The ops service as its `application.yaml` configures it, on random ports. */
 class OpsServerTest {
     @Test
-    @OptIn(InternalWowApi::class)
     fun `the server should run one node of the ops context, and describe its routes`() {
         // The public port serves the Manifest only when told to; the console needs none, its client being generated.
         startOps(MANIFEST_SERVED).use { ops ->
@@ -32,11 +30,7 @@ class OpsServerTest {
             node.service.assert().isEqualTo("ops-service")
             node.isReady.assert().isTrue()
             node.hostedContexts.assert().containsExactly(OpsContext.NAME)
-            // Ops hosts its own context: it neither self-publishes its ledger nor publishes unused state topics.
-            node.ledgerPublisher.assert().isNull()
-            val opsContext = ops.context.getBean(Manifest::class.java).contexts.single()
-            opsContext.published.assert().isEmpty()
-            val aggregates = opsContext.aggregates
+            val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
             aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
             val parked = aggregates.single { it.name == OpsContext.PARKED }
             // A tenant's resource (decision D189), without lifecycle: it mirrors the owning service's ledger.

@@ -29,9 +29,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.ServiceLoader
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 
 /** The ClickHouse Sink provider (finding R5.B-5): when it is configured, and the options it reads. */
 class ClickHouseSinkProviderTest {
@@ -80,20 +78,9 @@ class ClickHouseSinkProviderTest {
         val options = ClickHouseSinkProvider.options(config("endpoint" to "http://c:8123"))
         options.assert().isEqualTo(ClickHouseSinkOptions())
         options.includeClientFacts.assert().isFalse()
-        options.recheckInterval.assert().isEqualTo(1.hours)
-        options.asyncInsert.assert().isFalse()
         options.maxBatchBytes.assert().isEqualTo(ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES)
         ClickHouseSinkProvider.options(config("sink.include-client-facts" to "true")).includeClientFacts
             .assert().isTrue()
-        ClickHouseSinkProvider.options(config("sink.recheck-interval" to "10m")).recheckInterval
-            .assert().isEqualTo(10.minutes)
-        assertThrows<WowConfigurationException> {
-            ClickHouseSinkProvider.options(config("sink.recheck-interval" to "0s"))
-        }.key.assert().isEqualTo("wow.clickhouse.sink.recheck-interval")
-        ClickHouseSinkProvider.options(config("sink.async-insert.enabled" to "true")).asyncInsert.assert().isTrue()
-        assertThrows<WowConfigurationException> {
-            ClickHouseSinkProvider.options(config("sink.async-insert.enabled" to "maybe"))
-        }.key.assert().isEqualTo("wow.clickhouse.sink.async-insert.enabled")
         assertThrows<WowConfigurationException> {
             ClickHouseSinkProvider.options(config("sink.include-client-facts" to "maybe"))
         }.key.assert().isEqualTo("wow.clickhouse.sink.include-client-facts")

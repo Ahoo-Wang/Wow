@@ -78,7 +78,7 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
     /** The database of a dataset whose `table` names none: `wow.clickhouse.database`, as the Sink writes there. */
     val database: String = "default",
     /** How long a table's columns and engine are reused before `system.columns` is read again. */
-    val metadataTtl: Duration = Duration.ofMinutes(5),
+    val metadataTtl: Duration = Duration.ofMinutes(1),
     /**
      * Resource limits every statement runs under, such as `max_memory_usage` or `max_rows_to_read`: ClickHouse fails
      * a query over such a limit rather than truncating it. Only the listed settings are accepted: the

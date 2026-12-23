@@ -178,21 +178,6 @@
     "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider",
     "defaultValue" : 1
   }, {
-    "name" : "wow.stores.<name>.number-of-shards",
-    "type" : "java.lang.Integer",
-    "description" : "On elasticsearch: how many primary shards each snapshot or events index this store creates has (index.number_of_shards); Elasticsearch's default (1) when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
-  }, {
-    "name" : "wow.stores.<name>.number-of-replicas",
-    "type" : "java.lang.Integer",
-    "description" : "On elasticsearch: how many replica shards each index this store creates has (index.number_of_replicas); 0 in development mode, Elasticsearch's default (1) otherwise when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
-  }, {
-    "name" : "wow.stores.<name>.refresh-interval",
-    "type" : "java.time.Duration",
-    "description" : "On elasticsearch: how often each index this store creates refreshes for searches (index.refresh_interval); 0s disables periodic refreshes (-1), and Elasticsearch's default (1s) holds when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
-  }, {
     "name" : "wow.stores.<name>.database",
     "type" : "java.lang.String",
     "description" : "On mongo: the database of the log and the stores on MongoDB: unset, the one spring.mongodb.uri names, else wow.",

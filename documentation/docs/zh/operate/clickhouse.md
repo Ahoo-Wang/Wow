@@ -293,14 +293,14 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 每次插入都会在它到达的每张表中、在它的提交涉及的每个月份里生成一个 part：基表 `_state_events`，以及两个视图写入的 `_state` 与 `_events`（不保留历史时只有 `_state` 一个 part）。ClickHouse 随后合并这些 part，所以它的开销取决于接收多少次插入，而不是这些插入携带多少行。
 
 - **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写，且每次插入直接流式写出到 ClickHouse，不在堆中整批拼装；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
-- **负载下每个 `wow.clickhouse.sink.insert-interval`（`PT3S`）最多插入一次**：一次插入不早于上一次开始之后这么久开始，除非已有满批在等待；其间到达的提交并入这次插入。一个提交到达 ClickHouse 的时间，最多比不限速时晚一个间隔。空闲的 Sink 立即插入；积压的提交以满批写入，按全速清空。
-- **因此负载下的上限**是节点数 × Sink 写入的聚合类型数 ÷ 间隔：三个节点写一个聚合类型，每秒最多插入一次，每秒三个 part。
+- **负载下每个 `wow.clickhouse.sink.insert-interval`（`PT1S`）最多插入一次**：一次插入不早于上一次开始之后这么久开始，除非已有满批在等待；其间到达的提交并入这次插入。一个提交到达 ClickHouse 的时间，最多比不限速时晚一个间隔。空闲的 Sink 立即插入；积压的提交以满批写入，按全速清空。
+- **因此负载下的上限**是节点数 × Sink 写入的聚合类型数 ÷ 间隔：三个节点写一个聚合类型，每秒最多插入三次，每秒九个 part。
 
 不设间隔（`0`）时，Sink 在每次插入返回后立即开始下一次，每次只携带上一次插入期间到达的提交：在发布演练中，这是每分钟数千次、每次几行的插入，内存限制为 2 GiB 的 ClickHouse 在负载下拒绝了它们（[#6494](https://github.com/Ahoo-Wang/Wow/issues/6494)）。限速后的 Sink 需要多少内存，在演练测得之前，这里不给数字。
 
 一次插入是订阅处理器超时之内的一次尝试，而它开始之前可能要等待最多一个间隔：间隔超过该超时的一半时，节点拒绝启动这个 Sink，并指出两个设置（`wow.subscription.retry.timeout`，或 `wow.subscriptions.[<context>.<name>].retry.timeout`）。超时默认 5 分钟，所以超过 `PT2M30S` 的间隔需要更长的超时。等待间隔的一次运行同样是一次在途的尝试：间隔达到 `wow.subscription.stalled-after`（1 分钟）及以上时，Sink 的分区每次运行都会被报告为停滞，所以要同时调高该 Sink 的 `wow.subscriptions.[<context>.<name>].stalled-after`。批大小也要让一次满批的插入能在超时之内完成。
 
-Sink 默认关闭 ClickHouse 的 `async_insert`（`wow.clickhouse.sink.async-insert.enabled: false`），因为它已经按节点和聚合类型自行成批插入。在节点和聚合类型众多且存在小批量突发写入的集群上，可将 `wow.clickhouse.sink.async-insert.enabled` 设为 `true` 以启用服务端合并插入；此时 Sink 始终同时设置 `async_insert = 1`、`wait_for_async_insert = 1` 和 `async_insert_deduplicate = 1`，确保行刷入 part 之后才应答插入，检查点绝不会越过刷写失败可能丢失的行。异步插入下，按令牌对重试的插入去重在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
+Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把插入成批。若为 Sink 的用户开启它，必须保持 `wait_for_async_insert = 1`，让插入在行进入 part 之后才得到应答；若在此之前应答，Sink 会把检查点移过那些在刷写失败时丢失的行。异步插入下，按令牌对重试的插入去重只在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
 
 ## schema 管理 {#schema-management}
 
