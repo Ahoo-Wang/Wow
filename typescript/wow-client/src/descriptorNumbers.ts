@@ -134,6 +134,26 @@ export function textNumbersFromDescriptor(
     : marks(root);
 }
 
+/** The marks {@link marksWith} took from a descriptor, by identity. */
+const DESCRIBED = new WeakSet<object>();
+
+/**
+ * The marks a client that reads by `held` reads by once it is handed
+ * `descriptor` (internal, #10453): `held` where the client was given them, as
+ * a generated one is, whose types rest on them; else the descriptor's, in
+ * place of none or of those an earlier descriptor gave.
+ */
+export function marksWith(
+  held: TextNumbers | undefined,
+  descriptor: QueryModelDescriptor,
+): TextNumbers | undefined {
+  const described = typeof held === 'object' && DESCRIBED.has(held);
+  if (held !== undefined && !described) return held;
+  const marks = textNumbersFromDescriptor(descriptor);
+  if (typeof marks === 'object') DESCRIBED.add(marks);
+  return marks;
+}
+
 function step(at: Node, name: string): Node {
   let next = at.members.get(name);
   if (next === undefined) {

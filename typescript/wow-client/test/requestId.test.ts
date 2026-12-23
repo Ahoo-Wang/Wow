@@ -13,11 +13,25 @@
 
 /**
  * The request id the client generates: a UUIDv7 (RFC 9562), so that the ids
- * a service indexes arrive in the order they were made.
+ * a service indexes arrive in the order they were made; and the one a failed
+ * call answers to who sends it again, the id it was sent with.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { newRequestId } from '../src/index.js';
+import {
+  CommandClient,
+  CommandFailedError,
+  CommandRejectedError,
+  FrameworkErrorCodes,
+  newRequestId,
+  requestIdOf,
+  WowHeaders,
+  WowProblemError,
+} from '../src/index.js';
+import { client, problemResponse, result } from './fixtures/clients';
+import { stubFetch } from './fixtures/fetchStub';
+import { TEST_MANIFEST } from './fixtures/manifest';
+import { ServiceRoutes } from '../src/routes.js';
 
 /** The 128 bits of a UUID, from its text. */
 function bitsOf(id: string): bigint {
@@ -74,5 +88,118 @@ describe('newRequestId', () => {
     const bits = bitsOf(newRequestId());
     expect((bits >> 76n) & 0xfn).toBe(7n);
     expect((bits >> 62n) & 0x3n).toBe(0b10n);
+  });
+});
+
+describe('the request id of a failed call', () => {
+  const PARKED = FrameworkErrorCodes.SUBSCRIPTION_PARKED;
+  const ROUTES = {
+    format: 1,
+    contexts: [
+      {
+        name: 'shop',
+        routes: [
+          {
+            name: 'checkout',
+            route: { method: 'POST', path: '/shop/checkout' },
+          },
+        ],
+      },
+    ],
+  };
+  /** The result a wait past a saga ends with: that of a command the saga derived, with a request id of its own. */
+  const derived = (status: 'failed' | 'rejected') => ({
+    ...result(status),
+    commandId: 'c2',
+    correlationId: 'c1',
+    requestId: 'of-the-saga',
+    hop: { stage: 'handled', subscription: 'wow.snapshot' },
+    error: { code: PARKED, message: 'parked' },
+  });
+  const commands = () =>
+    new CommandClient(client(), { manifest: TEST_MANIFEST });
+  const COMMAND = { command: 'c.a.X', aggregateId: '1' };
+
+  it.each<
+    [
+      string,
+      'failed' | 'rejected',
+      (requestId?: string) => Promise<unknown>,
+      new (...args: never[]) => Error,
+    ]
+  >([
+    [
+      'a problem',
+      'failed',
+      requestId => commands().wait({ ...COMMAND, requestId }),
+      WowProblemError,
+    ],
+    [
+      'a rejection',
+      'rejected',
+      requestId => commands().wait({ ...COMMAND, requestId }),
+      CommandRejectedError,
+    ],
+    [
+      'a failure asked for as one',
+      'failed',
+      requestId =>
+        commands().wait({ ...COMMAND, requestId, throwOnFailed: true }),
+      CommandFailedError,
+    ],
+    [
+      'a stream that is refused',
+      'rejected',
+      requestId => commands().stream({ ...COMMAND, requestId }),
+      WowProblemError,
+    ],
+    [
+      'a route that passes the problem of its command on',
+      'failed',
+      requestId =>
+        new ServiceRoutes(client(), { manifest: ROUTES }).call(
+          'shop',
+          'checkout',
+          {},
+          { requestId },
+        ),
+      WowProblemError,
+    ],
+  ])(
+    'is the one it was sent with, not the one a derived command’s result names: %s',
+    async (_how, status, call, kind) => {
+      const { requests } = stubFetch(() =>
+        problemResponse(500, PARKED, { result: derived(status) }),
+      );
+
+      for (const given of ['mine', undefined]) {
+        const failure = await call(given).catch((error: unknown) => error);
+
+        const sent = requests[requests.length - 1].headers.get(
+          WowHeaders.REQUEST_ID,
+        );
+        if (given !== undefined) expect(sent).toBe(given);
+        expect(failure).toBeInstanceOf(kind);
+        expect(requestIdOf(failure)).toBe(sent);
+        expect((failure as WowProblemError).requestId).toBe(sent);
+        expect((failure as WowProblemError).result?.requestId).toBe(
+          'of-the-saga',
+        );
+      }
+    },
+  );
+
+  it('is the result’s for an error made by hand, of no call the client sent', () => {
+    const problem = new WowProblemError({
+      status: 500,
+      code: PARKED,
+      result: derived('failed'),
+    } as never);
+    expect(requestIdOf(problem)).toBe('of-the-saga');
+    for (const made of [
+      new CommandRejectedError(derived('rejected') as never),
+      new CommandFailedError(derived('failed') as never),
+    ])
+      expect(made.requestId).toBe('of-the-saga');
   });
 });

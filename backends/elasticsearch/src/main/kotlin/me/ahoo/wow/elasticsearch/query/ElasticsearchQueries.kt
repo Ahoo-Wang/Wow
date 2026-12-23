@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.query
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.ElasticsearchIndexSettings
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
@@ -55,6 +56,7 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
             store.rewriteRate,
             store.name,
             store.config.ddl,
+            store.indexSettings,
         )
 
     /**
@@ -102,6 +104,7 @@ internal class ElasticsearchSnapshotQueries(
      * made yet, so its missing index is answered as empty, as before.
      */
     private val storeDdl: Ddl = Ddl.AUTO,
+    private val indexSettings: ElasticsearchIndexSettings = ElasticsearchIndexSettings.DEFAULT,
 ) : SnapshotStoreQueries {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
@@ -153,7 +156,7 @@ internal class ElasticsearchSnapshotQueries(
         if (!indexDdl.creates) return
         runBlocking {
             // One missing under its table's record was removed: it is not created again (the store finds it so).
-            ElasticsearchIndices(client).ensure(
+            ElasticsearchIndices(client, indexSettings).ensure(
                 names.snapshots(type.context, type.name),
                 ElasticsearchSnapshotIndex.KIND,
                 ElasticsearchSnapshotIndex.FORMAT,

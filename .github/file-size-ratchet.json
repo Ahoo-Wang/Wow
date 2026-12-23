@@ -3,8 +3,6 @@
   "baselines": {
     "api/manifest/src/main/kotlin/me/ahoo/wow/manifest/ManifestTree.kt": 646,
     "api/query-api/src/main/kotlin/me/ahoo/wow/api/query/AggregationQuery.kt": 723,
-    "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSink.kt": 646,
-    "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/snapshot/ElasticsearchSnapshotStore.kt": 623,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/ledger/MongoFailureLedger.kt": 820,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoEventLog.kt": 699,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoLogPlaceholders.kt": 630,
@@ -40,7 +38,6 @@
     "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt": 679,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/http/PeerDiscoveries.kt": 602,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/query/QueryAutoConfiguration.kt": 699,
-    "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CompensationImporter.kt": 616,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt": 667,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrationConfig.kt": 706,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/ReservationImporter.kt": 693,

@@ -206,6 +206,10 @@ class LedgerPublisherTest {
     fun `an entry sent again is the same request, and one back to an earlier content a new one`(): Unit = runBlocking {
         parkAll("x1")
         publisher.scan()
+        // An unchanged delivered entry is skipped on immediate follow-up scans until the drift reconcile interval.
+        publisher.scan()
+        sent.size.assert().isEqualTo(1)
+        clock.advance(LedgerPublisher.DEFAULT_DRIFT_RECONCILE_INTERVAL)
         publisher.scan()
         val (first, again) = sent
         again.requestId.assert().isEqualTo(first.requestId)
@@ -217,6 +221,44 @@ class LedgerPublisherTest {
         ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN)
         publisher.scan()
         sent.map { it.requestId }.toSet().size.assert().isEqualTo(3)
+        runtime.stop()
+    }
+
+    @Test
+    fun `a failed initial publish is retried on the next scan, and availability reopening re-publishes delivered entries`():
+        Unit = runBlocking {
+        parkAll("x1")
+        val failFirst = AtomicBoolean(true)
+        val deployed = AtomicBoolean(true)
+        val gated = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(automatic = true),
+            ops,
+            { wire ->
+                if (failFirst.compareAndSet(true, false)) {
+                    error("The broker is down.")
+                }
+                sent += wire
+            },
+            clock,
+            available = { deployed.get() },
+        )
+        gated.refresh { deployed.get() }
+        // First scan failed to send: delivered stayed false, so the next immediate scan retries with the same entry.
+        sent.assert().isEmpty()
+        gated.scan()
+        sent.size.assert().isEqualTo(1)
+        val firstRequestId = sent.single().requestId
+        // Now delivered: immediate follow-up scan skips re-sending.
+        gated.scan()
+        sent.size.assert().isEqualTo(1)
+        // Ops goes away and comes back (false -> true): delivery tracking resets and re-publishes immediately.
+        deployed.set(false)
+        gated.refresh { deployed.get() }
+        deployed.set(true)
+        gated.refresh { deployed.get() }
+        sent.size.assert().isEqualTo(2)
+        sent.last().requestId.assert().isEqualTo(firstRequestId)
         runtime.stop()
     }
 
@@ -384,7 +426,14 @@ class LedgerPublisherTest {
     @Test
     fun `the reconciliation loop scans until it is stopped, a failed scan logged`(): Unit = runBlocking {
         parkAll("x1")
-        val looping = LedgerPublisher(SERVICE, LedgerPublishing(interval = 10.milliseconds), ops, { sent += it }, clock)
+        val looping = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(interval = 10.milliseconds),
+            ops,
+            { sent += it },
+            clock,
+            driftReconcileInterval = 1.milliseconds,
+        )
         looping.start()
         assertThrownBy<IllegalStateException> { looping.start() }
         eventually { sent.size >= 2 }
@@ -494,8 +543,12 @@ class LedgerPublisherTest {
         assertThrownBy<IllegalArgumentException> { LedgerPublishing(interval = Duration.ZERO) }
     }
 
-    /** A clock that moves a millisecond each time it is read. */
+    /** A clock that moves a millisecond each time it is read, and can jump forward for drift-reconcile tests. */
     private class TickingClock(private val now: AtomicLong = AtomicLong(1_000)) : Clock() {
+        fun advance(duration: Duration) {
+            now.addAndGet(duration.inWholeMilliseconds)
+        }
+
         override fun getZone(): ZoneId = ZoneOffset.UTC
 
         override fun withZone(zone: ZoneId): Clock = this

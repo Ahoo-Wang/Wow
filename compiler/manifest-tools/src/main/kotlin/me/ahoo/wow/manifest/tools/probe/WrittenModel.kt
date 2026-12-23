@@ -118,7 +118,8 @@ internal sealed interface WrittenNode {
      * for none); [readsProperties] whether its reader reads it property by property (false for a
      * deserializer, a converter or a delegating creator of its own, which reads it whole); [shapes] the shapes its
      * writer's or reader's state shows that no node kind tells: an object identity, a filter, an array shape, a
-     * managed reference's back side.
+     * managed reference's back side. [convertedFrom] is the class a converter of its class's own reads it from, by the
+     * properties of that one, before the converter runs; null for any other reader.
      */
     data class Object(
         override val type: JavaType,
@@ -130,6 +131,7 @@ internal sealed interface WrittenNode {
         val holderReadIgnored: Set<String> = emptySet(),
         val holderWriteIgnored: Set<String> = emptySet(),
         val holderIncluded: Set<String>? = null,
+        val convertedFrom: JavaType? = null,
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES
@@ -163,6 +165,8 @@ internal sealed interface WrittenNode {
      * whose setter Jackson reads, and Wow's JSON writes, under another name, which sets the value again once the
      * constructor has run (#9143); [nullHandling] how the reader handles a JSON `null` for the property;
      * [contentNullHandling] how the reader handles a JSON `null` element or map value (`@JsonSetter(contentNulls = ...)`);
+     * [readWhole] whether the property names a deserializer or a converter of its own, for its value or its elements,
+     * and [convertedFrom] the type the converter reads first;
      * [shapes] the shapes its writer's or reader's state shows: a rename, an inclusion, an access, a view, a managed
      * reference.
      */
@@ -187,6 +191,8 @@ internal sealed interface WrittenNode {
         val contentSuppressed: Suppressed = Suppressed.NEVER,
         val contentNullHandling: NullHandling = NullHandling.SET,
         val backReference: Boolean = false,
+        val readWhole: Boolean = false,
+        val convertedFrom: JavaType? = null,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
@@ -204,8 +210,11 @@ internal sealed interface WrittenNode {
      */
     enum class Suppressed { NEVER, NULL, ABSENT, EMPTY, DEFAULT, CUSTOM }
 
-    /** An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them. */
-    data class Unwrapping(val prefix: String, val suffix: String)
+    /**
+     * An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them, and whether its value may be null
+     * ([takesNull]), of which Jackson writes no name.
+     */
+    data class Unwrapping(val prefix: String, val suffix: String, val takesNull: Boolean)
 
     /**
      * What an object writes beside its properties: its any-getter's entries, which take the place of the property

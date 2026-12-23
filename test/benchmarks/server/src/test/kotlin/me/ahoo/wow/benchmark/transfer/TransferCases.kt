@@ -162,6 +162,13 @@ object TransferCases {
             rejection = AccountRejections.FROZEN,
             state = Balances("alice", 100, frozen = true),
         ),
+        AccountCase(
+            "an account given its own number again commits it again",
+            given = listOf(opened, AccountNumbered("no-1")),
+            command = NumberAccount("no-1"),
+            events = listOf(AccountNumbered("no-1")),
+            state = Balances("alice", 100),
+        ),
     )
 
     val SAGA: List<SagaCase> = listOf(

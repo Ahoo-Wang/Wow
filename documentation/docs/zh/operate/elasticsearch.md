@@ -42,6 +42,9 @@ wow:
 | `wow.stores.<name>.ddl` | 是否创建索引，并为状态和事件的 body 字段以及访问属性建立映射 | `wow.ddl` |
 | `wow.stores.<name>.reindex-requests-per-second` | 为后来映射的字段重新索引已有文档的速度（[见下文](#field-mapped-later)）；`0` 表示不限 | `1000` |
 | `wow.stores.<name>.operation-timeout` | 它的每个请求的调用方最多等待应答多久（[见下文](#a-server-that-stops-answering)） | `wow.elasticsearch.operation-timeout`，`30s` |
+| `wow.stores.<name>.number-of-shards` | 在 `ddl: auto` 下新建快照和事件索引时合并的主分片数（`index.number_of_shards`） | Elasticsearch 默认值（`1`） |
+| `wow.stores.<name>.number-of-replicas` | 在 `ddl: auto` 下新建索引时合并的副本分片数（`index.number_of_replicas`） | 开发模式下为 `0`；其余为 Elasticsearch 默认值（`1`） |
+| `wow.stores.<name>.refresh-interval` | 在 `ddl: auto` 下新建索引时合并的周期刷新间隔（`index.refresh_interval`）；`0s` 禁用周期刷新（`-1`） | Elasticsearch 默认值（`1s`） |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | 聚合快照所在的存储，命令从它加载状态，状态读取也读它；也可以是 Elasticsearch（[下文](#only-snapshot-store)） | `wow.snapshot.store`，否则为日志的存储 |
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.store` | 它的快照查询所读取的存储；不是它自己的存储时，这个存储就为这些查询保存一份它的快照副本 | 它自己的快照存储 |
 | `wow.aggregates.[<context>.<aggregate>].query.events.store` | 它的 `events` 查询所读取的存储 | 日志的存储 |
@@ -60,6 +63,8 @@ wow:
 - **与别名同名的具体索引**（而非写入别名）会被存储拒绝并指名：删除它，再从日志重新填充（[重建](#rebuild)）。
 
 `--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章经由写索引按 ID 更新每个文档，会略过写索引不持有的版本（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
+
+**控制分片数量。** 放到 Elasticsearch 存储上的每个带快照的聚合在启动时都会各自得到一个具体索引 `<name>--1`。把 `wow.snapshot.store` 全局设为 Elasticsearch 会为服务里的每个聚合都建一个索引（包括从不需要全文检索或很少变更的聚合）。建议把 `wow.snapshot.store` 留在日志数据库（PostgreSQL 或 MongoDB）上，只通过 `wow.aggregates.[<context>.<aggregate>].query.snapshot.store` 为真正需要 Elasticsearch 检索的聚合开启副本。在非生产或单可用区集群上，把 `wow.stores.<name>.number-of-replicas` 设为 `0`（开发模式的默认值），或为匹配 `*_wow_snapshot__*`、`*_wow_events__*` 和 `*_wow_snapshot_table*` 的索引配置 Elasticsearch 索引模板，以免空闲索引把分片数翻倍；对高写入聚合调高 `refresh-interval`（例如 `5s`–`30s`），以减轻 Lucene 刷新与段合并压力。
 
 ### 服务器不再应答 {#a-server-that-stops-answering}
 
@@ -112,7 +117,11 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 命令的 `snapshot` 等待从不覆盖副本：聚合自己的快照存储包含该提交时它就结束。它的 `queryable` 等待则在副本的订阅 `wow.snapshot:<store>` 写入该提交后结束（[等待](../concepts/waits)）。在默认的 `refresh: none` 下，检索在这次写入之后、索引的刷新间隔内才能看到该提交，所以提交命令后重新加载列表的页面仍可能看不到它。
 
-提交后重新加载列表的页面，在 `refresh: wait-for` 的存储上等待 `queryable`。这样副本的每次写入都在检索能看到它之后才返回，页面重新加载的列表就包含这次提交。代价落在页面等待的每个命令上：等待最多晚结束一个刷新间隔。它还把副本的订阅限制为每个刷新间隔至多四个进行中的写入，每个至多 `wow.snapshot.write-batch` 个快照（默认 256），在 Elasticsearch 默认一秒的刷新间隔下约为每秒一千个聚合。超过这个量，副本就会落后。
+::: warning 避免全局或在高写入聚合上启用 `refresh: wait-for`
+不要全局启用 `refresh: wait-for`（`wow.elasticsearch.refresh: wait-for`），也不要在承载高写入聚合的存储上启用它。在 `refresh: wait-for` 下，Elasticsearch 会让每次批量写入阻塞等待下一次刷新（`WAIT_UNTIL`，最长可达 `refresh_interval`），在低频或突发写入下触发频繁刷新，在持续变更下造成 Lucene 段碎片化和沉重的合并 CPU/IO 开销。常规服务和高写入聚合请保持默认的 `refresh: none`；仅在界面严格要求写后立即可见、且写入频率低的聚合专用存储上使用 `refresh: wait-for`，或者把这些聚合的查询留在不存在刷新延迟的日志数据库（`wow.snapshot.store`）上。
+:::
+
+提交后重新加载列表的页面，在 `refresh: wait-for` 的存储上等待 `queryable`。这样副本的每次写入都在检索能看到它之后才返回，页面重新加载的列表就包含这次提交。代价落在页面等待的每个命令上：等待最多晚结束一个刷新间隔。它还把副本的订阅限制为每个刷新间隔至多四个进行中的写入，每个至多 `wow.snapshot.write-batch` 个快照（默认 256），在 Elasticsearch 默认一秒的刷新间隔下约为每秒一千个聚合。超过这个量，副本就会落后。后台元数据写入（`wow_snapshot_table`）和重建重写从不等待 `refresh: wait-for`。
 
 另一种做法是让这个类型的查询留在它自己的存储上，不要副本。这样它的列表读取命令所写的数据库，`queryable` 与 `snapshot` 是同一个等待，也没有任何东西等待刷新。只为搜索引擎比数据库更擅长的查询选择副本：全文检索、对大量数据的聚合。
 

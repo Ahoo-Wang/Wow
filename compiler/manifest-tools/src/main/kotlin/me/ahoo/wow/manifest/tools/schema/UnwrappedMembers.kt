@@ -24,6 +24,7 @@ import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.SchemaGeneratorGeneralConfigPart
 import com.github.victools.jsonschema.generator.SchemaKeyword
 import com.github.victools.jsonschema.module.jackson.JsonUnwrappedDefinitionProvider
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -45,8 +46,13 @@ import kotlin.reflect.KClass
  * A reference unwrapped stops the generation ([ReferenceTypes]), and so does a value type ([ValueMember]: a value class,
  * generic or not, a class with a `@JsonValue` member): Jackson unwraps an object of properties alone, and writes a value
  * type whole under the property's name, where the definition would put its member's properties, or none (#7819).
+ *
+ * The part of a member in [leftOut] requires nothing: it may be null, and Jackson then writes no name of it (#10409).
  */
-internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfigPart) : CustomDefinitionProviderV2 {
+internal class UnwrappedMembers(
+    private val general: SchemaGeneratorGeneralConfigPart,
+    private val leftOut: Set<String>,
+) : CustomDefinitionProviderV2 {
     /** The Jackson module's provider of unwrapped members, which the class's own definition is created past. */
     private val moduleProvider: CustomDefinitionProviderV2 by lazy {
         general.customDefinitionProviders.last { it is JsonUnwrappedDefinitionProvider }
@@ -89,6 +95,7 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
                 )
             }
             val part = context.createStandardDefinition(member.type, null)
+            if ("${type.erasedType.name}#${propertyOf(member)}" in leftOut) requireNothing(part, context)
             if (annotation.prefix.isNotEmpty() || annotation.suffix.isNotEmpty()) {
                 rename(part, annotation.prefix, annotation.suffix, context)
             }
@@ -208,8 +215,28 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
     private fun skipBundleCheck(type: Class<*>): Boolean =
         type.isPrimitive || type.isArray || PLATFORM_PREFIXES.any(type.name::startsWith)
 
-    private companion object {
-        val PLATFORM_PREFIXES = listOf("java.", "javax.", "kotlin.", "jdk.")
+    companion object {
+        private val PLATFORM_PREFIXES = listOf("java.", "javax.", "kotlin.", "jdk.")
+
+        /**
+         * The unwrapped members that may be null of the classes that routes' [responses] alone hold, each as
+         * `<class>#<property>`. A class one of [others] holds too, a request or a payload, keeps what it is read by.
+         */
+        fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<String> {
+            val read = others.flatMap { models.of(it).objects }.mapTo(HashSet()) { it.type.rawClass }
+            return responses.flatMap { models.of(it).objects }.filter { it.type.rawClass !in read }
+                .flatMapTo(HashSet()) { owner ->
+                    owner.properties.filter { it.written && it.unwrapped?.takesNull == true }
+                        .map { "${owner.type.rawClass.name}#${it.internalName}" }
+                }
+        }
+    }
+
+    /** Drops what [schema], and each inlined `allOf` part of it, requires. */
+    private fun requireNothing(schema: ObjectNode, context: SchemaGenerationContext) {
+        schema.remove(context.getKeyword(SchemaKeyword.TAG_REQUIRED))
+        (schema.get(context.getKeyword(SchemaKeyword.TAG_ALLOF)) as? ArrayNode)
+            ?.filterIsInstance<ObjectNode>().orEmpty().forEach { requireNothing(it, context) }
     }
 
     /**

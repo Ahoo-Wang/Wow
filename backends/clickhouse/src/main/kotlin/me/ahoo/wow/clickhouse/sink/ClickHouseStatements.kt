@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ClientConfigProperties
 import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
@@ -34,8 +35,79 @@ import java.io.OutputStream
 /** The aggregate [type] and [role] (`state_events`, `state`, `events`, `state_flat`) `wow_catalog` records for a table. */
 internal data class CatalogOwner(val type: AggregateType, val role: String)
 
+/** Metadata of one ClickHouse table or view from `system.tables`. */
+internal data class TableSnapshot(
+    val name: String,
+    val uuid: String?,
+    val comment: String,
+    val engine: String,
+    val engineFull: String,
+    val sortingKey: String,
+    val partitionKey: String,
+    val asSelect: String,
+    val createTableQuery: String,
+) {
+    fun toEngine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
+}
+
+/** A `Distributed` table's resolved local target snapshot, with its qualified local table name and cluster. */
+internal data class LocalTableSnapshot(
+    val row: TableSnapshot,
+    val table: String,
+    val cluster: String,
+)
+
+/** Batched `system.tables` + `system.columns` snapshot for a set of tables in one database. */
+internal data class DatabaseMetadata(
+    val tables: Map<String, TableSnapshot>,
+    val columns: Map<String, List<ClickHouseColumn>>,
+    val localTables: Map<String, LocalTableSnapshot> = emptyMap(),
+) {
+    fun engineOf(name: String): ClickHouseEngine? {
+        val row = tables[name] ?: return null
+        if (row.engine != DISTRIBUTED) {
+            return row.toEngine()
+        }
+        val local = localTables[name] ?: return null
+        return local.row.toEngine().copy(table = local.table, cluster = local.cluster)
+    }
+
+    fun definitionOf(name: String): String? {
+        val row = tables[name] ?: return null
+        return if (row.engine != DISTRIBUTED) row.createTableQuery else localTables[name]?.row?.createTableQuery
+    }
+
+    private companion object {
+        const val DISTRIBUTED = "Distributed"
+    }
+}
+
 /** The few statements the Sink runs, so that its logic is tested without a server. */
 internal interface ClickHouseStatements {
+    /** The ClickHouse user account this connection writes as, or null when unknown. */
+    val writerAccount: String? get() = null
+
+    /**
+     * Reads `system.tables` (and `system.columns` plus `Distributed` local targets when [includeColumns] is true) for
+     * [names] in [database] in a batched query set. Returns null when batched snapshots are not implemented, falling
+     * back to per-table calls.
+     */
+    suspend fun snapshot(
+        database: String,
+        names: Collection<String>,
+        includeColumns: Boolean = true,
+    ): DatabaseMetadata? = null
+
+    /**
+     * Returns true when [database]'s `wow_catalog` already holds a latest row written by the current account
+     * (`writer = currentUser()`) matching `(table_uuid, fingerprint)` for every entry in [expected].
+     * Implementations that cannot read `wow_catalog` return false so the Sink inserts normally.
+     */
+    suspend fun catalogAlreadyDescribed(
+        database: String,
+        expected: Map<String, Pair<String, String>>,
+    ): Boolean = false
+
     /** Runs the DDL statement [sql]. */
     suspend fun execute(sql: String)
 
@@ -103,7 +175,145 @@ internal interface ClickHouseStatements {
 internal class ClientStatements(
     private val client: Client,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
+    private val asyncInsert: Boolean = false,
 ) : ClickHouseStatements {
+    override val writerAccount: String?
+        get() = client.configuration[ClientConfigProperties.USER.key]?.takeIf { it.isNotBlank() }
+
+    override suspend fun snapshot(
+        database: String,
+        names: Collection<String>,
+        includeColumns: Boolean,
+    ): DatabaseMetadata {
+        val distinct = names.distinct()
+        if (distinct.isEmpty()) {
+            return DatabaseMetadata(emptyMap(), emptyMap())
+        }
+        return dispatcher.clickhouse {
+            val tables = LinkedHashMap<String, TableSnapshot>(distinct.size)
+            client.queryAll(
+                "SELECT name, toString(uuid) AS uuid, comment, engine, engine_full, sorting_key, partition_key, " +
+                    "as_select, create_table_query FROM system.tables " +
+                    "WHERE database = {database:String} AND name IN {names:Array(String)}",
+                mapOf<String, Any>("database" to database, "names" to distinct),
+            ).forEach {
+                val name = it.getString("name")
+                tables[name] = TableSnapshot(
+                    name = name,
+                    uuid = it.getString("uuid")?.takeIf { value -> value.isNotBlank() },
+                    comment = it.getString("comment").orEmpty(),
+                    engine = it.getString("engine").orEmpty(),
+                    engineFull = it.getString("engine_full").orEmpty(),
+                    sortingKey = it.getString("sorting_key").orEmpty(),
+                    partitionKey = it.getString("partition_key").orEmpty(),
+                    asSelect = it.getString("as_select").orEmpty(),
+                    createTableQuery = it.getString("create_table_query").orEmpty(),
+                )
+            }
+            if (!includeColumns) {
+                return@clickhouse DatabaseMetadata(tables, emptyMap())
+            }
+            val columns = LinkedHashMap<String, MutableList<ClickHouseColumn>>()
+            client.queryAll(
+                "SELECT table, name, type, default_kind, comment FROM system.columns " +
+                    "WHERE database = {database:String} AND table IN {names:Array(String)} ORDER BY table, position",
+                mapOf<String, Any>("database" to database, "names" to distinct),
+            ).forEach {
+                val table = it.getString("table")
+                val computed = it.getString("comment").takeIf { _ -> it.getString("default_kind") == MATERIALIZED }
+                columns.computeIfAbsent(table) { ArrayList() } +=
+                    ClickHouseColumn(it.getString("name"), it.getString("type"), computed)
+            }
+            val localTables = resolveDistributedLocals(tables)
+            DatabaseMetadata(tables, columns, localTables)
+        }
+    }
+
+    private fun resolveDistributedLocals(tables: Map<String, TableSnapshot>): Map<String, LocalTableSnapshot> {
+        val targets = LinkedHashMap<String, Triple<String, String, String>>()
+        tables.forEach { (name, row) ->
+            if (row.engine == DISTRIBUTED) {
+                val args = ClickHouseEngine.arguments(DISTRIBUTED, row.engineFull)
+                if (args.size >= DISTRIBUTED_ARGUMENTS) {
+                    targets[name] = Triple(args[0], unquoted(args[1]), unquoted(args[2]))
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return emptyMap()
+        }
+        val byLocalDb = targets.values.groupBy({ it.second }, { it.third })
+        val fetched = HashMap<Pair<String, String>, TableSnapshot>()
+        byLocalDb.forEach { (localDb, localNames) ->
+            client.queryAll(
+                "SELECT name, toString(uuid) AS uuid, comment, engine, engine_full, sorting_key, partition_key, " +
+                    "as_select, create_table_query FROM system.tables " +
+                    "WHERE database = {database:String} AND name IN {names:Array(String)}",
+                mapOf<String, Any>("database" to localDb, "names" to localNames.distinct()),
+            ).forEach {
+                val localName = it.getString("name")
+                fetched[localDb to localName] = TableSnapshot(
+                    name = localName,
+                    uuid = it.getString("uuid")?.takeIf { value -> value.isNotBlank() },
+                    comment = it.getString("comment").orEmpty(),
+                    engine = it.getString("engine").orEmpty(),
+                    engineFull = it.getString("engine_full").orEmpty(),
+                    sortingKey = it.getString("sorting_key").orEmpty(),
+                    partitionKey = it.getString("partition_key").orEmpty(),
+                    asSelect = it.getString("as_select").orEmpty(),
+                    createTableQuery = it.getString("create_table_query").orEmpty(),
+                )
+            }
+        }
+        val result = LinkedHashMap<String, LocalTableSnapshot>(targets.size)
+        targets.forEach { (name, triple) ->
+            val (cluster, localDb, localName) = triple
+            val localRow = fetched[localDb to localName] ?: return@forEach
+            result[name] = LocalTableSnapshot(
+                row = localRow,
+                table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
+                cluster = cluster,
+            )
+        }
+        return result
+    }
+
+    override suspend fun catalogAlreadyDescribed(
+        database: String,
+        expected: Map<String, Pair<String, String>>,
+    ): Boolean {
+        if (expected.isEmpty()) {
+            return true
+        }
+        return dispatcher.clickhouse {
+            val rows = try {
+                client.queryAll(
+                    "SELECT `table`, toString(table_uuid) AS table_uuid, fingerprint FROM " +
+                        "${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(ClickHouseCatalog.TABLE)} " +
+                        "WHERE `database` = {database:String} AND `table` IN {tables:Array(String)} " +
+                        "AND ${ClickHouseCatalog.WRITER} = currentUser() " +
+                        "ORDER BY written_at DESC LIMIT 1 BY `table`",
+                    mapOf<String, Any>("database" to database, "tables" to expected.keys.toList()),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                // An account with INSERT-only privilege on wow_catalog falls through to insert normally.
+                @Suppress("TooGenericExceptionCaught")
+                _: Exception,
+            ) {
+                return@clickhouse false
+            }
+            if (rows.size != expected.size) {
+                return@clickhouse false
+            }
+            val actual = rows.associate {
+                it.getString("table") to (it.getString("table_uuid") to it.getString("fingerprint"))
+            }
+            actual == expected
+        }
+    }
+
     override suspend fun execute(sql: String) {
         dispatcher.clickhouse { client.execute(sql).awaitResponse().close() }
     }
@@ -119,6 +329,14 @@ internal class ClientStatements(
             // being dropped without a word, under every ddl mode; a column the row leaves out takes its default.
             .serverSetting(SKIP_UNKNOWN_FIELDS, "0")
             .serverSetting(IGNORE_UNKNOWN_TUPLE_KEYS, "0")
+            .apply {
+                if (asyncInsert) {
+                    // Durability floor: wait_for_async_insert=1 is mandatory so checkpoints never pass un-flushed rows.
+                    serverSetting(ASYNC_INSERT, "1")
+                    serverSetting(WAIT_FOR_ASYNC_INSERT, "1")
+                    serverSetting(ASYNC_INSERT_DEDUPLICATE, "1")
+                }
+            }
         dispatcher.clickhouse {
             client.insert(table, DataStreamWriter { output -> write(output) }, ClickHouseFormat.JSONEachRow, settings)
                 .awaitResponse()
@@ -282,6 +500,9 @@ internal class ClientStatements(
         const val MAX_PARTITIONS: String = "max_partitions_per_insert_block"
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"
+        const val ASYNC_INSERT: String = "async_insert"
+        const val WAIT_FOR_ASYNC_INSERT: String = "wait_for_async_insert"
+        const val ASYNC_INSERT_DEDUPLICATE: String = "async_insert_deduplicate"
         private const val MATERIALIZED = "MATERIALIZED"
         private const val DISTRIBUTED = "Distributed"
 

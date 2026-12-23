@@ -530,21 +530,22 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
         Unit
     }
 
-    // The transport stored beside a stream
+    // What a log stores of a stream beside the facts it serves
 
     /**
-     * Every other stream is appended carrying a transport (a wait with its origin and remaining hops, reservations,
-     * releases and a trace): the events query reads facts only, so its records, counts, pages, cursor, aggregations
-     * and expanded aggregations are what they are without it, and no record shows a field of it.
+     * Every other stream is appended with the keys its commit reserved and released, and carrying a transport (a wait
+     * with its origin and remaining hops, and a trace): the events query reads neither, so its records, counts, pages,
+     * cursor, aggregations and expanded aggregations are what they are without them, and no record shows a field of
+     * either.
      */
     @Test
-    fun `streams appended with a transport read as the facts alone`() = blocking {
+    fun `streams appended with changed keys and a transport read as the facts a query serves alone`() = blocking {
         val fixture = given(transported = { it % 2 == 0 })
         val records = fixture.list(ListQuery(MatchAllFilter, limit = MAX_LIST))
         records.map { it.key() }.sorted().assert()
             .containsExactly("o1@1", "o1@2", "o1@3", "o1@4", "o2@1", "o2@2", "o3@1")
         records.forEach { record ->
-            record.propertyNames().filter { it in TRANSPORT_FIELDS }.assert().describedAs(record.key()).isEmpty()
+            record.propertyNames().filter { it in UNSERVED_FIELDS }.assert().describedAs(record.key()).isEmpty()
         }
         val first = records.single { it.key() == "o1@1" }
         first.path("commandId").stringValue().assert().isEqualTo("o1-command-1")
@@ -604,8 +605,9 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
         private val VERSION = QueryField("version")
         private val COMMIT_TIME = QueryField("commitTime")
 
-        /** The fields of a transport, none of which a record shows. */
-        private val TRANSPORT_FIELDS = setOf("transport", "wait", "reservations", "releases", "trace")
+        /** The stored names and the members of a stream's changed keys and of its transport: no record shows any. */
+        private val UNSERVED_FIELDS =
+            setOf("keyChanges", "key_changes", "reserved", "released", "transport", "wait", "trace")
 
         /** A record's `aggregateId@version`. */
         fun ObjectNode.key(): String = "${path("aggregateId").stringValue()}@${path("version").intValue()}"

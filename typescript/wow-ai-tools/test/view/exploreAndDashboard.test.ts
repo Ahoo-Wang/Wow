@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AggregationDateUnit,
   AggregationGroupType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -24,6 +25,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   emptyDashboardConfig,
+  type AnalysisViewConfig,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
@@ -300,6 +302,142 @@ describe('view_explore', () => {
     ).toBe(true);
 
     engine.dispose();
+  });
+
+  /**
+   * A group the view's own filter cannot ask for: said, not opened as a view
+   * that is refused (#10512).
+   */
+  describe('a group whose field takes no condition for it', () => {
+    const grouped = (field: string, elements?: { path: string }[]) =>
+      analysisConfig({
+        ...(elements ? { elements } : {}),
+        groups: [{ alias: 'g', field, type: AggregationGroupType.TERMS }],
+        chart: {
+          type: 'bar',
+          cartesian: { x: 'g', series: [{ metric: 'orders' }] },
+        },
+      });
+    async function answersOver(
+      config: AnalysisViewConfig,
+      calls: readonly ToolJsonObject[],
+    ) {
+      const byValue = { groups: [AggregationGroupType.TERMS], functions: [] };
+      const engine = new ViewEngine({
+        resources: [
+          {
+            definition: ordersDefinition({
+              fields: [
+                { name: 'id', label: 'Order', kind: 'string', sortable: true },
+                {
+                  name: 'warehouse',
+                  label: 'Warehouse',
+                  kind: 'string',
+                  operators: [FilterOperator.CONTAINS],
+                },
+                { name: 'status', label: 'Status', kind: 'string' },
+                {
+                  name: 'items',
+                  label: 'Items',
+                  kind: 'elementMatch',
+                  elements: [
+                    { name: 'sku', label: 'SKU', kind: 'string' },
+                    { name: 'lot', label: 'Lot', kind: 'string' },
+                  ],
+                },
+              ],
+              analysis: {
+                count: true,
+                rootGroups: true,
+                fields: [
+                  { field: 'warehouse', ...byValue },
+                  { field: 'status', ...byValue },
+                ],
+                elements: [
+                  {
+                    path: 'items',
+                    aggregations: [
+                      { field: 'sku', ...byValue },
+                      { field: 'lot', ...byValue },
+                    ],
+                  },
+                ],
+              },
+              views: [{ id: 'asked', title: 'Asked', config }],
+            }),
+            source: memorySource([]),
+          },
+        ],
+        store: new MemoryViewStore(),
+      });
+      const runtime = await engine.open('system:orders:asked');
+      if (runtime.kind !== 'analysis') throw new Error('expected analysis');
+      const opened = vi.fn();
+      const registry = createViewToolRegistry();
+      registry.setHostContext({ engine });
+      registry.registerSurface({
+        kind: 'analysis',
+        targetId: 'asked',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+        explore: {
+          canBack: false,
+          canReturnToDashboard: false,
+          drill: opened,
+          follow: opened,
+        },
+      });
+      const explore = createViewEngineTools({
+        registry,
+        profile: 'analyst',
+      }).find(tool => tool.name === 'view_explore')!;
+      const answers: unknown[] = [];
+      for (const call of calls) {
+        const said = (await explore.execute(call, callCtx())) as {
+          ok: boolean;
+          code?: string;
+        };
+        answers.push(said.ok ? 'ok' : said.code);
+      }
+      engine.dispose();
+      return { answers, opened: opened.mock.calls.length };
+    }
+
+    it('answers unsupported to all three, and opens nothing', async () => {
+      const row = { g: 'CN' };
+      expect(
+        await answersOver(grouped('warehouse'), [
+          { action: 'drill_records', row },
+          { action: 'focus_group', row },
+          { action: 'split_by', row, splitField: 'status' },
+        ]),
+      ).toEqual({
+        answers: ['unsupported', 'unsupported', 'unsupported'],
+        opened: 0,
+      });
+    });
+
+    it.each([
+      ['a field of the record, which its filter holds', 'status', 'ok', 2],
+      [
+        'a field of the element, which it does not',
+        'items.sku',
+        'unsupported',
+        0,
+      ],
+    ])(
+      'over expanded elements, focuses and splits a group by %s',
+      async (_what, field, answer, opened) => {
+        const row = { g: 'A' };
+        expect(
+          await answersOver(grouped(field, [{ path: 'items' }]), [
+            { action: 'focus_group', row },
+            { action: 'split_by', row, splitField: 'items.lot' },
+          ]),
+        ).toEqual({ answers: [answer, answer], opened });
+      },
+    );
   });
 });
 
