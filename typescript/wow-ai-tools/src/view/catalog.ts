@@ -20,9 +20,12 @@ import type {
   WowCatalogScope,
   WowTool,
 } from '../core/contract.js';
-import { isSystemInstanceId } from '@ahoo-wang/wow-view-engine';
+import {
+  isSystemInstanceId,
+  isViewCommandError,
+} from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
-import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type { ViewEngine, ViewListing } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { viewListingFields, viewListingWarnings } from './viewListing.js';
 import { safeListedTitle } from './withheldTitles.js';
@@ -168,6 +171,21 @@ function matchesKeyword(
   );
 }
 
+/**
+ * The views of one definition. A definition the engine refuses, one it does
+ * not know included, takes only its own views with it.
+ */
+function listViewsOf(
+  engine: ViewEngine,
+  definitionId: string,
+  signal: AbortSignal,
+): Promise<ViewListing> {
+  return engine.list(definitionId, { signal }).catch((error: unknown) => {
+    if (!isViewCommandError(error)) throw error;
+    return { items: [], failed: error.issue };
+  });
+}
+
 async function executeCatalogList(
   deps: CatalogToolDeps,
   args: Readonly<Record<string, unknown>>,
@@ -201,6 +219,7 @@ async function executeCatalogList(
     );
   }
   const out: Record<string, ToolJsonValue> = { ok: true, scope };
+  const warnings: string[] = [];
 
   if (
     engine &&
@@ -280,8 +299,7 @@ async function executeCatalogList(
     const cut: { definitionId: string; at: number }[] = [];
     const views: ToolJsonObject[] = [];
     for (const defId of targetDefs) {
-      if (!engine.definitions.has(defId)) continue;
-      const listing = await engine.list(defId, { signal: ctx.signal });
+      const listing = await listViewsOf(engine, defId, ctx.signal);
       if (listing.failed)
         failed.push({ definitionId: defId, code: listing.failed.code });
       if (listing.cut !== undefined)
@@ -323,13 +341,8 @@ async function executeCatalogList(
       failed,
       cut,
     };
-    const warnings = viewListingWarnings(gaps);
-    Object.assign(
-      out,
-      { views },
-      viewListingFields(gaps),
-      warnings.length > 0 ? { warnings } : {},
-    );
+    Object.assign(out, { views }, viewListingFields(gaps));
+    warnings.push(...viewListingWarnings(gaps));
   }
 
   const protocolScopes = new Set<string>([
@@ -353,10 +366,12 @@ async function executeCatalogList(
     });
   }
 
-  return applyOutputBudget(
+  const budgeted = applyOutputBudget(
     resolveJsonText(toToolJsonObject(out), resolver) as ToolJsonObject,
     maxBytes,
   );
+  // Said after the cut: the budget halves every list, this one too.
+  return warnings.length > 0 ? { ...budgeted, warnings } : budgeted;
 }
 
 /** Creates the `catalog_discover` read-only progressive discovery tool. */

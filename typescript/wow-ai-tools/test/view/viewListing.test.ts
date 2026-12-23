@@ -42,16 +42,21 @@ const saved = (id: string): ViewInstance => ({
 
 async function setup({
   more = [],
+  broken = [],
   instances = [],
   maxListedViews,
   isDown = false,
   state,
+  maxOutputBytes,
 }: {
   more?: readonly string[];
+  /** Definitions before the sound ones whose source nobody registered. */
+  broken?: readonly string[];
   instances?: ViewInstance[];
   maxListedViews?: number;
   isDown?: boolean;
   state?: object;
+  maxOutputBytes?: number;
 } = {}) {
   const store: ViewStore = new MemoryViewStore({ instances });
   if (isDown)
@@ -59,9 +64,10 @@ async function setup({
       new Error('no route to 10.0.0.7'),
     );
   const engine = new ViewEngine({
-    resources: ['orders', ...more].map(id => ({
-      definition: ordersDefinition({ id }),
-      source: memorySource([]),
+    resources: [...broken, 'orders', ...more].map(id => ({
+      ...(broken.includes(id)
+        ? { definition: ordersDefinition({ id, source: 'nowhere' }) }
+        : { definition: ordersDefinition({ id }), source: memorySource([]) }),
     })),
     store,
     ...(maxListedViews === undefined ? {} : { limits: { maxListedViews } }),
@@ -81,13 +87,18 @@ async function setup({
     switchView: () =>
       Promise.resolve({ ok: false, blockedBy: 'not_found', message: 'none' }),
   } as unknown as Parameters<typeof registry.registerSurface>[0]);
-  const tools = createViewEngineTools({ registry });
-  return async (name: string, args: ToolJsonObject) =>
+  const tools = createViewEngineTools({
+    registry,
+    ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
+  });
+  return async (
+    name: string,
+    args: ToolJsonObject,
+    signal = new AbortController().signal,
+  ) =>
     (await tools
       .find(tool => tool.name === name)!
-      .execute(args, {
-        signal: new AbortController().signal,
-      })) as ToolJsonObject;
+      .execute(args, { signal })) as ToolJsonObject;
 }
 
 const VIEWS = { action: 'list', scope: 'views' };
@@ -114,8 +125,11 @@ describe('catalog_discover, scope views', () => {
     const run = await setup({ isDown: true, more: ['b'] });
     const out = await run('catalog_discover', VIEWS);
     expect(out.views).toHaveLength(2);
-    expect(out.viewListing).toMatchObject({
-      failed: [{ definitionId: 'orders' }, { definitionId: 'b' }],
+    expect(out.viewListing).toEqual({
+      failed: ['orders', 'b'].map(definitionId => ({
+        definitionId,
+        code: 'view.list.failed',
+      })),
     });
     expect(out.warnings).toEqual([
       expect.stringContaining('of orders could not be read'),
@@ -131,6 +145,54 @@ describe('catalog_discover, scope views', () => {
     expect(out.viewListing).toMatchObject({
       failed: [{ definitionId: 'orders' }, { definitionId: 'b' }],
     });
+  });
+
+  it('lists the sound definitions beside one that is refused', async () => {
+    const run = await setup({ broken: ['a'], instances: [saved('mine')] });
+    const out = await run('catalog_discover', VIEWS);
+    expect(out.ok).toBe(true);
+    expect((out.views as ToolJsonObject[]).map(view => view.id)).toEqual([
+      'system:orders:all',
+      'mine',
+    ]);
+    expect(out.viewListing).toEqual({
+      failed: [{ definitionId: 'a', code: 'view.definition.invalid' }],
+    });
+  });
+
+  it('says that a definition is not known, rather than that it has no views', async () => {
+    const run = await setup();
+    const out = await run('catalog_discover', { ...VIEWS, definitionId: 'x' });
+    expect(out.views).toEqual([]);
+    expect(out.viewListing).toEqual({
+      failed: [{ definitionId: 'x', code: 'view.definition.not-found' }],
+    });
+  });
+
+  it('names no failed list where the call was called off', async () => {
+    const run = await setup();
+    const calledOff = new AbortController();
+    const listing = vi
+      .spyOn(MemoryViewStore.prototype, 'list')
+      .mockImplementation(() => {
+        calledOff.abort();
+        return Promise.reject(new Error('called off'));
+      });
+    const out = await run('catalog_discover', VIEWS, calledOff.signal);
+    listing.mockRestore();
+    expect(out).toMatchObject({ ok: false, message: 'called off' });
+    expect(out).not.toHaveProperty('viewListing');
+  });
+
+  it('keeps each warning where the views are cut to the byte limit', async () => {
+    const run = await setup({
+      isDown: true,
+      more: ['b', 'c', 'd'],
+      maxOutputBytes: 900,
+    });
+    const out = await run('catalog_discover', VIEWS);
+    expect(out.outputTruncated).toBe(true);
+    expect(out.warnings).toHaveLength(4);
   });
 
   it('says where the list was cut', async () => {
@@ -164,7 +226,13 @@ describe('the views of an open surface', () => {
       'a list still being read',
       { status: 'loading', error: null },
       { loading: ['orders'] },
-      'still being read',
+      'not all read yet',
+    ],
+    [
+      'a list a host has not asked for yet',
+      { status: 'idle', error: null },
+      { loading: ['orders'] },
+      'not all read yet',
     ],
   ])(
     'view_inspect and a preset that is not found say: %s',

@@ -25,9 +25,9 @@ import { formatBoundedList, toToolJsonObject } from './text.js';
 export interface ViewListingGaps {
   /** Not asked: the answer covers so many definitions and no more. */
   readonly notAsked?: readonly string[];
-  /** Still being read. */
+  /** Not read yet. */
   readonly loading?: readonly string[];
-  /** The store could not be read, by the code of its failure. */
+  /** The store could not be read, or the definition is refused: by its code. */
   readonly failed?: readonly {
     readonly definitionId: string;
     readonly code: string;
@@ -66,12 +66,12 @@ export function viewListingWarnings({
       : []),
     ...(loading.length > 0
       ? [
-          `The saved views of ${formatBoundedList(loading)} are still being read, and the list may lack some.`,
+          `The saved views of ${formatBoundedList(loading)} are not all read yet, and the list may lack some.`,
         ]
       : []),
     ...failed.map(
       ({ definitionId, code }) =>
-        `The saved views of ${definitionId} could not be read (${code}): only those declared in code are listed. Do not take a saved view for one that does not exist.`,
+        `The saved views of ${definitionId} could not be read (${code}), and the list may lack some: do not take one it lacks for a view that does not exist.`,
     ),
     ...cut.map(
       ({ definitionId, at }) =>
@@ -81,15 +81,16 @@ export function viewListingWarnings({
 }
 
 /** What the list of an open surface lacks, as far as the surface says it. */
-export function surfaceListingGaps({
-  viewListState,
-  runtime,
-}: SurfaceRegistrationEntry['binding']): ViewListingGaps {
-  const state = viewListState?.();
+export function surfaceListingGaps(
+  binding: SurfaceRegistrationEntry['binding'],
+): ViewListingGaps {
+  const state = binding.viewListState?.();
   if (!state) return {};
-  const definitionId = runtime.definition.id;
+  const definitionId = binding.runtime.definition.id;
   return {
-    ...(state.status === 'loading' ? { loading: [definitionId] } : {}),
+    ...(state.status === 'loading' || state.status === 'idle'
+      ? { loading: [definitionId] }
+      : {}),
     ...(state.error
       ? { failed: [{ definitionId, code: state.error.code }] }
       : {}),
