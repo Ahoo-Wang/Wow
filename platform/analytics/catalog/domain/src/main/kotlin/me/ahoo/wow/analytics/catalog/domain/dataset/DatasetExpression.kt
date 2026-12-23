@@ -31,7 +31,9 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
  * are `GT GTE LT LTE`, `in`/`not in` are `IN`/`NOT_IN`, `between` is `BETWEEN` (both bounds included), `is null`/
  * `is not null` are `IS_NULL`/`IS_NOT_NULL`, `and`/`or` are `AND`/`OR`, `not` is a `NOR` of one, and `contains`,
  * `startsWith`, `endsWith` are `CONTAINS`, `STARTS_WITH`, `ENDS_WITH` (case-insensitive in their `…IgnoreCase` form).
- * As there, `!=` and `not in` keep the rows whose value is null, and `in`/`not in` take no `null` literal.
+ * As there, `not`, `!=` and `not in` keep the rows whose value is null, and `in`/`not in` take no `null` literal. A
+ * computed value is one like any other here, so they keep the rows where it is null, which an `EXPRESSION` filter of the
+ * query protocol does not match, not even under `NE`.
  */
 internal sealed interface DatasetExpression {
     /** The value at [path] (empty for the whole column) of [alias]'s [column]. */

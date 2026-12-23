@@ -96,7 +96,7 @@ class MongoEventQueryStorage @JvmOverloads constructor(
  * of a stream a top-level field under its stored name ([PHYSICAL]), the operator the document `{id, tenant_id,
  * acted_elsewhere}` or absent, the access attributes the document `access` or absent when not stamped,
  * and the events the array `events`, each `{name, revision, body}`, as a record names them. The position, causation,
- * headers and transport are never part of a record.
+ * headers, key changes and transport are never part of a record.
  */
 internal object MongoEventDocuments : MongoQueryDocuments {
     /** The stored name of each top-level field of a stream record, in the record's order. */
@@ -143,14 +143,15 @@ internal object MongoEventDocuments : MongoQueryDocuments {
     )
 
     /**
-     * The log's own fields of a stream: its position, causation, headers, the version and the tenant-scoped keys of its
-     * access attributes, and its transport bytes.
+     * The log's own fields of a stream: its position, causation, headers, the keys its commit reserved and released, the
+     * version and the tenant-scoped keys of its access attributes, and its transport bytes.
      */
     override val unread: List<String> = listOf(
         MongoEventLog.PARTITION,
         MongoEventLog.SEQUENCE,
         MongoEventLog.CAUSATION,
         MongoEventLog.HEADERS,
+        MongoEventLog.KEY_CHANGES,
         MongoEventLog.ACCESS_VERSION,
         MongoEventLog.ACCESS_KEY,
         MongoEventLog.TRANSPORT,

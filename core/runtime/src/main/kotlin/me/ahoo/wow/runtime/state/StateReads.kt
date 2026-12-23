@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.ReplayLimitExceededException
+import me.ahoo.wow.kernel.lacksFields
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -47,8 +48,9 @@ import kotlin.time.TimeSource
 interface StateReads {
     /**
      * The latest state of [ref]: the one the read model holds, else, before its first snapshot is written (or with
-     * its snapshots off), the state its log holds; null when no commit of [ref] is known. A read
-     * that replays the log runs under the node's [ReplayGate] (its log store's query bulkhead).
+     * its snapshots off, or while the snapshot is of an older node that left out a field this one reads), the state its
+     * log holds; null when no commit of [ref] is known. A read that replays the log runs under the node's [ReplayGate]
+     * (its log store's query bulkhead).
      */
     suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>?
 
@@ -223,7 +225,8 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  * that throws on it fails the read; any other snapshot keeps those it stored.
  *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
- * wait (`SNAPSHOT`) has caught up before a command's answer. A read that asks for a minimum version
+ * wait (`SNAPSHOT`) has caught up before a command's answer. One that says it was computed without a field of its
+ * events that this node reads ([lacksFields]) is taken as none. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
  * [maxReplay] too, and waits at most [minVersionWait] for a version not committed yet; [caughtUp] catches it up
  * once, and does not wait. An aggregate whose model [registry] does
@@ -260,19 +263,37 @@ class KernelStateReads(
         var snapshot = reads.snapshots.load(ref)
         // A snapshot beyond or disagreeing with its log warns once on its first replay; later polls skip it (#7647).
         var rejected: SnapshotRecord? = null
+        // The state read last: each poll goes on from it, so a history that is replayed is replayed once.
+        var last: CachedState? = null
         while (true) {
-            val candidate = snapshot?.takeIf { it != rejected }
+            val candidate = snapshot?.takeIf { it != rejected && !reads.kernel.lacksFields(model, it) }
             verifiedAt(reads, ref, candidate, minVersion)?.let { return it.view(reads.kernel, model) }
-            val caughtUp = caughtUp(reads, model, ref, candidate)
-            if (caughtUp != null && caughtUp.version >= minVersion || deadline.hasPassedNow()) {
-                return caughtUp?.view(ref, reads.kernel, model)
+            last = last?.let { goneOn(reads, model, ref, it, minVersion) } ?: caughtUp(reads, model, ref, candidate)
+            if (last != null && last.version >= minVersion || deadline.hasPassedNow()) {
+                return last?.view(ref, reads.kernel, model)
             }
-            if (candidate != null && (caughtUp == null || !caughtUp.fromSnapshot)) {
+            if (candidate != null && (last == null || !last.fromSnapshot)) {
                 rejected = candidate
             }
             delay(MIN_VERSION_POLL.coerceAtMost(-deadline.elapsedNow()))
             snapshot = reads.snapshots.load(ref)
         }
+    }
+
+    /** [state], of [ref], evolved with the streams its log holds after it, up to [minVersion]. */
+    private suspend fun goneOn(
+        reads: ContextReads,
+        model: AggregateModel<Any>,
+        ref: AggregateRef,
+        state: CachedState,
+        minVersion: Int,
+    ): CachedState = gate.replay(ref) {
+        var latest = state
+        while (latest.version < minVersion) {
+            val next = reads.kernel.streamAt(ref, latest.version + 1) ?: break
+            latest = checkNotNull(reads.kernel.evolved(model, latest, next)) { "$next does not follow $latest." }
+        }
+        latest
     }
 
     /** [candidate] when it has reached [minVersion] and matches its stream in the log; null otherwise. */
@@ -311,11 +332,15 @@ class KernelStateReads(
         bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
     }
 
-    /** The snapshot of [ref], else its log replayed under [gate], at most [maxReplay] streams of it. */
+    /**
+     * The snapshot of [ref], unless an older node computed it without a field this node reads
+     * ([Kernel.lacksFields]); else its log replayed under [gate], at most [maxReplay] streams of it.
+     */
     private suspend fun latest(ref: AggregateRef, gate: ReplayGate, maxReplay: Int): Snapshot<JsonNode>? {
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
-        reads.snapshots.load(ref)?.let { return it.view(reads.kernel, model) }
+        reads.snapshots.load(ref)?.takeUnless { reads.kernel.lacksFields(model, it) }
+            ?.let { return it.view(reads.kernel, model) }
         return gate.replay(ref) {
             bounded { reads.kernel.stateAt(model, ref, Instant.MAX, maxReplay = maxReplay) }
         }?.view(ref, reads.kernel, model)

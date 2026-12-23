@@ -48,8 +48,12 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { configFiltersRefusal, entryFilterFields } from './filterMembers.js';
-import { blankConditionRefusal, filterRefusal } from './filterShape.js';
+import {
+  configBlankRefusal,
+  configFiltersRefusal,
+  entryFilterFields,
+} from './filterMembers.js';
+import { filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '@ahoo-wang/wow-view-engine';
 import { withheldPaths } from './withheldConditions.js';
 import {
@@ -167,13 +171,6 @@ function patchAnalysisFields(
           }
         : entry,
     );
-    for (const entry of normalizedMetrics) {
-      const blank = isRecordObject(entry)
-        ? blankConditionRefusal(entry.filter, fields.metrics, kinds)
-        : undefined;
-      if (blank)
-        return { ok: false, error: toolError('invalid_arguments', blank) };
-    }
     nextConfig = {
       ...nextConfig,
       metrics: normalizedMetrics as unknown as [
@@ -184,6 +181,16 @@ function patchAnalysisFields(
     configChanged = true;
     questionChanged = true;
   }
+  const blank = configBlankRefusal(
+    def,
+    {
+      elements: elements && nextConfig.elements,
+      metrics: metrics && nextConfig.metrics,
+    },
+    kinds,
+    fields,
+  );
+  if (blank) return { ok: false, error: toolError('invalid_arguments', blank) };
   if (analysisArg.having !== undefined) {
     // Given as `undefined`, so `runtime.edit` takes it off: a member left
     // out of the patch stays as the draft has it (#10163).

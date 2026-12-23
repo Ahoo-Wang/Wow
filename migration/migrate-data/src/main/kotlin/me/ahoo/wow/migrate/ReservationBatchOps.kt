@@ -43,11 +43,11 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
-/** A reserved key identified by its [scope] and [key] value. */
-internal data class ReservationKeyRef(val scope: ReservationScope, val key: String)
+/** A reserved key identified by its [scope] and its [digest] in it ([ReservationScope.digestOf]). */
+internal data class ReservationKeyRef(val scope: ReservationScope, val digest: String)
 
-/** A confirmed reservation to write for [owner] under [scope] and [key]. */
-internal data class ReservationConfirm(val scope: ReservationScope, val key: String, val owner: AggregateRef)
+/** A confirmed reservation to write for [owner] under [scope] and [digest]. */
+internal data class ReservationConfirm(val scope: ReservationScope, val digest: String, val owner: AggregateRef)
 
 /**
  * Page-level batch read and confirm over a V10 [ReservationStore] (#7954):
@@ -79,7 +79,7 @@ internal class FallbackReservationBatchOps(
         }
         val permits = Semaphore(concurrency)
         val found = coroutineScope {
-            distinct.map { ref -> async { permits.withPermit { ref to store.find(ref.scope, ref.key) } } }.awaitAll()
+            distinct.map { ref -> async { permits.withPermit { ref to store.find(ref.scope, ref.digest) } } }.awaitAll()
         }
         return buildMap(found.size) {
             for ((ref, reservation) in found) {
@@ -102,7 +102,7 @@ internal class FallbackReservationBatchOps(
             entries.map { entry ->
                 async {
                     permits.withPermit {
-                        store.confirm(entry.scope, entry.key, entry.owner, ReservationStore.UNVERSIONED)
+                        store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
                     }
                 }
             }.awaitAll()
@@ -138,7 +138,7 @@ internal class MongoReservationBatchOps(
         ensureType(type)
         val collectionName = reservationStorageName(type)
         val now = clock()
-        val ids = distinct.map { idDocument(it.scope, it.key) }
+        val ids = distinct.map { idDocument(it.scope, it.digest) }
         val filter = Filters.and(
             Filters.`in`(ID_FIELD, ids),
             Filters.or(Filters.eq(EXPIRES_AT, null), Filters.gt(EXPIRES_AT, now)),
@@ -148,7 +148,7 @@ internal class MongoReservationBatchOps(
             database.getCollection(collectionName).find(filter).cursor().use { cursor ->
                 while (cursor.hasNext()) {
                     val reservation = reservationOf(type, cursor.next())
-                    found[ReservationKeyRef(reservation.scope, reservation.key)] = reservation
+                    found[ReservationKeyRef(reservation.scope, reservation.digest)] = reservation
                 }
             }
             found
@@ -186,7 +186,7 @@ internal class MongoReservationBatchOps(
             if (index !in conflicted) {
                 ConfirmOutcome.Confirmed
             } else {
-                store.confirm(entry.scope, entry.key, entry.owner, ReservationStore.UNVERSIONED)
+                store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
             }
         }
     }
@@ -194,7 +194,8 @@ internal class MongoReservationBatchOps(
     /** Ensures [type]'s collection, format record and sharding once through [store]. */
     private suspend fun ensureType(type: AggregateType) {
         if (type !in ensured) {
-            store.find(ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE), ENSURE_KEY)
+            val scope = ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE)
+            store.find(scope, scope.digestOf(ENSURE_KEY))
             ensured += type
         }
     }
@@ -205,7 +206,7 @@ internal class MongoReservationBatchOps(
         const val N = "n"
         const val K = "k"
         const val TENANT_ID = "tenant_id"
-        const val KEY = "key"
+        const val KEY_DIGEST = "key_digest"
         const val OWNER = "aggregate"
         const val ID = "id"
         const val EXPIRES_AT = "expires_at"
@@ -214,15 +215,15 @@ internal class MongoReservationBatchOps(
         const val REQUEST_ID = "request_id"
         const val VERSION = "version"
 
-        fun idDocument(scope: ReservationScope, key: String): Document =
-            Document(T, scope.tenantId).append(N, scope.namespace).append(K, key)
+        fun idDocument(scope: ReservationScope, digest: String): Document =
+            Document(T, scope.tenantId).append(N, scope.namespace).append(K, digest)
 
         fun confirmDocument(entry: ReservationConfirm): Document = Document(
             ID_FIELD,
-            idDocument(entry.scope, entry.key)
+            idDocument(entry.scope, entry.digest)
         )
             .append(TENANT_ID, entry.scope.tenantId)
-            .append(KEY, entry.key)
+            .append(KEY_DIGEST, entry.digest)
             .append(OWNER, Document(TENANT_ID, entry.owner.tenantId).append(ID, entry.owner.id))
             .append(EXPIRES_AT, null)
             .append(HOLDS, emptyList<Any>())
@@ -231,7 +232,7 @@ internal class MongoReservationBatchOps(
         fun reservationOf(type: AggregateType, document: Document): Reservation {
             val id = document.get(ID_FIELD, Document::class.java)
             val scope = ReservationScope.of(type, id.getString(T), id.getString(N))
-            val key = id.getString(K)
+            val digest = id.getString(K)
             val owner = document.get(OWNER, Document::class.java)
             val holds = document.getList(HOLDS, Document::class.java).orEmpty().map { hold ->
                 ReservationHold.of(
@@ -245,7 +246,7 @@ internal class MongoReservationBatchOps(
             }
             return Reservation.of(
                 scope = scope,
-                key = key,
+                digest = digest,
                 owner = type.ref(owner.getString(TENANT_ID), owner.getString(ID)),
                 expiresAt = document.getLong(EXPIRES_AT),
                 holds = holds,
@@ -281,10 +282,10 @@ internal class PostgresReservationBatchOps(
         val table = "\"${reservationStorageName(type)}\""
         val now = clock()
         val sql = """
-            SELECT r.tenant_id, r.namespace, r.key, r.aggregate_tenant_id, r.aggregate_id, r.expires_at, r.holds, r.version
+            SELECT r.tenant_id, r.namespace, r.key_digest, r.aggregate_tenant_id, r.aggregate_id, r.expires_at, r.holds, r.version
             FROM $table r
-            JOIN unnest(?::text[], ?::text[], ?::text[]) AS k(tenant_id, namespace, key)
-              ON r.tenant_id = k.tenant_id AND r.namespace = k.namespace AND r.key = k.key
+            JOIN unnest(?::text[], ?::text[], ?::text[]) AS k(tenant_id, namespace, key_digest)
+              ON r.tenant_id = k.tenant_id AND r.namespace = k.namespace AND r.key_digest = k.key_digest
             WHERE r.expires_at IS NULL OR r.expires_at > ?
         """.trimIndent()
         return blocking {
@@ -292,16 +293,16 @@ internal class PostgresReservationBatchOps(
             dataSource.connection.use { connection ->
                 val tenants = connection.createArrayOf("text", distinct.map { it.scope.tenantId }.toTypedArray())
                 val namespaces = connection.createArrayOf("text", distinct.map { it.scope.namespace }.toTypedArray())
-                val keyValues = connection.createArrayOf("text", distinct.map { it.key }.toTypedArray())
+                val digests = connection.createArrayOf("text", distinct.map { it.digest }.toTypedArray())
                 connection.prepareStatement(sql).use { query ->
                     query.setArray(1, tenants)
                     query.setArray(2, namespaces)
-                    query.setArray(3, keyValues)
+                    query.setArray(3, digests)
                     query.setLong(4, now)
                     query.executeQuery().use { rows ->
                         while (rows.next()) {
                             val reservation = reservationOf(type, rows)
-                            found[ReservationKeyRef(reservation.scope, reservation.key)] = reservation
+                            found[ReservationKeyRef(reservation.scope, reservation.digest)] = reservation
                         }
                     }
                 }
@@ -320,9 +321,10 @@ internal class PostgresReservationBatchOps(
         ensureType(type)
         val table = "\"${reservationStorageName(type)}\""
         val sql = """
-            INSERT INTO $table (tenant_id, namespace, key, aggregate_tenant_id, aggregate_id, expires_at, holds, version)
+            INSERT INTO $table
+                (tenant_id, namespace, key_digest, aggregate_tenant_id, aggregate_id, expires_at, holds, version)
             VALUES (?, ?, ?, ?, ?, NULL, '[]'::jsonb, 0)
-            ON CONFLICT (tenant_id, namespace, key) DO NOTHING
+            ON CONFLICT (tenant_id, namespace, key_digest) DO NOTHING
         """.trimIndent()
         val counts = blocking {
             dataSource.connection.use { connection ->
@@ -330,7 +332,7 @@ internal class PostgresReservationBatchOps(
                     entries.forEach { entry ->
                         insert.setString(1, entry.scope.tenantId)
                         insert.setString(2, entry.scope.namespace)
-                        insert.setString(3, entry.key)
+                        insert.setString(3, entry.digest)
                         insert.setString(4, entry.owner.tenantId)
                         insert.setString(5, entry.owner.id)
                         insert.addBatch()
@@ -343,7 +345,7 @@ internal class PostgresReservationBatchOps(
             if (counts.getOrElse(index) { 0 } == 1) {
                 ConfirmOutcome.Confirmed
             } else {
-                store.confirm(entry.scope, entry.key, entry.owner, ReservationStore.UNVERSIONED)
+                store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
             }
         }
     }
@@ -351,7 +353,8 @@ internal class PostgresReservationBatchOps(
     /** Ensures [type]'s table and format record once through [store]. */
     private suspend fun ensureType(type: AggregateType) {
         if (type !in ensured) {
-            store.find(ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE), ENSURE_KEY)
+            val scope = ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE)
+            store.find(scope, scope.digestOf(ENSURE_KEY))
             ensured += type
         }
     }
@@ -378,10 +381,10 @@ internal class PostgresReservationBatchOps(
 
         fun reservationOf(type: AggregateType, row: ResultSet): Reservation {
             val scope = ReservationScope.of(type, row.getString("tenant_id"), row.getString("namespace"))
-            val key = row.getString("key")
+            val digest = row.getString("key_digest")
             return Reservation.of(
                 scope = scope,
-                key = key,
+                digest = digest,
                 owner = type.ref(row.getString("aggregate_tenant_id"), row.getString("aggregate_id")),
                 expiresAt = row.getObject("expires_at") as Long?,
                 holds = holdsOf(row.getString("holds")),

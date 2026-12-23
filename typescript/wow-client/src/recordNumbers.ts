@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import { textNumbersBy, type TextNumbers } from './exactJson.js';
+import {
+  parseJson,
+  textNumbersBy,
+  undeclaredNumbers,
+  type TextNumbers,
+} from './exactJson.js';
 import type { AggregateType } from './wire.js';
 
 /**
@@ -25,6 +30,18 @@ export function recordNumbers(
     (entry): entry is [string, TextNumbers] => entry[1] !== undefined,
   );
   return marked.length === 0 ? undefined : Object.fromEntries(marked);
+}
+
+/**
+ * The marks of a command's result, wherever one is read: its `results` are the
+ * service's own values, which the Manifest gives no schema. Its other numbers
+ * are the framework's, which a `number` holds.
+ */
+export const RESULT_NUMBERS: TextNumbers = { results: undeclaredNumbers };
+
+/** A problem's JSON text, the command's result it may carry read as an answered one. */
+export function parseProblem(text: string): unknown {
+  return parseJson(text, { result: RESULT_NUMBERS });
 }
 
 /**

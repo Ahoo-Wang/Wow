@@ -94,10 +94,10 @@ HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`
 
 ### 64 位整数与小数在 TypeScript 里是文本，线上仍是数字
 
-`Long`、`BigDecimal` 一类的字段，生成的类型是 `string`：读成 `number` 会悄悄舍入，金额与超过 2^53 的 ID 就变了。`parseJson` 按 Manifest 标出的字段取原文，`stringifyJson` 写回时不带引号。数据集没有生成的类型：只有数字装不下的值才读成文本；要固定成文本的字段，描述符标 `exactNumber`。没标的小数，合计与极值今天仍会舍入而不说，命令结果里的大整数也是（#10330）。
+`Long`、`BigDecimal` 一类的字段，生成的类型是 `string`：读成 `number` 会悄悄舍入，金额与超过 2^53 的 ID 就变了。`parseJson` 按 Manifest 标出的字段取原文，`stringifyJson` 写回时不带引号。数据集没有生成的类型：只有数字装不下的值才读成文本，它的合计与极值也是；要固定成文本的字段，描述符标 `exactNumber`。命令结果的 `results` 没有 schema，按同一条规则读。
 
 - 没取：生成 `number`（9.x）；为它依赖一个 JSON 库，自己写的小解析器够用；数据集的整数也一律读成文本，把数当数用的图表、看板筛选与单元格会坏；服务端改答文本，要改冻结的答复
-- 守住：`exactJson.test.ts` `datasetNumbers.test.ts` `datasetDecimals.test.ts` `metricNumbers.test.ts`
+- 守住：`exactJson.test.ts` `datasetNumbers.test.ts` `datasetDecimals.test.ts` `metricNumbers.test.ts` `commandResults.test.ts`
 - 来历：D254、D601、D605、#8975、#9021、#9023
 
 ### 助手工具不绑任何 AI、聊天或 MCP 的 SDK

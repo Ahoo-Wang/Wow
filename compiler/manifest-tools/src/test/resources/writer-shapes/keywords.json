@@ -34,6 +34,7 @@
   "patternProperties" : [ "NAMED_SCHEMAS" ],
   "prefixItems" : [ "ARRAY_OF_SCHEMAS" ],
   "properties" : [ "NAMED_SCHEMAS" ],
+  "propertyNames" : [ "SCHEMA" ],
   "readOnly" : [ "NON_SCHEMA" ],
   "required" : [ "NON_SCHEMA" ],
   "then" : [ "SCHEMA" ],

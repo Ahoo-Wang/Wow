@@ -80,6 +80,27 @@ class NineXStreamTest {
         assertThrows<MigrationException> { NineXStream.parse(text) }
     }
 
+    /** Read as missing, an owner, a space or a request id would be lost, and a revision taken for 9.x's default (#10410). */
+    @ParameterizedTest
+    @ValueSource(strings = ["aggregateId", "tenantId", "ownerId", "spaceId", "requestId", "revision", "header app_id"])
+    fun `a field the stream may lack is refused by its name when it holds no text`(field: String) {
+        fun stream(value: String): String {
+            fun at(name: String) = if (name == field) "\"${name.removePrefix("header ")}\":$value," else ""
+            val names = listOf("aggregateId", "tenantId", "ownerId", "spaceId", "requestId")
+            val fields = names.joinToString("", transform = ::at)
+            return """{"id":"s","contextName":"c","aggregateName":"a",$fields"commandId":"c","version":1,"createTime":1,""" +
+                """"header":{${at("header app_id")}"x":7},"body":[{${at("revision")}"name":"e"}]}"""
+        }
+        val named = if (field == "revision") "An event of 9.x stream s" else "9.x stream s"
+        val shown = if (field.startsWith("header")) "(OBJECT)" else """{"a":1}"""
+        assertThrows<MigrationException> { NineXStream.parse(stream("""{"a":1}""")) }.message.assert().isEqualTo(
+            "$named has $field $shown, which is no text, as 9.x writes it; correct it in the 9.x store, or exclude " +
+                "the instance.",
+        )
+        // A null is none, and a header's number its text, as they always read.
+        NineXStream.parse(stream("null")).header["x"].assert().isEqualTo("7")
+    }
+
     @Test
     fun `a stream without an aggregate id should read as one of the empty id, which V10 refuses`() {
         val stream = """{"id":"s","contextName":"c","aggregateName":"a","tenantId":"t","commandId":"c","version":1,""" +

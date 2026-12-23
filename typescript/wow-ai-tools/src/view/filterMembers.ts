@@ -23,16 +23,19 @@
 import type {
   DataViewDefinition,
   FieldDefinition,
+  FieldKindRegistry,
 } from '@ahoo-wang/wow-view-engine';
 import { analysisScope } from '@ahoo-wang/wow-view-engine/spi';
 import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
+import { elementFieldsOf } from './definitionFields.js';
 import {
   filterShapeRefusal,
   GROUP_OPS,
   lowerGroupOps,
   NESTS,
 } from './filterInputShape.js';
+import { blankConditionRefusal } from './filterShape.js';
 import { CALENDAR_OP_TO_PRESET, isDateField } from './normalizeDateValue.js';
 import {
   LIST_VALUE_OPERATORS,
@@ -111,6 +114,14 @@ const DATE_VALUE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   preset: ['type', 'preset'],
 };
 
+/** The members of the time between two fields (`DurationFilterValue`). */
+const DURATION_MEMBERS: readonly string[] = [
+  'from',
+  'comparison',
+  'value',
+  'unit',
+];
+
 const NO_GROUP =
   'a condition is no group. Put it in one: { op, children: [ ... ] }';
 
@@ -118,9 +129,8 @@ const NO_GROUP =
 const WHY: Readonly<Record<string, string>> = {
   offset:
     'it compares with now itself. Compare with a time instead, by gte or lte and a value',
-  // By gt or lt an absolute value takes its whole day in, so it is no way out.
   timeZone:
-    'it reads days in the time zone of the viewer. Leave it out, or name the days by between, gte or lte with { type: "absolute", from, to, timeZone }; gt and lt take a plain ISO date or time',
+    'it reads days in the time zone of the viewer. Leave it out, or name the day by gte or lte, or by gt or lt in an expression ({ op, field, value }), with { type: "absolute", from, timeZone }, or the days by between with a "to" as well',
   op: NO_GROUP,
   logic: NO_GROUP,
   mode: 'the whole filter alone says how it is put in force, by "merge" or "replace"',
@@ -170,6 +180,46 @@ export function dateValueRefusal(
   const type = value.type ?? ('from' in value ? 'absolute' : undefined);
   const members = ownValue(DATE_VALUE_MEMBERS, String(type));
   return members && beyondRefusal(value, members, where);
+}
+
+/**
+ * Why a date value cannot be compared by `op`: it gives a second end, which
+ * a bound does not read. The same end given twice is that one.
+ */
+function secondEndRefusal(
+  op: string,
+  value: unknown,
+  on: string,
+): string | undefined {
+  if (!ORDER_OPERATORS.has(op)) return undefined;
+  const [from, to] = Array.isArray(value)
+    ? (value as readonly unknown[])
+    : isRecordObject(value)
+      ? [value.from, value.to]
+      : [];
+  return isNothing(from) || isNothing(to) || from === to
+    ? undefined
+    : `The value ${on} gives two ends, and ${op} compares with one alone: give both to the operator "between", or leave one out. Nothing was changed.`;
+}
+
+/**
+ * Why the time between two fields cannot be held as written. A value that
+ * compares nothing is no such time, and validation's to refuse.
+ */
+function durationRefusal(value: unknown, where: string): string | undefined {
+  if (!isRecordObject(value) || value.comparison === undefined)
+    return undefined;
+  // Elapsed time has no zone, so what `WHY` says of one does not hold here.
+  const beyond = Object.keys(value).find(
+    key => !DURATION_MEMBERS.includes(key) && !isNothing(value[key]),
+  );
+  return beyond === undefined
+    ? undefined
+    : unheld(
+        beyond,
+        where,
+        'the time between two fields reads from, comparison, value and unit alone, a day being 24 hours. For a second bound give a second condition',
+      );
 }
 
 /**
@@ -277,16 +327,13 @@ function conditionRefusal(
   // A field the view has not is validation's to refuse.
   if (refused || !field) return refused;
   if (op === FilterOperators.ELEMENT_MATCH)
-    return nodeRefusal(
-      given.predicate ?? given.value,
-      (field.elements ?? []).map(element => ({
-        ...element,
-        name: `${field.name}.${element.name}`,
-      })),
-    );
-  return isDateField(field) && op !== FilterOperators.EXPRESSION
-    ? dateValueRefusal(given.value, `in the value ${on}`)
-    : undefined;
+    return nodeRefusal(given.predicate ?? given.value, elementFieldsOf(field));
+  if (!isDateField(field)) return undefined;
+  const where = `in the value ${on}`;
+  return op === FilterOperators.EXPRESSION
+    ? durationRefusal(given.value, where)
+    : (dateValueRefusal(given.value, where) ??
+        secondEndRefusal(op, given.value, on));
 }
 
 function conditionsOf(group: Given): readonly unknown[] {
@@ -380,24 +427,46 @@ export function entryFilterFields(
   };
 }
 
+type EntryFields = ReturnType<typeof entryFilterFields>;
+
 /**
- * Why a filter of a view's configuration cannot be put in force as written:
- * the view's own, one of its elements' or of its metrics'.
+ * What `judge` first refuses of the filters a view's configuration holds:
+ * the view's own, its elements' and its metrics'.
  */
+function filtersRefusal(
+  definition: DataViewDefinition,
+  config: Given,
+  entryFields: EntryFields,
+  judge: (filter: unknown, fields: Fields) => string | undefined,
+): string | undefined {
+  const entries = (list: unknown, on: (at: number) => Fields) =>
+    (Array.isArray(list) ? list : []).map((entry: unknown, at) =>
+      isRecordObject(entry) ? judge(entry.filter, on(at)) : undefined,
+    );
+  return [
+    judge(config.filter, definition.fields),
+    ...entries(config.elements, entryFields.element),
+    ...entries(config.metrics, () => entryFields.metrics),
+  ].find(refused => refused !== undefined);
+}
+
+/** Why a filter of a view's configuration cannot be put in force as written. */
 export function configFiltersRefusal(
   definition: DataViewDefinition,
   config: Given,
   entryFields = entryFilterFields(definition, config.elements),
 ): string | undefined {
-  const entries = (list: unknown, on: (at: number) => Fields) =>
-    (Array.isArray(list) ? list : []).map((entry: unknown, at) =>
-      isRecordObject(entry)
-        ? filterInputRefusal(entry.filter, on(at))
-        : undefined,
-    );
-  return [
-    filterInputRefusal(config.filter, definition.fields),
-    ...entries(config.elements, entryFields.element),
-    ...entries(config.metrics, () => entryFields.metrics),
-  ].find(refused => refused !== undefined);
+  return filtersRefusal(definition, config, entryFields, filterInputRefusal);
+}
+
+/** Why a filter of a view's configuration, as normalized, holds a blank condition. */
+export function configBlankRefusal(
+  definition: DataViewDefinition,
+  config: Given,
+  kinds: FieldKindRegistry,
+  entryFields = entryFilterFields(definition, config.elements),
+): string | undefined {
+  return filtersRefusal(definition, config, entryFields, (filter, fields) =>
+    blankConditionRefusal(filter, fields, kinds),
+  );
 }

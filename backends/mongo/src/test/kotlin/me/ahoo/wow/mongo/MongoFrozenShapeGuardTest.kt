@@ -66,8 +66,10 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -268,6 +270,13 @@ class MongoFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
+            keyChanges = KeyChanges.of(
+                reserved = listOf(
+                    ReservationKey("order-no", ORDER_NO.digestOf("ORD-1")),
+                    ReservationKey("sys-lock", SYSTEM_LOCK.digestOf("L-1"), system = true)
+                ),
+                released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
+            ),
         )
         val doc = MongoLogDocuments(CONTEXT).documentOf(
             partition = 3,
@@ -465,14 +474,15 @@ class MongoFrozenShapeGuardTest {
         var capturedPipeline: List<Bson>? = null
         val colName = MongoNames.of("wow_reservation", CONTEXT, AGGREGATE)
         val resCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find() } returns mockk { every { sort(any()) } returns mockk { every { first() } returns null } }
             every {
                 findOneAndUpdate(any<Bson>(), any<List<Bson>>(), any<FindOneAndUpdateOptions>())
             } answers {
                 capturedFilter = firstArg()
                 capturedPipeline = secondArg()
-                Document("_id", Document("t", "t1").append("n", "order-no").append("k", "ORD-1"))
+                Document("_id", Document("t", "t1").append("n", "order-no").append("k", ORDER_NO.digestOf("ORD-1")))
                     .append("tenant_id", "t1")
-                    .append("key", "ORD-1")
+                    .append("key_digest", ORDER_NO.digestOf("ORD-1"))
                     .append("aggregate", Document("tenant_id", "t1").append("id", "ord-1"))
                     .append("expires_at", 1_760_950_830_000L)
                     .append(
@@ -497,8 +507,8 @@ class MongoFrozenShapeGuardTest {
         )
         runBlocking {
             store.reserve(
-                scope = ReservationScope(ORDER_TYPE, "t1", "order-no"),
-                key = "ORD-1",
+                scope = ORDER_NO,
+                digest = ORDER_NO.digestOf("ORD-1"),
                 owner = ORDER_TYPE.ref("t1", "ord-1"),
                 attempt = ReservationAttempt("att-1", "req-1", 1),
                 ttl = 30.seconds,
@@ -705,6 +715,8 @@ class MongoFrozenShapeGuardTest {
         const val CONTEXT = "shop"
         const val AGGREGATE = "order"
         val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
+        val ORDER_NO = ReservationScope(ORDER_TYPE, "t1", "order-no")
+        val SYSTEM_LOCK = ReservationScope(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")
         const val UPDATE_PROP = "wow-test.snapshot.update"
         val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
         val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")

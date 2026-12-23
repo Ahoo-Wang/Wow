@@ -164,6 +164,8 @@ Rolling back after V10 has written needs every stream V10 wrote to have a 9.x fo
 
 The first such write in production ends the rollback window. Either accept that the cut-over is one-way from that write, or keep those shapes and types out of the first V10 release until the window has closed. The rehearsal's own refusal shows it: once V10 created orders and views at revision 2, `export --dry-run` refused both types.
 
+A reserved key closes no window, but it needs the same look. V10 stores a key as its digest alone ([What is stored of a key](../guide/unique-keys#what-is-stored-of-a-key)), and 9.x prepares a key by its text. For each reserved namespace, name the event or the state field that holds the key's text. Where nothing holds it, because the service keeps the value out of its events, the keys V10 reserved cannot be given back to 9.x, and after a rollback 9.x lets a second owner take them. Decide on that before the cut-over too.
+
 ## One window
 
 The estate shares one write stop: every 9.x service stops, every service's data is imported, V10 starts and catches up, it is verified, the front ends are released, and the traffic opens. Offline, every service does its whole import inside the window. A service whose import does not fit imports online and follows 9.x with `tail` before the window ([Online](#online)); the estate's stop then lasts as long as its slowest service's path.
@@ -207,7 +209,7 @@ Choose by the rehearsal's measured import time against the stop the business acc
 | Offline | 136.7 s | The full import 43.1 s, compare 25.1 s, snapshots 44.1 s, start of both services 18.0 s |
 | Online | 102.8 s | The final pass 19.7 s, compare 27.8 s, snapshots 47.1 s, activation of both services 1.8 s |
 
-`snapshot` also stamps the imported history with its access attributes ([The access attributes](./data#_7-the-access-attributes)), inside the write stop, and the first import into PostgreSQL reads every stream once more ahead of it ([Check the map](./data#_2-check-the-map)): time both in your rehearsal; the table above was measured before they did. The offline stop grows with the whole history. The online one grows with what changed since the dual run's last tail pass, comparison and snapshot walk, plus the activation. A history that imports within the window you can stop for goes offline.
+`snapshot` also stamps the imported history with its access attributes ([The access attributes](./data#_7-the-access-attributes)), inside the write stop, and the first import reads every stream once more ahead of it ([Check the map](./data#_2-check-the-map)): time both in your rehearsal; the table above was measured before they did. The offline stop grows with the whole history. The online one grows with what changed since the dual run's last tail pass, comparison and snapshot walk, plus the activation. A history that imports within the window you can stop for goes offline.
 
 ### The online switch {#the-online-switch}
 
@@ -246,7 +248,14 @@ Two paths, never confused:
 - **V10 has not written yet:** stopped at the gate, still on standby, or switched back before the first V10 commit. Stop V10, switch traffic back, and restart 9.x on its untouched stores. Nothing to reconcile.
 - **V10 has written.** 9.x does not have V10's streams, so restarting it alone loses them. Stop V10's writes, keep 9.x stopped, and run `migrate-data export --dry-run`. Per context it prints a verdict: switch back, export N streams, the window closed at a given time, or 9.x was written after the cut-over, which a person resolves first. Then `export` writes the streams V10 added back to the 9.x store by the map read backwards, resumable and idempotent, checks that every 9.x aggregate holds as many streams as V10 holds of its type, and 9.x starts again. In the rehearsal, 16,914 order and 16,815 view commands written by V10 were exported and checked in 52.9 s.
 
-Only event streams go back: reservations V10 made, entries it parked and its projections' views have no 9.x form, and are reconciled by hand. The external command producers go back with the traffic, to the 9.x topics and the 9.x record: keep each one's 9.x build or configuration until the cut-over is final. 9.x's snapshots show the state before the exported streams until 9.x writes the instance again or regenerates them. Redeploying 9.x is not a rollback once V10 has written.
+Only event streams go back: the keys V10 reserved, the entries it parked and its projections' views have no 9.x form, and are reconciled by hand. Let `wow.reservation` finish before V10's last node stops, so that every key a commit took is confirmed. Then put the keys right before 9.x takes writes again, or it accepts a second owner of a key V10 reserved:
+
+1. List the digests the commits since the cut-over name in `key_changes`, a column or field of their log rows, each with its namespace. Take only the digests from there, not who reserved or released a key: an aggregate may have renamed away from a key and back to it, and a key may have moved between two aggregates whose commits have no common order.
+2. Look each digest up by `key_digest` in the type's `wow_reservation__…`. A row without an expiry names the aggregate that holds the key now. When there is none, nobody holds it.
+3. Find each key's text. For a key that is held, read it from the exported events or the aggregate's state, and normalize it as the service's decision does: a brand named "Contoso" may be reserved as "contoso". For one nobody holds, look among the keys 9.x still has. Compute the digest of the text ([What is stored of a key](../guide/unique-keys#what-is-stored-of-a-key)): only the digest you look for proves the text. A held key whose text stands nowhere is lost to the rollback ([The point of no easy return](#the-point-of-no-easy-return)).
+4. In 9.x's `prepare_<name>` collection, prepare each key that is held for the aggregate V10 names, in place of any other owner there, and remove each key nobody holds.
+
+The external command producers go back with the traffic, to the 9.x topics and the 9.x record: keep each one's 9.x build or configuration until the cut-over is final. 9.x's snapshots show the state before the exported streams until 9.x writes the instance again or regenerates them. Redeploying 9.x is not a rollback once V10 has written.
 
 Cutting over again after a rollback by export imports what 9.x wrote since and records the cut-over again where that import ended: past the streams V10 wrote in its first window, which the export wrote back to 9.x and the import finds in the log, and past a V10-only type's stream of that window where an imported stream follows it in its partition. The service's own sagas and reactors resume from their checkpoints of that window and pass over what the second import appended, which 9.x's sagas acted on; its projections build from it. A stream of that window the transport sink had not published before V10 stopped then goes out marked imported, and peers' sagas pass over it, as the service's own sagas pass over a stream of that window they had not handled. So [let every subscription finish](#let-every-subscription-finish) before V10 stops for the rollback.
 
@@ -285,6 +294,14 @@ A 9.x service that consumes no other service's events, sends no other service co
 7. **Move the external consumers** of the 9.x bus to V10's published streams.
 8. **Switch traffic to V10**, the external command producers with it ([below](#move-the-external-command-producers)), then scale it out. Keep 9.x stopped, not deleted.
 9. **Observe** the agreed signals: errors and problem codes, latency, waits, subscription lag, parked aggregates and the consumers. The rollback decision is taken on them.
+
+## Delete the 9.x keys {#delete-the-9-x-keys}
+
+V10 stores a reserved key as its digest alone, but `migrate-data` needs the 9.x keys, email addresses or user names among them, to converge with a 9.x that still runs, and records them as their text. Once the cut-over is final and no `import` will run again, delete what holds them:
+
+- a file checkpoint: the checkpoint file, `<checkpoint>.reservations.jsonl` beside it, and what a stopped run left of either, `<checkpoint>.*.tmp`;
+- a checkpoint in the target: the tables or collections `wow_migrate_checkpoint` and `wow_migrate_imported_key`;
+- the tool's saved output, which names the keys it could not place, released or found different.
 
 ## Report
 
