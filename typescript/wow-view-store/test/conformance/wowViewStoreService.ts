@@ -16,7 +16,7 @@
  * `WowDatasetWordings` to beyond the port's conformance
  * (`describeViewStoreConformance`, the engine's, which every `ViewStore`
  * passes): tenants and applications kept apart, the stored and configured
- * system views (at most 1,000 stored ones listed), who writes what (the
+ * system views (every stored one listed), who writes what (the
  * service's roles, and no write without an owner), the service's error
  * codes, and what the kernel answers a retry from another owner and the HTTP
  * layer an `If-Match` that names no version. These are the service's rules, not the port's, so they live
@@ -489,9 +489,9 @@ export function describeWowViewStoreService(
     });
 
     describe('the stored system views of a definition', () => {
-      // StoredSystemViews.MAX_STORED: the most one application lists of a
-      // definition, the client's list budget; the oldest are served.
-      it('are listed 1,000 at most, the oldest', async () => {
+      // StoredSystemViews reads to the last one: no count of them cuts the
+      // answer.
+      it('are all listed, past 1,000 of them too', async () => {
         const open = await storesOf();
         const admin = open({
           tenant: SYSTEM_TENANT_ID,
@@ -519,17 +519,15 @@ export function describeWowViewStoreService(
               )
             ).map(view => view.id),
           );
-        // Written after every other: the newest, the one left out.
+        // Written after every other: the one a bound of 1,000 would leave out.
         const newest = await admin.create(
           { definitionId, title: 'Newest', scope: 'system', config },
           write(),
         );
 
         const listed = (await listAll(admin, definitionId)).map(({ id }) => id);
-        expect(listed).toHaveLength(1000);
-        expect(new Set(listed)).toEqual(new Set(created));
-        // Still read by its id.
-        expect((await admin.get(newest.id)).title).toBe('Newest');
+        expect(listed).toHaveLength(1001);
+        expect(new Set(listed)).toEqual(new Set([...created, newest.id]));
       }, 120_000);
     });
 

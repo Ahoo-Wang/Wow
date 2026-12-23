@@ -584,7 +584,7 @@ class ScheduleOpsEdgeCasesTest {
         val detailedUnknown = firer.fireDetailed(sampleTimer, null, clock.millis())
         detailedUnknown.failed.assert().isNotNull()
         detailedUnknown.command.status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
-        detailedUnknown.command.error.assert().isNotNull()
+        detailedUnknown.command.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
     }
 
     @Test
@@ -684,7 +684,7 @@ class ScheduleOpsEdgeCasesTest {
                     acting = "t1"
                 )
             errless.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
-            errless.commands.single().error!!.message.assert().contains("UNKNOWN")
+            errless.commands.single().error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         }
 
     @Test

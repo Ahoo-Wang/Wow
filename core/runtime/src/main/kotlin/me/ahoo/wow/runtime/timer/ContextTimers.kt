@@ -230,7 +230,9 @@ internal class ContextTimerFirer(
                 command,
                 timer,
                 settlement,
-                settlement.committed.error ?: ErrorInfo(problem.code, problem.message ?: "Command failed"),
+                // What a newer owner's status says is not known, whatever error came with it (#10379).
+                settlement.committed.error.takeIf { settlement.committed.status == CommandResult.Status.FAILED }
+                    ?: ErrorInfo(problem.code, problem.message ?: "Command failed"),
                 problem,
             )
         }

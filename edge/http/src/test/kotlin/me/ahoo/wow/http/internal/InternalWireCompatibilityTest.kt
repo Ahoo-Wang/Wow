@@ -15,11 +15,13 @@ package me.ahoo.wow.http.internal
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -90,8 +92,8 @@ import kotlin.time.Duration.Companion.seconds
  * - Golden raw-JSON shapes for `GET /wow/internal/members`, `GET /wow/node/standby`, `POST /wow/node/activate`.
  * - Unknown `Wow-` headers accepted on the internal port, call routes and peer read routes (while unknown `Wow-Reveal`
  *   value fails closed with 400).
- * - M2: unknown [CommandResult.Status] with no error answered 502 non-retryable (matching `HttpCommandClient`), both
- *   from a forward reply and from a wait signal.
+ * - M2: unknown [CommandResult.Status] with no error answered as `wow.command.unknown` (as `HttpCommandClient` does),
+ *   both from a forward reply and from a wait signal.
  * - T1: unknown framework code answered 500 with `retry: none`.
  * - T3: HTTP 404 from an unknown internal route — forward fails with `unsent = true` (sender runs locally), signal is
  *   dropped without retry, and members lookup moves to the next seed.
@@ -321,7 +323,7 @@ class InternalWireCompatibilityTest {
     // --- 2. M2 & T1: ErrorStatuses and CommandHandler on unknown CommandResult.Status and unknown framework code ---
 
     @Test
-    fun `ErrorStatuses answers 502 non-retryable on unknown status with no error and 500 non-retryable on unknown framework code (M2, T1)`() {
+    fun `ErrorStatuses should say that the outcome is unknown on an unknown status, and answer 500 on an unknown framework code (#10379, T1)`() {
         val statuses = ErrorStatuses(Manifest())
         val ref = AggregateType("bank", "account").ref("t1", "acc-1")
         val unknown = CommandResult(
@@ -336,10 +338,22 @@ class InternalWireCompatibilityTest {
         )
 
         val problem = statuses.problemOf(unknown)
-        problem.status.assert().isEqualTo(HttpStatus.BAD_GATEWAY.value())
-        problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        problem.retry.assert().isEqualTo(RetryAdvice.NONE)
+        problem.status.assert().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE.value())
+        problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        problem.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        problem.retryAfterHeader.assert().isEqualTo(1L)
         problem.result.assert().isEqualTo(unknown)
+        // The status the host sets for the code (`wow.http.errors`).
+        ErrorStatuses(Manifest(), mapOf(FrameworkCodes.COMMAND_UNKNOWN to 520)).problemOf(unknown)
+            .status.assert().isEqualTo(520)
+        // A newer peer's problem relayed keeps its own code beside its status and advice, the result with it.
+        val relayed = WowProblemException("shop.sold-out", 422, RetryAdvice.NONE, null, "Sold out.", unknown)
+        statuses.problemOf(relayed).apply {
+            code.assert().isEqualTo("shop.sold-out")
+            status.assert().isEqualTo(422)
+            retry.assert().isEqualTo(RetryAdvice.NONE)
+            result.assert().isEqualTo(unknown)
+        }
         problem.version.assert().isNull()
 
         // T1: unknown framework code falls back to 500 with retry: none.
@@ -355,7 +369,7 @@ class InternalWireCompatibilityTest {
     }
 
     @Test
-    fun `CommandHandler answers 502 problem+json when a forward reply carries an unknown status with no error (M2)`() {
+    fun `CommandHandler should say that the outcome is unknown when a forward reply carries an unknown status (#10379)`() {
         val executor = Executor(Kernel(InMemoryEventLog()))
         val forwardCoordinator = WaitCoordinator(
             executor,
@@ -395,18 +409,34 @@ class InternalWireCompatibilityTest {
             .header("X-Tenant", TENANT)
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
-            .expectStatus().isEqualTo(502)
+            .expectStatus().isEqualTo(503)
+            .expectHeader().valueEquals("Retry-After", "1")
             .expectBody()
             .returnResult()
             .responseBody!!
         val forwardProblem = WowJson.mapper.readTree(forwardBytes)
-        forwardProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        forwardProblem["retry"].asString().assert().isEqualTo("none")
+        forwardProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        forwardProblem["retry"].asString().assert().isEqualTo("same-request")
         forwardProblem["result"]["status"].asString().assert().isEqualTo("unknown")
     }
 
+    private fun unknownWaitSignal(waitId: String, commandId: String, requestId: String, ref: AggregateRef): WaitSignal =
+        WaitSignal(
+            waitId = waitId,
+            result = CommandResult(
+                commandId = commandId,
+                requestId = requestId,
+                correlationId = commandId,
+                ref = ref,
+                hop = Hop.handled("audit", CONTEXT),
+                function = FunctionInfo(FunctionKind.PROJECT, CONTEXT, "audit", "on"),
+                status = CommandResult.Status.UNKNOWN,
+                signalTime = 200L,
+            ),
+        )
+
     @Test
-    fun `CommandHandler answers 502 problem+json when a wait signal carries an unknown status with no error (M2)`() {
+    fun `CommandHandler should say that the outcome is unknown when a wait signal carries an unknown status (#10379)`() {
         val executor = Executor(Kernel(InMemoryEventLog()))
         val signalRegistry = WaitRegistry()
         val signalDirectory = object : SubscriptionDirectory {
@@ -422,25 +452,18 @@ class InternalWireCompatibilityTest {
             SignalSender.NONE,
             Origin("shop-service", "node-1"),
             router = CommandRouter { _, command, wait, local ->
-                val result = local()
-                if (wait != null) {
-                    signalRegistry.signal(
-                        WaitSignal(
-                            waitId = wait.waitId,
-                            result = CommandResult(
-                                commandId = command.id,
-                                requestId = command.requestId,
-                                correlationId = command.id,
-                                ref = command.ref,
-                                hop = Hop.handled("audit", CONTEXT),
-                                function = FunctionInfo(FunctionKind.PROJECT, CONTEXT, "audit", "on"),
-                                status = CommandResult.Status.UNKNOWN,
-                                signalTime = 200L,
+                local().also {
+                    if (wait != null) {
+                        signalRegistry.signal(
+                            unknownWaitSignal(
+                                wait.waitId,
+                                command.id,
+                                command.requestId,
+                                command.ref,
                             ),
-                        ),
-                    )
+                        )
+                    }
                 }
-                result
             },
         )
         val signalGateway = CommandGateway(
@@ -461,13 +484,14 @@ class InternalWireCompatibilityTest {
             .header(WowHeaders.WAIT, "handled(audit)")
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
-            .expectStatus().isEqualTo(502)
+            .expectStatus().isEqualTo(503)
+            .expectHeader().valueEquals("Retry-After", "1")
             .expectBody()
             .returnResult()
             .responseBody!!
         val signalProblem = WowJson.mapper.readTree(signalBytes)
-        signalProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-        signalProblem["retry"].asString().assert().isEqualTo("none")
+        signalProblem["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        signalProblem["retry"].asString().assert().isEqualTo("same-request")
         signalProblem["result"]["status"].asString().assert().isEqualTo("unknown")
     }
 

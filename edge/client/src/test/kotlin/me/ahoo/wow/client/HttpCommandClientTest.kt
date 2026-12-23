@@ -569,14 +569,17 @@ class HttpCommandClientTest {
         val newer = WowJson.mapper.writeValueAsString(committed())
             .replace("\"succeeded\"", "\"deferred\"").replace("\"committed\"", "\"delivered\"")
         peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), newer.toByteArray()))
-        // A status this client does not know did not succeed as far as it knows: a problem naming the newer peer.
+        // A status this client does not know says neither that it succeeded nor that it failed: the outcome is unknown.
         val newerPeer = assertThrows<WowProblemException> {
             runBlocking { client().wait(CommandRequest.to(ref, DeliverItems(emptyList()))) }
         }
         newerPeer.result!!.status.assert().isEqualTo(CommandResult.Status.UNKNOWN)
         newerPeer.result!!.hop.stage.assert().isEqualTo(Stage.UNKNOWN)
         newerPeer.message!!.assert().contains("the peer is newer than this client")
-        newerPeer.retryable.assert().isFalse()
+        newerPeer.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        newerPeer.status.assert().isEqualTo(503)
+        newerPeer.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        newerPeer.retryAfter.assert().isEqualTo(1.seconds)
         // A stream emits it as read, for the caller to see.
         peer.reply(Reply.events("id: 0\nevent: committed\ndata: $newer\n\n", END))
         client(ClientMode.User(UserCredential.NONE)).stream(CommandRequest.to(ref, DeliverItems(emptyList())))
