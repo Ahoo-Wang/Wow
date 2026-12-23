@@ -228,6 +228,127 @@ console.log(JSON.stringify({ tree, first, second, money, sent: requests.filter(r
       'The alternatives of shop.Price.quote disagree at amount: one is `decimal`, read as its exact text, another `int32`, read as a number, and no member with a constant value tells them apart. Give the alternatives a discriminator (@JsonTypeInfo with @JsonSubTypes), or the same number format.',
     );
   });
+
+  it('sends and reads a string under the name of another alternative exact number through command and route clients (#10583)', async () => {
+    const string = { type: 'string' };
+    const lineUnion = {
+      oneOf: [
+        object({ kind: { const: 'card' }, no: long }),
+        object({ kind: { const: 'named' }, no: string }),
+      ],
+    };
+    const generation = await generateCompiling(
+      {
+        format: 1,
+        contexts: [
+          {
+            name: 'shop',
+            aggregates: [
+              {
+                name: 'pay',
+                state: { schema: '#/$defs/shop.PayState' },
+                commands: [
+                  {
+                    name: 'Record',
+                    schema: '#/$defs/shop.Record',
+                    routes: [{ method: 'POST', path: '/shop/pay/{id}/record' }],
+                  },
+                ],
+              },
+            ],
+            routes: [
+              {
+                name: 'echo',
+                route: { method: 'POST', path: '/shop/echo' },
+                request: ref('shop.Record'),
+                response: ref('shop.Record'),
+              },
+            ],
+          },
+        ],
+        $defs: {
+          'shop.PayState': object({
+            lines: { type: 'array', items: lineUnion },
+          }),
+          'shop.Record': object({ lines: { type: 'array', items: lineUnion } }),
+        },
+      },
+      `import { ShopClient } from './out/index.js';
+       declare const shop: ShopClient;
+       await shop.pay.commands.record('p1', {
+         lines: [
+           { kind: 'card', no: '9007199254740993' },
+           { kind: 'named', no: 'A-17' },
+         ],
+       });
+       await shop.routes.echo({
+         lines: [
+           { kind: 'card', no: '9007199254740993' },
+           { kind: 'named', no: '0017' },
+         ],
+       });`,
+    );
+    directories.push(generation.dir);
+    expect(generation.read('shop/pay/aggregate.ts')).toContain(
+      "textNumbersBy('kind', { card: { no: true } })",
+    );
+    const wire = `{"lines":[{"kind":"card","no":${LONG}},{"kind":"named","no":"${LONG}"},{"kind":"named","no":"0017"},{"kind":"named","no":"A-17"}]}`;
+    const printed = runGenerated(
+      generation.output,
+      `globalThis.fetch = async (url, init) => {
+  requests.push({ url: String(url), body: init?.body ?? null });
+  const path = new URL(String(url)).pathname;
+  const body = path === '/shop/echo' ? ${JSON.stringify(wire)} : ${JSON.stringify(COMMAND_RESULT_JSON)};
+  return new Response(body, { headers: { 'Content-Type': 'application/json' } });
+};
+const fetcher = new Fetcher({ baseURL: 'http://shop', headers: {} });
+const { ShopClient } = await import('./shop/index.js');
+const shop = new ShopClient({ fetcher });
+const payload = {
+  lines: [
+    { kind: 'card', no: '${LONG}' },
+    { kind: 'named', no: '${LONG}' },
+    { kind: 'named', no: '0017' },
+    { kind: 'named', no: 'A-17' },
+  ],
+};
+await shop.pay.commands.record('p1', payload);
+const echoed = await shop.routes.echo(payload);
+console.log(JSON.stringify({ echoed, sent: requests.map(r => r.body) }));`,
+    );
+    const { echoed, sent } = JSON.parse(printed);
+    expect(sent).toEqual([wire, wire]);
+    expect(echoed).toEqual({
+      lines: [
+        { kind: 'card', no: LONG },
+        { kind: 'named', no: LONG },
+        { kind: 'named', no: '0017' },
+        { kind: 'named', no: 'A-17' },
+      ],
+    });
+  }, 60000);
+
+  it('refuses a union whose alternatives disagree between an exact number and a string with nothing to tell them apart (#10583)', async () => {
+    const error = await generateFailing({
+      format: 1,
+      contexts: [
+        {
+          name: 'shop',
+          aggregates: [{ name: 'pay', state: { schema: '#/$defs/shop.Pay' } }],
+        },
+      ],
+      $defs: {
+        'shop.Pay': object({
+          ref: {
+            oneOf: [object({ no: long }), object({ no: { type: 'string' } })],
+          },
+        }),
+      },
+    });
+    expect(error).toContain(
+      'The alternatives of shop.Pay.ref disagree at no: one is `int64`, read as its exact text, another a string',
+    );
+  });
 });
 
 describe('an exact number whose property is named __proto__', () => {
