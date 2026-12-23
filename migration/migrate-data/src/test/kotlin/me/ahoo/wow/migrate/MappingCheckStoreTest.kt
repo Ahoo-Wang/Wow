@@ -33,6 +33,26 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
     }
 
     @Test
+    fun `a mapped PrepareKey's keys whose ttlAt is no date fail, counted, the first by name`() {
+        val mapped = listOf("order_no", "order_code").map { ReservationMapping(it, "order.$it") }
+        val plan = MigrationPlan(NineXExample.map.order { copy(reservations = mapped) }, NineXExample.manifest)
+        val asked = mutableListOf<String>()
+        val undated = { name: String ->
+            asked += name
+            if (name == "order_no") (1..22).associate { "NO\n$it" to "Long" } else emptyMap()
+        }
+        val held = mapOf("order_no" to 30L, "order_code" to 2L, "user_name" to 2L)
+        val report = MappingCheck(plan).check(example, held, undated = undated)
+        report.problems.filterNot { "user_name" in it }.assert().containsExactly(
+            "the 9.x PrepareKey order_no holds 22 keys whose ttlAt is no date, so the import would stop at them: " +
+                "${NineXPreparedKey.MEND_TTL}: " +
+                (1..20).joinToString(", ") { "order_no/NO\\u000a$it (Long)" } + " and 2 more",
+        )
+        // One the map does not import is not read.
+        asked.assert().containsExactly("order_no", "order_code")
+    }
+
+    @Test
     fun `deleted 9x instances of an aggregate whose map deletes none should warn, and not when it does`() {
         val counted = mutableListOf<NineXAggregate>()
         val deleted = { aggregate: NineXAggregate ->
