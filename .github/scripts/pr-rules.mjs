@@ -199,7 +199,7 @@ const LIMITS = [
   // where it works (16 + 8 + 8), another at 24,000 bytes of a file.
   [16, /^(AGENTS|CONTRIBUTING|(typescript\/)?RELEASING)\.md$/],
   [16, /^test\/benchmarks\/README\.md$/],
-  [8, /\/AGENTS\.md$/],
+  [8, /\/AGENTS\.md$|^\.github\/RULES\.md$/],
   // The table in documentation/designs/README.md.
   [6, /^documentation\/designs\/constitution\.md$/],
   [4, /^documentation\/designs\/exceptions\.md$/],

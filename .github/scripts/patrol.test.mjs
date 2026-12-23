@@ -198,6 +198,7 @@ test('the issue lists what the patrol reads, by number', () => {
       // Merged before the line had to carry the link: the largest all the same.
       pull(16, { files: source(500), body: 'Review: deep abcdef1 1' }),
       pull(17, { files: [file('RELEASING.md')] }),
+      pull(18, { files: [file('.github/RULES.md')] }),
       pull(14, { files: [file('.github/file-size-ratchet.json')] }),
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
     ],
@@ -239,7 +240,7 @@ test('the issue lists what the patrol reads, by number', () => {
       '#23',
     ],
     'Reviews that found something of medium or above': ['#13', '#16'],
-    'New, changed or deleted rules and Skills': ['#10', '#11', '#17'],
+    'New, changed or deleted rules and Skills': ['#10', '#11', '#17', '#18'],
     'Lowered review levels': ['#1'],
     'The largest that asked for a deep, a quick and no review': [
       '#16',
@@ -260,7 +261,7 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^117 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^118 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',

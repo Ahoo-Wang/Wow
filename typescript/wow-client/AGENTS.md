@@ -1,6 +1,6 @@
 # `@ahoo-wang/wow-client`
 
-The client of a Wow service's routes, and the query DSL. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md); the routes and the Manifest in [05](../../documentation/designs/05-read-and-contract.md), the wire formats in [08](../../documentation/designs/08-data-protocols.md). `wow-react`, `wow-view-engine`, `wow-view-store`, `wow-ai-tools` and the code `wow-generator` writes for users all build on this package: a changed signature changes them in the same pull request.
+The client of a Wow service's routes, and the query DSL. Workspace, public surface and flaky tests are in [typescript/AGENTS.md](../AGENTS.md); the routes and the Manifest in [05](../../documentation/designs/05-read-and-contract.md), the wire formats in [08](../../documentation/designs/08-data-protocols.md). `wow-react`, `wow-view-engine`, `wow-view-store`, `wow-ai-tools`, `wow-generator` (it reads the Manifest through these types, and leaves a member it does not know out without a word) and the code it writes for users all build on this package: a changed signature changes them in the same pull request.
 
 ## The server decides what goes on the wire
 
@@ -12,4 +12,4 @@ The client of a Wow service's routes, and the query DSL. Workspace, public surfa
 ## Entries
 
 - `/dsl` carries no HTTP code, `/errors` no client, `/testing` no test runner, and the entries only re-export. `layerBoundaries` in `eslint.config.js` holds the directions; a new edge changes the design, so say why in the pull request.
-- The dataset queries, the aggregation queries with their expressions, and the error codes only those raise are `@experimental`, as they are in Kotlin.
+- Nothing here is `@experimental`, the dataset and aggregation queries included: from 10.0.0 on every signature stays until the next major.

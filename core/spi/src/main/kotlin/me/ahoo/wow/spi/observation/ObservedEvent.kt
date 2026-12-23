@@ -47,7 +47,7 @@ sealed class ObservedEvent {
 
     /**
      * A command of [type] that ended before the kernel took it, with the framework or authorization [code] it was
-     * answered with: an admission refusal, a busy lane or node (`wow.command.busy`), a closing node, an unavailable
+     * refused with: an admission refusal, a busy lane or node (`wow.command.busy`), a closing node, an unavailable
      * store, a wait that timed out while it queued. [code] is text: error codes are an open vocabulary, an
      * application's authorizer's among them.
      */

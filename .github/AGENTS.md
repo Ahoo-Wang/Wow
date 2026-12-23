@@ -1,6 +1,6 @@
 # Workflows, CI scripts and runners
 
-For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What only one workflow or script does is in the comment at its head: read it before you change the file, and keep it true. Releasing is in [RELEASING.md](../RELEASING.md); reviews, and what to do when CI is red, in [CONTRIBUTING.md](../CONTRIBUTING.md). A new action, secret, manually dispatched workflow or repository setting, and any change of the machines in `gcp-ci` but Renovate's, needs the [owner](../AGENTS.md#ask-the-owner-first) first.
+For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What only one workflow or script does is in the comment at its head: read it before you change the file, and keep it true. Releasing is in [RELEASING.md](../RELEASING.md); reviews, and what to do when CI is red, in [CONTRIBUTING.md](../CONTRIBUTING.md); what a new check owes, and one that is loosened or deleted, in [RULES.md](RULES.md). A new action, secret, manually dispatched workflow or repository setting, and any change of the machines in `gcp-ci` but Renovate's, needs the [owner](../AGENTS.md#ask-the-owner-first) first.
 
 ## What decides a merge
 

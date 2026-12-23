@@ -8,7 +8,7 @@ assignees: Ahoo-Wang
 
 <!--
 Only for what "Ask the owner first" in AGENTS.md lists; decide the rest yourself. Every part is needed.
-This issue is public: no name or data of a real business and no secret. A security hole goes where SECURITY.md says.
+This issue is public: no name, code or data of a real business and no secret. A security hole goes where SECURITY.md says.
 Open the pull request after the answer; trying out and measuring need none.
 -->
 

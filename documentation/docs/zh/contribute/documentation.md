@@ -22,7 +22,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 | --- | --- | --- |
 | 项目入口 | 评估者 | `README.md`、`README.zh-CN.md` |
 | 仓库政策 | 贡献者 | `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` |
-| 工作规则 | 贡献者与编码 Agent | 根目录 `AGENTS.md`（谁来定、构建与测试、先读哪一页），以及需要独立规则的子树中的 `AGENTS.md`（`.github/`、`typescript/` 与各 TypeScript 包）；`CLAUDE.md` 只指向 `AGENTS.md` |
+| 工作规则 | 贡献者与编码 Agent | 根目录 `AGENTS.md`（谁来定、构建与测试、先读哪一页），以及需要独立规则的子树中的 `AGENTS.md`（`.github/`、`typescript/` 与各 TypeScript 包）；`.github/RULES.md`（这些规则怎么改）；`CLAUDE.md` 只指向 `AGENTS.md` |
 | 产品、架构、迁移、运维与参考文档 | 用户 | `documentation/docs/{en,zh}/`，唯一长期文档站；公开页面保持双语结构对称 |
 | 文档静态资产 | 用户 | `documentation/docs/public/` |
 | Mermaid 无法表达的图源 | 维护者 | `documentation/diagrams/`（随第一个文件创建） |
@@ -120,7 +120,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - Markdown 出现在[规范目录](#规范目录)之外；
 - PlantUML 出现在 `documentation/diagrams/` 之外；
 - SVG 与同名的 `.mmd` 或 PlantUML 图源放在一起；
-- 规则文件（`AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`）或设计页里的相对链接或锚点指不到地方；
+- 规则文件（`AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`、`RULES.md`）或设计页里的相对链接或锚点指不到地方；
 - 它们在反引号里点名的测试、脚本或工作流已经不在，或源码点名的设计页已经不在；设计页里写“没取”的那一行除外；
 - 根 `AGENTS.md` 的“Read this first”写了不存在的目录或页；
 - 设计页里的一条决定超过 1,000 字节。

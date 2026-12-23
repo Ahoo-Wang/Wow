@@ -353,6 +353,7 @@ test('every rule file and design page has its limit', () => {
     [],
   );
   assert.equal(limitOf('CONTRIBUTING.md'), 16384);
+  assert.equal(limitOf('.github/RULES.md'), 8192);
   const designs = 'documentation/designs';
   const rows = read(`${designs}/README.md`).matchAll(
     /^\| (\[.*?) \|.*\| .*?(\d+) KB/gm,
