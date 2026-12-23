@@ -20,7 +20,6 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CommandClient,
   EventQueryClient,
   OwnStateClient,
   type RequestOptions,
@@ -31,8 +30,7 @@ import {
 import { filter } from '../src/dsl.js';
 import { ServiceRoutes } from '../src/routes.js';
 import { sseResponse, stubFetch } from './fixtures/fetchStub';
-import { client, result } from './fixtures/clients';
-import { TEST_MANIFEST } from './fixtures/manifest';
+import { client } from './fixtures/clients';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -143,30 +141,19 @@ describe('a wide number no mark names', () => {
     },
   );
 
-  it('comes so in the results of a command', async () => {
-    stubFetch(
-      json(
-        JSON.stringify({ ...result(), results: '#' }).replace('"#"', STORED),
-      ),
-    );
-    const answer = await new CommandClient(client(), {
-      manifest: TEST_MANIFEST,
-    }).wait({ command: 'c.a.X', aggregateId: '1', wideNumbersAsText: true });
-    expect(answer.results).toEqual({ ...DIGITS, marked: 5 });
-  });
-
   it('does not change what is sent: a text of digits in a filter stays text', async () => {
     const { requests } = stubFetch(json(page('{}')));
     const query = {
-      filter: filter.and(
+      filter: filter.and([
         filter.eq('state.code', WIDE),
         filter.eq('state.marked', '5'),
-      ),
+      ]),
     };
     const snapshots = new SnapshotQueryClient(TYPE, client());
     await snapshots.list(query, { wideNumbersAsText: true });
     await snapshots.list(query);
     expect(requests[0].text).toContain(`"${WIDE}"`);
+    expect(requests[0].text).toMatch(/"value":5\b/);
     expect(requests[0].text).toBe(requests[1].text);
   });
 

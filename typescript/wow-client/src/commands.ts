@@ -94,7 +94,10 @@ import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
  *   only a timeout is given, and the server's default without either.
  * - `requestId` (`Wow-Request-Id`) and `expectedVersion` (`If-Match`).
  */
-export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
+export interface CommandRequest extends Omit<
+  RequestOptions,
+  'scope' | 'wideNumbersAsText'
+> {
   /** The command's full type name, or a system command's. */
   readonly command: string;
   /** The command's body; `{}` when absent. */
