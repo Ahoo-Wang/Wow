@@ -248,11 +248,12 @@ Two paths, never confused:
 - **V10 has not written yet:** stopped at the gate, still on standby, or switched back before the first V10 commit. Stop V10, switch traffic back, and restart 9.x on its untouched stores. Nothing to reconcile.
 - **V10 has written.** 9.x does not have V10's streams, so restarting it alone loses them. Stop V10's writes, keep 9.x stopped, and run `migrate-data export --dry-run`. Per context it prints a verdict: switch back, export N streams, the window closed at a given time, or 9.x was written after the cut-over, which a person resolves first. Then `export` writes the streams V10 added back to the 9.x store by the map read backwards, resumable and idempotent, checks that every 9.x aggregate holds as many streams as V10 holds of its type, and 9.x starts again. In the rehearsal, 16,914 order and 16,815 view commands written by V10 were exported and checked in 52.9 s.
 
-Only event streams go back: the keys V10 reserved, the entries it parked and its projections' views have no 9.x form, and are reconciled by hand. Put the keys right before 9.x takes writes again, or it accepts a second owner of a key V10 reserved:
+Only event streams go back: the keys V10 reserved, the entries it parked and its projections' views have no 9.x form, and are reconciled by hand. Let `wow.reservation` finish before V10's last node stops, so that every key a commit took is confirmed. Then put the keys right before 9.x takes writes again, or it accepts a second owner of a key V10 reserved:
 
-1. Find the commits that changed a key: those since the cut-over whose log row has a `key_changes`. It gives the namespace and whether the key was reserved or released, and the row gives the aggregate. The key itself is there as a digest only.
-2. Read each key's text from the exported events or the aggregate's state. A key that stands in neither is lost to the rollback ([The point of no easy return](#the-point-of-no-easy-return)).
-3. Prepare the reserved keys in 9.x, in their `prepare_<name>` collection, and remove the released ones there.
+1. List the digests the commits since the cut-over name in `key_changes`, a column or field of their log rows, each with its namespace. Take only the digests from there, not who reserved or released a key: an aggregate may have renamed away from a key and back to it, and a key may have moved between two aggregates whose commits have no common order.
+2. Look each digest up by `key_digest` in the type's `wow_reservation__…`. A row without an expiry names the aggregate that holds the key now. When there is none, nobody holds it.
+3. Find each key's text. For a key that is held, read it from the exported events or the aggregate's state, and normalize it as the service's decision does: a brand named "Contoso" may be reserved as "contoso". For one nobody holds, look among the keys 9.x still has. Compute the digest of the text ([What is stored of a key](../guide/unique-keys#what-is-stored-of-a-key)): only the digest you look for proves the text. A held key whose text stands nowhere is lost to the rollback ([The point of no easy return](#the-point-of-no-easy-return)).
+4. In 9.x's `prepare_<name>` collection, prepare each key that is held for the aggregate V10 names, in place of any other owner there, and remove each key nobody holds.
 
 The external command producers go back with the traffic, to the 9.x topics and the 9.x record: keep each one's 9.x build or configuration until the cut-over is final. 9.x's snapshots show the state before the exported streams until 9.x writes the instance again or regenerates them. Redeploying 9.x is not a rollback once V10 has written.
 
@@ -298,7 +299,7 @@ A 9.x service that consumes no other service's events, sends no other service co
 
 V10 stores a reserved key as its digest alone, but `migrate-data` needs the 9.x keys, email addresses or user names among them, to converge with a 9.x that still runs, and records them as their text. Once the cut-over is final and no `import` will run again, delete what holds them:
 
-- a file checkpoint: the checkpoint file and `<checkpoint>.reservations.jsonl` beside it;
+- a file checkpoint: the checkpoint file, `<checkpoint>.reservations.jsonl` beside it, and what a stopped run left of either, `<checkpoint>.*.tmp`;
 - a checkpoint in the target: the tables or collections `wow_migrate_checkpoint` and `wow_migrate_imported_key`;
 - the tool's saved output, which names the keys it could not place, released or found different.
 

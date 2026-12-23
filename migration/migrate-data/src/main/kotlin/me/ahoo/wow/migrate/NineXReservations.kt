@@ -47,7 +47,8 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
 
     /**
      * Why it is not imported into a target that keeps no U+0000 ([MigrationPlan.keepsNul]); null when the key holds
-     * none. V10 would hold it, by its digest; the import's own record of it in the target ([ImportedKey]) cannot.
+     * none. V10 would hold it, by its digest, but the import records its text ([ImportedKey]), which such a target
+     * cannot hold when the checkpoints are kept in it: left out wherever they are, so that one map imports one way.
      */
     fun holdingNul(): String? =
         "it holds \\u0000, which PostgreSQL keeps in no text".takeIf { NineXBson.NUL in key }

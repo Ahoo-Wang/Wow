@@ -315,7 +315,7 @@ DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v6: $access.region: 9.x "west"
 | `tenancy` | `TENANT` (the default: unique within the owner's tenant) or `SYSTEM` (unique across tenants, as every 9.x key was). It must be the tenancy the V10 code reserves with. |
 | `ownerId` | The dotted path of the owner's id in the 9.x value; without it, the value itself is the id. The owner's tenant is the one its 9.x streams record. |
 
-A key whose owner has no 9.x stream, or whose id appears in streams of several tenants, is `UNRESOLVED`, and so is one holding `\u0000` when the target is PostgreSQL, which does not take it. A key another owner already holds in V10, which this tool did not reserve, stops the import.
+A key whose owner has no 9.x stream, or whose id appears in streams of several tenants, is `UNRESOLVED`. So is a key that is empty or no well-formed text, which no aggregate can reserve, and, when the target is PostgreSQL, one holding `\u0000`: the import records each key's text, and a checkpoint kept in the target could not hold it. A key another owner already holds in V10, which this tool did not reserve, stops the import.
 
 ### Subscriptions
 

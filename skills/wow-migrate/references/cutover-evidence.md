@@ -104,7 +104,7 @@ Two paths, never confused:
 
   Then `export`: it writes the missing streams by the map read backwards, resumable and idempotent, and checks that each 9.x aggregate holds as many streams as V10 holds of its type (`EQUAL`, or `DIFFERS` with exit `4`). Then start 9.x. It needs 9.x's unique `(aggregateId, version)` index on each stream collection and stops, printing the command, without it.
   - Only event streams go back. Entries V10 parked and its projections' views have no 9.x form: list them and reconcile them by hand. External command producers go back with the traffic, to the 9.x topics and record.
-  - The keys V10 reserved and released do not go back either, and no V10 table lists their text. Before 9.x takes writes again: find the commits since the cut-over whose log row has a `key_changes` (it names the namespace and says reserved or released; the row names the aggregate), read each key's text from the exported events or the aggregate's state, prepare the reserved ones in 9.x's `prepare_<name>` collection and remove the released ones there. A key in neither is lost to the rollback: report it.
+  - The keys V10 reserved and released do not go back either, and no V10 table lists their text. Let `wow.reservation` finish before V10's last node stops. Then, before 9.x takes writes again: take only the digests from the `key_changes` of the log rows since the cut-over, never who reserved or released (a rename away and back, or a key that moved between two aggregates, would end free in 9.x), and look each up by `key_digest` in `wow_reservation__<context>__<aggregate>`. A row without an expiry names the holder: read the key's text from the exported events or the holder's state, normalize it as the service's decision does, and prepare it for that holder in 9.x's `prepare_<name>` collection, in place of any other owner. No such row: nobody holds the key, so remove it there, found among 9.x's own keys. Accept a text only when its digest is the one looked for. A held key whose text stands nowhere is lost to the rollback: report it.
   - 9.x's snapshots, which its queries read, show the state before the exported streams until 9.x writes the instance again or regenerates its snapshots; a 9.x consumer of the event bus does not see the exported streams.
   - `export` is a newer command of the tool. Confirm the pinned `wow-migrate-data` lists it; where it does not, there is no rollback after V10 writes: record `MISSING EVIDENCE` and say the cut-over is one-way.
 
@@ -114,7 +114,7 @@ Two paths, never confused:
 
 `migrate-data` records the 9.x keys it imports as their text, email addresses and user names among them, to converge with a 9.x that still runs. V10 itself holds only digests. Once no `import` will run again and the rollback window is closed, have the owner of the data delete what holds them, which needs its own authorization, and do not report the cut-over complete before:
 
-- a file checkpoint: the checkpoint file and `<checkpoint>.reservations.jsonl` beside it, on every machine the tool ran on;
+- a file checkpoint: the checkpoint file, `<checkpoint>.reservations.jsonl` beside it, and what a stopped run left of either (`<checkpoint>.*.tmp`), on every machine the tool ran on;
 - a checkpoint in the target: `wow_migrate_checkpoint` and `wow_migrate_imported_key` in the V10 database, which every later backup copies;
 - the tool's saved output, whose `UNRESOLVED`, `RELEASED` and `DIFFERS` lines name keys.
 
