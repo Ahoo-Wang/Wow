@@ -320,8 +320,9 @@ class CommandIntake internal constructor(
      * [FrameworkCodes.COMMAND_UNHANDLED]: a sender's mistake, or a contract the sender has and this service does
      * not yet, which no retry here mends. It is the sender's rejection, not a failure of the aggregate it names, so
      * the command is settled and that aggregate's later commands go on, once the checkpoint is stored past it. No aggregate decided it, so the wait ends
-     * here: the node waiting on [wait], unless the wait has expired, is signalled the rejection at the first COMMITTED
-     * hop its chain names before a HANDLED one, the context's when it names none. The receipt goes where [wire] says,
+     * here: the node waiting on [wait], unless the wait has expired, is signalled the rejection at the context's
+     * ACCEPTED, as the gateway answers its own refusals: the request id was not looked up, so it says nothing of an
+     * earlier attempt under it (#10749). The receipt goes where [wire] says,
      * but unlike a decide function's rejection it carries neither the rest of the wait chain nor a version; the
      * sender's saga takes it in its `@OnRejected` handler, or parks there without one.
      */
@@ -347,7 +348,7 @@ class CommandIntake internal constructor(
     ): HandledEntry = settleRefused(wire, at, error, cause) {
         logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code} ${error.message}" }
         wait?.takeUnless { it.expiredAt(clock.millis()) }
-            ?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
+            ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
         reply(wire, error, null)
     }
 
@@ -418,17 +419,15 @@ class CommandIntake internal constructor(
     private fun waitOf(entry: SourcedEntry): WaitContext? =
         entry.transport?.wait?.takeUnless { it.expiredAt(clock.millis()) }
 
-    /** Ends [wait], of [wire]'s command, FAILED [ResultCodes.SUBSCRIPTION_PARKED] at its COMMITTED hop with [message]. */
+    /**
+     * Ends [wait], of [wire]'s command, FAILED [ResultCodes.SUBSCRIPTION_PARKED] with [message] at the first COMMITTED
+     * hop its chain names before a HANDLED one, the context's when it names none.
+     */
     private suspend fun failParked(wire: CommandWire, wait: WaitContext, message: String) {
-        val error = ErrorInfo(ResultCodes.SUBSCRIPTION_PARKED, message)
-        coordinator.signal(wait, unhandledResult(wire, wait, error).copyWith(status = CommandResult.Status.FAILED))
-    }
-
-    /** The REJECTED result of [wire], refused with [error] before any decide function, at [wait]'s COMMITTED hop. */
-    private fun unhandledResult(wire: CommandWire, wait: WaitContext, error: ErrorInfo): CommandResult {
         val hop = wait.remaining.takeWhile { it.stage != Stage.HANDLED }.firstOrNull { it.stage == Stage.COMMITTED }
             ?: Hop.committed(wire.ref.type.context)
-        return wire.refused(hop, error, clock.millis())
+        val result = wire.refused(ErrorInfo(ResultCodes.SUBSCRIPTION_PARKED, message), clock.millis())
+        coordinator.signal(wait, result.copyWith(hop = hop, status = CommandResult.Status.FAILED))
     }
 
     /**

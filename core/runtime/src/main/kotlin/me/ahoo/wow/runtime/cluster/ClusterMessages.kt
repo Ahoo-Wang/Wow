@@ -209,15 +209,16 @@ class CommandWire private constructor(
     )
 
     /**
-     * The REJECTED result of this command, refused at [hop] with [error] before any decide function ran: the command
-     * intake's and a forward's owner's answer to a command they do not run, named by its command's function.
+     * The REJECTED result of this command, refused with [error] before the kernel looked its request id up, so at its
+     * context's ACCEPTED, as admission refuses (#10749): the command intake's and a forward's owner's answer to a
+     * command they do not run, named by its command's function.
      */
-    internal fun refused(hop: Hop, error: ErrorInfo, now: Long): CommandResult = CommandResult(
+    internal fun refused(error: ErrorInfo, now: Long): CommandResult = CommandResult(
         commandId = id,
         requestId = requestId,
         correlationId = causation?.correlationId ?: id,
         ref = ref,
-        hop = hop,
+        hop = Hop.accepted(ref.type.context),
         function = FunctionInfo(
             FunctionKind.COMMAND,
             ref.type.context,

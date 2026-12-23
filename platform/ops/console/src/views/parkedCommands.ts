@@ -16,6 +16,7 @@ import {
   CommandRejectedError,
   failedAfterCommand,
   FrameworkErrorCodes,
+  httpStatusOf,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
@@ -115,31 +116,40 @@ function stillUnknown(answer: unknown): WowProblemError {
  * among it) sends it again under that id, which the service answers as the
  * first if that one committed, rather than as a second request. The id is
  * let go once an answer settles the command (`settlesCommand`); until then
- * each press ends as unknown. Another body is another request: the service
- * matches a request id by command type, not by body, so it would be answered
- * as the first's duplicate.
+ * each press after one that may have been carried out ends as unknown. A 429
+ * keeps the id alone: nothing took that press. Another body is another
+ * request: the service matches a request id by command type, not by body, so
+ * it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
-  const unknown = new Map<string, string>();
+  /** `open`: a press under the id may have been carried out. */
+  const kept = new Map<string, { requestId: string; open: boolean }>();
   const send = async <T>(
     key: readonly [action: string, id: string, body: unknown],
     command: (options: CommandOptions) => Promise<T>,
   ): Promise<T> => {
     const sameAs = JSON.stringify(key);
-    const requestId = unknown.get(sameAs);
+    const before = kept.get(sameAs);
     try {
       const result = await command(
-        requestId === undefined ? OPTIONS : { ...OPTIONS, requestId },
+        before === undefined
+          ? OPTIONS
+          : { ...OPTIONS, requestId: before.requestId },
       );
-      unknown.delete(sameAs);
+      kept.delete(sameAs);
       return result;
     } catch (error) {
-      const sent = requestIdOf(error);
-      if (settlesCommand(error)) unknown.delete(sameAs);
+      const requestId = requestIdOf(error);
+      const open = before?.open === true;
+      if (settlesCommand(error)) kept.delete(sameAs);
       else if (isUnknownOutcome(error)) {
-        if (sent !== undefined) unknown.set(sameAs, sent);
-      } else if (requestId !== undefined) throw stillUnknown(error);
+        if (requestId !== undefined)
+          kept.set(sameAs, {
+            requestId,
+            open: open || httpStatusOf(error) !== 429,
+          });
+      } else if (open) throw stillUnknown(error);
       throw error;
     }
   };

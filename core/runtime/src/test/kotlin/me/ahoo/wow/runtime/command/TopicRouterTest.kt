@@ -23,8 +23,10 @@ import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
@@ -34,11 +36,13 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.aggregateManifest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.TopicRouter
+import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.InMemoryBackends
@@ -61,6 +65,7 @@ import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -88,6 +93,7 @@ class TopicRouterTest {
         stores: BackendFactory = backends,
         model: AggregateModel<*> = stock.model,
         manifest: Manifest = stockManifest(),
+        admission: AdmissionPlugins = AdmissionPlugins(),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -97,6 +103,7 @@ class TopicRouterTest {
         stores,
         channel,
         options = fastNodeOptions().copyWith(topicRouted = setOf(ITEM)),
+        admission = admission,
         topics = SourceTopics(topics, PREFIX, producer),
     ).also {
         nodes += it
@@ -247,7 +254,36 @@ class TopicRouterTest {
         val rejected = node.gateway.execute(reserve("i-3", AVAILABLE + 1, WaitPlan.COMMITTED.within(10.seconds)))
         rejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         rejected.error!!.code.assert().isEqualTo(INSUFFICIENT)
+        rejected.hop.assert().isEqualTo(Hop.committed(STOCK))
     }
+
+    /**
+     * #10749: a command committed and its answer was lost; while its retry waits on the topic, a date it names passes.
+     * The intake refuses it before the kernel looks the request id up, so at ACCEPTED, which tells the client nothing
+     * of the first attempt: at COMMITTED it would take a new id, and carry the command out twice.
+     */
+    @Test
+    fun `a retry the intake refuses, of a command that committed, should end its wait at once at ACCEPTED`(): Unit =
+        runBlocking {
+            val stock = StockItems().apply { broken = false }
+            // The gateway and the intake check the first attempt, then the gateway the retry; the intake comes too late.
+            val checks = AtomicInteger()
+            val inTime = CommandValidator {
+                if (checks.incrementAndGet() <= 3) emptyList() else listOf(Violation("until", "future", "is past"))
+            }
+            val node = stockNode(stock = stock, admission = AdmissionPlugins(validators = listOf(inTime)))
+                .also { it.start() }
+            val wait = WaitPlan.COMMITTED.within(10.seconds)
+            node.gateway.execute(reserve("i-7", wait = wait, requestId = "r-7"))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+
+            val retried = node.gateway.execute(reserve("i-7", wait = wait, requestId = "r-7"))
+
+            retried.error?.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            retried.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            retried.hop.assert().isEqualTo(Hop.accepted(STOCK))
+            stock.decided.assert().hasSize(1)
+        }
 
     @Test
     fun `a command the broker does not acknowledge should fail at ACCEPTED`(): Unit = runBlocking {

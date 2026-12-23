@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -174,6 +175,30 @@ class UnansweredRequestsTest {
         caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
             .code.assert().isEqualTo(FrameworkCodes.COMMAND_BUSY)
         peer.taken.assert().hasSize(2)
+    }
+
+    @Test
+    fun `a refusal at admission after a 429 should end the request with its violations, as nothing took the 429 one`() {
+        // The node's own, not taken, and one without a Wow code: a gateway's or CoSec's, which never reached the service.
+        val nothingTook = listOf(
+            Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
+            Reply.problem(429, mapOf("code" to "RATE_LIMITED"), "0"),
+        )
+        val violation = Violation("items", "size", "is too long")
+        val error = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "Not valid.", listOf(violation))
+        val result = resultOf(ref, CommandResult.Status.REJECTED, error, Hop.accepted("mail"))
+        val invalid = Reply.problem(400, mapOf("code" to FrameworkCodes.COMMAND_INVALID, "result" to result))
+        nothingTook.forEach { reply ->
+            peer.taken.clear()
+            peer.reply(reply, invalid)
+            caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+                .violations.assert().describedAs(reply.body.decodeToString()).containsExactly(violation)
+            peer.taken.assert().hasSize(2)
+            // An attempt that may have committed before it leaves the outcome unknown all the same.
+            peer.reply(cut, reply, invalid)
+            caught<WowProblemException> { runBlocking { client(attempts = 3).commands.wait(deliver()) } }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        }
     }
 
     @Test

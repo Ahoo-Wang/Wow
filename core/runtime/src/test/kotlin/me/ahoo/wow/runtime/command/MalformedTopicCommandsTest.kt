@@ -95,7 +95,7 @@ class MalformedTopicCommandsTest {
 
             val result = signalled.single().result
             result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            result.hop.assert().isEqualTo(Hop.committed(SHOP))
+            result.hop.assert().isEqualTo(Hop.accepted(SHOP))
             result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             result.error!!.message.assert().isEqualTo("The body is not a shop.cart.AddItems.")
             result.error!!.violations.assert().containsExactly(violation)

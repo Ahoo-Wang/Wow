@@ -369,6 +369,32 @@ describe("a command whose outcome is unknown (#9964)", () => {
     }
   });
 
+  it.each([
+    ["a busy node", { code: "wow.command.busy", retry: "same-request" }],
+    ["a gateway's rate limit", { code: "RATE_LIMITED" }],
+  ])("is a failure after a press that %s did not take, which keeps its request id", async (_what, busy) => {
+    const answers = [ANSWERED(429, busy), REFUSED(400, "wow.command.invalid", "accepted"), LOST, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    const refused = await pressed(parked);
+    // Nothing took the first press, so nothing is unknown: the refusal is told as it is.
+    expect(refused).not.toBeInstanceOf(WowProblemError);
+    expect((refused as Error).message).toBe("No. (wow.command.invalid)");
+    expect((await pressed(parked)) as WowProblemError).toMatchObject({ code: "wow.command.unknown" });
+    await pressed(parked);
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it("is still said as unknown when a press that nothing took comes between", async () => {
+    const answers = [LOST, ANSWERED(429, {}), REFUSED(400, "wow.command.invalid", "accepted")];
+    service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    await pressed(parked);
+    expect(((await pressed(parked)) as WowProblemError).code).toBe("wow.command.unknown");
+  });
+
   it("is a failure where no earlier press was left open", async () => {
     service(REFUSED(403, "wow.auth.forbidden", "accepted"));
     const error = await pressed();

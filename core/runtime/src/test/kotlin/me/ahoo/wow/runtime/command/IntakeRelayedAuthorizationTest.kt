@@ -300,13 +300,13 @@ class IntakeRelayedAuthorizationTest {
         System.currentTimeMillis() + 60_000,
     )
 
-    /** A denial with a live wait is signalled to it, REJECTED at the command's COMMITTED hop, as the port answers it. */
+    /** A denial with a live wait is signalled to it, REJECTED at the command's ACCEPTED hop, as the port answers it. */
     @Test
-    fun `a denial is signalled to a live wait, REJECTED at the command's COMMITTED hop`(): Unit = runBlocking {
+    fun `a denial is signalled to a live wait, REJECTED at the command's ACCEPTED hop`(): Unit = runBlocking {
         intake().execute(addItems(alice), waiting)
         val result = signalled.single().result
         result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-        result.hop.assert().isEqualTo(Hop.committed(SHOP))
+        result.hop.assert().isEqualTo(Hop.accepted(SHOP))
         result.error!!.let { it.code to it.message }.assert().isEqualTo(DENIAL.code to DENIAL.message)
     }
 

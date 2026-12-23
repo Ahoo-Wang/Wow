@@ -365,9 +365,9 @@ internal class HttpTransport(
      * request was not sent, and is retried. What the last target answered is then retried while [kind] says so, and
      * so is a request sent and not answered, as the problem its [kind] gives it (a command again with its request id;
      * a saga's call never here). A request no attempt could send is `wow.peer.unavailable`. A command an attempt may
-     * have had carried out, unanswered or answered with a problem that asks for the same request id, ends as that
-     * attempt's problem when the attempts after it send nothing or are answered with nothing of what it did ([endOf]),
-     * so it stays unknown, retried with its request id, never a new request that could commit it twice (#6806).
+     * have had carried out, unanswered or answered with a problem that asks for the same request id ([openAfter]), ends
+     * as that attempt's problem when the attempts after it send nothing or are answered with nothing of what it did
+     * ([endOf]), so it stays unknown, retried with its request id, never a new request that could commit it twice (#6806).
      *
      * A request a node took and did not answer within its bound (the node went silent, [SilentPeers.silenced]) is never
      * sent to that node again. It is sent again under the same request id at most once, and only to another live node
@@ -418,10 +418,14 @@ internal class HttpTransport(
 
     /**
      * The problem that leaves the outcome open after an [answer] the client sends the request again for: the one that
-     * did before it, [open], else [answer] itself, a command's that may have been carried out all the same.
+     * did before it, [open], else [answer] itself, a command's that may have been carried out all the same. Nothing took
+     * a command answered 429 or [refused before handling][PeerProblem.refusedBeforeHandling]: what its retry meets is
+     * told as it is.
      */
-    private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
-        open ?: answer.takeIf { kind == Exchange.COMMAND && !it.problem.refusedBeforeHandling }
+    private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? {
+        val taken = !answer.problem.refusedBeforeHandling && answer.problem.status != PeerProblem.TOO_MANY_REQUESTS
+        return open ?: answer.takeIf { kind == Exchange.COMMAND && taken }
+    }
 
     /**
      * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
