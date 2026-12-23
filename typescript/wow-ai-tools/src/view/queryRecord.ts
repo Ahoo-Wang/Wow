@@ -53,6 +53,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { unknownColumns, unknownLane, unselectedKeys } from './passedOver.js';
 import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
 export { buildNextFilter } from './normalizeConfig.js';
@@ -106,36 +107,6 @@ function sensitiveKanbanRefusal(
       hint: 'Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface.',
     },
   );
-}
-
-/** What of `names` is not among the `known`, each said once. */
-function unknownAmong(
-  names: unknown,
-  isKnown: (name: unknown) => boolean,
-): string[] {
-  const list: readonly unknown[] = Array.isArray(names) ? names : [];
-  return [
-    ...new Set(list.filter(name => !isKnown(name)).map(formatUnknownArg)),
-  ];
-}
-
-/** The columns a call names that the view has no field for, as it says it. */
-function unknownColumnsWarning(
-  columns: unknown,
-  validFields: ReadonlySet<string>,
-): readonly string[] {
-  if (!isRecordObject(columns)) return [];
-  const unknown = unknownAmong(
-    ['show', 'hide', 'order', 'pin', 'unpin'].flatMap(op =>
-      Array.isArray(columns[op]) ? (columns[op] as readonly unknown[]) : [],
-    ),
-    name => typeof name === 'string' && validFields.has(name),
-  );
-  return unknown.length === 0
-    ? []
-    : [
-        `The view has no field for the columns ${formatBoundedList(unknown)}, which were passed over.`,
-      ];
 }
 
 function applyRecordArgPatch(
@@ -532,18 +503,11 @@ export async function handleRecordQuery(
     if (failure) return failure;
   }
 
-  const passedOver: string[] = [
-    ...unknownColumnsWarning(recordArg?.columns, validFields),
-  ];
+  const passedOver = unknownColumns(recordArg?.columns, validFields);
 
   if (loadMoreLaneId !== null) {
     const laneId = loadMoreLaneId;
-    const data = runtime.getSnapshot().result?.data;
-    const lanes = data?.kind === 'record' ? data.view.lanes : undefined;
-    if (!lanes?.find(lane => lane.id === laneId)?.next)
-      passedOver.push(
-        `No more cards were loaded: the view shows no lane "${laneId}" that has more.`,
-      );
+    passedOver.push(...unknownLane(runtime, laneId));
     const outcome = await waitForRuntimeQueryOutcome(
       runtime,
       () => runtime.loadLane(laneId),
@@ -573,16 +537,8 @@ export async function handleRecordQuery(
       );
     }
     applySelectionPatch(binding, recordArg.selection);
-    if (mode === 'replace' || mode === 'add') {
-      const selected = new Set<unknown>(runtime.getSnapshot().selection);
-      const missed = unknownAmong(recordArg.selection.keys, key =>
-        selected.has(key),
-      );
-      if (missed.length > 0)
-        passedOver.push(
-          `No row of this page has the keys ${formatBoundedList(missed)}, so they were not selected.`,
-        );
-    }
+    if (mode === 'replace' || mode === 'add')
+      passedOver.push(...unselectedKeys(runtime, recordArg.selection.keys));
   }
 
   let detailResult: ToolJsonObject | undefined;
