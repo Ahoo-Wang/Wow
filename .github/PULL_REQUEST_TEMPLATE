@@ -14,6 +14,7 @@ Fixes #ISSUE_ID
 A line for each named duration or default of a key that changes, and for each new key:
 Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>
 Limit: <name> <old> -> <new>; guards nothing, <why>
+Limit: <name> <old> -> <new>; tightens, <why>
 Key: <key>; #<issue with its gain>
 -->
 

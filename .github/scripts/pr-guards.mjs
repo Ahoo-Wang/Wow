@@ -6,6 +6,7 @@
 import {
   breakingSections,
   breakingSurfaceFiles,
+  isBreakingBody,
   stripCodeFences,
 } from './breaking-label.mjs';
 
@@ -31,21 +32,20 @@ const ASSERTS =
   /\.assert\(\)|\bassert\w*[(<]|\bexpect\(|\bfun `|^(?:it|test)(?:\.\w+)*\(/;
 const KEY_ROW = /^\| `(wow\.[^`]+)` \| `[^`]*` \| (.*?) \| /;
 
-/** The lines a patch takes out or brings in, trimmed; none for a file GitHub gives no patch of. */
-function lines({ patch = '' }, sign) {
-  return patch
+/** The lines a patch takes out or brings in; none for a file GitHub gives no patch of. */
+const lines = ({ patch = '' }, sign) =>
+  patch
     .split('\n')
     .filter(line => line[0] === sign)
     .map(line => line.slice(1).trim());
-}
 
-/** What of `was` does not come back in `now`, each occurrence by itself. */
-function gone(was, now) {
+/** What of `was` does not come back in `now`, each occurrence by itself; `of` is what counts of an entry. */
+function gone(was, now, of = entry => entry) {
   const left = new Map();
-  for (const line of now) left.set(line, (left.get(line) ?? 0) + 1);
-  return was.filter(line => {
-    const count = left.get(line) ?? 0;
-    if (count > 0) left.set(line, count - 1);
+  for (const entry of now) left.set(of(entry), (left.get(of(entry)) ?? 0) + 1);
+  return was.filter(entry => {
+    const count = left.get(of(entry)) ?? 0;
+    if (count > 0) left.set(of(entry), count - 1);
     return count === 0;
   });
 }
@@ -58,14 +58,13 @@ export function changedDurations(files) {
   const named = sign =>
     files
       .filter(({ filename }) => KOTLIN.test(filename))
-      .flatMap(file => lines(file, sign))
-      .filter(line => !/^(\*|\/\/|\/\*)/.test(line))
-      .flatMap(line => [...line.matchAll(NAMED_DURATION)])
-      .map(([, name, value]) => `${name} ${value}`);
-  return gone(named('-'), named('+')).map(entry => {
-    const [name, was] = entry.split(' ');
-    return { name, was };
-  });
+      .flatMap(file =>
+        lines(file, sign)
+          .filter(line => !/^(\*|\/\/|\/\*)/.test(line))
+          .flatMap(line => [...line.matchAll(NAMED_DURATION)])
+          .map(([, name, was]) => ({ name, was, file: file.filename })),
+      );
+  return gone(named('-'), named('+'), ({ name, was }) => `${name} ${was}`);
 }
 
 /** The configuration keys that are new, and those whose default is another. */
@@ -92,14 +91,15 @@ export function changedKeys(files) {
 
 /** The assertions and names of tests that stood before and do not come back. */
 export function droppedAssertions(files) {
-  const tests = files.filter(({ filename }) => TEST.test(filename));
-  const kept = tests.flatMap(file => lines(file, '+'));
-  return tests.flatMap(file =>
-    gone(
-      lines(file, '-').filter(line => ASSERTS.test(line)),
-      kept,
-    ).map(line => ({ file: file.filename, line })),
-  );
+  const asserted = sign =>
+    files
+      .filter(({ filename }) => TEST.test(filename))
+      .flatMap(file =>
+        lines(file, sign)
+          .filter(line => ASSERTS.test(line))
+          .map(line => ({ file: file.filename, line })),
+      );
+  return gone(asserted('-'), asserted('+'), ({ line }) => line);
 }
 
 /** The body's lines that start with one of `words`, without what a comment or a fence hides. */
@@ -116,8 +116,9 @@ const names = (text, name) =>
 
 /**
  * What the body has to say and does not, a line for each: of a duration or a
- * default that changed, what it guards against and the owner's word, or that it
- * guards nothing and why; of a new key, the issue with its gain.
+ * default that is not what it was, what it guards against and the owner's word,
+ * or that it guards nothing, or more than before, and why; of a new key, the
+ * issue with its gain. A line speaks for every place of its name.
  */
 export function unsaidLimits(files, body) {
   const { added, defaults } = changedKeys(files);
@@ -130,7 +131,9 @@ export function unsaidLimits(files, body) {
           !limits.some(
             text =>
               names(text, name) &&
-              /guards nothing[,:.]? +[^\s<]|\bOwner: *[^\s<]/i.test(text),
+              /\b(guards nothing|tightens)[,:.]? +[^\s<]|\bOwner: *[^\s<]/i.test(
+                text,
+              ),
           ),
       )
       .map(
@@ -138,47 +141,64 @@ export function unsaidLimits(files, body) {
           `Limit: ${name} ${was} -> <now>; guards <against what>; Owner: <link, or what and when>`,
       ),
     ...added
-      .filter(key => !keys.some(text => names(text, key) && /#\d+/.test(text)))
+      .filter(
+        key =>
+          !keys.some(
+            text => names(text, key) && /(#|\/issues\/)\d+/.test(text),
+          ),
+      )
       .map(key => `Key: ${key}; #<issue with the gain and how it is measured>`),
   ];
 }
 
 /**
- * The surface records that lose a line while the body says "None." of what
- * breaks and not a word more. That it breaks nobody may be so: then it says why.
+ * The surface records that lose a line while the body says nothing of what
+ * breaks, or only that nothing does. That may be so: then it says why.
  */
 export function unexplainedBreaks(files, body) {
-  const sections = breakingSections(body).map(text =>
-    text.replace(/^\s*[-*]\s+\[ \].*(?:\n(?!\s*\n|\s*[-*#]).*)*/gm, '').trim(),
-  );
-  return sections.length > 0 &&
-    sections.every(text => /^[*_]*(none|no|n\/?a)[*_]*\.?$/i.test(text))
-    ? breakingSurfaceFiles(files)
-    : [];
+  if (isBreakingBody(body)) return [];
+  const explained = breakingSections(body)
+    // The template's box, left empty, with the lines it wraps to.
+    .map(text =>
+      text
+        .replace(/^\s*[-*]\s+\[ \].*(?:\n(?!\s*\n|\s*[-*#]).*)*/gm, '')
+        .trim(),
+    )
+    .some(
+      text =>
+        !/^[*_]*(?:none|no|n\/?a)?(?:[ \t]+breaking[ \t]+changes?)?[*_]*\.?$/i.test(
+          text,
+        ),
+    );
+  return explained ? [] : breakingSurfaceFiles(files);
 }
 
 /**
- * How many changed lines of `files` differ from those of `read`, the same pull
- * request at the commit its review names. Merging the base in changes none.
+ * How many changed lines of `files` are not as in `read`, the same pull request
+ * at another commit: another line, another order or indent. Merging the base in
+ * changes none. Of a file without a patch only its blob tells.
  */
 export function unreadLines(files, read) {
   const then = new Map(read.map(file => [file.filename, file]));
+  const changed = ({ patch = '' }) =>
+    patch.split('\n').filter(line => /^[-+]/.test(line));
   return files.reduce((sum, file) => {
     const before = then.get(file.filename) ?? {};
-    return (
-      sum +
-      ['-', '+'].reduce((count, sign) => {
-        const [a, b] = [lines(before, sign), lines(file, sign)];
-        return count + gone(a, b).length + gone(b, a).length;
-      }, 0)
-    );
+    if (file.patch === undefined || (before.sha && before.patch === undefined))
+      return (
+        sum +
+        (file.sha === before.sha ? 0 : file.additions + file.deletions || 1)
+      );
+    const [a, b] = [changed(before), changed(file)];
+    return a.join('\n') === b.join('\n')
+      ? sum
+      : sum + Math.max(1, gone(a, b).length + gone(b, a).length);
   }, 0);
 }
 
-/** Whether the body says, for this very head, what the commits after the read one do. */
-export function saysSince(body, head) {
-  return said(body, 'Since').some(text => {
-    const [commit] = /^[0-9a-f]{7,40}(?=[\s,;:]+[^\s<])/.exec(text) ?? [];
-    return commit !== undefined && head.startsWith(commit);
-  });
+/** The commits of which the body says what followed the read one. */
+export function saidSince(body) {
+  return said(body, 'Since').flatMap(
+    text => /^[0-9a-f]{7,40}(?=[\s,;:]+[^\s<])/.exec(text) ?? [],
+  );
 }

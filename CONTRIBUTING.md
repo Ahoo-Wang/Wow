@@ -38,14 +38,14 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `Fixes #N` for each issue this fixes, and for no other: GitHub closes any issue named after "closes", "fixes" or "resolves", whatever the sentence says. For the rest write "see #N";
 - whether the structure of REST or of stored data changes, and where the owner agreed to it;
 - what a new refusal would stop in real services, in numbers;
-- for each named duration or default of a key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or `guards nothing, <why>`, which the reader confirms; for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
+- for each named duration or default of a key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or in place of the last two `guards nothing, <why>` or `tightens, <why>`, which the reader confirms; for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
 - `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`, with why when a line of the public surface goes. What is visible but breaks nobody goes under `## Behaviour changes`.
 
 **Runs that CI does not make on a pull request.** Start them on your branch, link them in the body, and read the result before merging: auto-merge does not wait for them.
 - MongoDB collections, indexes or shard keys: `mongo-cluster.yml`. Otherwise only the nightly meets a sharded cluster.
 - A hot path (decide, append, a subscription's work per entry), or a new minor version of a driver under one: `bench.yml` against `main`, on the tier that runs the code ([how](test/benchmarks/README.md)).
 
-**Merging.** Open it ready, not as a draft: a draft costs the same CI and cannot auto-merge. `gh pr merge <n> --squash --auto --match-head-commit <sha>` merges the head that was reviewed. Turn auto-merge off before pushing again: a push leaves it on, and the new head would merge unread. Merging `main` in needs no new review when it touches none of your files. Never push to a Renovate pull request, which stops rebasing after someone else's commit: what the update needs is a pull request of its own.
+**Merging.** Open it ready, not as a draft: a draft costs the same CI and cannot auto-merge. `gh pr merge <n> --squash --auto --match-head-commit <sha>` merges the head that was reviewed. Turn auto-merge off before pushing again: a push leaves it on, and PR Safety does not see that a test changed after the review. Merging `main` in needs no new review when it touches none of your files. Never push to a Renovate pull request, which stops rebasing after someone else's commit: what the update needs is a pull request of its own.
 
 ## Who reviews
 
@@ -69,7 +69,7 @@ The body carries `Review: deep <commit> <findings of medium or above> <link>`, `
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
 - Post the report on the pull request or in its body, with what was read and found sound, and a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. The line of a deep review, or one that counts a finding, ends with the link to it, or "below".
-- `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again. When they do not, the body says so for the head, `Since: <head> <what they do>`: PR Safety asks for it at every push, so that no head merges unread.
+- `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again. When they do not, the body says so, `Since: <head> <what they do>`. PR Safety asks for it when main code, a workflow or a build changed since the read commit; that tests and pages did is for the author to see.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 
 ## What a review holds a change to

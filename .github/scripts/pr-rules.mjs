@@ -8,8 +8,9 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { stripCodeFences } from './breaking-label.mjs';
 import {
+  changedDurations,
   droppedAssertions,
-  saysSince,
+  saidSince,
   unexplainedBreaks,
   unreadLines,
   unsaidLimits,
@@ -296,65 +297,70 @@ function main() {
     }
   };
 
-  if (!bot) {
-    const unsaid = unsaidLimits(files, pr.body);
-    if (unsaid.length > 0)
-      refuse(
-        [
-          'This change gives a named duration or the default of a key another value, or adds a key (CONTRIBUTING.md, "Body"). The body has to carry, with the angle brackets filled in; one that guards nothing says "guards nothing, <why>" in place of the last two:',
-          ...unsaid,
-        ].join('\n'),
-      );
-    const breaks = unexplainedBreaks(files, pr.body);
-    if (breaks.length > 0)
-      refuse(
-        [
-          'The body says "None." under Breaking, and these files lose a line of the public surface. Say what breaks, or after "None." why that breaks nobody:',
-          ...breaks.map(({ file, lines: [first] }) => `- ${file}: ${first}`),
-        ].join('\n'),
-      );
-    const dropped = droppedAssertions(files);
-    if (dropped.length > 0)
-      print(
-        'notice',
-        [
-          `${dropped.length} assertions or names of tests that stood before do not come back. The reader says of each whether it held a guard (CONTRIBUTING.md, "Who reviews"):`,
-          ...dropped
-            .slice(0, 30)
-            .map(({ file, line }) => `- ${file.split('/').at(-1)}: ${line}`),
-          ...(dropped.length > 30 ? [`and ${dropped.length - 30} more`] : []),
-        ].join('\n'),
-      );
-    if (commit && !head.sha.startsWith(commit))
-      asking('comparison', () => {
-        let read;
-        try {
-          read = compare(base.ref, commit).files;
-        } catch (error) {
-          if (!/HTTP 4(04|22)/.test(error.stderr ?? '')) throw error;
-          refuse(
-            `The review names ${commit}, a commit GitHub does not know. Name the one that was read as it stands on this branch.`,
-          );
-          return;
-        }
-        // GitHub gives the first 300 files of a comparison.
-        const known = new Set(read.map(({ filename }) => filename));
-        const unread = unreadLines(
-          files.filter(
-            file =>
-              isRead(file) && (read.length < 300 || known.has(file.filename)),
-          ),
-          read.filter(isRead),
+  const unsaid = unsaidLimits(files, pr.body);
+  const where = new Set(
+    changedDurations(files).map(({ file }) => file.split('/').at(-1)),
+  );
+  if (unsaid.length > 0)
+    refuse(
+      [
+        'A named duration or the default of a key is not what it was, or a key is new (CONTRIBUTING.md, "Body"). The body has to carry these, with the angle brackets filled in. In place of the last two parts one may say "guards nothing, <why>" or "tightens, <why>":',
+        ...unsaid,
+        ...(where.size > 0
+          ? [`The durations stand in ${[...where].join(', ')}.`]
+          : []),
+      ].join('\n'),
+    );
+  const breaks = unexplainedBreaks(files, pr.body);
+  if (breaks.length > 0)
+    refuse(
+      [
+        'These files lose a line of the public surface, and the body says nothing of it under "## Breaking". Say what breaks, or after "None." why that breaks nobody:',
+        ...breaks.map(({ file, lines: [first] }) => `- ${file}: ${first}`),
+      ].join('\n'),
+    );
+  const dropped = droppedAssertions(files);
+  if (dropped.length > 0)
+    print(
+      'notice',
+      [
+        `${dropped.length} assertions or names of tests that stood before do not come back. The reader says of each whether it held a guard (CONTRIBUTING.md, "Who reviews"):`,
+        ...dropped
+          .slice(0, 30)
+          .map(({ file, line }) => `- ${file.split('/').at(-1)}: ${line}`),
+        ...(dropped.length > 30 ? [`and ${dropped.length - 30} more`] : []),
+      ].join('\n'),
+    );
+  if (commit && !head.sha.startsWith(commit))
+    asking('comparison', () => {
+      const unreadSince = at =>
+        unreadLines(
+          files.filter(isRead),
+          // GitHub gives the first 300 files: one it leaves out counts as not read.
+          compare(base.ref, at).files.filter(isRead),
         );
-        if (unread > 0 && !saysSince(pr.body, head.sha))
-          refuse(
-            [
-              `${unread} changed lines that somebody has to read are not as they were at ${commit}, which the review names. Have them read again; or, when they only repair its findings, the body says so for this very commit:`,
-              `Since: ${head.sha.slice(0, 10)} <what the commits after the read one do>`,
-            ].join('\n'),
-          );
-      });
-  }
+      let unread;
+      try {
+        unread = unreadSince(commit);
+      } catch (error) {
+        if (!/HTTP 4(04|22)/.test(error.stderr ?? '')) throw error;
+        refuse(
+          `The review names ${commit}, a commit GitHub does not know. Name the one that was read as it stands on this branch.`,
+        );
+        return;
+      }
+      if (unread === 0) return;
+      const since = saidSince(pr.body).at(-1);
+      // What it was said of may have had the base merged in since.
+      if (since && (head.sha.startsWith(since) || unreadSince(since) === 0))
+        return;
+      refuse(
+        [
+          `${unread} changed lines of main code, a workflow or a build are not as they were at ${commit}, which the review names. Have them read again; or, when they only repair its findings, the body says so for this very code:`,
+          `Since: ${head.sha.slice(0, 10)} <what the commits after the read one do>`,
+        ].join('\n'),
+      );
+    });
 
   if (files.some(({ filename }) => limitOf(filename)))
     asking('file sizes', () => {

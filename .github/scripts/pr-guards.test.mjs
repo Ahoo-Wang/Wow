@@ -11,7 +11,7 @@ import {
   changedDurations,
   changedKeys,
   droppedAssertions,
-  saysSince,
+  saidSince,
   unexplainedBreaks,
   unreadLines,
   unsaidLimits,
@@ -142,7 +142,13 @@ test('the body says of each limit what it guards, and of each key where its gain
     ],
     // One line may name several.
     [`Limit: OTHER, DEFAULT_RECHECK; Owner: #10433\n${key}`, 0],
+    [`Limit: DEFAULT_RECHECK tightens, a dropped view shows sooner\n${key}`, 0],
+    [
+      'Limit: DEFAULT_RECHECK; Owner: #10433\nKey: wow.x, https://github.com/o/r/issues/1',
+      0,
+    ],
     // Not of this one, not a word why, not filled in, not seen.
+    [`Limit: DEFAULT_RECHECK tightens\n${key}`, 1],
     [`Limit: DEFAULT_RECHECK_INTERVAL; Owner: #10433\n${key}`, 1],
     [`Limit: DEFAULT_RECHECK guards nothing\n${key}`, 1],
     [`Limit: DEFAULT_RECHECK; Owner: <link>\n${key}`, 1],
@@ -151,6 +157,19 @@ test('the body says of each limit what it guards, and of each key where its gain
     [`The Limit: DEFAULT_RECHECK; Owner: #10433\n${key}`, 1],
   ])
     assert.equal(unsaidLimits(files, body).length, left, body);
+  // A default that is not what it was, on the page of the other modules too.
+  const other = file(
+    PAGE.replace('configuration', 'module-configuration'),
+    `-${row('wow.y', 'PT1S')}`,
+    `+${row('wow.y', 'PT3S')}`,
+  );
+  assert.deepEqual(unsaidLimits([other], ''), [
+    'Limit: wow.y PT1S -> <now>; guards <against what>; Owner: <link, or what and when>',
+  ]);
+  assert.deepEqual(
+    unsaidLimits([other], 'Limit: wow.y; guards nothing, x'),
+    [],
+  );
   // What is asked for, copied and filled in, is enough.
   const asked = unsaidLimits(files, '')
     .join('\n')
@@ -214,36 +233,50 @@ test('a surface that loses a line does not go with a bare "None."', () => {
       0,
     ],
     ['## Breaking\n\n`gone` goes.', 0],
-    // A body without the section is not the matter of this check.
-    ['', 0],
+    ['- [x] **Breaking**: x', 0],
+    // The section says no more than "None.", or is empty, or is not there.
+    ['## Breaking\n\nNo breaking changes.', 1],
+    ['## Breaking\n\n## Review\n', 1],
+    ['', 1],
+    [null, 1],
   ])
     assert.equal(unexplainedBreaks(dump, body).length, found, body);
   assert.deepEqual(unexplainedBreaks([file(SINK, '-a')], template), []);
 });
 
-test('what changed after the read commit counts, and a merge of the base does not', () => {
-  const read = [file(SINK, ' a', '-b', '+c')];
+test('what is not as it was at the read commit counts, and a merge of the base does not', () => {
+  const read = [file(SINK, ' a', '-b', '+c', '+d')];
   const count = (...now) => unreadLines(now, read);
   assert.equal(count(...read), 0);
   // The base moved the lines around it.
   assert.equal(
-    count({ filename: SINK, patch: '@@ -90,3 +91,3 @@\n x\n-b\n+c\n y' }),
+    count({ filename: SINK, patch: '@@ -90,3 +91,3 @@\n x\n-b\n+c\n+d\n y' }),
     0,
   );
-  assert.equal(count(file(SINK, '-b', '+d')), 2);
+  assert.equal(count(file(SINK, '-b', '+c', '+e')), 2);
+  // The same lines in another order, or under another indent, do something else.
+  assert.equal(count(file(SINK, '-b', '+d', '+c')), 1);
+  assert.equal(count(file(SINK, '-b', '+c', '+  d')), 2);
   assert.equal(count(...read, file(OPTIONS, '+x')), 1);
   // Taken back since: nothing of it is left to read.
   assert.equal(count(), 0);
 
-  const head = '4da60260d9e68f5f7893a62d6fd71113c22c4519';
-  for (const [body, said] of [
-    ['Since: 4da60260d9 repairs of findings 1 and 3', true],
-    [`- **Since:** \`${head}\`: words only`, true],
-    ['Since: 4da60260d9', false],
-    ['Since: 4da60260d9 <what the commits after the read one do>', false],
-    ['Since: bb61cef281 repairs', false],
-    ['Since: 4da602 repairs', false],
-    [null, false],
+  // Of what GitHub gives no patch, its blob tells.
+  const blob = (sha, more) => [{ filename: SINK, sha, ...more }];
+  const lines = { additions: 4000, deletions: 1 };
+  assert.equal(unreadLines(blob('a', lines), blob('a')), 0);
+  assert.equal(unreadLines(blob('b', lines), blob('a')), 4001);
+  assert.equal(unreadLines(blob('b', lines), []), 4001);
+  assert.equal(unreadLines(blob('b', { patch: '+x' }), blob('a')) > 0, true);
+
+  for (const [body, commits] of [
+    ['Since: 4da60260d9 repairs of findings 1 and 3', ['4da60260d9']],
+    ['- **Since:** `4da60260d9`: words only', ['4da60260d9']],
+    ['Since: 4da60260d9 a\nSince: bb61cef281 b', ['4da60260d9', 'bb61cef281']],
+    ['Since: 4da60260d9', []],
+    ['Since: 4da60260d9 <what the commits after the read one do>', []],
+    ['Since: 4da602 repairs', []],
+    [null, []],
   ])
-    assert.equal(saysSince(body, head), said, body);
+    assert.deepEqual(saidSince(body), commits, body);
 });

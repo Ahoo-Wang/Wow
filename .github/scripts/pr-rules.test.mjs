@@ -557,15 +557,9 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
     /^::error .*%0ALimit: RECHECK 15\.minutes -> <now>; guards <against what>; Owner: </,
   );
   assert.equal(run([limit], `${says}\n${review_}`).status, 0);
-  // A bot changes no limit by hand, and has no body of its own.
-  const tree = { fork: {}, head: {} };
-  assert.equal(
-    run([change('pnpm-lock.yaml', '-a')], '', {
-      ref: 'renovate/x',
-      sizes: tree,
-    }).status,
-    0,
-  );
+  assert.match(silent.commands.join(), /The durations stand in Sink\.kt\.$/);
+  // Written by hand on a bot's branch, it is nobody's update.
+  assert.equal(run([limit], '', { ref: 'renovate/x' }).status, 1);
 
   const dump = change('core/spi/api/spi.api', '-\tpublic fun gone ()V');
   assert.match(
@@ -599,6 +593,27 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
       .status,
     0,
   );
+  // The base merged in after those words changes nothing they were said of.
+  const says_ = `${review_}\nSince: bb61cef281 repairs 1`;
+  const then = (at, body = says_) =>
+    run([now], body, {
+      sha,
+      reads: { eccdb011dc: [change(sink, '-a', '+b')], bb61cef281: at },
+    }).status;
+  assert.equal(then([now]), 0);
+  assert.equal(then([change(sink, '-a', '+d')]), 1);
+  // Only what somebody has to read is asked for, and all of it is.
+  const page = change('documentation/docs/en/a.md', '+x');
+  const flow = change('.github/workflows/soak.yml', '+x');
+  for (const [file, status] of [
+    [page, 0],
+    [flow, 1],
+  ])
+    assert.equal(
+      run([now, file], review_, { sha, reads: { eccdb011dc: [now] } }).status,
+      status,
+      file.filename,
+    );
   assert.match(
     run([now], 'Review: quick bad0bad 0', { sha }).commands.join(),
     /names bad0bad, a commit GitHub does not know/,
