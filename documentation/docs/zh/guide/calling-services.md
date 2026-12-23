@@ -43,7 +43,7 @@ submitted.ref.assert().isEqualTo(ref)
 
 要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它，或者沿用第一个结果报告的那个。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
 
-经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束，并在对端的日志里留下一行 WARN：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
+经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
 `stream` 发出每个结果，无论状态如何。按错误码捕获拒绝的例子，见[拒绝与错误码](./rejections#what-the-caller-receives)。
 

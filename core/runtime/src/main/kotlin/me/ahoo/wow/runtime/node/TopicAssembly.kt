@@ -204,6 +204,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
             inFlight,
             ledgerOnly = ledgerOnly,
             clock = clock,
+            observer = observer,
         )
     }
 
