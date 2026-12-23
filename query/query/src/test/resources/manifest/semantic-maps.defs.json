@@ -8,6 +8,9 @@
           "type" : "integer",
           "format" : "int64"
         },
+        "propertyNames" : {
+          "type" : "string"
+        },
         "x-wow-temporal" : {
           "unit" : "milliseconds"
         }
@@ -17,6 +20,9 @@
         "additionalProperties" : {
           "type" : [ "integer", "null" ],
           "format" : "int64"
+        },
+        "propertyNames" : {
+          "type" : "string"
         },
         "x-wow-duration" : {
           "unit" : "seconds"
@@ -28,6 +34,9 @@
           "type" : [ "integer", "null" ],
           "format" : "int64"
         },
+        "propertyNames" : {
+          "type" : "string"
+        },
         "x-wow-temporal" : {
           "unit" : "milliseconds"
         }
@@ -37,6 +46,9 @@
         "additionalProperties" : {
           "type" : "integer",
           "format" : "int64"
+        },
+        "propertyNames" : {
+          "type" : "string"
         },
         "x-wow-duration" : {
           "unit" : "seconds"

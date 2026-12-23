@@ -45,6 +45,9 @@
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryKeywordsTest.Item"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         }
       },
@@ -92,6 +95,9 @@
           "type" : "object",
           "additionalProperties" : {
             "$ref" : "#/$defs/shop.QueryKeywordsTest.Item"
+          },
+          "propertyNames" : {
+            "type" : "string"
           }
         }
       },

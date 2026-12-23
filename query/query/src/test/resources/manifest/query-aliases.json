@@ -621,6 +621,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.AliasedAddress"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -925,6 +928,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.EventAliasedAddress"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1126,6 +1132,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.AliasedAddress"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           }
         },
@@ -1159,6 +1168,9 @@
             "type" : "object",
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.EventAliasedAddress"
+            },
+            "propertyNames" : {
+              "type" : "string"
             }
           },
           "billing" : {
