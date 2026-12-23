@@ -273,7 +273,7 @@ wow:
 - 仍然占满所在服务器的类型，换更快的服务器，或把它的快照移到另一台服务器的存储上（[做法](./replay#a-new-snapshot-store)）；
 - 一台服务器承载不了的类型，放到分片的 MongoDB 集群上，它[按分区](./mongodb#sharded-clusters)分散日志。先按你自己的速率测量那个集群：Wow 没有测过任何分片集群，而在同样的存储虚拟机上，一个 MongoDB 的速率约为一个 PostgreSQL 的一半（<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> 对 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->，[三个节点](./performance#round-robin-yield)）。
 
-**在一个类型第一次提交之前选定它的日志存储。** 有了提交之后再改 `log.store`，无论是类型自己的还是默认的，都不受支持，启动时也不检查：节点读取的是新的空日志，每个已有的聚合都加载为不存在，重发的命令会再执行一次，新的提交会开始第二份历史。Wow 没有把 10.x 日志搬到另一个存储的工具（[#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) 请求提供），所以已有日志的类型只能换更快或更少共享的服务器，或把快照放到另一台服务器上。
+**在一个类型第一次提交之前选定它的日志存储。** 有了提交之后再改 `log.store`，无论是类型自己的还是默认的，都不受支持，启动时也不检查（[#10783](https://github.com/Ahoo-Wang/Wow/issues/10783)）：节点读取的是新的空日志，每个已有的聚合都加载为不存在，重发的命令会再执行一次，新的提交会开始第二份历史。Wow 没有把 10.x 日志搬到另一个存储的工具（[#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) 请求提供），所以已有日志的类型只能换更快或更少共享的服务器，或把快照放到另一台服务器上。
 
 ## 备份 {#backups}
 
