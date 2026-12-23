@@ -167,12 +167,14 @@ class LeftOutFieldTest {
         (listened - plain).assert().isLessThan(READS * 8L)
     }
 
+    /** The least of a few rounds: until the compiler is done with a read, a round allocates what later ones do not. */
     private fun allocatedBy(read: () -> Any): Long {
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
-        repeat(READS) { read() }
-        val before = threads.currentThreadAllocatedBytes
-        repeat(READS) { read() }
-        return threads.currentThreadAllocatedBytes - before
+        return (1..ROUNDS).minOf {
+            val before = threads.currentThreadAllocatedBytes
+            repeat(READS) { read() }
+            threads.currentThreadAllocatedBytes - before
+        }
     }
 
     @Test
@@ -233,6 +235,7 @@ class LeftOutFieldTest {
 
     companion object {
         private const val READS = 20_000
+        private const val ROUNDS = 6
 
         private fun row(name: String, type: Class<*>, body: String, vararg leftOut: String): Arguments =
             arguments(name, type, body, setOf(*leftOut))

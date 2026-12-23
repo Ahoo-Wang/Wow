@@ -166,7 +166,8 @@ export function textNumbersOr(marks: TextNumbers): TextNumbersOr {
  * The marks of an object chosen by the string value of its member
  * `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body:
  * { price: true } } })` reads an event by its name. An object whose
- * discriminant names no case has no exact numbers.
+ * discriminant names no case is marked by the case `'*'`, and has no exact
+ * numbers where none is given.
  */
 export function textNumbersBy(
   discriminant: string,

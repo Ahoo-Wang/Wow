@@ -77,6 +77,12 @@ object DatasetCompiler {
     private fun readable(part: String): String = part.lowercase().replace(UNSAFE, "_")
 
     /**
+     * Whether a view's [column] is one of its hidden access columns, which a query node tests its policies on: no field
+     * of a dataset, whose names never start as theirs do, and so of any type.
+     */
+    fun isHiddenAccess(column: String): Boolean = column.startsWith(DatasetBinder.HIDDEN_ACCESS_PREFIX)
+
+    /**
      * [version] of the dataset [name] of [context] from [definition], checked against the catalog's [sources] as they
      * are now ([DatasetBinder]), its view in [database]; with [approvedOnly], only of sources an approver approved.
      */
@@ -153,7 +159,7 @@ object DatasetCompiler {
         val accessByAlias = accessSources.associateBy { it.alias }
         val rollupsByAlias = dataset.rollupsByAlias
         val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
-        val hiddenAccess = hiddenAccessColumnsOf(accessSources)
+        val hiddenAccess = hiddenAccessColumnsOf(accessSources, rollupsByAlias.keys)
         val emittedUnnests = HashSet<String>()
         fun StringBuilder.appendUnnestsFor(parentAlias: String) {
             dataset.unnests.filter { it.parentAlias == parentAlias && emittedUnnests.add(it.alias) }.forEach { unnest ->
@@ -325,19 +331,22 @@ object DatasetCompiler {
         }
     }
 
-    /** Hidden `__access_<a>__raw` and `__access_<a>_<attr>` projections appended to the compiled view `SELECT`. */
-    private fun hiddenAccessColumnsOf(accessSources: List<PublishedDatasetAccessSource>): List<String> =
-        accessSources.flatMap { source ->
-            val raw = source.rawAccessColumn ?: return@flatMap emptyList()
-            val prefix = source.accessColumnPrefix ?: return@flatMap emptyList()
-            val alias = quote(source.alias)
-            buildList {
-                add("$alias.${quote("access")} AS ${quote(raw)}")
-                source.attributes.forEach { attr ->
-                    add("$alias.${quote("access_${attr.name}")} AS ${quote("$prefix${attr.name}")}")
-                }
-            }
+    /**
+     * Hidden projections appended to the compiled view `SELECT`: `__access_<a>__raw` and `__access_<a>_<attr>` of a
+     * source, and the one `__access_<a>__records` of a rollup among [rollups], which holds them of each row it adds up.
+     */
+    private fun hiddenAccessColumnsOf(
+        accessSources: List<PublishedDatasetAccessSource>,
+        rollups: Set<String>,
+    ): List<String> = accessSources.flatMap { source ->
+        val hidden = DatasetCompilerSql.accessColumns(source)
+        val columns = if (hidden.isNotEmpty() && source.alias in rollups) {
+            DatasetCompilerSql.recordsColumn(source.alias).let { mapOf(it to it) }
+        } else {
+            hidden
         }
+        columns.map { (column, name) -> "${quote(source.alias)}.${quote(column)} AS ${quote(name)}" }
+    }
 
     /**
      * The columns the dataset reads of each source, by its alias: the scope's, the columns', the filters', the join
@@ -358,14 +367,7 @@ object DatasetCompiler {
             dataset.rollups.flatMap { it.allRefs() }
         val byAlias = expandedRefs.filter { it.alias !in rollupsByAlias || it in dataset.rollups.flatMap { r -> r.allRefs() } }
             .groupBy({ it.alias }, { it.column })
-        val accessByAlias = accessSources.associate { source ->
-            val cols = if (source.rawAccessColumn == null) {
-                emptyList()
-            } else {
-                listOf("access") + source.attributes.map { "access_${it.name}" }
-            }
-            source.alias to cols
-        }
+        val accessByAlias = accessSources.associate { it.alias to DatasetCompilerSql.accessColumns(it).keys }
         return dataset.sources.associate { source ->
             val names = byAlias[source.alias].orEmpty().toSet() + accessByAlias[source.alias].orEmpty()
             source.alias to source.state.columns.map { it.name }.filter { it in names }
@@ -437,11 +439,32 @@ object DatasetCompiler {
         }
 
         is DatasetExpression.Between -> "(${expression(expression.operand, dataset)} BETWEEN " +
-            "${expression(expression.lower, dataset)} AND ${expression(expression.upper, dataset)})"
+            "${operand(expression.lower, dataset)} AND ${operand(expression.upper, dataset)})"
 
         is DatasetExpression.IsNull ->
             "${expression(expression.operand, dataset)} ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
     }
+
+    /**
+     * [expression] on the right of a comparison, beside arithmetic or as a bound of `BETWEEN`, where ClickHouse can take
+     * part of a bare `IS NULL` or `IN` for its neighbour's operand: these two stand in parentheses there. Elsewhere it
+     * reads them as meant and they stay bare, as a published view's text is compared with this one. Only `position(x IN`
+     * it takes for the start of its own `position(needle IN haystack)`: with a second argument it refuses the text, and
+     * alone the call answers as that form does.
+     */
+    private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
+        val sql = expression(expression, dataset)
+        val bare = when (expression) {
+            is DatasetExpression.IsNull -> true
+            is DatasetExpression.In -> !expression.negated || !isNullable(expression.operand, dataset)
+            is DatasetExpression.Binary -> expression.asIsNull() != null
+            else -> false
+        }
+        return if (bare) "($sql)" else sql
+    }
+
+    private val ARITHMETIC = setOf("+", "-", "*", "/", "%")
+    private val LOGIC = setOf("AND", "OR")
 
     /** The types a null can stand in, a state of an aggregating table's (`SimpleAggregateFunction(f, T)`) by its `T`. */
     private val NULLABLE_TYPE =
@@ -483,26 +506,11 @@ object DatasetCompiler {
      */
     private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
         val operator = expression.operator
-        nullComparison(operator, expression.left, expression.right, dataset)?.let { return it }
-        val left = expression(expression.left, dataset)
-        val right = expression(expression.right, dataset)
+        expression.asIsNull()?.let { return expression(it, dataset) }
+        val left = expression.left.let { if (operator in ARITHMETIC) operand(it, dataset) else expression(it, dataset) }
+        val right = expression.right.let { if (operator in LOGIC) expression(it, dataset) else operand(it, dataset) }
         val sql = "($left $operator $right)"
         return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
-    }
-
-    private fun nullComparison(
-        operator: String,
-        left: DatasetExpression,
-        right: DatasetExpression,
-        dataset: BoundDataset,
-    ): String? {
-        if (operator != "=" && operator != "!=") return null
-        val target = when {
-            isNullLiteral(right) -> left
-            isNullLiteral(left) -> right
-            else -> return null
-        }
-        return "${expression(target, dataset)} ${if (operator == "=") "IS NULL" else "IS NOT NULL"}"
     }
 
     private fun keepingNotEqual(
@@ -521,9 +529,6 @@ object DatasetCompiler {
             else -> predicate
         }
     }
-
-    private fun isNullLiteral(expression: DatasetExpression): Boolean =
-        (expression as? DatasetExpression.Literal)?.kind == DatasetExpression.Literal.Kind.NULL
 
     /** [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are. */
     private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
@@ -544,7 +549,7 @@ object DatasetCompiler {
      */
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean = when (operand) {
         is DatasetExpression.Ref -> isNullable(operand, dataset)
-        is DatasetExpression.Literal -> isNullLiteral(operand)
+        is DatasetExpression.Literal -> operand.isNull
         is DatasetExpression.IsNull -> false
         is DatasetExpression.Unary -> operand.operator != "NOT" && isNullable(operand.operand, dataset)
         else -> true

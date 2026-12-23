@@ -13,7 +13,7 @@
 
 package me.ahoo.wow.viewstore.server.system
 
-import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -23,6 +23,7 @@ import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.api.SystemViewSource
+import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import tools.jackson.databind.node.ObjectNode
@@ -32,6 +33,10 @@ import tools.jackson.databind.node.ObjectNode
  * application (views of the tenant `(platform)` under the owner `(system)`), which every tenant reads. A stored view
  * wins over a configured one with the same id. The stored ones are read as trusted code, the view store's own, from
  * the tenant `(platform)`. A node whose backend serves no snapshot query serves the configured ones alone.
+ *
+ * Each stored view is served as it is stored, as a saved view is, and every one of them. One written before the checks
+ * of a write were what they are, or of a kind this version does not know ([ViewKind.UNKNOWN]), is not left out: the
+ * answer could not say so, and the view engine says what is wrong with a view when it opens it.
  */
 class StoredSystemViews(
     private val configured: ConfiguredSystemViews,
@@ -64,17 +69,9 @@ class StoredSystemViews(
                 "firstEventTime".asc()
                 "aggregateId".asc()
             }
-            limit(MAX_STORED)
         }
-        return views.list(query).toList().mapNotNull { node ->
-            // One stored view that no longer passes the checks is left out, not every tenant's list.
-            runCatching { node.toSystemView() }.onFailure { failure ->
-                logger.warn(failure) {
-                    "Stored system view [${node["aggregateId"]?.asString()}] of $appId is not a valid system view; " +
-                        "it is left out."
-                }
-            }.getOrNull()
-        }
+        // Streamed, a page after another to the last one: a list stops at its limit without a word.
+        return views.stream(query).map { it.row.toSystemView() }.toList()
     }
 
     /** The views' snapshots as stored, or null when there are no queries or no backend serves them. */
@@ -87,20 +84,22 @@ class StoredSystemViews(
     @Suppress("UNCHECKED_CAST")
     private fun ObjectNode.toSystemView(): SystemView {
         val state = this["state"]
-        return SystemViews.of(
+        val definitionId = state["definitionId"].asString()
+        val title = state["title"].asString()
+        val config = WowJson.mapper.convertValue(state["config"], Map::class.java) as Map<String, Any?>
+        return SystemView.of(
             id = this["aggregateId"].asString(),
-            definitionId = state["definitionId"].asString(),
-            title = state["title"].asString(),
-            config = WowJson.mapper.convertValue(state["config"], Map::class.java) as Map<String, Any?>,
+            definitionId = definitionId,
+            title = title,
+            kind = ViewKind.fromWire(state["kind"].asString()),
+            revision = SystemViews.revision(definitionId, title, config),
+            config = config,
             source = SystemViewSource.STORED,
             version = this["version"].asInt(),
         )
     }
 
-    companion object {
-        /** The most stored system views one application lists, the client's list budget: the oldest are served. */
-        const val MAX_STORED: Int = 1000
-        private val VIEW = ViewStoreContract.View.TYPE
-        private val logger = KotlinLogging.logger {}
+    private companion object {
+        val VIEW = ViewStoreContract.View.TYPE
     }
 }

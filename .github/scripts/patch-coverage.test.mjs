@@ -104,6 +104,36 @@ test('a unified diff gives the lines each file adds or changes', () => {
   assert.equal(changed.has('gone.kt'), false);
 });
 
+test('an added line that begins with `++ ` is a line of its file, not the header of another (#9984)', () => {
+  const diff = `diff --git a/${KT} b/${KT}
+--- a/${KT}
++++ b/${KT}
+@@ -4,2 +5,3 @@
+--- old
+-    }
++    b()
++++ counter
++    c()
+@@ -9 +11 @@
+-    d()
+\\ No newline at end of file
++    e()
+\\ No newline at end of file
+diff --git a/${TS} b/${TS}
+--- a/${TS}
++++ b/${TS}
+@@ -1,0 +2 @@
++const f = 1;
+`;
+  assert.deepEqual(
+    [...changedLines(diff)].map(([path, lines]) => [path, [...lines]]),
+    [
+      [KT, [5, 6, 7, 11]],
+      [TS, [2]],
+    ],
+  );
+});
+
 test('diff headers with spaces, non-ASCII octal escapes, quotes, backslashes and tabs decode to repository paths (#8724)', () => {
   const spacePath = 'typescript/wow-client/src/file with space.ts';
   const unicodePath = 'typescript/wow-client/src/中文.ts';

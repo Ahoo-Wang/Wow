@@ -88,6 +88,39 @@ class DatasetEntry @InternalWowApi constructor(
 }
 
 /**
+ * What `GET /wow/dataset` answers: the [datasets] the caller sees, and whose are [missing] among them.
+ */
+class DatasetList @InternalWowApi constructor(
+    datasets: List<DatasetEntry>,
+    missing: List<String>,
+) {
+    /** The datasets the caller sees. */
+    val datasets: List<DatasetEntry> = datasets.toList()
+
+    /**
+     * The upstreams of a federated Dataset BFF that gave it no listing, by their names there: their datasets may exist,
+     * and are not in [datasets]. Empty when the listing is whole, as a service's own always is. An upstream that refused
+     * the caller is not named.
+     */
+    val missing: List<String> = missing.toList()
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is DatasetList && datasets == other.datasets && missing == other.missing
+
+    override fun hashCode(): Int = listOf(datasets, missing).hashCode()
+
+    override fun toString(): String = "DatasetList(datasets=$datasets, missing=$missing)"
+
+    companion object {
+        /** Builds a [DatasetList] from the given values. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(datasets: List<DatasetEntry>, missing: List<String> = emptyList()): DatasetList =
+            DatasetList(datasets, missing)
+    }
+}
+
+/**
  * Discovers, describes, and queries datasets served by one peer (or a federated Dataset BFF) over HTTP, forwarding the
  * client's caller identity in [ClientMode.User] or [ClientMode.Service].
  *
@@ -96,8 +129,12 @@ class DatasetEntry @InternalWowApi constructor(
  */
 @SubclassOptInRequired(InternalWowApi::class)
 interface DatasetDirectory {
-    /** Lists the datasets visible and describable to the caller, optionally filtered by [tag]. */
-    suspend fun list(tag: String? = null): List<DatasetEntry>
+    /**
+     * Lists the datasets visible and describable to the caller, optionally filtered by [tag], and names the upstreams a
+     * federated Dataset BFF could not list ([DatasetList.missing]). When it could list none, this fails with
+     * `wow.peer.unavailable`, or with the refusal of an upstream that refused the caller.
+     */
+    suspend fun list(tag: String? = null): DatasetList
 
     /** Reads the capability descriptor JSON of [name] at `/wow/dataset/{context}/{dataset}/query`. */
     suspend fun describe(name: DatasetName): ObjectNode
@@ -133,13 +170,14 @@ internal class HttpDatasetDirectory(
         requireUse(peer.isNotBlank()) { "A dataset peer name must not be blank." }
     }
 
-    override suspend fun list(tag: String?): List<DatasetEntry> {
+    override suspend fun list(tag: String?): DatasetList {
         val path = tag?.takeIf { it.isNotBlank() }?.let { "$DATASETS_PATH?tag=${HttpTransport.encode(it)}" }
             ?: DATASETS_PATH
-        val root = getJsonObject(path, "Listing datasets on $peer")
+        val what = "Listing datasets on $peer"
+        val root = getJsonObject(path, what)
         val items = root[DATASETS] as? ArrayNode
-            ?: throw invalidPayload("Listing datasets on $peer expected a JSON array '$DATASETS'.")
-        return items.iterator().asSequence().map(::parseEntry).toList()
+            ?: throw invalidPayload("$what expected a JSON array '$DATASETS'.")
+        return DatasetList(items.iterator().asSequence().map(::parseEntry).toList(), strings(root, MISSING, what))
     }
 
     override suspend fun describe(name: DatasetName): ObjectNode =
@@ -207,21 +245,22 @@ internal class HttpDatasetDirectory(
             path = path,
             description = optionalString(obj, "description"),
             version = optionalString(obj, "version"),
-            tags = parseTags(obj, name),
+            tags = strings(obj, "tags", "Dataset entry '$name'"),
         )
     }
 
-    private fun parseTags(obj: ObjectNode, name: String): List<String> {
-        val tagsNode = obj["tags"]
+    /** The strings of the optional array [field] of [obj], which [what] names in a failure; none without it. */
+    private fun strings(obj: ObjectNode, field: String, what: String): List<String> {
+        val node = obj[field]
         return when {
-            tagsNode == null || tagsNode.isNull -> emptyList()
-            tagsNode is ArrayNode -> tagsNode.iterator().asSequence().map { element ->
+            node == null || node.isNull -> emptyList()
+            node is ArrayNode -> node.iterator().asSequence().map { element ->
                 if (!element.isString) {
-                    throw invalidPayload("Dataset entry '$name' tags must contain only strings.")
+                    throw invalidPayload("$what: the field '$field' must contain only strings.")
                 }
                 element.stringValue()
             }.toList()
-            else -> throw invalidPayload("Dataset entry '$name' field 'tags' must be an array.")
+            else -> throw invalidPayload("$what: the field '$field' must be an array.")
         }
     }
 
@@ -249,5 +288,6 @@ internal class HttpDatasetDirectory(
     private companion object {
         const val DATASETS_PATH = "/wow/dataset"
         const val DATASETS = "datasets"
+        const val MISSING = "missing"
     }
 }
