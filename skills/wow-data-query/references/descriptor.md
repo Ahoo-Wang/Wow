@@ -90,4 +90,4 @@ A refusal is `application/problem+json` with `code`, `status`, `detail` and `vio
 | `wow.query.out-of-range` | 400 | A computed value went beyond a double's range on this backend (PostgreSQL); the others answer it as no value | Narrow the operands, or compute from stored fields |
 | `wow.storage.unavailable` | 503 | The store could not be reached | Wait `Retry-After`, then retry |
 | `wow.auth.unauthenticated` / `wow.auth.forbidden` | 401 / 403 | Credentials missing, or the caller may not read this (another tenant, a `Wow-Scope` it may not use) | Stop and tell the user |
-| `wow.query.failed` | 500 | The backend failed | A diagnosis for `wow-develop`; do not change the query |
+| `wow.query.failed` | 500 | The backend failed | A diagnosis for `wow-develop`; do not change the query, unless the message asks for fewer records: then a smaller `size` |
