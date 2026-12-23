@@ -56,7 +56,7 @@ One defect may be guarded where that is cheap and declared where it is not.
 
 **When a rule or a Skill is wrong, missing or useless, change it**, with a measurement, a real use, simpler code or the owner's word as proof; without one, open an issue `Rule: <file or kind>` with what it cost. **A new one says how it will show that it works**, and goes when it does not ([how](CONTRIBUTING.md#how-the-rules-correct-themselves)). Private memory holds only how to work with the owner: what the owner corrects about the project is in a pull request or an issue before the chat ends.
 
-**Language**: talk to the owner in Chinese. Code, commits and all on GitHub are in English, with no tool or AI attribution; the design pages are in Chinese.
+**Language**: talk to the owner in Chinese. Code, commits, issues, pull requests and labels are in English, with no tool or AI attribution; the design pages are in Chinese.
 
 ## Hard limits
 
@@ -73,17 +73,17 @@ No argument lifts these; only the owner changes them.
 
 This is the only such list. What is not on it, you decide.
 
-- The constitution, the exceptions, the meaning of a principle, this list and the hard limits
+- The constitution, the exceptions, the meaning of a principle (its 解 too), this list and the hard limits
 - The structure of the REST API, and of what is stored
 - Overturning a decision the owner made; dropping a feature
 - Splitting or merging published modules
 - Loosening a check that guards against lost data, crossed access or a changed frozen format
 - A new third-party dependency
-- Introducing a GitHub Action, a secret, a manually dispatched workflow or a repository setting; the machines CI runs on (`.github/gcp-ci`)
+- Introducing a GitHub Action, a secret, a manually dispatched workflow or a repository setting; any change under `.github/gcp-ci` but Renovate's
 - A release candidate or a stable release
 - Until 10.0.0 every stored format keeps the number 1 and changes in place, and what a release candidate stored is not carried over. From 10.0.0 on, also ask for: the published API, the configuration keys, and how a published event is written
 
-Ask with the issue form "Ask the owner". It needs all five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link, and open the pull request after the answer. Trying things out and measuring need no answer.
+Ask with the issue form "Ask the owner". It needs all five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link; the pull request follows the answer. Trying things out and measuring need none.
 
 ## Build and test
 
