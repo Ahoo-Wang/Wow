@@ -319,6 +319,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         settledFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         settledFailure.status.assert().isEqualTo(503)
         settledFailure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        settledFailure.retryAfter.assert().isEqualTo(1.seconds)
         settledFailure.message.assert().contains("a peer is newer than this node")
         settledFailure.result.assert().isEqualTo(unknown)
         // The status the host sets for the code, as the edge answers it.

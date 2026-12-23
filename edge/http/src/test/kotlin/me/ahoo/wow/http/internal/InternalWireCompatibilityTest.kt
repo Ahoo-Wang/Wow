@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -339,7 +340,19 @@ class InternalWireCompatibilityTest {
         problem.status.assert().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE.value())
         problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         problem.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        problem.retryAfterHeader.assert().isEqualTo(1L)
         problem.result.assert().isEqualTo(unknown)
+        // The status the host sets for the code (`wow.http.errors`).
+        ErrorStatuses(Manifest(), mapOf(FrameworkCodes.COMMAND_UNKNOWN to 520)).problemOf(unknown)
+            .status.assert().isEqualTo(520)
+        // A newer peer's problem relayed keeps its own code beside its status and advice, the result with it.
+        val relayed = WowProblemException("shop.sold-out", 422, RetryAdvice.NONE, null, "Sold out.", unknown)
+        statuses.problemOf(relayed).apply {
+            code.assert().isEqualTo("shop.sold-out")
+            status.assert().isEqualTo(422)
+            retry.assert().isEqualTo(RetryAdvice.NONE)
+            result.assert().isEqualTo(unknown)
+        }
         problem.version.assert().isNull()
 
         // T1: unknown framework code falls back to 500 with retry: none.
@@ -396,6 +409,7 @@ class InternalWireCompatibilityTest {
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
             .expectStatus().isEqualTo(503)
+            .expectHeader().valueEquals("Retry-After", "1")
             .expectBody()
             .returnResult()
             .responseBody!!
@@ -462,6 +476,7 @@ class InternalWireCompatibilityTest {
             .bodyValue("""{"sku":"book","quantity":1}""")
             .exchange()
             .expectStatus().isEqualTo(503)
+            .expectHeader().valueEquals("Retry-After", "1")
             .expectBody()
             .returnResult()
             .responseBody!!

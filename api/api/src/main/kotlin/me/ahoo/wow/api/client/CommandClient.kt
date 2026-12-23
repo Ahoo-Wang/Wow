@@ -68,8 +68,8 @@ import me.ahoo.wow.api.result.WaitPlan
  * - a rejected result: a [CommandRejectedException];
  * - a problem whose result is rejected, an admission refusal (an unknown command, an invalid one, a forbidden
  *   caller): a [CommandRejectedException];
- * - a result of a status this client does not know, a newer peer's: a [WowProblemException] `wow.command.failed`,
- *   not retryable;
+ * - a result of a status this client does not know, a newer peer's: a [WowProblemException] `wow.command.unknown`,
+ *   safe to send again with the same request id alone;
  * - any other problem, refused before admission (a body that does not parse), a technical failure (a busy or closing
  *   node, a store or a broker that is down, a wait that timed out) or a failed result: a [WowProblemException], with
  *   its result when the peer sent one, and what a retry may do ([WowProblemException.retry]).

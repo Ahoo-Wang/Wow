@@ -121,11 +121,18 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
      * The problem of [failure], answered as it is wherever it is thrown (an application route, a service route relaying
      * another service's answer): its status, its code and its result, what a retry may do with its `Retry-After`,
      * in whole seconds rounded up, as the failure says, not as the catalog would for its code, which may not even know
-     * it, and its violations, else its result's. Its title is the code's in [context].
+     * it, and its violations, else its result's. Its title is the code's in [context]. A result of a status this node
+     * does not know leaves the failure's own code beside its own status and advice (#10379).
      */
     fun problemOf(failure: WowProblemException, context: String? = null): Problem {
-        val answered = failure.result?.let(::problemOf)
-            ?: Problem(failure.status, title(failure.code, context, failure.status), failure.message, failure.code)
+        val answered = failure.result?.takeIf { it.status != CommandResult.Status.UNKNOWN }?.let(::problemOf)
+            ?: Problem(
+                failure.status,
+                title(failure.code, context, failure.status),
+                failure.message,
+                failure.code,
+                result = failure.result,
+            )
         return answered.copyWith(
             status = failure.status,
             retry = failure.retry,

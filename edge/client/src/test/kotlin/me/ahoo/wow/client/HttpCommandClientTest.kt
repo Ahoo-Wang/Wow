@@ -579,6 +579,7 @@ class HttpCommandClientTest {
         newerPeer.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         newerPeer.status.assert().isEqualTo(503)
         newerPeer.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        newerPeer.retryAfter.assert().isEqualTo(1.seconds)
         // A stream emits it as read, for the caller to see.
         peer.reply(Reply.events("id: 0\nevent: committed\ndata: $newer\n\n", END))
         client(ClientMode.User(UserCredential.NONE)).stream(CommandRequest.to(ref, DeliverItems(emptyList())))
