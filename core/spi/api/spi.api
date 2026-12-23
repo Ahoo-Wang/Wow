@@ -711,6 +711,7 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/R
 	public final fun getCommitTime ()J
 	public final fun getEvents ()Ljava/util/List;
 	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getKeyChanges ()Lme/ahoo/wow/spi/log/KeyChanges;
 	public final fun getOperator ()Lme/ahoo/wow/api/caller/Operator;
 	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;
 	public final fun getRejection ()Lme/ahoo/wow/api/decide/Rejection;
@@ -725,6 +726,7 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/R
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -735,7 +737,30 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+}
+
+public final class me/ahoo/wow/spi/log/KeyChanges {
+	public static final field Companion Lme/ahoo/wow/spi/log/KeyChanges$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReleased ()Ljava/util/List;
+	public final fun getReserved ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of ()Lme/ahoo/wow/spi/log/KeyChanges;
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public static final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public static final fun ofText (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/log/KeyChanges$Companion {
+	public final fun of ()Lme/ahoo/wow/spi/log/KeyChanges;
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public final fun of (Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/KeyChanges$Companion;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/KeyChanges;
+	public final fun ofText (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
 }
 
 public final class me/ahoo/wow/spi/log/LogEntry {
@@ -850,26 +875,20 @@ public final class me/ahoo/wow/spi/log/TailPolling$Companion {
 public final class me/ahoo/wow/spi/log/Transport {
 	public static final field Companion Lme/ahoo/wow/spi/log/Transport$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReleases ()Ljava/util/List;
-	public final fun getReservations ()Ljava/util/List;
 	public final fun getTrace ()Ljava/util/Map;
 	public final fun getWait ()Lme/ahoo/wow/spi/wait/WaitContext;
 	public fun hashCode ()I
 	public static final fun of ()Lme/ahoo/wow/spi/log/Transport;
 	public static final fun of (Lme/ahoo/wow/spi/wait/WaitContext;)Lme/ahoo/wow/spi/log/Transport;
-	public static final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;)Lme/ahoo/wow/spi/log/Transport;
-	public static final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;Ljava/util/Map;)Lme/ahoo/wow/spi/log/Transport;
-	public static final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;Ljava/util/Map;Ljava/util/List;)Lme/ahoo/wow/spi/log/Transport;
+	public static final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/Map;)Lme/ahoo/wow/spi/log/Transport;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/log/Transport$Companion {
 	public final fun of ()Lme/ahoo/wow/spi/log/Transport;
 	public final fun of (Lme/ahoo/wow/spi/wait/WaitContext;)Lme/ahoo/wow/spi/log/Transport;
-	public final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;)Lme/ahoo/wow/spi/log/Transport;
-	public final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;Ljava/util/Map;)Lme/ahoo/wow/spi/log/Transport;
-	public final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;Ljava/util/Map;Ljava/util/List;)Lme/ahoo/wow/spi/log/Transport;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/Transport$Companion;Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/List;Ljava/util/Map;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/Transport;
+	public final fun of (Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/Map;)Lme/ahoo/wow/spi/log/Transport;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/Transport$Companion;Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/Transport;
 }
 
 public abstract interface class me/ahoo/wow/spi/observation/Observation {
@@ -1312,9 +1331,9 @@ public final class me/ahoo/wow/spi/reservation/Reservation {
 	public static final field Companion Lme/ahoo/wow/spi/reservation/Reservation$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getConfirmed ()Z
+	public final fun getDigest ()Ljava/lang/String;
 	public final fun getExpiresAt ()Ljava/lang/Long;
 	public final fun getHolds ()Ljava/util/List;
-	public final fun getKey ()Ljava/lang/String;
 	public final fun getOwner ()Lme/ahoo/wow/api/aggregate/AggregateRef;
 	public final fun getScope ()Lme/ahoo/wow/spi/reservation/ReservationScope;
 	public final fun getVersion ()I
@@ -1365,12 +1384,13 @@ public final class me/ahoo/wow/spi/reservation/ReservationHold$Companion {
 public final class me/ahoo/wow/spi/reservation/ReservationKey {
 	public static final field Companion Lme/ahoo/wow/spi/reservation/ReservationKey$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getKey ()Ljava/lang/String;
+	public final fun getDigest ()Ljava/lang/String;
 	public final fun getNamespace ()Ljava/lang/String;
 	public final fun getSystem ()Z
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/reservation/ReservationKey;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/spi/reservation/ReservationKey;
+	public static final fun requireDigest (Ljava/lang/String;)V
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1378,6 +1398,7 @@ public final class me/ahoo/wow/spi/reservation/ReservationKey$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/reservation/ReservationKey;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/spi/reservation/ReservationKey;
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/reservation/ReservationKey$Companion;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lme/ahoo/wow/spi/reservation/ReservationKey;
+	public final fun requireDigest (Ljava/lang/String;)V
 }
 
 public abstract interface class me/ahoo/wow/spi/reservation/ReservationLookup {
@@ -1419,6 +1440,7 @@ public final class me/ahoo/wow/spi/reservation/ReservationLookup$Live$Companion 
 public final class me/ahoo/wow/spi/reservation/ReservationScope {
 	public static final field Companion Lme/ahoo/wow/spi/reservation/ReservationScope$Companion;
 	public static final field SYSTEM_TENANT Ljava/lang/String;
+	public final fun digestOf (Ljava/lang/String;)Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getNamespace ()Ljava/lang/String;
 	public final fun getTenantId ()Ljava/lang/String;

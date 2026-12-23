@@ -19,7 +19,6 @@ import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
@@ -38,10 +37,7 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resumeWithException
 
 /**
  * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 `client`:
@@ -68,6 +64,7 @@ class ClickHouseWarehouseCatalog(
     override val databases: List<String>,
     private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
     private val clock: () -> Long = System::nanoTime,
+    private val columnReconcileInterval: Duration = DEFAULT_COLUMN_RECONCILE_INTERVAL,
 ) : WarehouseCatalog {
     private enum class CatalogState {
         ABSENT,
@@ -94,26 +91,81 @@ class ClickHouseWarehouseCatalog(
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
     private val observedChanges = ConcurrentHashMap<String, Map<String, String>>()
     private val observedMaxWrittenAt = ConcurrentHashMap<String, String>()
+    private val tableCache = ClickHouseTableCache(metadataTtl, columnReconcileInterval)
 
     /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
     private val unreadDefinitions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
+        require(!columnReconcileInterval.isNegative) { "The catalog column reconcile interval is never negative." }
     }
 
     override val engine: String = ENGINE
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> = rows(
-        "SELECT name, toString(uuid) AS uuid, engine, toString(metadata_modification_time) AS modified, " +
-            "toString(fingerprint) AS columns FROM system.tables " +
-            "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
-            "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
-            "ON columns.table = system.tables.name " +
-            "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
-        mapOf("database" to database),
-    ).map {
-        WarehouseTableInfo(it.text("name"), it.text("uuid"), it.text("engine"), it.text("modified"), it.text("columns"))
+    override suspend fun tables(database: String): List<WarehouseTableInfo> {
+        val tableRows = rows(
+            "SELECT name, toString(uuid) AS uuid, engine, toString(metadata_modification_time) AS modified, " +
+                "toString(now()) AS server_now FROM system.tables " +
+                "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
+            mapOf("database" to database),
+        )
+        val serverNow = tableRows.firstOrNull()?.text("server_now").orEmpty()
+        val nowNanos = clock()
+        val previous = tableCache.previousTables(database)
+
+        if (tableCache.distributedChanged(previous, tableRows)) {
+            tableCache.invalidateSpreads()
+        }
+
+        val fullReconcile = tableCache.shouldFullReconcile(previous, nowNanos)
+        val fingerprints = resolveFingerprints(database, tableRows, previous, fullReconcile)
+
+        val nextCached = LinkedHashMap<String, CachedTableRow>(tableRows.size)
+        val result = tableRows.map { row ->
+            val name = row.text("name")
+            val uuid = row.text("uuid")
+            val tableEngine = row.text("engine")
+            val modified = row.text("modified")
+            val columns = fingerprints[name].orEmpty()
+            nextCached[name] = CachedTableRow(name, uuid, tableEngine, modified, columns)
+            WarehouseTableInfo(name, uuid, tableEngine, modified, columns)
+        }
+
+        val reconcileAt = if (fullReconcile) nowNanos else checkNotNull(previous).lastFullReconcileNanos
+        tableCache.putTables(database, CachedDatabaseTables(nextCached, reconcileAt, serverNow))
+        return result
+    }
+
+    private suspend fun resolveFingerprints(
+        database: String,
+        tableRows: List<JsonNode>,
+        previous: CachedDatabaseTables?,
+        fullReconcile: Boolean,
+    ): Map<String, String> {
+        if (tableRows.isEmpty()) {
+            return emptyMap()
+        }
+        if (fullReconcile || previous == null) {
+            return fetchColumnFingerprints(database, null)
+        }
+        val candidates = tableCache.candidatesForColumnRefresh(tableRows, previous)
+        val reused = previous.tables.mapValues { it.value.columns }
+        return if (candidates.isEmpty()) reused else reused + fetchColumnFingerprints(database, candidates)
+    }
+
+    private suspend fun fetchColumnFingerprints(database: String, tables: List<String>?): Map<String, String> {
+        val (sql, params) = if (tables == null) {
+            "SELECT table, toString(cityHash64(arraySort(groupArray((position, name, type))))) AS fingerprint " +
+                "FROM system.columns WHERE database = {database:String} GROUP BY table" to
+                mapOf<String, Any>("database" to database)
+        } else {
+            "SELECT table, toString(cityHash64(arraySort(groupArray((position, name, type))))) AS fingerprint " +
+                "FROM system.columns WHERE database = {database:String} AND table IN {tables:Array(String)} " +
+                "GROUP BY table" to
+                mapOf<String, Any>("database" to database, "tables" to tables)
+        }
+        return rows(sql, params).associate { it.text("table") to it.text("fingerprint") }
     }
 
     override suspend fun table(database: String, table: String): WarehouseTable? {
@@ -179,42 +231,37 @@ class ClickHouseWarehouseCatalog(
     }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
-        sameRows(WarehouseTableName(database, table), spreads())
+        ClickHouseTableCache.sameRows(WarehouseTableName(database, table), spreads(), databases)
 
-    /** The tables [spreads] links to [table], over it or under it, through any number of them; not itself. */
-    private fun sameRows(table: WarehouseTableName, spreads: List<Spread>): List<WarehouseTableName> {
-        val found = linkedSetOf(table)
-        val next = ArrayDeque(listOf(table))
-        while (next.isNotEmpty()) {
-            val at = next.removeFirst()
-            spreads.forEach { (whole, local) ->
-                val other = if (whole == at) local else whole.takeIf { local == at }
-                if (other != null && found.add(other)) next += other
+    private suspend fun spreads(): List<WarehouseSpread> {
+        tableCache.freshSpreads(clock())?.let { return it }
+        return try {
+            val loaded = rows(
+                "SELECT database, name, engine_full FROM system.tables " +
+                    "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
+                mapOf("databases" to databases),
+            ).mapNotNull { row ->
+                val whole = WarehouseTableName(row.text("database"), row.text("name"))
+                val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
+                if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
+                    logger.warn {
+                        "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a " +
+                            "wow_catalog row says of either holds for that one alone. Its reviewer has to look."
+                    }
+                }
+                local?.let { WarehouseSpread(whole, it) }
             }
+            tableCache.putSpreads(loaded, clock())
+            loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any warehouse error clears cached Distributed spreads.
+            failure: Exception,
+        ) {
+            tableCache.invalidateSpreads()
+            throw failure
         }
-        return found.filter { it != table && it.database in databases }
-    }
-
-    /**
-     * A `Distributed` table of [databases], and the table of this server it reads. Of which cluster's nodes is not asked:
-     * one over another cluster's table of the same name counts as over this server's, the side that protects more.
-     */
-    private data class Spread(val whole: WarehouseTableName, val local: WarehouseTableName)
-
-    private suspend fun spreads(): List<Spread> = rows(
-        "SELECT database, name, engine_full FROM system.tables " +
-            "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
-        mapOf("databases" to databases),
-    ).mapNotNull { row ->
-        val whole = WarehouseTableName(row.text("database"), row.text("name"))
-        val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
-        if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
-            logger.warn {
-                "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +
-                    "of either holds for that one alone. Its reviewer has to look."
-            }
-        }
-        local?.let { Spread(whole, it) }
     }
 
     private suspend fun queryCatalogRows(
@@ -260,7 +307,8 @@ class ClickHouseWarehouseCatalog(
             val spreads = spreads()
             val linked = spreads.flatMap { listOf(it.whole, it.local) }.filter { it.database == database }.distinct()
             val said = linked.associate { table ->
-                table.table to sameRows(table, spreads).filter { it.database == database && it.table in listing }
+                table.table to ClickHouseTableCache.sameRows(table, spreads, databases)
+                    .filter { it.database == database && it.table in listing }
                     .map { "${it.table}=${listing.getValue(it.table)}" }.sorted()
             }.filterValues { it.isNotEmpty() }
             listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
@@ -415,6 +463,9 @@ class ClickHouseWarehouseCatalog(
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
 
+        /** How often a database performs a full `system.columns` fingerprint reconcile as defense-in-depth. */
+        val DEFAULT_COLUMN_RECONCILE_INTERVAL: Duration = Duration.ofMinutes(10)
+
         /** Profile-hardening settings applied to every metadata and `wow_catalog` read. */
         internal val READ: Map<String, String> = ClickHouseCatalogProtocol.READ_SETTINGS
         private val json: JsonMapper = JsonMapper.builder().build()
@@ -495,23 +546,3 @@ class ClickHouseWarehouseCatalog(
         }
     }
 }
-
-/**
- * Waits for the client's response, which the caller closes; one that arrives after the wait was cancelled is closed
- * here, since nothing else holds it, which releases its HTTP connection to the client's pool (#5796, #9303).
- *
- * The client's future is not cancelled: cancelled, it would drop the response its request still returns. A client
- * with synchronous operations (client-v2's default) answers with a future already completed, so the response is the
- * caller's at once.
- */
-internal suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
-    suspendCancellableCoroutine { continuation ->
-        whenComplete { response, failure ->
-            if (failure == null) {
-                // Nobody waits for a late response: closing it is cleanup, never a failure of its own.
-                continuation.resume(response) { _, late, _ -> runCatching { late.close() } }
-            } else {
-                continuation.resumeWithException((failure as? CompletionException)?.cause ?: failure)
-            }
-        }
-    }

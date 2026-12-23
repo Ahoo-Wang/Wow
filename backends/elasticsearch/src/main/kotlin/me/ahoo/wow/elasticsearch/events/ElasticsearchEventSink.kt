@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchIndexSettings
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
@@ -102,6 +103,7 @@ class ElasticsearchEventSink internal constructor(
     override val maxBatch: Int = DEFAULT_MAX_BATCH,
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
+    private val indexSettings: ElasticsearchIndexSettings = ElasticsearchIndexSettings.DEFAULT,
 ) : Sink,
     AccessStamps {
     init {
@@ -111,7 +113,7 @@ class ElasticsearchEventSink internal constructor(
     /** The type's events index. */
     val index: String = names.events(type.context, type.name)
 
-    private val indices = ElasticsearchIndices(client)
+    private val indices = ElasticsearchIndices(client, indexSettings)
 
     @Volatile
     private var ensured = false
@@ -454,6 +456,7 @@ class ElasticsearchEventSinks internal constructor(private val store: Elasticsea
                 store.config.ddl,
                 sinkRefresh(store.refresh),
                 checkServerVersion = store::checkServerVersionOnce,
+                indexSettings = store.indexSettings,
             )
         }
 

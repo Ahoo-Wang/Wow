@@ -180,6 +180,7 @@ For per-pre-release API, wire and configuration changelogs across `alpha`, `beta
 Start every backend empty and let 10.0.0 create or validate its schemas cleanly:
 
 - **Schema validation is strict.** Under `ddl: auto` and `validate`, PostgreSQL, MongoDB, Elasticsearch and ClickHouse verify table keys, column definitions, index definitions and mappings against the 10.0.0 schema and refuse mismatches at startup. On Elasticsearch, delete pre-release indices before starting so alias names do not collide ([PostgreSQL](./postgresql#manage-the-schema), [MongoDB](./mongodb#the-collections), [Elasticsearch](./elasticsearch#indices-and-aliases), [ClickHouse](./clickhouse#schema-management)).
+- **Reserved keys are stored as digests.** Reservations in which a pre-release stored a [reserved key](../guide/unique-keys#what-is-stored-of-a-key) as text are refused: PostgreSQL by the table's columns, MongoDB when an aggregate type first reserves, confirms or looks up a key, since none of its keys would be found by its digest.
 - **Query indexes build in the background.** Under `wow.ddl: auto`, a node starts immediately and builds query indexes in the background while staying not ready until they exist; indexes an upgrade no longer plans are dropped explicitly by an operator through `POST /wow/ops/query-indexes/drop-unplanned` once no older node remains ([The Ops Service and Console](./ops-console#query-indexes)).
 - **Kafka topics are recreated.** Delete pre-release state, command and receipts topics before the first GA start and recreate them with the log's partition count ([Creating topics](./kafka#creating-topics)).
 
@@ -187,7 +188,7 @@ Start every backend empty and let 10.0.0 create or validate its schemas cleanly:
 
 Rebuild every module against 10.0.0 and refresh all generated contract artifacts:
 
-- **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
+- **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff. A map's schema now says what its key is (`propertyNames`), so every service that holds a map, one keyed by a `String` too, stops once at `checkWowManifest` with additive changes until its baseline is recorded; no flag is needed, and from then on a change after which a stored key no longer reads is refused ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
 - **Regenerate clients and OpenAPI.** Regenerate every TypeScript client with the matching `@ahoo-wang/wow-generator` and rebuild peer api modules so contract changes (such as reserved aggregate names or result wrapper shapes) are caught at compile time.
 - **Follow compiler and test feedback.** Resolve any Kotlin or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
 

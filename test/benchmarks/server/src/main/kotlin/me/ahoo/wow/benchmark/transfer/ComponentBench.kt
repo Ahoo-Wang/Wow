@@ -51,9 +51,10 @@ import kotlin.system.exitProcess
  * The L1 component benchmark of the benchmark ladder: the benchmark's domain on the V10 kernel and one store, in this JVM,
  * without HTTP or a load generator. It opens `--accounts` accounts, then sends `--ops` commands of `--scenario` (E1 a
  * deposit answered once committed, E3 a transfer answered once the saga's entry is committed, E1-large an annotation
- * of five ~2 KB notes) through the node's [CommandClient], `--concurrency` at a time, after `--warm-up-ops` unrecorded
- * ones. It counts what each operation costs (the store's round trips by command, the bytes allocated) and times it
- * (throughput and latency of a closed loop, short and indicative: an end-to-end run gives the conclusions), and
+ * of five ~2 KB notes, E1-key a commit that reserves the key its account already holds) through the node's
+ * [CommandClient], `--concurrency` at a time, after `--warm-up-ops` unrecorded ones. It counts what each operation
+ * costs (the store's round trips by command, the bytes allocated) and times it (throughput and latency of a closed
+ * loop, short and indicative: an end-to-end run gives the conclusions), and
  * writes `component.json` to `--out`. Counts do not depend on the machine's load, so they can run anywhere (the
  * tiered measurement of); a core-path change attaches at least these counts. A run with a failed command exits 1
  * ([exitStatus]), its counts written all the same: they are over the failed operations too, so they are no result.
@@ -144,12 +145,7 @@ class ComponentRun(
         onMeasure: (Boolean) -> Unit = {},
     ): Map<String, Any?> = runBlocking(Dispatchers.Default) {
         val seedStarted = System.nanoTime()
-        loop(accounts) { index ->
-            val open = OpenAccount("owner-${index % OWNERS}", BALANCE)
-            client.wait(
-                CommandRequest.builder(ACCOUNT_TYPE.ref(TENANT, accountId(index)), open).wait(WaitPlan.SNAPSHOT).build()
-            )
-        }
+        loop(accounts) { index -> open(client, index) }
         val seedSeconds = (System.nanoTime() - seedStarted) / NANOS_PER_SECOND
         val next = AtomicInteger()
         loop(warmUpOps) { operation(client, next.getAndIncrement()) }
@@ -203,7 +199,16 @@ class ComponentRun(
         )
     }
 
-    /** Operation [index] of the scenario: a deposit, a transfer or an annotation on the account it falls on. */
+    /** Opens account [index]; under [E1_KEY] it holds its key then, however few operations warm up. */
+    private suspend fun open(client: CommandClient, index: Int) {
+        val open = OpenAccount("owner-${index % OWNERS}", BALANCE)
+        client.wait(
+            CommandRequest.builder(ACCOUNT_TYPE.ref(TENANT, accountId(index)), open).wait(WaitPlan.SNAPSHOT).build(),
+        )
+        if (scenario == E1_KEY) operation(client, index)
+    }
+
+    /** Operation [index] of the scenario, a command of the account it falls on. */
     private suspend fun operation(client: CommandClient, index: Int): CommandResult {
         val account = index % accounts
         val ref = ACCOUNT_TYPE.ref(TENANT, accountId(account))
@@ -214,7 +219,10 @@ class ComponentRun(
                 client.wait(CommandRequest.builder(ref, prepare).wait(e3Plan).build())
             }
             "E1-large" -> client.wait(CommandRequest.builder(ref, Annotate(notes)).wait(WaitPlan.COMMITTED).build())
-            else -> throw IllegalArgumentException("Unknown scenario '$scenario': E1, E3 or E1-large.")
+            E1_KEY -> client.wait(
+                CommandRequest.builder(ref, NumberAccount("no-${ref.id}")).wait(WaitPlan.COMMITTED).build(),
+            )
+            else -> throw IllegalArgumentException("Unknown scenario '$scenario': E1, E3, E1-large or $E1_KEY.")
         }
     }
 
@@ -225,6 +233,7 @@ class ComponentRun(
     }
 
     private companion object {
+        const val E1_KEY = "E1-key"
         const val TENANT = "(0)"
         const val OWNERS = 100
         const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"

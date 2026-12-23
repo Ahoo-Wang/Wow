@@ -149,18 +149,22 @@ class MongoShardKeyValidateTest {
         runBlocking {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val scope = ReservationScope.of(type, "tenant", "name")
-            MongoReservationStore(client, MongoLogFixture.DATABASE, sharding = MongoSharding.NONE).find(scope, "k")
-            MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = Ddl.VALIDATE).find(scope, "k")
+            MongoReservationStore(
+                client,
+                MongoLogFixture.DATABASE,
+                sharding = MongoSharding.NONE
+            ).find(scope, scope.digestOf("k"))
+            MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = Ddl.VALIDATE).find(scope, scope.digestOf("k"))
 
             val collection = database.getCollection(MongoNames.of("wow_reservation", type.context, type.name))
             collection.createIndex(
-                Indexes.ascending("tenant_id", "key"),
+                Indexes.ascending("tenant_id", "key_digest"),
                 IndexOptions().name(MongoShards.SHARD_KEY).sparse(true),
             )
             listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
                 assertThrows<IllegalStateException> {
                     MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = ddl, sharding = MongoSharding.NONE)
-                        .find(scope, "k")
+                        .find(scope, scope.digestOf("k"))
                 }.message.assert()
                     .contains("The index shard_key of ${collection.namespace.collectionName}")
                     .contains("its key is")
@@ -169,9 +173,9 @@ class MongoShardKeyValidateTest {
 
             collection.dropIndex(MongoShards.SHARD_KEY)
             collection.createIndex(
-                Indexes.compoundIndex(Indexes.ascending("tenant_id"), Indexes.hashed("key")),
+                Indexes.compoundIndex(Indexes.ascending("tenant_id"), Indexes.hashed("key_digest")),
                 IndexOptions().name(MongoShards.SHARD_KEY),
             )
-            MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = Ddl.VALIDATE).find(scope, "k")
+            MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = Ddl.VALIDATE).find(scope, scope.digestOf("k"))
         }
 }
