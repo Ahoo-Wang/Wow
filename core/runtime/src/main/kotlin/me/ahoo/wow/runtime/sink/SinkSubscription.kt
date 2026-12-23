@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
+import me.ahoo.wow.runtime.subscription.ExternalSink
 import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -147,7 +148,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
-            history = history,
+            externalSink = ExternalSink(history),
             handler = ::write,
         )
     } else {

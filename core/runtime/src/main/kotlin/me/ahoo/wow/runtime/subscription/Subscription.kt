@@ -24,7 +24,6 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.StartFrom
-import me.ahoo.wow.runtime.sink.SinkHistory
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.wait.subscriptionFunction
@@ -137,17 +136,8 @@ class Subscription private constructor(
      * subscription takes over when it starts without its own checkpoint in a partition.
      */
     internal val memberNames: List<String> = emptyList(),
-    /**
-     * Whether this subscription writes to an external sink (transport, ClickHouse, Elasticsearch, custom `PublishedSinks`):
-     * when a partition also runs store-bound subscriptions, its catch-up permit is released once the store-bound
-     * subscriptions catch up, so a slow external sink never starves other partitions' store-bound catch-ups (#7953).
-     */
-    internal val externalSink: Boolean = false,
-    /**
-     * What checks a sink's destination against the log it was written from before the node starts; null for a
-     * subscription whose destination names no commit.
-     */
-    internal val history: SinkHistory? = null,
+    /** What the subscription has as one that writes to an external sink; null for any other. */
+    internal val externalSink: ExternalSink? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -346,7 +336,7 @@ class Subscription private constructor(
                 context = context,
                 retry = retry,
                 takesEventless = takesEventless,
-                externalSink = true,
+                externalSink = ExternalSink(),
             )
         }
 
@@ -360,7 +350,7 @@ class Subscription private constructor(
             startFrom: StartFrom,
             decoder: EntryDecoder,
             takesEventless: Boolean,
-            history: SinkHistory? = null,
+            externalSink: ExternalSink = ExternalSink(),
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -372,8 +362,7 @@ class Subscription private constructor(
             handler = null,
             unitHandler = handler,
             takesEventless = takesEventless,
-            externalSink = true,
-            history = history,
+            externalSink = externalSink,
         )
 
         /**

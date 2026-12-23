@@ -175,7 +175,7 @@ internal class PartitionRunner(
      * workers only when the partition runs external sinks alone (#7953).
      */
     private fun trackedWorkers(): List<SubscriptionWorker> =
-        workers.filterNot { it.subscription.externalSink }.ifEmpty { workers }
+        workers.filter { it.subscription.externalSink == null }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker) {
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
