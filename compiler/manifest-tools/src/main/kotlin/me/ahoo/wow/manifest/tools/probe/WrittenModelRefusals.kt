@@ -114,12 +114,14 @@ internal object WrittenModelRefusals {
         }.distinct()
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
 
-        val unwrapped = statesAndEvents.distinct().map { unwrappedOf(it, StateJson.mapper, models) } +
-            commands.distinct().map { unwrappedOf(it, WowJson.mapper, models) }
-        val apart = unwrapped.flatMap { it.apart }
-        check(apart.isEmpty()) { UnwrappedPlaces.problem(apart) }
+        val stored = UnwrappedPlaces(StateJson.mapper, command = false)
+        val sent by lazy { UnwrappedPlaces(WowJson.mapper, command = true) }
+        val unwrapped = statesAndEvents.distinct().map { unwrappedOf(it, stored, models) } +
+            commands.distinct().map { unwrappedOf(it, sent, models) }
         val unwrappedNulls = unwrapped.flatMap { it.nulls }
         check(unwrappedNulls.isEmpty()) { unwrappedNullProblem(unwrappedNulls) }
+        val apart = unwrapped.flatMap { it.apart }
+        check(apart.isEmpty()) { UnwrappedPlaces.problem(apart) }
 
         val unreadableRequestRoots = requests.distinct().mapNotNull { root ->
             unreadableRootOf(root, WowJson.mapper, declared, models)
@@ -155,9 +157,9 @@ internal object WrittenModelRefusals {
     private fun roundTripOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
         RoundTripWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
 
-    private fun unwrappedOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): UnwrappedWalk {
-        val model = models.of(root, StateJson.mapper, reader)
-        return UnwrappedWalk(model, UnwrappedPlaces(reader)) { models.of(it, StateJson.mapper, reader) }
+    private fun unwrappedOf(root: Class<*>, places: UnwrappedPlaces, models: WrittenModels): UnwrappedWalk {
+        val model = models.of(root, StateJson.mapper, places.reader)
+        return UnwrappedWalk(model, places) { models.of(it, StateJson.mapper, places.reader) }
             .also { it.walk(model, root.name) }
     }
 
@@ -443,7 +445,10 @@ internal object WrittenModelRefusals {
                 owner.readerKind != Node.ReaderKind.CUSTOM -> {
                     // What only a converter reads is written as another class, which is the one to ask.
                     if (owner.type in writtenTypes) {
-                        places.apart(owner.type).mapTo(apart) { (name, where) ->
+                        val placed = {
+                            model.writtenOf(owner).filter { it.through.isNotEmpty() }.mapTo(HashSet()) { it.name }
+                        }
+                        places.apart(owner.type, placed).mapTo(apart) { (name, where) ->
                             "$path.$name (${owner.type.rawClass.name}#$name): $where"
                         }
                     }
