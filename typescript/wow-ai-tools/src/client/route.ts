@@ -40,7 +40,12 @@ import {
   shownRequest,
 } from './confirmationContent.js';
 import { isPlainObject } from './descriptorValidation.js';
-import { answerNumbers, parameterIssue, sentNumbers } from './exactNumbers.js';
+import {
+  answerNumbers,
+  parameterIssue,
+  sentNumbers,
+  sentText,
+} from './exactNumbers.js';
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { redactToolValue } from './redact.js';
 import {
@@ -68,6 +73,15 @@ import {
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
+
+/** Scalars as a URL writes them: `5` and `"5"` are one. */
+function asSent(
+  params: Readonly<Record<string, string | number | boolean>> = {},
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [name, String(value)]),
+  );
+}
 
 interface ValidatedRoute {
   readonly ok: true;
@@ -562,9 +576,11 @@ export function createWowServiceRouteTool(
             conversation: ctx.conversationId,
             service: checked.service,
             route: checked.resolved.key,
-            pathParams: checked.pathParams,
-            query: checked.query,
-            body: checked.body,
+            pathParams: asSent(checked.pathParams),
+            query: asSent(checked.query),
+            body:
+              checked.body &&
+              sentText(checked.body, checked.numbers.request ?? {}),
           },
           signal: ctx.signal,
           call: async requestId => ({

@@ -35,6 +35,7 @@ import {
 import { validateAndResolveCommand } from './commandValidation.js';
 import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
+import { sentText } from './exactNumbers.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
 import { SentWrites } from './sentWrites.js';
@@ -392,7 +393,7 @@ export function createWowCommandTool(
             aggregate: checked.resolved.aggregate?.name,
             aggregateId: checked.aggregateId,
             expectedVersion: checked.expectedVersion,
-            body: checked.body,
+            body: sentText(checked.body, checked.numbers),
           },
           signal: ctx.signal,
           command: checked.resolved.fullName,

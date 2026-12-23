@@ -16,6 +16,8 @@
  * spell, read from the Manifest alone, and a number that may have lost some
  * is refused before the user is asked (#10462).
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Manifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject } from '../../src/core/contract.js';
@@ -25,6 +27,20 @@ import {
 } from '../../src/client.js';
 import { BASE_URL, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
+
+/** The cases the generator's marks are held to as well. */
+const SHARED = JSON.parse(
+  readFileSync(
+    join(
+      import.meta.dirname,
+      '../../../wow-client/fixtures/exact-number-cases.json',
+    ),
+    'utf8',
+  ),
+) as {
+  $defs: { Pay: { properties: object }; Node: object };
+  cases: { name: string; value: ToolJsonObject; json: string }[];
+};
 
 const DECIMAL = { type: 'number', format: 'decimal' };
 const INT64 = { type: 'integer', format: 'int64' };
@@ -69,7 +85,8 @@ const MANIFEST = {
           name: 'settle',
           route: { method: 'POST', path: '/crm/settle/{no}' },
           parameters: [
-            { name: 'no', in: 'path', schema: INT64, required: true },
+            { name: 'no', in: 'path', schema: TEXT, required: true },
+            { name: 'after', in: 'query', schema: INT64, required: false },
           ],
           request: { $ref: '#/$defs/Pay' },
           response: { type: 'array', items: { $ref: '#/$defs/Pay' } },
@@ -78,33 +95,19 @@ const MANIFEST = {
     },
   ],
   $defs: {
+    ...SHARED.$defs,
     Pay: {
       type: 'object',
       properties: {
-        amount: DECIMAL,
-        code: TEXT,
-        count: { type: ['integer', 'null'], format: 'int64' },
-        lines: {
+        ...SHARED.$defs.Pay.properties,
+        // One name, a number in the one and a text in the other.
+        refs: {
           type: 'array',
-          items: {
-            oneOf: [kindOf('card', INT64), kindOf('named', TEXT)],
-          },
+          items: { oneOf: [kindOf('card', INT64), kindOf('named', TEXT)] },
         },
-        rates: {
-          type: 'object',
-          properties: { name: TEXT },
-          additionalProperties: DECIMAL,
-        },
-        tree: { $ref: '#/$defs/Node' },
-        pages: { type: 'integer', format: 'int32' },
+        either: { ...DECIMAL, type: ['string', 'number'] },
+        total: { ...DECIMAL, readOnly: true },
         meta: { type: 'object' },
-      },
-    },
-    Node: {
-      type: 'object',
-      properties: {
-        weight: INT64,
-        children: { type: 'array', items: { $ref: '#/$defs/Node' } },
       },
     },
     Count: { type: 'object', properties: { no: INT64 } },
@@ -113,18 +116,15 @@ const MANIFEST = {
 
 const WIDE = '9007199254740993';
 
-/** A command or a route asked for as a runner asks: checked, shown, sent. */
-async function ask(
-  tool: 'wow_command_execute' | 'wow_service_route',
-  args: ToolJsonObject,
+type Tool = 'wow_command_execute' | 'wow_service_route';
+
+/** The tools over a service that answers by `respond`: a call asked for as a runner asks, checked, shown, sent. */
+function serve(
+  respond: () => Response | Promise<Response>,
   host: Partial<WowServiceEndpoint> = {},
-  answer = '{}',
 ) {
-  const { requests } = stubFetch(
-    () =>
-      new Response(answer, { headers: { 'Content-Type': 'application/json' } }),
-  );
-  const asked = createWowClientTools({
+  const { requests } = stubFetch(respond);
+  const tools = createWowClientTools({
     services: { crm: { fetcher: testFetcher(), manifest: MANIFEST, ...host } },
     commandPolicy: {
       enabled: true,
@@ -135,71 +135,80 @@ async function ask(
       allowedRoutes: ['crm:settle'],
       allowWriteMethods: true,
     },
-  }).find(({ name }) => name === tool)!;
-  const ctx = { callId: 'c', signal: new AbortController().signal };
-  const precheck = (await asked.precheck!(args)) as {
-    allowed: boolean;
-    reason?: string;
+  });
+  const ask = async (name: Tool, args: ToolJsonObject) => {
+    const tool = tools.find(each => each.name === name)!;
+    const ctx = { callId: 'c', signal: new AbortController().signal };
+    const precheck = (await tool.precheck!(args)) as {
+      allowed: boolean;
+      reason?: string;
+    };
+    await tool.confirmation!(args, ctx);
+    const output = (await tool.execute(args, {
+      ...ctx,
+      confirmedAt: Date.now() + 1,
+    })) as ToolJsonObject;
+    return { precheck, output, request: requests[0] };
   };
-  await asked.confirmation!(args, ctx);
-  const output = (await asked.execute(args, {
-    ...ctx,
-    confirmedAt: Date.now() + 1,
-  })) as ToolJsonObject;
-  return { precheck, output, request: requests[0] };
+  return { ask, requests };
 }
 
-const pay = (body: ToolJsonObject, host?: Partial<WowServiceEndpoint>) =>
-  ask(
-    'wow_command_execute',
-    { command: 'crm.customer.Pay', aggregateId: 'a', body },
-    host,
-  );
-const settle = (
+const answered = (json: string) => () =>
+  new Response(json, { headers: { 'Content-Type': 'application/json' } });
+
+const payArgs = (body: ToolJsonObject) => ({
+  command: 'crm.customer.Pay',
+  aggregateId: 'a',
+  body,
+});
+const settleArgs = (
   body: ToolJsonObject,
-  host?: Partial<WowServiceEndpoint>,
-  answer?: string,
   no: string | number = '1',
-) =>
-  ask(
-    'wow_service_route',
-    { context: 'crm', route: 'settle', pathParams: { no }, body },
-    host,
-    answer,
-  );
+  after?: string | number,
+) => ({
+  context: 'crm',
+  route: 'settle',
+  pathParams: { no },
+  ...(after === undefined ? {} : { query: { after } }),
+  body,
+});
+
+const pay = (body: ToolJsonObject, host?: Partial<WowServiceEndpoint>) =>
+  serve(answered('{}'), host).ask('wow_command_execute', payArgs(body));
+const settle = (body: ToolJsonObject, host?: Partial<WowServiceEndpoint>) =>
+  serve(answered('[]'), host).ask('wow_service_route', settleArgs(body));
 
 afterEach(() => vi.unstubAllGlobals());
+
+const roundedAt = (path: string) =>
+  `Field "${path}" takes an exact number: pass its digits as a string, such as "19.90", since a JSON number may have lost some already.`;
 
 describe.each([
   ['a command', pay],
   ['a route', settle],
 ])('the body of %s', (_what, send) => {
   it.each<[string, ToolJsonObject, string]>([
-    ['a decimal', { amount: '19.90' }, '{"amount":19.90}'],
-    ['a wide integer, or null', { count: WIDE }, `{"count":${WIDE}}`],
-    ['a text of digits', { code: WIDE }, `{"code":"${WIDE}"}`],
+    ...SHARED.cases.map(
+      ({ name, value, json }): [string, ToolJsonObject, string] => [
+        name,
+        value,
+        json,
+      ],
+    ),
     ['a whole number a double holds', { amount: 19 }, '{"amount":19}'],
-    ['a number of 32 bits', { pages: 7 }, '{"pages":7}'],
     [
-      'the alternatives of a union, each by its own',
+      'one name of two alternatives, by the alternative it stands in',
       {
-        lines: [
+        refs: [
           { kind: 'card', no: WIDE },
           { kind: 'named', no: WIDE },
         ],
       },
-      `{"lines":[{"kind":"card","no":${WIDE}},{"kind":"named","no":"${WIDE}"}]}`,
+      `{"refs":[{"kind":"card","no":${WIDE}},{"kind":"named","no":"${WIDE}"}]}`,
     ],
-    [
-      'the values of a map, not what is declared beside them',
-      { rates: { name: '7', EUR: '1.10' } },
-      '{"rates":{"name":"7","EUR":1.10}}',
-    ],
-    [
-      'a recursive type',
-      { tree: { weight: '1', children: [{ weight: WIDE }] } },
-      `{"tree":{"weight":1,"children":[{"weight":${WIDE}}]}}`,
-    ],
+    ['digits where a text may stand too', { either: '17' }, '{"either":17}'],
+    ['a text where digits may stand too', { either: 'x' }, '{"either":"x"}'],
+    ['what the service computes, as it is', { total: 19.5 }, '{"total":19.5}'],
   ])('sends %s as the Manifest says it', async (_kind, body, sent) => {
     const { precheck, request } = await send(body);
 
@@ -210,18 +219,15 @@ describe.each([
   it.each<[string, ToolJsonObject]>([
     ['amount', { amount: 19.5 }],
     ['count', { count: Number(WIDE) }],
+    ['either', { either: Number(WIDE) }],
     ['lines[0].no', { lines: [{ kind: 'card', no: Number(WIDE) }] }],
+    ['pair[1].no', { pair: ['card', { no: Number(WIDE) }] }],
   ])(
     'is refused before the user is asked when %s is a number that may be rounded',
     async (path, body) => {
       const { precheck, output, request } = await send(body);
 
-      expect(precheck).toMatchObject({
-        allowed: false,
-        reason: expect.stringContaining(
-          `Field "${path}" takes an exact number: pass its digits as a string`,
-        ),
-      });
+      expect(precheck).toEqual({ allowed: false, reason: roundedAt(path) });
       expect(output).toMatchObject({ ok: false, code: 'validation_failed' });
       expect(request).toBeUndefined();
     },
@@ -235,11 +241,11 @@ describe.each([
       }) as Partial<WowServiceEndpoint>;
 
     const beside = await send(
-      { amount: '1.50', meta: { size: WIDE } },
-      host({ meta: { size: true } }),
+      { amount: '1.50', meta: { size: WIDE, pages: 7 } },
+      host({ meta: { size: true, pages: true } }),
     );
     expect(beside.request?.text).toBe(
-      `{"amount":1.50,"meta":{"size":${WIDE}}}`,
+      `{"amount":1.50,"meta":{"size":${WIDE},"pages":7}}`,
     );
 
     const against = await send({ code: '17' }, host({ code: true }));
@@ -250,45 +256,102 @@ describe.each([
 
     const none = await send({ meta: 'x' }, host({ meta: true }));
     expect(none.precheck.allowed).toBe(false);
+
+    const rounded = await send(
+      { amount: 19.5, meta: { size: Number(WIDE) } },
+      host({ amount: true, meta: { size: true } }),
+    );
+    expect(rounded.precheck.reason).toBe(
+      `${roundedAt('amount')} ${roundedAt('meta.size')}`,
+    );
   });
 });
 
 it('sends the id a command names in its body as the number it is', async () => {
-  const { request } = await ask('wow_command_execute', {
+  const { request } = await serve(answered('{}')).ask('wow_command_execute', {
     command: 'crm.customer.Count',
     aggregateId: WIDE,
   });
   expect(request?.text).toBe(`{"no":${WIDE}}`);
 });
 
-it('refuses digits JSON does not write', async () => {
-  const { precheck } = await pay({ amount: '007' });
-  expect(precheck.allowed).toBe(false);
-});
+it.each<ToolJsonObject>([
+  { amount: '007' },
+  { count: '1.0' },
+  { count: '1e2' },
+])(
+  'does not take the text %j for a number: a command is refused, a route sends it as it is',
+  async body => {
+    expect((await pay(body)).precheck.allowed).toBe(false);
+    expect((await settle(body)).request?.text).toBe(JSON.stringify(body));
+  },
+);
+
+it.each<[string, Tool, ToolJsonObject, ToolJsonObject]>([
+  [
+    'command',
+    'wow_command_execute',
+    payArgs({ amount: '5', code: 'x' }),
+    payArgs({ code: 'x', amount: 5 }),
+  ],
+  [
+    'route',
+    'wow_service_route',
+    settleArgs({ amount: '5' }, '7', '8'),
+    settleArgs({ amount: 5 }, 7, 8),
+  ],
+])(
+  'sends a lost %s again under its request id when its digits are given as a number',
+  async (_what, tool, first, again) => {
+    const { ask, requests } = serve(() => Promise.reject(new TypeError('cut')));
+    await ask(tool, first);
+    await ask(tool, again);
+
+    const [lost, repeated] = requests.map(({ headers }) =>
+      headers.get('Wow-Request-Id'),
+    );
+    expect(lost).toBeTruthy();
+    expect(repeated).toBe(lost);
+  },
+);
 
 describe('a route', () => {
-  it('gives the wide numbers of its answer as their digits', async () => {
-    const answer = `[{"amount":0.10,"code":"7","pages":7,"count":null,"lines":[{"kind":"card","no":${WIDE}}],"rates":{"name":"n","EUR":1.10},"tree":{"weight":1,"children":[{"weight":${WIDE}}]}}]`;
-    const { output } = await settle({}, {}, answer);
-    expect(output.data).toEqual([
-      {
-        amount: '0.10',
-        code: '7',
-        pages: 7,
-        count: null,
-        lines: [{ kind: 'card', no: WIDE }],
-        rates: { name: 'n', EUR: '1.10' },
-        tree: { weight: '1', children: [{ weight: WIDE }] },
-      },
-    ]);
-  });
+  it.each(SHARED.cases.map(({ name, value, json }) => [name, value, json]))(
+    'gives %s of its answer as its digits',
+    async (_name, value, json) => {
+      const { ask } = serve(answered(`[${json as string}]`));
+      const { output } = await ask('wow_service_route', settleArgs({}));
+      expect(output.data).toEqual([value]);
+    },
+  );
 
-  it('refuses a wide number of its path that may be rounded, and takes its digits', async () => {
-    const rounded = await settle({}, {}, '[]', Number(WIDE));
-    expect(rounded.precheck.reason).toContain('"pathParams.no"');
-    expect(rounded.request).toBeUndefined();
+  it.each<[string, (string | number)[], string]>([
+    ['pathParams.no', [Number(WIDE)], 'text'],
+    ['query.after', ['1', Number(WIDE)], 'an exact number'],
+    ['query.after', ['1', 1.5], 'an exact number'],
+  ])(
+    'refuses a number of %s that may be rounded (%j)',
+    async (path, [no, after], what) => {
+      const { ask } = serve(answered('[]'));
+      const { precheck, request } = await ask(
+        'wow_service_route',
+        settleArgs({}, no, after),
+      );
+      expect(precheck.reason).toContain(`Field "${path}" takes ${what}: pass`);
+      expect(request).toBeUndefined();
+    },
+  );
 
-    const { request } = await settle({}, {}, '[]', WIDE);
-    expect(request?.url).toBe(`${BASE_URL}/crm/settle/${WIDE}`);
+  it.each<[(string | number)[], string]>([
+    [[WIDE, WIDE], `${WIDE}?after=${WIDE}`],
+    [[7, 8], '7?after=8'],
+    [[1.5], '1.5'],
+  ])('takes %j in its path and query', async ([no, after], target) => {
+    const { ask } = serve(answered('[]'));
+    const { request } = await ask(
+      'wow_service_route',
+      settleArgs({}, no, after),
+    );
+    expect(request?.url).toBe(`${BASE_URL}/crm/settle/${target}`);
   });
 });

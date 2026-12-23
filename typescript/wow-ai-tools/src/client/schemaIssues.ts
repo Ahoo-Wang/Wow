@@ -89,6 +89,11 @@ export class SchemaReader {
     return [...parts, ...taken];
   }
 
+  /** Whether the service computes what stands under `schema`, and reads nothing into it. */
+  computes(schema: unknown): boolean {
+    return isComputed(schema, this.defs);
+  }
+
   /** The issues of `value` at `path`, a place of its own under `schema`. */
   issuesAt(value: ToolJsonValue, schema: unknown, path: string): string[] {
     if (value === null || typeof value !== 'object') {
@@ -371,9 +376,19 @@ function unknownProperty(path: string, allowed: readonly string[]): string {
   return `Unknown property "${path}" is not allowed.${suffix}`;
 }
 
-/** Whether `text` is a number as JSON writes one, in plain digits. */
-export function isNumberText(text: string): boolean {
-  return /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text);
+/**
+ * How the text of a number of each type is spelled: as JSON writes one, with
+ * an exponent as well, which is how a service writes a small decimal
+ * (`1E-7`); for an integer its digits alone, all a service reads as one.
+ */
+const NUMBER_TEXTS: Readonly<Record<string, RegExp>> = {
+  integer: /^-?(?:0|[1-9]\d*)$/,
+  number: /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/,
+};
+
+/** Whether `text` spells a number of `type`; of another type it spells none. */
+export function isNumberText(text: string, type: unknown): boolean {
+  return NUMBER_TEXTS[String(type)]?.test(text) ?? false;
 }
 
 function matchesJsonType(
@@ -394,11 +409,11 @@ function matchesJsonType(
       return isPlainObject(value);
     case 'integer':
       return typeof value === 'string'
-        ? exact && isNumberText(value) && !value.includes('.')
+        ? exact && isNumberText(value, expected)
         : Number.isInteger(value);
     case 'number':
       return typeof value === 'string'
-        ? exact && isNumberText(value)
+        ? exact && isNumberText(value, expected)
         : Number.isFinite(value);
     default:
       return true;

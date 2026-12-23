@@ -18,6 +18,7 @@ import {
   textNumbersOr,
 } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import { stableFingerprint } from '../core/fingerprint.js';
 import { hasOwnKey, setOwnKey } from '../core/ownKeys.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
@@ -52,11 +53,6 @@ function isExact(part: SchemaPart): boolean {
   );
 }
 
-/** Whether `parts` read an exact number, and no text beside it. */
-function readsExact(parts: readonly SchemaPart[]): boolean {
-  return parts.some(isExact) && !readsText(parts);
-}
-
 function readsText(parts: readonly SchemaPart[]): boolean {
   return parts.some(part => typesOf(part).includes('string'));
 }
@@ -65,7 +61,7 @@ function readsText(parts: readonly SchemaPart[]): boolean {
 interface Found {
   /** The text that stands for one. */
   readonly digits: Place[];
-  /** The JSON numbers that stand for one and may have been rounded. */
+  /** The JSON numbers that stand for one and may have lost digits. */
   readonly rounded: Place[];
   /** The text that the schema says is text. */
   readonly texts: Place[];
@@ -81,12 +77,12 @@ function walk(
   const parts = schemas.flatMap(schema =>
     reader.partsAt(value, schema, spelled(place)),
   );
+  const exact = parts.filter(isExact).flatMap(typesOf);
   if (typeof value === 'string') {
-    if (readsExact(parts)) {
-      if (isNumberText(value)) found.digits.push(place);
-    } else if (readsText(parts)) found.texts.push(place);
+    if (exact.some(type => isNumberText(value, type))) found.digits.push(place);
+    else if (readsText(parts)) found.texts.push(place);
   } else if (typeof value === 'number') {
-    if (readsExact(parts) && !Number.isSafeInteger(value))
+    if (exact.length > 0 && !Number.isSafeInteger(value))
       found.rounded.push(place);
   } else if (Array.isArray(value)) {
     value.forEach((item, index) =>
@@ -112,7 +108,8 @@ function walk(
       walk(
         member,
         declared.length > 0
-          ? declared
+          ? // The service reads nothing into what it computes.
+            declared.filter(schema => !reader.computes(schema))
           : parts.map(part => part.additionalProperties),
         reader,
         [...place, name],
@@ -136,13 +133,15 @@ function spelled(place: Place): string {
   );
 }
 
-/** The places whose text `given`, the host's own marks, sends as a number. */
-function markedBy(given: TextNumbers, body: ToolJsonObject): Place[] {
-  const places: Place[] = [];
+/** What `given`, the host's own marks, marks of `body`: text, and numbers that may have lost digits. */
+function markedBy(
+  given: TextNumbers,
+  body: ToolJsonObject,
+): Pick<Found, 'digits' | 'rounded'> {
+  const digits: Place[] = [];
+  const rounded: Place[] = [];
   const compare = (value: unknown, sent: unknown, place: Place): void => {
-    if (typeof value === 'string') {
-      if (typeof sent === 'number') places.push(place);
-    } else if (Array.isArray(value)) {
+    if (Array.isArray(value)) {
       value.forEach((item, index) =>
         compare(item, (sent as unknown[])[index], [...place, index]),
       );
@@ -152,21 +151,35 @@ function markedBy(given: TextNumbers, body: ToolJsonObject): Place[] {
           ...place,
           name,
         ]);
+    } else if (typeof sent === 'number') {
+      if (typeof value === 'string') digits.push(place);
+      else if (!Number.isSafeInteger(value)) rounded.push(place);
     }
   };
-  compare(body, JSON.parse(stringifyJson(body, given)), []);
-  return places;
+  // Each number stands in as a text, which only a mark sends as a number.
+  const texts: unknown = JSON.parse(
+    JSON.stringify(body),
+    (_name, member: unknown) => (typeof member === 'number' ? '0' : member),
+  );
+  compare(body, JSON.parse(stringifyJson(texts, given)), []);
+  return { digits, rounded };
 }
 
-/** The marks that send the text at each of `places` as the number it spells. */
+/**
+ * The marks that send the text at each of `places` as the number it spells.
+ * Each object's are a map's whose other values are no numbers: a key `*` of
+ * the body would mark them all else.
+ */
 function marksAt(places: readonly Place[]): TextNumbers {
-  const marks: Record<string, TextNumbers> = {};
+  const none = () =>
+    textNumbersMap({}) as unknown as Record<string, TextNumbers>;
+  const marks = none();
   for (const place of places) {
     let at = marks;
     place.forEach((step, index) => {
       const name = String(step);
       if (!hasOwnKey(at, name))
-        setOwnKey(at, name, index === place.length - 1 ? true : {});
+        setOwnKey(at, name, index === place.length - 1 ? true : none());
       at = at[name] as Record<string, TextNumbers>;
     });
   }
@@ -197,7 +210,9 @@ export function sentNumbers(
   let marked: Place[] = [];
   if (given !== undefined) {
     try {
-      marked = markedBy(given, body);
+      const { digits, rounded } = markedBy(given, body);
+      marked = digits;
+      refused.push(...rounded.map(place => roundedIssue(spelled(place))));
     } catch (error) {
       refused.push(
         `The host marks a value as a number that is none: ${error instanceof Error ? error.message : String(error)}`,
@@ -212,27 +227,40 @@ export function sentNumbers(
     }
   }
   return refused.length > 0
-    ? { ok: false, issues: refused }
+    ? { ok: false, issues: [...new Set(refused)] }
     : { ok: true, marks: marksAt([...found.digits, ...marked]) };
 }
 
-/** Why the JSON number at `path` is not sent. */
-function roundedIssue(path: string): string {
-  return `Field "${path}" takes an exact number: pass its digits as a string, such as "19.90", since a JSON number may have lost some already.`;
+/** Why the JSON number at `path`, which takes `what`, is not sent. */
+function roundedIssue(path: string, what = 'an exact number'): string {
+  return `Field "${path}" takes ${what}: pass its digits as a string, such as "19.90", since a JSON number may have lost some already.`;
 }
 
-/** Whether the scalar `value` of the parameter `path` is a JSON number that may have been rounded: why, if so. */
+/**
+ * Why the scalar `value` of the parameter `path` is not sent, if it is a JSON
+ * number that may have lost digits: one of an exact number, or a whole one of
+ * a text, an id as a rule, which would name another record.
+ */
 export function parameterIssue(
   value: ToolJsonValue | undefined,
   schema: unknown,
   defs: ManifestDefinitions,
   path: string,
 ): string | undefined {
-  return typeof value === 'number' &&
-    !Number.isSafeInteger(value) &&
-    readsExact(schemaPartsOf(schema, defs))
-    ? roundedIssue(path)
+  if (typeof value !== 'number' || Number.isSafeInteger(value)) return;
+  const parts = schemaPartsOf(schema, defs);
+  if (parts.some(isExact)) return roundedIssue(path);
+  return Number.isInteger(value) && readsText(parts)
+    ? roundedIssue(path, 'text')
     : undefined;
+}
+
+/**
+ * `body` as it is sent with `marks`, whatever the order of its names, so that
+ * a number given as its digits and as itself tells one write (`SentWrites`).
+ */
+export function sentText(body: ToolJsonObject, marks: TextNumbers): string {
+  return stringifyJson(JSON.parse(stableFingerprint(body)), marks);
 }
 
 /**
