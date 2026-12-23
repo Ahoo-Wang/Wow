@@ -158,7 +158,7 @@ internal class SchemaIntrospector(
         val overrides = SchemaOverrides(declaredOverrides, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
         val marks = WriteOnlyMarks()
-        val leftOut = UnwrappedMembers.leftOutOf(states + events + commands + responses, models)
+        val leftOut = UnwrappedMembers.leftOutOf(responses, states + events + commands + requests, models)
         val generator = generator(queryKeywords, overrides, anyGetters, marks, leftOut, declaredOverrides.keys)
         val generated = generated(generator, types, overrides, fragment.defs.keys)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).

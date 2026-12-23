@@ -163,6 +163,7 @@ internal sealed interface WrittenNode {
      * whose setter Jackson reads, and Wow's JSON writes, under another name, which sets the value again once the
      * constructor has run (#9143); [nullHandling] how the reader handles a JSON `null` for the property;
      * [contentNullHandling] how the reader handles a JSON `null` element or map value (`@JsonSetter(contentNulls = ...)`);
+     * [readWhole] whether the property names a deserializer or a converter of its own, for its value or its elements;
      * [shapes] the shapes its writer's or reader's state shows: a rename, an inclusion, an access, a view, a managed
      * reference.
      */
@@ -187,6 +188,7 @@ internal sealed interface WrittenNode {
         val contentSuppressed: Suppressed = Suppressed.NEVER,
         val contentNullHandling: NullHandling = NullHandling.SET,
         val backReference: Boolean = false,
+        val readWhole: Boolean = false,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written

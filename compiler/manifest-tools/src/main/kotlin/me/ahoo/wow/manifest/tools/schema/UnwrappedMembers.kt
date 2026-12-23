@@ -219,14 +219,17 @@ internal class UnwrappedMembers(
         private val PLATFORM_PREFIXES = listOf("java.", "javax.", "kotlin.", "jdk.")
 
         /**
-         * The unwrapped members that may be null in what Wow's JSON writes of [roots], each as `<class>#<property>`. A
-         * class only a route's request holds is read, by the names it requires, and is not among the roots.
+         * The unwrapped members that may be null of the classes that routes' [responses] alone hold, each as
+         * `<class>#<property>`. A class one of [others] holds too, a request or a payload, keeps what it is read by.
          */
-        fun leftOutOf(roots: Collection<Class<*>>, models: WrittenModels): Set<String> =
-            roots.distinct().flatMap { models.of(it).objects }.flatMapTo(HashSet()) { owner ->
-                owner.properties.filter { it.written && it.unwrapped?.takesNull == true }
-                    .map { "${owner.type.rawClass.name}#${it.internalName}" }
-            }
+        fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<String> {
+            val read = others.flatMap { models.of(it).objects }.mapTo(HashSet()) { it.type.rawClass }
+            return responses.flatMap { models.of(it).objects }.filter { it.type.rawClass !in read }
+                .flatMapTo(HashSet()) { owner ->
+                    owner.properties.filter { it.written && it.unwrapped?.takesNull == true }
+                        .map { "${owner.type.rawClass.name}#${it.internalName}" }
+                }
+        }
     }
 
     /** Drops what [schema], and each inlined `allOf` part of it, requires. */

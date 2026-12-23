@@ -482,6 +482,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             nullHandling = nullHandlingOf(settable),
             contentSuppressed = contentSuppressed,
             contentNullHandling = contentNullHandlingOf(settable),
+            readWhole = isReadWhole(reading, settable?.member ?: mutatorOf(internalName, reads), written.type),
         )
     }
 

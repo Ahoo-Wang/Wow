@@ -38,8 +38,7 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
  *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator); also checked on read-only service route
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
- *   5. an unwrapped member that is read back and may be null (#10409): Jackson writes no name of a null one, and reads
- *      an object without those names as a value given nothing, which fails to read or is a value of nulls.
+ *   5. an unwrapped member that may be null and that Jackson's own readers read back ([UnwrappedNullWalk], #10409).
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
@@ -113,6 +112,10 @@ internal object WrittenModelRefusals {
         }.distinct()
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
 
+        val unwrappedNulls = statesAndEvents.distinct().flatMap { unwrappedNullsOf(it, StateJson.mapper, models) } +
+            commands.distinct().flatMap { unwrappedNullsOf(it, WowJson.mapper, models) }
+        check(unwrappedNulls.isEmpty()) { unwrappedNullProblem(unwrappedNulls) }
+
         val unreadableRequestRoots = requests.distinct().mapNotNull { root ->
             unreadableRootOf(root, WowJson.mapper, declared, models)
         }
@@ -147,6 +150,9 @@ internal object WrittenModelRefusals {
     private fun roundTripOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
         RoundTripWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
 
+    private fun unwrappedNullsOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
+        UnwrappedNullWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
+
     private fun readableMapKeysOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
         RoundTripWalk(checkWriteRoundTrip = false)
             .also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }
@@ -168,9 +174,16 @@ internal object WrittenModelRefusals {
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, give an unwrapped member a type that is never null (not X?, an Optional or a Java class's " +
-            "member) or hold the value as a property of its own (no @JsonUnwrapped), or make an inner class a nested " +
-            "one: Kotlin's without inner, Java's static)."
+            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
+
+    private fun unwrappedNullProblem(problems: List<String>): String =
+        "Unwrapped members that may be null: ${problems.joinToString("; ")}. Jackson writes no name of a null one, " +
+            "and reads an object without those names as a value, never as null, whatever schema is declared: it fails " +
+            "to read, or reads back as a value of nulls. Give the member a type that is never null (not X?, nor any " +
+            "type of a Java class's member), or the class that holds it a reader of its own " +
+            "(@JsonDeserialize(using = …)) that tells a missing name from a value. As a property of its own, without " +
+            "@JsonUnwrapped, the value moves in the JSON, and what is stored reads back as null: an event already " +
+            "stored then needs a new @Revision with an @Upgrade, a state a rebuild of its snapshots."
 
     private class ShapeWalk(
         private val declared: Set<String>,
@@ -373,11 +386,54 @@ internal object WrittenModelRefusals {
                 found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
                     "cannot be read back"
             }
-            if (owner.readerKind == Node.ReaderKind.CUSTOM) return
-            owner.properties.filter { it.read != null && it.unwrapped?.takesNull == true }.forEach {
-                found += "$path.${it.name} (${(it.declaring ?: raw).name}#${it.internalName}): an unwrapped member that " +
-                    "may be null, of which Jackson writes no name and reads back a value, never null"
+        }
+    }
+
+    /**
+     * Walks what Jackson's own readers read of a model, to refuse an unwrapped member that may be null and that one of
+     * them reads by the properties of its class. What a reader of the application's own reads, a class's or a
+     * property's, is not entered: it can tell a missing name from a value. Nor is what nothing reads back, a computed
+     * property's value. A marked member of another kind (a map, a list, a scalar) Jackson writes and reads under its own
+     * name, and a null one reads back.
+     */
+    private class UnwrappedNullWalk {
+        val found = mutableListOf<String>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
+
+        private fun walkNode(model: WrittenModel, node: Node, path: String) {
+            when (node) {
+                is Node.Bean -> walkObject(model, model.objectOf(node), path)
+                is Node.Object -> walkObject(model, node, path)
+                is Node.Array -> walkNode(model, node.element, "$path[]")
+                is Node.Map -> walkNode(model, node.value, "$path{}")
+                is Node.Reference -> walkNode(model, node.content, path)
+                is Node.Union -> node.branches.forEach { branch ->
+                    val leaf = branch.node.type.rawClass
+                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                    walkNode(model, branch.node, branchPath)
+                }
+                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
+            if (owner.readerKind == Node.ReaderKind.CUSTOM || !seenObjects.add(owner)) return
+            owner.properties.filter { it.read != null && !it.readWhole }.forEach { property ->
+                if (property.unwrapped?.takesNull == true && isReadInPlace(model, property.node)) {
+                    val declaring = property.declaring ?: owner.type.rawClass
+                    found += "$path.${property.name} (${declaring.name}#${property.internalName})"
+                }
+                walkNode(model, property.node, "$path.${property.name}")
+            }
+        }
+
+        /** Whether Jackson reads an unwrapped value, [node], from its owner's place, by the properties of its class. */
+        private fun isReadInPlace(model: WrittenModel, node: Node): Boolean = when (node) {
+            // An abstract type its reader reads as a class (`@JsonDeserialize(as = …)`).
+            is Node.Union -> node.readType != null
+            else -> model.objectOf(node)?.let { it.readerKind != Node.ReaderKind.CUSTOM } == true
         }
     }
 }

@@ -256,10 +256,14 @@ internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember
     listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
         definition.constructorParameters.asSequence().toList()
 
+/** The member the reader sets the property [internalName] of those Jackson [reads] by; null where it reads none. */
+internal fun mutatorOf(internalName: String, reads: List<BeanPropertyDefinition>): AnnotatedMember? =
+    reads.firstOrNull { it.internalName == internalName }?.let { attempt { it.mutator } }
+
 /**
  * Whether the value of [type] that [member] holds, the property [internalName] of those Jackson [reads], may be null, by
  * the rule of any other property ([Requiredness.takesNull]): a Kotlin property's by its type; a Java member's by the
- * parameter of the Kotlin creator that takes it, else always, but for a primitive. A reference may be empty.
+ * parameter of the Kotlin creator that takes it, else always, but for a primitive.
  */
 internal fun mayBeNull(
     type: JavaType,
@@ -267,7 +271,6 @@ internal fun mayBeNull(
     internalName: String,
     reads: List<BeanPropertyDefinition>,
 ): Boolean {
-    if (type.isReferenceType) return true
     val members = listOfNotNull(member) + reads.filter { it.internalName == internalName }.flatMap(::membersOf)
     val declared = members.firstNotNullOfOrNull { KotlinMembers.propertyOf(it.member)?.returnType }
         ?: members.filterIsInstance<AnnotatedParameter>()

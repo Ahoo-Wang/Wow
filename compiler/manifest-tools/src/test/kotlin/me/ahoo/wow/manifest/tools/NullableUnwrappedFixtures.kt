@@ -22,7 +22,6 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
-import java.util.Optional
 
 // The payloads of [UnwrappedMembersTest] with an unwrapped member that may be null (#10409), and those let through.
 
@@ -81,9 +80,61 @@ class NuSubtype(val id: String, val shape: NuShape)
 
 class NuHolder(val id: String, val held: NuGetter)
 
-class NuReference(val sku: String, @get:JsonUnwrapped val note: Optional<NuNote>)
+/** One of an interface Jackson reads as a class, which is unwrapped too. */
+@JsonDeserialize(`as` = NuNamed::class)
+interface NuName {
+    val first: String?
+}
 
-class NuReferenceHolder(val id: String, val held: NuReference)
+data class NuNamed(override val first: String? = null) : NuName
+
+data class NuReadAs(val sku: String, @get:JsonUnwrapped val name: NuName?)
+
+/** Read by a deserializer the property names, or its elements', which can tell a missing name from a value. */
+data class NuPropertyReader(val id: String, @JsonDeserialize(using = NuGetterReader::class) val held: NuGetter)
+
+data class NuFieldReader(val id: String, @field:JsonDeserialize(using = NuGetterReader::class) val held: NuGetter)
+
+data class NuElementReader(
+    val id: String,
+    @JsonDeserialize(contentUsing = NuGetterReader::class) val held: List<NuGetter>,
+)
+
+class NuGetterReader : ValueDeserializer<NuGetter>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NuGetter = getterOf(ctxt.readTree(p))
+}
+
+private fun getterOf(tree: JsonNode): NuGetter = NuGetter(
+    tree.path("sku").asString(),
+    tree.get("street")?.let { NuHome(it.asString(), tree.path("zip").asString()) },
+)
+
+/** Read by a reader of its class's own, which reads what it holds by hand. */
+@JsonDeserialize(using = NuHolderReader::class)
+data class NuHandRead(val id: String, val held: NuGetter)
+
+class NuHolderReader : ValueDeserializer<NuHandRead>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NuHandRead {
+        val tree = ctxt.readTree(p)
+        return NuHandRead(tree.path("id").asString(), getterOf(tree.path("held")))
+    }
+}
+
+/** Held by a computed property, which nothing reads back. */
+data class NuComputedHolder(val id: String) {
+    val held: NuGetter get() = NuGetter(id, null)
+}
+
+/** Marked members Jackson does not unwrap: it writes and reads each under its own name. */
+data class NuMap(val sku: String, @get:JsonUnwrapped val notes: Map<String, String>?)
+
+data class NuText(val sku: String, @get:JsonUnwrapped val note: String?)
+
+data class NuList(val sku: String, @get:JsonUnwrapped val notes: List<String>?)
+
+data class NuNumber(val sku: String, @get:JsonUnwrapped val number: Int?)
+
+data class NuTree(val sku: String, @get:JsonUnwrapped val tree: JsonNode?)
 
 /** One a disabled mark leaves a property of its own. */
 class NuDisabled(val sku: String, @get:JsonUnwrapped(enabled = false) val home: NuHome?)
@@ -104,14 +155,11 @@ class NuComputed(val sku: String) {
 
 /** One a reader of the class's own reads, which can tell a missing name from a value. */
 @JsonDeserialize(using = NuOwnReader::class)
-class NuOwnRead(val sku: String, @get:JsonUnwrapped val home: NuHome?)
+data class NuOwnRead(val sku: String, @get:JsonUnwrapped val home: NuHome?)
 
 class NuOwnReader : ValueDeserializer<NuOwnRead>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NuOwnRead {
-        val tree = ctxt.readTree(p) as JsonNode
-        return NuOwnRead(
-            tree.path("sku").asString(),
-            tree.get("street")?.let { NuHome(it.asString(), tree.path("zip").asString()) },
-        )
+        val read = getterOf(ctxt.readTree(p))
+        return NuOwnRead(read.sku, read.home)
     }
 }
