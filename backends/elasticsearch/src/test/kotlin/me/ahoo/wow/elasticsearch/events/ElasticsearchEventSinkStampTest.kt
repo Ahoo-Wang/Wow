@@ -131,6 +131,19 @@ class ElasticsearchEventSinkStampTest {
         }
 
     @Test
+    fun `stamps of one aggregate are written one after another, the next only once the one before holds`(): Unit =
+        runBlocking {
+            hold(1..3)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            val stamps = listOf(AccessStamp(ref, access("eng"), 4, 1, 3), AccessStamp(ref, access("eng"), 4, 3, 4))
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.stampAll(stamps) } }
+            departments(1..3).assert().containsExactly("eng" to 4, "sales" to 2, "sales" to 3)
+            index.refusal = { null }
+            sink.stampAll(stamps).assert().isEqualTo(2)
+            departments(1..3).assert().containsExactly("eng" to 4, "eng" to 4, "eng" to 4)
+        }
+
+    @Test
     fun `stamps of distinct streams share their requests, the last document of each in the second`(): Unit =
         runBlocking {
             hold(1..3)

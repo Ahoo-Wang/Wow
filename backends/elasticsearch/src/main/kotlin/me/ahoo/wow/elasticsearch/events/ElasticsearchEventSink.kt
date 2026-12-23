@@ -254,8 +254,8 @@ class ElasticsearchEventSink internal constructor(
      * - **Never older**: the Sink writes a document with `create`, which never replaces one, and a stamp writes over the
      *   document it read, by its sequence number: a document another write changed meanwhile is read and decided again,
      *   [MAX_STAMP_RUNS] times at most, then the stamp fails as transient and its retry writes only what the guard finds
-     *   still to write. So of two stamps the later wins whatever their order, and stamps that share a document are
-     *   written one after another, in their order.
+     *   still to write. So of two stamps the later wins whatever their order, and stamps of one aggregate are written
+     *   one after another, in their order.
      * - **The last document speaks for the others**: a stamp counts as written only when every earlier document holds
      *   it. [beforeOf] reads a range's last document alone to tell, so that one is written last, once the others are.
      */
@@ -273,7 +273,7 @@ class ElasticsearchEventSink internal constructor(
                 }
             }
         }
-        if (!AccessStamps.disjoint(ranges)) return super.stampAll(ranges)
+        if (ranges.distinctBy { it.ref }.size < ranges.size) return super.stampAll(ranges)
         val earlier = ranges.asSequence().flatMap { stamp ->
             (stamp.from until stamp.until - 1).asSequence().map { StreamStamp(stamp, it) }
         }

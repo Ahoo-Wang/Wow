@@ -166,7 +166,7 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 
 Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 实时读取每个完整的文档，正如命令加载时读取快照，再把它写回，每次至多 200 个：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档。更早的文档全都带上了这个章，盖章才算写完：其中最后一个文档在其余文档之后写入。在默认的 `refresh: none` 下它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新，检索在刷新间隔之内看到盖章，正如看到任何写入。索引不持有的版本会被当作尚未写入而略过。经由指向多个索引的别名按 ID 读取，Elasticsearch 会拒绝，所以事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)）。
 
-Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章（`create_doc` 能写入，但会拒绝盖章）；`read`，用于读取提交之前的那个流和要盖章的文档。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
+Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章（`create_doc` 能写入，但会拒绝盖章）；`read`，用于读取提交之前的那个流和要盖章的文档。它必须看到每个完整的文档，所以它在事件索引上的角色不使用字段级或文档级安全：盖章会把读到的内容写回。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
