@@ -505,42 +505,7 @@ export type EventStreamField =
   | 'access.space'
   | 'events';
 
-/**
- * One dataset of `GET /wow/dataset`.
- *
- * `path` is the authoritative route to query it by, a federated BFF's
- * rewritten prefix included.
- */
-export interface DatasetEntry {
-  /** `{context}.{dataset}`. */
-  readonly name: string;
-  readonly context: string;
-  readonly dataset: string;
-  readonly title?: string | null;
-  /** Human-readable description of the dataset, when declared. */
-  readonly description?: string;
-  /** The authoritative path of its query route. */
-  readonly path: string;
-  /** Current descriptor version (matching the descriptor ETag), when provided. */
-  readonly version?: string;
-  /** Discovery tags for grouping and filtering datasets. */
-  readonly tags?: readonly string[];
-}
-
-/**
- * What `GET /wow/dataset` answers: the datasets the caller sees, and whose
- * are missing among them.
- */
-export interface DatasetList {
-  readonly datasets: readonly DatasetEntry[];
-  /**
-   * The upstreams of a federated dataset BFF that gave it no listing, by their
-   * names there: their datasets may exist, and are not in `datasets`. Absent
-   * when the listing is whole, as a service's own always is. An upstream that
-   * refused the caller is not named.
-   */
-  readonly missing?: readonly string[];
-}
+export type { DatasetEntry, DatasetList } from './datasetWire.js';
 
 /**
  * Write permissions for personal or shared views reported by

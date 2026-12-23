@@ -12,6 +12,7 @@
  */
 
 import type { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
+import type { HostDatasetList } from './hostDatasets.js';
 import type {
   CommandFormOpener,
   ToolConfirmDecision,
@@ -532,20 +533,7 @@ export type SurfaceResolveResult =
       readonly expectedKinds: readonly SurfaceKind[];
     };
 
-/** Dataset summary item optionally exposed by host context for catalog discovery. */
-export interface HostDatasetSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly tags?: readonly string[];
-  readonly description?: string;
-}
-
-/** The datasets a host serves, exposed by host context for catalog discovery. */
-export interface HostDatasetList {
-  readonly datasets: readonly HostDatasetSummary[];
-  /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */
-  readonly missing?: readonly string[];
-}
+export type { HostDatasetList, HostDatasetSummary } from './hostDatasets.js';
 
 /** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. */
 export interface ToolHostContext {
