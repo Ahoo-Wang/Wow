@@ -233,8 +233,8 @@ describe('wow_query shows a stored number', () => {
       const shown = read(data) as Record<string, { either?: unknown }>;
       expect(shown.access).toEqual({ level: EXACT.customerNo });
       for (const at of ['state', 'body'].filter(name => name in shown)) {
-        const { taxId: _masked, ...rest } = EXACT;
-        expect(shown[at]).toMatchObject(rest);
+        // Nothing was ever read that says to mask it.
+        expect(shown[at]).toEqual({ ...EXACT, taxId: 't-1' });
       }
       expect(warnings.join()).not.toMatch(/round/);
     },
