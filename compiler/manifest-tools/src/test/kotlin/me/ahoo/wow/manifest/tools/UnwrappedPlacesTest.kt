@@ -126,7 +126,8 @@ class UnwrappedPlacesTest {
         // Nothing writes the names its parameter reads, as one that is not marked is refused for.
         comesBackStored(UpPassedWord("s", UpNote("t"))).assert().isTrue()
         refusalOf(eventFragment(UpPassedWord::class.java)).assert().isNotNull()
-            .contains("(${UpPassedWord::class.java.name}#note): written nowhere")
+            .contains("(${UpPassedWord::class.java.name}#note): written by no member of its name")
+            .contains("by the names it writes")
     }
 
     @Test
@@ -179,6 +180,8 @@ class UnwrappedPlacesTest {
             lost(UpPassedNote("s", note), "note"),
             lost(UpPrivate("s", note), "note"),
             lost(UpDerived("s", note), "note"),
+            lost(UpDerivedReadOnly("s", note), "note"),
+            lost(UpDerivedIgnored("s", note), "note"),
             lostDeclared(UpWriteOnlyParameter("s", note), "note"),
         )
 
@@ -232,6 +235,7 @@ class UnwrappedPlacesTest {
             kept(UpGetter("s", home)),
             kept(UpVar("s").also { it.note = note }),
             kept(UpOptionalParameter("s", note)),
+            kept(UpDerivedWritten("s", note)),
             kept(UpPassedElsewhere("s", home)),
             kept(UpBuilt("s", home)),
             kept(UpStep.Marked("s", home)),

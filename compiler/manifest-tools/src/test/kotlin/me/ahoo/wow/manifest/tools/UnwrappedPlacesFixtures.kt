@@ -12,6 +12,7 @@
  */
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -114,6 +115,34 @@ data class UpOffForParameter(
     val sku: String,
     @get:JsonUnwrapped @param:JsonUnwrapped(enabled = false) val home: UpHome,
 )
+
+/** What the constructor made of it is written, and set by nothing: the class says that it is only written. */
+class UpDerivedReadOnly(val sku: String, @param:JsonUnwrapped val note: UpNote) {
+    @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    val urgent: Boolean = note.text == "t"
+
+    override fun equals(other: Any?) = other is UpDerivedReadOnly && note == other.note && urgent == other.urgent
+
+    override fun hashCode() = note.hashCode()
+}
+
+@JsonIgnoreProperties(value = ["urgent"], allowGetters = true)
+class UpDerivedIgnored(val sku: String, @param:JsonUnwrapped val note: UpNote) {
+    val urgent: Boolean = note.text == "t"
+
+    override fun equals(other: Any?) = other is UpDerivedIgnored && note == other.note && urgent == other.urgent
+
+    override fun hashCode() = note.hashCode()
+}
+
+/** The same, written and set by its own name. */
+class UpDerivedWritten(val sku: String, @param:JsonUnwrapped val note: UpNote) {
+    val urgent: Boolean = note.text == "t"
+
+    override fun equals(other: Any?) = other is UpDerivedWritten && note == other.note && urgent == other.urgent
+
+    override fun hashCode() = note.hashCode()
+}
 
 // Read through a builder, whose own marks say where.
 

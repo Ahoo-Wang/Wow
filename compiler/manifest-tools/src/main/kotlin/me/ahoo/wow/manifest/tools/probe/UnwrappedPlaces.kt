@@ -76,12 +76,12 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
         if (marked.isEmpty()) return emptyMap()
         val writers = serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
             .associateBy { WrittenModelWalkHelpers.definitionOf(it, writes)?.internalName }
-        val places = Reads(deserializer)
+        val places = Reads(deserializer, reads)
         return marked.map { name ->
             // Jackson makes a property of its own of a parameter that carries the mark itself, beside the member's.
             val read = reads.filter { it.internalName == name }
             Member(name, writers[name], writtenOf(writers[name]), places.placesOf(read), read)
-        }.filter { isLost(type, it, reads) { placed() - places.own } }.associate { it.name to it.where }
+        }.filter { isLost(type, it, places) { placed() - places.own } }.associate { it.name to it.where }
     }
 
     /** What [deserializer] reads a value of [type] by: a builder's marks are those of its own methods. */
@@ -110,25 +110,20 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
         private val whereRead: String get() = when {
             read.first() != read.last() -> "${read.first()} by the constructor and ${read.last()} after it"
             // Only a reference is told of then: an empty one is written as nothing.
-            read == written && read.first() != NOWHERE -> "there as a value where it is empty"
+            read == written -> "there as a value where it is empty"
             else -> read.first()
         }
     }
 
-    private fun isLost(
-        type: JavaType,
-        member: Member,
-        reads: List<BeanPropertyDefinition>,
-        placed: () -> Set<String>,
-    ): Boolean = when {
+    private fun isLost(type: JavaType, member: Member, places: Reads, placed: () -> Set<String>): Boolean = when {
         // Nothing reads it back.
         member.read.isEmpty() -> false
-        NOWHERE in member.written -> !isGivenBy(placed, member)
+        BY_NO_MEMBER in member.written -> !isGivenBy(placed, member)
         // Jackson writes no value in its owner's place beside a type id, and says so.
         member.writer?.typeSerializer != null && UNDER_ITS_NAME !in member.written -> false
         member.written.any { it !in member.read } -> true
         member.writer?.type?.isReferenceType == true && UNDER_ITS_NAME !in member.written -> true
-        else -> member.read.any { it !in member.written } && !comesBack(type, member, reads)
+        else -> member.read.any { it !in member.written } && !comesBack(type, member, places)
     }
 
     /** Whether other members write every name [member], which nothing writes itself, reads in its owner's place. */
@@ -144,15 +139,14 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
 
     /**
      * Whether the value [member]'s constructor is not given, and its field or setter is after it, comes back in an
-     * instance of [type] the build makes, and the class holds nothing beside what is read: a field the constructor
-     * computes would be computed of the value it was given.
+     * instance of [type] the build makes, and the class holds nothing beside what the reader sets: a field the
+     * constructor computes would be computed of the value it was given.
      */
-    private fun comesBack(type: JavaType, member: Member, reads: List<BeanPropertyDefinition>): Boolean {
+    private fun comesBack(type: JavaType, member: Member, places: Reads): Boolean {
         val held = member.writer ?: return false
-        val readNames = reads.mapTo(HashSet()) { it.internalName }
         val holdsMore = generateSequence<Class<*>>(type.rawClass) { it.superclass }
             .flatMap { it.declaredFields.asSequence() }
-            .any { !Modifier.isStatic(it.modifiers) && it.name !in readNames }
+            .any { !Modifier.isStatic(it.modifiers) && it.name !in places.set }
         if (holdsMore) return false
         return attempt {
             val instance = giving(type, member.name, held)
@@ -176,7 +170,7 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
 
     /** Where a member's value is written: as Jackson writes [property], and in a command as a node writes it on. */
     private fun writtenOf(property: BeanPropertyWriter?): List<String> {
-        if (property == null) return listOf(NOWHERE)
+        if (property == null) return listOf(BY_NO_MEMBER)
         val transformer = transformerOf(property.member)?.takeIf { property.isUnwrapping }
         // One the property names is used as it is, never asked for its unwrapping form.
         val serializer = property.serializer ?: transformer?.let { names ->
@@ -192,10 +186,16 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
     }
 
     /** Where a deserializer reads its marked members: what it unwraps is none of its [own] properties any more. */
-    private inner class Reads(deserializer: BeanDeserializerBase) {
+    private inner class Reads(deserializer: BeanDeserializerBase, definitions: List<BeanPropertyDefinition>) {
         val own = deserializer.properties().asSequence().mapTo(HashSet()) { it.name }
         private val creators = deserializer.creatorProperties().asSequence()
             .filter { it.member is AnnotatedParameter }.associateBy { (it.member as AnnotatedParameter).index }
+
+        /** The members it sets, unlike one that [definitions] holds since the class writes it and does not read it. */
+        val set by lazy {
+            definitions.filter { it.name in own || placesOf(listOf(it)).isNotEmpty() }
+                .mapTo(HashSet()) { it.internalName }
+        }
 
         /** Where [member] is read: by the constructor, and by the field or the setter after it. */
         fun placesOf(member: List<BeanPropertyDefinition>): List<String> {
@@ -244,6 +244,7 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
 
         private const val UNDER_ITS_NAME = "under its name"
         private const val NOWHERE = "nowhere"
+        private const val BY_NO_MEMBER = "by no member of its name"
 
         /** The failure of the members [apart]: each place, why, and the ways out. */
         fun problem(apart: List<String>): String =
@@ -254,10 +255,12 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
                 "place: mark what reads it the same way, prefix and suffix too, and give a deserializer of its own " +
                 "its unwrapping form (unwrappingDeserializer), or give the class that holds it a reader of its own; " +
                 "instead of an Optional, hold what it refers to. In both, as a command's is whose property names a " +
-                "deserializer or a converter: name that on the value's class. Nowhere: leave the mark off, or take " +
-                "the names it reads as parameters of their own. To unwrap one that was written under its name (the " +
-                "mark with no use-site target, or @field:, and no serializer on the property), or the other way " +
-                "round, moves it in the JSON: an event already stored then needs a new @Revision with an @Upgrade, a " +
-                "state a rebuild of its snapshots."
+                "deserializer or a converter: name that on the value's class. By no member of its name: have a " +
+                "constructor take what the class writes, by the names it writes, or make a parameter that is no " +
+                "property, or a private one, a property that is written (@JsonUnwrapped val); take WRITE_ONLY off a " +
+                "state's or an event's; leave the mark off one that is ignored. To unwrap one that was written under " +
+                "its name (the mark with no use-site target, or @field:, and no serializer on the property), or the " +
+                "other way round, moves it in the JSON: an event already stored then needs a new @Revision with an " +
+                "@Upgrade, a state a rebuild of its snapshots."
     }
 }
