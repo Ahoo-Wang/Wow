@@ -55,7 +55,10 @@ const READ = [
   'type',
 ];
 
-/** Bounds within a type that TypeScript does not narrow: the server refuses what they refuse. */
+/**
+ * Bounds within a type that TypeScript does not narrow, the keys a map may
+ * have among them (`propertyNames`): the server refuses what they refuse.
+ */
 const BOUNDS = [
   'exclusiveMaximum',
   'exclusiveMinimum',
@@ -69,6 +72,7 @@ const BOUNDS = [
   'minimum',
   'multipleOf',
   'pattern',
+  'propertyNames',
   'uniqueItems',
 ];
 
