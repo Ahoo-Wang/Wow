@@ -110,10 +110,10 @@ export function drillGap(
 /**
  * The conditions a record view opens drilled groups under — the groups of
  * `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its
- * field takes it (`asTaken`); `null` over elements of elements, over an array
- * the definition does not let a condition match into, or where a field takes
- * its condition in no way: a view opened under it would be refused, so the
- * follow-up is not one to offer (#10512).
+ * field takes it. `null` over elements of elements, over an array the
+ * definition does not let a condition match into, and where a field takes its
+ * condition in no way (`asTaken`): a view opened under it would be refused, so
+ * the follow-up is not one to offer (#10512).
  */
 export function drillRecordConditions(
   config: AnalysisViewConfig,

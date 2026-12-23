@@ -832,7 +832,6 @@ export interface CrossDatasetDrillResult {
     readonly conditions: FilterLeaf[];
     // (undocumented)
     readonly matched: readonly CrossDatasetDrillMatch[];
-    // (undocumented)
     readonly unmatched: readonly string[];
 }
 
