@@ -123,7 +123,7 @@ export interface MemoryState {
  * and is refused as `UNAVAILABLE`, as `WowViewStore` refuses one its fetch
  * never sent. What `WowViewStore` refuses before it sends comes first, as
  * it does: a list cursor or a preferences revision it did not issue
- * (`INVALID`), and an id the service never serves (`NOT_FOUND`: `system:…`,
+ * (`INVALID`), and an id the service never issues (`NOT_FOUND`: `system:…`,
  * empty, `.` or `..`).
  *
  * System views come two ways (D81). One seeded with `scope: 'system'` and
