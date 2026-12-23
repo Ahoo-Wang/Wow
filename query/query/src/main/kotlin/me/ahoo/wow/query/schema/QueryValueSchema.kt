@@ -58,8 +58,8 @@ class QueryValueSchema @InternalWowApi constructor(
     removedNames: Set<String> = emptySet(),
     unqueried: Map<String, QueryValueSchema> = emptyMap(),
     /**
-     * Whether this integer may be past a `Long`, a `BigInteger` or a `ULong` (the Manifest's `format: bigint`): a
-     * storage whose index holds 64 bits serves no operation there that reads its value.
+     * Whether this integer may be past a `Long`, a `BigInteger` or a `ULong` (the Manifest's `format: bigint`, or an
+     * integer of no format): a storage whose index holds 64 bits serves no operation there that reads its value.
      */
     @property:InternalWowApi
     val bigInteger: Boolean = false,

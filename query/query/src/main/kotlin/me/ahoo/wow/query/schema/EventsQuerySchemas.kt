@@ -231,7 +231,7 @@ class EventsQuerySchemas(
                 EventFields.NAME to (
                     mapOf("type" to "string") + (name?.let { mapOf("enum" to listOf(it)) } ?: emptyMap())
                     ),
-                EventFields.REVISION to mapOf("type" to "integer"),
+                EventFields.REVISION to mapOf("type" to "integer", "format" to "int32"),
                 EventFields.BODY to (schema ?: emptyMap()),
             ),
         )

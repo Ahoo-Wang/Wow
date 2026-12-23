@@ -59,6 +59,9 @@ class ElasticsearchEventQueriesTest {
     private val type = AggregateType(ElasticsearchFixture.newContext(), "order")
     private val index = ElasticsearchFixture.names.events(type.context, type.name)
 
+    /** An `Int`, as the build writes its schema. */
+    private val int = mapOf("type" to "integer", "format" to "int32")
+
     /**
      * Two events that declare `tags` and `detail` alike in kind, and `kind` with different types; an access attribute of
      * each kind.
@@ -91,7 +94,7 @@ class ElasticsearchEventQueriesTest {
                 "type" to "object",
                 "properties" to mapOf(
                     "tags" to mapOf("type" to "array", "description" to "a", "items" to mapOf("type" to "string")),
-                    "detail" to mapOf("type" to "object", "properties" to mapOf("x" to mapOf("type" to "integer"))),
+                    "detail" to mapOf("type" to "object", "properties" to mapOf("x" to int)),
                     "kind" to mapOf("type" to "string"),
                 ),
             ),
@@ -100,7 +103,7 @@ class ElasticsearchEventQueriesTest {
                 "properties" to mapOf(
                     "tags" to mapOf("type" to "array", "description" to "b", "items" to mapOf("type" to "string")),
                     "detail" to mapOf("type" to "object", "properties" to mapOf("y" to mapOf("type" to "string"))),
-                    "kind" to mapOf("type" to "integer"),
+                    "kind" to int,
                 ),
             ),
         ),

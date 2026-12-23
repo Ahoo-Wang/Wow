@@ -73,27 +73,34 @@ class ManifestSchemaShapesTest {
     }
 
     @Test
-    fun `an integer of the bigint format should say it may be past a Long, whatever else is said of it`() {
+    fun `an integer whose format is no Long's should say it may be past one, whatever else is said of it`() {
         runTest {
             val big = mapOf("type" to "integer", "format" to "bigint")
             val schema = schema(
                 mapOf(
                     "plain" to big,
+                    // As a schema a module declares itself may write it: any integer, as the ClickHouse Sink reads it.
+                    "formatless" to mapOf("type" to "integer"),
                     "nullable" to big + ("type" to listOf("integer", "null")),
                     "money" to big + (ManifestQueryKeywords.MONEY to mapOf("currency" to "USD")),
                     "referred" to mapOf("\$ref" to "#/\$defs/Supply"),
                     "part" to mapOf("description" to "A supply.", "allOf" to listOf(mapOf("\$ref" to "#/\$defs/Supply"))),
                     "list" to mapOf("type" to "array", "items" to big),
                     "long" to mapOf("type" to "integer", "format" to "int64"),
+                    "int" to mapOf("type" to "integer", "format" to "int32"),
                     "decimal" to mapOf("type" to "number", "format" to "decimal"),
+                    "referredLong" to mapOf("type" to "integer", "\$ref" to "#/\$defs/Count"),
+                    "listed" to mapOf("type" to "integer", "enum" to listOf(1, 2)),
+                    "text" to mapOf("type" to "string"),
                 ),
-                mapOf("Supply" to big),
+                mapOf("Supply" to big, "Count" to mapOf("type" to "integer", "format" to "int64")),
             )
-            listOf("plain", "nullable", "money", "referred", "part").forEach {
+            listOf("plain", "formatless", "nullable", "money", "referred", "part").forEach {
                 schema.value("state.$it").bigInteger.assert().describedAs(it).isTrue()
             }
             schema.value("state.list").items?.bigInteger.assert().isEqualTo(true)
-            listOf("long", "decimal").forEach {
+            // Nor does one whose definition names a Long's format, or that lists its values.
+            listOf("long", "int", "decimal", "referredLong", "listed", "text").forEach {
                 schema.value("state.$it").bigInteger.assert().describedAs(it).isFalse()
             }
         }

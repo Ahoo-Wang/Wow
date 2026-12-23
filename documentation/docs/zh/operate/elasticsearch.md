@@ -108,7 +108,7 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 状态和事件 body 中的日期字符串映射为 `date`，它保留到毫秒。过滤不受影响，因为查询在每种存储上都按毫秒比较日期。排序会受影响：同一毫秒内的两个时刻视为相等，只有排序的下一个字段能区分先后。Wow 不使用能保留其余小数位的 `date_nanos`，因为它只能表示大约 1970 年到 2262 年的日期。其他日期（例如 1965 年的生日，或用 9999 年表示的无限期）会留在 `_source` 中而没有索引（`index.mapping.ignore_malformed`），过滤和排序会漏掉它们，且不报错。
 
-状态或事件 body 中可能超出 `Long` 的整数，即 `BigInteger` 和 `ULong`，只能做存在性过滤：不能按值匹配，没有范围、排序和聚合。Elasticsearch 没有哪种字段装得下所有这样的整数。索引把它映射为 `long`，超出的值像上面的日期那样留在 `_source` 中而没有索引，按这个字段查询会漏掉它的记录，且不报错。描述符不列出这个字段的其他算子，用到它们的查询会被拒绝（`unsupported-capability`）。请在聚合自己的存储上查询它，或者把它存成 `Long` 或 `String`。
+状态或事件 body 中可能超出 `Long` 的整数，即 `BigInteger`、`ULong` 和 schema 没写 `format` 的整数，只能做存在性过滤：不能按值匹配，没有范围、排序和聚合。Elasticsearch 没有哪种字段装得下所有这样的整数。索引把它映射为 `long`，超出的值像上面的日期那样留在 `_source` 中而没有索引，按这个字段查询会漏掉它的记录，且不报错。描述符不列出这个字段的其他算子，用到它们的查询会被拒绝（`unsupported-capability`）。请在聚合自己的存储上查询它，或者把它存成 `Long` 或 `String`。
 
 ### 读到自己的写入 {#reading-your-own-write}
 
