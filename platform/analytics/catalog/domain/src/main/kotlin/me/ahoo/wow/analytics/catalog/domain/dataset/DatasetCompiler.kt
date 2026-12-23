@@ -77,6 +77,12 @@ object DatasetCompiler {
     private fun readable(part: String): String = part.lowercase().replace(UNSAFE, "_")
 
     /**
+     * Whether a view's [column] is one of its hidden access columns, which a query node tests its policies on: no field
+     * of a dataset, whose names never start as theirs do, and so of any type.
+     */
+    fun isHiddenAccess(column: String): Boolean = column.startsWith(DatasetBinder.HIDDEN_ACCESS_PREFIX)
+
+    /**
      * [version] of the dataset [name] of [context] from [definition], checked against the catalog's [sources] as they
      * are now ([DatasetBinder]), its view in [database]; with [approvedOnly], only of sources an approver approved.
      */
@@ -153,7 +159,7 @@ object DatasetCompiler {
         val accessByAlias = accessSources.associateBy { it.alias }
         val rollupsByAlias = dataset.rollupsByAlias
         val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
-        val hiddenAccess = hiddenAccessColumnsOf(accessSources)
+        val hiddenAccess = hiddenAccessColumnsOf(accessSources, rollupsByAlias.keys)
         val emittedUnnests = HashSet<String>()
         fun StringBuilder.appendUnnestsFor(parentAlias: String) {
             dataset.unnests.filter { it.parentAlias == parentAlias && emittedUnnests.add(it.alias) }.forEach { unnest ->
@@ -325,19 +331,22 @@ object DatasetCompiler {
         }
     }
 
-    /** Hidden `__access_<a>__raw` and `__access_<a>_<attr>` projections appended to the compiled view `SELECT`. */
-    private fun hiddenAccessColumnsOf(accessSources: List<PublishedDatasetAccessSource>): List<String> =
-        accessSources.flatMap { source ->
-            val raw = source.rawAccessColumn ?: return@flatMap emptyList()
-            val prefix = source.accessColumnPrefix ?: return@flatMap emptyList()
-            val alias = quote(source.alias)
-            buildList {
-                add("$alias.${quote("access")} AS ${quote(raw)}")
-                source.attributes.forEach { attr ->
-                    add("$alias.${quote("access_${attr.name}")} AS ${quote("$prefix${attr.name}")}")
-                }
-            }
+    /**
+     * Hidden projections appended to the compiled view `SELECT`: `__access_<a>__raw` and `__access_<a>_<attr>` of a
+     * source, and the one `__access_<a>__records` of a rollup among [rollups], which holds them of each row it adds up.
+     */
+    private fun hiddenAccessColumnsOf(
+        accessSources: List<PublishedDatasetAccessSource>,
+        rollups: Set<String>,
+    ): List<String> = accessSources.flatMap { source ->
+        val hidden = DatasetCompilerSql.accessColumns(source)
+        val columns = if (hidden.isNotEmpty() && source.alias in rollups) {
+            DatasetCompilerSql.recordsColumn(source.alias).let { mapOf(it to it) }
+        } else {
+            hidden
         }
+        columns.map { (column, name) -> "${quote(source.alias)}.${quote(column)} AS ${quote(name)}" }
+    }
 
     /**
      * The columns the dataset reads of each source, by its alias: the scope's, the columns', the filters', the join
@@ -358,14 +367,7 @@ object DatasetCompiler {
             dataset.rollups.flatMap { it.allRefs() }
         val byAlias = expandedRefs.filter { it.alias !in rollupsByAlias || it in dataset.rollups.flatMap { r -> r.allRefs() } }
             .groupBy({ it.alias }, { it.column })
-        val accessByAlias = accessSources.associate { source ->
-            val cols = if (source.rawAccessColumn == null) {
-                emptyList()
-            } else {
-                listOf("access") + source.attributes.map { "access_${it.name}" }
-            }
-            source.alias to cols
-        }
+        val accessByAlias = accessSources.associate { it.alias to DatasetCompilerSql.accessColumns(it).keys }
         return dataset.sources.associate { source ->
             val names = byAlias[source.alias].orEmpty().toSet() + accessByAlias[source.alias].orEmpty()
             source.alias to source.state.columns.map { it.name }.filter { it in names }

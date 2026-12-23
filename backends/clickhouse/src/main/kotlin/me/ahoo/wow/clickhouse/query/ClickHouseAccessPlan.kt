@@ -17,7 +17,9 @@ import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
@@ -38,6 +40,8 @@ import me.ahoo.wow.query.dataset.SqlAccessDialect
  *   wraps every column depending on the masked alias in `if(_wow_g_i, col, NULL)` (or `emptyArrayString()` for
  *   arrays), and evaluates the caller's `WHERE`, `GROUP BY`, `ORDER BY`, and aggregation metrics over the masked
  *   projection so unauthorized right-side values behave indistinguishably from `NULL` (blocking probing).
+ * - A source the view rolls up has the access records of every row a group adds up in one column ([GroupAccess]): the
+ *   same rules apply, its predicate holding only where it holds of each of them.
  */
 internal class ClickHouseAccessPlan(
     val fromSource: String,
@@ -148,17 +152,16 @@ internal class ClickHouseAccessPlan(
             withGuards: MutableList<Pair<String, String>>,
             guardRefsByAlias: MutableMap<String, String>,
         ) {
-            val (rawName, prefix, rawNullable) = resolveSourceColumns(source, table)
-            val quotedRaw = quoteIdentifier(rawName)
+            val access = hiddenAccessOf(source, table)
             val compiledPredicate = when (predicate) {
                 MatchAllFilter, MatchNoneFilter -> null
-                else -> AccessPredicates(parameters, table, prefix, rawName).compile(predicate)
+                else -> access.compile(predicate, parameters)
             }
             if (DatasetAccessSql.isMaskSource(source)) {
                 DatasetAccessSql.maskGuardOf(
                     predicate,
-                    rawNullable,
-                    quotedRaw,
+                    access.rawNullable,
+                    access.raw,
                     compiledPredicate,
                     SqlAccessDialect.CLICKHOUSE,
                 )?.let { expr ->
@@ -171,24 +174,26 @@ internal class ClickHouseAccessPlan(
             rowConditions += DatasetAccessSql.rowConditionOf(
                 source,
                 predicate,
-                rawNullable,
-                quotedRaw,
+                access.rawNullable,
+                access.raw,
                 compiledPredicate,
                 SqlAccessDialect.CLICKHOUSE,
             )
         }
 
-        private fun resolveSourceColumns(
-            source: QueryDatasetAccessSource,
-            table: ClickHouseTable,
-        ): Triple<String, String, Boolean> {
-            val rawName = source.rawAccessColumn
+        /**
+         * How [table] holds the access of [source]: a row's own, in columns of the names it gives, or that of each row a
+         * rollup's group adds up. A view that holds neither is refused, whatever the predicate.
+         */
+        private fun hiddenAccessOf(source: QueryDatasetAccessSource, table: ClickHouseTable): HiddenAccess {
+            val raw = source.rawAccessColumn
             val prefix = source.accessColumnPrefix
-            val rawColumn = rawName?.let { table.columns[it] }
-            if (rawName == null || prefix == null || rawColumn == null) {
-                throw DatasetAccessSql.missingAccessColumn(table.qualifiedName, source.alias, rawName ?: "raw/prefix")
+            if (raw == null || prefix == null) {
+                throw DatasetAccessSql.missingAccessColumn(table.qualifiedName, source.alias, raw ?: "raw/prefix")
             }
-            return Triple(rawName, prefix, rawColumn.nullable)
+            return table.columns[raw]?.let { RowAccess(table, prefix, it) }
+                ?: GroupAccess.of(table, prefix)
+                ?: throw DatasetAccessSql.missingAccessColumn(table.qualifiedName, source.alias, raw)
         }
 
         private fun maskedTable(
@@ -216,6 +221,85 @@ internal class ClickHouseAccessPlan(
                 table.engineFull,
                 table.localEngine
             )
+        }
+    }
+}
+
+/** The access of a governed source in a row of a dataset's view, as [DatasetAccessSql] composes it. */
+private interface HiddenAccess {
+    /** `NULL` where a left join matched nothing, `''` where the source recorded no access, and another text otherwise. */
+    val raw: String
+
+    /** Whether [raw] can be `NULL`. */
+    val rawNullable: Boolean
+
+    /** Whether [predicate], one that neither grants nor denies every row, holds of the access. */
+    fun compile(predicate: FilterExpression, parameters: SqlParameters): String
+}
+
+/** The access record of the one row a source brings in, in columns of the view: the raw text and each attribute. */
+private class RowAccess(
+    private val table: ClickHouseTable,
+    private val prefix: String,
+    private val column: TypedColumn,
+) : HiddenAccess {
+    override val raw: String = quoteIdentifier(column.name)
+    override val rawNullable: Boolean = column.nullable
+
+    override fun compile(predicate: FilterExpression, parameters: SqlParameters): String =
+        AccessPredicates(parameters, table, prefix, column.name).compile(predicate)
+}
+
+/**
+ * The access records of the rows a group of a rolled-up source adds up, in the view's one column `<prefix>_records`: an
+ * array of tuples, whose parts are the source's own access columns (`access`, `access_<name>`). What the group comes
+ * to is a value of all of its rows, so a predicate holds where it holds of every record, each tested as a whole:
+ * attribute by attribute, over all of them, one record's department would vouch for another's region. A record of no
+ * access makes [raw] empty. The array is empty, never `NULL`, where a left join matched nothing, and [raw] is `NULL`.
+ */
+private class GroupAccess(
+    table: ClickHouseTable,
+    private val prefix: String,
+    column: String,
+    private val parts: List<ClickHouseColumn>,
+) : HiddenAccess {
+    private val records = quoteIdentifier(column)
+
+    /** One record as a table's one row; no field of a dataset has its columns' names, so a test of it reads no other. */
+    private val record = ClickHouseTable(
+        table.database,
+        table.name,
+        table.engine,
+        parts.map { ClickHouseColumn(prefix + it.name, it.type) },
+    )
+
+    override val raw: String = "if(empty($records), NULL, if(has(${valuesOf(RAW)}, ''), '', '1'))"
+    override val rawNullable: Boolean = true
+
+    override fun compile(predicate: FilterExpression, parameters: SqlParameters): String {
+        val holds = AccessPredicates(parameters, record, prefix + AccessColumns.PREFIX, prefix + RAW).compile(predicate)
+        val names = record.columns.keys.joinToString(", ") { quoteIdentifier(it) }
+        // A comparison with a NULL holds of no record.
+        return "arrayAll(($names) -> ifNull($holds, 0), ${parts.joinToString(", ") { valuesOf(it.name) }})"
+    }
+
+    /** The values of [part] in all of the records, in their order. */
+    private fun valuesOf(part: String): String = "tupleElement($records, ${ClickHouseSql.literal(part)})"
+
+    companion object {
+        private const val RAW = "access"
+        private const val RECORDS = "_records"
+        private const val ARRAY = "Array(Tuple("
+        private const val END = "))"
+
+        /** The records [table] holds under [prefix]; null when it has none, or a column of that name and another type. */
+        fun of(table: ClickHouseTable, prefix: String): GroupAccess? {
+            val column = table.columns[prefix + RECORDS]?.takeIf { it.type.startsWith(ARRAY) && it.type.endsWith(END) }
+                ?: return null
+            // No type of an access column (`Nullable(String)`, `Array(Int64)`) holds a comma.
+            val parts = column.type.removePrefix(ARRAY).removeSuffix(END).split(", ")
+                .map { ClickHouseColumn(it.substringBefore(' '), it.substringAfter(' ')) }
+            return GroupAccess(table, prefix, column.name, parts).takeIf { parts.any { part -> part.name == RAW } }
         }
     }
 }

@@ -25,6 +25,7 @@ import {
   rememberRequestId,
   WowProblemError,
 } from './problem.js';
+import type { RefusedResult } from './wire.js';
 
 /**
  * The grace past a command's wait before its answer is given up on, as the
@@ -121,11 +122,13 @@ export class AnswerBound {
  * @param detail - Why the outcome is unknown
  * @param requestId - The `Wow-Request-Id` the command was sent with
  * @param cause - What the answer failed with, when it failed
+ * @param result - The answered result, when there is one
  */
 export function unknownOutcome(
   detail: string,
   requestId: string,
   cause?: unknown,
+  result?: RefusedResult,
 ): WowProblemError {
   const code = FrameworkErrorCodes.COMMAND_UNKNOWN;
   const error = new WowProblemError(
@@ -134,6 +137,7 @@ export function unknownOutcome(
       ...RAISED_PROBLEMS[code],
       code,
       detail,
+      ...(result === undefined ? {} : { result }),
     },
     cause === undefined ? {} : { cause },
   );

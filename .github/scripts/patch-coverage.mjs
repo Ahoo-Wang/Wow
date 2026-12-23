@@ -155,25 +155,27 @@ function parseDiffPath(header) {
   return path.startsWith('b/') ? path.slice(2) : path;
 }
 
-/** The lines a unified diff (`-U0`) adds or changes, by the new file's path. */
+/**
+ * The lines a unified diff (`-U0`) adds or changes, by the new file's path. A hunk says how many lines it adds:
+ * until they are read, `+++ ` begins a source line (`++ …`), not the next file's header (#9984).
+ */
 export function changedLines(diff) {
   const changed = new Map();
   let file = null;
   let line = 0;
+  let left = 0;
   for (const text of diff.split('\n')) {
-    if (text.startsWith('+++ ')) {
-      file = parseDiffPath(text);
-      continue;
-    }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
-    if (hunk) {
-      line = Number(hunk[1]);
-      continue;
-    }
-    if (!file || text.startsWith('---')) continue;
-    if (text.startsWith('+')) {
+    if (left > 0 && text.startsWith('+')) {
       if (!changed.has(file)) changed.set(file, new Set());
       changed.get(file).add(line++);
+      left--;
+      continue;
+    }
+    if (text.startsWith('+++ ')) file = parseDiffPath(text);
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    if (hunk) {
+      line = Number(hunk[1]);
+      left = Number(hunk[2] ?? 1);
     }
   }
   return changed;

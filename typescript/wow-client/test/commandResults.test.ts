@@ -246,16 +246,17 @@ describe('CommandClient', () => {
     expect((failed as WowProblemError).result?.status).toBe('failed');
     stubFetch(() => jsonResponse(result('paused-by-a-newer-service')));
     const newer = await commands
-      .wait({ command: 'c.a.X' })
+      .wait({ command: 'c.a.X', requestId: 'r1' })
       .catch((e: unknown) => e);
     expect(newer).toBeInstanceOf(WowProblemError);
-    expect((newer as WowProblemError).code).toBe(
-      FrameworkErrorCodes.COMMAND_FAILED,
-    );
-    expect((newer as WowProblemError).retry).toBe('none');
-    expect((newer as WowProblemError).result?.status).toBe(
-      'paused-by-a-newer-service',
-    );
+    // It may have committed: said to have failed, it would be sent as a new one (#10379).
+    expect(newer).toMatchObject({
+      status: 503,
+      code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+      retry: 'same-request',
+      result: { status: 'paused-by-a-newer-service' },
+    });
+    expect(requestIdOf(newer)).toBe('r1');
   });
 
   it('types what send and wait answer as a result that succeeded, and a rejection as one that may name no id', () => {

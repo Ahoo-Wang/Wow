@@ -82,20 +82,11 @@ internal object DatasetCompilerSql {
             approvals = emptyList(),
         )
         val groupExprs = rollup.groupBy.map { exprSql(it.ref, innerDataset) }
-        val accessCols = if (access?.rawAccessColumn != null) {
-            listOf("access") + access.attributes.map { "access_${it.name}" }
-        } else {
-            emptyList()
-        }
-        val aliasQ = DatasetCompiler.quote(rollup.alias)
-        val accessSelects = accessCols.map { "$aliasQ.${DatasetCompiler.quote(it)} AS ${DatasetCompiler.quote(it)}" }
-        val accessGroupBy = accessCols.map { "$aliasQ.${DatasetCompiler.quote(it)}" }
         val projections = rollup.groupBy.map { "${exprSql(it.ref, innerDataset)} AS ${DatasetCompiler.quote(it.name)}" } +
             rollup.metrics.map { metric ->
                 "${rollupAggregate(metric, innerDataset, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
             } +
-            accessSelects
-        val allGroupBy = groupExprs + accessGroupBy
+            listOfNotNull(accessRecords(rollup, access))
         return buildString {
             append("(SELECT ")
             append(projections.joinToString(", "))
@@ -103,9 +94,41 @@ internal object DatasetCompilerSql {
             if (rollup.filters.isNotEmpty()) {
                 append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, innerDataset)})" })
             }
-            append(" GROUP BY ").append(allGroupBy.joinToString(", "))
-            append(") AS $aliasQ")
+            append(" GROUP BY ").append(groupExprs.joinToString(", "))
+            append(") AS ${DatasetCompiler.quote(rollup.alias)}")
         }
+    }
+
+    /**
+     * The source columns that hold [access]'s record of one row, the raw text and each attribute, by the name the view
+     * hides each under; none of a source read without its policy.
+     */
+    fun accessColumns(access: PublishedDatasetAccessSource?): Map<String, String> {
+        val raw = access?.rawAccessColumn ?: return emptyMap()
+        return mapOf("access" to raw) +
+            access.attributes.associate { "access_${it.name}" to "${access.accessColumnPrefix}${it.name}" }
+    }
+
+    /** The hidden column of a view that holds the access records of the rows a group of the rollup [alias] adds up. */
+    fun recordsColumn(alias: String): String = "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${alias}__records"
+
+    /**
+     * The access records of the rows a group of [rollup] adds up, each distinct one once: an array of tuples, whose
+     * parts are the source's own access columns. The rollup is grouped by its declared keys alone, so the join pairs a
+     * row with one group however many records its rows have, and with an empty array, never a null one, when with none.
+     *
+     * A node tells this form by the column's name and type. One of a version that knows only a row's own columns looks
+     * the raw one up before it reads anything, finds none, and refuses the query.
+     */
+    private fun accessRecords(rollup: BoundRollup, access: PublishedDatasetAccessSource?): String? {
+        val columns = accessColumns(access).keys.ifEmpty { return null }
+        val types = rollup.source.state.columns.associate { it.name to it.type }
+        val alias = DatasetCompiler.quote(rollup.alias)
+        val values = columns.joinToString(", ") { "$alias.${DatasetCompiler.quote(it)}" }
+        // The parts keep the columns' names: a server set to name the tuple itself does so too, and casts it by name.
+        val parts = columns.joinToString(", ") { "${DatasetCompiler.quote(it)} ${types.getValue(it)}" }
+        return "CAST(groupUniqArray(tuple($values)), ${DatasetCompiler.literal("Array(Tuple($parts))")}) AS " +
+            DatasetCompiler.quote(recordsColumn(rollup.alias))
     }
 
     private fun rollupAggregate(
