@@ -82,8 +82,7 @@ internal fun isTold(schema: Any?, defs: Map<String, Any?>): Boolean = isReadOnly
 private class Lost(val at: String, private val fate: String, val place: ReadPlace? = null, val name: String = "") {
     /** The refusal of records stored at [revision], with the line to copy for every name of [all] its class lost. */
     fun text(revision: Int, all: List<Lost>): String {
-        val revised = "$fate. Records stored at revision $revision would lose it without a word. Raise the event's " +
-            "@Revision, with its @Upgrade from revision $revision"
+        val revised = "$fate. Raise the event's @Revision, with its @Upgrade from revision $revision"
         if (place == null) return revised
         val takenOver = "@JsonAlias(\"$name\") on the property that takes the value over, or "
         val givenUp = place.givingUp(all.filter { it.place?.type == place.type }.map { it.name })
@@ -194,7 +193,8 @@ private class EventReading(schema: String, private val comparator: SchemaCompati
         key.length > above.length && key.startsWith(above) && key[above.length] in ".[{"
 
     private companion object {
-        const val LEFT_OUT = "and Wow's JSON leaves out a name the class does not have"
+        const val LEFT_OUT = "and Wow's JSON leaves out a name the class does not have, so every state replayed from " +
+            "the log loses the value without a word"
         const val CLOSED = "no value accepted any more: the object held names beside its class's properties, which no " +
             "schema tells, $LEFT_OUT"
         const val UNTOLD = "no type id tells this alternative, each one there now lacks a field it held, $LEFT_OUT"
