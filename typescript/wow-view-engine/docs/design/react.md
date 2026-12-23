@@ -141,6 +141,7 @@ useRecordKanban(runtime): RecordKanbanController
 看板视图（D83）那一半，与 `useRecordTable` 并排用：卡片、行、状态、详情与行动作照旧读表格控制器，这里只有栏。分开是因为表格控制器是宿主可以手写的形状（`RecordTable` 收它），给它加必填成员就是破坏；看板视图是新的，它的控制器也是新的。
 
 - `lanes`——跑过的那份结果的栏（`RecordLaneView`：`id`、`value`、`label`、`tone`、`rows`、`total`、`hasNext`、`summaries`）；结果不是看板视图时为空数组。`rows` 是这一栏的行，按 `table.rows` 里的同一批对象，所以勾选、详情、行动作认的是同一行；
+- `folded`——那份结果有没有栏收起（它带着 `runtime.kanban.lanes-folded`）；读结果，不读草稿，按了布局切换还没跑时说的仍是屏上那一份；
 - `loadingLane`——正在「加载更多」的那一栏的 id，没有为 `null`：`loadLane` 记下它，结果换了或查询不再是安静的那一次就清掉，所以栏底的按钮只在这一栏上转；
 - `loadLane(id)`——交给 `runtime.loadLane`；
 - `spec`／`setKanban(patch)`——草稿里看板视图那一半与改它的命令，一次 `edit` 加至多一次 `apply`，跑不跑与 `setCard` 同一条规矩（`pendingBesides`）；

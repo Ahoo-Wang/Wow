@@ -5541,6 +5541,7 @@ export function RecordKanban(input: RecordKanbanProps): React_2.JSX.Element | nu
 
 // @public
 interface RecordKanbanController {
+    folded: boolean;
     laneFields: readonly FieldDefinition[];
     laneOptions: readonly FieldOption[];
     lanes: readonly RecordLaneView[];

@@ -27,6 +27,7 @@ import {
 } from '../record/index.js';
 import type { RecordViewRuntime, ViewResult } from '../runtime/index.js';
 import { pendingBesides } from '../runtime/pending.js';
+import { resultIssues } from '../runtime/source.js';
 import { useViewRuntime } from './useViewRuntime.js';
 
 /**
@@ -37,6 +38,11 @@ import { useViewRuntime } from './useViewRuntime.js';
 export interface RecordKanbanController {
   /** The lanes of the result on screen; empty when it is no kanban's. */
   lanes: readonly RecordLaneView[];
+  /**
+   * Whether that result left lanes out, folded away: their records were not
+   * asked for, so an empty result is empty of the lanes shown alone.
+   */
+  folded: boolean;
   /** The lane whose next page is on its way, or `null`. */
   loadingLane: string | null;
   /** Asks for one lane's next page (`RecordViewRuntime.loadLane`). */
@@ -130,6 +136,9 @@ export function useRecordKanban(
 
   return {
     lanes,
+    folded: resultIssues(data).some(
+      found => found.code === 'runtime.kanban.lanes-folded',
+    ),
     loadingLane,
     loadLane,
     spec,

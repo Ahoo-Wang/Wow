@@ -11,14 +11,10 @@
  * limitations under the License.
  */
 
-import type {
-  RecordKanbanController,
-  RecordTableController,
-} from '../../react/index.js';
+import type { RecordTableController } from '../../react/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { useCallback, useEffect, useRef } from 'react';
 import { useAnnouncer, type OwnAnnouncer } from '../kit/Announcer.js';
-import { hasFolded } from './RecordKanban.js';
 import { resultCount } from './resultCount.js';
 
 /**
@@ -91,16 +87,12 @@ export function querySentence(
  */
 export function useQueryAnnouncement(
   table: RecordTableController,
-  kanban: RecordKanbanController,
   messages: MessageFormatters,
-  /** The host's own title of an empty result. */
+  /** What the empty result is titled on screen, when the host titles it. */
   emptyTitle?: string,
 ): Pick<OwnAnnouncer, 'region' | 'say'> & { lead(sentence: string): void } {
   const { region, say, clear } = useAnnouncer('record-announcement');
-  // As the screen titles it: a kanban with lanes folded leaves the host's out.
-  const title =
-    table.layout === 'kanban' && hasFolded(kanban) ? undefined : emptyTitle;
-  const sentence = querySentence(table, messages, title);
+  const sentence = querySentence(table, messages, emptyTitle);
   const said = useRef<string | null>(null);
   const held = useRef<string | null>(null);
   const loading = table.status === 'loading';

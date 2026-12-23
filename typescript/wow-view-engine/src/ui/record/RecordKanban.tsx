@@ -22,7 +22,7 @@ import { Button } from '../components/button.js';
 import { Skeleton } from '../components/skeleton.js';
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { EmptyResult } from './EmptyResult.js';
+import { EmptyResult, emptyWords } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { useOpenRows } from './openRows.js';
 import { RecordCard } from './RecordCard.js';
@@ -125,13 +125,12 @@ export function RecordKanban({
       />
     );
   if (table.status === 'success' && table.rows.length === 0) {
-    const folded = hasFolded(kanban);
+    const words = { emptyTitle, emptyDescription };
+    const empty = emptyWords(kanban, words, messages);
     return (
       <EmptyResult
-        title={folded ? undefined : emptyTitle}
-        description={
-          folded ? messages.label('label.kanban.empty-shown') : emptyDescription
-        }
+        title={empty.emptyTitle}
+        description={empty.emptyDescription}
         wayOut={emptyWayOut}
         onAction={onEmptyAction}
       />
@@ -445,15 +444,6 @@ function LaneSummaries({ row }: { row: SummaryRow }) {
       ))}
     </dl>
   );
-}
-
-/**
- * Whether the lane field has an option the result has no lane for: an empty
- * result is then empty of the lanes shown alone, whatever the host calls it.
- */
-export function hasFolded(kanban: RecordKanbanController): boolean {
-  const asked = new Set<unknown>(kanban.lanes.map(lane => lane.value));
-  return kanban.laneOptions.some(option => !asked.has(option.value));
 }
 
 /** The lanes the draft shows, in order: its lane field's options, less the folded. */

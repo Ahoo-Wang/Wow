@@ -50,6 +50,8 @@ import {
   manyStagesDefinition,
   manyStagesKanban,
 } from './fixtures/kanban.js';
+import { settle } from './fixtures/ui.js';
+import { addConditions, editorToggle } from './fixtures/workbench.js';
 import { AggregationFunction, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
 afterEach(cleanup);
@@ -317,6 +319,11 @@ describe('an empty kanban with lanes folded away', () => {
   const announced = () =>
     document.querySelector('[data-slot="record-announcement"]')?.textContent;
   const SAID = 'The lanes shown hold no records.';
+  // About all the records, as is the title when it is read out.
+  const words = {
+    emptyTitle: 'No deals match',
+    emptyDescription: 'Nobody is buying.',
+  };
 
   it('says so of the lanes shown in the workbench, and keeps the way out', async () => {
     open(filtered, folded, undefined, manyStagesDefinition());
@@ -326,12 +333,7 @@ describe('an empty kanban with lanes folded away', () => {
     ).toBeTruthy();
   });
 
-  // The host's words are about all the records, as is what is read out.
   it("leaves the host's words out, on the screen and read aloud", async () => {
-    const words = {
-      emptyTitle: 'No deals match',
-      emptyDescription: 'Nobody is buying.',
-    };
     open(filtered, folded, words, manyStagesDefinition());
     expect(await description()).toBe(SAID);
     expect(title()).toBe('Nothing to show');
@@ -343,6 +345,47 @@ describe('an empty kanban with lanes folded away', () => {
     expect(await description()).toBe('Nobody is buying.');
     expect(title()).toBe('No deals match');
     await waitFor(() => expect(announced()).toBe('No deals match'));
+  });
+
+  // A layout pressed while a condition waits for Apply asks nothing: the
+  // answer on screen is still the one before the press.
+  it.each<[string, string, () => unknown, string[]]>([
+    [
+      "keeps the host's words over a table's answer",
+      'Kanban',
+      () =>
+        open(
+          {
+            ...dealsKanban,
+            config: kanbanConfig({ layout: 'table', kanban: undefined }),
+          },
+          [],
+          words,
+        ),
+      [words.emptyTitle, words.emptyDescription, words.emptyTitle],
+    ],
+    [
+      "leaves them out over a folded kanban's answer",
+      'Table',
+      () => open(filtered, folded, words, manyStagesDefinition()),
+      ['Nothing to show', SAID, 'Nothing to show'],
+    ],
+  ])('%s, %s pressed and not run', async (_name, press, opened, said) => {
+    opened();
+    await description();
+    fireEvent.click(editorToggle());
+    await addConditions(['Amount']);
+    fireEvent.change(await screen.findByLabelText('Amount value'), {
+      target: { value: '10' },
+    });
+
+    const layout = screen.getByRole('button', { name: press });
+    fireEvent.click(layout);
+    await settle();
+
+    expect(layout.getAttribute('aria-pressed')).toBe('true');
+    expect(editorToggle().textContent).toContain('not applied');
+    expect([title(), await description(), announced()]).toEqual(said);
   });
 
   it('says so in an embedded view', async () => {

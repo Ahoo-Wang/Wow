@@ -38,6 +38,7 @@ import { useExportOffer, type ExportedFile } from '../record/exportOffer.js';
 import { useQueryAnnouncement } from '../record/queryAnnouncement.js';
 import { FilterPanel } from '../filter/FilterPanel.js';
 import { FilterModes } from '../filter/FilterModes.js';
+import { emptyWords } from '../record/EmptyResult.js';
 import { RecordCards } from '../record/RecordCards.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { RecordKanban } from '../record/RecordKanban.js';
@@ -247,6 +248,9 @@ export function RecordParts({
     onOpenChange: detailOptions?.onOpenChange,
   });
 
+  // Chosen once, for whichever layout draws it and for what is read out.
+  const empty = emptyWords(kanban, { emptyTitle, emptyDescription }, messages);
+
   // The one live region of this surface, and the queries it reads back.
   //
   // It lives with the result rather than in the shell: the result is what a
@@ -255,7 +259,7 @@ export function RecordParts({
   // the column settings and the sort editor each carry one of their own, but
   // only while their popover is open, and neither is on screen at the same
   // time as a drag of the other.
-  const voice = useQueryAnnouncement(table, kanban, messages, emptyTitle);
+  const voice = useQueryAnnouncement(table, messages, empty.emptyTitle);
 
   const fields = record?.fields ?? [];
   // The record the detail holds, which the page may not: its actions are
@@ -476,8 +480,7 @@ export function RecordParts({
             stale={stale}
             kanban={kanban}
             renderCell={renderCell}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
@@ -490,8 +493,7 @@ export function RecordParts({
             stale={stale}
             renderCell={renderCell}
             selectable={selectable}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
@@ -503,8 +505,7 @@ export function RecordParts({
             stale={stale}
             renderCell={renderCell}
             selectable={selectable}
-            emptyTitle={emptyTitle}
-            emptyDescription={emptyDescription}
+            {...empty}
             rowActions={surface.row}
             onOpen={detail.open}
             emptyWayOut={wayOut}
