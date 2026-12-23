@@ -462,6 +462,20 @@ describe('a custom destination (D22 I)', () => {
     });
   });
 
+  it('goes nowhere from a group no condition can say: the records without a date', async () => {
+    const { runtime } = await harness(
+      board(
+        view('trend', 'by-day', {
+          click: { kind: 'view', instanceId: 'list' },
+        }),
+      ),
+    );
+    expect(await runtime.destination('trend', { createdAt: null })).toBeNull();
+    expect(
+      await runtime.destination('trend', { createdAt: DAY }),
+    ).toHaveProperty('to.kind', 'view');
+  });
+
   it('refuses a view that is gone, or a dashboard, and says why', async () => {
     const gone = await harness(
       board(
