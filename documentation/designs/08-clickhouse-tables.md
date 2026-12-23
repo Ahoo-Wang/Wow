@@ -24,7 +24,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 一次插入就填好历史、当前状态与事件三张表，重试带同一个去重令牌，三张都不重复。Sink 分别写的话，写成一张、断在下一张，就对不上。基表每次提交存一份完整状态，所以也查得到任一版本的状态；`publishState = false` 的聚合也存，那只管发给别的上下文什么，不存的话，由状态算出的列会读成 0、`false` 与空文本。代价是占空间：可以按聚合设 `history.ttl`，或用 `history.enabled: false` 只留当前状态，那时没有基表与事件表，直接写状态表。
 
 - 没取：Sink 分别写状态表与事件表，要插入两次，也没有历史状态
-- 守住：`ClickHouseSinkIntegrationTest` `ClickHouseSinkSchemaTest`
+- 守住：`ClickHouseSinkIntegrationTest` `ClickHouseSinkSchemaTest` `ClickHouseSinkStateTest`
 - 来历：D164，改 D142
 
 ### 带类型的列在插入时算好，不在视图里现算
