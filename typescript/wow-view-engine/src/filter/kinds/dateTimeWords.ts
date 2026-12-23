@@ -26,10 +26,12 @@ import {
 import type { FilterSummaryValue } from '../describe.js';
 import {
   anchorWall,
+  DATE_ONLY,
   isValidTimeZone,
   periodOf,
   resolveDateTimeBound,
   wallIn,
+  type RangeEdge,
 } from '../time.js';
 import type {
   AbsoluteDateTimeValue,
@@ -49,12 +51,12 @@ export function describeWindow(value: DateTimeFilterValue): DescribedValue {
       // range with a hole in it.
       return value.to === undefined
         ? {
-            text: `from ${value.from}`,
+            text: `from ${edgeWords(value, 'start')}`,
             operator: FilterOperators.GTE,
             value: { kind: 'text', value: value.from, ...ownZone(value) },
           }
         : {
-            text: `${value.from} ~ ${value.to}`,
+            text: edgeWords(value, 'start', 'end'),
             value: rangeParts(value.from, value.to, ownZone(value)),
           };
     case 'relative':
@@ -82,6 +84,49 @@ function ownZone({ timeZone }: AbsoluteDateTimeValue): { timeZone?: string } {
   return timeZone !== undefined && isValidTimeZone(timeZone)
     ? { timeZone }
     : {};
+}
+
+/**
+ * The edges of an absolute value in English. Where the condition names its
+ * zone, that is said, and each edge is the moment the query compares with, on
+ * that zone's clock: of a range pressed in a chart one end may be typed since
+ * and the other still the `…Z` it was, and as stored 「10:00 ~ 03:59Z」 ends
+ * before it begins. The offset tells apart the two readings of an hour that a
+ * clock set back runs through twice. Whole days are said as days.
+ */
+function edgeWords(
+  value: AbsoluteDateTimeValue,
+  ...edges: readonly RangeEdge[]
+): string {
+  const { timeZone } = ownZone(value);
+  const stored = edges.map(edge => storedEdge(value, edge));
+  if (timeZone === undefined) return stored.join(' ~ ');
+  const said = stored.every(text => DATE_ONLY.test(text))
+    ? stored
+    : edges.map(edge =>
+        onClock(
+          resolveDateTimeBound(value, new Date(0), timeZone, edge),
+          timeZone,
+        ),
+      );
+  return `${said.join(' ~ ')} (${timeZone})`;
+}
+
+/** The bound as stored: the one date for either edge, when it has only one. */
+function storedEdge(value: AbsoluteDateTimeValue, edge: RangeEdge): string {
+  return edge === 'start' ? value.from : (value.to ?? value.from);
+}
+
+/** An instant on a zone's clock, `2026-09-01T11:59:59.999+08:00`. */
+function onClock(instant: string, timeZone: string): string {
+  const ms = Date.parse(instant);
+  // Text that names no moment is the validator's to report.
+  if (Number.isNaN(ms)) return instant;
+  const wall = wallIn(ms, timeZone);
+  const offset = wall.valueOf() - ms;
+  const clock = wall.toISOString().replace(/(?:(?::00)?\.000)?Z$/, '');
+  const ahead = new Date(Math.abs(offset)).toISOString().slice(11, 16);
+  return `${clock}${offset < 0 ? '-' : '+'}${ahead}`;
 }
 
 /**
@@ -204,14 +249,15 @@ export function describeBound(
   switch (value.type) {
     case 'absolute': {
       // The bound the operator asks for: a range's lower edge for `GTE`, its
-      // upper one for `LTE`, and the one date either way when it has only one.
-      const edge =
-        operator === FilterOperators.GTE
-          ? value.from
-          : (value.to ?? value.from);
+      // upper one for `LTE`.
+      const edge = operator === FilterOperators.GTE ? 'start' : 'end';
       return {
-        text: `${side} ${edge}`,
-        value: { kind: 'text', value: edge, ...ownZone(value) },
+        text: `${side} ${edgeWords(value, edge)}`,
+        value: {
+          kind: 'text',
+          value: storedEdge(value, edge),
+          ...ownZone(value),
+        },
       };
     }
     case 'relative':

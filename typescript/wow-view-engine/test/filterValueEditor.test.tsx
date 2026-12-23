@@ -1083,6 +1083,8 @@ describe('a date that names its own zone, edited from another', () => {
     timeZone: 'Asia/Shanghai',
   } as const;
 
+  const HOST = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
   const PAID = [{ name: 'paidAt', label: 'Paid', kind: 'datetime' }];
   const paidWhere = (
     operator: FilterOperatorName,
@@ -1113,7 +1115,7 @@ describe('a date that names its own zone, edited from another', () => {
     onSurface('Europe/London', editor, initial);
 
   function onSurface(
-    zone: string,
+    zone: string | undefined,
     editor: EditorDescriptor,
     initial: DateTimeFilterValue,
   ) {
@@ -1144,7 +1146,7 @@ describe('a date that names its own zone, edited from another', () => {
       user: userEvent.setup(),
       trigger: screen.getByRole('button', { name: /^Paid: / }),
       /** What the query asks for, run by the same reader or by another. */
-      asked: (reader = zone) =>
+      asked: (reader = zone ?? HOST) =>
         resolveDateTimeRange(written, new Date(0), reader),
       written: () => written,
       applied: () => screen.getByTestId('applied').textContent,
@@ -1374,6 +1376,24 @@ describe('a date that names its own zone, edited from another', () => {
         });
     },
   );
+
+  it('is on the host’s clock where the surface names no zone, and does not name it', async () => {
+    const paid = onSurface(
+      undefined,
+      { input: 'dateRange', range: true, withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T00:00:00.000Z',
+        to: '2026-09-10T03:59:59.999Z',
+      },
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '08');
+    expect(paid.written()).toMatchObject({ timeZone: HOST });
+    expect(paid.trigger.textContent).toMatch(/\s[AP]M$/);
+  });
 
   it('reads in the applied bar on the clock its button reads it on', async () => {
     // Three hours brushed in a chart cut in Shanghai.

@@ -669,6 +669,85 @@ describe('describeFilter parts', () => {
   });
 
   /**
+   * The assistant and the prompt an export is approved in read `text`. Three
+   * hours brushed in Shanghai, their start set to ten since, are a time on a
+   * clock and an instant: said as stored, they ended before they began.
+   */
+  it.each([
+    {
+      of: 'a start edited beside an end that is still an instant',
+      from: '2026-09-01T10:00',
+      to: '2026-09-01T03:59:59.999Z',
+      said: '2026-09-01T10:00+08:00 ~ 2026-09-01T11:59:59.999+08:00 (Asia/Shanghai)',
+    },
+    {
+      of: 'a start with seconds, and the whole of that day',
+      from: '2026-09-01T10:00:30',
+      to: '2026-09-01',
+      said: '2026-09-01T10:00:30+08:00 ~ 2026-09-01T23:59:59.999+08:00 (Asia/Shanghai)',
+    },
+    {
+      of: 'whole days',
+      from: '2026-09-01',
+      to: '2026-09-03',
+      said: '2026-09-01 ~ 2026-09-03 (Asia/Shanghai)',
+    },
+    {
+      // Half past one, and ten past one once the clock went back.
+      of: 'the hour a clock set back reads twice',
+      timeZone: 'America/New_York',
+      from: '2026-11-01T01:30',
+      to: '2026-11-01T06:10:00.000Z',
+      said: '2026-11-01T01:30-04:00 ~ 2026-11-01T01:10-05:00 (America/New_York)',
+    },
+    {
+      of: 'no upper edge',
+      from: '2026-09-01T01:00:00.000Z',
+      said: 'from 2026-09-01T09:00+08:00 (Asia/Shanghai)',
+    },
+    {
+      of: 'a lower bound',
+      operator: FilterOperator.GTE,
+      from: '2026-09-01T01:00:00.000Z',
+      said: 'on or after 2026-09-01T09:00+08:00 (Asia/Shanghai)',
+    },
+    {
+      of: 'an upper bound',
+      operator: FilterOperator.LTE,
+      from: '2026-09-01T01:00:00.000Z',
+      to: '2026-09-01T03:59:59.999Z',
+      said: 'on or before 2026-09-01T11:59:59.999+08:00 (Asia/Shanghai)',
+    },
+    {
+      of: 'a zone nobody knows, whose clock cannot be read',
+      timeZone: 'Nowhere/Else',
+      from: '2026-09-01T10:00',
+      to: '2026-09-01T03:59:59.999Z',
+      said: '2026-09-01T10:00 ~ 2026-09-01T03:59:59.999Z',
+    },
+    {
+      of: 'text that names no moment',
+      operator: FilterOperator.GTE,
+      from: 'soon',
+      said: 'on or after soon (Asia/Shanghai)',
+    },
+  ])(
+    'says a condition that names its zone on the clock of that zone: $of',
+    ({
+      operator = FilterOperator.BETWEEN,
+      timeZone = 'Asia/Shanghai',
+      from,
+      to,
+      said,
+    }) => {
+      const value = { type: 'absolute', from, ...(to && { to }), timeZone };
+      expect(partsOf({ field: 'createdAt', operator, value }).text).toBe(
+        `Created ${said}`,
+      );
+    },
+  );
+
+  /**
    * The bar shows a value the way its field shows it, and "the way its field
    * shows it" is `cell ?? kind` - the rule the table follows. A field that
    * overrides its kind showed as a date in the table and fell back to a raw
