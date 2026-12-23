@@ -216,24 +216,23 @@ describe('compileAnalysis', () => {
       AggregationMetricType.DISTINCT_COUNT,
       AggregationMetricType.PERCENTILE,
       AggregationMetricType.DERIVED,
+      // How many records the sum read, over a histogram the source fills.
+      AggregationMetricType.COUNT,
     ]);
   });
 
   it('runs totals as their own ungrouped query, or not at all', () => {
     expect(
-      compileAnalysisTotals(
-        definition(),
-        config(),
-        builtinFieldKindRegistry,
+      compileAnalysisTotals(definition(), config(), {
+        kinds: builtinFieldKindRegistry,
         context,
-      ),
+      }),
     ).toBeNull();
 
     const totals = compileAnalysisTotals(
       definition(),
       config({ table: { columns: [], totals: true } }),
-      builtinFieldKindRegistry,
-      context,
+      { kinds: builtinFieldKindRegistry, context },
     );
     expect(totals?.groupBy).toBeUndefined();
     expect(totals?.metrics).toHaveLength(1);
@@ -267,19 +266,15 @@ describe('compileAnalysis', () => {
     });
     expect(asksForWhole(last)).toBe(false);
     expect(
-      compileAnalysisTotals(
-        definition(),
-        last,
-        builtinFieldKindRegistry,
+      compileAnalysisTotals(definition(), last, {
+        kinds: builtinFieldKindRegistry,
         context,
-      ),
+      }),
     ).toBeNull();
-    const whole = compileAnalysisTotals(
-      definition(),
-      card,
-      builtinFieldKindRegistry,
+    const whole = compileAnalysisTotals(definition(), card, {
+      kinds: builtinFieldKindRegistry,
       context,
-    );
+    });
     expect(whole?.groupBy).toBeUndefined();
 
     // A card without a trend is ungrouped: its one row is the whole.
@@ -391,8 +386,7 @@ describe('the probe row', () => {
     const totals = compileAnalysisTotals(
       definition(),
       config({ limit: 25, table: { columns: [], totals: true } }),
-      builtinFieldKindRegistry,
-      context,
+      { kinds: builtinFieldKindRegistry, context },
     );
 
     expect(totals).not.toBeNull();

@@ -94,6 +94,9 @@
         "balance" : {
           "type" : "integer",
           "format" : "int64"
+        },
+        "active" : {
+          "type" : "boolean"
         }
       },
       "x-wow-index" : [ {

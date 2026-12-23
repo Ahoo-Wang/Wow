@@ -36,6 +36,7 @@ import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -499,6 +500,58 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
+    /**
+     * As a double, a 32-bit 0.1 is above 0.1 and a 32-bit 0.7 below 0.7: a position that keeps the short text of either
+     * repeats its rows in one direction and leaves some out in the other (#10638).
+     */
+    @Test
+    fun `a cursor and a stream by a 32-bit float give each record once, in both directions`() = blocking {
+        givesEachOnce(SINGLES)
+    }
+
+    /** ClickHouse reads the text of 1.14 as the double above it, and that of 20/7 as the one below (#10805). */
+    @Test
+    fun `a cursor and a stream by a 64-bit float give each record once, in both directions`() = blocking {
+        givesEachOnce(DOUBLES)
+    }
+
+    /** As the cursor above: an operand read as the double beside finds none of the records that hold it. */
+    @Test
+    fun `a filter by a 64-bit float compares it with the very double`() = blocking {
+        val doubles = target(DOUBLES)
+        mapOf(
+            EqualFilter(SCORE, 1.14) to 2L,
+            EqualFilter(SCORE, 20.0 / 7) to 2L,
+            InFilter(SCORE, listOf(1.14, 20.0 / 7)) to 4L,
+            // On the side where a misread operand counts the records that hold the number itself.
+            GreaterThanFilter(SCORE, 20.0 / 7) to 0L,
+            LessThanFilter(SCORE, 1.14) to 0L,
+        ).forEach { (filter, count) -> doubles.count(filter).assert().describedAs("$filter").isEqualTo(count) }
+        Unit
+    }
+
+    /** A cursor and a stream by `score` give each record of [table], whose rows are in its order, once. */
+    private suspend fun givesEachOnce(table: DatasetTable) {
+        val target = target(table)
+        assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val ascending = table.rows.map { it.getValue(ID) }
+        val read = Sort.Direction.entries.associateWith { direction ->
+            val query = QueryAdmission.Trusted.cursor(byScore(MatchAllFilter, direction), target.schema)
+            // Limited, as a stream that repeats a record never ends.
+            val stream = target.backend.chunks(query, limit = MAX_LIST).toList()
+            mapOf(
+                "cursor" to walk(Sort(SCORE, direction), target, size = 1),
+                "stream" to stream.map { it.record.path(ID).stringValue() },
+            )
+        }
+        read.assert().isEqualTo(
+            mapOf(
+                Sort.Direction.ASC to mapOf("cursor" to ascending, "stream" to ascending),
+                Sort.Direction.DESC to mapOf("cursor" to ascending.reversed(), "stream" to ascending.reversed()),
+            ),
+        )
+    }
+
     @TestFactory
     fun `a float that is not finite fails the query that returns it`(): List<DynamicTest> {
         val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
@@ -606,6 +659,25 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
                     "rating" to 5.0
                 ),
             ),
+        )
+
+        /** 32-bit floats whose short text is not the double they compare as. */
+        val SINGLES = scores("singles", DatasetColumn.Type.FLOAT32, 0.1, 0.7, 12.0 / 7)
+
+        /** 64-bit floats whose text a storage may read as the double beside. */
+        val DOUBLES = scores("doubles", DatasetColumn.Type.FLOAT, 1.14, 20.0 / 7)
+
+        /** Two records of each of [scores], in their order. */
+        private fun scores(name: String, type: DatasetColumn.Type, vararg scores: Double) = DatasetTable(
+            name = name,
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(SCORE.path, type),
+            ),
+            rows = scores.flatMap { listOf(it, it) }.mapIndexed { index, score ->
+                mapOf(ID to "s$index", TENANT_COLUMN.path to "t1", SCORE.path to score)
+            },
         )
 
         val LABEL = QueryField("label")

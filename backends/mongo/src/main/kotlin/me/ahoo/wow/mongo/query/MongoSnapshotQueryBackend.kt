@@ -29,6 +29,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -52,6 +53,7 @@ import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
@@ -248,9 +250,25 @@ class MongoSnapshotQueryBackend internal constructor(
                 when (metric) {
                     is AggregationMetric.Count, is AggregationMetric.DistinctCount ->
                         nodes.numberNode((value as Number).toLong())
+                    is AggregationMetric.Numeric if metric.function == AggregationFunction.SUM ->
+                        integerWhenWhole(ExactBson.node(value))
                     else -> ExactBson.node(value)
                 },
             )
+        }
+    }
+
+    /**
+     * [sum], an integer when it is a decimal of scale 0: [MongoAggregationCompiler] adds whole numbers as decimals, and
+     * a caller in the process reads their sum as a `Long`, which takes no decimal.
+     */
+    private fun integerWhenWhole(sum: JsonNode): JsonNode {
+        val whole = sum.takeIf(JsonNode::isBigDecimal)?.decimalValue()?.takeIf { it.scale() == 0 }?.unscaledValue()
+        return when {
+            whole == null -> sum
+            whole.bitLength() < Int.SIZE_BITS -> nodes.numberNode(whole.toInt())
+            whole.bitLength() < Long.SIZE_BITS -> nodes.numberNode(whole.toLong())
+            else -> nodes.numberNode(whole)
         }
     }
 

@@ -12,13 +12,16 @@
  */
 
 /**
- * A histogram the source filled itself (`dense`) holds two nulls that read
+ * A histogram the source filled itself (`dense`) holds three nulls that read
  * apart (#7900). Wow answers a bucket it cut with no records with counts 0
- * and value metrics null (`EmptyAggregationValues`): a metric that adds is
- * a known 0 there. The projection writes null itself for a metric out of
- * the question's dates and for a sum of several currencies
- * (`withProjectedNulls`): a bucket with records nobody measured, which is
- * no number. One reader tells them apart (`answeredEmpty`).
+ * and value metrics null (`EmptyAggregationValues`): a sum is a known 0
+ * there, and the count asked beside it says so. It answers a sum null too
+ * over records that hold no value, whose count is above 0 (#10469). And the
+ * projection writes null itself for a metric out of the question's dates
+ * and for a sum of several currencies (`withProjectedNulls`); the first
+ * read no records either, so its count is 0 too (`outOfDates`). Nobody
+ * measured those two, which is no number. One reader tells them apart
+ * (`answeredEmpty`).
  *
  * The table runs every family of `FAMILY_RULES` over a lone dense date
  * axis, each null in each metric position in turn. A family that cannot
@@ -34,6 +37,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -49,6 +53,7 @@ import { withProjectedNulls } from '../src/analysis/chartRows.js';
 import { FAMILY_RULES } from '../src/analysis/familyRules.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
+import { outOfDates, overNoRecords } from './fixtures/analysis.js';
 
 const DENSE_DAY: AnalysisGroup = {
   type: AggregationGroupType.DATE_HISTOGRAM,
@@ -59,11 +64,16 @@ const DENSE_DAY: AnalysisGroup = {
   dense: true,
 };
 
+/** A sum under a condition of its own: one may read no records where another does. */
 const sum = (alias: string): AnalysisMetric => ({
   type: AggregationMetricType.NUMERIC,
   alias,
   function: AggregationFunction.SUM,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+  filter: {
+    op: 'and',
+    children: [{ field: 'status', operator: FilterOperator.EQ, value: alias }],
+  },
 });
 
 const D1 = '2026-01-01T00:00:00.000Z';
@@ -437,7 +447,7 @@ describe('a bucket the source filled, in every family', () => {
   it.each(rowsOfTheTable)(
     '%s, %s: the source’s empty bucket in %s is its known 0',
     (_family, _name, alias, entry) => {
-      const data = nulled(entry, alias, row => ({ ...row, [alias]: null }));
+      const data = nulled(entry, alias, row => overNoRecords(row, alias));
       expect(entry.numbers(data, alias)).toEqual(entry.empty);
       const zero = entry.empty.length > 0;
       if (entry.filled) expect(entry.filled(data, alias)).toBe(zero);
@@ -445,17 +455,24 @@ describe('a bucket the source filled, in every family', () => {
     },
   );
 
-  it.each(rowsOfTheTable)(
-    '%s, %s: a null the projection wrote in %s gives no number',
-    (_family, _name, alias, entry) => {
-      const data = nulled(entry, alias, row =>
-        withProjectedNulls(row, [alias]),
-      );
-      expect(entry.numbers(data, alias)).toEqual([]);
-      if (entry.filled) expect(entry.filled(data, alias)).toBe(false);
-      if (entry.told) expect(entry.told(data)).toBe(1);
-    },
-  );
+  describe.each<[string, (row: RecordData, alias: string) => RecordData]>([
+    ['the projection wrote', outOfDates],
+    [
+      'the source answered over records that hold no value',
+      (row, alias) => ({ ...row, [alias]: null, [`${alias}__records`]: 2 }),
+    ],
+    ['with no count beside it', (row, alias) => ({ ...row, [alias]: null })],
+  ])('a null %s', (_null, write) => {
+    it.each(rowsOfTheTable)(
+      '%s, %s: gives no number in %s',
+      (_family, _name, alias, entry) => {
+        const data = nulled(entry, alias, row => write(row, alias));
+        expect(entry.numbers(data, alias)).toEqual([]);
+        if (entry.filled) expect(entry.filled(data, alias)).toBe(false);
+        if (entry.told) expect(entry.told(data)).toBe(1);
+      },
+    );
+  });
 });
 
 describe('a bucket the source filled, past the table', () => {
@@ -477,13 +494,13 @@ describe('a bucket the source filled, past the table', () => {
         undefined,
         { timeZone: 'UTC' },
       ) as Data<'treemap'>;
-    const empty = treemap({ day: D2, a: null });
+    const empty = treemap(overNoRecords({ day: D2 }, 'a'));
     expect([empty.tiles.length, empty.omitted, empty.unmeasured]).toEqual([
       1,
       1,
       undefined,
     ]);
-    const nobody = treemap(withProjectedNulls({ day: D2, a: 3 }, ['a']));
+    const nobody = treemap(outOfDates({ day: D2 }, 'a'));
     expect([nobody.omitted, nobody.unmeasured]).toEqual([1, 1]);
   });
 
@@ -560,10 +577,7 @@ describe('a bucket the source filled, past the table', () => {
             },
           },
         }),
-        [
-          { hour: 0, a: 4 },
-          { hour: 1, a: null },
-        ],
+        [{ hour: 0, a: 4 }, overNoRecords({ hour: 1 }, 'a')],
         undefined,
         { timeZone: 'UTC' },
       ) as Data<'cartesian'>;
@@ -588,10 +602,7 @@ describe('a bucket the source filled, past the table', () => {
         cartesian: { x: 'day', series: [{ metric: 'a' }, { metric: 'b' }] },
       },
     });
-    const twice = withProjectedNulls(
-      withProjectedNulls({ day: D2, a: 3, b: 4 }, ['a']),
-      ['b'],
-    );
+    const twice = withProjectedNulls(outOfDates({ day: D2, b: 4 }, 'a'), ['b']);
     const data = shapeChart(
       config,
       [{ day: D1, a: 1, b: 2 }, twice],

@@ -290,7 +290,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 - `RuntimeLimits` 新增两项源预算：`maxQueryFilterNodes`（缺省 128，守卫的 `max-filter-nodes`；描述的 `limits.maxFilterNodes`）与 `maxFilterValues`（缺省 1,000，`max-filter-values`；描述的 `limits.maxFilterValues`）。**与方案不同**：方案写的是让 `maxFilterNodes` 改口径，实际分成两项——`maxFilterNodes`（缺省 256）一直也是表达式与「只保留」树的守卫（与 Wow 的 `MAX_EXPRESSION_NODES` 同值），改成 128 或读描述会连带收紧它们，D42 当时就记了这一条；它留作引擎对存储里来的树的守卫，源预算另起一名。
 - 数法照 wow-query 的 `QueryBudget`：编译后的查询里每个过滤节点算一个（`AND`／`OR`／`NOR` 的操作数、`ELEMENT_MATCH` 的谓词逐个下探），聚合查询依次数自己的过滤、每个元素的过滤（没写即 `MATCH_ALL`，算一个）、每个收窄了什么的指标过滤，再接着数「只保留」的节点；值取单个节点最长的列表。服务端按调用者身份加的作用域引擎看不到，不在数里。
-- 落点是 `runtime/execute.ts` 的 `validateDataConfig`：内核放行后编译一次再数（`runtime/queryWeight.ts`，不出包），超出报 error `runtime.query.too-many-nodes`／`runtime.query.too-many-values`，视图进入待修复、不发查询。放在运行时而不是内核，因为要数的是编译后的整条查询（注入的作用域在内），而编译需要三个内核里的两个。
+- 落点是 `runtime/execute.ts` 的 `validateDataConfig`：内核放行后编译一次再数（`filter/queryWeight.ts`，不出包），超出报 error `runtime.query.too-many-nodes`／`runtime.query.too-many-values`，视图进入待修复、不发查询。放在运行时而不是内核，因为要数的是编译后的整条查询（注入的作用域在内），而编译需要三个内核里的两个。
 - 端到端（Wow 仓 `typescript/integration-test` 的 `view-engine/recordView.test.ts`）加了一条 130 个节点的用例：在本地就被拦下，不发请求。
 
 ## 15. C4 的落地记录（2026-09-25）
