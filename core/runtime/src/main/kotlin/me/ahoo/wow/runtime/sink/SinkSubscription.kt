@@ -342,17 +342,11 @@ internal class SinkSubscription(
         if (wait == null && trace.isEmpty()) {
             return null
         }
-        if (transport != null && canReuse(transport, wait, trace)) {
+        if (transport != null && wait === transport.wait && trace === transport.trace) {
             return transport
         }
-        return Transport(wait = wait, trace = trace)
+        return Transport(wait, trace)
     }
-
-    private fun canReuse(transport: Transport, wait: WaitContext?, trace: Map<String, String>): Boolean =
-        wait === transport.wait &&
-            trace === transport.trace &&
-            transport.reservations.isEmpty() &&
-            transport.releases.isEmpty()
 
     /**
      * Whether a reader of the published stream may answer [wait], as far as the wait itself and [type]'s context tell:

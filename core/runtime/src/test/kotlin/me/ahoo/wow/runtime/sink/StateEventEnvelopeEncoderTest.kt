@@ -23,7 +23,6 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -85,7 +84,6 @@ class StateEventEnvelopeEncoderTest {
                     remaining = listOf(Hop(Stage.HANDLED, "billing", "invoice")),
                     deadline = 1_700_000_010_000L,
                 ),
-                reservations = listOf(ReservationKey("sku", "A-1")),
                 trace = linkedMapOf("traceparent" to "00-abc-def-01"),
             ),
             imported = true,
@@ -113,7 +111,7 @@ class StateEventEnvelopeEncoderTest {
             causation = null,
             headers = emptyMap(),
             operator = null,
-            transport = Transport(reservations = listOf(ReservationKey("ns", "k"))),
+            transport = Transport(),
             imported = false,
             accessVersion = null,
         )

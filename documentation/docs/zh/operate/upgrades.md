@@ -180,6 +180,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 清空每个后端并让 10.0.0 干净地创建或校验 schema：
 
 - **Schema 校验严格执行。** 在 `ddl: auto` 与 `validate` 下，PostgreSQL、MongoDB、Elasticsearch 与 ClickHouse 都会把表键、列定义、索引定义和映射与 10.0.0 schema 比对，不符即在启动时拒绝。在 Elasticsearch 上，启动前先删除预发布版索引，避免与别名重名冲突（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#indices-and-aliases)、[ClickHouse](./clickhouse#schema-management)）。
+- **预留键保存成摘要。** 预发布版以原文保存了[预留键](../guide/unique-keys#what-is-stored-of-a-key)的预留会被拒绝：PostgreSQL 按表的列判断；MongoDB 在某个聚合类型第一次预留、确认或查找键时判断，因为其中的键按摘要一个也找不到。
 - **查询索引在后台构建。** 在 `wow.ddl: auto` 下，节点立即启动并在后台构建查询索引，索引建好之前保持未就绪；新版本不再计划的索引在不再有旧节点运行后，由运维调用 `POST /wow/ops/query-indexes/drop-unplanned` 显式删除（[ops 服务与控制台](./ops-console#query-indexes)）。
 - **重新创建 Kafka 主题。** 在首次启动正式版之前删除预发布版的状态主题、命令主题与回执主题，并按日志分区数重新创建（[创建主题](./kafka#creating-topics)）。
 
@@ -187,7 +188,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 基于 10.0.0 重新构建所有模块并刷新全部生成的契约产物：
 
-- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
+- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。映射的 schema 现在写明键是什么（`propertyNames`），所以每个持有映射的服务，以 `String` 为键的也在内，都会在 `checkWowManifest` 处停下一次，列为增量改变，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
 - **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 

@@ -95,9 +95,11 @@ describe('the V10 WowDatasetWordings', () => {
       revision: '1',
     });
     const reads = fake.requests.slice(queries);
-    expect(reads.map(read => read.body)).toEqual(
-      reads.map(() => expect.objectContaining({ kind: 'cursor', size: 100 })),
-    );
+    // No page names a size: the service gives one within its own limit.
+    for (const { body } of reads) {
+      expect(body).toMatchObject({ kind: 'cursor' });
+      expect(body).not.toHaveProperty('size');
+    }
     expect(reads).toHaveLength(11);
     expect(
       await writer.set(
@@ -106,6 +108,24 @@ describe('the V10 WowDatasetWordings', () => {
         listed.get('sales.data1000')!.revision,
         write(),
       ),
+    ).toBe('2');
+  });
+
+  // #10451: a page of a fixed size is refused by a service whose limit is
+  // lower, and every wording then reads as never written.
+  it('lists every wording of a service whose page limit is below 100', async () => {
+    installFake({ maxPageSize: 50 });
+    const writer = new WowDatasetWordings({ fetcher: actingAs(WRITER) });
+    expect(await writer.list()).toEqual(new Map());
+    for (let index = 0; index < 101; index++)
+      await writer.set(`sales.data${index}`, {}, '0', write());
+
+    const listed = await writer.list();
+
+    expect(listed.size).toBe(101);
+    const { revision } = listed.get('sales.data100')!;
+    expect(
+      await writer.set('sales.data100', { title: 'Named' }, revision, write()),
     ).toBe('2');
   });
 

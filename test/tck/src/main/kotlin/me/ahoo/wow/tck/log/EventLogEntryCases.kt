@@ -30,10 +30,10 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.ExactJson
@@ -62,12 +62,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
                 ),
                 deadline = 1_700_000_010_000L,
             ),
-            reservations = listOf(
-                ReservationKey("user-name", "ahoo"),
-                ReservationKey("email", "a@b.c ü", system = true)
-            ),
             trace = mapOf("traceparent" to "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"),
-            releases = listOf(ReservationKey("user-name", "old"), ReservationKey("login", "\$old.name", system = true)),
         )
         val carried = stream("a", 1)
         log.append(carried, TransportCodec.encode(transport))
@@ -112,7 +107,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
     fun `readEntries returns a version range in version order, each entry with its position and transport`(): Unit =
         runBlocking {
             val log = createLog(partitions = 4)
-            val transport = Transport(reservations = listOf(ReservationKey("user-name", "ahoo ü")))
+            val transport = Transport(trace = mapOf("baggage" to "user=ahoo ü"))
             val appended = listOf(stream("a", 1), stream("a", 2), stream("a", 3), stream("a", 4))
             val positions = appended.mapIndexed { index, stream ->
                 log.append(stream("b", index + 1))
@@ -145,7 +140,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
     fun `appendAll keeps each stream's transport`(): Unit = runBlocking {
         val log = createLog(partitions = 4)
         val (first, second) = idsInPartitionZero(2, 4)
-        val transport = Transport(reservations = listOf(ReservationKey("ns", "k")))
+        val transport = Transport(trace = mapOf("traceparent" to "t"))
         log.appendAll(
             listOf(Append.of(stream(first, 1), TransportCodec.encode(transport)), Append.of(stream(second, 1)))
         )
@@ -170,7 +165,6 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
                 remaining = listOf(Hop.snapshot()),
                 deadline = 1_700_000_010_000L,
             ),
-            reservations = listOf(ReservationKey("user-name", "ahoo ü")),
             trace = mapOf("traceparent" to "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"),
         )
         val single = stream(
@@ -180,7 +174,10 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
             headers = mapOf("h" to "v"),
             operator = Operator("user-1", "user"),
         ).let {
-            it.copyWith(events = listOf(EventRecord("$context.aggregate.Priced", 1, ExactJson.NUMBERS)) + it.events)
+            it.copyWith(
+                events = listOf(EventRecord("$context.aggregate.Priced", 1, ExactJson.NUMBERS)) + it.events,
+                keyChanges = KeyChanges.of(reserved = listOf(reservedKey("user-name", "ahoo ü"))),
+            )
         }
         val encoded = TransportCodec.encode(transport)
         val grouped = listOf(Append.of(stream(second, 1)), Append.of(stream(third, 1), encoded))

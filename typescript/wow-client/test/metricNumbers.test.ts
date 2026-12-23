@@ -259,13 +259,50 @@ describe("an aggregation's metric over a field read exactly (#9021)", () => {
   it('reads a dataset metric over a field that may hold a string as JSON.parse does, as its rows are read', async () => {
     const row = await answered(
       dataset,
-      [
-        aggregation.max(field('code'), 'max'),
-        aggregation.max(field('score'), 'score'),
-      ],
-      [KEY, KEY],
+      [aggregation.max(field('code'), 'max')],
+      [KEY],
     );
-    expect(row).toEqual({ max: Number(KEY), score: Number(KEY) });
+    expect(row).toEqual({ max: Number(KEY) });
+  });
+
+  // One rule for a number no type says `string` of (#10330): its digits where
+  // a `number` does not hold it, else the `number` it is.
+  it.each([
+    ['MIN', aggregation.min],
+    ['MAX', aggregation.max],
+    ['SUM', aggregation.sum],
+  ] as const)(
+    "reads a dataset decimal's %s past a double as its digits, and any other as a number",
+    async (_, metric) => {
+      const wide = '123456789012345678.9012';
+      const row = await answered(
+        dataset,
+        [metric(field('score'), 'held'), metric(field('score'), 'wide')],
+        ['1234.50', wide],
+      );
+      expect(row).toEqual({ held: 1234.5, wide });
+    },
+  );
+
+  it("reads a dataset decimal's average, percentile and metric of an expression as numbers", async () => {
+    const wide = '123456789012345678.9012';
+    const row = await answered(
+      dataset,
+      [
+        aggregation.avg(field('score'), 'avg'),
+        aggregation.percentile(field('score'), 'p', { percentile: 50 }),
+        aggregation.sum(
+          aggregation.add(field('score'), aggregation.constant(1)),
+          'computed',
+        ),
+      ],
+      [wide, wide, wide],
+    );
+    expect(row).toEqual({
+      avg: Number(wide),
+      p: Number(wide),
+      computed: Number(wide),
+    });
   });
 
   it('sends a numeric metric without an expression, as a caller without types may write it, and rejects with the problem the service answers', async () => {
@@ -292,9 +329,9 @@ describe("an aggregation's metric over a field read exactly (#9021)", () => {
         'utf8',
       );
     const en =
-      "A row's value of a field marked exact is text, while its `min`, `max` or `sum` is a `number` up to ±(2^53 − 1) and its digits past it; a `min`, `max` or `sum` of a dataset's decimal field is a `number`, read through a double past 15 significant digits (see [#9149](https://github.com/Ahoo-Wang/Wow/issues/9149)).";
+      "A row's value of a field marked exact is text, while its `min`, `max` or `sum` is a `number` where one holds it and its digits where none does: an integer past ±(2^53 − 1), a decimal a double does not hold. A `min`, `max` or `sum` of a dataset's integer or decimal field is read the same way.";
     const zh =
-      '标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 ±(2^53 − 1) 以内是 `number`，超出时为其数字文本；数据集小数字段的 `min`、`max` 或 `sum` 是 `number`，超过 15 位有效数字时经由 double 读取（见 [#9149](https://github.com/Ahoo-Wang/Wow/issues/9149)）。';
+      '标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 `number` 装得下时是 `number`，装不下时为其数字文本：超出 ±(2^53 − 1) 的整数，或 double 装不下的小数。数据集整数或小数字段的 `min`、`max` 或 `sum` 读法相同。';
     for (const path of ['reference/json-values.md', 'typescript/queries.md']) {
       expect(page(`en/${path}`)).toContain(en);
       expect(page(`zh/${path}`)).toContain(zh);

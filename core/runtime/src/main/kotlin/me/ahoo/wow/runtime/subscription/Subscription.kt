@@ -527,9 +527,8 @@ data class SubscriptionFilter(
  * its [events] as the subscription's [EntryDecoder] read them and the [transport] metadata appended with it.
  *
  * [SubscriptionRuntime.retry] hands over the same [position] and [transport] as the tail: it reads the aggregate's
- * entries by version with [me.ahoo.wow.spi.log.EventLog.readEntries], so the `reservation` subscription confirms the
- * keys of a parked aggregate too. [position] is null only for an entry made by hand. A handler that
- * needs an idempotency key uses (`ref`, `version`).
+ * entries by version with [me.ahoo.wow.spi.log.EventLog.readEntries]. [position] is null only for an entry made by
+ * hand. A handler that needs an idempotency key uses (`ref`, `version`).
  *
  * An entry made by [EntryDecoder.stateEvents] also reads the aggregate's [state] after the stream, when its handler
  * asks for it: a handler that does not need it (the snapshot subscription, when the store already holds the version)

@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.TopicAssembly
 import me.ahoo.wow.runtime.node.TopicRequirement
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.Ddl
@@ -64,7 +65,11 @@ class TopicDdlTest {
         topics = SourceTopics(topics, PREFIX, topics, intake = intake, admin = topics, ddl = ddl),
     ).also { nodes += it }
 
-    private fun salesNode(ddl: Ddl, saga: ProcessorBinding<*> = orderSaga()): ServiceNode {
+    private fun salesNode(
+        ddl: Ddl,
+        saga: ProcessorBinding<*> = orderSaga(),
+        partitions: Int = PARTITIONS,
+    ): ServiceNode {
         val manifest = salesManifest().let { manifest ->
             manifest.copyWith(
                 contexts = manifest.contexts.map {
@@ -80,7 +85,7 @@ class TopicDdlTest {
             "sales-1.internal:9090",
             listOf(orderModel()),
             manifest,
-            InMemoryBackends(PARTITIONS),
+            InMemoryBackends(partitions),
             channel,
             options = fastNodeOptions(),
             subscriptions = SubscriptionBindings(mapOf(SALES to listOf(saga))),
@@ -248,6 +253,20 @@ class TopicDdlTest {
             val (to, command) = request(event.ref)
             listOf(CommandRequest.to(to, command))
         }
+
+    @Test
+    fun `receipts topic auto-creation is capped at DEFAULT_RECEIPTS_PARTITIONS while log topics keep log partitions`():
+        Unit = runBlocking {
+        val large = salesNode(Ddl.AUTO, partitions = 64)
+        val receiptsReq = large.topicRequirements.single { it.topic == RECEIPTS }
+        val ordersReq = large.topicRequirements.single { it.topic == ORDERS }
+        receiptsReq.partitions.assert().isEqualTo(TopicAssembly.DEFAULT_RECEIPTS_PARTITIONS)
+        receiptsReq.count.assert().isEqualTo(TopicRequirement.Count.ANY)
+        ordersReq.partitions.assert().isEqualTo(64)
+
+        val small = salesNode(Ddl.AUTO, partitions = 2)
+        small.topicRequirements.single { it.topic == RECEIPTS }.partitions.assert().isEqualTo(2)
+    }
 
     @Test
     fun `a topic DDL other than none should need an admin`() {

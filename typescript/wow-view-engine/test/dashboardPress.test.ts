@@ -152,6 +152,12 @@ const views: ViewInstance[] = [
         { name: 'area', label: 'Area', kind: 'string' },
         { name: 'period', label: 'Period', kind: 'datetime' },
         { name: 'stage', label: 'Stage', kind: 'string', default: ['OPEN'] },
+        {
+          name: 'depot',
+          label: 'Depot',
+          kind: 'enum',
+          options: [{ value: 'CN', label: 'China' }],
+        },
       ],
       // Two tabs: a press may name the one it opens on (D39).
       tabs: [
@@ -482,6 +488,20 @@ describe('a custom destination (D22 I)', () => {
     });
   });
 
+  it('goes nowhere from a group no condition can say: the records without a date', async () => {
+    const { runtime } = await harness(
+      board(
+        view('trend', 'by-day', {
+          click: { kind: 'view', instanceId: 'list' },
+        }),
+      ),
+    );
+    expect(await runtime.destination('trend', { createdAt: null })).toBeNull();
+    expect(
+      await runtime.destination('trend', { createdAt: DAY }),
+    ).toHaveProperty('to.kind', 'view');
+  });
+
   it('hands two filters on one field and the group pressed on it, which the view takes, each of them (#10512)', async () => {
     const base = board(
       view('trend', 'by-day', {
@@ -672,6 +692,52 @@ describe('a press that opens another board (D23 Q17)', () => {
     // Nothing of it is written into this board.
     expect(runtime.getSnapshot().dirty).toBe(false);
   });
+
+  it.each<[string, string, Record<string, DashboardValueSource>]>([
+    // A text filter holds no empty string: it reads as nothing typed.
+    ['the empty string', '', { area: { dimension: 'warehouse' } }],
+    [
+      'the empty string, over a filter with a default',
+      '',
+      { stage: { dimension: 'warehouse' } },
+    ],
+    [
+      'a value the filter does not list',
+      'EU',
+      { depot: { dimension: 'warehouse' } },
+    ],
+    [
+      'a value one of two filters does not take',
+      'EU',
+      {
+        area: { dimension: 'warehouse' },
+        depot: { dimension: 'warehouse' },
+      },
+    ],
+  ])(
+    'opens nothing, naming what was pressed, where a filter does not take %s (#10511)',
+    async (_what, warehouse, values) => {
+      const { runtime } = await harness(
+        board(view('chart', 'by-warehouse', toRegional(values))),
+      );
+      const pressed = await runtime.destination('chart', { warehouse });
+      expect(pressed).toEqual({
+        refused: expect.objectContaining({
+          code: 'dashboard.click.scope-not-carried',
+          params: { fields: 'Warehouse' },
+        }),
+      });
+      // What the filters do take opens it, under that value.
+      const taken = await runtime.destination('chart', { warehouse: 'CN' });
+      expect(taken && 'to' in taken && taken.to).toMatchObject({
+        filters: {
+          values: Object.fromEntries(
+            Object.keys(values).map(name => [name, ['CN']]),
+          ),
+        },
+      });
+    },
+  );
 
   it('opens it on the tab the click names while the board has it (D39)', async () => {
     const onTab = (tab: string): Partial<DashboardPanel> => ({
