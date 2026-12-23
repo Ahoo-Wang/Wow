@@ -83,7 +83,7 @@ internal class TopicEntries(
     /** The incarnation of [topic] its subscriptions read, recorded with each park; none if its source tells none. */
     override val incarnation: String? = null,
 ) : EntrySource {
-    private val beginnings = TopicBeginnings(topic, source, observer)
+    private val beginnings = TopicBeginnings(topic, source, observer, EnvelopeKind.STATE_EVENT)
 
     override val name: String get() = "topic $topic"
 
@@ -97,7 +97,7 @@ internal class TopicEntries(
     override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
         source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
 
-    override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
+    override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long? = when (start) {
         SubscriptionStart.Beginning -> beginnings.checkpointIn(partition)
         SubscriptionStart.End -> source.offsets(topic, partition).end
         is SubscriptionStart.At -> {

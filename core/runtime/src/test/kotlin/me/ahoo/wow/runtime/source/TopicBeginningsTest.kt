@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -83,10 +84,10 @@ class TopicBeginningsTest {
         }
     }
 
-    private fun entriesOf(read: Read): EntrySource = when (read) {
-        Read.STREAM -> TopicEntries(TOPIC, source, 1, observer)
-        Read.COMMANDS -> MessageEntries.commands(TOPIC, source, 1, observer)
-        Read.RECEIPTS -> MessageEntries.receipts(TOPIC, source, 1, observer)
+    private fun entriesOf(read: Read, topic: String = TOPIC, partitions: Int = 1): EntrySource = when (read) {
+        Read.STREAM -> TopicEntries(topic, source, partitions, observer)
+        Read.COMMANDS -> MessageEntries.commands(topic, source, partitions, observer)
+        Read.RECEIPTS -> MessageEntries.receipts(topic, source, partitions, observer)
     }
 
     /** Sends the topic [count] more records, each of an aggregate of its own. */
@@ -114,18 +115,18 @@ class TopicBeginningsTest {
         }
     }
 
-    /** A node's runtime of the topic, started on its partition: its one subscription reads from the beginning. */
-    private suspend fun start(read: Read): SubscriptionRuntime = SubscriptionRuntime(
+    /** A node's runtime of the topic, started on its partition: each of [names] reads it from the beginning. */
+    private suspend fun start(read: Read, names: List<String> = listOf(NAME)) = SubscriptionRuntime(
         GROUP,
         entriesOf(read),
         checkpoints,
         InMemoryFailureLedger(),
-        listOf(
-            Subscription.messages(NAME, ORDER.context) { entry ->
+        names.map { name ->
+            Subscription.messages(name, ORDER.context) { entry ->
                 handled += checkNotNull(entry.position).sequence - 1
                 HandledEntry.NOTHING
-            },
-        ),
+            }
+        },
         testOptions(),
     ).also {
         started += it
@@ -134,67 +135,123 @@ class TopicBeginningsTest {
 
     private suspend fun checkpoint(): Long? = checkpoints.load(GROUP, NAME, 0)
 
-    @Test
-    fun `where a partition's first read began past records deleted is told once, by a line and a count`(): Unit =
-        runBlocking {
-            topics.create(OTHER, 3)
-            (0..2).forEach { partition ->
-                topics.send(OTHER, List(4) { TopicMessage.of("k", byteArrayOf(1), partition = partition) })
-            }
-            topics.retain(OTHER, 1, 2)
-            // Emptied by its retention: read from its end.
-            topics.retain(OTHER, 2, 4)
-            val beginnings = TopicBeginnings(OTHER, topics, observer)
-
-            LoggedEvents.of<TopicBeginnings>().use { logged ->
-                // Each of two subscriptions asks for every partition.
-                val starts = List(2) { (0..2).map { beginnings.checkpointIn(it) } }
-
-                starts.toSet().assert().containsExactly(listOf(0L, 2L, 4L))
-                logged.messages.map { it.substringBefore(", ") }.assert().containsExactly(
-                    "Partition 1 of $OTHER is read from offset 2",
-                    "Partition 2 of $OTHER is read from offset 4",
-                )
-            }
-            observed.assert().containsExactly(TrimmedStart(OTHER, 1, 2), TrimmedStart(OTHER, 2, 4))
-        }
-
-    /**
-     * A partition without a leader, a broker that refuses, a client that was closed: its start does not wait for them,
-     * and takes nothing deleted for granted.
-     */
     @ParameterizedTest
     @EnumSource(Read::class)
-    fun `a partition whose first offset cannot be read is read from 0, and stops there once its first records are gone`(
+    fun `where a partition's first read began past records deleted is told once, with what becomes of them`(
         read: Read,
     ): Unit = runBlocking {
-        val ways = listOf<suspend () -> Nothing>(
-            { throw TransportUnavailableException("The broker refuses.") },
-            { throw CancellationException("The client was closed.") },
-        )
-        for (way in ways) {
-            source.undescribed = way
-            entriesOf(read).checkpointOf(SubscriptionStart.Beginning, 0).assert().isEqualTo(0L)
+        topics.create(OTHER, 3)
+        (0..2).forEach { partition ->
+            topics.send(OTHER, List(4) { TopicMessage.of("k", byteArrayOf(1), partition = partition) })
         }
+        topics.retain(OTHER, 1, 2)
+        // Emptied by its retention: read from its end.
+        topics.retain(OTHER, 2, 4)
+        val entries = entriesOf(read, OTHER, 3)
+        val lost = when (read) {
+            Read.STREAM -> "What they build from the topic lacks them."
+            Read.COMMANDS -> "The commands among them never run, though their senders were told accepted."
+            Read.RECEIPTS -> "The receipts among them never reach the handlers that wait for them."
+        }
+
+        LoggedEvents.of<TopicBeginnings>().use { logged ->
+            // Each of two subscriptions asks for every partition.
+            val starts = List(2) { (0..2).map { entries.checkpointOf(SubscriptionStart.Beginning, it) } }
+
+            starts.toSet().assert().containsExactly(listOf(0L, 2L, 4L))
+            logged.messages.map { it.substringBefore(", ") }.assert().containsExactly(
+                "Partition 1 of $OTHER is read from offset 2",
+                "Partition 2 of $OTHER is read from offset 4",
+            )
+            logged.messages.forEach { it.assert().endsWith(lost) }
+        }
+        observed.assert().containsExactly(TrimmedStart(OTHER, 1, 2), TrimmedStart(OTHER, 2, 4))
+    }
+
+    /** A partition without a leader, a broker that refuses, a client that was closed: none tells where it begins. */
+    private val untold = listOf<suspend () -> Nothing>(
+        { throw TransportUnavailableException("The broker refuses.") },
+        { throw CancellationException("The client was closed.") },
+    )
+
+    /** Not at 0, which would be saved as a checkpoint, and be a gap for good once the first records are deleted. */
+    @ParameterizedTest
+    @EnumSource(Read::class, names = ["COMMANDS"], mode = EnumSource.Mode.EXCLUDE)
+    fun `a partition whose first offset cannot be read does not start, and starts at it once it can`(
+        read: Read,
+    ): Unit = runBlocking {
         send(read, 5)
         topics.retain(TOPIC, 0, 3)
+        for (way in untold) {
+            source.undescribed = way
+            assertThrownBy<TransportUnavailableException> { runBlocking { start(read) } }
+            checkpoint().assert().isNull()
+        }
 
+        source.undescribed = null
         start(read)
-        eventually { source.gaps.size >= 3 }
+        eventually { checkpoint() == 5L }
 
-        source.gaps.toSet().assert().containsExactly(0L)
+        handled.assert().containsExactlyInAnyOrder(3L, 4L)
+        source.gaps.assert().isEmpty()
+        observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
+    }
+
+    /** An intake's partitions are its log's, which do not wait for the leader of the command topic's. */
+    @Test
+    fun `an intake whose first offset cannot be read reads from 0 and saves nothing, so its next start finds it`():
+        Unit = runBlocking {
+        send(Read.COMMANDS, 5)
+        topics.retain(TOPIC, 0, 3)
+        for (way in untold) {
+            source.undescribed = way
+            source.gaps.clear()
+            val intake = start(Read.COMMANDS)
+            eventually { source.gaps.size >= 3 }
+            intake.stop()
+
+            source.gaps.toSet().assert().containsExactly(0L)
+            checkpoint().assert().isNull()
+        }
         handled.assert().isEmpty()
         observed.assert().isEmpty()
+
+        source.undescribed = null
+        source.gaps.clear()
+        start(Read.COMMANDS)
+        eventually { checkpoint() == 5L }
+
+        handled.assert().containsExactlyInAnyOrder(3L, 4L)
+        source.gaps.assert().isEmpty()
+        observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the start.
-    @Test
-    fun `a broker that does not answer holds a partition's start up for a bounded time`() = runTest {
+    @ParameterizedTest
+    @EnumSource(Read::class)
+    fun `a broker that does not answer holds a partition's start up for a bounded time`(read: Read) = runTest {
         source.undescribed = { awaitCancellation() }
 
-        entriesOf(Read.STREAM).checkpointOf(SubscriptionStart.Beginning, 0).assert().isEqualTo(0L)
+        val started = runCatching { entriesOf(read).checkpointOf(SubscriptionStart.Beginning, 0) }
 
         currentTime.assert().isEqualTo(TopicBeginnings.READ_WITHIN.inWholeMilliseconds)
+        if (read == Read.COMMANDS) {
+            started.getOrThrow().assert().isNull()
+        } else {
+            started.exceptionOrNull().assert().isInstanceOf(TransportUnavailableException::class.java)
+        }
+    }
+
+    @Test
+    fun `subscriptions that start alike ask once how far their partition reaches`(): Unit = runBlocking {
+        send(Read.STREAM, 5)
+        topics.retain(TOPIC, 0, 3)
+
+        val names = listOf("a", "b", "c")
+        start(Read.STREAM, names)
+
+        source.asked.get().assert().isEqualTo(1)
+        names.map { checkNotNull(checkpoints.load(GROUP, it, 0)) >= 3L }.assert().containsOnly(true)
     }
 
     @ParameterizedTest

@@ -48,10 +48,10 @@ import kotlin.time.toJavaDuration
  * The [PartitionedSource] over Kafka consumers: made by [create] from [KafkaOptions],
  * consumers without a group that commit nothing, since the runtime assigns the partitions and keeps the offsets.
  *
- * - [partitions] and [offsets] of one partition ask one consumer of their own ([consumers] makes it on the first call),
- *   one call at a time, since a Kafka consumer is not safe for concurrent use.
- * - [incarnation] and [offsets] of several partitions ask [admin], whose calls do not wait for each other and end when
- *   they are cancelled: a topic that does not answer holds up no other's.
+ * - [offsets] of one partition asks one consumer of its own ([consumers] makes it on the first call), one call at a
+ *   time, since a Kafka consumer is not safe for concurrent use; without an [admin], so does [partitions].
+ * - [incarnation], [partitions] and [offsets] of several partitions ask [admin], whose calls do not wait for each other
+ *   and end when they are cancelled: a topic that does not answer holds up no other's.
  * - [partitionOf] is the producer's default partitioner: murmur2 of the key over the partition count.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.

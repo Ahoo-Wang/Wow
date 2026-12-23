@@ -258,20 +258,31 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
     @ParameterizedTest
     @EnumSource(Reader::class)
-    fun `a reader whose topic's ends cannot be read as its node first starts runs every partition, unread until they can`(
+    fun `a reader whose topic's ends cannot be read as its node first starts reads all of it once they can`(
         reader: Reader,
     ): Unit = runBlocking {
-        // A partition without a leader, say: an intake's partitions are its log's, which the node must hold.
+        // A partition without a leader, say.
         source.undescribed[reader.topic] = { throw TransportUnavailableException("The broker is away.") }
         send(reader, "a-1")
 
         val health = startedHealth()
-        eventually { health.node.runtimeOf(reader).partitions.size == PARTITIONS }
-
-        health.sampled(reader).details["unread"].assert().isEqualTo(true)
+        val runtime = health.node.runtimeOf(reader)
+        if (reader == Reader.INTAKE) {
+            // Its partitions are its log's, which the node must hold.
+            eventually { runtime.partitions.size == PARTITIONS }
+            health.sampled(reader).details["unread"].assert().isEqualTo(true)
+        } else {
+            // Given back, for its next reconcile to ask again: nothing says where to read them from.
+            health.sampled(reader).details["partitions"].assert().isEqualTo(0)
+            val ownership = health.health().component(NodeHealth.OWNERSHIP)!!
+            val group = ownership.component("$NODE_SERVICE/topic:${reader.topic}")!!
+            group.details["owned"].assert().isEqualTo(0)
+            group.details["share"].assert().isEqualTo(PARTITIONS)
+        }
         health.readiness().status.assert().isEqualTo(HealthStatus.UP)
 
         source.undescribed -= reader.topic
+        eventually { runtime.partitions.size == PARTITIONS }
         health.sampled(reader).details["lag"].assert().isEqualTo(1L)
         slow.complete(Unit)
         eventually { health.sampled(reader).details["lag"] == 0L }

@@ -100,11 +100,11 @@ internal class WorkerStarts(
     /**
      * Where each of [named] starts in [partition] of [run], read at once: its parked aggregates there, and its
      * checkpoint, or, for one that has none yet, where its start puts it among the subscriptions [Running.joined] had
-     * read the partition, saved at once, 0 included, so a restart before the first save does not move the start to a
-     * later end. Any saved checkpoint past what [source] reaches refuses the partition before any first checkpoint is
-     * saved ([Running.startHeads] spares a redundant read on the partition's first start when every saved checkpoint is
-     * at or below it). Those first checkpoints are saved in one write. The partition's cut-over row is read alongside,
-     * for its workers.
+     * read the partition, asked once for those that start alike and saved at once, 0 included, so a restart before the
+     * first save does not move the start to a later end. Any saved checkpoint past what [source] reaches refuses the
+     * partition before any first checkpoint is saved ([Running.startHeads] spares a redundant read on the partition's
+     * first start when every saved checkpoint is at or below it). Those first checkpoints are saved in one write. The
+     * partition's cut-over row is read alongside, for its workers.
      */
     suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> =
         startsIn(run, named, setOf(partition)).getValue(partition)
@@ -160,21 +160,17 @@ internal class WorkerStarts(
         partition: Int,
         loaded: List<Loaded>,
     ): Map<String, WorkerStart> {
-        val starts = coroutineScope {
-            loaded.map { entry ->
-                async {
-                    val existing = entry.saved ?: entry.takenOver
-                    val checkpoint = existing?.position
-                        ?: source.checkpointOf(startOf(entry.subscription, run.joined[partition].orEmpty()), partition)
-                    WorkerStart(
-                        entry.subscription,
-                        checkpoint,
-                        entry.saved == null,
-                        entry.parked,
-                        existing?.leaderEpoch,
-                    )
-                }
-            }.awaitAll()
+        val joined = run.joined[partition].orEmpty()
+        // The source is asked once for the subscriptions that start alike.
+        val asked = coroutineScope {
+            loaded.filter { it.existing == null }.map { startOf(it.subscription, joined) }.distinct()
+                .associateWith { start -> async { source.checkpointOf(start, partition) } }
+                .mapValues { it.value.await() }
+        }
+        val starts = loaded.map { entry ->
+            val checkpoint = entry.existing ?: asked[startOf(entry.subscription, joined)]
+                ?.let { Checkpoint.of(entry.subscription.name, partition, it) }
+            WorkerStart(entry.subscription, entry.saved, checkpoint, entry.parked)
         }
         val first = starts.filter { it.first }
             .map { Checkpoint.of(it.subscription.name, partition, it.checkpoint, it.leaderEpoch) }
@@ -218,10 +214,10 @@ internal class WorkerStarts(
         val joined = joinedSubscriptions()
         val starts = loaded.mapValues { (partition, pair) ->
             val (saved, takenOver) = pair
-            val existing = saved ?: takenOver
-            val checkpoint = existing?.position
+            val checkpoint = saved ?: takenOver
                 ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
-            WorkerStart(subscription, checkpoint, saved == null, parked[partition].orEmpty(), existing?.leaderEpoch)
+                    ?.let { Checkpoint.of(subscription.name, partition, it) }
+            WorkerStart(subscription, saved, checkpoint, parked[partition].orEmpty())
         }
         starts.forEach { (partition, start) ->
             if (start.first) {
@@ -274,8 +270,7 @@ internal class WorkerStarts(
 
     private suspend fun checkLoadedIn(partition: Int, loaded: List<Loaded>, knownHead: Long?) {
         val positive = loaded.mapNotNull { entry ->
-            val position = entry.saved?.position ?: entry.takenOver?.position
-            position?.takeIf { it > 0L }?.let { entry.subscription.name to it }
+            entry.existing?.position?.takeIf { it > 0L }?.let { entry.subscription.name to it }
         }
         if (positive.isEmpty() || (knownHead != null && positive.all { (_, saved) -> saved <= knownHead })) {
             return
@@ -303,7 +298,10 @@ internal class WorkerStarts(
         val saved: Checkpoint?,
         val takenOver: Checkpoint?,
         val parked: Map<AggregateRef, ParkedAggregate>,
-    )
+    ) {
+        /** Where it starts when it need not ask the source; null when it must. */
+        val existing: Checkpoint? get() = saved ?: takenOver
+    }
 
     /**
      * Where [subscription] starts without a checkpoint: as the host overrides it, else as it says, where it joins the
@@ -337,16 +335,20 @@ internal class WorkerStarts(
 }
 
 /**
- * Where [subscription] starts in a partition: at [checkpoint] (and [leaderEpoch] when recorded), its [first] when it
- * had none there, with its [parked] aggregates.
+ * Where [subscription] starts in a partition: at [start], its [first] checkpoint there, to be saved, when it had none
+ * [saved], with its [parked] aggregates. At 0, saving nothing, when its source could not tell it one
+ * ([EntrySource.checkpointOf]).
  */
 internal class WorkerStart(
     val subscription: Subscription,
-    val checkpoint: Long,
-    val first: Boolean,
+    saved: Checkpoint?,
+    start: Checkpoint?,
     val parked: Map<AggregateRef, ParkedAggregate>,
-    val leaderEpoch: Int? = null,
-)
+) {
+    val first: Boolean = saved == null && start != null
+    val checkpoint: Long = start?.position ?: 0L
+    val leaderEpoch: Int? = start?.leaderEpoch
+}
 
 /**
  * A saved checkpoint of [subscription] in [partition] at [checkpoint] that is past what its source reaches: [head]

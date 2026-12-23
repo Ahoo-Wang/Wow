@@ -104,8 +104,12 @@ internal interface EntrySource {
      */
     fun tail(partition: Int, after: Long?): Flow<SourcedEntry>
 
-    /** The checkpoint a subscription without one starts from in [partition], as [start] says. */
-    suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
+    /**
+     * The checkpoint a subscription without one starts from in [partition], as [start] says; null when the source
+     * cannot tell it now and the partition is to start all the same: read from 0, with no checkpoint saved, so that its
+     * next start asks again.
+     */
+    suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long?
 
     /**
      * How far [partition] reaches now, 0 when it holds nothing: a figure, what a partition opening behind catches up to

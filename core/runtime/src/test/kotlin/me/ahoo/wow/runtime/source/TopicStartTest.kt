@@ -28,7 +28,7 @@ class TopicStartTest {
     private val topics = InMemoryTopics(1).also { it.create(ORDER_TOPIC, 1) }
     private val entries = TopicEntries(ORDER_TOPIC, topics, 1)
 
-    private suspend fun at(millis: Long): Long = entries.checkpointOf(
+    private suspend fun at(millis: Long): Long? = entries.checkpointOf(
         SubscriptionStart.At(Instant.ofEpochMilli(millis)),
         0
     )

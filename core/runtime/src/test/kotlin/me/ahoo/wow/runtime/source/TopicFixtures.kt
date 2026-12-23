@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The aggregate another context publishes, and its topic. */
 val ORDER = AggregateType("sales", "order")
@@ -92,7 +93,11 @@ class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by 
     @Volatile
     var undescribed: (suspend () -> Nothing)? = null
 
+    /** How often it was asked how far partitions reach. */
+    val asked = AtomicInteger()
+
     override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+        asked.incrementAndGet()
         undescribed?.invoke()
         return topics.offsets(topic, partitions)
     }
