@@ -74,6 +74,7 @@ describe('#9882 a failed command rejects as the flag says, on the shape the serv
       .wait({
         command: 'shop.order.CreateOrder',
         body: {},
+        requestId: 'req-failed-1',
         throwOnFailed: true,
       })
       .catch((e: unknown) => e);

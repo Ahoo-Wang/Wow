@@ -516,6 +516,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:orderin
 
 - 尽可能不让个人数据进入事件，例如姓名、地址、电话号码和关于某个人的自由文本。把它们保存在可以删除的读模型里，例如投影的表或另一个服务，并在事件里放一个不透明的 ID。
 - 决定函数需要个人数据时，让它通过领域服务读取，而不是把数据带在事件里。
+- [预留键](../guide/unique-keys)（例如必须唯一的邮箱地址）在日志和预留里都只保存摘要，从不保存原文。摘要同样无法从日志里删除。它是假名化，不是匿名化：能读到存储的人猜一个值，就能验证它对不对，所以它仍是个人数据（[键保存成什么](../guide/unique-keys#what-is-stored-of-a-key)）。聚合 id 不是这样的键：它按原文保存、按原文写进日志行，所以个人数据要先取哈希再作 id。
 - 提交的操作人记录为不透明的 ID。每次提交都会记录请求事实：已认证的应用，以及对公开端口上的请求，客户端的远程地址和 User-Agent，即 `remote_ip` 和 `user_agent`。IP 地址和 User-Agent 属于个人数据，一旦写入就无法删除。它们留在请求到达的那个服务里：服务发布到状态主题、供其他上下文读取的记录，以及 ClickHouse Sink 默认写入的历史行（`wow.clickhouse.sink.include-client-facts: false`）两者都不带，`app_id` 和宿主的请求事实照常写入。你自己的 Sink（`SinkProvider`）两者都会收到，收到的 `@Sensitive` 值也没有脱敏：运行时只对发布流脱敏和剔除，所以目的地不该持有的内容要由这样的 Sink 自己去掉（[脱敏止步之处](../guide/queries#where-masking-stops)）。把事件日志以及显示这些事实的服务日志都当作含有个人数据的数据来对待，并据此设置日志的保留期。`wow.http.client-facts.enabled`（默认 `true`）可以关闭地址和 User-Agent 的记录：设为 `false` 时，公开端口两者都不记录。不要再往 `wow.http.request-facts` 里加其他个人数据。CoSec 的设备 ID `CoSec-Device-Id`（CoSec 的 TypeScript 客户端从每个浏览器发送）就是这样的数据：只有应用把它列在那里时 Wow 才记录它。
 - 快照、数仓和检索索引都从日志派生：在那里删除一行，并不会删除事实。
 

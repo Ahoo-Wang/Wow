@@ -892,6 +892,32 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     ).rejects.toMatchObject({ code: 'INVALID' });
   });
 
+  it('lists the views of a service whose page limit is below 100 by a pageSize within it, and is refused without one (#10451)', async () => {
+    installFake({ maxPageSize: 50 });
+    const within = new WowViewStore({
+      fetcher: actingAs(ALICE),
+      pageSize: 50,
+    });
+    for (let index = 0; index < 51; index++)
+      await within.create(
+        {
+          definitionId: 'orders',
+          title: `View ${index}`,
+          scope: 'personal',
+          config,
+        },
+        write(),
+      );
+    const first = await within.list('orders');
+    const second = await within.list('orders', { cursor: first.nextCursor });
+    expect(first.items.length + second.items.length).toBe(51);
+    expect((await within.capabilities()).limits.maxPageSize).toBe(50);
+
+    await expect(
+      new WowViewStore({ fetcher: actingAs(ALICE) }).list('orders'),
+    ).rejects.toMatchObject({ code: 'INVALID' });
+  });
+
   it('refuses a page size below one where the store is made, as such a page would never end a list (#6919)', () => {
     installFake();
     for (const pageSize of [0, -1, 1.5, Number.NaN])

@@ -38,6 +38,7 @@ import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 import me.ahoo.wow.example.eshop.ordering.server.OrderingServer
 import me.ahoo.wow.http.internal.InternalPort
 import me.ahoo.wow.test.server.assertRejected
+import me.ahoo.wow.test.server.eventually
 import org.junit.jupiter.api.Test
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
@@ -83,8 +84,9 @@ class EshopClientTest {
                 state.scope.ownerId.assert().isEqualTo("alice")
                 state.state.items.single().productId.assert().isEqualTo("mug")
                 state.state.totalAmount.assert().isEqualByComparingTo("17.00")
-                // The ordering on the memory backend serves its snapshot queries too: alice lists her one order.
-                orders.list(ListQuery.of(MatchAllFilter)).toList().size.assert().isEqualTo(1)
+                // The ordering on the memory backend serves its snapshot queries too: alice lists her one order. The submission
+                // was answered at its commit, so the list holds the order once its snapshot is written: the test polls for it.
+                eventually("alice's order listed") { orders.list(ListQuery.of(MatchAllFilter)).toList().size == 1 }
                 // A projection leaves out fields the view requires: it reads the rows as JSON.
                 val statuses = listQuery { projection { include(EshopOrderingContract.Order.STATE__STATUS) } }
                 val projected = orders.dynamic<ObjectNode>().list(statuses).toList().single()["state"]

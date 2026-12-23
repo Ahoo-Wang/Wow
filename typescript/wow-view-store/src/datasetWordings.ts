@@ -55,12 +55,6 @@ export interface WowDatasetWordingsOptions extends WowClientOptions {
 }
 
 /**
- * The datasets one page of {@link WowDatasetWordings.list} reads: the
- * service's default cursor page limit over HTTP, as a view list's page.
- */
-const LIST_PAGE = 100;
-
-/**
  * The wording a tenant's administrators keep over its datasets in the V10
  * view store: one per dataset of the caller's tenant and
  * application, the id derived by the service from the two. Every reader of
@@ -123,14 +117,17 @@ export class WowDatasetWordings implements DatasetWordingStore {
     });
   }
 
-  /** One page of the wordings, the one after `cursor`; the first without one. */
+  /**
+   * One page of the wordings, the one after `cursor`; the first without one.
+   * It names no size: the service gives one within its own page limit, and
+   * would refuse a larger one, for a tenant without a wording too (#10451).
+   */
   private page(cursor: string | null, signal: AbortSignal | undefined) {
     return request(() =>
       this.snapshots.cursor(
         cursorQuery({
           filter: filter.matchAll(),
           sort: [asc('firstEventTime')],
-          size: LIST_PAGE,
           cursor,
         }),
         signal === undefined ? {} : { signal },

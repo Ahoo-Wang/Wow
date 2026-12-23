@@ -31,6 +31,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VOID
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
@@ -88,7 +89,9 @@ internal class MongoLogLookups(private val partitions: Int, private val document
      * Voids [requestId] where an append of [ref] meets its key: a document of the request key alone, in [ref]'s
      * partition, marked [VOID], with no sequence, aggregate or version, so no tail, frontier, block, version key or
      * read by aggregate sees it. One insert by a majority within [deadline]; when the request key refuses it, a read
-     * says what holds the key: an earlier void, or the stream committed for the request.
+     * says what holds the key: an earlier void, or the stream committed for the request. Either is answered only once a
+     * majority has it: the caller gives a key away on the answer, and what a failover rolls back leaves the request
+     * free to commit after all.
      */
     fun voidIn(
         collection: AggregateCollection,
@@ -106,13 +109,23 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         } catch (failure: MongoException) {
             if (!failure.isDuplicateKey()) throw failure
         }
-        // What refused it is on the primary, maybe not yet in a majority (an append or a void in flight): read it there.
-        val primary = deadline.of(
-            collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary()),
-        )
+        // What refused it is on the primary, maybe not yet in a majority (an append or a void in flight): read it there,
+        // waiting for a majority to have it. One that never gets it fails the read at the deadline.
+        val primary = collection.log.withReadConcern(ReadConcern.LINEARIZABLE)
+            .withReadPreference(ReadPreference.primary())
         return requestIn(collection, ref, requestId, deadline)
-            ?: findByRequestIdIn(collection, Filters.eq(PARTITION, partitionOf(ref)), ref.tenantId, requestId, primary)
-            ?: throw MongoException("The request key of $requestId refused a void of $ref, and no read found its holder.")
+            ?: findByRequestIdIn(
+                collection,
+                Filters.eq(PARTITION, partitionOf(ref)),
+                ref.tenantId,
+                requestId,
+                deadline.of(primary),
+            )
+            // Rolled back by a failover since it refused the void: nothing holds the key, and a void of it can stand.
+            ?: throw StorageBusyException(
+                "What refused a void of the request $requestId of $ref is gone again, as a failover rolls back " +
+                    "what no majority held; retry later.",
+            )
     }
 
     /**

@@ -140,7 +140,23 @@ describe('#9913 a strict date bound keeps its meaning', () => {
     ['lte', '2026-09-30', 'lte', '2026-09-30'],
     ['gte', '2026-09-01', 'gte', '2026-09-01'],
     ['lt', '2026-09-30T10:00:00.000Z', 'lte', '2026-09-30T10:00:00.000Z'],
-  ])('%s %s is %s %s', (op, value, operator, from) => {
+    ['gt', { type: 'absolute', from: '2026-12-31' }, 'gte', '2027-01-01'],
+    ['lt', { type: 'absolute', from: '2026-03-01' }, 'lte', '2026-02-28'],
+    [
+      'lt',
+      { type: 'absolute', from: '2026-09-17', to: '2026-09-17' },
+      'lte',
+      '2026-09-16',
+    ],
+    ['gte', { type: 'absolute', from: '2026-09-17' }, 'gte', '2026-09-17'],
+    ['lte', { type: 'absolute', from: '2026-09-17' }, 'lte', '2026-09-17'],
+    [
+      'gt',
+      { type: 'absolute', from: '2026-09-17T10:00:00Z' },
+      'gte',
+      '2026-09-17T10:00:00Z',
+    ],
+  ])('%s %j is %s %s', (op, value, operator, from) => {
     expect(leaf(op, value)).toMatchObject({
       children: [
         {
@@ -151,6 +167,29 @@ describe('#9913 a strict date bound keeps its meaning', () => {
       ],
     });
   });
+
+  it.each([
+    [
+      { type: 'absolute', from: '2026-09-17', timeZone: 'Asia/Shanghai' },
+      { type: 'absolute', from: '2026-09-18', timeZone: 'Asia/Shanghai' },
+    ],
+    [
+      { type: 'absolute', from: '2026-09-17', to: '2026-09-17' },
+      { type: 'absolute', from: '2026-09-18' },
+    ],
+  ])('moves the one day %j names, and nothing else of it', (value, moved) => {
+    expect(leaf('gt', value)).toEqual({
+      op: 'and',
+      children: [{ field: 'createdAt', operator: 'gte', value: moved }],
+    });
+  });
+
+  it.each([['2026-02-31'], [{ type: 'absolute', from: '2026-02-31' }]])(
+    'moves no day that is not in the calendar: %j',
+    value => {
+      expect(JSON.stringify(leaf('gt', value))).toContain('2026-02-31');
+    },
+  );
 
   it('refuses a strict bound it cannot keep (a preset)', () => {
     const out = leaf('lt', { type: 'preset', preset: 'lastMonth' });
@@ -265,6 +304,41 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
       children: [{ field: 'status', operator: 'eq', value: 'PAID' }],
     });
   });
+
+  it.each([
+    [
+      'another field: one group, in simple mode',
+      { field: 'amount', operator: FilterOperator.GTE, value: 50 },
+      (group: unknown) => [group],
+      'simple',
+    ],
+    [
+      'the field of the group: beside it, in advanced mode',
+      { field: 'warehouse', operator: FilterOperator.NE, value: 'US' },
+      (group: unknown) => [{ op: FilterOperator.AND, children: [group] }],
+      'advanced',
+    ],
+  ])(
+    'cross_dataset_drill joins the group to a filter on %s (#10512)',
+    async (_where, own, beside, filterMode) => {
+      const { navigate, run } = await drillSetup(undefined, PAID_SCOPE, {
+        op: FilterOperator.AND,
+        children: [own],
+      });
+      expect((await run(DRILL as ToolJsonObject)).ok).toBe(true);
+      const { config } = navigate.mock.calls[0][0];
+      const group = {
+        field: 'warehouse',
+        operator: FilterOperator.EQ,
+        value: 'CN',
+      };
+      expect(config.filter).toEqual({
+        op: FilterOperator.AND,
+        children: [own, ...beside(group)],
+      });
+      expect(config.filterMode).toBe(filterMode);
+    },
+  );
 
   it('refuses a drill whose scope has no field in the target, and names a filter part left behind', async () => {
     const base = ordersDefinition().fields;
@@ -736,6 +810,17 @@ describe('a filter that cannot be read as written is refused, never cleared', ()
       expect(JSON.stringify(read(day, value))).not.toContain('"lte"');
     }
     expect(read(day, '2026-01-31')).toMatchObject({
+      children: [
+        { operator: 'lte', value: { type: 'absolute', from: '2026-01-30' } },
+      ],
+    });
+    expect(
+      read(day, {
+        type: 'absolute',
+        from: '2026-01-31',
+        timeZone: 'Asia/Shanghai',
+      }),
+    ).toMatchObject({
       children: [
         { operator: 'lte', value: { type: 'absolute', from: '2026-01-30' } },
       ],

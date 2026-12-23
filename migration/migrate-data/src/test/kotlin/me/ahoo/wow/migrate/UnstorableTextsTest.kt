@@ -27,7 +27,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Files
-import java.nio.file.Path
 
 /**
  * A 9.x text holding U+0000 on its way into a PostgreSQL target, whose `text` and `jsonb` do not take one (#10299):
@@ -40,15 +39,6 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
         .copy(id = "s-$id", aggregateId = NineXAggregateId(id, "(0)"), commandId = "c-$id", requestId = "r-$id")
 
     private fun held(id: String) = runBlocking { log.read(NineXExample.orderModel.type.ref("(0)", id)).toList() }
-
-    private fun mongo(config: Path): String {
-        val text = Files.readString(config).replace(
-            """"type": "postgres", "jdbcUrl": "jdbc:postgresql://localhost:5432/wow"""",
-            """"type": "mongo", "uri": "mongodb://localhost:27017", "database": "v10"""",
-        )
-        Files.writeString(config, text)
-        return config.toString()
-    }
 
     private fun converter(keepsNul: Boolean) =
         StreamConverter(MigrationPlan(NineXExample.map, NineXExample.manifest, keepsNul = keepsNul))
@@ -240,17 +230,22 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `into MongoDB no stream is read for it, and it is imported as it is`() {
+    fun `into MongoDB a stream that holds it converts, and is imported as it is`() {
         source.add(order("nul") { detail("a${NUL}b") })
         prepared.add(preparedKey("no${NUL}1"))
         val config = mongo(config(RESERVING))
         run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
-        printed.assert().doesNotContain("converted:").doesNotContain("Conversion check")
-            .doesNotContain("will not be imported")
+        printed.lines().assert().contains("Conversion check passed: every 9.x stream converts.")
+        printed.assert().contains("example-service.order converted: 5 streams, every one converts")
+            .doesNotContain("PostgreSQL").doesNotContain("will not be imported")
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         held("nul").single().events.single().body.assert().contains("a\\u0000b")
         printed.assert().contains("PrepareKey order_no reservations done: 1 keys, 1 imported")
-            .doesNotContain("UNRESOLVED")
+            .doesNotContain("UNRESOLVED").doesNotContain("has begun")
+        output.reset()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().contains("has begun, so their 9.x streams are not converted first again")
+            .doesNotContain("Conversion check")
     }
 
     @Test

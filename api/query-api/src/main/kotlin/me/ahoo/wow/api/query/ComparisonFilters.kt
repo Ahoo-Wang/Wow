@@ -199,6 +199,7 @@ class LessThanOrEqualFilter @InternalWowApi constructor(
     }
 }
 
+/** The field lies within both bounds, each included; of an array field, one element does. */
 @Poko
 class BetweenFilter @InternalWowApi constructor(
     override val field: QueryField<*>,

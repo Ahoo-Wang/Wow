@@ -18,6 +18,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.decide.ReservationTenancy
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.time.Duration
 
 /**
@@ -25,7 +30,9 @@ import kotlin.time.Duration
  * (documentation/designs/01-programming-model.md §7; 9.x `PrepareKey`).
  *
  * A key is unique within its [ReservationScope]: one aggregate type, one tenant (or [ReservationScope.SYSTEM_TENANT]
- * for keys unique across the type's tenants) and one namespace. It is held by at most one owner, an aggregate of that
+ * for keys unique across the type's tenants) and one namespace. A store never sees the key itself, an email or a user
+ * name: every operation names it by its digest ([ReservationScope.digestOf]), and refuses a text that is none before it
+ * writes anything ([ReservationKey.requireDigest]). A key is held by at most one owner, an aggregate of that
  * type ([AggregateRef], compared field by field). The aggregate type is the unit of placement: its
  * reservations live with its log, so two aggregate types that use the same namespace never conflict; a key that must be
  * unique across aggregate types is modelled as an aggregate of its own that holds those keys. A decision reserves it **pending** with a short time to live, and confirms
@@ -36,8 +43,8 @@ import kotlin.time.Duration
  * Several attempts of one owner may reserve one key at once (a handover, a forward that timed out, a later command
  * that reserves the key again): a reservation records each attempt that reserved it, its **holds**
  * ([ReservationHold]), each with the version its stream commits at and its own expiry, and an attempt whose events are
- * surely not appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a
- * confirmed key is never freed by an abandon.
+ * surely not appended, or that releases the key again in the decision that reserved it, [abandon]s only its own hold.
+ * The key stays reserved while another attempt still holds it, and a confirmed key is never freed by an abandon.
  *
  * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
  * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
@@ -71,7 +78,7 @@ import kotlin.time.Duration
 @WowSpi
 interface ReservationStore {
     /**
-     * Reserves [key] in [scope] for [owner]'s [attempt], its hold expiring after [ttl]. A key held by no one is taken:
+     * Reserves the key of [digest] in [scope] for [owner]'s [attempt], its hold expiring after [ttl]. A key held by no one is taken:
      * pending, its only hold the attempt's. When [owner] holds the key pending, live or expired, the attempt's hold
      * joins its holds and the later expiry is kept: an earlier attempt's hold stays, as that attempt may have committed
      * with the key. When [owner] holds it confirmed, it stays confirmed and the attempt's hold joins its holds, so that a
@@ -84,14 +91,14 @@ interface ReservationStore {
      */
     suspend fun reserve(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
     ): ReserveOutcome
 
     /**
-     * Takes [key] in [scope] over from [expired], a pending reservation that [reserve] reported expired, for [owner]'s
+     * Takes the key of [digest] in [scope] over from [expired], a pending reservation that [reserve] reported expired, for [owner]'s
      * [attempt], pending for [ttl]: only while the key is still held by exactly that reservation, the same owner with
      * the same expiry and the same holds, and still expired. A key that changed in between (renewed, confirmed, given up, taken by someone
      * else) is left as it is. The caller takes over only a key whose holds it found surely not committed with it;
@@ -103,7 +110,7 @@ interface ReservationStore {
      */
     suspend fun takeOver(
         scope: ReservationScope,
-        key: String,
+        digest: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
         ttl: Duration,
@@ -111,16 +118,23 @@ interface ReservationStore {
     ): Reservation?
 
     /**
-     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended. Removes its hold from
-     * [owner]'s reservation, pending or confirmed, and frees a pending one once no hold is left. A confirmed reservation
-     * stays confirmed; another owner's, or one without the attempt's hold, is left as it is.
+     * Abandons [owner]'s [attempt] on the key of [digest]: an attempt whose events are surely not appended, or whose
+     * decision released the key again after reserving it. Removes its hold from [owner]'s reservation, pending or
+     * confirmed, and frees a pending one once no hold is left; with holds left, it expires when the latest of them
+     * does, whatever the attempt given up had extended it to, both in one atomic step. A confirmed reservation stays
+     * confirmed; another owner's, or one without the attempt's hold, is left as it is.
      *
      * @return true when the attempt's hold was removed.
      */
-    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, attempt: ReservationAttempt): Boolean
+    suspend fun abandon(
+        scope: ReservationScope,
+        digest: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean
 
     /**
-     * Confirms [owner]'s reservation of [key] for its fact committed at [version], making it permanent. Its holds of
+     * Confirms [owner]'s reservation of the key of [digest] for its fact committed at [version], making it permanent. Its holds of
      * attempts at [version] or before go (this fact's own, or attempts that never commit at a version it took); those
      * at later versions stay, so that a release by this or an earlier fact leaves the key to them. A pending
      * reservation of [owner] is confirmed even if it expired; a key held by no one, or only by another owner's expired
@@ -131,10 +145,10 @@ interface ReservationStore {
      *
      * @return [ConfirmOutcome.Confirmed], or [ConfirmOutcome.Taken] when another owner's live reservation holds the key.
      */
-    suspend fun confirm(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): ConfirmOutcome
+    suspend fun confirm(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): ConfirmOutcome
 
     /**
-     * Releases [owner]'s reservation of [key] for the owner's fact committed at [version] that gave the key up (a
+     * Releases [owner]'s reservation of the key of [digest] for the owner's fact committed at [version] that gave the key up (a
      * rename). A key a later fact confirmed is kept: the release is an old fact's, replayed. Otherwise the
      * confirmation and the holds of attempts at [version] or before go, and the key is freed unless holds of attempts
      * at later versions are left: a later command of the owner reserved the key again and may commit with it, so the
@@ -144,17 +158,17 @@ interface ReservationStore {
      *
      * @return true when [owner] held the key and gave its confirmation or a hold up.
      */
-    suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean
+    suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean
 
-    /** The live reservation of [key] in [scope]: confirmed, or pending and not expired. */
-    suspend fun find(scope: ReservationScope, key: String): Reservation?
+    /** The live reservation of the key of [digest] in [scope]: confirmed, or pending and not expired. */
+    suspend fun find(scope: ReservationScope, digest: String): Reservation?
 
     /**
-     * What [scope] holds under [key]: [ReservationLookup.Live] when a confirmed or unexpired pending reservation holds
+     * What [scope] holds under [digest]: [ReservationLookup.Live] when a confirmed or unexpired pending reservation holds
      * it, [ReservationLookup.Expired] when an expired pending reservation still sits there (whose attempts may have
      * committed before anything confirmed it, #8490), or [ReservationLookup.Absent] when no reservation holds the key.
      */
-    suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup
+    suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup
 
     companion object {
         /** The version of a confirmation no fact of the log made (a key imported from 9.x), and of a pending key. */
@@ -188,6 +202,37 @@ class ReservationScope @InternalWowApi constructor(
     /** Whether the keys of this scope are unique across tenants. */
     val isSystem: Boolean get() = tenantId == SYSTEM_TENANT
 
+    /**
+     * The digest [key] is known by in this scope, the only form of it Wow stores: the SHA-256, as 64 lower-case hex
+     * digits, of the UTF-8 text `<context>.<aggregate>\n<tenant>\n<namespace>\n<key>`, the tenant empty
+     * for a key unique across tenants. The scope is in it, so one address does not give one digest across tenants,
+     * aggregate types or services; a store still keeps it beside its tenant and namespace, in its type's own storage.
+     *
+     * It names a key without telling it, but hides nothing from who can guess one: a digest is still about the person
+     * the key names. Refuses, with an [IllegalArgumentException] that does not hold it, a key that is empty, or that is
+     * no well-formed text (half of a surrogate pair), of which two could give one digest.
+     */
+    fun digestOf(key: String): String {
+        require(key.isNotEmpty()) { "A reservation needs a key." }
+        return requireNotNull(digestOrNull(key)) {
+            "A reserved key is well-formed text, as its tenant and namespace are: half a character is in one of them."
+        }
+    }
+
+    /** [digestOf] [key], or null when no aggregate can hold it: an empty key, or one that is no well-formed text. */
+    @InternalWowApi
+    fun digestOrNull(key: String): String? {
+        if (key.isEmpty()) return null
+        val text = "${type.context}.${type.name}\n$tenantId\n$namespace\n$key"
+        val bytes = try {
+            // A new encoder reports what `toByteArray` would write as `?`.
+            Charsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text))
+        } catch (_: CharacterCodingException) {
+            return null
+        }
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").apply { update(bytes) }.digest())
+    }
+
     /** This ReservationScope with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
@@ -211,6 +256,17 @@ class ReservationScope @InternalWowApi constructor(
             key.namespace,
         )
 
+        /** The scope of the keys an aggregate of [type] in [tenantId] reserves in [namespace] with [tenancy]. */
+        @InternalWowApi
+        @JvmStatic
+        fun of(
+            type: AggregateType,
+            tenantId: String,
+            namespace: String,
+            tenancy: ReservationTenancy,
+        ): ReservationScope =
+            ReservationScope(type, if (tenancy == ReservationTenancy.SYSTEM) SYSTEM_TENANT else tenantId, namespace)
+
         /** A ReservationScope of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         fun of(type: AggregateType, tenantId: String, namespace: String): ReservationScope =
@@ -219,11 +275,11 @@ class ReservationScope @InternalWowApi constructor(
 }
 
 /**
- * [owner]'s reservation of [key] in [scope]. A pending reservation expires at [expiresAt] (epoch milliseconds), the
- * latest expiry its holds were given, and is held by the attempts in [holds]; a confirmed one has no expiry, [version]
- * is the version of the owner's fact that last confirmed it ([ReservationStore.UNVERSIONED] for a pending one), and
- * its [holds] are those of the owner's attempts that reserved the key while it held it confirmed. Its owner is
- * an aggregate of the scope's type.
+ * [owner]'s reservation of the key of [digest] in [scope]. A pending reservation expires at [expiresAt] (epoch
+ * milliseconds), the latest expiry its holds were given but for those abandoned, and is held by the attempts in
+ * [holds]; a confirmed one has no expiry, [version] is the version of the owner's fact that last confirmed it
+ * ([ReservationStore.UNVERSIONED] for a pending one), and its [holds] are those of the owner's attempts that reserved
+ * the key while it held it confirmed. Its owner is an aggregate of the scope's type.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -231,14 +287,14 @@ class ReservationScope @InternalWowApi constructor(
 @Poko
 class Reservation @InternalWowApi constructor(
     val scope: ReservationScope,
-    val key: String,
+    val digest: String,
     val owner: AggregateRef,
     val expiresAt: Long?,
     val holds: List<ReservationHold> = emptyList(),
     val version: Int = ReservationStore.UNVERSIONED,
 ) {
     init {
-        require(key.isNotEmpty()) { "A reservation needs a key." }
+        ReservationKey.requireDigest(digest)
         require(owner.type == scope.type) {
             "A key of ${scope.type} is reserved by an aggregate of that type, not $owner."
         }
@@ -271,14 +327,14 @@ class Reservation @InternalWowApi constructor(
     @InternalWowApi
     fun copyWith(
         scope: ReservationScope = this.scope,
-        key: String = this.key,
+        digest: String = this.digest,
         owner: AggregateRef = this.owner,
         expiresAt: Long? = this.expiresAt,
         holds: List<ReservationHold> = this.holds,
         version: Int = this.version,
-    ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
+    ): Reservation = Reservation(scope, digest, owner, expiresAt, holds, version)
 
-    // The reserved key is domain data (an email, a user name): left out, named by its scope's namespace alone (#8125).
+    // The digest left out: a text goes further than the store, to a reader who may guess the key it is of (#8125).
     override fun toString(): String =
         "Reservation(scope=$scope, owner=$owner, expiresAt=$expiresAt, holds=$holds, version=$version)"
 
@@ -288,12 +344,12 @@ class Reservation @InternalWowApi constructor(
         @JvmOverloads
         fun of(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             expiresAt: Long?,
             holds: List<ReservationHold> = emptyList(),
             version: Int = ReservationStore.UNVERSIONED,
-        ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
+        ): Reservation = Reservation(scope, digest, owner, expiresAt, holds, version)
     }
 }
 
@@ -396,28 +452,46 @@ sealed interface ConfirmOutcome {
 }
 
 /**
- * A reserved or released [key] in [namespace], without its owner or expiry: what an append records.
- * Its scope follows from the entry's aggregate ([ReservationScope.of]): its type and its tenant, or no tenant when
- * the key is a [system] one, unique across tenants.
+ * A reserved or released key, by the [digest] it has in its scope ([ReservationScope.digestOf]) and its [namespace],
+ * without its owner or expiry: what a commit records. Its scope follows from the stream's aggregate
+ * ([ReservationScope.of]): its type and its tenant, or no tenant when the key is a [system] one, unique across tenants.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
 @Poko
-class ReservationKey @InternalWowApi constructor(val namespace: String, val key: String, val system: Boolean = false) {
+class ReservationKey @InternalWowApi constructor(
+    val namespace: String,
+    val digest: String,
+    val system: Boolean = false,
+) {
     init {
         require(namespace.isNotBlank()) { "A reservation needs a namespace." }
-        require(key.isNotEmpty()) { "A reservation needs a key." }
+        requireDigest(digest)
     }
 
-    // The reserved key is domain data (an email, a user name): named by its namespace alone, never its value (#8125).
+    // The digest left out: a text goes further than the store, to a reader who may guess the key it is of (#8125).
     override fun toString(): String = "ReservationKey(namespace=$namespace, system=$system)"
 
     companion object {
+        private const val DIGEST_LENGTH = 64
+
         /** A ReservationKey of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        fun of(namespace: String, key: String, system: Boolean = false): ReservationKey =
-            ReservationKey(namespace, key, system)
+        fun of(namespace: String, digest: String, system: Boolean = false): ReservationKey =
+            ReservationKey(namespace, digest, system)
+
+        /**
+         * Refuses a [digest] that is not 64 lower-case hex digits, so that a key itself, passed by mistake, never
+         * reaches a store; the message does not hold it.
+         */
+        @JvmStatic
+        fun requireDigest(digest: String) {
+            require(digest.length == DIGEST_LENGTH && digest.all { it in '0'..'9' || it in 'a'..'f' }) {
+                "A reserved key is named by its digest, 64 lower-case hex digits (ReservationScope.digestOf), never by " +
+                    "its text."
+            }
+        }
     }
 }
