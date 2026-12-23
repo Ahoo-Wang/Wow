@@ -80,9 +80,9 @@ export class ViewStoreError extends Error {
    */
   readonly reachable?: true;
   /**
-   * With a refusal of a write (any code but `UNAVAILABLE`): what answered is
-   * not the backend deciding the write, but a gateway or a proxy in front of
-   * it, or its door turning the caller away (a sign-in that ran out). It
+   * With a refusal of a write (any code but `UNAVAILABLE`): it was given
+   * before the backend looked the request id up, by a gateway in front of it,
+   * by its door (a sign-in that ran out) or by a check at its admission. It
    * refuses this attempt and says nothing of an earlier one under the same
    * request id, so a retry of a write whose outcome is unknown leaves it
    * unknown rather than refused.

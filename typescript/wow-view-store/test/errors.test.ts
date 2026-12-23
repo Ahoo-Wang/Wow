@@ -16,6 +16,7 @@ import {
   CommandRejectedError,
   CommandResultStatus,
   readProblem,
+  Stage,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
 import { commandResultOf } from '@ahoo-wang/wow-client/testing';
@@ -28,6 +29,7 @@ import {
   request,
 } from '../src/errors.js';
 import { Remembered } from '../src/remembered.js';
+import { refusedAt } from './support.js';
 
 function answered(status: number, code?: string): Failure {
   return new Failure(
@@ -97,18 +99,18 @@ describe('the V10 store reads a failure', () => {
 
   it.each<[number, object, true | undefined]>([
     [400, { code: 'Request.Invalid' }, true],
-    [403, { code: 'BLOCKED' }, true],
     [404, { code: 'NOT_FOUND' }, true],
-    [409, { code: 'CONFLICT' }, true],
     [422, {}, true],
-    // The door's word on the caller, a sign-in that ran out say.
     [401, { code: 'wow.auth.unauthenticated' }, true],
-    [400, { code: 'view-store.invalid', retry: 'none' }, undefined],
-    [409, { code: 'wow.command.request-id-reused' }, undefined],
+    // At admission, before the request id is looked up, and past it.
+    [400, refusedAt(Stage.ACCEPTED, 'wow.command.invalid'), true],
+    [403, refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'), true],
+    [400, refusedAt(Stage.COMMITTED, 'view-store.invalid'), undefined],
+    [403, refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden'), undefined],
     // Unknown by its code already.
     [503, { code: 'wow.command.unknown' }, undefined],
   ])(
-    'says when a %i %j is not the service’s word on the write (#10541)',
+    'says when a %i %j says nothing of an earlier attempt (#10541, #10749)',
     async (status, members, undecided) => {
       const body = JSON.stringify(members);
       const read = await failureOf(

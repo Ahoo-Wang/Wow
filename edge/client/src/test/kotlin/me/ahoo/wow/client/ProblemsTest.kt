@@ -19,6 +19,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import java.net.http.HttpHeaders
 import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
@@ -256,29 +257,18 @@ class ProblemsTest {
     }
 
     @Test
-    fun `an answer should settle a command where the TypeScript client's settlesCommand says so (#10541)`() {
-        // Shared rows with TypeScript `errors.test.ts` (`settlesCommand`): the answer's status and body, and whether it
-        // is the service's own word on the command, one the request ends as whatever an earlier attempt left open.
-        listOf(
-            Triple(422, """{"code":"shop.full","retry":"none"}""", true),
-            Triple(409, """{"code":"wow.command.request-voided"}""", true),
-            Triple(400, """{"type":"urn:wow:error:shop.full"}""", true),
-            Triple(422, """{"code":"http.down","retry":"none"}""", true),
-            Triple(503, """{"code":"shop.busy","retry":"same-request"}""", false),
-            Triple(503, """{"code":"wow.command.unknown"}""", false),
-            Triple(429, """{"code":"wow.request.rate-limited"}""", false),
-            Triple(503, """{"code":"wow.peer.unavailable"}""", false),
-            Triple(401, """{"code":"wow.auth.unauthenticated"}""", false),
-            Triple(403, """{"code":"shop.closed","retry":"none"}""", false),
-            Triple(500, """{"retry":"none"}""", false),
-            Triple(400, """{"code":"Request.Invalid"}""", false),
-            Triple(404, """{"code":"NOT_FOUND"}""", false),
-            Triple(409, """{"code":"CONFLICT"}""", false),
-            Triple(404, """{"code":"http.404","retry":"none"}""", false),
-        ).forEach { (status, body, settles) ->
-            // One a retry with the same request id may get past asks for that id itself.
-            read(status, body).run { !notTaken && retry != RetryAdvice.SAME_REQUEST }
-                .assert().describedAs("%s %s", status, body).isEqualTo(settles)
+    fun `an answer should tell what came of an earlier attempt as the one table of both clients says (#10749)`() {
+        val table = ClientJson.mapper.readTree(javaClass.getResource("/settled-commands.json")!!.readText())
+        val rows = table["answers"].values()
+        rows.map { it["earlier"].asString() }.toSet().assert().containsExactly("settled", "failed-after", "unknown")
+        rows.forEach { row ->
+            val body = row["body"].deepCopy() as ObjectNode
+            body["result"]?.let { differs ->
+                body.set("result", (table["result"].deepCopy() as ObjectNode).setAll(differs as ObjectNode))
+            }
+            // What failed after the command tells that it was carried out, or still may be: the request ends with it.
+            read(row["status"].asInt(), body.toString()).tellsOutcome.assert().describedAs(row["what"].asString())
+                .isEqualTo(row["earlier"].asString() != "unknown")
         }
     }
 

@@ -154,9 +154,9 @@ export function BasketPage() {
         const sent = requestIdOf(error);
         // Hops were reached and then the stream was lost: what was reached
         // stays, and the same request can be sent again. So can one lost
-        // before its first hop, and one sent again until the service itself
-        // answers it: what a gateway answers in its place says nothing of
-        // the checkout before.
+        // before its first hop, and one sent again until an answer settles
+        // it: a gateway's, or a refusal at admission, says nothing of the
+        // checkout before.
         const unknown =
           reached !== undefined ||
           (isWowProblemError(error) && error.retry === "same-request") ||

@@ -101,23 +101,16 @@ class PeerProblem(
             (status == NOT_FOUND && code == FrameworkCodes.ROUTE_NOT_FOUND)
 
     /**
-     * Whether this answer says nothing of what an earlier attempt of its request did: a node refused it before handling
-     * ([refusedBeforeHandling]); its retry is a new request, which says nothing was done (`wow.auth.unavailable`,
-     * `wow.request.rate-limited`, `wow.peer.unavailable`); it was refused [atTheDoor]; or no Wow service decided it,
-     * neither a [result] nor a [serviceCode] in it, as in a gateway's own 4xx, whatever code that has (#10541). The
-     * TypeScript client's `settlesCommand` reads an answer without a result alike.
+     * Whether this answer says what came of an earlier attempt of its command, sent under the same request id: only one
+     * from where the command was handled does (#10749), a [result] past [Stage.ACCEPTED], a 403 too, as the request id is
+     * looked up there. Admission refuses a command before that, at `ACCEPTED`, and an edge, a gateway or a route that
+     * threw answers without a result: whatever its status, such an answer speaks of this attempt alone, but for
+     * [FrameworkCodes.COMMAND_REQUEST_VOIDED], which says that no attempt commits. A [retry] of the same request leaves
+     * the outcome open. The TypeScript client holds the same table of answers (`settled-commands.json`).
      */
-    internal val notTaken: Boolean
-        get() = refusedBeforeHandling || retry == RetryAdvice.NEW_REQUEST ||
-            (retry == RetryAdvice.NONE && (atTheDoor || (serviceCode == null && result == null)))
-
-    /**
-     * Whether this is a 401 or a 403 to the caller, whose sign-in ran out or who lost a role: given at admission, before
-     * the request id is looked for, unlike one the aggregate decided.
-     */
-    private val atTheDoor: Boolean
-        get() = (status == UNAUTHORIZED || status == FORBIDDEN) &&
-            (result == null || result.hop.stage == Stage.ACCEPTED)
+    internal val tellsOutcome: Boolean
+        get() = code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
+            (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.hop?.stage in HANDLED)
 
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
@@ -156,8 +149,6 @@ class PeerProblem(
 
     @InternalWowApi
     companion object {
-        private const val UNAUTHORIZED: Int = 401
-        private const val FORBIDDEN: Int = 403
         internal const val NOT_FOUND: Int = 404
         const val TOO_MANY_REQUESTS: Int = 429
         internal const val INTERNAL_ERROR: Int = 500
@@ -168,6 +159,10 @@ class PeerProblem(
         /** The codes of a node that refused a request before handling it: shutting down, starting, or on standby. */
         private val REFUSED_BEFORE_HANDLING =
             setOf(FrameworkCodes.NODE_CLOSING, FrameworkCodes.NODE_STARTING, FrameworkCodes.NODE_STANDBY)
+
+        /** The ends of a command, and the stages it is handled at, that this client knows: a newer peer's say nothing. */
+        private val ENDED = setOf(CommandResult.Status.REJECTED, CommandResult.Status.FAILED)
+        private val HANDLED = setOf(Stage.COMMITTED, Stage.HANDLED)
 
         /** The problem of the catalog [code] the client's transport met itself, said as [detail], from [cause]. */
         fun of(code: String, detail: String, cause: Throwable): PeerProblem {

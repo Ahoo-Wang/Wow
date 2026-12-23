@@ -13,7 +13,7 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CommandResultStatus, FunctionKind } from "@ahoo-wang/wow-client";
+import { CommandResultStatus, FunctionKind, Stage } from "@ahoo-wang/wow-client";
 import { describe, expect, it } from "vitest";
 import { CHECKOUT_TO_PAID } from "@/shop/checkout";
 import checkoutToPaid from "@/test/checkout-to-paid.sse?raw";
@@ -401,13 +401,26 @@ describe("the basket", () => {
     );
   });
 
-  it("keeps the request of a lost checkout when a gateway answers in the service's place (#10541)", async () => {
+  it.each([
+    ["a gateway in the service's place", "Request.Invalid", { status: 400, json: { code: "Request.Invalid" } }],
+    [
+      "admission",
+      "wow.command.invalid",
+      problemAnswer(400, "Command invalid", "wow.command.invalid", {
+        retry: "none",
+        result: result({
+          status: CommandResultStatus.REJECTED,
+          hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+        }),
+      }),
+    ],
+  ])("keeps the request of a lost checkout when %s answers (#10541, #10749)", async (_who, code, answer) => {
     const lost = hops(3)
       .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)
       .join("");
     const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
       { stream: lost },
-      { status: 400, json: { code: "Request.Invalid" } },
+      answer,
       { events: hops(15) },
     ];
     const { transport, received } = basket(() => answers.shift()!);
@@ -415,7 +428,7 @@ describe("the basket", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
     const sameRequest = { name: "Check out again as the same request" };
     await userEvent.click(await screen.findByRole("button", sameRequest));
-    expect(await screen.findByText("Request.Invalid")).toBeInTheDocument();
+    expect(await screen.findByText(code)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", sameRequest));
     expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
     const ids = received

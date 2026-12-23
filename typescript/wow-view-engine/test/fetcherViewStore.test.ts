@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   emptyPreferences,
   isViewStoreError,
+  isViewWriteError,
   MemoryViewStore,
   ViewEngine,
   type ViewInstance,
@@ -84,6 +85,12 @@ async function codeOf(run: Promise<unknown>): Promise<ViewStoreErrorCode> {
   const error = await run.catch((caught: unknown) => caught);
   if (!isViewStoreError(error)) throw error;
   return error.code;
+}
+
+async function failedWrite(write: Promise<unknown>) {
+  const error = await write.catch((caught: unknown) => caught);
+  if (!isViewWriteError(error)) throw error;
+  return error;
 }
 
 beforeEach(() => {
@@ -498,4 +505,35 @@ describe('FetcherViewStore as the engine sees it', () => {
     expect(sent(1).method).toBe('PUT');
     expect(sent(1).headers.get('If-Match')).toBe('r1');
   });
+
+  it.each([
+    [400, {}, 'unknown'],
+    [401, {}, 'unknown'],
+    [409, {}, 'unknown'],
+    [422, { 'Idempotency-Key': 'req-1' }, 'rejected'],
+  ])(
+    'keeps a lost save under its key over a %i with %j: %s (#10749)',
+    async (status, headers, kind) => {
+      let ids = 0;
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => testSource()),
+        store: store(),
+        environment: testEnvironment().environment,
+        newRequestId: () => `req-${(ids += 1)}`,
+      });
+      const runtime = await engine.open('orders-1');
+      runtime.edit({ pageSize: 50 });
+      fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const lost = await failedWrite(engine.save(runtime));
+      expect(lost.state.kind).toBe('unknown');
+
+      fetchMock.mockResolvedValueOnce(reply({}, { status, headers }));
+      const again = await failedWrite(engine.retryWrite(lost.handle));
+
+      expect(again.state.kind).toBe(kind);
+      expect(sent(2).headers.get('Idempotency-Key')).toBe(
+        sent(1).headers.get('Idempotency-Key'),
+      );
+    },
+  );
 });

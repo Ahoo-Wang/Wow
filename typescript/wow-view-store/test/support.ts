@@ -13,7 +13,11 @@
 
 import { vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { developmentCaller } from '@ahoo-wang/wow-client/testing';
+import { CommandResultStatus, type Stage } from '@ahoo-wang/wow-client';
+import {
+  commandResultOf,
+  developmentCaller,
+} from '@ahoo-wang/wow-client/testing';
 import {
   fakeViewStore,
   type FakeViewStore,
@@ -93,4 +97,21 @@ export function installGateway(
     }),
   );
   return { ...fake, paths };
+}
+
+/** The members of the service's own refusal of a command with `code`, given at `stage`. */
+export function refusedAt(stage: Stage, code: string) {
+  const result = commandResultOf(
+    {
+      type: { context: 'view-store', name: 'view' },
+      tenantId: 't1',
+      id: 'v1',
+    },
+    {
+      status: CommandResultStatus.REJECTED,
+      hop: { stage, context: 'view-store' },
+      error: { code, message: 'No' },
+    },
+  );
+  return { code, retry: 'none', result };
 }

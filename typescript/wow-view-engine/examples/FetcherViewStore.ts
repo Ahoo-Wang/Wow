@@ -50,7 +50,10 @@ import {
  *   refusal into the conflict dialogue.
  * - `Idempotency-Key` carries the `requestId`, which a retry reuses. It is
  *   what lets a server recognise the replay of a write whose answer was lost
- *   and return the original outcome rather than creating a second view.
+ *   and return the original outcome rather than creating a second view. The
+ *   server sends the key back with whatever it answers once it has looked it
+ *   up: a refusal without it, a gateway's or the sign-in's, says nothing of
+ *   the attempt before, whose write then stays unknown (`undecided`).
  *
  * `permissions` is the one method the port declares synchronous, because the
  * engine asks it before every command and a command cannot wait for a round
@@ -276,8 +279,11 @@ export class FetcherViewStore implements ViewStore {
   }
 }
 
+/** The request id of a write; sent back by a server that has looked it up. */
+const IDEMPOTENCY_KEY = 'Idempotency-Key';
+
 function idempotency(requestId: string): Record<string, string> {
-  return { 'Idempotency-Key': requestId };
+  return { [IDEMPOTENCY_KEY]: requestId };
 }
 
 /**
@@ -339,24 +345,26 @@ async function toStoreError(error: unknown): Promise<ViewStoreError> {
   const response = responseOf(error);
   if (!response) return new ViewStoreError('UNAVAILABLE', messageOf(error));
 
+  const undecided = response.headers.has(IDEMPOTENCY_KEY)
+    ? {}
+    : { undecided: true as const };
   switch (response.status) {
     case 404:
-      return new ViewStoreError('NOT_FOUND', response.statusText);
+      return new ViewStoreError('NOT_FOUND', response.statusText, undecided);
     case 401:
     case 403:
-      return new ViewStoreError('FORBIDDEN', response.statusText);
+      return new ViewStoreError('FORBIDDEN', response.statusText, undecided);
     case 409:
     case 412:
       // A server that can say what it holds saves the engine a round trip;
       // one that cannot leaves both members unset and the engine fetches it.
-      return new ViewStoreError(
-        'CONFLICT',
-        response.statusText,
-        await heldBy(response),
-      );
+      return new ViewStoreError('CONFLICT', response.statusText, {
+        ...undecided,
+        ...(await heldBy(response)),
+      });
     case 400:
     case 422:
-      return new ViewStoreError('INVALID', response.statusText);
+      return new ViewStoreError('INVALID', response.statusText, undecided);
     default:
       // 5xx and anything unrecognised: reached, outcome unknown.
       return new ViewStoreError('UNAVAILABLE', response.statusText);

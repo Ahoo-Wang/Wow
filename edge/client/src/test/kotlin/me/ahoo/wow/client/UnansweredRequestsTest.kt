@@ -29,7 +29,6 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
-import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -56,9 +55,9 @@ class UnansweredRequestsTest {
     private val cut = Reply(200, mapOf("Content-Type" to "application/json"), chunks = listOf("{"), abort = true)
 
     /**
-     * Answers no Wow service decided a command with: a gateway's, its own code or a page, a peer's status passed on, and
-     * a route's that threw; and the door's to the caller, a sign-in that ran out or a role it lost since, which the
-     * service gives before it looks for the request id.
+     * Answers that say nothing of an earlier attempt: a gateway's, its own code or a page, a peer's status passed on, and
+     * a route's that threw; and a service's before it looks for the request id, without a result or with one at
+     * `ACCEPTED`, whatever its status (#10749). `settled-commands.json` is the whole table.
      */
     private val saysNothing = listOf(
         Reply.problem(400, mapOf("code" to "Request.Invalid")),
@@ -68,14 +67,16 @@ class UnansweredRequestsTest {
         Reply.problem(404, mapOf("code" to "http.404", "retry" to "none")),
         Reply.problem(401, mapOf("code" to FrameworkCodes.AUTH_UNAUTHENTICATED)),
         Reply.problem(403, mapOf("code" to "gate.closed", "retry" to "none")),
-        refused(403, Hop.accepted("mail")),
+        Reply.problem(400, mapOf("code" to FrameworkCodes.COMMAND_MALFORMED)),
+        refused(403, FrameworkCodes.AUTH_FORBIDDEN, Hop.accepted("mail")),
+        refused(400, FrameworkCodes.COMMAND_INVALID, Hop.accepted("mail")),
+        refused(422, "gate.closed", Hop.accepted("mail")),
     )
 
-    /** The command's rejection at [hop], answered as [status]. */
-    private fun refused(status: Int, hop: Hop): Reply {
-        val error = ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, "No.")
-        val result = resultOf(BOX.ref("t1", "box-1"), CommandResult.Status.REJECTED, error, hop)
-        return Reply.problem(status, mapOf("code" to error.code, "result" to result))
+    /** The command's rejection at [hop] with [code], answered as [status]. */
+    private fun refused(status: Int, code: String, hop: Hop = Hop.committed("mail")): Reply {
+        val result = resultOf(BOX.ref("t1", "box-1"), CommandResult.Status.REJECTED, ErrorInfo(code, "No."), hop)
+        return Reply.problem(status, mapOf("code" to code, "result" to result))
     }
 
     private fun client(
@@ -168,28 +169,27 @@ class UnansweredRequestsTest {
     }
 
     @Test
-    fun `an unknown outcome should end as the retry's answer when that answer is about the command`() {
-        // The command's own refusal, and a problem a retry with the same request id may get past, the attempts spent.
-        val about = mapOf(
-            FrameworkCodes.COMMAND_REFUSED to Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_REFUSED)),
-            FrameworkCodes.COMMAND_BUSY to Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
-            "mail.box.full" to Reply.problem(422, mapOf("code" to "mail.box.full", "retry" to "none")),
-        )
-        about.forEach { (code, reply) ->
-            peer.taken.clear()
-            peer.reply(cut, reply)
-            caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
-                .code.assert().isEqualTo(code)
-            peer.taken.assert().hasSize(2)
-        }
+    fun `an unknown outcome should end as the retry's answer when that asks for the same request id itself`() {
+        peer.reply(cut, Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"))
+        caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            .code.assert().isEqualTo(FrameworkCodes.COMMAND_BUSY)
+        peer.taken.assert().hasSize(2)
     }
 
     @Test
-    fun `an unknown outcome should end as the retry's rejection once the aggregate gave it, a 403 too`() {
-        // Decided past the request id: the first attempt did not commit.
-        peer.reply(cut, refused(403, Hop.committed("mail")))
-        caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
-            .result.hop.stage.assert().isEqualTo(Stage.COMMITTED)
+    fun `an unknown outcome should end as the retry's rejection where the command was handled, a 403 too (#10749)`() {
+        // Told past the lookup of the request id, or of the request id itself: the first attempt did not commit.
+        listOf(
+            refused(409, FrameworkCodes.COMMAND_REFUSED),
+            refused(422, "mail.box.full"),
+            refused(403, FrameworkCodes.AGGREGATE_FORBIDDEN),
+            refused(409, FrameworkCodes.COMMAND_REQUEST_VOIDED, Hop.accepted("mail")),
+        ).forEach { reply ->
+            peer.taken.clear()
+            peer.reply(cut, reply)
+            caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            peer.taken.assert().describedAs(reply.body.decodeToString()).hasSize(2)
+        }
     }
 
     @Test

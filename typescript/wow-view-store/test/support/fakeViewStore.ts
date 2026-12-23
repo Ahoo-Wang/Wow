@@ -509,6 +509,7 @@ export function fakeViewStore(
   ): never {
     const rejected = {
       ...result(ref, requestId, null),
+      hop: { stage: Stage.COMMITTED, context: 'view-store' },
       status: CommandResultStatus.REJECTED,
       error: { code, message: detail, extensions },
     };
@@ -604,6 +605,11 @@ export function fakeViewStore(
       headers.get(WowHeaders.REQUEST_ID) ?? `request-${++sequence}`;
     const first = answered.get(`${caller.tenantId}\u0000${requestId}`);
     if (first) {
+      const ref = {
+        name,
+        tenantId: caller.tenantId,
+        id: id || String(first.id),
+      };
       // KernelAnswers.duplicate: answered only to a caller who reaches the
       // aggregate as its first attempt did (CommandReach.retries under the
       // access policies: the owner it was sent to, and the aggregate's
@@ -614,19 +620,23 @@ export function fakeViewStore(
         first.app !== caller.app ||
         (name !== 'dataset_wording' && first.ownerId !== caller.ownerId)
       )
-        fail(
+        reject(
           404,
           'wow.aggregate.not-found',
-          `view-store.${name}/${caller.tenantId}/${id || String(first.id)} does not exist.`,
+          `view-store.${name}/${caller.tenantId}/${ref.id} does not exist.`,
+          ref,
+          requestId,
         );
       if (
         first.command !== command ||
         (first.id !== undefined && first.id !== id && id !== '')
       )
-        fail(
+        reject(
           409,
           'wow.command.request-id-reused',
           `Request ${requestId} was used by another command.`,
+          ref,
+          requestId,
         );
       return { requestId, duplicate: first };
     }
@@ -679,30 +689,37 @@ export function fakeViewStore(
     caller: Caller,
     aggregate: Aggregate | undefined,
     id: string,
-    expected: number | undefined,
+    { expected, requestId }: { expected?: number; requestId: string },
   ): Aggregate {
+    const ref = { name, tenantId: caller.tenantId, id };
     // Out of the caller's scope is answered as missing, before the deleted
     // mark: the caller learns nothing of the aggregate.
     if (
       !aggregate ||
       (name !== 'dataset_wording' && aggregate.ownerId !== caller.ownerId)
     )
-      fail(
+      reject(
         404,
         'wow.aggregate.not-found',
         `view-store.${name}/${caller.tenantId}/${id} does not exist.`,
+        ref,
+        requestId,
       );
     if (aggregate.deleted)
-      fail(
+      reject(
         410,
         'wow.aggregate.deleted',
         `view-store.${name}/${id} is deleted.`,
+        ref,
+        requestId,
       );
     if (expected !== undefined && expected !== aggregate.version)
-      fail(
+      reject(
         412,
         'wow.aggregate.version-mismatch',
         `view-store.${name}/${caller.tenantId}/${id} is at version ${aggregate.version}, not ${expected}.`,
+        ref,
+        requestId,
       );
     return aggregate;
   }
@@ -816,7 +833,7 @@ export function fakeViewStore(
       caller,
       admitted.aggregate,
       id,
-      expected,
+      admitted,
     );
     const ref = aggregate;
     const app = appOf(caller, ref, requestId);
@@ -972,12 +989,14 @@ export function fakeViewStore(
       );
     let aggregate = admitted.aggregate;
     if (aggregate)
-      existing('view_preferences', caller, aggregate, id, expected);
+      existing('view_preferences', caller, aggregate, id, admitted);
     else if (expected !== undefined && expected !== 0)
-      fail(
+      reject(
         412,
         'wow.aggregate.version-mismatch',
         `view-store.view_preferences/${id} is at version 0, not ${expected}.`,
+        ref,
+        requestId,
       );
     if (typeof body.definitionId !== 'string' || body.definitionId === '')
       invalid(
@@ -1031,18 +1050,22 @@ export function fakeViewStore(
         requestId,
       );
     let aggregate = admitted.aggregate;
-    if (aggregate) existing('dataset_wording', caller, aggregate, id, expected);
+    if (aggregate) existing('dataset_wording', caller, aggregate, id, admitted);
     else if (command === 'ClearDatasetWording')
-      fail(
+      reject(
         404,
         'wow.aggregate.not-found',
         `view-store.dataset_wording/${id} does not exist.`,
+        ref,
+        requestId,
       );
     else if (expected !== undefined && expected !== 0)
-      fail(
+      reject(
         412,
         'wow.aggregate.version-mismatch',
         `view-store.dataset_wording/${id} is at version 0, not ${expected}.`,
+        ref,
+        requestId,
       );
     aggregate ??= create('dataset_wording', caller.tenantId, id, null);
     const state =

@@ -74,7 +74,7 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
 - `503 wow.command.unknown`、`wow.storage.unavailable`、`wow.node.closing`：用同一个请求 ID 重试。
 - `429 wow.command.busy`：在 `Retry-After` 之后重试。
 - 网关自己的 5xx，其正文不是 Wow 的问题（Ingress、负载均衡器或 CDN 的页面），例如 500、502、504 或 524，或者带有网关自己的 `code`、却既没有每个 Wow 问题都带的 `retry`、也没有 `urn:wow:error:` 类型的 JSON：网关并不说明它背后的节点是否收下了命令，所以命令的结果未知。用同一个 `Wow-Request-Id` 再次发送是安全的，已经提交的命令会被当作重复请求来回答。Wow 的客户端把这一次重试留给调用方，和 `wow.wait.timeout` 一样；只有 503，Kotlin 客户端会自己再次发送。CoSec 自己的 5xx 和 429 问题同样不带 `retry`，无论由前面的网关回答，还是由服务自己回答（默认的 [`wow.cosec.problems: cosec`](../operate/security)）。Wow 的客户端按同样的方式读取，在任何路由之前的拒绝也不例外：当作要用同一个请求 ID 再次发送的回答，尽管什么都没有执行。
-- 重试得到的是网关自己的 4xx（一个页面，或者没有 Wow 服务错误码的 JSON），或者说的是调用方的 401 或 403：它对前一次尝试什么也没说，结果未知的命令仍然未知。保留它的请求 ID，直到服务自己作出回答。这时 Wow 的 Kotlin 客户端以前一次尝试的问题失败；在 TypeScript 中，[`settlesCommand(error)`](../typescript/commands#when-a-command-fails) 说明一个 ID 何时用完了。
+- 重试得到的答复在查请求 ID 之前就给出了：准入时的拒绝，它的 `result` 停在 `accepted`，无论状态码是什么；或者没有 `result` 的答复，如 401、无法解析的请求体、网关自己的 4xx。它对前一次尝试什么也没说，结果未知的命令仍然未知。保留它的请求 ID，直到答复来自命令处理之处，也就是 `result` 停在 `committed`（403 也算），或者是 `409 wow.command.request-voided`。这时 Wow 的 Kotlin 客户端以前一次尝试的问题失败；在 TypeScript 中，[`settlesCommand(error)`](../typescript/commands#when-a-command-fails) 说明一个 ID 何时用完了。
 - 拒绝（带领域错误码的 `4xx`）：不要重试；同一个请求会再次被拒绝。等待越过了提交时，先看 `result`：[被拒绝的可能是命令之后的一步](./calling-services#when-what-failed-came-after-the-command)，这时命令已经提交。
 
 请求 ID 标识的是这次请求：修改后的命令请使用新的请求 ID 发送。服务端只按命令类型识别复用的请求 ID，不比较命令体，因此同一命令类型沿用同一请求 ID 重试时，无论命令体是什么，都以第一次的结果回答；同一请求 ID 用于另一种命令类型或同类型的另一个聚合时会被拒绝（`409 wow.command.request-id-reused`；MongoDB 上限于同一分区）。

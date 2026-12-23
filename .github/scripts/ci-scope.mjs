@@ -278,6 +278,10 @@ const RULES = [
   // wow-client's tests check FrameworkErrorCodes against it
   // (test/frameworkErrors.test.ts), so a change to the table reruns them.
   [/^api\/manifest\/src\/test\/resources\/framework-errors\.json$/, [SDK]],
+  // The answers that settle an earlier attempt of a command, the one table
+  // both clients hold: :client's ProblemsTest and wow-client's
+  // settledCommands.test.ts read it, so a change reruns both.
+  [/^edge\/client\/src\/test\/resources\/settled-commands\.json$/, [SDK]],
   // The Manifest's own JSON Schema (ManifestSchema of :manifest): wow-client's
   // Manifest types are generated from it (test/manifestTypes.test.ts), and
   // wow-generator reads those types, so a change to it reruns both.
@@ -472,7 +476,7 @@ const UNIT_RULES = [
     match => [match[1]],
   ],
   [
-    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
+    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|edge\/client\/src\/test\/resources\/settled-commands\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
     () => ['wow-client'],
   ],
   [

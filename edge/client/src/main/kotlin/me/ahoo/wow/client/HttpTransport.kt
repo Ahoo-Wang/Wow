@@ -421,19 +421,19 @@ internal class HttpTransport(
      * did before it, [open], else [answer] itself, a command's that may have been carried out all the same.
      */
     private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
-        open ?: answer.takeIf { kind == Exchange.COMMAND && !it.problem.notTaken }
+        open ?: answer.takeIf { kind == Exchange.COMMAND && !it.problem.refusedBeforeHandling }
 
     /**
      * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
-     * [open], one a retry with the same request id settles, and [answer] is no word on that attempt
-     * ([PeerProblem.notTaken]): then that attempt's problem, the command's outcome still unknown (#6806). A result, a
-     * refusal of the command by its service, or a problem a retry with the same request id may get past is an answer
-     * about the request, and ends it as it is.
+     * [open], one a retry with the same request id settles, and [answer] does not say what came of it
+     * ([PeerProblem.tellsOutcome]): then that attempt's problem, the command's outcome still unknown (#6806). A problem
+     * that asks for the same request id itself ends it as it is, but one of a node that did not handle it.
      */
-    private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> = when {
-        open == null || open.problem.retry != RetryAdvice.SAME_REQUEST -> answer
-        answer is Answer.Problem && answer.problem.notTaken -> open
-        else -> answer
+    private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> {
+        if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) return answer
+        val problem = (answer as? Answer.Problem)?.problem ?: return answer
+        val asksAgain = problem.retry == RetryAdvice.SAME_REQUEST && !problem.refusedBeforeHandling
+        return if (asksAgain || problem.tellsOutcome) answer else open
     }
 
     /**

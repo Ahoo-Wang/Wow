@@ -441,7 +441,7 @@ export class WriteLedger {
       // raising a `ViewStoreError`.
       return { kind: 'unknown', requestId, payload };
 
-    // A retry refused by what is not the store leaves the first attempt open.
+    // A retry refused before its request id was looked up leaves the first attempt open.
     const open =
       error.undecided && this.writes.get(requestId)?.kind === 'unknown';
     switch (open ? 'UNAVAILABLE' : error.code) {

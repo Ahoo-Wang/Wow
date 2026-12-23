@@ -15,6 +15,7 @@ import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
   failedAfterCommand,
+  FrameworkErrorCodes,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
@@ -89,14 +90,32 @@ export function isUnknownOutcome(error: unknown): boolean {
 }
 
 /**
+ * What a press ends as whose `answer` says nothing of the attempt before it,
+ * which may have been carried out (`settlesCommand`): an unknown outcome
+ * still, not a failure, in words that keep the answer's own (#10749).
+ */
+function stillUnknown(answer: unknown): WowProblemError {
+  const code = FrameworkErrorCodes.COMMAND_UNKNOWN;
+  return new WowProblemError(
+    {
+      type: `urn:wow:error:${code}`,
+      title: "Command outcome unknown",
+      status: 503,
+      code,
+      detail: `Whether an earlier attempt was carried out is unknown. This one was answered: ${problemText(answer)}`,
+    },
+    { cause: answer },
+  );
+}
+
+/**
  * The actions over the ops service's generated client. A command whose
  * outcome is unknown (its answer was lost) keeps its request id: the next
  * press of the same command (the same action, entry and body, the parking
  * among it) sends it again under that id, which the service answers as the
  * first if that one committed, rather than as a second request. The id is
- * let go once the service has answered the command, a refusal included; what
- * a gateway answers in its place, or a sign-in that ran out, says nothing of
- * the attempt before (#10541). Another body is another request: the service
+ * let go once an answer settles the command (`settlesCommand`); until then
+ * each press ends as unknown. Another body is another request: the service
  * matches a request id by command type, not by body, so it would be answered
  * as the first's duplicate.
  */
@@ -118,8 +137,9 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
     } catch (error) {
       const sent = requestIdOf(error);
       if (settlesCommand(error)) unknown.delete(sameAs);
-      else if (isUnknownOutcome(error) && sent !== undefined)
-        unknown.set(sameAs, sent);
+      else if (isUnknownOutcome(error)) {
+        if (sent !== undefined) unknown.set(sameAs, sent);
+      } else if (requestId !== undefined) throw stillUnknown(error);
       throw error;
     }
   };
@@ -166,7 +186,8 @@ export function problemText(error: unknown): string {
   }
   if (error instanceof WowProblemError) {
     const { problem } = error;
-    const words = problem.detail ?? problem.title ?? `HTTP ${problem.status}`;
+    // A gateway's over HTTP/2 has no reason phrase, and so an empty title.
+    const words = problem.detail || problem.title || `HTTP ${problem.status}`;
     const violations = error.violations
       .map((violation) => violation.message)
       .filter(Boolean);

@@ -45,7 +45,7 @@ Every command carries a request id (`Wow-Request-Id`), given or generated. A ret
 - `wow.command.unknown` (503), `wow.command.contended` (409), `wow.storage.unavailable` (503): retry with the same id.
 - `wow.aggregate.version-mismatch` (409, 412 with `expectedVersion`): reload and decide again; a blind retry repeats the conflict.
 - `wow.command.busy` (429): back off by `Retry-After`.
-- A command whose outcome was unknown keeps its id until `settlesCommand(error)` is `true` of what the retry failed with: a gateway's 400 or a 401 says nothing of the attempt before it.
+- A command whose outcome was unknown keeps its id until `settlesCommand(error)` is `true` of what the retry failed with. Only a `result` at `committed` (a 403 too) or `wow.command.request-voided` settles it; a refusal at admission (`result` at `accepted`), a 401 or a gateway's 400 says nothing of the attempt before it, and the outcome is still unknown.
 - `failedAfterCommand(error)`: a handler or a derived command failed after the commit, or `wow.subscription.parked` holds the command back. It was carried out or still may be: send it again with the same id or not at all.
 
 ## Errors

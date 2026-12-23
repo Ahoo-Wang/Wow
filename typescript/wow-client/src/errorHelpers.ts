@@ -13,13 +13,22 @@
 
 import { FrameworkErrorCodes } from './frameworkErrors.js';
 import {
+  type CommandFailedError,
+  type CommandRejectedError,
   isCommandFailedError,
   isCommandRejectedError,
   isProblem,
   isWowProblemError,
   type Problem,
+  retryOf,
+  type WowProblemError,
 } from './problem.js';
-import { CommandResultStatus, Stage, type Violation } from './wire.js';
+import {
+  CommandResultStatus,
+  type RefusedResult,
+  Stage,
+  type Violation,
+} from './wire.js';
 
 /** Framework error codes that explicitly represent a missing record or aggregate. */
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
@@ -334,6 +343,27 @@ export function isNotFoundProblem(error: unknown): boolean {
   );
 }
 
+/** Whether `error` is an answer to a command, one of the three it rejects with. */
+function isAnswer(
+  error: unknown,
+): error is WowProblemError | CommandRejectedError | CommandFailedError {
+  return (
+    isWowProblemError(error) ||
+    isCommandRejectedError(error) ||
+    isCommandFailedError(error)
+  );
+}
+
+/** `result` when it says that something failed or was rejected: a status of a newer service's says neither. */
+function failedOf(
+  result: RefusedResult | undefined,
+): RefusedResult | undefined {
+  return result?.status === CommandResultStatus.FAILED ||
+    result?.status === CommandResultStatus.REJECTED
+    ? result
+    : undefined;
+}
+
 /**
  * Whether what `error` says was rejected or failed is not the command itself,
  * but came after it or held it back. It is a handler of its commit (the
@@ -350,52 +380,51 @@ export function isNotFoundProblem(error: unknown): boolean {
  * @param error - What the command rejected with
  */
 export function failedAfterCommand(error: unknown): boolean {
-  if (
-    !isWowProblemError(error) &&
-    !isCommandRejectedError(error) &&
-    !isCommandFailedError(error)
-  )
-    return false;
-  const { code, result } = error;
+  if (!isAnswer(error)) return false;
+  const { code } = error;
   if (
     code === FrameworkErrorCodes.WAIT_TIMEOUT ||
     code === FrameworkErrorCodes.COMMAND_UNKNOWN
   )
     return false;
+  const failed = failedOf(error.result);
   return (
     code === FrameworkErrorCodes.SUBSCRIPTION_PARKED ||
-    ((result?.status === CommandResultStatus.FAILED ||
-      result?.status === CommandResultStatus.REJECTED) &&
-      (result.hop?.stage === Stage.HANDLED ||
-        // One of no correlation id says nothing of a saga.
-        (result.correlationId ?? result.commandId) !== result.commandId))
+    failed?.hop?.stage === Stage.HANDLED ||
+    // One of no correlation id says nothing of a saga.
+    (failed?.correlationId ?? failed?.commandId) !== failed?.commandId
   );
 }
 
 /**
  * Whether `error`, what a command sent again under its request id failed
- * with, is the service's own word on that command: what came of an earlier
- * attempt under the id is then known, and the same command sent on purpose
- * takes a new id. A service looks for the id before it decides, so its
- * rejection, its failed result and its refusal with a code of its own settle
- * the command. Nothing else does: no answer; one that a retry may get past
- * ({@link WowProblemError.retry}); one at the door, to the caller (401, 403);
- * a gateway's, a proxy's or a peer's passed on, whatever code it has
- * ({@link WowProblemError.serviceCode}); nor does what failed after the
- * command, or held it back ({@link failedAfterCommand}). Keep the id of a
- * command whose outcome was unknown until this is `true`: sent under a new
- * one, a command that did commit is carried out twice.
+ * with, tells what came of an earlier attempt under that id: the id is then
+ * done with, and the same command sent on purpose takes a new one. Only an
+ * answer from where the command was handled does, as the id is looked up
+ * there: one with a result at `committed`, whatever its status, a 403 too.
+ *
+ * Admission refuses a command before that: a result at `accepted` speaks of
+ * this attempt alone, whatever its status and code, but for
+ * `wow.command.request-voided`, which says that no attempt ever commits. So
+ * does an answer without a result, as of a sign-in that ran out, a body that
+ * does not parse, a route that threw, a gateway or a peer. Nor does one that
+ * asks for the same request id ({@link WowProblemError.retry}), nor what
+ * failed after the command, or held it back ({@link failedAfterCommand}).
+ *
+ * Keep the id of a command whose outcome was unknown until this is `true`,
+ * and say that the outcome is unknown until then: sent under a new id, a
+ * command that did commit is carried out twice.
  *
  * @param error - What the command rejected with
  */
 export function settlesCommand(error: unknown): boolean {
-  const status = httpStatusOf(error);
-  if (status === 401 || status === 403 || failedAfterCommand(error))
-    return false;
-  if (!isWowProblemError(error)) {
-    return isCommandRejectedError(error) || isCommandFailedError(error);
-  }
-  return error.retry === 'none' && error.serviceCode !== undefined;
+  if (!isAnswer(error) || failedAfterCommand(error)) return false;
+  const { code, problem = { type: '', title: '', status: 0, code } } = error;
+  return (
+    code === FrameworkErrorCodes.COMMAND_REQUEST_VOIDED ||
+    (failedOf(error.result)?.hop?.stage === Stage.COMMITTED &&
+      retryOf(problem) !== 'same-request')
+  );
 }
 
 /**

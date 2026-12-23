@@ -150,8 +150,8 @@ export class ViewWrites {
             (thrown.code === 'NOT_FOUND' || thrown.code === 'FORBIDDEN')
           ) {
             relocated = true;
-            const found = (await this.host.read(id, signal)).place;
-            if (found !== place) {
+            const found = await this.found(id, signal);
+            if (found !== undefined && found !== place) {
               place = found;
               continue;
             }
@@ -256,6 +256,24 @@ export class ViewWrites {
         { instance },
       );
     return instance;
+  }
+
+  /**
+   * Where the view is now, or `undefined` when the caller finds it nowhere:
+   * the refusal of the write then stands, as that of the read says nothing
+   * of the write (#10749).
+   */
+  private async found(
+    id: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Place | undefined> {
+    try {
+      return (await this.host.read(id, signal)).place;
+    } catch (thrown) {
+      if (!(thrown instanceof Failure) || thrown.code === 'UNAVAILABLE')
+        throw thrown;
+      return undefined;
+    }
   }
 
   /** The view as it is now, or `undefined` when it cannot be read. */

@@ -155,8 +155,9 @@ export class Failure {
    * request's own failure as `cause`, the problem's code as `detail` (a
    * host tells `view-store.app-required` from `view-store.invalid` by it),
    * for `UNAVAILABLE` whether the server answered (`reachable`), and for a
-   * refusal whether it is no word of the service's on the write
-   * (`undecided`), as a gateway's own code or a sign-in that ran out is.
+   * refusal whether it says nothing of an earlier attempt of the write
+   * (`undecided`), as wow-client's `settlesCommand` tells: a gateway's, the
+   * door's and one at admission do not.
    */
   held(): {
     cause: unknown;

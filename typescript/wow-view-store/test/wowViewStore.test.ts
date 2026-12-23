@@ -21,7 +21,11 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { DevelopmentCallerHeaders, WowHeaders } from '@ahoo-wang/wow-client';
+import {
+  DevelopmentCallerHeaders,
+  Stage,
+  WowHeaders,
+} from '@ahoo-wang/wow-client';
 import {
   emptyDashboardConfig,
   isViewWriteError,
@@ -47,6 +51,7 @@ import {
   BASE_URL,
   installFake,
   installGateway,
+  refusedAt,
   WRITER_ROLES,
   type Caller,
 } from './support.js';
@@ -799,8 +804,11 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     [403, 'BLOCKED'],
     [404, 'NOT_FOUND'],
     [409, 'CONFLICT'],
+    // Refused at admission, before the service looks the request id up.
+    [400, 'wow.command.invalid'],
+    [403, 'wow.auth.forbidden'],
   ])(
-    'has the engine keep a lost create under its request id when a gateway answers its retry %i %s (#10541)',
+    'has the engine keep a lost create under its request id when its retry is answered %i %s, by a gateway or at admission (#10541, #10749)',
     async (status, code) => {
       const fake = installFake();
       const { engine, board, creates } = boardUnsaved(fake);
@@ -814,7 +822,10 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       const lost = await failedWrite(engine.save(board));
       expect(lost.state.kind).toBe('unknown');
 
-      fake.failNext(/create-view$/, () => Response.json({ code }, { status }));
+      const answer = code.startsWith('wow.')
+        ? refusedAt(Stage.ACCEPTED, code)
+        : { code };
+      fake.failNext(/create-view$/, () => Response.json(answer, { status }));
       const refused = await failedWrite(engine.retryWrite(lost.handle));
       expect(refused.state.kind).toBe('unknown');
 
@@ -824,6 +835,41 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       expect((await storeOf().list('boards')).items).toHaveLength(1);
     },
   );
+
+  it('has the engine take the service’s own refusal of a retry for the end of a lost create, a 403 too (#10749)', async () => {
+    const fake = installFake();
+    const { engine, board } = boardUnsaved(fake);
+    fake.failNext(/create-view$/, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const lost = await failedWrite(engine.save(board));
+    expect(lost.state.kind).toBe('unknown');
+
+    const forbidden = refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden');
+    fake.failNext(/create-view$/, () =>
+      Response.json(forbidden, { status: 403 }),
+    );
+    const refused = await failedWrite(engine.retryWrite(lost.handle));
+    expect(refused.state.kind).toBe('rejected');
+  });
+
+  it('refuses a write of a view found nowhere in the service’s word on the write, not on the read after it (#10749)', async () => {
+    installFake();
+    const mine = storeOf();
+    const view = await personal(mine);
+    await storeOf().delete(view.id, view.revision, write());
+
+    const refused = await mine
+      .rename(view.id, 'Again', view.revision, write())
+      .catch((thrown: unknown) => thrown);
+
+    // Settled, whatever came before it: the read alone would leave a lost attempt open for good.
+    expect(refused).toMatchObject({
+      code: 'NOT_FOUND',
+      detail: { code: 'wow.aggregate.deleted' },
+    });
+    expect(refused).not.toHaveProperty('undecided');
+  });
 
   it('lands a write at a stored system view’s current revision after another tab changed it and changed it back, its content hash the same at a later version (#6916)', async () => {
     installFake();

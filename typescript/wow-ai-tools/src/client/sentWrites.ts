@@ -64,16 +64,16 @@ const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
 ]);
 
 /**
- * Whether `error` closes a request id an earlier attempt left open. What
- * says that the id is spent does, for a route as well, whose commands get
- * their ids from its own and would meet it each time. Else a route's handler
- * runs again for the second attempt, and what it meets says nothing of the
- * first; a command's own does where {@link settlesCommand} says so. An id
- * left open costs nothing.
+ * Whether `error` closes a request id an earlier attempt left open: a
+ * command's where {@link settlesCommand} says so. A route's handler runs again
+ * for the second attempt, and what it meets says nothing of the first; but its
+ * commands get their ids from its own, so what says that the id is spent
+ * closes it: each attempt would meet it. An id left open costs nothing.
  */
 function closes(error: unknown, kind: SentWrite['kind']): boolean {
-  if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
-  return kind === 'command' && settlesCommand(error);
+  return kind === 'command'
+    ? settlesCommand(error)
+    : isAnswer(error) && SPENT_CODES.has(error.code);
 }
 
 /** What a write that left, and whose `error` decides nothing, tells the caller. */
@@ -117,9 +117,9 @@ export interface Answered {
 interface SentWrite {
   /**
    * A command's client names each lost answer, so any other error but a stop
-   * refused the call before it left, and the service looks for a command's
-   * request id before it decides. A route's client passes on what cut the
-   * call, and its handler runs again whatever the id ({@link closes}).
+   * refused the call before it left, and the service tells a command it had
+   * taken by its request id. A route's client passes on what cut the call, and
+   * its handler runs again whatever the id ({@link closes}).
    */
   readonly kind: 'command' | 'route';
   /** What tells it from another: its target, its input, its conversation. */
