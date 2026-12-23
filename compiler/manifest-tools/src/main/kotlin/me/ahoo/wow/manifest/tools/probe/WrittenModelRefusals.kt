@@ -464,7 +464,8 @@ internal object WrittenModelRefusals {
             val node = converted?.root ?: property.node
             // A container is not unwrapped, whatever its elements are converted from.
             val container = property.node is Node.Array || property.node is Node.Map
-            if (leavesOut && property.unwrapped?.takesNull == true && !container && isReadInPlace(read, node)) {
+            val nullableUnwrapped = property.unwrapped?.takesNull == true && !container
+            if (leavesOut && nullableUnwrapped && isReadInPlace(read, node)) {
                 val declaring = property.declaring ?: owner.type.rawClass
                 nulls += "$path.${property.name} (${declaring.name}#${property.internalName})"
             }
