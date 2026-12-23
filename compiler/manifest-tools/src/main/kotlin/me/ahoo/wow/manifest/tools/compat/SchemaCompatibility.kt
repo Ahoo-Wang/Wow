@@ -273,40 +273,6 @@ internal class SchemaCompatibility(
             if (pair != null) comparing.remove(pair)
         }
 
-        /**
-         * What a map's key is (`propertyNames`), compared as its value is (#10397): a constant removed, or a key parsed
-         * as another class, refuses a key that was written. A side that says nothing of its keys, a baseline recorded
-         * before the schemas said it or a schema a module declares, is no break: there is nothing to compare.
-         */
-        private fun compareKeys(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldKey = old[PROPERTY_NAMES]
-            val newKey = new[PROPERTY_NAMES]
-            when {
-                oldKey == newKey -> Unit
-                oldKey == null -> additive("$path{key}", "the schema now says what a key is")
-                newKey == null -> additive("$path{key}", "the schema no longer says what a key is")
-                else -> {
-                    compareKeyClass("$path{key}", oldKey, newKey)
-                    compare("$path{key}", oldKey, newKey, null)
-                }
-            }
-        }
-
-        /**
-         * Two keys of one format and two classes: refused where the class that reads does not take the text the other's
-         * key is written as ([WireTypes.KEY_READS]). A value of the format is written alike whichever class writes it,
-         * a key by its class's own text; any other difference is [compare]'s.
-         */
-        private fun compareKeyClass(path: String, old: Any?, new: Any?) {
-            val was = old as? Map<*, *> ?: return
-            val now = new as? Map<*, *> ?: return
-            if (was[WireTypes.FORMAT] == null || was[WireTypes.FORMAT] != now[WireTypes.FORMAT]) return
-            val (reader, writer) = if (direction == SchemaDirection.OUTPUT) was to now else now to was
-            val read = WireTypes.parsedOf(reader) ?: return
-            val written = WireTypes.parsedOf(writer)
-            if (!takes(read, written)) refused(path, "read as $read, where ${written ?: "a string"} was written")
-        }
-
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
             if (old === new) return
             when {
@@ -377,10 +343,6 @@ internal class SchemaCompatibility(
             val wrote = if (direction == SchemaDirection.STORED) "written" else "sent"
             refused(path, "read as $read, where ${written ?: "a string"} was $wrote")
         }
-
-        /** Whether the class [read] parses every text the class [written] writes: itself, or [PARSED_READS]. */
-        private fun takes(read: String, written: String?): Boolean =
-            read == written || written != null && written in PARSED_READS[read].orEmpty()
 
         private fun isString(schema: Map<String, Any?>, defs: Map<String, Any?>, source: String, path: String) =
             ownOrObjectTypes(schema, defs, source, path)?.minus("null") == setOf("string")
@@ -607,12 +569,3 @@ internal class SchemaCompatibility(
         val QUERY_SEMANTICS = SchemaDialect.keywords(Role.WOW_VALUE).toSet()
     }
 }
-
-/**
- * The platform classes of a plain string ([WireTypes.parsedOf]) that parse every text another one writes, by the class
- * that parses: a `ZoneId` reads a `ZoneOffset`'s `+08:00` (#9834). A `TimeZone` and a `Locale` take any text only by
- * turning one they do not know into another value, so they read no other class's text here.
- */
-private val PARSED_READS: Map<String, Set<String>> = mapOf(
-    "java.time.ZoneId" to setOf("java.time.ZoneOffset"),
-) + WireTypes.KEY_READS
