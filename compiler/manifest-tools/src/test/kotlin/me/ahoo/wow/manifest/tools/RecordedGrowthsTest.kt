@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -74,6 +75,18 @@ class RecordedGrowthsTest {
             build.baseline.readBytes().assert().isEqualTo(recorded)
             Baseline.read(build.baseline).eventTombstones.assert().isEqualTo(kept.eventTombstones)
         }
+    }
+
+    @Test
+    fun `an event's field recorded before is lost in the subtype its values are read as alone`(
+        @TempDir directory: File,
+    ) {
+        val build = Build(directory)
+        build.from("less-grown", Member.EVENT)
+        // `holder`, which `card` still holds, is no loss of `bank`'s (#10338).
+        ManifestJson.write(Member.EVENT.manifest(GrowHeldLessTwoHolder::class.java, "12.0.0"), build.current)
+        requireNotNull(assertThrows<IllegalStateException> { build.check() }.message).assert()
+            .contains(" has 1 field(s) of its stored events", "${Member.EVENT.path}.schema.$CARD_NUMBER: ")
     }
 
     @ParameterizedTest
