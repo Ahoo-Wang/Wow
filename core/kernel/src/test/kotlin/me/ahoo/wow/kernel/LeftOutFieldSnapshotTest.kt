@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /** What nodes that know different fields of one event go on from: a snapshot says which fields it was computed without. */
 class LeftOutFieldSnapshotTest {
@@ -44,8 +45,11 @@ class LeftOutFieldSnapshotTest {
     data class Imported(val price: LegacyPrice)
     data class LegacyPrice(val amount: Int, val legacy: Int = 1)
 
-    @JsonIgnoreProperties("legacy")
-    data class Forgetting(val amount: Int)
+    /** A later release's, which renamed the discount at revision 2. */
+    data class Rebated(val price: Price, val rebate: Int = 0)
+
+    @JsonIgnoreProperties("discount")
+    data class GivingUp(val price: Price)
     data class Looked(val total: Int)
 
     data class Place(val amount: Int, val discount: Int = 0)
@@ -139,6 +143,14 @@ class LeftOutFieldSnapshotTest {
 
     private suspend fun fingerprint(): String = snapshots.load(ref)!!.schemaFingerprint
 
+    /** Has the snapshot name [type] for [Placed]: one class of two releases, which are two classes here. */
+    private suspend fun nameInstead(type: Class<*>) {
+        val row = snapshots.load(ref)!!
+        val marked = row.schemaFingerprint.replace(Placed::class.java.name, type.name)
+        marked.assert().isNotEqualTo(row.schemaFingerprint)
+        snapshots.rewrite(row.copyWith(schemaFingerprint = marked)).assert().isTrue()
+    }
+
     /** One discount is lost to the older node, not three hundred: it goes on from the snapshots it wrote itself. */
     @Test
     fun `a node goes on from its own marked snapshot, and a node that knows the field does not`() = runTest {
@@ -159,24 +171,26 @@ class LeftOutFieldSnapshotTest {
         older.look().assert().isEqualTo(2108 to 1)
     }
 
+    /** The model says what a node leaves out, so one that has just started knows it too. */
     @Test
-    fun `a field no release knows costs each node one replay, whatever other field the newer one adds`() = runTest {
-        val other = ORDER.ref("t", "o-2")
-        importer().run {
-            repeat(5) { execute(Place(10)) }
-            repeat(5) { execute(Place(10), other) }
-        }
-        val older = older()
-        older.look().assert().isEqualTo(50 to 5)
-        older.look().assert().isEqualTo(50 to 1)
-        older.look(other).assert().isEqualTo(50 to 5)
+    fun `a field no release knows costs no node a replay, whatever other field the newer one adds`() = runTest {
+        importer().run { repeat(5) { execute(Place(10)) } }
+        older().look().assert().isEqualTo(50 to 5)
+        older().look().assert().isEqualTo(50 to 1)
+        newer().look().assert().isEqualTo(50 to 1)
+        older().look().assert().isEqualTo(50 to 1)
+    }
 
-        val newer = newer()
-        newer.look().assert().isEqualTo(50 to 1 + 7)
-        newer.look().assert().isEqualTo(50 to 1)
-        // It met the field, so it goes on from the older node's snapshot of another aggregate at once.
-        newer.look(other).assert().isEqualTo(50 to 1)
-        older.look().assert().isEqualTo(50 to 1)
+    /** A name the form would otherwise split: its own writer goes on from the snapshot all the same. */
+    @Test
+    fun `a node goes on from its own snapshot whatever the field is called`() = runTest {
+        val first = older().execute(Place(10)).stream
+        val record = EventRecord(PLACED, 1, """{"price":{"amount":5},"a, b":1,"c.d":2,"*":3}""")
+        log.append(first.copyWith(version = 2, commandId = "odd", requestId = "odd", events = listOf(record)))
+        older().look().assert().isEqualTo(15 to 2)
+        val names = listOf("%2A", "a%2C%20b", "c%2Ed").map { "OrderPlaced:${Placed::class.java.name}.$it" }
+        fingerprint().assert().endsWith(names.joinToString(", ", " without "))
+        older().look().assert().isEqualTo(15 to 1)
     }
 
     /** As an import leaves them behind: many fields of old events, which no class has any more. */
@@ -191,43 +205,44 @@ class LeftOutFieldSnapshotTest {
         older.look().assert().isEqualTo(15 to 1)
     }
 
-    /** The upgrade kept the discount and the class dropped it; the release after reads it again, at that revision. */
+    /** The class has no `discount`, and yet reads it: the upgrade gives it the value as `rebate`. */
     @Test
-    fun `a node that reads again what an upgrade left over goes on from no snapshot without it`() = runTest {
+    fun `a node that reads the field through an upgrade goes on from no snapshot without it`() = runTest {
         newer().execute(Place(10, 3))
-        val dropping = Node(
-            model {
-                evolve<Placed>(PLACED, revision = 2) { total += it.price.amount }
-                upgrade<Placed>(1) { it }
-            },
-        )
-        dropping.look().assert().isEqualTo(10 to 1)
-        fingerprint().assert().endsWith(" without OrderPlaced:${Placed::class.java.name}.discount")
-        val reading = Node(
-            model {
-                evolve<Discounted>(PLACED, revision = 2) { total += it.price.amount - it.discount }
-                upgrade<Discounted>(1) { it }
-            },
-        )
-        reading.look().first.assert().isEqualTo(7)
+        older().look().assert().isEqualTo(10 to 1)
+        nameInstead(Rebated::class.java)
+        val renaming = model {
+            evolve<Rebated>(PLACED, revision = 2) { total += it.price.amount - it.rebate }
+            upgrade<Rebated>(1) { node ->
+                (node as ObjectNode).also { body -> body.remove("discount")?.let { body.set("rebate", it) } }
+            }
+        }
+        Node(renaming).look().first.assert().isEqualTo(7)
     }
 
-    /** The way out the warning names: the class says that no release is to read the field, and nothing replays for it. */
+    /** An earlier release's class, still there, gives the discount up; the event is read into another one, which reads it. */
     @Test
-    fun `a node whose class names the field goes on from a snapshot without it`() = runTest {
-        val older = older()
-        older.save(older.execute(Place(10)))
-        val plain = snapshots.load(ref)!!
-        val forgetting = "${plain.schemaFingerprint} without OrderPlaced:${Forgetting::class.java.name}"
-        snapshots.rewrite(plain.copyWith(schemaFingerprint = "$forgetting.legacy")).assert().isTrue()
+    fun `a node goes on from no snapshot by a class it does not read the event into`() = runTest {
+        newer().execute(Place(10, 3))
         older().look().assert().isEqualTo(10 to 1)
-        // Neither a field it does not name, nor one of a class it does not have.
-        val second = snapshots.load(ref)!!
-        listOf("$forgetting.legacy, OrderPlaced:${Price::class.java.name}.tax", "$forgetting.tax", "$forgetting.Gone.x")
-            .forEach { marked ->
-                snapshots.rewrite(second.copyWith(schemaFingerprint = marked)).assert().isTrue()
-                EventCodec().lacksFields(older().model, snapshots.load(ref)!!).assert().describedAs(marked).isTrue()
-            }
+        nameInstead(GivingUp::class.java)
+        newer().look().first.assert().isEqualTo(7)
+    }
+
+    /** What an upgrade does with a field nothing tells, so such a node hears of it first, once a start. */
+    @Test
+    fun `a node of an event with upgrades goes on from its own snapshot once it left the field out`() = runTest {
+        val revised = model {
+            evolve<Placed>(PLACED, revision = 2) { total += it.price.amount }
+            upgrade<Placed>(1) { it }
+        }
+        val first = older().execute(Place(10)).stream
+        val record = EventRecord(PLACED, 2, """{"price":{"amount":5},"legacy":1}""")
+        log.append(first.copyWith(version = 2, commandId = "later", requestId = "later", events = listOf(record)))
+        Node(revised).look().assert().isEqualTo(15 to 2)
+        val started = Node(revised)
+        started.look().assert().isEqualTo(15 to 1 + 3)
+        started.look().assert().isEqualTo(15 to 1)
     }
 
     private companion object {

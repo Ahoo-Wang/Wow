@@ -73,8 +73,9 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
 
     /**
      * The event [record] holds, as [decode] gives it, for a state to evolve: a [PartlyRead] that names the fields left
-     * out, those its class does not know ([LeftOutFields]). So it is of an older record, whose upgrade leaves a field
-     * over: a later release may read it again. A field the class names in `@JsonIgnoreProperties` is not told.
+     * out, those its class does not know ([LeftOutFields]). Of a record of the current revision alone: a node of an
+     * earlier release wrote every older one, and what an upgrade leaves over in it is no later release's. A field the
+     * class names in `@JsonIgnoreProperties` is not told.
      */
     internal fun read(model: AggregateModel<*>, record: EventRecord): Any {
         val type = model.eventType(record.name)
@@ -91,7 +92,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         }
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
-        return leftOutFields.read(model, type, writeJsonText(payload))
+        return readerFor(type.type).readValue(writeJsonText(payload))
     }
 
     /**

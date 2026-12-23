@@ -13,7 +13,11 @@
 
 package me.ahoo.wow.runtime.state
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -33,8 +37,14 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.snapshot.RebuiltSnapshots
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The states of an aggregate whose events hold a field an older node does not know: that node says so with each state
@@ -106,15 +116,45 @@ class LeftOutFieldStatesTest {
         }
     }
 
+    /** However long the history: a read of a node that has just started would be refused past the limit for good. */
     @Test
-    fun `an older node reads its own snapshot again once it met the field`(): Unit = runBlocking {
+    fun `an older node reads its own snapshot at once, and replays nothing`(): Unit = runBlocking {
         snapshottedByOlderNode()
-        val reads = reads(older)
-        reads.latest(ref).total().assert().isEqualTo(10)
-        replays.assert().isEqualTo(1)
+        val reads = reads(older, maxReplay = 1)
         reads.latest(ref).total().assert().isEqualTo(10)
         reads.latest(ref, 2).total().assert().isEqualTo(10)
+        reads.at(ref, 2).total().assert().isEqualTo(10)
+        // The version read alone replays, from the snapshot.
         replays.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a wait for a version replays the history once, not at each poll`(): Unit = runBlocking {
+        snapshottedByOlderNode()
+        val streams = AtomicInteger()
+        val counted = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                log.read(ref, fromVersion, toVersion).onEach { streams.incrementAndGet() }
+        }
+        val loads = AtomicInteger()
+        val polled = object : SnapshotStore by snapshots {
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? =
+                snapshots.load(ref).also { loads.incrementAndGet() }
+        }
+        val reads = KernelStateReads(
+            ModelRegistry(listOf(newer)),
+            mapOf(TYPE.context to KernelStateReads.ContextReads(Kernel(counted), polled)),
+        )
+        coroutineScope {
+            val read = async { reads.latest(ref, 3) }
+            // Each poll loads the snapshot again.
+            eventually { loads.get() >= 4 }
+            streams.get().assert().isEqualTo(2)
+            Kernel(log).execute(newer, Command("c-3", "r-3", ref, Place(5, 3)))
+            read.await().total().assert().isEqualTo(9)
+        }
+        // The late commit, read to evolve the state and for the time and operator of the answer.
+        streams.get().assert().isEqualTo(4)
     }
 
     @Test

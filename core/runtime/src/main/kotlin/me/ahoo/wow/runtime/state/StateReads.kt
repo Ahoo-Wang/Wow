@@ -263,19 +263,37 @@ class KernelStateReads(
         var snapshot = reads.snapshots.load(ref)
         // A snapshot beyond or disagreeing with its log warns once on its first replay; later polls skip it (#7647).
         var rejected: SnapshotRecord? = null
+        // The state read last: each poll goes on from it, so a history that is replayed is replayed once.
+        var last: CachedState? = null
         while (true) {
             val candidate = snapshot?.takeIf { it != rejected && !reads.kernel.lacksFields(model, it) }
             verifiedAt(reads, ref, candidate, minVersion)?.let { return it.view(reads.kernel, model) }
-            val caughtUp = caughtUp(reads, model, ref, candidate)
-            if (caughtUp != null && caughtUp.version >= minVersion || deadline.hasPassedNow()) {
-                return caughtUp?.view(ref, reads.kernel, model)
+            last = last?.let { goneOn(reads, model, ref, it, minVersion) } ?: caughtUp(reads, model, ref, candidate)
+            if (last != null && last.version >= minVersion || deadline.hasPassedNow()) {
+                return last?.view(ref, reads.kernel, model)
             }
-            if (candidate != null && (caughtUp == null || !caughtUp.fromSnapshot)) {
+            if (candidate != null && (last == null || !last.fromSnapshot)) {
                 rejected = candidate
             }
             delay(MIN_VERSION_POLL.coerceAtMost(-deadline.elapsedNow()))
             snapshot = reads.snapshots.load(ref)
         }
+    }
+
+    /** [state], of [ref], evolved with the streams its log holds after it, up to [minVersion]. */
+    private suspend fun goneOn(
+        reads: ContextReads,
+        model: AggregateModel<Any>,
+        ref: AggregateRef,
+        state: CachedState,
+        minVersion: Int,
+    ): CachedState = gate.replay(ref) {
+        var latest = state
+        while (latest.version < minVersion) {
+            val next = reads.kernel.streamAt(ref, latest.version + 1) ?: break
+            latest = checkNotNull(reads.kernel.evolved(model, latest, next)) { "$next does not follow $latest." }
+        }
+        latest
     }
 
     /** [candidate] when it has reached [minVersion] and matches its stream in the log; null otherwise. */

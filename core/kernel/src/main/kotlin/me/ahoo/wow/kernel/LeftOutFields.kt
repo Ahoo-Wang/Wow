@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.naming.Escapes
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -29,17 +30,19 @@ internal class PartlyRead(val event: Any, val leftOut: Set<String>)
 
 /**
  * The fields this node left out of the events it read because their classes do not know them: a node of a later
- * release wrote them, an import did, or an upgrade left them over. A state computed from such an event is another one
- * than the node that knows the field computes, so it carries their names ([CachedState.leftOut]), and its fingerprint
- * tells them ([mark]) wherever the state is stored or published. Only a node that leaves out every one of them itself
- * goes on from such a snapshot ([EventCodec.lacksFields]).
+ * release wrote them, or an import did. A state computed from such an event is another one than the node that knows the
+ * field computes, so it carries their names ([CachedState.leftOut]), and its fingerprint tells them ([mark]) wherever
+ * the state is stored or published. Only a node that leaves out every one of them itself goes on from such a snapshot
+ * ([EventCodec.lacksFields]).
  *
  * A name is `Event:Class.field`: the event by its name within its aggregate, and the full name of the class that lacks
- * the field, which tells two classes of one simple name in one event apart.
+ * the field, which tells two classes of one simple name in one event apart. A character the form itself uses is escaped
+ * in each part ([Escapes]), so the text reads back one way, whatever a field is called.
  */
 internal class LeftOutFields(private val mapper: JsonMapper) {
-    /** The names this node left out so far, at most [MAX_KNOWN]: one past them is heard and marked, never accepted. */
-    private val known = ConcurrentHashMap.newKeySet<String>()
+    /** The names this node left out itself so far, each with its event's full name ([heardAs]), at most [MAX_HEARD]. */
+    private val heard = ConcurrentHashMap.newKeySet<String>()
+    private val readFields = ReadFields(mapper)
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
 
     /**
@@ -56,7 +59,7 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
         val names = read.fields.mapTo(LinkedHashSet()) { field ->
             // A reader of the domain may name no bean: the event's class then.
             val owner = field.owner ?: type.type
-            "$event:${owner.name}.${field.name}".also { warnOnce(it, type.name, owner, field.name) }
+            nameOf(event, owner, field.name).also { warnOnce(it, type, owner, field.name) }
         }
         return PartlyRead(read.value, names)
     }
@@ -66,36 +69,41 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
             .withHandler(Listener)
     }
 
-    private fun warnOnce(name: String, event: String, owner: Class<*>, field: String) {
-        if (known.size < MAX_KNOWN && known.add(name)) {
+    /** Two aggregates may name an event alike. */
+    private fun heardAs(type: EventType, name: String): String = "${type.name} $name"
+
+    private fun warnOnce(name: String, type: EventType, owner: Class<*>, field: String) {
+        if (heard.size < MAX_HEARD && heard.add(heardAs(type, name))) {
             logger.warn {
-                "$event holds the field $field, which this node's ${owner.name} does not know: a later release or an " +
-                    "import wrote it, or an upgrade of the event left it over. The states computed here lack it, and a " +
-                    "node that knows the field does not go on from their snapshots. Finish the upgrade; or, when no " +
-                    "release is to read the field, name it in @JsonIgnoreProperties on ${owner.name}."
+                "${type.name} holds the field $field, which this node's ${owner.name} does not know: a later release " +
+                    "wrote it, or an import. The states computed here lack it, and a node that knows the field does " +
+                    "not go on from their snapshots. Finish the upgrade; or, when no release is to read the field, " +
+                    "name it in @JsonIgnoreProperties on ${owner.name}."
             }
         }
     }
 
     /**
-     * Whether this node leaves out the field [name] of [model]'s events too: it met it, or its class names it in
-     * `@JsonIgnoreProperties`, which no read tells of.
+     * Whether this node leaves out the field [name] of [model]'s events itself. The model says so, to a node that has
+     * just started too: it reads the event, by today's or a former name, into the class named, and that class does not
+     * read the field ([ReadFields]).
+     *
+     * But not for an event with upgrades: a node of an earlier revision may have written the name, and an upgrade may
+     * give the class the field's value under another one, which nothing here tells. There, and for a class the model does
+     * not show, the node must have left the field out itself first, and computes the state from the log until it did.
      */
-    fun leavesOut(model: AggregateModel<*>, name: String): Boolean =
-        name in known || ignoredByName(model, name).also { if (it) known += name }
-
-    private fun ignoredByName(model: AggregateModel<*>, name: String): Boolean {
-        val owner = try {
-            Class.forName(name.substringAfter(':').substringBeforeLast('.'), false, model.stateType.classLoader)
-        } catch (_: ClassNotFoundException) {
-            return false
-        } catch (_: LinkageError) {
-            return false
-        }
-        val config = mapper.deserializationConfig()
-        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(mapper.constructType(owner))
-        val ignored = config.getDefaultPropertyIgnorals(owner, annotated)?.findIgnoredForDeserialization()
-        return ignored != null && name.substringAfterLast('.') in ignored
+    fun leavesOut(model: AggregateModel<*>, name: String): Boolean {
+        val colon = name.indexOf(':')
+        // The last dot: one within a field's name is escaped.
+        val dot = name.lastIndexOf('.')
+        if (colon < 0 || dot < colon) return false
+        val event = Escapes.unescaped(name.substring(0, colon)) ?: return false
+        val owner = Escapes.unescaped(name.substring(colon + 1, dot)) ?: return false
+        val field = Escapes.unescaped(name.substring(dot + 1)) ?: return false
+        val type = model.findEventType("${model.type.context}.${model.type.name}.$event")
+            ?: model.findEventType(event)
+            ?: return false
+        return heardAs(type, name) in heard || type.revision == 1 && readFields.leavesOut(type.type, owner, field)
     }
 
     companion object {
@@ -107,12 +115,20 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
         const val MAX_NAMES = 128
 
         /** The most names a node keeps: more are no fields of classes, but keys a class writes as fields. */
-        const val MAX_KNOWN = 1_024
+        private const val MAX_HEARD = 1_024
+
+        /** What a mark's own form uses, and the blanks a reader of it may split at. */
+        private const val RESERVED = "%:,* \t\r\n"
 
         private const val WITHOUT = " without "
         private const val SEPARATOR = ", "
         private val MANY = setOf("*")
         private val logger = KotlinLogging.logger {}
+
+        /** The name of [field], which [owner] lacks, in [event]. */
+        fun nameOf(event: String, owner: Class<*>, field: String): String =
+            "${Escapes.escaped(event, RESERVED)}:${Escapes.escaped(owner.name, RESERVED)}." +
+                Escapes.escaped(field, "$RESERVED.")
 
         /** [names] with [name], or [MANY] past [MAX_NAMES]. */
         fun plus(names: Set<String>, name: String): Set<String> = when {

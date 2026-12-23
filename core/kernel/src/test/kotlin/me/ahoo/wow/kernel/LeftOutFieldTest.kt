@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -144,14 +145,13 @@ class LeftOutFieldTest {
         EventCodec().decode(modelOf(Either::class.java), record).assert().isEqualTo(Either(1, "first"))
     }
 
-    /** A later release may read it again, at the same revision, and compute another state from the older record. */
+    /** A node of an earlier release wrote it: a field left over is the old name of a renamed one, say. */
     @Test
-    fun `what an upgrade leaves over in an older record is heard as in one of the current revision`() {
+    fun `what an upgrade leaves over in an older record is not heard`() {
         val model = modelOf(Money::class.java, revision = 2)
         val body = """{"amount":1,"sum":1}"""
-        val left = setOf("Happened:${Money::class.java.name}.sum")
-        heard(EventCodec(), model, EventRecord("shop.order.Happened", 1, body)).assert().isEqualTo(left)
-        heard(EventCodec(), model, EventRecord("shop.order.Happened", 2, body)).assert().isEqualTo(left)
+        heard(EventCodec(), model, EventRecord("shop.order.Happened", 1, body)).assert().isEmpty()
+        heard(EventCodec(), model, EventRecord("shop.order.Happened", 2, body)).assert().hasSize(1)
     }
 
     /** Every load and every subscription reads events, so listening costs an event read whole nothing. */
@@ -207,6 +207,28 @@ class LeftOutFieldTest {
         LeftOutFields.plus(most, "E:C.f1").assert().isEqualTo(most)
         val more = LeftOutFields.plus(LeftOutFields.plus(most, "E:C.one more"), "E:C.f1")
         LeftOutFields.mark("0123456789abcdef", more).assert().isEqualTo("0123456789abcdef without *")
+    }
+
+    /** The form's own characters are escaped in a name, so a field may be called anything. */
+    @Test
+    fun `a mark reads back whatever its names hold`() {
+        val fields = listOf("discount", "a, b", "a:b", "a.b", "*", "100%", " without ", "tab\there", "价格")
+        val names = fields.mapTo(LinkedHashSet()) { LeftOutFields.nameOf("Happened", Money::class.java, it) }
+        val marked = LeftOutFields.mark("0123456789abcdef", names)
+        LeftOutFields.fingerprintOf(marked).assert().isEqualTo("0123456789abcdef")
+        LeftOutFields.namesOf(marked).assert().isEqualTo(names)
+        val owner = Money::class.java.name
+        names.assert().contains(
+            "Happened:$owner.discount",
+            "Happened:$owner.a%2C%20b",
+            "Happened:$owner.a%2Eb",
+            "Happened:$owner.%2A",
+            "Happened:$owner.100%25",
+            "Happened:$owner.价格",
+        )
+        // Each is read as the field it is of: this class has none of them, and `amount`, of the same class, it has.
+        val model = modelOf(Money::class.java)
+        names.assert().allMatch { LeftOutFields(StateJson.mapper).leavesOut(model, it) }
     }
 
     companion object {

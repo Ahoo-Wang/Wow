@@ -455,7 +455,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | --- | --- |
 | `ref`、`version` | 聚合，以及并入状态的最后一次提交的版本。 |
 | `state` | 序列化的状态。 |
-| `schemaFingerprint` | 状态的 JSON 形状的指纹，16 个十六进制字符，与状态视图的相同。计算状态的节点如果略过了事件里它的类不认识的字段，后面接着它们的名字：`7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`，即事件、缺这个字段的类和字段，按名字排序，以逗号加空格分隔；超过 16 个时写 `without *`。只有自己也略过其中每一个字段的节点，才从这样的状态开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。 |
+| `schemaFingerprint` | 状态的 JSON 形状的指纹，16 个十六进制字符，与状态视图的相同。计算状态的节点如果略过了事件里它的类不认识的字段，后面接着它们的名字：`7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`，即事件、缺这个字段的类和字段，按名字排序，以逗号加空格分隔；超过 128 个时写 `without *`。这三部分里的 `%`、`:`、`,`、`*`、空格、制表符和换行，都写成 `%` 加两位大写十六进制数（逗号是 `%2C`）；字段里的 `.` 也这样写，所以最后一个 `.` 之前是类。只有自己也略过其中每一个字段的节点，才从这样的状态开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。 |
 | `stateRevision` | 写入快照时聚合的状态修订号。修订号较低的快照绝不替换修订号较高的快照。 |
 | `scope`、`access`、`deleted` | 截至最后一次提交，聚合的所有者和空间、声明的访问属性和删除标记。 |
 | `firstEventTime`、`lastEventTime` | 它第一次和最后一次提交的时间。 |
