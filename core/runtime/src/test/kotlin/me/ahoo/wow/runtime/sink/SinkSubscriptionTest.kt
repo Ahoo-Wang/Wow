@@ -59,7 +59,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -423,12 +422,11 @@ class SinkSubscriptionTest {
     }
 
     @Test
-    fun `the wait context and the trace should go with the record, the reservations stay`(): Unit = runBlocking {
+    fun `the wait context and the trace should go with the record`(): Unit = runBlocking {
         val sink = sink()
         val wait = WaitContext("w", Origin("shop", "n-1"), listOf(Hop.handled("OrderView.onEvent")), 9L)
-        val reservations = listOf(ReservationKey("email", "a@b"))
-        handle(sink, commit(SetPrice(BigDecimal.ONE)), Transport(wait, reservations, mapOf("traceparent" to "t")))
-        handle(sink, commit(SetPrice(BigDecimal.TEN)), Transport(reservations = reservations))
+        handle(sink, commit(SetPrice(BigDecimal.ONE)), Transport(wait, mapOf("traceparent" to "t")))
+        handle(sink, commit(SetPrice(BigDecimal.TEN)), Transport())
         written[0].transport.assert().isEqualTo(Transport(wait, trace = mapOf("traceparent" to "t")))
         written[1].transport.assert().isNull()
     }

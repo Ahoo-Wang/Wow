@@ -83,10 +83,10 @@ class PartitionAppendQueueReservationTest {
             (bob.await() as CommandOutcome.Unknown).cause.assert().isSameAs(lost)
             log.calls.assert().isEqualTo(listOf(1, 2))
             val scope = ReservationScope(model.type, "t", NAMES)
-            reservations.find(scope, "ahoo")!!.confirmed.assert().isTrue()
+            reservations.find(scope, scope.digestOf("ahoo"))!!.confirmed.assert().isTrue()
             // An unknown stream whose version slot is empty compensates nothing: its key stays pending until it
             // expires, since the stream may yet be found committed.
-            reservations.find(scope, "bob")!!.confirmed.assert().isFalse()
+            reservations.find(scope, scope.digestOf("bob"))!!.confirmed.assert().isFalse()
             queue.close()
         }
 

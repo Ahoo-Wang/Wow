@@ -180,6 +180,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 清空每个后端并让 10.0.0 干净地创建或校验 schema：
 
 - **Schema 校验严格执行。** 在 `ddl: auto` 与 `validate` 下，PostgreSQL、MongoDB、Elasticsearch 与 ClickHouse 都会把表键、列定义、索引定义和映射与 10.0.0 schema 比对，不符即在启动时拒绝。在 Elasticsearch 上，启动前先删除预发布版索引，避免与别名重名冲突（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#indices-and-aliases)、[ClickHouse](./clickhouse#schema-management)）。
+- **预留键保存成摘要。** 预发布版以原文保存了[预留键](../guide/unique-keys#what-is-stored-of-a-key)的预留会被拒绝：PostgreSQL 按表的列判断；MongoDB 在某个聚合类型第一次预留、确认或查找键时判断，因为其中的键按摘要一个也找不到。
 - **查询索引在后台构建。** 在 `wow.ddl: auto` 下，节点立即启动并在后台构建查询索引，索引建好之前保持未就绪；新版本不再计划的索引在不再有旧节点运行后，由运维调用 `POST /wow/ops/query-indexes/drop-unplanned` 显式删除（[ops 服务与控制台](./ops-console#query-indexes)）。
 - **重新创建 Kafka 主题。** 在首次启动正式版之前删除预发布版的状态主题、命令主题与回执主题，并按日志分区数重新创建（[创建主题](./kafka#creating-topics)）。
 

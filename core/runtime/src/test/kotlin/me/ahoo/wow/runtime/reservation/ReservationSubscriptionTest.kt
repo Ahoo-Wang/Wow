@@ -143,7 +143,7 @@ class ReservationSubscriptionTest {
         val confirms = CopyOnWriteArrayList<Pair<String, AggregateRef>>()
         val releases = CopyOnWriteArrayList<Pair<String, AggregateRef>>()
 
-        /** The keys a release freed. */
+        /** The keys a release freed, by their digests. */
         val freed = CopyOnWriteArrayList<String>()
 
         @Volatile
@@ -151,18 +151,18 @@ class ReservationSubscriptionTest {
 
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
         ): ConfirmOutcome {
-            confirms += key to owner
+            confirms += digest to owner
             check(!failing) { "The reservation store is down." }
-            return delegate.confirm(scope, key, owner, version)
+            return delegate.confirm(scope, digest, owner, version)
         }
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean {
-            releases += key to owner
-            return delegate.release(scope, key, owner, version).also { if (it) freed += key }
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
+            releases += digest to owner
+            return delegate.release(scope, digest, owner, version).also { if (it) freed += digest }
         }
     }
 
@@ -170,12 +170,12 @@ class ReservationSubscriptionTest {
     private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
         override suspend fun confirm(
             scope: ReservationScope,
-            key: String,
+            digest: String,
             owner: AggregateRef,
             version: Int,
         ): ConfirmOutcome = ConfirmOutcome.Confirmed
 
-        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int) = true
+        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int) = true
     }
 
     private val clock = TestClock()
@@ -222,7 +222,7 @@ class ReservationSubscriptionTest {
 
     private suspend fun register(id: String, name: String): CommandOutcome = execute(id, Register(name))
 
-    private suspend fun find(name: String) = reservations.find(SCOPE, name)
+    private suspend fun find(name: String) = reservations.find(SCOPE, digestOf(name))
 
     private suspend fun confirmedBy(name: String, id: String): Boolean =
         find(name)?.let { it.confirmed && it.owner == user(id) } == true
@@ -251,7 +251,7 @@ class ReservationSubscriptionTest {
         confirmedBy("ahoo", "u-1").assert().isTrue()
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         // Only the entry that reserved asked the store; the rename and the rejection carried no keys.
-        store.confirms.toList().assert().containsExactly("ahoo" to user("u-1"))
+        store.confirms.toList().assert().containsExactly(digestOf("ahoo") to user("u-1"))
     }
 
     /**
@@ -275,7 +275,7 @@ class ReservationSubscriptionTest {
             // The kernel gave its hold up at once, and the subscription confirms nothing for the refused decision.
             handledUpTo("u-1")
             find("ahoo").assert().isNull()
-            store.confirms.map { it.first }.assert().doesNotContain("ahoo")
+            store.confirms.map { it.first }.assert().doesNotContain(digestOf("ahoo")).contains(digestOf("first"))
             register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
             eventually { confirmedBy("ahoo", "u-2") }
         }
@@ -289,7 +289,7 @@ class ReservationSubscriptionTest {
         handledUpTo("u-1")
         // The refused decision's release is not applied: the user keeps its name.
         confirmedBy("ahoo", "u-1").assert().isTrue()
-        store.releases.map { it.first }.assert().doesNotContain("ahoo")
+        store.releases.map { it.first }.assert().doesNotContain(digestOf("ahoo"))
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
     }
 
@@ -316,7 +316,7 @@ class ReservationSubscriptionTest {
         eventually { confirmedBy("ahoo", "u-1") && confirmedBy("kept", "u-3") }
         first.stop()
         // A saga moved the key: u-1 released it and u-2 holds it now.
-        reservations.release(SCOPE, "ahoo", user("u-1"), ReservationStore.ANY_VERSION).assert().isTrue()
+        reservations.release(SCOPE, SCOPE.digestOf("ahoo"), user("u-1"), ReservationStore.ANY_VERSION).assert().isTrue()
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
 
         // A new checkpoint replays every entry from the beginning.
@@ -344,7 +344,7 @@ class ReservationSubscriptionTest {
         // A subscription far behind replays the entries: the second's release of ahoo is an older fact's.
         runtime().start(setOf(0, 1))
         eventually { store.releases.size == 2 }
-        store.freed.toList().assert().isEqualTo(listOf("bob"))
+        store.freed.toList().assert().isEqualTo(listOf(digestOf("bob")))
         confirmedBy("ahoo", "u-1").assert().isTrue()
         find("bob").assert().isNull()
     }
@@ -357,15 +357,15 @@ class ReservationSubscriptionTest {
             val releaseFails = object : ReservationStore by reservations {
                 override suspend fun release(
                     scope: ReservationScope,
-                    key: String,
+                    digest: String,
                     owner: AggregateRef,
                     version: Int,
                 ): Boolean {
-                    if (key == "ahoo" && !failed) {
+                    if (digest == digestOf("ahoo") && !failed) {
                         failed = true
                         throw IOException("The reservation store is down for one release.")
                     }
-                    return reservations.release(scope, key, owner, version)
+                    return reservations.release(scope, digest, owner, version)
                 }
             }
             val live = Kernel(log, reservations = releaseFails, options = KernelOptions(reservationTtl = TTL))
@@ -406,14 +406,14 @@ class ReservationSubscriptionTest {
         // A taker whose lookup ran before the append landed found nothing committed, and took the key over.
         val expired = reservations.reserve(
             SCOPE,
-            "secret-ahoo@example.com",
+            SCOPE.digestOf("secret-ahoo@example.com"),
             user("someone-else"),
             ReservationAttempt.of("hold", "r-hold", 1),
             TTL
         )
         reservations.takeOver(
             SCOPE,
-            "secret-ahoo@example.com",
+            SCOPE.digestOf("secret-ahoo@example.com"),
             user("someone-else"),
             ReservationAttempt.of("hold", "r-hold", 1),
             TTL,
@@ -439,7 +439,7 @@ class ReservationSubscriptionTest {
     }
 
     @Test
-    fun `a failing store parks the aggregate, and retrying it confirms from the entries' transport`(): Unit =
+    fun `a failing store parks the aggregate, and retrying it confirms from the entries' streams`(): Unit =
         runBlocking {
             store.failing = true
             val runtime = runtime()
@@ -471,7 +471,7 @@ class ReservationSubscriptionTest {
 
         runtime().start(setOf(0, 1))
         eventually { find("old") == null && confirmedBy("new", "u-1") }
-        store.releases.toList().assert().containsExactly("old" to user("u-1"))
+        store.releases.toList().assert().containsExactly(digestOf("old") to user("u-1"))
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 
@@ -488,7 +488,7 @@ class ReservationSubscriptionTest {
         val crashed = object : ReservationStore by CrashBeforeConfirm(reservations) {
             override suspend fun abandon(
                 scope: ReservationScope,
-                key: String,
+                digest: String,
                 owner: AggregateRef,
                 attempt: ReservationAttempt,
             ): Boolean = true
@@ -517,7 +517,7 @@ class ReservationSubscriptionTest {
                 if (row.held) CommandOutcome.Rejected::class.java else CommandOutcome.Committed::class.java,
             )
             // The entry names no key as released that its decision reserved as well.
-            store.releases.map { it.first }.assert().describedAs("$row").doesNotContain(key)
+            store.releases.map { it.first }.assert().describedAs("$row").doesNotContain(digestOf(key))
         }
     }
 
@@ -543,5 +543,8 @@ class ReservationSubscriptionTest {
         const val NAMES = "user.name"
         val SCOPE = ReservationScope(AggregateType("shop", "user"), "t", NAMES)
         val TTL = 1.seconds
+
+        /** The digest a user's [name] is reserved by. */
+        fun digestOf(name: String): String = SCOPE.digestOf(name)
     }
 }
