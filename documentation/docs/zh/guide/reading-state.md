@@ -23,7 +23,7 @@ ID 即所有者 ID 的聚合的每种读取，包括 `?version=`、`?at=`、`?mi
 
 状态返回快照查询为该聚合返回的记录：`tenantId`、`aggregateId` 和 `version`；`ownerId` 和 `spaceId`，没有时为 `null`；它的 `deleted` 标记和声明的访问属性 `access`（即判定该读取所依据的属性，[见下文](#who-sees-a-state)；访问遍历进行期间，快照查询的记录要等遍历到达后才持有它们）；`firstEventTime` 和 `lastEventTime`；`operator` 和 `firstOperator`，即发送它最后一条和第一条命令的调用方；`schedules`，它按键保存的定时计划，各带其规则；以及 `state` 本身。[查询语言](../reference/query-language#field-paths)说明了每个字段。轨迹返回 `{"ref", "commits", "next"}`：每次提交采用与事件查询相同的记录结构（`aggregateId`、`tenantId`、`version`、`commitTime`、`commandId`、`requestId`、`commandType`、`ownerId`、`spaceId`、`operator`、包含该次提交时内置 `owner` 与 `space` 的 `access` 以及 `events`），外加该次提交之后聚合的 `deleted` 标记与 `state`；`next` 为下一页的 `from` 版本，到达轨迹末尾（聚合头部，或更早的 `to`）时为 `null`。对调用方可见的聚合，`from` 超过头部时返回 `200`、`commits: []` 与 `next: null`，从而将历史的末尾与不存在或被隐藏的聚合（`404 wow.aggregate.not-found`）区分开来。
 
-最新状态就是快照；在聚合的第一个快照之前，或者它的快照关闭时，则是重放它的日志。已删除聚合的状态与其他状态一样可读，只是设置了 `deleted`。
+最新状态就是快照；在聚合的第一个快照之前，或者它的快照关闭时，则是重放它的日志。快照由旧节点写下、略过了这个节点会读的事件字段时，也是重放日志（[旧节点怎样对待新字段](./event-evolution#what-an-older-node-does-with-a-new-field)）。已删除聚合的状态与其他状态一样可读，只是设置了 `deleted`。
 
 ## 谁能看到状态 {#who-sees-a-state}
 
@@ -52,7 +52,7 @@ ID 即所有者 ID 的聚合的每种读取，包括 `?version=`、`?at=`、`?mi
 
 ## 重放有上限 {#replaying-is-bounded}
 
-只有最新的状态保存在快照里。读取较旧的版本、某个时刻或轨迹，要从日志的第一个版本开始重建它回答的状态，因为快照已在它之后。这样的读取，以及从日志读出的最新状态（在第一个快照之前或快照关闭时，或为 `?minVersion=` 或历史读取追上落后的快照时），在聚合日志存储的查询舱壁下运行（满了时返回 `429 wow.query.busy`），并且最多重放 `wow.query.state.max-replay` 次提交，默认 10,000：更远的状态返回 `400 wow.query.invalid`，violation 为 `replay-too-long`，位于要求重放的那个参数上。轨迹默认每页返回 100 次提交，最多 1,000 次。在重放其他任何东西之前，先检查调用方。读取最新状态（包括 `?minVersion=`）时在最新状态上检查：在第一个快照之前或快照关闭时，这个最新状态本身就是重放的日志；它对其隐藏的调用方不会让节点再多读什么，[上文](#read-your-own-write) `?minVersion=` 读取的那一次有上限的追赶除外。读取历史时在用日志追赶一次之后的状态上检查（[上文](#who-sees-a-state)），对其隐藏聚合的调用方只让节点读这一次追赶。
+只有最新的状态保存在快照里。读取较旧的版本、某个时刻或轨迹，要从日志的第一个版本开始重建它回答的状态，因为快照已在它之后。这样的读取，以及从日志读出的最新状态（在第一个快照之前、快照关闭或快照略过了字段时，或为 `?minVersion=` 或历史读取追上落后的快照时），在聚合日志存储的查询舱壁下运行（满了时返回 `429 wow.query.busy`），并且最多重放 `wow.query.state.max-replay` 次提交，默认 10,000：更远的状态返回 `400 wow.query.invalid`，violation 为 `replay-too-long`，位于要求重放的那个参数上。轨迹默认每页返回 100 次提交，最多 1,000 次。在重放其他任何东西之前，先检查调用方。读取最新状态（包括 `?minVersion=`）时在最新状态上检查：在第一个快照之前或快照关闭时，这个最新状态本身就是重放的日志；它对其隐藏的调用方不会让节点再多读什么，[上文](#read-your-own-write) `?minVersion=` 读取的那一次有上限的追赶除外。读取历史时在用日志追赶一次之后的状态上检查（[上文](#who-sees-a-state)），对其隐藏聚合的调用方只让节点读这一次追赶。
 
 - **为什么有上限。** 否则一次对长寿聚合旧状态的读取，就会在提供它的节点上重放它的全部历史。
 - **何时调高。** 需要读取长历史中很早状态的部署（例如查看某个聚合第一万个版本的审计视图），调高 `wow.query.state.max-replay`；每次这样的读取最多付出那么多次提交的代价。

@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Transport
@@ -81,7 +82,8 @@ class RecordValuesTest {
     private val json = JsonNodeFactory.instance
     private val origin = Origin.of("sales-service", "node-1")
     private val wait = WaitContext.of("w-1", origin, listOf(Hop.handled("OrderSaga.onPlaced")), 9L)
-    private val key = ReservationKey.of("email", "a@b.c")
+    private val scope = ReservationScope.of(ref.type, "tenant", "email")
+    private val key = ReservationKey.of("email", scope.digestOf("a@b.c"))
 
     private fun stream(version: Int = 1) = EventStreamRecord.of(
         ref = ref,
@@ -150,8 +152,8 @@ class RecordValuesTest {
 
     private fun reservation(key: String = "a@b.c") =
         Reservation.of(
-            ReservationScope.of(ref.type, "tenant", "email"),
-            key,
+            scope,
+            scope.digestOf(key),
             ref,
             9L,
             listOf(ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L)),
@@ -184,7 +186,9 @@ class RecordValuesTest {
             stream(),
             "{}".toByteArray()
         ).toString().assert().isEqualTo("Append(stream=${stream()}, transport=2 bytes)")
-        valueSemantics({ Transport.of(wait, listOf(key), mapOf("traceparent" to "t"), listOf(key)) }, Transport.of())
+        valueSemantics({ Transport.of(wait, mapOf("traceparent" to "t")) }, Transport.of())
+        valueSemantics({ KeyChanges.of(listOf(key), listOf(key)) }, KeyChanges.of(released = listOf(key)))
+        valueSemantics({ stream().copyWith(keyChanges = KeyChanges.of(listOf(key))) }, stream())
         valueSemantics({ AppendOutcome.Committed.of(LogPosition(0, 1)) }, AppendOutcome.Committed.of(LogPosition(0, 2)))
         valueSemantics({ AppendOutcome.AlreadyCommitted.of(stream()) }, AppendOutcome.AlreadyCommitted.of(stream(2)))
         valueSemantics({ AppendOutcome.Conflict.of(1) }, AppendOutcome.Conflict.of(2))
@@ -245,7 +249,7 @@ class RecordValuesTest {
         valueSemantics({ TimerChange.of(timer(), timer(2)) }, TimerChange.of(timer(), timer()))
         timer().copyWith(status = TimerStatus.FIRED).status.assert().isEqualTo(TimerStatus.FIRED)
         valueSemantics({ reservation() }, reservation("d@e.f"))
-        reservation().copyWith(key = "d@e.f").assert().isEqualTo(reservation("d@e.f"))
+        reservation().copyWith(digest = scope.digestOf("d@e.f")).assert().isEqualTo(reservation("d@e.f"))
         valueSemantics(
             { ReservationScope.of(ref.type, "tenant", "email") },
             ReservationScope.of(ref.type, "other", "email")
@@ -261,9 +265,10 @@ class RecordValuesTest {
             .isEqualTo("ReservationScope(type=$other, tenantId=tenant, namespace=email)")
         // Decision D307: a key is reserved by an aggregate of the scope's type.
         assertThrownBy<IllegalArgumentException> {
-            Reservation.of(ReservationScope.of(other, "tenant", "email"), "a@b.c", ref, 9L)
+            Reservation.of(ReservationScope.of(other, "tenant", "email"), key.digest, ref, 9L)
         }
-        valueSemantics({ ReservationKey.of("email", "a@b.c") }, ReservationKey.of("email", "a@b.c", system = true))
+        val system = ReservationKey.of("email", key.digest, system = true)
+        valueSemantics({ ReservationKey.of("email", key.digest) }, system)
         valueSemantics({ ConfirmOutcome.Taken.of(reservation()) }, ConfirmOutcome.Taken.of(reservation("d@e.f")))
         valueSemantics({ ReserveOutcome.Reserved.of(reservation()) }, ReserveOutcome.Reserved.of(reservation("d@e.f")))
         valueSemantics({ ReserveOutcome.Held.of(reservation()) }, ReserveOutcome.Held.of(reservation("d@e.f")))

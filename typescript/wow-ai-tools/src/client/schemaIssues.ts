@@ -30,7 +30,7 @@ import {
  * Why `body` is not what `schema`, a schema over a Manifest's `defs`, takes:
  * one line an issue, none when nothing is wrong that this reader can tell.
  * It judges a type, a constant, an enumeration, a bound, an object's names,
- * an array's items and the alternatives of a value. What it does not judge
+ * the keys of a map, an array's items and the alternatives of a value. What it does not judge
  * (any other keyword, a reference to nothing) is left to the service, which
  * reads the body itself.
  */
@@ -226,6 +226,10 @@ export class SchemaReader {
     const namesKnown = parts.every(part => this.saysItsNames(part));
     const others = parts.map(part => part.additionalProperties);
     for (const [name, entry] of Object.entries(value)) {
+      // What a map's key may be: its name, not what it holds.
+      for (const { propertyNames } of parts) {
+        issues.push(...this.issuesAt(name, propertyNames, `${at(name)}{key}`));
+      }
       const schemas = properties.get(name);
       if (schemas) {
         for (const schema of schemas) {
@@ -318,18 +322,33 @@ function boundIssues(
   part: SchemaPart,
   path: string,
 ): string[] {
-  const measure = measureOf(value);
+  const measure = measureOf(numberOf(value, part) ?? value);
   if (!measure) return [];
-  const least = part[measure.least];
-  const most = part[measure.most];
+  const [least, most] = [part[measure.least], part[measure.most]].map(bound =>
+    typeof bound === 'number' || typeof bound === 'string' ? bound : undefined,
+  );
   return [
-    ...(typeof least === 'number' && measure.size < least
+    ...(least !== undefined && measure.size < Number(least)
       ? [`${named(path)} ${measure.say('least', least)}.`]
       : []),
-    ...(typeof most === 'number' && measure.size > most
+    ...(most !== undefined && measure.size > Number(most)
       ? [`${named(path)} ${measure.say('most', most)}.`]
       : []),
   ];
+}
+
+/**
+ * The number the digits `value` stand for under `part`, by its double: no
+ * value within a bound is past it so. A bound a double does not hold comes as
+ * its digits from a Manifest the tools read.
+ */
+function numberOf(value: ToolJsonValue, part: SchemaPart): number | undefined {
+  const types = Array.isArray(part.type) ? part.type : [part.type];
+  return typeof value === 'string' &&
+    !types.includes('string') &&
+    types.some(type => isNumberText(value, type))
+    ? Number(value)
+    : undefined;
 }
 
 /** What of `value` the dialect bounds, by which keywords, and how a bound reads. */
@@ -338,7 +357,7 @@ function measureOf(value: ToolJsonValue):
       readonly least: string;
       readonly most: string;
       readonly size: number;
-      readonly say: (end: 'least' | 'most', bound: number) => string;
+      readonly say: (end: 'least' | 'most', bound: number | string) => string;
     }
   | undefined {
   if (typeof value === 'string') {
@@ -400,7 +419,11 @@ function matchesJsonType(
   expected: string,
   format: string | undefined,
 ): boolean {
-  const exact = format !== undefined && EXACT_NUMBER_FORMATS.has(format);
+  // Its digits stand for an integer without a format too: nothing bounds it.
+  const digits =
+    format === undefined
+      ? expected === 'integer'
+      : EXACT_NUMBER_FORMATS.has(format);
   switch (expected) {
     case 'null':
       return value === null;
@@ -413,11 +436,11 @@ function matchesJsonType(
       return isPlainObject(value);
     case 'integer':
       return typeof value === 'string'
-        ? exact && isNumberText(value, expected)
+        ? digits && isNumberText(value, expected)
         : Number.isInteger(value);
     case 'number':
       return typeof value === 'string'
-        ? exact && isNumberText(value, expected)
+        ? digits && isNumberText(value, expected)
         : Number.isFinite(value);
     default:
       return true;

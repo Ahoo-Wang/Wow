@@ -34,7 +34,6 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -57,7 +56,7 @@ import kotlin.io.path.writeText
  *   (`wow-format`, `wow-kind`, `wow-type`).
  * - Committed and rejected receipt payloads and their Kafka headers (`wow-format`, `wow-kind`, `wow-type`).
  * - StateEvent envelope with non-null `access` values & `accessVersion` and `wow-partitions` header.
- * - `Transport` JSON with `reservations` and `releases` element names.
+ * - `Transport` JSON with `wait` and `trace` element names.
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate format change.
  */
@@ -83,7 +82,7 @@ class FrozenWireShapesGuardTest {
             "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
             "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
             "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
-            "transport_with_reservations" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
+            "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
         )
         val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
         assertGolden(rendered, GOLDEN_DIR.resolve("runtime-wire.json"))
@@ -186,12 +185,7 @@ class FrozenWireShapesGuardTest {
 
     private fun sampleTransport(): Transport = Transport(
         wait = WAIT,
-        reservations = listOf(
-            ReservationKey("iban", "DE89-001", system = false),
-            ReservationKey("sys-unique", "U-1", system = true),
-        ),
         trace = linkedMapOf("traceparent" to "00-tr-01"),
-        releases = listOf(ReservationKey("iban", "DE89-000", system = false)),
     )
 
     private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(

@@ -12,6 +12,7 @@
  */
 
 import type { MessageKey } from './en.js';
+import { fileWords } from '../../runtime/reading/words.js';
 import { saveZhCN } from './zh-CN/save.js';
 import { headerZhCN } from './zh-CN/header.js';
 import { recordZhCN } from './zh-CN/record.js';
@@ -59,6 +60,7 @@ export const zhCN: Readonly<Record<MessageKey, string>> = {
   ...saveZhCN,
   ...headerZhCN,
   ...recordZhCN,
+  ...fileWords['zh-CN'],
   ...refreshZhCN,
   ...exportZhCN,
   ...filterZhCN,

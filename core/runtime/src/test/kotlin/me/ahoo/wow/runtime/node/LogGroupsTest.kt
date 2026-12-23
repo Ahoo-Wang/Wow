@@ -197,11 +197,14 @@ class LogGroupsTest {
         node.send(INVOICE.ref(TENANT, "i-7"), Issue(60_000, "n-1")).error?.code.assert().isEqualTo("number.taken")
         val orders = ReservationScope.of(ORDER, TENANT, NUMBERS)
         val invoices = ReservationScope.of(INVOICE, TENANT, NUMBERS)
-        eventually { stores.invoices.reservations.find(invoices, "n-1")?.confirmed == true }
-        eventually { stores.default.reservations.find(orders, "n-1")?.confirmed == true }
-        stores.invoices.reservations.find(invoices, "n-1")?.owner.assert().isEqualTo(INVOICE.ref(TENANT, "i-6"))
-        stores.default.reservations.find(invoices, "n-1").assert().isNull()
-        stores.invoices.reservations.find(orders, "n-1").assert().isNull()
+        eventually { stores.invoices.reservations.find(invoices, invoices.digestOf("n-1"))?.confirmed == true }
+        eventually { stores.default.reservations.find(orders, orders.digestOf("n-1"))?.confirmed == true }
+        stores.invoices.reservations.find(
+            invoices,
+            invoices.digestOf("n-1")
+        )?.owner.assert().isEqualTo(INVOICE.ref(TENANT, "i-6"))
+        stores.default.reservations.find(invoices, invoices.digestOf("n-1")).assert().isNull()
+        stores.invoices.reservations.find(orders, orders.digestOf("n-1")).assert().isNull()
     }
 
     @Test

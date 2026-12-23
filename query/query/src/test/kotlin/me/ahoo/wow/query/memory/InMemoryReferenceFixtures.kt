@@ -62,6 +62,7 @@ internal abstract class InMemoryReferenceFixtures {
     }
 
     /** The table's dataset: a flat record of every shape the backend reads. */
+    @Suppress("LongMethod") // Its fields written out in full: data, not steps.
     private fun dataset(binding: ObjectNode): QueryDataset =
         QueryDataset.of(AggregateType("memory", TABLE)) {
             tenant("tenant_id")
@@ -92,6 +93,14 @@ internal abstract class InMemoryReferenceFixtures {
             field("day") {
                 types(QueryValueType.STRING)
                 semantic(Temporal.Date)
+                nullable(true)
+            }
+            field("days") {
+                kind(QueryValueKind.ARRAY)
+                items {
+                    types(QueryValueType.STRING)
+                    semantic(Temporal.Date)
+                }
                 nullable(true)
             }
             field("at") {
@@ -143,6 +152,7 @@ internal abstract class InMemoryReferenceFixtures {
         val QTY = QueryField("qty")
         val FLAG = QueryField("flag")
         val DAY = QueryField("day")
+        val DAYS = QueryField("days")
         val AT = QueryField("at")
         val TAGS = QueryField("tags")
         val LINES = QueryField("lines")

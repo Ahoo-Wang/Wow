@@ -180,7 +180,7 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 | `wow_log__<context>__<aggregate>` | `{partition: 1}` | 一个分区的条目是一段连续范围；版本键与请求键都以分区开头，因此仍然唯一，按聚合的读取和尾随都只访问一个分片 |
 | `wow_snapshot__<context>__<aggregate>` | `{tenant_id: 1, aggregate_id: "hashed"}` | 快照的 `_id` 就是它的键；新聚合分散到各分片，加载只访问一个，单租户的查询只访问该租户的数据块 |
 | `wow_timer__<context>__<aggregate>` | `{partition: 1}` | 定时器位于其属主的分区；键（分区，属主，key）以分区开头，所以保持唯一，按属主的读写只访问一个分片，节点的到期读取只访问其分区所在的分片。恢复时读取一个目标的停放定时器会访问所有分片 |
-| `wow_reservation__<context>__<aggregate>` | `{tenant_id: 1, key: "hashed"}` | 键的 `_id` 是 `{t: 租户, n: 命名空间, k: 键}`；键分散到各分片，预留、确认或查找一个键只访问一个分片 |
+| `wow_reservation__<context>__<aggregate>` | `{tenant_id: 1, key_digest: "hashed"}` | 键的 `_id` 是 `{t: 租户, n: 命名空间, k: key_digest}`；键分散到各分片，预留、确认或查找一个键只访问一个分片 |
 | `wow_claim__<context>__<aggregate>` | `{tenant_id: 1, request_id: "hashed"}` | 认领的 `_id` 是 `{t: 租户, r: 请求 ID}`；认领分散到各分片，一次认领只读写一个分片，由 `_id` 保证每个请求只有一个认领 |
 
 - 新的日志或定时器集合在为空时按每个分区切块，并把各块轮流分到各分片；新的快照集合从一个数据块开始，由均衡器按数据量分散。
@@ -207,7 +207,7 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 | `wow_timer__<context>__<aggregate>` | 一种聚合类型的定时命令，每个定时器一个文档，位于其属主的分区 |
 | `wow_timer_aggregate` | 每个上下文有哪些定时器集合；到期读取在一次聚合中合并它们 |
 | `wow_checkpoint`、`wow_topic_incarnation`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里，订阅读过的每个主题的各代，以及哪个节点拥有哪个分区 |
-| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键，每个（租户、命名空间、键）一个文档，带着它的所有者 |
+| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键，每个（租户、命名空间、`key_digest`）一个文档，带着它的所有者；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_claim__<context>__<aggregate>` | 一种聚合类型中不指定聚合 ID 的创建命令的认领，限于该类型的生成器瞄不准分区：每个（租户、请求 ID）一个文档，记着该请求每次尝试都取用的 ID |
 | `wow_failure_ledger` | 停放的聚合 |
 | `wow_format` | 每个结构的格式版本 |

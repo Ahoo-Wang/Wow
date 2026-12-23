@@ -7,10 +7,20 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { stripCodeFences } from './breaking-label.mjs';
+import {
+  changedDurations,
+  droppedAssertions,
+  saidSince,
+  unexplainedBreaks,
+  unreadLines,
+  unsaidLimits,
+} from './pr-guards.mjs';
 import { readProjectVersion } from './project-version.mjs';
 
-// PR Safety holds two things on every pull request: the review line of its body
-// (CONTRIBUTING.md, "Who reviews"), and that no rule file or design page over its limit grows.
+// PR Safety holds on every pull request: the review line of its body
+// (CONTRIBUTING.md, "Who reviews"), and that it is of the code that merges; what the
+// body says of a limit, a default or a key it changes, and of a break
+// (pr-guards.mjs); and that no rule file or design page over its limit grows.
 //
 // pr-safety.sh runs this from the base commit, with `{pr, files}` on stdin as
 // GitHub answered them. The pull request is never checked out or run: its body
@@ -132,6 +142,7 @@ export function review({ files, body, bot }, version) {
   const line = said.at(-1);
   const READ = /^(quick|deep) [0-9a-f]{7,40},? (\d+)\b/;
   const [, given] = READ.exec(line) ?? [];
+  const [, commit] = /^\w+ ([0-9a-f]+)/.exec(given ? line : '') ?? [];
   // A line that takes an earlier one's place does not take its findings back.
   const findings =
     given && Math.max(...said.map(words => Number(READ.exec(words)?.[2] ?? 0)));
@@ -190,9 +201,14 @@ export function review({ files, body, bot }, version) {
             `Review: ${given ?? needed} <commit> <findings of medium or above> <link>`,
           ],
   }[verdict].join('\n');
-  // `findings` is undefined when nobody else read it.
-  return { level, lines, grown, verdict, message, findings };
+  // `findings` and `commit`, the one that was read, are undefined when nobody else read it.
+  return { level, lines, grown, verdict, message, findings, commit };
 }
+
+/** Whether a change of this file is for somebody else to read, and so to read again. */
+const isRead = ({ filename }) =>
+  !SKIPPED.test(filename) &&
+  [MAIN, ...PATHS.publishing, ...PATHS.ci].some(path => path.test(filename));
 
 /** KiB a rule file or a design page may have; the first that matches counts. */
 const LIMITS = [
@@ -251,7 +267,7 @@ function main() {
   const bot =
     head.repo?.full_name === repository &&
     /^(renovate|dependabot)\//.test(head.ref);
-  const { level, lines, verdict, message } = review(
+  const { level, lines, verdict, message, commit } = review(
     { files, body: pr.body, bot },
     readProjectVersion(),
   );
@@ -261,7 +277,6 @@ function main() {
   if (verdict === 'refused') refuse(message);
   if (verdict === 'lowered') print('warning', message);
 
-  if (!files.some(({ filename }) => limitOf(filename))) return;
   const github = path =>
     JSON.parse(
       execFileSync('gh', ['api', `repos/${repository}/${path}`], {
@@ -269,22 +284,101 @@ function main() {
         maxBuffer: 1 << 28,
       }),
     );
-  const sizes = commit => {
-    const { tree, truncated } = github(`git/trees/${commit}?recursive=1`);
-    if (truncated) throw new Error(`the tree of ${commit} is cut off`);
-    return Object.fromEntries(tree.map(({ path, size }) => [path, size]));
+  const compare = (from, to) =>
+    github(`compare/${encodeURIComponent(from)}...${to}?per_page=1`);
+  /** What only GitHub can tell; an answer that does not come lets nothing pass. */
+  const asking = (what, ask) => {
+    try {
+      ask();
+    } catch (error) {
+      refuse(
+        `GitHub gave no ${what}, which says nothing of this change. Re-run this check. (${error.message})`,
+      );
+    }
   };
-  try {
-    // By the branch: a pull request's base commit stays behind it.
-    const { merge_base_commit: fork } = github(
-      `compare/${encodeURIComponent(base.ref)}...${head.sha}?per_page=1`,
-    );
-    sizeErrors(files, sizes(fork.sha), sizes(head.sha)).forEach(refuse);
-  } catch (error) {
+
+  const unsaid = unsaidLimits(files, pr.body);
+  const where = new Set(
+    changedDurations(files).map(({ file }) => file.split('/').at(-1)),
+  );
+  if (unsaid.length > 0)
     refuse(
-      `GitHub gave no file sizes, which says nothing of this change. Re-run this check. (${error.message})`,
+      [
+        'A named duration or the default of a key is not what it was, or a key is new (CONTRIBUTING.md, "Body"). The body has to carry these, with the angle brackets filled in. In place of the last two parts one may say "guards nothing, <why>" or "tightens, <why>":',
+        ...unsaid,
+        ...(where.size > 0
+          ? [`The durations stand in ${[...where].join(', ')}.`]
+          : []),
+      ].join('\n'),
     );
-  }
+  const breaks = unexplainedBreaks(files, pr.body);
+  if (breaks.length > 0)
+    refuse(
+      [
+        'These files lose a line of the public surface, and the body says nothing of it under "## Breaking". Say what breaks, or after "None." why that breaks nobody:',
+        ...breaks.map(({ file, lines: [first] }) => `- ${file}: ${first}`),
+      ].join('\n'),
+    );
+  const dropped = droppedAssertions(files);
+  if (dropped.length > 0)
+    print(
+      'notice',
+      [
+        `${dropped.length} assertions or names of tests that stood before do not come back. The reader says of each whether it held a guard (CONTRIBUTING.md, "Who reviews"):`,
+        ...dropped
+          .slice(0, 30)
+          .map(({ file, line }) => `- ${file.split('/').at(-1)}: ${line}`),
+        ...(dropped.length > 30 ? [`and ${dropped.length - 30} more`] : []),
+      ].join('\n'),
+    );
+  if (commit && !head.sha.startsWith(commit))
+    asking('comparison', () => {
+      /** The lines that are not as they were `at` a commit; undefined when GitHub does not know it. */
+      const unreadSince = at => {
+        try {
+          return unreadLines(
+            files.filter(isRead),
+            // GitHub gives the first 300 files: one it leaves out counts as not read.
+            compare(base.ref, at).files.filter(isRead),
+          );
+        } catch (error) {
+          if (/HTTP 4(04|22)/.test(error.stderr ?? '')) return undefined;
+          throw error;
+        }
+      };
+      const unread = unreadSince(commit);
+      if (unread === undefined) {
+        refuse(
+          `The review names ${commit}, a commit GitHub does not know. Name the one that was read as it stands on this branch.`,
+        );
+        return;
+      }
+      if (unread === 0) return;
+      const since = saidSince(pr.body);
+      if (since.some(at => head.sha.startsWith(at))) return;
+      // What it was last said of may have had the base merged in since.
+      if (since.length > 0 && unreadSince(since.at(-1)) === 0) return;
+      refuse(
+        [
+          `${unread} changed lines of main code, a workflow or a build are not as they were at ${commit}, which the review names. Have them read again; or, when they only repair its findings, the body says so for this very code:`,
+          `Since: ${head.sha.slice(0, 10)} <what the commits after the read one do>`,
+        ].join('\n'),
+      );
+    });
+
+  if (files.some(({ filename }) => limitOf(filename)))
+    asking('file sizes', () => {
+      const sizes = tree => {
+        const { tree: blobs, truncated } = github(
+          `git/trees/${tree}?recursive=1`,
+        );
+        if (truncated) throw new Error(`the tree of ${tree} is cut off`);
+        return Object.fromEntries(blobs.map(({ path, size }) => [path, size]));
+      };
+      // By the branch: a pull request's base commit stays behind it.
+      const { merge_base_commit: fork } = compare(base.ref, head.sha);
+      sizeErrors(files, sizes(fork.sha), sizes(head.sha)).forEach(refuse);
+    });
 }
 
 if (

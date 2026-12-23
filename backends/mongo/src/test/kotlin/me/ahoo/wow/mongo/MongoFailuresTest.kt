@@ -345,6 +345,7 @@ class MongoFailuresTest {
             MongoEventLogOptions(sharding = UNSHARDED),
         )
         val ref = cart.ref("t", "c-1")
+        val emails = ReservationScope.of(cart, "t", "email")
         val calls: Map<String, suspend () -> Any?> = mapOf(
             "an append" to { log.append(stream()) },
             "a group" to { log.appendAll(listOf(Append.of(stream()), Append.of(stream("c-2")))) },
@@ -364,7 +365,7 @@ class MongoFailuresTest {
             },
             "the reservations" to {
                 MongoReservationStore(closed, "wow", dispatcher = Dispatchers.IO, sharding = UNSHARDED)
-                    .find(ReservationScope.of(cart, "t", "email"), "a@b")
+                    .find(emails, emails.digestOf("a@b"))
             },
             "a query" to {
                 MongoSnapshotQueryBackend.timed(null) { closed.getDatabase("wow").getCollection("snapshots").find().first() }

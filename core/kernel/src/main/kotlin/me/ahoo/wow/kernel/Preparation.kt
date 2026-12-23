@@ -113,7 +113,7 @@ internal class Preparation(
         val domain = KernelLifecycle.changing(decision.events, model, command.body) {
             metadataBefore(model, loaded, command)
         }
-        // A rejection releases nothing ([AttemptScope.transport]) and deletes nothing ([Decisions]).
+        // A rejection releases nothing ([appended]) and deletes nothing ([Decisions]).
         if (rejection == null) KernelLifecycle.refuseKeylessRestore(model, command.body, domain, scope.releasedKeys)
         // A rejection commits its own events alone: what the refused decision scheduled is not.
         val events = combinedEvents(domain, rejection, scope)
@@ -123,9 +123,7 @@ internal class Preparation(
         check(domain.isNotEmpty() || version > 0) {
             "${command.ref} does not exist: a decision that only schedules needs an aggregate that exists."
         }
-        // The decision's own time: what it read as `now` is the time its events are committed at.
-        val writtenAt = scope.writtenAt.takeIf { scope.declaresTime }
-        return appended(model, loaded, command, commandType, events, rejection, scope.now, reach, writtenAt).also {
+        return appended(model, scope, loaded, command, commandType, events, rejection, reach).also {
             if (trial && it is Prepared.Append) observation.end()
         }
     }
@@ -163,9 +161,10 @@ internal class Preparation(
     }
 
     /**
-     * The stream [command] appends with [events] (a rejection's when [rejection] is not null) on [loaded] at
-     * [commitTime], and the state after it; refused ([Prepared.Done.evolved]) when it leaves the aggregate out of its
-     * caller's reach ([leaves]), checked once the events evolved the state, on the attributes the stream records.
+     * The stream [command] appends with [events] (a rejection's when [rejection] is not null) on [loaded], as its
+     * attempt [scope] decided it, and the state after it; refused ([Prepared.Done.evolved]) when it leaves the
+     * aggregate out of its caller's reach ([leaves]), checked once the events evolved the state, on the attributes the
+     * stream records.
      *
      * The events are encoded as the decision returned them, before they evolve the state: an evolve function may keep
      * a mutable value of its event in the state, which the next event changes, and the log records the decision, so
@@ -173,16 +172,17 @@ internal class Preparation(
      */
     private fun <S : Any> appended(
         model: AggregateModel<S>,
+        scope: AttemptScope,
         loaded: CachedState,
         command: Command<*>,
         commandType: String,
         events: List<Any>,
         rejection: Rejection?,
-        commitTime: Long,
         reach: CommandReach,
-        writtenAt: Long?,
     ): Prepared {
         val version = loaded.version
+        // The decision's own time: what it read as `now` is the time its events are committed at.
+        val commitTime = scope.now
 
         @Suppress("UNCHECKED_CAST") // The ref names the aggregate type, so the loaded state is this model's.
         val state = loaded.state as S
@@ -208,11 +208,13 @@ internal class Preparation(
             events = records,
             scope = metadata.scope,
             causation = command.causation,
-            headers = headersOf(command, rejection, writtenAt),
+            headers = headersOf(command, rejection, scope.writtenAt.takeIf { scope.declaresTime }),
             operator = command.operator,
             access = AccessValues.ofStream(codec.stored(declared), metadata.scope),
             // The attributes after this commit are of its own version, until a later change stamps them.
             accessVersion = version + 1,
+            // A refused decision's reservations are given up and its releases undone: its stream names no key.
+            keyChanges = if (rejection == null) scope.keyChanges() else null,
         )
         val after = loaded.with(evolved, stream.version, metadata)
         after.access = declared

@@ -176,6 +176,7 @@ interface RequestOptions {
     readonly scope?: TargetScope;
     readonly signal?: AbortSignal;
     readonly space?: string;
+    readonly wideNumbersAsText?: boolean;
 }
 
 // @public

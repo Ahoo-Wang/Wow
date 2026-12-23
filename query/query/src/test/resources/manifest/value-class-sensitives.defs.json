@@ -211,6 +211,9 @@
             "additionalProperties" : {
               "$ref" : "#/$defs/shop.ValueClassSensitivesTest.Code"
             },
+            "propertyNames" : {
+              "type" : "string"
+            },
             "x-wow-sensitive" : {
               "level" : "confidential"
             },
@@ -269,6 +272,9 @@
                 "type" : [ "object", "null" ],
                 "additionalProperties" : {
                   "$ref" : "#/$defs/shop.JavaIban"
+                },
+                "propertyNames" : {
+                  "type" : "string"
                 },
                 "x-wow-sensitive" : {
                   "level" : "confidential"

@@ -81,7 +81,6 @@ export const filterZhCN = {
   'label.relation.has-all': '含有全部',
   'label.relation.has-no-entries': '没有条目',
   'label.relation.has-entries': '有条目',
-  'label.filter.join': '、',
   'label.filter.any-entry': '有任意条目',
   'label.filter.range-from': '{field} 从',
   'label.filter.range-to': '{field} 到',

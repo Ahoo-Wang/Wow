@@ -93,6 +93,10 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         "array.exists",
         "array.not-exists",
         "array.eq-array",
+        // A string array takes no range: one is refused at admission (unsupported-capability).
+        "array.between",
+        "array.between-elements",
+        "array.not-between-elements",
         // The documented limit: before 1970 the zone's hours keep ClickHouse's truncation (WHOLE_SHIFTS_SINCE).
         BEFORE_1970_PARTIAL_CHANGE,
         // ClickHouse's own zone data (24.8 and 25.3 alike) does not read Monrovia's offset as UTC for the rest of

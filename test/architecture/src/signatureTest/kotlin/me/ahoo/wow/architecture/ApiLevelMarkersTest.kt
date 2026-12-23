@@ -37,6 +37,7 @@ class ApiLevelMarkersTest {
         listOf(
             "me/ahoo/wow/client/DatasetDirectory",
             "me/ahoo/wow/client/DatasetEntry",
+            "me/ahoo/wow/client/DatasetList",
         ).forEach { internalName ->
             classAnnotations(ArchitectureRules.CLIENT, internalName)
                 .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)

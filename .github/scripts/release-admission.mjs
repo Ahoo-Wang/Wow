@@ -731,7 +731,7 @@ export async function admit({
       const done = await issues('state=closed&labels=read-through');
       assert.ok(
         done.some(issue => isRecord(issue) && issue.title.trim() === title),
-        `no read-through of ${version} is on record: have sessions that did not write the code read the whole repository, then close as completed an issue titled "${title}" with the label \`read-through\``,
+        `no read-through of ${version} is on record: have it done as .github/RULES.md says, then close as completed an issue titled "${title}" with the label \`read-through\``,
       );
     });
     const exceptions = readExceptions(read(EXCEPTIONS), version);
@@ -770,7 +770,7 @@ export async function admit({
       );
     });
     log(
-      'Left to you: whether an exception that ends with an event has ended, whether an issue that still holds lost the label `violates-principles` or was closed as not planned, and going up and back between this version and the minor before it (from 10.1.0 on)',
+      'Left to you: whether an exception that ends with an event has ended, whether an issue that still holds lost the label `violates-principles` or was closed as not planned, whether the rounds of the read-through count (.github/RULES.md), and going up and back between this version and the minor before it (from 10.1.0 on)',
     );
   }
 

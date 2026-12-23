@@ -840,6 +840,11 @@ export function confirmOf(action: RecordAction, input: ActionInput, rows?: reado
 export function countLeaves(tree: FilterTree): number;
 
 // @public
+interface CsvOptions {
+    neutralizeFormulas?: boolean;
+}
+
+// @public
 type CurrencyReading = {
     type: 'one';
     code: string;
@@ -1111,6 +1116,18 @@ export interface DescribeFilterOptions {
 }
 
 // @public
+interface DisplayContext {
+    clock?: {
+        now(): Date;
+    };
+    labels?: ReferenceLabelReader;
+    locale?: string;
+    optionsFor?(remote: string): FieldOption[] | undefined;
+    say?: (value: string) => string;
+    timeZone?: string;
+}
+
+// @public
 export function drawnResultIssues(state: {
     draft: ViewConfig;
     result: {
@@ -1134,6 +1151,9 @@ export interface DrilledGroup {
     group: AnalysisGroup;
     value: unknown;
 }
+
+// @public
+export function drillFilter(applied: FilterTree, conditions: readonly FilterNode[]): FilterTree;
 
 // @public
 export type DrillGap = 'nested-elements';
@@ -1408,6 +1428,9 @@ type FieldTemporal = EpochTemporal | DateTemporal;
 
 // @public
 type FieldTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+// @public
+export type FileColumn = RecordColumnView | AnalysisColumnView;
 
 // @public
 interface FilterGroup {
@@ -2180,6 +2203,28 @@ interface PlacedLine extends ReferenceLine {
 }
 
 // @public
+export interface PlainFile {
+    header: string[];
+    text: string;
+    titles: string[];
+}
+
+// @public
+export function plainFile(rows: readonly RecordData[], columns: readonly FileColumn[], reading: PlainReading, options?: CsvOptions): PlainFile;
+
+// @public
+export interface PlainReading {
+    context: DisplayContext & {
+        locale: 'en' | 'zh-CN';
+    };
+    other(value: unknown): string;
+    shown: readonly RecordData[];
+    unsaid(column: FileColumn): boolean;
+    withholds(column: FileColumn): boolean;
+    wording?(key: string): string | undefined;
+}
+
+// @public
 export interface PresetDateTimeValue {
     // (undocumented)
     preset: DateTimePreset;
@@ -2490,10 +2535,31 @@ interface ReferenceFilterValue {
 }
 
 // @public
+type ReferenceId = string | number;
+
+// @public
 interface ReferenceItem {
     // (undocumented)
     id: string | number;
     label: string;
+}
+
+// @public
+type ReferenceLabel = {
+    readonly status: 'resolved';
+    readonly option: FieldOption;
+} | {
+    readonly status: 'pending';
+} | {
+    readonly status: 'unresolved';
+};
+
+// @public
+interface ReferenceLabelReader {
+    label(remote: string, id: ReferenceId): ReferenceLabel;
+    subscribe(listener: () => void): () => void;
+    text(remote: string, id: ReferenceId): string;
+    readonly version: number;
 }
 
 // @public
