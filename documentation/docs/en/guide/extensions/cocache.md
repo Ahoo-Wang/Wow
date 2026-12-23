@@ -11,7 +11,7 @@ A Saga, a name lookup or an internal computation often needs another context's a
 - The context that **owns** the aggregate writes each state into the cache after its own commit, in version order.
 - Every **reader** injects `StateViewCache<V>` of the generated view and reads it. There is no cache to declare, no subscription to write and no copy per reader.
 
-A service that cannot reach the shared Redis reads the same views with the [typed peer read](../reading-state), `queries.snapshots<V>()`: the cache is an acceleration of that read. Where the owner writes its states, an answer lags by the delivery of its commits, as a projection's does; where it does not, [by ten seconds at most](#lifetimes-and-local-copies).
+A service that cannot reach the shared Redis reads the same views with the [typed peer read](../reading-state), `queries.snapshots<V>()`: the cache is an acceleration of that read. Where the owner writes its states, an answer lags by the delivery of its commits, as a projection's does; where it does not, by ten seconds at most. [Lifetimes and local copies](#lifetimes-and-local-copies) names the two cases that lag longer.
 
 ## Add the modules
 
@@ -107,7 +107,7 @@ wow:
 
 Each listed type is written by a sink subscription of its own, `wow.cocache-sink.<aggregate>`, on the owner's state stream. It checkpoints, retries and parks like any subscription ([Handle Failures](../failures)):
 
-- A commit writes the aggregate's state after it, at the commit's version, and only over an older version. A commit delivered again, a replay, or an old owner beside the new one never takes the cache back.
+- A commit writes the aggregate's state after it, at the commit's version, and only over an older version. While an entry lives, a commit delivered again, a replay, or an old owner beside the new one does not take it back. An entry the owner wrote lives for `wow.cocache.ttl`; what a reader filled, or an eviction left, for ten seconds at most ([an older state put back](#lifetimes-and-local-copies)).
 - A deleting commit writes a tombstone at its version, which reads as absent and which no older state undoes.
 - A reader's load of a missing state holds CoCache's lease on the key, and the owner's write takes it over: a load that read an older state never puts it back.
 - The state is written as a read of the owner returns it: every [`@Sensitive`](../queries#describe-what-types-cannot) value, `DISPLAY` and `CONFIDENTIAL` alike, replaced by its mask, with the application's custom mask strategies, and what the state's schema does not describe left out, a property a closed object does not declare and a value of another JSON kind than its schema admits ([Where masking stops](../queries#where-masking-stops)). So an entry the owner writes is the entry a reader's miss loads under the same masks, and neither Redis nor any local copy holds a raw phone number or secret. An entry keeps the masks of the time it was written until the aggregate's next commit writes it again or its lifetime ends: after a release that masks more, a miss loads the state as the owner masks it now, while an entry written before answers what the earlier masks left.
@@ -118,7 +118,9 @@ A state no one reads pays no write: an aggregate type that is not listed is not 
 ## Lifetimes and local copies
 
 - **How long a state lives in Redis:** `wow.cocache.ttl` on the owner, for the states and tombstones it writes, one hour when it is not set. CoCache's own `ttl` of the cache does not reach them.
-- **What a reader fills:** a state a reader loads on a miss, a deleted or a never created aggregate too, lives for ten seconds at most, and every local copy of it ends with it. A reader cannot tell whether the owner writes the type: where it does not, no commit replaces the fill, and this bound is how far an answer may lag. CoCache's `ttl`, `absent-ttl` and `tombstone-ttl` of the cache can shorten it; a longer one is cut down, and the service says so in one WARN line at start. So once an owner's entry has expired, an aggregate in use costs the owner one read every ten seconds until its next commit: give the owner's `wow.cocache.ttl` the time you want such an entry to last.
+- **What a reader fills:** a state a reader loads on a miss, a deleted or a never created aggregate too, lives for ten seconds at most, and every local copy of it ends with it. A reader cannot tell whether the owner writes the type: where it does not, no commit replaces the fill, and this bound is how far an answer may lag. CoCache's `ttl`, `absent-ttl` and `tombstone-ttl` of the cache can shorten it; a longer one is cut down, and the service says so in one WARN line at start. So once an owner's entry has expired, an aggregate in use costs the owner one read every ten seconds until its next commit. The same holds for a published type when a reader fills a version before the owner's sink writes it: the sink's write of the same version is refused, so that entry ends after ten seconds, whatever `wow.cocache.ttl` says.
+- **An older state put back:** once a reader's fill or an eviction has expired, nothing in the cache names the newer version. A sink that works off a backlog or a replay, or an old owner's late write, then writes the state after the commit it is at, and readers go back to that state. The sink's next newer commit of the aggregate ends it, so for a sink that is behind it lasts until the sink has caught up; at the latest the entry's `wow.cocache.ttl` ends it.
+- **A lost invalidation:** a write tells every local copy to go. A copy that misses it, its node cut off from Redis, answers the earlier state until its `local-max-age` ends, five minutes by default.
 - **A type taken off `wow.cocache.publish`:** what the owner wrote before lives out the owner's lifetime, and nothing replaces it meanwhile. [Clear the type](#after-a-restore) when that is too long.
 - **Local copies** are each reader's own: `cocache.caches.[wow.<context>.<aggregate>].*` (`local-maximum-size`, `local-max-age`), as CoCache documents them. CoCache's `cocache.defaults.cache.*` fills what neither the cache's own settings nor Wow's declaration set, and `cocache.overrides.cache.*` only tightens. Every duration has its unit (`30m`, `10s`).
 - **No early refresh by default:** the caches declare `refresh-window: off`. The owner writes every version after its commit, so a refresh would only read the owner again, over HTTP on a reader; CoCache's global `cocache.defaults.cache.refresh-window` does not reach these caches. `cocache.caches.[wow.<context>.<aggregate>].refresh-window` turns refresh-ahead on for one cache, which then reads the owner before a copy expires; a window of ten seconds or more is off, as no fill lives that long.
@@ -140,7 +142,7 @@ A state the cache must give up before it expires is dropped with CoCache's actua
 curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantId>/<id>"
 ```
 
-- **The default is CoCache's `evict`, which keeps the version.** Every copy is dropped and the next read loads the state from the owner, but no state older than the dropped one is written back: a commit delivered again, or a replay, still cannot take the cache back.
+- **The default is CoCache's `evict`, which keeps the version.** Every copy is dropped and the next read loads the state from the owner, and for ten seconds no state older than the dropped one is written back. After that the state the read loaded keeps older ones out for as long as it lives, ten seconds more, unless the owner has committed since.
 - **`?purge=true` drops the version too**, so any version may be written again, an older one included. It needs `management.endpoint.cocache.allow-purge: true` and is meant for content that must go entirely, such as a key the owner no longer writes. Prefer `evict`.
 
 The owner's next commit of the aggregate writes the state again either way. A state view is derived: the cache rebuilds from the owner, and nothing is lost by dropping it.
@@ -151,7 +153,7 @@ Restoring the owner's database to an earlier point in time ([Restore a database]
 
 - An entry written by the lost history stays ahead of the restored log: new commits on the restored log at versions up to and including the cached version are ignored instead of replacing it, so readers keep seeing the lost state until the entry's lifetime (`wow.cocache.ttl`) ends or it is dropped.
 - A deletion committed in the lost history leaves a tombstone at that higher version, which makes a live aggregate in the restored log read as absent (`null`) until the tombstone expires or is dropped.
-- Plain `evict` (`DELETE /actuator/cocache/<cache>/<key>`) keeps the version in Redis, so it does not lift the version fence left by the lost history; clearing an entry after a restore must drop its version too.
+- Plain `evict` (`DELETE /actuator/cocache/<cache>/<key>`) keeps the lost version in Redis for ten seconds more, and refuses the restored log's commits at or below it meanwhile; clearing an entry after a restore drops its version at once.
 
 Clear the affected caches as part of the restore:
 

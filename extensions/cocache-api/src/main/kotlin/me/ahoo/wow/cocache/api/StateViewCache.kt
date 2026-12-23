@@ -24,7 +24,9 @@ package me.ahoo.wow.cocache.api
  *   over HTTP as this service) and cached, an absent one too, for ten seconds at most.
  * - **How far a read may lag.** Nothing here tells whether the owner publishes the type. Where it does, a read lags by
  *   the delivery of its commits; where it does not, by the ten seconds what a reader cached may live, whatever lifetime
- *   the application's settings give the cache.
+ *   the application's settings give the cache. Two cases lag longer: a local copy that missed the invalidation of a
+ *   write, until its `local-max-age` ends; and an owner's sink that is behind or replays, which may put back the state
+ *   after the commit it is at, until it has caught up.
  * - **Declared by no one.** A service injects `StateViewCache<OrderStateView>`: everything else (the cache's name,
  *   its keys, the view's JSON) follows from the view, on the owner and on every reader alike.
  * - **When it cannot serve.** A state the cache does not hold, whose owner cannot be read now, is a

@@ -137,8 +137,9 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         val cache = factory.create(rawSpecOf(type, queries), fillLocks(cut)).suspending()
         if (cut.isNotEmpty()) {
             log.warn {
-                "The state view cache ${cache.name} keeps what a reader fills for $FILL_TTL at most, so its settings " +
-                    "$cut are cut down to that: only the owner's writes live longer, for wow.cocache.ttl on the owner."
+                "The state view cache ${cache.name} does not take its settings $cut as they are: what a reader fills " +
+                    "lives for $FILL_TTL at most and without a jitter, and is refreshed ahead only within a shorter " +
+                    "window. The owner's writes live for wow.cocache.ttl on the owner."
             }
         }
         return cache
@@ -291,6 +292,9 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
 
         /**
          * The typed spec of the cache of the states [viewType] views, misses read through [queries].
+         *
+         * It declares a fill's lifetimes ([FILL_TTL]), but holds no one to them: a factory that applies longer settings
+         * of the application to it fills for as long as they say. The caches of [StateViewCaches] do not.
          *
          * [StateViewCaches] itself uses [rawSpecOf] so the shared cache holds raw masked JSON and never writes back a
          * truncated view from an older minor.
