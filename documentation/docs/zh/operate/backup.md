@@ -52,7 +52,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 
 1. **停止服务的每个节点。** 任何节点都不能写入正在恢复的数据库。
 2. **恢复数据库最近一份一致的备份。**
-3. **在启动节点之前清空该服务在 Redis 中的 `wow-cocache` 状态视图缓存**（包括 `wow.cocache.publish` 中列出的每个聚合类型，以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）。因为 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态与删除墓碑，由已丢失历史写入的条目会导致恢复后的日志上达到或低于该缓存版本的提交被忽略——已丢失历史留下的删除墓碑也会继续隐藏一个仍然存活的聚合——直到其 TTL 过期，或将条目连同其版本一并删除。在节点停止期间删除 Redis 键，可避免服务的 Sink 因陈旧的版本屏障丢弃新提交，并保持节点自身的本地 L2 干净（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+3. **在启动节点之前清空该服务在 Redis 中的 `wow-cocache` 状态视图缓存**（包括 `wow.cocache.publish` 中列出的每个聚合类型，以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）。因为 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态与删除墓碑，由已丢失历史写入的条目会导致恢复后的日志上达到或低于该缓存版本的提交被忽略——已丢失历史留下的删除墓碑也会继续隐藏一个仍然存活的聚合——直到其 TTL 过期，或将条目连同其版本一并删除。在节点停止期间删除 Redis 键，可避免服务的 Sink 因陈旧的版本屏障丢弃新提交，并保持节点自身的本地 L2 干净（[恢复之后](../guide/extensions/cocache#after-a-restore)）。对 `wow.cocache.publish` 中列出的类型漏做这一步时，节点会拒绝启动，错误写明要删除的键；其他类型不作检查。
 4. **启动节点。** 订阅从恢复出的检查点继续，定时器触发，停放的聚合在台账中等待。
 5. **重建保存在数据库之外的读模型，并清空本地 L2 状态视图缓存。** 根据恢复后的日志中已不存在的提交写出的视图或索引领先于日志；按上面的方式重建它。通过重启节点或调用 CoCache 的本地清空端点，清空每个读方节点——以及在删除 Redis 键时已在运行的已恢复服务节点——的本地 L2（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 

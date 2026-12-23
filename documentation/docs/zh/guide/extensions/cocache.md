@@ -155,9 +155,15 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 - 已丢失历史中的删除提交会留下更高版本的墓碑，使恢复后的日志中仍然存活的聚合被读作不存在（`null`），直到墓碑到期或被删除。
 - 普通的 `evict`（`DELETE /actuator/cocache/<cache>/<key>`）会在 Redis 中把已丢失的版本再保留十秒，其间拒绝恢复后的日志上达到或低于它的提交；恢复后清理条目时，连同版本一并删除可以立即生效。
 
+**服务遇到这样的缓存会拒绝启动。** 已发布类型的缓存在状态之外，还为日志的每个分区保存一个很小的条目 `commit:<partition>`，写明最后写到那里的是哪一次提交。属主先写它，再写它所代表的状态；它从不退回到更早的提交，也不会过期。节点在启动之前到自己的日志里查找这些提交。日志里没有其中某一次时，节点记录一条 `ERROR` 日志，写明订阅 `wow.cocache-sink.<aggregate>`、分区、那次提交以及要删除的键，然后停止。有三种情况它说得少一些：
+
+- **某个分区没有这个条目**，意思是无从知道，而不是一切正常：一行 `INFO` 日志列出这些分区。最后由不写这个条目的版本写入的缓存就是这样，升级过程中也是这样，直到属主的每个节点都已升级。
+- **启动时读不到缓存**不会让节点停下，节点用 `WARN` 说明。改为在每个分区的第一次写入之前检查。那时查出已丢失的历史，只暂停这个订阅的这一个分区：不向它写入任何东西，`subscriptions` 健康项列出它以及要清空什么，键删除之后它自行继续。
+- **读方回源写入的内容**不在检查之列；它最多存活十秒。
+
 作为恢复流程的一部分，清空受影响的缓存：
 
-- **只涉及少量已知聚合**：通过 CoCache 的 actuator 端点加 `?purge=true` 逐键清除（`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`，需要开启 `management.endpoint.cocache.allow-purge: true`），它会从 Redis 同时删除条目及其版本，并向所有节点的本地 L2 广播失效。
+- **只涉及少量已知聚合**：通过 CoCache 的 actuator 端点加 `?purge=true` 逐键清除（`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`，需要开启 `management.endpoint.cocache.allow-purge: true`），它会从 Redis 同时删除条目及其版本，并向所有节点的本地 L2 广播失效。服务仍会拒绝启动，因为写明已丢失提交的条目还在：它分辨不出删除了哪些聚合。请清空整个类型。
 - **全库按时间点恢复**：CoCache 的 actuator 端点只支持按单个键删除 Redis 中的条目（`DELETE /actuator/cocache/<cache>` 仅清空被调用节点自身的本地 L2，不会改动 Redis）。对已恢复服务在 `wow.cocache.publish` 中列出的每个聚合类型（以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）：
   1. 在启动已恢复服务的节点**之前**，在 Redis 中删除该缓存对应前缀 `<keyPrefix>wow.<context>.<aggregate>:*` 下的键（按 CoCache 默认前缀即 `cocache:wow.<context>.<aggregate>:*`，若配置了 `cocache.key-prefix` 或单缓存 `key-prefix` 则用对应前缀）。在服务停止期间删除这些键会同时清除缓存视图、墓碑及其版本，避免服务的 Sink 因陈旧的版本屏障丢弃新提交，也避免节点自身的本地 L2 加载陈旧条目。
   2. 清空所有读取该缓存的节点上的本地 L2 副本（直接删除 Redis 键不会广播失效）：重启每个正在运行的读方节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`。如果删除 Redis 键时已有节点（包括已恢复服务自身的节点）正在运行，同样需要重启它或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>` 以清空本地 L2。
@@ -175,5 +181,5 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 ## 代价
 
 - 属主与读方共用一个 Redis。缓存的名字、键和值（视图的 JSON）是服务之间的契约。视图的兼容性就是契约的兼容性：属主新增字段不会破坏任何读方，其余由兼容性闸门检查（[Manifest 与兼容性](../manifest)）。
-- 每个共享的状态，属主每次提交多一次 Redis 写入。
+- 每个共享的状态，属主每次提交多两次 Redis 写入，其中一次是写明这次提交的小条目。
 - 缓存由 CoCache 自己的指标与健康检查报告（[可观测性](../../operate/observability)）。
