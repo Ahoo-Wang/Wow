@@ -99,6 +99,7 @@ const views: ViewInstance[] = [
       fields: [
         { name: 'area', label: 'Area', kind: 'string' },
         { name: 'stage', label: 'Stage', kind: 'string', default: ['OPEN'] },
+        { name: 'settled', label: 'Settled', kind: 'boolean' },
       ],
     }),
   },
@@ -284,6 +285,17 @@ describe('a press that opens another board leaves nothing the page holds behind 
       { values: { region: ['CN'], stage: ['PAID'] } },
       { area: { filter: 'region' } },
       'Stage',
+    ],
+    [
+      'has the value of another filter, which is mapped',
+      { values: { paid: false, vip: false } },
+      { settled: { filter: 'vip' } },
+      'Paid',
+      [
+        ...FILTERS,
+        { name: 'paid', label: 'Paid', kind: 'boolean' },
+        { name: 'vip', label: 'VIP', kind: 'boolean' },
+      ],
     ],
     [
       'is not the only one',
