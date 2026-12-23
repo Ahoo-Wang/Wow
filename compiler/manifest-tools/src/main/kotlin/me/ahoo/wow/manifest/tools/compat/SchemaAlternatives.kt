@@ -105,13 +105,14 @@ internal fun Comparison.compareAlternatives(
         }
         return
     }
+    // Before the pairing, so that a damaged alternative of the baseline is known as the baseline's.
+    val tried = oldAlternatives.map { alternative ->
+        newAlternatives.mapIndexed { at, candidate -> attempt("$path.$keyword[$at]", alternative, candidate) }
+    }
     val now by lazy { sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives) }
     // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
     val matched = mutableMapOf<Int, Boolean>()
-    oldAlternatives.forEachIndexed { index, alternative ->
-        val attempts = newAlternatives.mapIndexed { at, candidate ->
-            attempt("$path.$keyword[$at]", alternative, candidate)
-        }
+    tried.forEachIndexed { index, attempts ->
         val own = rewriteRevision?.let { attempts.getOrNull(now[index]) }
         val match = matching(attempts, own)
         if (match == null) {

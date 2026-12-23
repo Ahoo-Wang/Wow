@@ -26,11 +26,13 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
@@ -297,6 +299,33 @@ class SnapshotsStayCompatibilityTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `a field a type's one subtype gains is named when the type gains a second subtype too`() {
+        changesOfState(
+            generated(GrowPropertyOneHolder::class.java).without(GrowPropertyOne.Card::class.java, "number"),
+            generated(GrowPropertyTwoHolder::class.java),
+        ).assert().contains(breaks("payment.anyOf[1].number"))
+    }
+
+    @Test
+    fun `a damaged alternative of a state in the baseline is told with its remedy, and recorded over`(
+        @TempDir directory: File,
+    ) {
+        fun subtype(kind: String) = schema("kind" to mapOf("const" to kind), required = listOf("kind"))
+        val union = listOf(subtype("card"), subtype("bank"))
+        val damaged = listOf(union[0], union[1] + ("properties" to listOf("kind")))
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/baseline.txt")
+        Baseline.of(service("paid" to mapOf("anyOf" to damaged)), 10).write(baseline)
+        ManifestJson.write(service("paid" to mapOf("anyOf" to union)), current)
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, false, report, "shop-server")
+        }.message.assert().contains("baseline.json", "properties", "-Pwow.manifest.allowBreaking")
+        ManifestTools.recordBaseline(current, baseline, true, report, "shop-server", discardHistory = true)
+        ManifestTools.checkCompatibility(baseline, current, report, "shop-server").assert().isZero()
     }
 
     @Test
