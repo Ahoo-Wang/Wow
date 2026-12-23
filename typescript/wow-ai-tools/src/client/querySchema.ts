@@ -15,6 +15,7 @@ import type { StateReadOptions } from '@ahoo-wang/wow-client';
 import type { TotalMode } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject, ToolSchemaObject } from '../core/contract.js';
 import { isPlainObject } from './descriptorValidation.js';
+import { readOptions } from './readOptions.js';
 import type { WowQueryMode } from './types.js';
 
 export const DEFAULT_PAGE_SIZE = 20;
@@ -294,7 +295,8 @@ export function buildStateReadOptions(
       readonly options: StateReadOptions & { readonly ifNoneMatch?: undefined };
     }
   | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) return { ok: true, options: { signal } };
+  const read = readOptions(signal);
+  if (raw === undefined) return { ok: true, options: read };
   const hasVersion = typeof raw.version === 'number';
   const hasAt = typeof raw.at === 'string';
   const hasMinVersion = typeof raw.minVersion === 'number';
@@ -307,16 +309,16 @@ export function buildStateReadOptions(
     };
   }
   if (hasVersion) {
-    return { ok: true, options: { signal, version: raw.version as number } };
+    return { ok: true, options: { ...read, version: raw.version as number } };
   }
   if (hasAt) {
-    return { ok: true, options: { signal, at: raw.at as string } };
+    return { ok: true, options: { ...read, at: raw.at as string } };
   }
   if (hasMinVersion) {
     return {
       ok: true,
-      options: { signal, minVersion: raw.minVersion as number },
+      options: { ...read, minVersion: raw.minVersion as number },
     };
   }
-  return { ok: true, options: { signal } };
+  return { ok: true, options: read };
 }

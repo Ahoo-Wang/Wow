@@ -13,9 +13,8 @@
 
 /**
  * One stored record read by every mode of `wow_query` shows the same digits: a
- * number a double does not hold is its text in each, or, where the descriptor
- * that says which numbers may be such cannot be read, the answer says that they
- * may be rounded.
+ * number a double does not hold is its text in each, whether the descriptor
+ * names it or not, and where no descriptor can be read (#10532, #10547).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,26 +35,38 @@ afterEach(() => vi.unstubAllGlobals());
  * beside a confidential text, and as every mode shows them.
  */
 const VALUES =
-  '{"customerNo":9007199254740993,"small":42,"balance":1234567890123456789.25,"taxId":"t-1"}';
+  '{"customerNo":9007199254740993,"small":42,"balance":1234567890123456789.25,"taxId":"t-1","either":9007199254740993,"free":{"nos":[9007199254740993,7]}}';
 const EXACT = {
   customerNo: '9007199254740993',
   small: 42,
   balance: '1234567890123456789.25',
   taxId: REDACTED_VALUE,
+  either: '9007199254740993',
+  free: { nos: ['9007199254740993', 7] },
 };
 const ACCESS = '{"level":9007199254740993}';
 
-/** The fields of {@link VALUES} as a server describes them: no `exactNumber`. */
+/** A snapshot's schedules, the last instant a `Long` holds among them. */
+const SCHEDULES =
+  '{"expiry":{"type":"after","millis":9223372036854775807},"at":{"type":"at","epochMillis":9007199254740993},"soon":{"type":"after","millis":60000}}';
+
+/**
+ * The fields of {@link VALUES} as a server describes them: no `exactNumber`;
+ * `either` holds a text under the same name elsewhere, and `free` declares no
+ * member, as the command of a schedule does.
+ */
 const fields = (at: string, scope?: string): FieldDescriptor[] =>
   [
     ['customerNo', 'integer'],
     ['small', 'integer'],
     ['balance', 'decimal'],
     ['taxId', 'string'],
-  ].map(([name, type]) => ({
+    ['either', 'integer', 'string'],
+    ['free', 'object'],
+  ].map(([name, ...types]) => ({
     ...TEST_DESCRIPTOR.fields[0],
     path: `${at}.${name}`,
-    types: [type],
+    types,
     ...(scope === undefined ? {} : { scope }),
     ...(name === 'taxId' ? { sensitivity: { level: 'confidential' } } : {}),
   })) as FieldDescriptor[];
@@ -84,7 +95,7 @@ const EARLIER: Described = {
   },
 };
 
-const SNAPSHOT = `{"aggregateId":"c1","version":2,"access":${ACCESS},"state":${VALUES}}`;
+const SNAPSHOT = `{"aggregateId":"c1","version":2,"access":${ACCESS},"schedules":${SCHEDULES},"state":${VALUES}}`;
 const COMMIT = `{"aggregateId":"c1","version":1,"access":${ACCESS},"state":${VALUES},"events":[{"id":"e1","name":"crm.customer.CustomerCreated","revision":1,"body":${VALUES}}]}`;
 const ANSWERS: readonly [path: RegExp, answer: string][] = [
   [/\/state\/trace$/, `{"next":null,"commits":[${COMMIT}]}`],
@@ -160,8 +171,6 @@ const STATE_MODES: Mode[] = [
     }),
   ],
 ];
-const MAY_ROUND = expect.stringContaining('may be rounded');
-
 /** Expects `shown`, what a mode reads of a record, to have every digit. */
 function expectExact(shown: Record<string, unknown>) {
   expect(shown).toEqual({
@@ -187,7 +196,7 @@ describe('wow_query shows a stored number', () => {
   ])('by its digits in the mode %s', async (_mode, args, read) => {
     const { data, warnings } = await host(DESCRIPTORS)(args);
     expectExact(read(data));
-    expect(warnings).not.toContainEqual(MAY_ROUND);
+    expect(warnings.join()).not.toMatch(/round/);
   });
 
   it.each(STATE_MODES)(
@@ -200,39 +209,81 @@ describe('wow_query shows a stored number', () => {
       // The second is answered 304: the descriptor read before still holds.
       for (const { data, warnings } of [await ask(args), await ask(args)]) {
         expectExact(read(data));
-        expect(warnings).not.toContainEqual(MAY_ROUND);
+        expect(warnings.join()).not.toMatch(/round/);
       }
     },
   );
 
   it.each(STATE_MODES)(
-    'by the descriptor read before, and says that it may be rounded, where the service gives none now, in the mode %s',
+    'by its digits where the service describes nothing now, masked as it was described before, in the mode %s',
     async (_mode, args, read) => {
       const described: Described = { ...DESCRIPTORS };
       const ask = host(described);
       await ask(args);
       delete described.snapshot;
       delete described.events;
-      const { data, warnings } = await ask(args);
-      expectExact(read(data));
-      expect(warnings).toContainEqual(MAY_ROUND);
+      expectExact(read((await ask(args)).data));
     },
   );
 
-  it.each<[string, ToolJsonObject, keyof Described]>([
-    ['state', STATE, 'snapshot'],
-    ['own_state', OWN_STATE, 'snapshot'],
-    ['trace, for its states', TRACE, 'snapshot'],
-    ['trace, for its event bodies', TRACE, 'events'],
-  ])(
-    'and says that it may be rounded where no descriptor was read, in the mode %s',
-    async (_mode, args, missing) => {
-      const { warnings } = await host({ ...DESCRIPTORS, [missing]: undefined })(
-        args,
-      );
-      expect(warnings).toContainEqual(MAY_ROUND);
-      // Those modes need the descriptor too: they would be refused.
-      expect(warnings.join()).not.toMatch(/"(list|events)"/);
+  it.each(STATE_MODES)(
+    'by its digits where no descriptor was ever read, in the mode %s',
+    async (_mode, args, read) => {
+      const { data, warnings } = await host({})(args);
+      const shown = read(data) as Record<string, { either?: unknown }>;
+      expect(shown.access).toEqual({ level: EXACT.customerNo });
+      for (const at of ['state', 'body'].filter(name => name in shown)) {
+        // Nothing was ever read that says to mask it.
+        expect(shown[at]).toEqual({ ...EXACT, taxId: 't-1' });
+      }
+      expect(warnings.join()).not.toMatch(/round/);
     },
   );
+
+  it.each<[string, ToolJsonObject]>([
+    ['list', { mode: 'list' }],
+    ['state', STATE],
+    ['own_state', OWN_STATE],
+  ])('of its schedules too, in the mode %s', async (_mode, args) => {
+    const { data } = await host(DESCRIPTORS)(args);
+    const record = (data.list?.[0] ?? data) as { schedules?: unknown };
+    expect(record.schedules).toEqual({
+      expiry: { type: 'after', millis: '9223372036854775807' },
+      at: { type: 'at', epochMillis: '9007199254740993' },
+      soon: { type: 'after', millis: 60_000 },
+    });
+  });
+});
+
+it('wow_aggregate reads two groups whose keys a double would make one as two', async () => {
+  stubFetch(({ method }) =>
+    method === 'GET'
+      ? jsonResponse(DESCRIPTORS.snapshot)
+      : new Response(
+          '{"rows":[{"key":9007199254740993,"cnt":1},{"key":9007199254740992,"cnt":2},{"key":7,"cnt":3}]}',
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+  );
+  const answer = await createWowClientTools({
+    services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+    defaultService: 'crm',
+  })
+    .find(({ name }) => name === 'wow_aggregate')!
+    .execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        // An integer in one record, a text in another: the descriptor marks none.
+        groupBy: [{ type: 'terms', field: 'state.either', alias: 'key' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal: new AbortController().signal },
+    );
+  expect(answer).toMatchObject({
+    ok: true,
+    rows: [
+      { key: '9007199254740993', cnt: 1 },
+      { key: '9007199254740992', cnt: 2 },
+      { key: 7, cnt: 3 },
+    ],
+  });
 });

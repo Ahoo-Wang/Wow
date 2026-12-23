@@ -28,6 +28,7 @@ import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { buildQueryWarnings, containsRedactedMarker } from './errorHints.js';
 import { clampSize, VALID_TOTAL_MODES } from './querySchema.js';
 import { fitSinglePayload } from './queryStateModes.js';
+import { readOptions } from './readOptions.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import {
   type ListedModel,
@@ -78,7 +79,7 @@ export async function executeModelQueryMode(params: {
     maxBytes,
     signal,
   } = params;
-  const requestOptions = { signal };
+  const requestOptions = readOptions(signal);
   const targetJson: ToolJsonObject = {
     kind: target.kind,
     context: target.context,
