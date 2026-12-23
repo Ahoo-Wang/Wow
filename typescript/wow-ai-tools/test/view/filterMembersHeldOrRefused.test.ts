@@ -857,22 +857,22 @@ it.each(TOOLS)(
 describe('what the refusal of a time zone says to write instead', () => {
   const DAY = Date.parse('2026-09-17T00:00:00+08:00');
   const LAST = DAY + 86_400_000 - 1;
+  const IN_ZONE = {
+    type: 'absolute',
+    from: '2026-09-17',
+    timeZone: 'Asia/Shanghai',
+  };
   const by = (operator: string, to?: string) => ({
     conditions: [
       {
         field: 'createdAt',
         operator,
-        value: {
-          type: 'absolute',
-          from: '2026-09-17',
-          ...(to ? { to } : {}),
-          timeZone: 'Asia/Shanghai',
-        },
+        value: { ...IN_ZONE, ...(to ? { to } : {}) },
       },
     ],
   });
 
-  it('names no gt or lt, by which an absolute value takes its whole day in', async () => {
+  it('names a day in a zone for gt and lt too', async () => {
     const { out } = await viewQuery('all', {
       filter: {
         ...dsl.gt('createdAt', '2026-09-17'),
@@ -880,7 +880,7 @@ describe('what the refusal of a time zone says to write instead', () => {
       },
     });
     expect(out.message).toContain(
-      'by between, gte or lte with { type: "absolute", from, to, timeZone }; gt and lt take a plain ISO date',
+      'by gt, gte, lt or lte with { type: "absolute", from, timeZone }',
     );
   });
 
@@ -891,6 +891,16 @@ describe('what the refusal of a time zone says to write instead', () => {
       'between',
       by('between', '2026-09-17'),
       dsl.between('createdAt', DAY, LAST),
+    ],
+    [
+      'gt and a day in a zone',
+      { op: 'gt', field: 'createdAt', value: IN_ZONE },
+      dsl.gte('createdAt', LAST + 1),
+    ],
+    [
+      'lt and a day in a zone',
+      { op: 'lt', field: 'createdAt', value: IN_ZONE },
+      dsl.lte('createdAt', DAY - 1),
     ],
     [
       'gt and a plain date',

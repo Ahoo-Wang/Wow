@@ -11,19 +11,21 @@
  * limitations under the License.
  */
 
+import { readInstant } from '@ahoo-wang/wow-view-engine/spi';
 import { FilterOperators } from './wire.js';
 import { isRecordObject } from './text.js';
 
-const DAY_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 86_400_000;
 
 /**
  * The value a strict date bound (`gt`, `lt`) keeps its meaning by as an
- * inclusive one: a day moves to the next (`gt`) or the previous (`lt`)
- * day; an instant, or a relative or absolute value, on a field compared
- * by instant is kept (inclusive differs at that one instant alone); any
- * other value on a field of whole days, whose day may depend on a time
- * zone, and a preset, which has no adjacent bound, are refused
- * (`undefined`). An inclusive bound is kept as given.
+ * inclusive one: a day, plain or as an absolute value, moves to the next
+ * (`gt`) or the previous (`lt`) day, in the zone the value names; an
+ * instant, or a relative or absolute value, on a field compared by instant
+ * is kept (inclusive differs at that one instant alone); any other value on
+ * a field of whole days, whose day may depend on a time zone, and a preset,
+ * which has no adjacent bound, are refused (`undefined`). An inclusive
+ * bound is kept as given.
  */
 export function strictDateBound(
   op: string,
@@ -31,25 +33,32 @@ export function strictDateBound(
   dayGrain = false,
 ): unknown {
   if (op !== FilterOperators.GT && op !== FilterOperators.LT) return value;
-  const day = typeof value === 'string' ? DAY_ONLY.exec(value.trim()) : null;
-  if (!day) {
-    if (dayGrain) return undefined;
-    if (
-      isRecordObject(value) &&
-      (value.type === 'relative' || value.type === 'absolute')
-    )
-      return value;
-    const at =
-      typeof value === 'number' && Number.isFinite(value)
-        ? value
-        : typeof value === 'string'
-          ? Date.parse(value)
-          : Number.NaN;
-    return Number.isNaN(at) ? undefined : value;
+  const absolute =
+    isRecordObject(value) && value.type === 'absolute' ? value : undefined;
+  const from = absolute ? absolute.from : value;
+  const day = typeof from === 'string' ? readInstant(from) : undefined;
+  if (day?.dayOnly) {
+    const moved = day.ms + (op === FilterOperators.GT ? DAY_MS : -DAY_MS);
+    const [beside] = new Date(moved).toISOString().split('T');
+    // Its `to`, if any, is that same day (`secondEndRefusal`).
+    return absolute
+      ? {
+          type: absolute.type,
+          from: beside,
+          ...(absolute.timeZone === undefined
+            ? {}
+            : { timeZone: absolute.timeZone }),
+        }
+      : beside;
   }
-  const date = new Date(
-    Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])),
-  );
-  date.setUTCDate(date.getUTCDate() + (op === FilterOperators.GT ? 1 : -1));
-  return date.toISOString().slice(0, 10);
+  if (dayGrain) return undefined;
+  if (absolute || (isRecordObject(value) && value.type === 'relative'))
+    return value;
+  const at =
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : typeof value === 'string'
+        ? Date.parse(value)
+        : Number.NaN;
+  return Number.isNaN(at) ? undefined : value;
 }
