@@ -117,12 +117,22 @@ internal object ClickHouseRows {
     /** The exact UTF-8 byte length of [record]'s `JSONEachRow` line (including its trailing `\n`). */
     fun rowBytes(record: StateEventRecord, history: Boolean = true, includeClientFacts: Boolean = false): Long {
         val counter = CountingOutputStream()
-        STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), counter).use { generator ->
+        writeRowLine(record, counter, history, includeClientFacts)
+        return counter.count
+    }
+
+    /** Encodes a single [record] as a `JSONEachRow` line (including its trailing `\n`) into [output]. */
+    fun writeRowLine(
+        record: StateEventRecord,
+        output: OutputStream,
+        history: Boolean = true,
+        includeClientFacts: Boolean = false,
+    ) {
+        STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), output).use { generator ->
             writeRow(generator, record, history, includeClientFacts)
             generator.writeRaw('\n')
             generator.flush()
         }
-        return counter.count
     }
 
     /** The `JSONEachRow` body of [records]: one row per line, the base table's, or `_state`'s without [history]. */

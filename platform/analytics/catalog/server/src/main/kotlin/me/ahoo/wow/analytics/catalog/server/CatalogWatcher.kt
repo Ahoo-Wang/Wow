@@ -55,13 +55,14 @@ class CatalogWatcher(
     private val sources: CatalogSources,
     private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
     private val clock: () -> Long = System::nanoTime,
+    private val isLeader: () -> Boolean = { true },
 ) : SmartLifecycle {
     constructor(
         catalog: WarehouseCatalog,
         commands: () -> CommandClient,
         interval: Duration,
         sources: CatalogSources,
-    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime)
+    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime, { true })
 
     private data class FailureBackoff(
         val listing: String?,
@@ -87,6 +88,13 @@ class CatalogWatcher(
 
     /** Looks at the warehouse once: the tables whose listing changed since the last look are synced. */
     suspend fun look(): Int {
+        if (!isLeader()) {
+            // Reset in-memory state while standing by so failover starts from a clean warehouse reconciliation.
+            seen.clear()
+            backoffs.clear()
+            reconciled.clear()
+            return 0
+        }
         var synced = 0
         catalog.databases.forEach { database ->
             if (database !in reconciled) {

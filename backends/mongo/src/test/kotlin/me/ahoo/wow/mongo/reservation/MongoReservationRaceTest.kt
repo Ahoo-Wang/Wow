@@ -18,18 +18,27 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.result.DeleteResult
+import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
@@ -41,6 +50,9 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -233,6 +245,300 @@ class MongoReservationRaceTest {
             sameSet.containsKey("aggregate").assert().isFalse()
             sameSet.get("holds", Document::class.java).toJson().assert().contains("\$mergeObjects", "\$concatArrays")
         }
+
+    @Test
+    fun `confirm recognizes already-confirmed owner without upsert write or DuplicateKeyError`(): Unit = runBlocking {
+        val options = slot<FindOneAndUpdateOptions>()
+        val alreadyConfirmed = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 3)
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), capture(options))
+            } returns null
+            val found: FindIterable<Document> = mockk { every { first() } returns alreadyConfirmed }
+            every { find(any<Bson>()) } returns found
+        }
+
+        val store = store(collection)
+        store.confirm(scope, scope.digestOf("k"), owner, 2).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        options.captured.isUpsert.assert().isFalse()
+        verify(exactly = 1) {
+            collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+        }
+        verify(exactly = 1) { collection.find(any<Bson>()) }
+    }
+
+    @Test
+    fun `confirm inserts absent reservation via upsert only after find sees no holder`(): Unit = runBlocking {
+        val upserts = mutableListOf<Boolean>()
+        val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 1)
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } answers {
+                val upsert = thirdArg<FindOneAndUpdateOptions>().isUpsert
+                upserts += upsert
+                if (upsert) confirmedDoc else null
+            }
+            val absent: FindIterable<Document> = mockk { every { first() } returns null }
+            every { find(any<Bson>()) } returns absent
+        }
+
+        store(collection).confirm(scope, scope.digestOf("k"), owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        upserts.assert().containsExactly(false, true)
+    }
+
+    @Test
+    fun `concurrent confirms for the same owner and version coalesce into one MongoDB call`(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val joined = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 1)
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } answers {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS).assert().isTrue()
+                confirmedDoc
+            }
+        }
+        val store = MongoReservationStore(
+            mockClient(collection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        ).also { it.coalescer.onCoalesced = { joined.countDown() } }
+
+        val digest = scope.digestOf("k")
+        val outcomes = coroutineScope {
+            val first = async(Dispatchers.Default) { store.confirm(scope, digest, owner, 1) }
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val second = async(Dispatchers.Default) { store.confirm(scope, digest, owner, 1) }
+            joined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            release.countDown()
+            awaitAll(first, second)
+        }
+        outcomes.assert().containsExactly(ConfirmOutcome.Confirmed, ConfirmOutcome.Confirmed)
+        verify(exactly = 1) {
+            collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+        }
+    }
+
+    @Test
+    fun `sequential confirm and release always query MongoDB so cross-node changes are never hidden`(): Unit =
+        runBlocking {
+            val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 2)
+            val takenByOther = document(other.id, expiresAt = null, holds = emptyList()).append("version", 1)
+            val collection: MongoCollection<Document> = mockk {
+                every {
+                    findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+                } returnsMany listOf(confirmedDoc, null)
+                val otherHolder: FindIterable<Document> = mockk { every { first() } returns takenByOther }
+                every { find(any<Bson>()) } returns otherHolder
+                every { updateOne(any<Bson>(), any<List<Document>>()) } returns UpdateResult.acknowledged(1L, 1L, null)
+                every { deleteOne(any<Bson>()) } returns DeleteResult.acknowledged(1L)
+            }
+            val store = store(collection)
+
+            val digest = scope.digestOf("k")
+            // First confirm succeeds; another node then releases and awards the key to `other`.
+            store.confirm(scope, digest, owner, 2).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            // Second confirm on this node MUST query MongoDB and report Taken(other) instead of a stale local cache hit.
+            val second = store.confirm(scope, digest, owner, 2)
+            (second as ConfirmOutcome.Taken).by.owner.assert().isEqualTo(other)
+            verify(exactly = 2) {
+                collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            }
+
+            // Sequential releases likewise always reach MongoDB rather than short-circuiting from process-local state.
+            store.release(scope, digest, owner, 2).assert().isTrue()
+            store.release(scope, digest, owner, 2).assert().isTrue()
+            verify(exactly = 2) { collection.updateOne(any<Bson>(), any<List<Document>>()) }
+        }
+
+    @Test
+    fun `cancelling the leader of a coalesced confirm does not cancel an active waiter`(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val joined = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 1)
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } answers {
+                val n = calls.incrementAndGet()
+                if (n == 1) {
+                    entered.countDown()
+                    proceed.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    throw CancellationException("leader cancelled on handover")
+                }
+                confirmedDoc
+            }
+        }
+        val store = MongoReservationStore(
+            mockClient(collection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        ).also { it.coalescer.onCoalesced = { joined.countDown() } }
+
+        val digest = scope.digestOf("k")
+        val waiterOutcome = coroutineScope {
+            val leader = async(Dispatchers.Default) { store.confirm(scope, digest, owner, 1) }
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val waiter = async(Dispatchers.Default) {
+                withContext(NonCancellable) { store.confirm(scope, digest, owner, 1) }
+            }
+            joined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            proceed.countDown()
+            runCatching { leader.await() }
+            waiter.await()
+        }
+        waiterOutcome.assert().isEqualTo(ConfirmOutcome.Confirmed)
+        calls.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `concurrent releases coalesce with only leader reporting true`(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val joined = CountDownLatch(1)
+        val releaseGate = CountDownLatch(1)
+        val collection: MongoCollection<Document> = mockk {
+            every { updateOne(any<Bson>(), any<List<Document>>()) } answers {
+                entered.countDown()
+                releaseGate.await(5, TimeUnit.SECONDS).assert().isTrue()
+                UpdateResult.acknowledged(1L, 1L, null)
+            }
+            every { deleteOne(any<Bson>()) } returns DeleteResult.acknowledged(1L)
+        }
+        val store = MongoReservationStore(
+            mockClient(collection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        ).also { it.coalescer.onCoalesced = { joined.countDown() } }
+
+        val digest = scope.digestOf("k")
+        val outcomes = coroutineScope {
+            val leader = async(Dispatchers.Default) { store.release(scope, digest, owner, 2) }
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val follower = async(Dispatchers.Default) { store.release(scope, digest, owner, 2) }
+            joined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            releaseGate.countDown()
+            awaitAll(leader, follower)
+        }
+        outcomes.assert().containsExactly(true, false)
+        verify(exactly = 1) { collection.updateOne(any<Bson>(), any<List<Document>>()) }
+    }
+
+    @Test
+    fun `cancelling the leader of a coalesced release does not cancel an active waiter`(): Unit = runBlocking {
+        val cancelEntered = CountDownLatch(1)
+        val cancelJoined = CountDownLatch(1)
+        val cancelProceed = CountDownLatch(1)
+        val releaseCalls = java.util.concurrent.atomic.AtomicInteger()
+        val cancelCollection: MongoCollection<Document> = mockk {
+            every { updateOne(any<Bson>(), any<List<Document>>()) } answers {
+                if (releaseCalls.incrementAndGet() == 1) {
+                    cancelEntered.countDown()
+                    cancelProceed.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    throw CancellationException("leader cancelled")
+                }
+                UpdateResult.acknowledged(1L, 1L, null)
+            }
+            every { deleteOne(any<Bson>()) } returns DeleteResult.acknowledged(1L)
+        }
+        val cancelStore = MongoReservationStore(
+            mockClient(cancelCollection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        ).also { it.coalescer.onCoalesced = { cancelJoined.countDown() } }
+
+        val digest = scope.digestOf("k")
+        val waiterReleased = coroutineScope {
+            val leader = async(Dispatchers.Default) { cancelStore.release(scope, digest, owner, 2) }
+            cancelEntered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val waiter = async(Dispatchers.Default) {
+                withContext(NonCancellable) { cancelStore.release(scope, digest, owner, 2) }
+            }
+            cancelJoined.await(5, TimeUnit.SECONDS).assert().isTrue()
+            cancelProceed.countDown()
+            runCatching { leader.await() }
+            waiter.await()
+        }
+        waiterReleased.assert().isTrue()
+        releaseCalls.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `contention retries invoke bounded jittered backoff between attempts`() {
+        val collection: MongoCollection<Document> = mockk {
+            every { findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>()) } returns null
+            val noHolder: FindIterable<Document> = mockk { every { first() } returns null }
+            every { find(any<Bson>()) } returns noHolder
+        }
+        val retries = CopyOnWriteArrayList<Int>()
+        val store = store(collection).also {
+            it.retryBackoff = { retry -> retries += retry }
+        }
+        assertThrownBy<IllegalStateException> {
+            runBlocking { store.reserve(scope, scope.digestOf("k"), owner, ATTEMPT, 30.seconds) }
+        }
+        retries.toList().assert().containsExactly(1, 2, 3, 4, 5, 6, 7)
+    }
+
+    @Test
+    fun `confirm retries with backoff across racing holders and throws after max attempts`() {
+        val expiredOther = document(other.id, expiresAt = NOW - 1L)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val collection: MongoCollection<Document> = mockk {
+            every { findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>()) } returns null
+            val findIterable: FindIterable<Document> = mockk {
+                every { first() } answers { if (reads.incrementAndGet() == 1) expiredOther else null }
+            }
+            every { find(any<Bson>()) } returns findIterable
+        }
+        val retries = CopyOnWriteArrayList<Int>()
+        val store = store(collection).also { it.retryBackoff = { retry -> retries += retry } }
+        val digest = scope.digestOf("k")
+
+        assertThrownBy<IllegalStateException> {
+            runBlocking { store.confirm(scope, digest, owner, 1) }
+        }.hasMessage("Confirming a key in $scope for $owner kept racing other writers.")
+            .hasMessageNotContaining(digest)
+        retries.toList().assert().containsExactly(1, 2, 3, 4, 5, 6, 7)
+    }
+
+    private fun mockClient(collection: MongoCollection<Document>): MongoClient {
+        every { collection.find() } returns mockk {
+            every { sort(any()) } returns mockk { every { first() } returns null }
+        }
+        val formats: MongoCollection<Document> = mockk {
+            val empty: FindIterable<Document> = mockk { every { first() } returns null }
+            every { find(any<Bson>()) } returns empty
+        }
+        val database: MongoDatabase = mockk(relaxed = true) {
+            every { withCodecRegistry(any()) } answers { self as MongoDatabase }
+            every { withWriteConcern(any()) } answers { self as MongoDatabase }
+            every { withReadPreference(any()) } answers { self as MongoDatabase }
+            every { withTimeout(any(), any()) } answers { self as MongoDatabase }
+            every { getCollection(any()) } returns collection
+            every { getCollection(MongoFormat.COLLECTION) } returns formats
+        }
+        return mockk {
+            every { getDatabase(DATABASE) } returns database
+        }
+    }
 
     private companion object {
         val ATTEMPT = ReservationAttempt.of("hold-1", "r-hold-1", 1)

@@ -39,6 +39,8 @@ import org.apache.kafka.clients.producer.MockProducer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.PartitionInfo
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.DisconnectException
+import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.header.internals.RecordHeader
 import org.apache.kafka.common.header.internals.RecordHeaders
@@ -567,6 +569,187 @@ class KafkaTransportUnitTest {
                 ) % 3,
             )
             assertThrows<IllegalStateException> { runBlocking { source.partitionOf("unknown", key) } }
+            source.close()
+        }
+
+    @Test
+    fun `a shared consumer should retry transient retriable errors in place without closing or re-seeking`(): Unit =
+        runBlocking {
+            val sought = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun seek(partition: TopicPartition, offset: Long) {
+                    sought.merge(partition.partition(), 1, Int::plus)
+                    super.seek(partition, offset)
+                }
+            }
+            val zero = TopicPartition(topic, 0)
+            mock.updateBeginningOffsets(mapOf(zero to 0L))
+            mock.updateEndOffsets(mapOf(zero to 1L))
+            var made = 0
+            val shared = SharedTopicConsumer(
+                topic,
+                {
+                    made++
+                    mock
+                },
+                pollTimeout = 1.milliseconds,
+                dispatcher = Dispatchers.IO,
+                maxRetriableFailures = 3,
+                retryBackoff = 1.milliseconds,
+                maxRetryBackoff = 2.milliseconds,
+            )
+            val reader = checkNotNull(shared.join(0, 0L))
+            eventually { mock.assignment() == setOf(zero) }
+            // Two transient retriable failures (below threshold 3) are retried in place on the same consumer.
+            mock.schedulePollTask { mock.setPollException(TimeoutException("transient broker timeout")) }
+            mock.schedulePollTask { mock.setPollException(DisconnectException("transient disconnect")) }
+            mock.schedulePollTask { mock.addRecord(record(0, "recovered")) }
+            val received = withTimeout(10.seconds) { reader.channel.receive() }
+            String(received.value).assert().isEqualTo("recovered")
+            made.assert().isEqualTo(1)
+            mock.closed().assert().isFalse()
+            sought.assert().isEqualTo(mapOf(0 to 1))
+            // Exceeding the consecutive retriable threshold tears down the session and fails the reader.
+            repeat(3) {
+                mock.schedulePollTask { mock.setPollException(TimeoutException("persistent outage")) }
+            }
+            val failure = withTimeout(10.seconds) {
+                runCatching { reader.channel.receive() }.exceptionOrNull()
+            }
+            failure.assert().isNotNull()
+            eventually { mock.closed() }
+            shared.close()
+        }
+
+    @Test
+    fun `leave and close should interrupt a retriable backoff wait promptly`(): Unit = runBlocking {
+        // Test 1: last reader leaving interrupts a 10s backoff well under 1s.
+        val leavingMock = consumerWith(0, 0, 0)
+        val pollFailedForLeave = CountDownLatch(1)
+        leavingMock.schedulePollTask {
+            pollFailedForLeave.countDown()
+            leavingMock.setPollException(TimeoutException("transient timeout"))
+        }
+        val leavingShared = SharedTopicConsumer(
+            topic,
+            { leavingMock },
+            pollTimeout = 1.milliseconds,
+            dispatcher = Dispatchers.IO,
+            maxRetriableFailures = 5,
+            retryBackoff = 10.seconds,
+            maxRetryBackoff = 10.seconds,
+        )
+        val reader = checkNotNull(leavingShared.join(0, 0L))
+        withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForLeave.await() } }
+        eventually { leavingShared.isBackingOff() }
+        withTimeout(1.seconds) { leavingShared.leave(reader) }
+        leavingMock.closed().assert().isTrue()
+        leavingShared.close()
+
+        // Test 2: close() interrupts a 10s backoff well under 1s.
+        val closingMock = consumerWith(0, 0, 0)
+        val pollFailedForClose = CountDownLatch(1)
+        closingMock.schedulePollTask {
+            pollFailedForClose.countDown()
+            closingMock.setPollException(TimeoutException("transient timeout"))
+        }
+        val closingShared = SharedTopicConsumer(
+            topic,
+            { closingMock },
+            pollTimeout = 1.milliseconds,
+            dispatcher = Dispatchers.IO,
+            maxRetriableFailures = 5,
+            retryBackoff = 10.seconds,
+            maxRetryBackoff = 10.seconds,
+        )
+        checkNotNull(closingShared.join(0, 0L))
+        withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { pollFailedForClose.await() } }
+        eventually { closingShared.isBackingOff() }
+        withTimeout(1.seconds) { runInterruptible(Dispatchers.IO) { closingShared.close() } }
+        closingMock.closed().assert().isTrue()
+    }
+
+    @Test
+    fun `concurrent offsets lookups on the metadata consumer should coalesce into a batched assign and lookup`(): Unit =
+        runBlocking {
+            val gate = CountDownLatch(1)
+            val firstStarted = CountDownLatch(1)
+            val assignCalls = java.util.concurrent.atomic.AtomicInteger()
+            val maxBatchSize = java.util.concurrent.atomic.AtomicInteger()
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun assign(partitions: Collection<TopicPartition>) {
+                    assignCalls.incrementAndGet()
+                    maxBatchSize.accumulateAndGet(partitions.size, ::maxOf)
+                    super.assign(partitions)
+                    if (assignCalls.get() == 1) {
+                        firstStarted.countDown()
+                        gate.await()
+                    }
+                }
+            }
+            val partitions = (0 until 8).map { TopicPartition(topic, it) }
+            mock.updateBeginningOffsets(partitions.associateWith { it.partition().toLong() })
+            mock.updateEndOffsets(partitions.associateWith { it.partition().toLong() + 10L })
+            val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
+            // First call holds the metadata consumer while 7 more calls queue concurrently behind it.
+            val first = async(Dispatchers.Default) { source.offsets(topic, 0) }
+            withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { firstStarted.await() } }
+            val rest = (1 until 8).map { partition -> async(Dispatchers.Default) { source.offsets(topic, partition) } }
+            eventually { source.pendingOffsetRequests() == 7 }
+            gate.countDown()
+            val results = listOf(first.await()) + rest.map { it.await() }
+            results.forEachIndexed { index, offsets ->
+                offsets.assert().isEqualTo(PartitionOffsets.of(index.toLong(), index.toLong() + 10L))
+            }
+            // All 8 calls should have completed in far fewer than 8 assign RPCs, with a multi-partition batch.
+            assignCalls.get().assert().isLessThanOrEqualTo(3)
+            maxBatchSize.get().assert().isGreaterThan(1)
+            source.close()
+        }
+
+    @Test
+    fun `multi-topic offsets batch should isolate a failing topic from concurrent healthy topics`(): Unit =
+        runBlocking {
+            val healthy = "wow.healthy.events"
+            val broken = "wow.broken.events"
+            val gate = CountDownLatch(1)
+            val holderEntered = CountDownLatch(1)
+            val holdFirst = java.util.concurrent.atomic.AtomicBoolean(true)
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun assign(partitions: Collection<TopicPartition>) {
+                    super.assign(partitions)
+                    if (holdFirst.compareAndSet(true, false)) {
+                        holderEntered.countDown()
+                        gate.await()
+                    }
+                }
+
+                override fun beginningOffsets(partitions: Collection<TopicPartition>): MutableMap<TopicPartition, Long> {
+                    if (partitions.any { it.topic() == broken }) {
+                        throw org.apache.kafka.common.errors.TopicAuthorizationException("denied: $broken")
+                    }
+                    return super.beginningOffsets(partitions)
+                }
+            }
+            val p0 = TopicPartition(healthy, 0)
+            val p1 = TopicPartition(healthy, 1)
+            mock.updateBeginningOffsets(mapOf(p0 to 2L, p1 to 5L))
+            mock.updateEndOffsets(mapOf(p0 to 20L, p1 to 50L))
+            val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
+
+            // Hold metadata on p0 while both broken(0) and healthy(1) queue into the same multi-topic batch.
+            val holder = async(Dispatchers.Default) { source.offsets(healthy, 0) }
+            withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { holderEntered.await() } }
+            val failing = async(Dispatchers.Default) { runCatching { source.offsets(broken, 0) } }
+            val peerHealthy = async(Dispatchers.Default) { source.offsets(healthy, 1) }
+            eventually { source.pendingOffsetRequests() == 2 }
+            gate.countDown()
+
+            holder.await().assert().isEqualTo(PartitionOffsets.of(2L, 20L))
+            peerHealthy.await().assert().isEqualTo(PartitionOffsets.of(5L, 50L))
+            val thrown = failing.await().exceptionOrNull()
+            thrown.assert().isInstanceOf(me.ahoo.wow.spi.transport.TransportUnavailableException::class.java)
+            thrown?.message.assert().contains("TopicAuthorizationException", broken)
             source.close()
         }
 }
