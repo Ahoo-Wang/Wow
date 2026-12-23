@@ -120,7 +120,7 @@ class DatasetUnnestAndRollupTest {
             add(SourceColumn("card_last4", "String"))
             if (governed) {
                 add(SourceColumn("access", "String"))
-                add(SourceColumn("access_region", "String"))
+                add(SourceColumn("access_region", "Nullable(String)"))
             }
         }
         val sensitive = listOf(FieldSensitivity("card_last4", SensitivityLevel.DISPLAY, keepSuffix = 4))
@@ -243,8 +243,8 @@ class DatasetUnnestAndRollupTest {
             .assert().contains("JSON")
     }
 
-    @Test
-    fun `rollups compile pre-aggregated subquery with groupBy, metrics, filters and governed access isolation`() {
+    /** The orders, each with what its paid payments come to: a rollup over a source an access policy governs. */
+    private fun orderPayments(): DatasetCompilation.Compiled {
         val sources = mapOf(orderId to orderSource(), paymentId to paymentSource(governed = true))
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("o", orderId)),
@@ -283,20 +283,41 @@ class DatasetUnnestAndRollupTest {
             ),
             identity = "order_id",
         )
-        val compiled = DatasetCompiler.compile(definition, sources, "shop", "order_payments", 1)
-            as DatasetCompilation.Compiled
+        return DatasetCompiler.compile(definition, sources, "shop", "order_payments", 1) as DatasetCompilation.Compiled
+    }
+
+    @Test
+    fun `rollups compile pre-aggregated subquery with groupBy, metrics, filters and governed access isolation`() {
+        val compiled = orderPayments()
         val sql = compiled.artifact.select
         sql.assert().contains("sum(`pay`.`paid_amount`) AS `paid_total`")
         sql.assert().contains("count() AS `payment_count`")
         sql.assert().contains("WHERE ((`pay`.`status` = 'PAID'))")
-        sql.assert().contains("GROUP BY `pay`.`tenant_id`, `pay`.`order_id`, `pay`.`access`, `pay`.`access_region`")
-        sql.assert().contains("`pay`.`access` AS `__access_pay__raw`")
-        sql.assert().contains("`pay`.`access_region` AS `__access_pay_region`")
+        // The declared keys alone: another access record under them is no row of its own, which the join would repeat.
+        sql.assert().contains("GROUP BY `pay`.`tenant_id`, `pay`.`order_id`) AS `pay` ON ")
+        sql.assert().contains(
+            "CAST(groupUniqArray(tuple(`pay`.`access`, `pay`.`access_region`)), " +
+                "'Array(Tuple(`access` String, `access_region` Nullable(String)))') AS `__access_pay__records`",
+        )
+        sql.assert().contains("    `pay`.`__access_pay__records` AS `__access_pay__records`\nFROM ")
         compiled.artifact.sources.assert().containsExactlyInAnyOrder(orderId, paymentId)
         val accessSource = compiled.artifact.accessSources.single()
         accessSource.alias.assert().isEqualTo("pay")
         accessSource.accessMode.assert().isEqualTo(JoinAccessMode.MASK_COLUMNS)
+        accessSource.accessColumnPrefix.assert().isEqualTo("__access_pay_")
+        accessSource.rawAccessColumn.assert().isEqualTo("__access_pay__raw")
         accessSource.dependentColumns.assert().containsExactly("paid_total", "payment_count")
+    }
+
+    @Test
+    fun `a version whose view gave a row to each access record under a key is served no more once it is recompiled`() {
+        val compiled = orderPayments()
+        val declared = "GROUP BY `pay`.`tenant_id`, `pay`.`order_id`"
+        val former = compiled.artifact.copy(
+            ddl = compiled.artifact.ddl.replace("$declared)", "$declared, `pay`.`access`, `pay`.`access_region`)"),
+        )
+        DatasetExposure.exposed(compiled.artifact, compiled).assert().isFalse()
+        DatasetExposure.exposed(former, compiled).assert().isTrue()
     }
 
     @Test

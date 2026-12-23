@@ -26,7 +26,6 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.sendable
 import me.ahoo.wow.api.client.targetTenantOf
 import me.ahoo.wow.api.client.typeOf
-import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -123,21 +122,15 @@ class InProcessCommandClient @InternalWowApi constructor(
             statusOf: (code: String, context: String?) -> Int? = { _, _ -> null },
         ): WowProblemException {
             check(result.status != CommandResult.Status.SUCCEEDED) { "A result that did not succeed has an error." }
-            if (result.status == CommandResult.Status.UNKNOWN) {
-                return WowProblemException(
-                    FrameworkCodes.COMMAND_FAILED,
-                    NEWER_PEER_STATUS,
-                    RetryAdvice.NONE,
-                    null,
-                    "${result.ref} was answered with a status this node does not know: a peer is newer than " +
-                        "this node, so upgrade it.",
-                    result,
-                )
+            val message = if (result.status == CommandResult.Status.UNKNOWN) {
+                "${result.ref} was answered with a status this node does not know, so whether the command committed " +
+                    "is unknown: a peer is newer than this node, so upgrade it."
+            } else {
+                val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
+                "${result.ref} did not take the command: ${error.code} ${error.message}"
             }
-            val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
-            val message = "${result.ref} did not take the command: ${error.code} ${error.message}"
             val problem = problemOf(result, message)
-            val status = statusOf(error.code, result.ref.type.context) ?: return problem
+            val status = statusOf(problem.code, result.ref.type.context) ?: return problem
             if (status == problem.status) return problem
             return WowProblemException(
                 problem.code,
@@ -159,8 +152,5 @@ class InProcessCommandClient @InternalWowApi constructor(
             val code = checkNotNull(result.error) { "A result that did not succeed has an error." }.code
             return FrameworkErrors.problemOf(code, message, result, cause)
         }
-
-        /** The status of a result whose status this node does not know: a bad gateway, as the HTTP client answers. */
-        private const val NEWER_PEER_STATUS = 502
     }
 }

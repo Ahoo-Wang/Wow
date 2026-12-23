@@ -18,6 +18,10 @@
       "quantity" : 2
     }
   },
+  "commit_mark" : {
+    "key" : "commit:3",
+    "encoded_utf8" : "{\"ref\":\"shop.order/a%2Fb/c\",\"version\":9,\"commitTime\":1766400000000,\"commandId\":\"cmd-1\"}"
+  },
   "state_views_manifest" : {
     "resource" : "META-INF/wow/state-views.txt",
     "mark" : "#format 1",
