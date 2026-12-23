@@ -14,11 +14,22 @@
 /**
  * A listing that misses an upstream (#10374) says so to the program and to
  * the reader, all the way from the BFF's answer: what is held of it stays,
- * its names reach the screen, and nothing of it is "not found".
+ * the pages over the listing name it, and what shows its data, a panel, a
+ * view on its own or a widget, does not say that it is gone. Not held here:
+ * the view a press on a panel opens (#10821), and a widget that finds the
+ * name with another upstream (#10822).
  */
 
 import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type DashboardPanel,
@@ -35,6 +46,7 @@ import {
 import { QuickTable } from '../src/ui/embed.js';
 import {
   createWowViewApp,
+  DashboardWorkbench,
   DatasetPlaza,
   DatasetWorkbench,
   EmbeddedDashboard,
@@ -241,48 +253,59 @@ const counted = analysisConfig({
 const saved = savedInstance({ id: 'saved', definitionId: ID, config: counted });
 
 describe('a dashboard over a dataset of an upstream the listing misses', () => {
-  it.each([
+  const shown: readonly [string, Partial<DashboardPanel>][] = [
     [
       'an analysis the board owns',
       { owned: { definitionId: ID, config: counted } },
     ],
     ['a view the dataset declares', { instanceId: `system:${ID}:detail` }],
     ['a saved view', { instanceId: 'saved' }],
-  ])(
+  ];
+
+  /** A board of one panel, over a listing that misses the panel's upstream. */
+  async function boardOf(shows: Partial<DashboardPanel>) {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    const board = savedInstance({
+      id: 'board',
+      definitionId: 'overview',
+      config: dashboardConfig({
+        panels: [
+          {
+            id: 'orders',
+            kind: 'view',
+            bindings: [],
+            layout: { x: 0, y: 0, w: 12, h: 4 },
+            ...shows,
+          } as DashboardPanel,
+        ],
+      }),
+    });
+    const app = createWowViewApp({
+      fetcher: bff.fetcher,
+      datasets: true,
+      resources: [{ definition: overviewDefinition() }],
+      store: { kind: 'ephemeral', seed: [board, saved] },
+    });
+    await app.ready();
+    return { app, bff };
+  }
+
+  const out = () =>
+    document.querySelector<HTMLElement>('[data-slot="panel-unavailable"]');
+  const saysWhatBringsItBack = () =>
+    waitFor(() =>
+      expect(out()?.textContent).toMatch(
+        /reads is not served here now\.This panel runs again once that data is served and the datasets are read again, as reloading the page does\./,
+      ),
+    );
+
+  it.each(shown)(
     'does not say that %s is gone, and runs it once listed',
     async (_what, shows) => {
-      const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
-      bff.down.add('ordering');
-      const board = savedInstance({
-        id: 'board',
-        definitionId: 'overview',
-        config: dashboardConfig({
-          panels: [
-            {
-              id: 'orders',
-              kind: 'view',
-              bindings: [],
-              layout: { x: 0, y: 0, w: 12, h: 4 },
-              ...shows,
-            } as DashboardPanel,
-          ],
-        }),
-      });
-      const app = createWowViewApp({
-        fetcher: bff.fetcher,
-        datasets: true,
-        resources: [{ definition: overviewDefinition() }],
-        store: { kind: 'ephemeral', seed: [board, saved] },
-      });
-      await app.ready();
+      const { app, bff } = await boardOf(shows);
       render(<EmbeddedDashboard engine={app.engine} instanceId="board" />);
-      const out = () =>
-        document.querySelector('[data-slot="panel-unavailable"]');
-      await waitFor(() =>
-        expect(out()?.textContent).toMatch(
-          /reads is not served here now\.This panel runs again once that data is served\./,
-        ),
-      );
+      await saysWhatBringsItBack();
 
       bff.down.clear();
       await act(() => app.refreshDatasets());
@@ -290,6 +313,30 @@ describe('a dashboard over a dataset of an upstream the listing misses', () => {
       await waitFor(() =>
         expect(bff.requests).toContain(`POST ${at('ordering')}`),
       );
+    },
+  );
+
+  it.each(shown)(
+    'does not tell whoever builds the board to take out %s',
+    async (_what, shows) => {
+      const { app } = await boardOf(shows);
+      render(
+        <DashboardWorkbench
+          engine={app.engine}
+          definitionId="overview"
+          instanceId="board"
+        />,
+      );
+      await saysWhatBringsItBack();
+
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      expect(
+        await within(out()!).findByRole('button', {
+          name: 'Remove from dashboard',
+        }),
+      ).toBeTruthy();
+      await saysWhatBringsItBack();
     },
   );
 });

@@ -200,7 +200,7 @@ export const dashboardMessages = {
   'label.panel.way-out.dashboard':
     'This panel runs again once the dashboard is fixed.',
   'label.panel.way-out.unserved':
-    'This panel runs again once that data is served. If it stays away, ask whoever maintains this dashboard.',
+    'This panel runs again once that data is served and the datasets are read again, as reloading the page does. If it stays away, ask whoever maintains this dashboard.',
   'label.panel.way-out.retry':
     'Try again. If it keeps failing, ask whoever maintains this dashboard.',
   'label.panel.retry': 'Try again',

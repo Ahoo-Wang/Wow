@@ -154,7 +154,7 @@ export const dashboardZhCN = {
     '请视图的所有者打开它修正，或者请这个仪表盘的维护者替换这个面板。',
   'label.panel.way-out.dashboard': '仪表盘修正之后，这个面板会重新运行。',
   'label.panel.way-out.unserved':
-    '那份数据重新提供之后，这个面板会重新运行；一直没有的话，请联系这个仪表盘的维护者。',
+    '那份数据重新提供、数据集也重新读取之后（刷新页面就会重新读取），这个面板会重新运行；一直没有的话，请联系这个仪表盘的维护者。',
   'label.panel.way-out.retry':
     '请重新加载；一直打不开的话，请联系这个仪表盘的维护者。',
   'label.panel.retry': '重新加载',
