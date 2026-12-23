@@ -14,15 +14,34 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeRequest
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeResponse
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeRequest
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
+import co.elastic.clients.elasticsearch.core.search.Hit
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.count
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.Projection
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
 import me.ahoo.wow.elasticsearch.query.aggregation.epochFactors
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import kotlin.math.min
 
-/** The pagers refuse a batch or a keep-alive no search can run with. */
+/** The pagers refuse a batch or a keep-alive no search can run with, and a list's pages fit the client's buffer. */
 class ElasticsearchPagersTest {
     private val client = mockk<ElasticsearchAsyncClient>()
 
@@ -36,6 +55,66 @@ class ElasticsearchPagersTest {
         assertThrownBy<IllegalArgumentException> { ElasticsearchAggregationPager(client, "index", batchSize = 0) }
         assertThrownBy<IllegalArgumentException> {
             ElasticsearchAggregationPager(client, "index", keepAlive = Duration.ZERO)
+        }
+    }
+
+    @Test
+    fun `a list asks for whole documents in smaller pages than for documents without their payload`() {
+        val status = Projection(include = listOf(QueryField("state.status")))
+        listOf(Projection(), status, Projection(exclude = listOf(QueryField("tenantId")))).forEach { whole ->
+            sizes(whole, limit = null, stored = 1_200).assert().describedAs("$whole").containsExactly(500, 500, 500)
+            sizes(whole, limit = 501, stored = 1_200).assert().describedAs("$whole").containsExactly(500, 1)
+            sizes(whole, limit = 500, stored = 1_200).assert().describedAs("$whole").containsExactly(500)
+        }
+        listOf(
+            Projection(include = listOf(QueryField("tenantId"))),
+            Projection(exclude = listOf(QueryField("state"))),
+        ).forEach { slim ->
+            sizes(slim, limit = null, stored = 1_200).assert().describedAs("$slim").containsExactly(10_000)
+            sizes(slim, limit = 10_000, stored = 1_200).assert().describedAs("$slim").containsExactly(10_000)
+        }
+    }
+
+    /** The size of each search a list of [projection] and [limit] sends over [stored] matches, all of which it reads. */
+    private fun sizes(projection: Projection, limit: Int?, stored: Int): List<Int?> = runBlocking {
+        val requests = mutableListOf<SearchRequest>()
+        val client = mockk<ElasticsearchAsyncClient> {
+            every { openPointInTime(any<OpenPointInTimeRequest>()) } returns CompletableFuture.completedFuture(
+                OpenPointInTimeResponse.of { it.id("pit").shards { s -> s.total(1).successful(1).failed(0) } },
+            )
+            every { closePointInTime(any<ClosePointInTimeRequest>()) } returns CompletableFuture.completedFuture(
+                ClosePointInTimeResponse.of { it.succeeded(true).numFreed(1) },
+            )
+            every { search(any<SearchRequest>(), ObjectNode::class.java) } answers {
+                val request = firstArg<SearchRequest>()
+                val left = stored - requests.sumOf { checkNotNull(it.size()) }
+                requests += request
+                CompletableFuture.completedFuture(page(min(checkNotNull(request.size()), left)))
+            }
+        }
+        val documents = object : ElasticsearchQueryDocuments {
+            override val tieBreakers = listOf("aggregate_id")
+            override val payload = "state"
+            override fun record(source: ObjectNode): ObjectNode = source
+        }
+        val schema = nativeSchema(
+            fields = listOf("tenantId", "state", "state.status").associate { path ->
+                QueryField(path) to nativeBindings(QueryField(path))
+            },
+        )
+        val query = QueryAdmission.Trusted.list(ListQuery(projection = projection, limit = limit), schema)
+        ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            .stream(query).count().assert().isEqualTo(min(limit ?: stored, stored))
+        requests.map { it.size() }
+    }
+
+    private fun page(hits: Int): SearchResponse<ObjectNode> {
+        val source = WowJson.mapper.createObjectNode()
+        val hit = Hit.of<ObjectNode> { it.index("index").source(source).sort { sort -> sort.longValue(1) } }
+        return SearchResponse.of { response ->
+            response.took(0).timedOut(false)
+                .shards { it.total(1).successful(1).failed(0) }
+                .hits { it.hits(List(hits) { hit }) }
         }
     }
 

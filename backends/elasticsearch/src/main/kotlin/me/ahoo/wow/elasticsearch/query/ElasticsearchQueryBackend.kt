@@ -82,7 +82,7 @@ internal class ElasticsearchQueryBackend(
     private val client: ElasticsearchAsyncClient,
     private val indexName: String,
     private val documents: ElasticsearchQueryDocuments,
-    private val batchSize: Int = DEFAULT_SEARCH_BATCH_SIZE,
+    batchSize: Int = DEFAULT_SEARCH_BATCH_SIZE,
     keepAlive: Duration = DEFAULT_PIT_KEEP_ALIVE,
     /**
      * Called before each query, and not awaited: the index's mappings have a rewrite it owes looked at, apart from the
@@ -103,11 +103,12 @@ internal class ElasticsearchQueryBackend(
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
         val listQuery = query.query
         val limit = listQuery.limit
-        if (limit == null || limit > batchSize) {
+        val sourceFilter = ElasticsearchProjectionCompiler.compile(listQuery.projection, documents.payload, query)
+        if (limit == null || limit > queryPager.pageSize(sourceFilter)) {
             queryPager.search(
                 limit = limit,
                 query = ElasticsearchFilterCompiler.compile(listQuery.filter, query),
-                sourceFilter = ElasticsearchProjectionCompiler.compile(listQuery.projection, documents.payload, query),
+                sourceFilter = sourceFilter,
                 sort = totalSort(query) + SHARD_DOC_SORT,
                 timeout = query.timeout,
             ).collect { emit(it.record(query)) }

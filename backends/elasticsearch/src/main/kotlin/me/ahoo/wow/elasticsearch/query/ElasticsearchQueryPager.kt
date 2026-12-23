@@ -26,10 +26,17 @@ import java.time.Duration
 import kotlin.math.min
 
 internal const val DEFAULT_SEARCH_BATCH_SIZE = 10_000
+
+/**
+ * The most whole documents one search of a list asks for. The client holds an answer in memory and refuses one above
+ * 100 MiB: so many documents pass that at 200 KB each, [DEFAULT_SEARCH_BATCH_SIZE] at 10 KB.
+ */
+internal const val WHOLE_DOCUMENT_BATCH_SIZE = 500
+
 internal val DEFAULT_PIT_KEEP_ALIVE: Duration = Duration.ofMinutes(1)
 
 /**
- * Streams the hits of a search past one page: pages of [batchSize] over a point in time, each after the last hit's
+ * Streams the hits of a search past one page: pages of [pageSize] over a point in time, each after the last hit's
  * sort values (`search_after`), until [search]'s limit or the last hit.
  */
 internal class ElasticsearchQueryPager(
@@ -47,6 +54,10 @@ internal class ElasticsearchQueryPager(
         require(keepAlive.toMillis() > 0) { "keepAlive must be greater than or equal to 1ms." }
     }
 
+    /** The most hits one search asks for: fewer without a [sourceFilter], where each holds its whole document. */
+    fun pageSize(sourceFilter: SourceFilter?): Int =
+        if (sourceFilter == null) min(batchSize, WHOLE_DOCUMENT_BATCH_SIZE) else batchSize
+
     fun search(
         limit: Int?,
         query: Query,
@@ -56,11 +67,12 @@ internal class ElasticsearchQueryPager(
     ): Flow<Hit<ObjectNode>> {
         require(limit == null || limit >= 1) { "limit must be at least 1." }
         require(sort.isNotEmpty()) { "sort must not be empty when using search_after." }
+        val maxPageSize = pageSize(sourceFilter)
         return pointInTime.use(timeout) { pit ->
             var fetched = 0L
             var searchAfter: List<FieldValue> = emptyList()
             while (true) {
-                val pageSize = if (limit == null) batchSize else min(batchSize.toLong(), limit - fetched).toInt()
+                val pageSize = if (limit == null) maxPageSize else min(maxPageSize.toLong(), limit - fetched).toInt()
                 val request = SearchRequest.of {
                     it.query(query)
                         .size(pageSize)
