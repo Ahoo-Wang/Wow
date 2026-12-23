@@ -111,7 +111,9 @@ internal class CompensationPlan(
         if (!keepsNul) execution.holdingNul()?.let { return ParkedTarget.Unresolved(it) }
         val target = aggregates.getValue(execution.aggregate).target
         val ref = execution.held { target.ref(execution.aggregateId.tenantId, execution.aggregateId.id) }
-        return ParkedTarget.Parked(execution.parkedAs(SubscriptionId(target.context, subscription), ref, partitionOf(ref)))
+        return ParkedTarget.Parked(
+            execution.parkedAs(SubscriptionId(target.context, subscription), ref, partitionOf(ref))
+        )
     }
 
     /**
