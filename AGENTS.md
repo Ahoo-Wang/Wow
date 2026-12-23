@@ -83,7 +83,7 @@ This is the only such list. What is not on it, you decide.
 - A release candidate or a stable release
 - Until 10.0.0 every stored format keeps the number 1 and changes in place, and what a release candidate stored is not carried over. From 10.0.0 on, also ask for: the published API, the configuration keys, and how a published event is written
 
-Ask with the issue form "Ask the owner". It needs all five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link; the pull request follows the answer. Trying things out and measuring need none.
+Ask with the issue form "Ask the owner". It needs five: impact (a number measured in real services), cost, gain, way out, and which earlier decision it changes; add your recommendation. Give the owner the link; the pull request follows the answer. Trying things out and measuring need none.
 
 ## Build and test
 
