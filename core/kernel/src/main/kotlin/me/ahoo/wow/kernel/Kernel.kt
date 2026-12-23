@@ -80,9 +80,9 @@ import kotlin.coroutines.CoroutineContext
  * [reservations] backs [DecideScope.reserve] and [DecideScope.release]; a pending reservation lives for
  * [KernelOptions.reservationTtl] unless the append confirms it first. Each attempt reserves by a hold of its own, so an attempt
  * surely not appended abandons only its own hold. The keys an attempt reserved, held already or not, and those it
- * released, go into the appended entry's transport, so the `reservation` subscription confirms and releases
- * them even when the after-append actions never run. A rejection that commits events gives its keys up as one
- * that writes nothing does: its entry carries none of them.
+ * released go into the appended entry's transport, so the `reservation` subscription confirms and releases them even
+ * when the after-append actions never run; one it reserved, then released again is in neither, its hold abandoned. A
+ * rejection that commits events gives its keys up as one that writes nothing does: its entry carries none of them.
  *
  * Every stream carries the aggregate's scope after it: the creating command's scope, carried forward by every
  * later command and changed only by the lifecycle commands transferring the owner or the space (see [Preparation.metadataAfter]).

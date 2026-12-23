@@ -302,6 +302,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
 	public final fun a renewal for the owner by an attempt it does not hold keeps its holds and adds that one ()V
 	public final fun a renewal for the owner keeps every hold, the committed attempt's renewed ()V
 	public final fun a takeover misses a reservation that changed back to the same owner and expiry ()V
+	public final fun an abandon puts the expiry back to the latest of the holds left ()V
 	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/reservation/ReservationStore;
 	protected final fun getClock ()Lme/ahoo/wow/tck/MutableClock;
 	public final fun the later attempt's own fact, or any version, gives its hold up ()V

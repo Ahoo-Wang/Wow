@@ -34,11 +34,11 @@ private suspend fun take(name: String, scope: DecideScope) {
 2. When the decision's events are appended, the reservation is **confirmed**, unless the decision is a rejection.
 3. When they are surely not appended (the decision rejects, the version conflicts and the command is decided again, or deciding fails), this attempt **gives its reservation up**. A process that dies first leaves it to expire.
 
-An expired reservation does not free the key by itself. The attempt behind it may have committed and died before confirming, or its append may have been answered unknown. So another aggregate that asks for the key first looks that attempt's request up in the log. If it committed with the key, the key is confirmed for it and refused to the asker. Only an attempt that did not commit lets the key go.
+An expired reservation does not free the key by itself. The attempt behind it may have committed and died before confirming, or its append may have been answered unknown. So another aggregate that asks for the key first looks that attempt's request up in the log. If it committed with the key, the key is confirmed for it and refused to the asker. Only an attempt that did not commit, or committed without the key because its decision [released it again](#release-a-key), lets the key go.
 
 An attempt can still be in flight when its reservation is taken over: alive past the reservation's 30-second time to live, its append stalled. So before the other aggregate takes the key, it voids the attempt's request in the log. The stalled append then meets the void and commits nothing, and its command is answered `wow.command.request-voided` (409). A retry under the same request id gets the same answer: send the command again under a new request id. A retry is never voided by its own earlier attempt, though: a creation retried after that attempt crashed may take the key over from it, since one request commits once whatever ids its attempts were given. A void is never removed, and no read or query of Wow sees it ([PostgreSQL](../operate/postgresql), [MongoDB](../operate/mongodb)).
 
-A key the aggregate already holds stays held whatever an attempt does, so deciding a command again never loses it. A decision that reserves a key the aggregate already holds confirms it again for its own commit, so that the release of an earlier rename, applied late, never frees it: that costs one write to the reservation store when the command commits, so a domain that reserves on every update pays it on every command. Reserve a key when the value changes.
+A key the aggregate already holds stays held whatever an attempt does, so deciding a command again never loses it. A decision that reserves a key the aggregate already holds, and does not release it after, confirms it again for its own commit, so that the release of an earlier rename, applied late, never frees it: that costs one write to the reservation store when the command commits, so a domain that reserves on every update pays it on every command. Reserve a key when the value changes.
 
 ## Release a key
 
@@ -57,6 +57,11 @@ suspend fun onCommand(command: RenameBrand, scope: DecideScope): BrandRenamed? {
     return BrandRenamed(command.name.trim())
 }
 ```
+
+The two may be one key: here a new spelling of the same name. The brand compares them, but nothing is lost where a decision does not. When one decision both reserves and releases a key:
+
+- a key the aggregate held before the decision stays held, whichever of the two is called first;
+- a key the decision itself reserved first, and released after, is given up, as if it had never been reserved. A decision that takes several keys and finds the last one taken can so release the others and still commit an event.
 
 ## A deleted aggregate and its keys {#a-deleted-aggregate-and-its-keys}
 

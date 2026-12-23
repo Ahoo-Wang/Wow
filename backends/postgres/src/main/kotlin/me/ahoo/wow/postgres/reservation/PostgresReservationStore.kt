@@ -52,8 +52,8 @@ import kotlin.time.Duration
  * A reserve, a take-over, a confirm and a release are each one autocommitted statement: a reserve is an upsert whose
  * conflict condition admits only the key's owner, and which reads the holder when it is another; a take-over replaces
  * only the expired reservation it names; a confirm is an upsert whose condition admits the key's owner or an expired
- * pending reservation. An abandon removes its hold and
- * frees a reservation left without holds in one short transaction, the row locked by the first statement. Expiry is
+ * pending reservation. An abandon removes its hold, putting a pending reservation's expiry back to that of the holds
+ * left, and frees one left without holds in one short transaction, the row locked by the first statement. Expiry is
  * judged by [clock], not by the database's clock, so it behaves the same in memory and here.
  *
  * JDBC calls run on [dispatcher], virtual threads by default (JDK 21).
@@ -173,7 +173,8 @@ class PostgresReservationStore(
                 // The holds left and whether the reservation is pending; null when it had no hold of the attempt.
                 val left = bound.prepareStatement(tables.abandon).use { abandon ->
                     abandon.setString(1, attempt.id)
-                    val index = abandon.setOwner(abandon.setKey(2, scope, key), owner)
+                    abandon.setString(2, attempt.id)
+                    val index = abandon.setOwner(abandon.setKey(3, scope, key), owner)
                     abandon.setString(index, attempt.id)
                     abandon.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getBoolean(2) else null }
                 }

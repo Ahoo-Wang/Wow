@@ -36,8 +36,8 @@ import kotlin.time.Duration
  * Several attempts of one owner may reserve one key at once (a handover, a forward that timed out, a later command
  * that reserves the key again): a reservation records each attempt that reserved it, its **holds**
  * ([ReservationHold]), each with the version its stream commits at and its own expiry, and an attempt whose events are
- * surely not appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a
- * confirmed key is never freed by an abandon.
+ * surely not appended, or that releases the key again in the decision that reserved it, [abandon]s only its own hold.
+ * The key stays reserved while another attempt still holds it, and a confirmed key is never freed by an abandon.
  *
  * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
  * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
@@ -111,9 +111,11 @@ interface ReservationStore {
     ): Reservation?
 
     /**
-     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended. Removes its hold from
-     * [owner]'s reservation, pending or confirmed, and frees a pending one once no hold is left. A confirmed reservation
-     * stays confirmed; another owner's, or one without the attempt's hold, is left as it is.
+     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended, or whose decision
+     * released the key again after reserving it. Removes its hold from [owner]'s reservation, pending or confirmed,
+     * and frees a pending one once no hold is left; with holds left, it expires when the latest of them does, whatever
+     * the attempt given up had extended it to, both in one atomic step. A confirmed reservation stays confirmed;
+     * another owner's, or one without the attempt's hold, is left as it is.
      *
      * @return true when the attempt's hold was removed.
      */
@@ -220,10 +222,10 @@ class ReservationScope @InternalWowApi constructor(
 
 /**
  * [owner]'s reservation of [key] in [scope]. A pending reservation expires at [expiresAt] (epoch milliseconds), the
- * latest expiry its holds were given, and is held by the attempts in [holds]; a confirmed one has no expiry, [version]
- * is the version of the owner's fact that last confirmed it ([ReservationStore.UNVERSIONED] for a pending one), and
- * its [holds] are those of the owner's attempts that reserved the key while it held it confirmed. Its owner is
- * an aggregate of the scope's type.
+ * latest expiry its holds were given but for those abandoned, and is held by the attempts in [holds]; a confirmed one
+ * has no expiry, [version] is the version of the owner's fact that last confirmed it ([ReservationStore.UNVERSIONED]
+ * for a pending one), and its [holds] are those of the owner's attempts that reserved the key while it held it
+ * confirmed. Its owner is an aggregate of the scope's type.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
