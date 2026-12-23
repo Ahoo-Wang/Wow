@@ -265,6 +265,14 @@ wow:
 
 Each store runs on the `DataSource` bean it names, and two log stores may not share one database. An aggregate type placed on another store keeps its log, its subscriptions' checkpoints, its failure ledger, its timers and its reservations there; the leases stay on the default log store.
 
+**One aggregate type's log stays in one database.** A log is placed whole: Wow does not spread the partitions of one type over several PostgreSQL databases. When [one database is not enough](./performance#scaleout-ceiling):
+
+- place other aggregate types on databases of other servers, since the databases of one PostgreSQL server share its CPU and its WAL;
+- give a type that still fills its server a faster one;
+- place a type that needs more than one server on a sharded MongoDB cluster, which spreads its log [by partition](./mongodb#sharded-clusters).
+
+Choose a type's store before its first commit. Wow has no tool that moves a 10.x log to another store ([#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) asks for one), so a type that already has a log is left with a faster or less shared server.
+
 ## Backups
 
 The log is the only fact: snapshots, read models and the warehouse are rebuilt from it. Back up the log tables with the checkpoints, leases, ledger, reservations and timers, as one consistent database backup.
