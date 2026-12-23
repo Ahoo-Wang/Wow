@@ -188,7 +188,7 @@ export function amountCell(
 /** What a file written without a surface is read with (`plainFile`). */
 export interface PlainReading {
   /** Where the file is read: its language is one this package has words in. */
-  context: DisplayContext & { locale: keyof typeof fileWords };
+  context: DisplayContext & { locale: 'en' | 'zh-CN' };
   /** A value as text where a surface's words would say it: a yes, a list. */
   other(value: unknown, column: FileColumn): string;
   /**
