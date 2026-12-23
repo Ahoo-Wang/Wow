@@ -928,8 +928,13 @@ describe('what a cell of the assistant’s file says', () => {
         type: AggregationGroupType.TERMS,
       },
     ]);
-    expect(lines[0]).toContain('Share');
-    expect(lines.slice(1).join('\n')).toContain(',12.5%,');
-    expect(lines.slice(1).join('\n')).toContain(',100%,');
+    const header = lines[0]!.split(',');
+    expect(header.indexOf('Share')).toBe(2);
+    // Column 0 is quoted ("Sep 18, 2026"), column 1 is Buyer, column 2 is Share group.
+    const groupValues = lines
+      .slice(1)
+      .map(line => line.match(/^"[^"]+",[^,]+,([^,]+),/)?.[1])
+      .sort();
+    expect(groupValues).toEqual(['100%', '12.5%']);
   });
 });
