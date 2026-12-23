@@ -124,6 +124,7 @@ public final class me/ahoo/wow/query/tck/DatasetColumn$Type : java/lang/Enum {
 	public static final field DATE Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field DECIMAL Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field FLOAT Lme/ahoo/wow/query/tck/DatasetColumn$Type;
+	public static final field FLOAT32 Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field INTEGER Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING_ARRAY Lme/ahoo/wow/query/tck/DatasetColumn$Type;
@@ -209,6 +210,7 @@ protected final class me/ahoo/wow/query/tck/DatasetQueryFixtures$Target {
 
 public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/query/tck/DatasetQueryFixtures {
 	public final fun NOR holds for a record whose condition has no value ()V
+	public final fun a cursor and a stream by a 32-bit float give each record once, in both directions ()V
 	public final fun a cursor over instants a microsecond apart walks each record once, in time order ()V
 	public final fun a date compares at its millisecond, two instants within one equal and one in the next apart ()V
 	public final fun a date sorts by time, instants a millisecond apart included ()V
