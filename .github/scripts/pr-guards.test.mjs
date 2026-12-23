@@ -245,21 +245,24 @@ test('a surface that loses a line does not go with a bare "None."', () => {
 });
 
 test('what is not as it was at the read commit counts, and a merge of the base does not', () => {
-  const read = [file(SINK, ' a', '-b', '+c', '+d')];
+  const read = [
+    { ...file(SINK, ' a', '-b', '+c', '+d'), additions: 2, deletions: 1 },
+  ];
   const count = (...now) => unreadLines(now, read);
   assert.equal(count(...read), 0);
-  // The base moved the lines around it.
-  assert.equal(
-    count({ filename: SINK, patch: '@@ -90,3 +91,3 @@\n x\n-b\n+c\n+d\n y' }),
-    0,
-  );
-  assert.equal(count(file(SINK, '-b', '+c', '+e')), 2);
+  // The base moved it down the file.
+  const patch = read[0].patch.replace('-1,3 +1,3', '-90,3 +91,3');
+  assert.notEqual(patch, read[0].patch);
+  assert.equal(count({ ...read[0], patch }), 0);
+  assert.equal(count(file(SINK, ' a', '-b', '+c', '+e')), 2);
   // The same lines in another order, or under another indent, do something else.
-  assert.equal(count(file(SINK, '-b', '+d', '+c')), 1);
-  assert.equal(count(file(SINK, '-b', '+c', '+  d')), 2);
+  assert.equal(count(file(SINK, ' a', '-b', '+d', '+c')), 1);
+  assert.equal(count(file(SINK, ' a', '-b', '+c', '+  d')), 2);
+  // And so does a line that moves past one that stays.
+  assert.equal(count(file(SINK, '-b', '+c', '+d', ' a')), 1);
   assert.equal(count(...read, file(OPTIONS, '+x')), 1);
-  // Taken back since: nothing of it is left to read.
-  assert.equal(count(), 0);
+  // A change that was read and is gone may be the guard of what stayed.
+  assert.equal(count(), 3);
 
   // Of what GitHub gives no patch, its blob tells.
   const blob = (sha, more) => [{ filename: SINK, sha, ...more }];

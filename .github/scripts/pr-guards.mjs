@@ -175,25 +175,32 @@ export function unexplainedBreaks(files, body) {
 
 /**
  * How many changed lines of `files` are not as in `read`, the same pull request
- * at another commit: another line, another order or indent. Merging the base in
- * changes none. Of a file without a patch only its blob tells.
+ * at another commit: another line, another order, indent or place among the
+ * lines around it, or a file whose change is gone. Merging the base in changes
+ * none, unless the base changed those lines too. Of a file without a patch only
+ * its blob tells.
  */
 export function unreadLines(files, read) {
   const then = new Map(read.map(file => [file.filename, file]));
-  const changed = ({ patch = '' }) =>
-    patch.split('\n').filter(line => /^[-+]/.test(line));
-  return files.reduce((sum, file) => {
-    const before = then.get(file.filename) ?? {};
-    if (file.patch === undefined || (before.sha && before.patch === undefined))
-      return (
-        sum +
-        (file.sha === before.sha ? 0 : file.additions + file.deletions || 1)
-      );
-    const [a, b] = [changed(before), changed(file)];
-    return a.join('\n') === b.join('\n')
-      ? sum
-      : sum + Math.max(1, gone(a, b).length + gone(b, a).length);
-  }, 0);
+  const now = new Set(files.map(({ filename }) => filename));
+  const body = ({ patch = '' }) =>
+    patch.split('\n').filter(line => !line.startsWith('@@'));
+  const changed = file => body(file).filter(line => /^[-+]/.test(line));
+  const size = file => file.additions + file.deletions || 1;
+  return (
+    files.reduce((sum, file) => {
+      const before = then.get(file.filename);
+      if (before === undefined) return sum + size(file);
+      if (file.patch === undefined || before.patch === undefined)
+        return sum + (file.sha === before.sha ? 0 : size(file));
+      if (body(before).join('\n') === body(file).join('\n')) return sum;
+      const [a, b] = [changed(before), changed(file)];
+      return sum + Math.max(1, gone(a, b).length + gone(b, a).length);
+    }, 0) +
+    read
+      .filter(({ filename }) => !now.has(filename))
+      .reduce((sum, file) => sum + size(file), 0)
+  );
 }
 
 /** The commits of which the body says what followed the read one. */

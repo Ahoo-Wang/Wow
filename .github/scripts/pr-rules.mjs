@@ -333,27 +333,31 @@ function main() {
     );
   if (commit && !head.sha.startsWith(commit))
     asking('comparison', () => {
-      const unreadSince = at =>
-        unreadLines(
-          files.filter(isRead),
-          // GitHub gives the first 300 files: one it leaves out counts as not read.
-          compare(base.ref, at).files.filter(isRead),
-        );
-      let unread;
-      try {
-        unread = unreadSince(commit);
-      } catch (error) {
-        if (!/HTTP 4(04|22)/.test(error.stderr ?? '')) throw error;
+      /** The lines that are not as they were `at` a commit; undefined when GitHub does not know it. */
+      const unreadSince = at => {
+        try {
+          return unreadLines(
+            files.filter(isRead),
+            // GitHub gives the first 300 files: one it leaves out counts as not read.
+            compare(base.ref, at).files.filter(isRead),
+          );
+        } catch (error) {
+          if (/HTTP 4(04|22)/.test(error.stderr ?? '')) return undefined;
+          throw error;
+        }
+      };
+      const unread = unreadSince(commit);
+      if (unread === undefined) {
         refuse(
           `The review names ${commit}, a commit GitHub does not know. Name the one that was read as it stands on this branch.`,
         );
         return;
       }
       if (unread === 0) return;
-      const since = saidSince(pr.body).at(-1);
-      // What it was said of may have had the base merged in since.
-      if (since && (head.sha.startsWith(since) || unreadSince(since) === 0))
-        return;
+      const since = saidSince(pr.body);
+      if (since.some(at => head.sha.startsWith(at))) return;
+      // What it was last said of may have had the base merged in since.
+      if (since.length > 0 && unreadSince(since.at(-1)) === 0) return;
       refuse(
         [
           `${unread} changed lines of main code, a workflow or a build are not as they were at ${commit}, which the review names. Have them read again; or, when they only repair its findings, the body says so for this very code:`,

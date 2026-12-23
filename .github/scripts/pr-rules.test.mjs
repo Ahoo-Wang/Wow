@@ -602,6 +602,22 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
     }).status;
   assert.equal(then([now]), 0);
   assert.equal(then([change(sink, '-a', '+d')]), 1);
+  // Wherever the line of this head stands; and one that names no commit helps nobody.
+  const here = `Since: ${sha.slice(0, 10)} repairs 2`;
+  assert.equal(
+    then(
+      [change(sink, '-a', '+d')],
+      `${review_}\n${here}\nSince: bb61cef281 repairs 1`,
+    ),
+    0,
+  );
+  assert.match(
+    run([now], `${review_}\nSince: bad0bad repairs`, {
+      sha,
+      reads: { eccdb011dc: [change(sink, '-a', '+b')] },
+    }).commands.join(),
+    /^::error title=PR Safety::2 changed lines/,
+  );
   // Only what somebody has to read is asked for, and all of it is.
   const page = change('documentation/docs/en/a.md', '+x');
   const flow = change('.github/workflows/soak.yml', '+x');
