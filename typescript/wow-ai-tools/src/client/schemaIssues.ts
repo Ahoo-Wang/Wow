@@ -318,18 +318,33 @@ function boundIssues(
   part: SchemaPart,
   path: string,
 ): string[] {
-  const measure = measureOf(value);
+  const measure = measureOf(numberOf(value, part) ?? value);
   if (!measure) return [];
-  const least = part[measure.least];
-  const most = part[measure.most];
+  const [least, most] = [part[measure.least], part[measure.most]].map(bound =>
+    typeof bound === 'number' || typeof bound === 'string' ? bound : undefined,
+  );
   return [
-    ...(typeof least === 'number' && measure.size < least
+    ...(least !== undefined && measure.size < Number(least)
       ? [`${named(path)} ${measure.say('least', least)}.`]
       : []),
-    ...(typeof most === 'number' && measure.size > most
+    ...(most !== undefined && measure.size > Number(most)
       ? [`${named(path)} ${measure.say('most', most)}.`]
       : []),
   ];
+}
+
+/**
+ * The number the digits `value` stand for under `part`, by its double: no
+ * value within a bound is past it so. A bound a double does not hold comes as
+ * its digits from a Manifest the tools read.
+ */
+function numberOf(value: ToolJsonValue, part: SchemaPart): number | undefined {
+  const types = Array.isArray(part.type) ? part.type : [part.type];
+  return typeof value === 'string' &&
+    !types.includes('string') &&
+    types.some(type => isNumberText(value, type))
+    ? Number(value)
+    : undefined;
 }
 
 /** What of `value` the dialect bounds, by which keywords, and how a bound reads. */
@@ -338,7 +353,7 @@ function measureOf(value: ToolJsonValue):
       readonly least: string;
       readonly most: string;
       readonly size: number;
-      readonly say: (end: 'least' | 'most', bound: number) => string;
+      readonly say: (end: 'least' | 'most', bound: number | string) => string;
     }
   | undefined {
   if (typeof value === 'string') {

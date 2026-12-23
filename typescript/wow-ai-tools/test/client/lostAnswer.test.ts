@@ -569,8 +569,8 @@ describe('a write the service did decide, or that never left', () => {
       commandId: 'cmd-2',
       hop: { stage: 'handled' },
       status: 'succeeded',
-      results: '#',
-    }).replace('"#"', '{"no":9007199254740993,"small":7}');
+      version: '#',
+    }).replace('"#"', '9007199254740993');
     const told = await service.ask(COMMAND, {
       answer: () =>
         new Response(answer, {
@@ -580,7 +580,7 @@ describe('a write the service did decide, or that never left', () => {
     expect(told).toMatchObject({
       ok: true,
       requestId: service.sent[0],
-      results: { no: '9007199254740993', small: 7 },
+      version: '9007199254740993',
     });
   });
 

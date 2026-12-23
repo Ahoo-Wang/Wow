@@ -54,14 +54,19 @@ function isExact(part: SchemaPart): boolean {
 }
 
 /**
- * Whether `part` takes a number that may be wider than a double holds: an
- * exact one, or an `integer` no format bounds, which only a schema written by
- * hand has. An answer's is told by the number itself, not by this.
+ * Whether `part` takes an `integer` no format bounds, which only a schema
+ * written by hand has: a double may not hold its digits either. An answer's
+ * is told by the number itself, not by this.
  */
-function takesWide(part: SchemaPart): boolean {
-  return (
-    isExact(part) ||
-    (part.format === undefined && typesOf(part).includes('integer'))
+function isBare(part: SchemaPart): boolean {
+  return part.format === undefined && typesOf(part).includes('integer');
+}
+
+/** Whether nothing in `parts` says what a value may be. */
+function saysNothing(parts: readonly SchemaPart[]): boolean {
+  return parts.every(
+    ({ type, const: constant, enum: options }) =>
+      type === undefined && constant === undefined && options === undefined,
   );
 }
 
@@ -69,11 +74,16 @@ function readsText(parts: readonly SchemaPart[]): boolean {
   return parts.some(part => typesOf(part).includes('string'));
 }
 
-/** Whether a number may stand under `schema`, in whichever alternative. */
-function mayBeNumber(schema: unknown, defs: ManifestDefinitions): boolean {
-  return everyPart(schema, defs, new Set())
+/** Whether one of `types` may stand under `schemas`, in whichever alternative. */
+function mayBe(
+  types: readonly string[],
+  schemas: readonly unknown[],
+  defs: ManifestDefinitions,
+): boolean {
+  return schemas
+    .flatMap(schema => everyPart(schema, defs, new Set()))
     .flatMap(typesOf)
-    .some(type => type === 'number' || type === 'integer');
+    .some(type => types.includes(type as string));
 }
 
 /** What a {@link walk} finds of the exact numbers of a value. */
@@ -97,16 +107,25 @@ function walk(
     reader.partsAt(value, schema, spelled(place)),
   );
   if (typeof value === 'string') {
-    const wide = parts.filter(takesWide).flatMap(typesOf);
+    // Digits stand for an integer without a format only where no text may.
+    const text = mayBe(['string'], schemas, reader.defs);
+    const wide = parts
+      .filter(part => isExact(part) || (!text && isBare(part)))
+      .flatMap(typesOf);
     if (wide.some(type => isNumberText(value, type))) found.digits.push(place);
     else if (
       readsText(parts) &&
-      !schemas.some(schema => mayBeNumber(schema, reader.defs))
+      !mayBe(['number', 'integer'], schemas, reader.defs)
     )
       found.texts.push(place);
   } else if (typeof value === 'number') {
-    const why = exactIssue(value, parts, spelled(place));
-    if (why !== undefined) found.rounded.set(spelled(place), why);
+    const path = spelled(place);
+    const why =
+      exactIssue(value, parts, path) ??
+      (!schemas.includes(false) && saysNothing(parts)
+        ? wideIssue(value, path, 'any value')
+        : undefined);
+    if (why !== undefined) found.rounded.set(path, why);
   } else if (Array.isArray(value)) {
     value.forEach((item, index) =>
       walk(
@@ -128,12 +147,12 @@ function walk(
           ? [properties[name]]
           : [],
       );
+      // The service reads nothing into what it computes.
+      const read = declared.filter(schema => !reader.computes(schema));
+      if (declared.length > 0 && read.length === 0) continue;
       walk(
         member,
-        declared.length > 0
-          ? // The service reads nothing into what it computes.
-            declared.filter(schema => !reader.computes(schema))
-          : parts.map(part => part.additionalProperties),
+        read.length > 0 ? read : parts.map(part => part.additionalProperties),
         reader,
         [...place, name],
         found,
@@ -277,7 +296,7 @@ function exactIssue(
   parts: readonly SchemaPart[],
   path: string,
 ): string | undefined {
-  const wide = parts.filter(takesWide);
+  const wide = parts.filter(part => isExact(part) || isBare(part));
   if (wide.length === 0 || Number.isSafeInteger(value)) return undefined;
   return (
     wide.map(part => kindIssue(value, part, path)).find(Boolean) ??
@@ -286,9 +305,24 @@ function exactIssue(
 }
 
 /**
+ * Why the whole JSON number `value` at `path`, which takes `what`, is not
+ * sent where a double does not hold it: it may have been another, an id's as
+ * a rule.
+ */
+function wideIssue(
+  value: number,
+  path: string,
+  what: string,
+): string | undefined {
+  return Number.isInteger(value) && !Number.isSafeInteger(value)
+    ? roundedIssue(path, true, what)
+    : undefined;
+}
+
+/**
  * Why the scalar `value` of the parameter `path` is not sent, if it is a JSON
  * number that may have lost digits: one of an exact number, or a whole one of
- * a text, an id as a rule, which would name another record.
+ * a text or of what no schema says, which would name another record.
  */
 export function parameterIssue(
   value: ToolJsonValue | undefined,
@@ -300,9 +334,11 @@ export function parameterIssue(
   const parts = schemaPartsOf(schema, defs);
   return (
     exactIssue(value, parts, path) ??
-    (Number.isInteger(value) && !Number.isSafeInteger(value) && readsText(parts)
-      ? roundedIssue(path, true, 'text')
-      : undefined)
+    (readsText(parts)
+      ? wideIssue(value, path, 'text')
+      : saysNothing(parts)
+        ? wideIssue(value, path, 'any value')
+        : undefined)
   );
 }
 

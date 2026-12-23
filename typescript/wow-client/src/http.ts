@@ -368,7 +368,8 @@ export interface RequestOptions {
    * Reads each number of the answer that a `number` does not hold, an integer
    * past ±(2^53 − 1) or a decimal a double would change, as its digits, a
    * string, wherever it stands. Without it only the fields the client knows
-   * to be such numbers are read so, and any other is rounded. For a reader
+   * to be such numbers are read so, and any other is rounded. The problem of
+   * a refused request is read alike with it and without. For a reader
    * that has no types of the answer, such as an assistant's tool: a generated
    * type may say `number` where this answers a string.
    */

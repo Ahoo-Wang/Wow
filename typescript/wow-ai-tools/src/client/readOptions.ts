@@ -16,6 +16,6 @@
  * its digits, wherever it stands, since a model has no types to tell it that
  * the one it is shown was rounded.
  */
-export function readOptions(signal: AbortSignal) {
+export function readOptions(signal?: AbortSignal) {
   return { signal, wideNumbersAsText: true };
 }

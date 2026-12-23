@@ -21,12 +21,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
+  type CommandRejectedError,
+  type CommandRequest,
   EventQueryClient,
   OwnStateClient,
   type RequestOptions,
   SnapshotQueryClient,
   StateClient,
   textNumbersBy,
+  type WowProblemError,
 } from '../src/index.js';
 import { filter } from '../src/dsl.js';
 import { ServiceRoutes } from '../src/routes.js';
@@ -146,12 +149,14 @@ describe('a wide number no mark names', () => {
     },
   );
 
+  // A command's `results` are read so without being asked (#10330): what
+  // the option adds is told by a number of the framework's own.
   it.each(['wait', 'stream'] as const)(
-    'comes so in the results of a command, by %s',
+    'comes so in every place of a command’s result, by %s',
     async how => {
-      const text = JSON.stringify({ ...result(), results: '#' }).replace(
+      const text = JSON.stringify({ ...result(), version: '#' }).replace(
         '"#"',
-        STORED,
+        WIDE,
       );
       stubFetch(
         how === 'wait'
@@ -162,16 +167,22 @@ describe('a wide number no mark names', () => {
               ),
       );
       const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
-      const request = {
-        command: 'c.a.X',
-        aggregateId: '1',
-        wideNumbersAsText: true,
+      const versionOf = async (options: RequestOptions) => {
+        const request = { command: 'c.a.X', aggregateId: '1', ...options };
+        const { version } =
+          how === 'wait'
+            ? await commands.wait(request as CommandRequest)
+            : (
+                await (
+                  await commands.stream(request as CommandRequest)
+                )
+                  .getReader()
+                  .read()
+              ).value!;
+        return version;
       };
-      const { results } =
-        how === 'wait'
-          ? await commands.wait(request)
-          : (await (await commands.stream(request)).getReader().read()).value!;
-      expect(results).toEqual({ ...DIGITS, marked: 5 });
+      expect(await versionOf({ wideNumbersAsText: true })).toBe(WIDE);
+      expect(await versionOf({})).toBe(Number(WIDE));
     },
   );
 
@@ -228,4 +239,82 @@ it('a schedule past what a number holds is its digits in every state read, unask
     // The state's own is what the type's marks say, as before.
     expect(state).toEqual({ no: Number(WIDE) });
   }
+});
+
+describe('what a rejection gives beside its code, which no schema describes', () => {
+  const EXTENSIONS = `"ledgerId":${WIDE},"seats":7,"rate":0.1,"deep":{"sum":${DECIMAL},"nos":[${WIDE}]}`;
+  const READ = {
+    ledgerId: WIDE,
+    seats: 7,
+    rate: 0.1,
+    deep: { sum: DECIMAL, nos: [WIDE] },
+  };
+  const rejected = JSON.stringify({
+    ...result('rejected'),
+    error: { code: 'c.a.full', message: 'full', extensions: '#' },
+  }).replace('"#"', `{${EXTENSIONS}}`);
+  const PROBLEM = `{"type":"urn:wow:error:c.a.full","title":"Full","status":422,"code":"c.a.full","version":3,"violations":[{"path":"a","code":"max","message":"m","params":{"max":5}}],${EXTENSIONS},"result":${rejected}}`;
+  const problem = () =>
+    new Response(PROBLEM, {
+      status: 422,
+      headers: { 'Content-Type': 'application/problem+json' },
+    });
+  const commands = () =>
+    new CommandClient(client(), { manifest: TEST_MANIFEST });
+  const COMMAND = { command: 'c.a.X', aggregateId: '1' };
+
+  it.each<[string, () => Response, () => Promise<unknown>]>([
+    [
+      'the result of a rejected command',
+      problem,
+      () =>
+        commands()
+          .wait(COMMAND)
+          .catch((error: CommandRejectedError) => error.error.extensions),
+    ],
+    [
+      'the problem of one',
+      problem,
+      () =>
+        commands()
+          .wait(COMMAND)
+          .catch((error: CommandRejectedError) => error.problem!.extensions),
+    ],
+    [
+      'the last result of a stream',
+      () =>
+        sseResponse(
+          `event: committed\ndata: ${rejected}\n\nevent: end\ndata: {"reason":"complete"}\n\n`,
+        ),
+      async () =>
+        (await (await commands().stream(COMMAND)).getReader().read()).value!
+          .error!.extensions,
+    ],
+    [
+      'the problem of a query',
+      problem,
+      () =>
+        new SnapshotQueryClient(TYPE, client())
+          .list(matchAll)
+          .catch((error: WowProblemError) => error.problem.extensions),
+    ],
+  ])(
+    'comes with every digit from %s, and a small number as one (#10629)',
+    async (_from, respond, read) => {
+      stubFetch(respond);
+      expect(await read()).toEqual(READ);
+    },
+  );
+
+  it('leaves what Wow names in a problem as it was', async () => {
+    stubFetch(problem);
+    const error = await new SnapshotQueryClient(TYPE, client())
+      .list(matchAll)
+      .catch((caught: unknown) => caught);
+    expect((error as WowProblemError).problem).toMatchObject({
+      status: 422,
+      version: 3,
+      violations: [{ params: { max: 5 } }],
+    });
+  });
 });
