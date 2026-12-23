@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -28,16 +29,19 @@ import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.JobTriggerResult
 import me.ahoo.wow.runtime.node.RunJobRequest
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.BASE_NOW
+import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.ReceiveStock
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.SHOP
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.SHOP_SERVICE
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.manifest
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.orderModel
 import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.stockModel
+import me.ahoo.wow.runtime.schedule.ScheduleOpsFixtures.stockType
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TimedBackends
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -51,20 +55,24 @@ import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A manual run of a sharded job one of whose instances has a history the log does not hold whole: the instance fails,
- * saying so, and is not run as one never enabled nor disabled; the job's other instances run.
+ * A manual run of a sharded job some of whose instances have a history the log does not hold whole: each of them fails,
+ * the answer saying so, and is not run as one never enabled nor disabled; the job's other instances run. A store that
+ * is out ends the run, whose answer keeps what the instances before it sent (#10353).
  */
 class ManualRunLostHistoryTest {
-    /** The log, but for the read of [broken]'s streams: each twice, or [failure]. */
+    /** The log, but for the read of the streams of each of [broken] from [failFrom] on: each twice, or [failure]. */
     private class BreakableLog(private val inner: EventLog) : EventLog by inner {
         @Volatile
-        var broken: AggregateRef? = null
+        var broken: Set<AggregateRef> = emptySet()
 
         @Volatile
         var failure: Exception? = null
 
+        @Volatile
+        var failFrom: Int = 1
+
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
-            if (ref != broken) return inner.read(ref, fromVersion, toVersion)
+            if (ref !in broken || fromVersion < failFrom) return inner.read(ref, fromVersion, toVersion)
             return flow {
                 failure?.let { throw it }
                 inner.read(ref, fromVersion, toVersion).collect { stream ->
@@ -77,19 +85,23 @@ class ManualRunLostHistoryTest {
 
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
 
+    /** The partitions whose instance's handler ran, in their order. */
+    private val ran = CopyOnWriteArrayList<Int?>()
+    private val shards = (0..3).map { ScheduleJobModel.shardRef(SHOP, "sharded", it, 4) }
+    private lateinit var log: BreakableLog
+
     @AfterEach
     fun tearDown(): Unit = runBlocking { nodes.forEach { it.stop() } }
 
-    @Test
-    fun `an instance whose history is not whole fails alone, and the job's other instances run`(): Unit = runBlocking {
-        val ran = CopyOnWriteArrayList<Int?>()
+    /** A started node of a job of four instances, each of which receives stock into `p-<its partition>`. */
+    private suspend fun started(): ServiceNode {
         val job = ScheduleJob("sharded", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
-        val handler = ProcessorBinding.schedule("Jobs", "sharded", job, derives = emptyList()) { tick, _ ->
+        val derives = listOf(ReceiveStock::class.java)
+        val handler = ProcessorBinding.schedule("Jobs", "sharded", job, derives = derives) { tick, _ ->
             ran += tick.partition
-            emptyList()
+            listOf(ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, "p-${tick.partition}")))
         }
         val timed = TimedBackends(partitions = 4)
-        lateinit var log: BreakableLog
         val backends = BackendFactory { context ->
             val base = timed.backends(context)
             log = BreakableLog(base.log)
@@ -111,22 +123,73 @@ class ManualRunLostHistoryTest {
         ).also { nodes += it }
         channel.bind(node.address, node.forwardHandler)
         node.start()
-        val shards = (0..3).map { ScheduleJobModel.shardRef(SHOP, "sharded", it, 4) }
         eventually { shards.all { node.context(SHOP).backends.timers!!.find(it, ScheduleJobs.TICK_KEY) != null } }
+        return node
+    }
 
-        log.broken = shards[1]
-        val run = node.schedules.runJob(RunJobRequest(SHOP, "sharded"))
+    private suspend fun ServiceNode.run(): JobTriggerResult = schedules.runJob(RunJobRequest(SHOP, "sharded"))
+
+    private fun JobTriggerResult.stock(): List<String> = commands.map { it.ref.id }
+
+    @Test
+    fun `instances whose history is not whole fail alone, the answer naming each, and the job's others run`(): Unit =
+        runBlocking {
+            val node = started()
+            log.broken = setOf(shards[1], shards[3])
+            val run = node.run()
+            run.status.assert().isEqualTo(TriggerStatus.FAILED)
+            run.reason.assert()
+                .startsWith("2 of 4 instances of job 'sharded' (${shards[1].id}, ${shards[3].id}) failed, the first ")
+                .contains(shards[1].toString()).contains("not contiguous")
+            ran.assert().containsExactly(0, 2)
+            run.stock().assert().containsExactly("p-0", "p-2")
+        }
+
+    @Test
+    fun `an instance that cannot read the ticks before it fails alone, and the job's others run`(): Unit = runBlocking {
+        val node = started()
+        log.failure = IllegalStateException("The ticks cannot be read.")
+        // Its state is read from version 1 on: only the look for the ticks before it fails.
+        log.failFrom = 2
+        log.broken = setOf(shards[1])
+        val run = node.run()
         run.status.assert().isEqualTo(TriggerStatus.FAILED)
-        run.reason.assert().contains(shards[1].toString()).contains("not contiguous")
+        run.reason.assert().startsWith(
+            "1 of 4 instances of job 'sharded' (${shards[1].id}) failed, the first with: " +
+                IllegalStateException::class.java.name,
+        )
         ran.assert().containsExactly(0, 2, 3)
+        run.stock().assert().containsExactly("p-0", "p-2", "p-3")
+    }
 
-        // A store that is out is no instance's own: the run fails as it did.
+    @Test
+    fun `a store that is out ends the run, which says what was sent before and what was not run, unless nothing was`():
+        Unit = runBlocking {
+        val node = started()
         log.failure = StorageUnavailableException("The log is unavailable.")
-        assertThrows<StorageUnavailableException> { node.schedules.runJob(RunJobRequest(SHOP, "sharded")) }
+        log.broken = setOf(shards[1])
+        val ended = node.run()
+        ended.status.assert().isEqualTo(TriggerStatus.FAILED)
+        ended.reason.assert().startsWith(
+            "3 of 4 instances of job 'sharded' (${shards.drop(1).joinToString { it.id }}) were not run, " +
+                "a store being unavailable: ${StorageUnavailableException::class.java.name}",
+        )
+        ended.stock().assert().containsExactly("p-0")
+        ran.assert().containsExactly(0)
 
-        log.broken = null
+        // No instance has run: the failure is the store's.
+        log.broken = setOf(shards[0])
         ran.clear()
-        node.schedules.runJob(RunJobRequest(SHOP, "sharded")).status.assert().isEqualTo(TriggerStatus.NO_WORK)
+        assertThrows<StorageUnavailableException> { node.run() }
+        ran.assert().isEmpty()
+
+        // Nor when its state was read and the look for the ticks before it fails.
+        log.failFrom = 2
+        assertThrows<StorageUnavailableException> { node.run() }
+        ran.assert().isEmpty()
+
+        log.broken = emptySet()
+        node.run().status.assert().isEqualTo(TriggerStatus.EXECUTED)
         ran.assert().containsExactly(0, 1, 2, 3)
     }
 }

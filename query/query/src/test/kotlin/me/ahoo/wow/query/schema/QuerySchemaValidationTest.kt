@@ -18,16 +18,14 @@ package me.ahoo.wow.query.schema
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
-import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
-import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
 import me.ahoo.wow.api.query.IsEmptyStringFilter
-import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
@@ -323,10 +321,9 @@ class QuerySchemaValidationTest {
         )
         val input = TodayFilter(QueryField("times"), timeZone = "UTC")
         validateQuery(input, schema).assert().isSameAs(input)
-        val normalized = QueryResolver(schema, Instant.parse("1970-01-02T12:00:00Z")).filter(input) as AndFilter
-        ((normalized.operands[0] as GreaterThanOrEqualFilter).value as Number).toLong().assert().isEqualTo(86_400L)
-        ((normalized.operands[1] as LessThanFilter).value as Number).toLong().assert().isEqualTo(172_800L)
-        (normalized.operands[0] as GreaterThanOrEqualFilter).field.assert().isEqualTo(QueryField("times"))
+        // One range for one element: its first second to the last before the next day (#10437).
+        QueryResolver(schema, Instant.parse("1970-01-02T12:00:00Z")).filter(input).assert()
+            .isEqualTo(BetweenFilter(QueryField("times"), 86_400L, 172_799L))
     }
 
     @Test
