@@ -63,7 +63,7 @@ class StateViewFillLifetimeTest {
         .withPropertyValues("cocache.backend=memory")
 
     private val settings = mapOf(
-        "none" to emptyArray(),
+        "none" to emptyArray<String>(),
         "longer" to LONGER.map { (key, value) -> "cocache.caches.[wow.shop.order].$key=$value" }.toTypedArray(),
         "global" to LONGER.map { (key, value) -> "cocache.defaults.cache.$key=$value" }.toTypedArray(),
     )
