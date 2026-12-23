@@ -184,6 +184,26 @@ export function dateValueRefusal(
 }
 
 /**
+ * Why a date value cannot be compared by `op`: it gives a second end, which
+ * a bound does not read. The same end given twice is that one.
+ */
+function secondEndRefusal(
+  op: string,
+  value: unknown,
+  on: string,
+): string | undefined {
+  if (!ORDER_OPERATORS.has(op)) return undefined;
+  const [from, to] = Array.isArray(value)
+    ? (value as readonly unknown[])
+    : isRecordObject(value)
+      ? [value.from, value.to]
+      : [];
+  return isNothing(from) || isNothing(to) || from === to
+    ? undefined
+    : `The value ${on} gives two ends, and ${op} compares with one alone: give both to the operator "between", or leave one out. Nothing was changed.`;
+}
+
+/**
  * Why the time between two fields cannot be held as written. A value that
  * compares nothing is no such time, and validation's to refuse.
  */
@@ -313,7 +333,8 @@ function conditionRefusal(
   const where = `in the value ${on}`;
   return op === FilterOperators.EXPRESSION
     ? durationRefusal(given.value, where)
-    : dateValueRefusal(given.value, where);
+    : (dateValueRefusal(given.value, where) ??
+        secondEndRefusal(op, given.value, on));
 }
 
 function conditionsOf(group: Given): readonly unknown[] {

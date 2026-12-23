@@ -595,6 +595,30 @@ const REFUSED: readonly [string, unknown, string][] = [
     tree('shippedAt', 'expression', { ...TWO_HOURS, timeZone: 'UTC' }),
     'timeZone',
   ],
+  [
+    'both ends of a range given to gte',
+    dsl.gte('createdAt', { from: '2026-09-17', to: '2026-09-20' } as never),
+    'between',
+  ],
+  [
+    'both ends of a range given to lte in a tree',
+    tree('createdAt', 'lte', ['2026-09-17', '2026-09-20']),
+    'between',
+  ],
+  [
+    'both ends of a range given to gte inside an element match',
+    inLines({
+      op: 'and',
+      children: [
+        {
+          field: 'lines.at',
+          operator: 'gte',
+          value: { type: 'absolute', from: '2026-09-17', to: '2026-09-20' },
+        },
+      ],
+    }),
+    'between',
+  ],
 ];
 
 /** The neighbours: the same operators as a view holds them. */
@@ -883,6 +907,62 @@ describe('what the refusal of a time zone says to write instead', () => {
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(asked?.filter).toEqual(expected);
   });
+});
+
+describe('a date bound reads one end', () => {
+  const DAY = '2026-09-17';
+  const SPELLED: readonly [string, (to?: string) => unknown][] = [
+    ['an absolute value', to => ({ type: 'absolute', from: DAY, to })],
+    ['a value with no type', to => ({ from: DAY, to })],
+    ['a pair', to => (to === undefined ? DAY : [DAY, to])],
+  ];
+  const WRITTEN: readonly [
+    string,
+    readonly string[],
+    (operator: string, value: unknown) => unknown,
+  ][] = [
+    [
+      'as conditions',
+      ['gte', 'lte'],
+      (operator, value) => ({
+        conditions: [{ field: 'createdAt', operator, value }],
+      }),
+    ],
+    [
+      'as an expression',
+      ['gt', 'gte', 'lt', 'lte'],
+      (op, value) => ({ op, field: 'createdAt', value }),
+    ],
+  ];
+  const START = Date.parse(`${DAY}T00:00:00Z`);
+  const ASKED: Readonly<Record<string, FilterExpression>> = {
+    gte: dsl.gte('createdAt', START),
+    lte: dsl.lte('createdAt', START + 86_400_000 - 1),
+  };
+
+  for (const [form, operators, write] of WRITTEN)
+    for (const operator of operators)
+      for (const [spelling, value] of SPELLED) {
+        it(`refuses two ends under ${operator}, ${spelling} ${form}`, async () => {
+          const filter = write(operator, value('2026-09-20'));
+          expectRefused(await viewQuery('all', { filter }), 'between');
+        });
+
+        // How gt and lt read a day: `filterKeepsItsMeaning.test.ts`.
+        if (operator in ASKED)
+          it.each([
+            ['one end', undefined],
+            ['the same end twice', DAY],
+          ])(
+            `keeps %s under ${operator}, ${spelling} ${form}`,
+            async (_n, to) => {
+              const filter = write(operator, value(to));
+              const { out, asked } = await viewQuery('all', { filter });
+              expect(out.ok, JSON.stringify(out)).toBe(true);
+              expect(asked?.filter).toEqual(ASKED[operator]);
+            },
+          );
+      }
 });
 
 describe('view_query, a filter written as conditions', () => {
