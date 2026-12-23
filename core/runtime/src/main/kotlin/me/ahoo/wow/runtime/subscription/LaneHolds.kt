@@ -87,23 +87,18 @@ internal class LaneHolds(
 
     /**
      * Holds [ref]'s lane while an active retry waits to see [sequence] stored before running the next entry (#8967):
-     * asks for a save once the watermark reaches [sequence], and returns false when [stop] or [wake] completes first
-     * so a stopping worker does not wait for the checkpoint store and an earlier live entry can run first.
+     * asks for a save once the watermark reaches [sequence], and returns false when [stop] completes first, so a
+     * stopping worker does not wait for the checkpoint store.
      */
-    suspend fun holdWhileRunning(
-        ref: AggregateRef,
-        sequence: Long,
-        stop: Deferred<Unit>,
-        wake: Deferred<Unit>? = null,
-    ): Boolean {
+    suspend fun holdWhileRunning(ref: AggregateRef, sequence: Long, stop: Deferred<Unit>): Boolean {
         synchronized(monitor) {
-            if (stop.isCompleted || wake?.isCompleted == true) return false
+            if (stop.isCompleted) return false
             holding[ref] = sequence
             waiting += ref
             if (sequence <= watermark()) saveSoon()
         }
         return try {
-            saves.awaitStored(sequence, stop, wake)
+            saves.awaitStored(sequence, stop)
         } finally {
             synchronized(monitor) {
                 holding -= ref

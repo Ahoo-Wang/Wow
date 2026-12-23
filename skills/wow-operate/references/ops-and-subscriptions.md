@@ -28,7 +28,7 @@ Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAut
   - `POST /wow/ops/parked/skip` — advances past the parked events. **`failedAt` (epoch ms from the entry read) is mandatory** (400 if omitted) so a newer parking is never silently discarded. Use skip only when the subscription's side effect is unnecessary or already compensated.
   - `POST /wow/ops/parked/mark-recoverable` — body adds `"recoverable": "recoverable" | "unrecoverable" | "unknown"` (optional `failedAt`).
   - `POST /wow/ops/parked/apply-retry-spec` — body adds `"maxRetries"`, `"initialBackoff"`, `"claimTtl"` (optional `failedAt`).
-- **Stale guard & partition ownership:** If the aggregate was resolved and parked again at another time, actions return `409 wow.ledger.stale` (`ops.parked.stale` via Ops): re-read the entry before acting. If the receiving node owns the partition, retry/skip runs immediately (`200`, `resolved` or `parked`); otherwise it records the request (`202`, `requested`) for the owner's next scan.
+- **Stale guard & partition ownership:** If the aggregate was resolved and parked again at another time, actions return `409 wow.ledger.stale` (`ops.parked.stale` via Ops): re-read the entry before acting. If the receiving node owns the partition, retry/skip runs immediately (`200`, `resolved` or `parked`); otherwise it records the request (`202`, `requested`) for the owner's next scan. A retry whose subscription has not read up to the parked version yet (a backlog, after a 9.x import say) is recorded as a request too, and runs once it has.
 - **Webhooks:** Configure `wow.ops.webhook.url`, `wow.ops.webhook.format` (`generic` or `wecom`), and `wow.ops.webhook.events` (`parked`, `exhausted`).
 
 ### Cross-context saga rejections & receipts
