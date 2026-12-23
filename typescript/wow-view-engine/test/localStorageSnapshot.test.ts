@@ -205,6 +205,17 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
     expect(stored().instances.map(({ title }) => title)).toEqual(['A', 'B']);
   });
 
+  it('answers a create sent again through another store with the view it made', async () => {
+    const context = { requestId: 'c-1' };
+    const made = await tab().create(board(), context);
+    const renamed = await tab().rename(made.id, 'Renamed', '1', {
+      requestId: 'r-1',
+    });
+
+    expect(await tab().create(board(), context)).toEqual(renamed);
+    expect(stored().instances).toEqual([renamed]);
+  });
+
   it("refuses tab B's stale save as a conflict carrying tab A's version", async () => {
     const a = tab();
     const created = await a.create(board(), { requestId: 'a-1' });

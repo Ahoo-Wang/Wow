@@ -224,6 +224,8 @@ export class ViewStoreError extends Error {
 
 `ViewStore` 签发的实例 id 不得以 `system:` 开头，该前缀保留给代码声明的系统视图；Engine 合并列表时丢弃此类条目并报告 Issue，`MemoryViewStore` 在 `create` 时直接拒绝。
 
+**一个 id 不给第二个视图。** 看板的面板与偏好有意留着被删视图的 id：面板据此说它的视图不在了，默认视图落回列表的第一个；下一个视图若拿到同一个 id，两处都会不声不响地换成它（#10465）。`MemoryViewStore` 没有快照时按序号签发（`orders-1`），被删视图的序号不再用；接了 `snapshot` 时，存下的视图活过这次页面加载，序号却从头数起，所以新视图的 id 就是这次 `create` 的 requestId（引擎给的是 UUIDv7）：别的视图拿不到它，两个浏览器各自存的视图合并时不相撞，同一次 `create` 经另一个 store 重发，答的也是已经建好的那个视图。已经存下的视图保留原来的 id。（见 test/deletedViewIds.test.ts）
+
 本包只提供一个实现：`MemoryViewStore`。它是同步 Map 加自增 revision，服务测试、示例、Storybook 与"只查询不持久化"的场景；可选的 `snapshot: { load(); save(all); subscribe? }` 钩子把整份数据放进别处，不是第二个实现。Wow 后端的实现是另一个包 `@ahoo-wang/wow-view-store` 的 `WowViewStore`（[view-store-backend.md](view-store-backend.md)），Wow 宿主用它，不自己写；`examples/FetcherViewStore.ts` 只是给**不是 Wow** 的后端（带 `If-Match` revision 的 REST API）看的示例，下面说到它的两处都是这个意思。
 
 **本地存储快照 `localStorageSnapshot(key)`**（2026-09-28 定）：开发与单用户宿主在没有后端时用它；补偿控制台在阶段 6 之前用过它，现在改用 `WowViewStore`（V3b）。它把整份状态作为一个 JSON 文档放进 `localStorage`，格式是 `{ instances, preferences }`，即 9.x 补偿控制台当时写在本地存储里的那份。两条规则：

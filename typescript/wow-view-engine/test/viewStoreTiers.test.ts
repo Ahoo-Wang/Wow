@@ -140,6 +140,38 @@ describe('localViewStore (Tier 1)', () => {
     expect(replaceResult.imported).toBe(parsed.instances.length);
   });
 
+  it('merges the views of two browsers with none skipped', async () => {
+    const def = ordersDefinition();
+    const browsers = ['Mine', 'Theirs'].map(title => ({
+      title,
+      store: localViewStore('retail-app', {
+        storage: fakeStorage().storage,
+        events: null,
+      }),
+    }));
+    for (const { title, store } of browsers)
+      await store.create(
+        {
+          definitionId: def.id,
+          title,
+          scope: 'personal',
+          config: defaultRecordConfig(def),
+        },
+        { requestId: `save-${title}` },
+      );
+    const [mine, theirs] = browsers.map(({ store }) => store);
+
+    expect(mine.importBundle(theirs.exportBundle())).toEqual({
+      imported: 1,
+      skipped: 0,
+      replaced: false,
+    });
+    expect((await mine.list(def.id)).items.map(item => item.title)).toEqual([
+      'Mine',
+      'Theirs',
+    ]);
+  });
+
   it('refuses exportBundle/importBundle when portable is false and rejects malformed bundles', () => {
     const backing = fakeStorage();
     const locked = localViewStore('locked-ns', {

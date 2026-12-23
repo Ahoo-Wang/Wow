@@ -165,7 +165,8 @@ export class MemoryViewStore implements ViewStore {
   /**
    * Each view's place in the order views were created or seeded in, given
    * the first time it is seen and kept: a delete, a write undone or a
-   * reload from the snapshot moves no view, so a cursor can name one.
+   * reload moves no view, so a cursor can name one, and a deleted view's
+   * number goes to no other.
    */
   private readonly places = new Map<string, number>();
 
@@ -176,13 +177,9 @@ export class MemoryViewStore implements ViewStore {
     if (options.local) this.local = true;
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.snapshot = options.snapshot;
-    checkSeeds(options.instances ?? [], options.preferences ?? {});
-
-    const restored = options.snapshot?.load();
-    this.restore({
-      instances: restored?.instances ?? options.instances ?? [],
-      preferences: restored?.preferences ?? options.preferences ?? {},
-    });
+    const { instances = [], preferences = {} } = options;
+    checkSeeds(instances, preferences);
+    this.restore(options.snapshot?.load() ?? { instances, preferences });
     this.unsubscribe = options.snapshot?.subscribe?.(() => this.reload());
   }
 
@@ -239,9 +236,7 @@ export class MemoryViewStore implements ViewStore {
 
   /** A view's place in the order (`places`), given it the first time it is seen. */
   private placeOf(id: string): number {
-    const known = this.places.get(id);
-    if (known !== undefined) return known;
-    const place = this.places.size + 1;
+    const place = this.places.get(id) ?? this.places.size + 1;
     this.places.set(id, place);
     return place;
   }
@@ -273,13 +268,16 @@ export class MemoryViewStore implements ViewStore {
     if (refused) return Promise.reject(refused);
     this.reload();
 
-    // Seeded instances occupy ids too, so the counter walks past anything
-    // already taken rather than overwriting it.
-    let id: string;
-    do {
-      this.sequence += 1;
-      id = `${input.definitionId}-${this.sequence}`;
-    } while (this.instances.has(id));
+    // A snapshot outlives the count, so a view kept in one is named after its
+    // create: no other gets that id, and the create sent again finds its view.
+    let id = context.requestId;
+    if (!this.snapshot)
+      do {
+        this.sequence += 1;
+        id = `${input.definitionId}-${this.sequence}`;
+      } while (this.places.has(id));
+    const made = this.instances.get(id);
+    if (made) return Promise.resolve(copy(made));
     if (isSystemInstanceId(id))
       return Promise.reject(
         new ViewStoreError('INVALID', `Reserved id namespace: ${id}`),
@@ -592,8 +590,10 @@ export class MemoryViewStore implements ViewStore {
   private restore(state: MemoryState): void {
     this.instances.clear();
     this.preferences.clear();
-    for (const instance of state.instances)
+    for (const instance of state.instances) {
+      this.placeOf(instance.id);
       this.instances.set(instance.id, copy(instance));
+    }
     for (const [definitionId, preferences] of Object.entries(state.preferences))
       this.preferences.set(definitionId, copy(preferences));
   }
