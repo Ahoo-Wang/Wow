@@ -476,6 +476,7 @@ describe('useOpenView', () => {
     expect(retryableOpen(failed('view.open.failed.unavailable.server'))).toBe(
       true,
     );
+    expect(retryableOpen(failed('view.definition.not-found'))).toBe(true);
     expect(retryableOpen(failed('view.open.failed.not-found'))).toBe(false);
     expect(retryableOpen(failed('view.open.failed.forbidden'))).toBe(false);
     expect(retryableOpen(failed('view.open.failed.unsupported'))).toBe(false);

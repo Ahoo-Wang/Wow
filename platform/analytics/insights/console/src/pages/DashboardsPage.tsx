@@ -16,6 +16,7 @@ import { CloudIcon, HardDriveIcon } from "lucide-react";
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 import { useInsights } from "@/app/insightsStore.ts";
+import { MissingDatasets } from "@/app/MissingDatasets.tsx";
 import { useI18n } from "@/i18nContext.ts";
 import { INSIGHTS_DASHBOARD_ID } from "@/services/insights.ts";
 
@@ -88,6 +89,8 @@ export function DashboardsPage() {
           {messages.dashboards.storageLocalHint}
         </div>
       )}
+
+      <MissingDatasets />
 
       <div className="flex min-h-[580px] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <DashboardWorkbench

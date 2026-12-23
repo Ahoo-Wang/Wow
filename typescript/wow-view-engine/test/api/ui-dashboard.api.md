@@ -1688,6 +1688,7 @@ const enCatalogue: {
     'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
+    'label.dataset.missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -2022,6 +2023,7 @@ const enCatalogue: {
     'label.panel.way-out.widen': string;
     'label.panel.way-out.author': string;
     'label.panel.way-out.dashboard': string;
+    'label.panel.way-out.unserved': string;
     'label.panel.way-out.retry': string;
     'label.panel.retry': string;
     'label.panel.finding': string;
@@ -3102,6 +3104,7 @@ const enCatalogue: {
     'view.create.forbidden': string;
     'view.definition.invalid': string;
     'view.definition.not-found': string;
+    'view.definition.unlisted': string;
     'view.changeAudience.failed': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;

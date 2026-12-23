@@ -793,6 +793,7 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
       () => undefined,
       24_576,
       () => undefined,
+      {},
     );
     expect(badExplore.code).toBe('invalid_arguments');
     expect(String(badExplore.hint)).toContain('drill_records');

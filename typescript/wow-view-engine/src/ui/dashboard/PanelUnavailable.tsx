@@ -65,6 +65,17 @@ const OUTAGES: Readonly<Record<string, readonly [MessageKey, MessageKey]>> = {
     'label.panel.out.failed',
     'label.panel.way-out.maintainer',
   ],
+  // Gone, or its service only gave no listing: the engine cannot say which,
+  // and a dataset that registers brings the panel back (`retryReferences`), so
+  // whoever builds the board is told that too (`UNSERVED`).
+  'dashboard.panel.definition-unknown': [
+    'dashboard.panel.definition-unknown',
+    'label.panel.way-out.unserved',
+  ],
+  'dashboard.panel.view-unknown': [
+    'dashboard.panel.view-unknown',
+    'label.panel.way-out.unserved',
+  ],
   'dashboard.panel.kind-unsupported': [
     'label.panel.out.kind',
     'label.panel.way-out.maintainer',
@@ -86,6 +97,15 @@ const OUTAGES: Readonly<Record<string, readonly [MessageKey, MessageKey]>> = {
     'label.panel.way-out.maintainer',
   ],
 };
+
+/**
+ * A panel whose data is not served now. It may be sound, and its service only
+ * restarting: whoever builds the board is not told to take it out.
+ */
+const UNSERVED: ReadonlySet<string | undefined> = new Set([
+  'dashboard.panel.definition-unknown',
+  'dashboard.panel.view-unknown',
+]);
 
 /** Why a panel is out, said once, and what can be done about it. */
 interface Outage {
@@ -174,7 +194,8 @@ interface PanelUnavailableProps {
   issue: Issue | undefined;
   /**
    * While the board is built, the way out is the author's to take (D22 D):
-   * given, the sentence naming who to ask gives way to these buttons.
+   * given, the sentence naming who to ask gives way to these buttons, and
+   * only stays where the data is not served now (`UNSERVED`).
    */
   remove?(): void;
   /** 替换视图…, for a data panel. */
@@ -221,15 +242,16 @@ export function PanelUnavailable({
   // Whoever builds the board is the one the sentence would send a reader
   // to; they are given the way itself, and the sentence says what it does.
   // A view that could not be read is tried again first, by anyone.
-  const wayOut = !remove
-    ? again
-      ? messages.label('label.panel.way-out.retry')
-      : outage.wayOut
-    : messages.label(
-        replace
-          ? 'label.panel.way-out.edit'
-          : 'label.panel.way-out.edit-content',
-      );
+  const wayOut =
+    !remove || UNSERVED.has(issue?.code)
+      ? again
+        ? messages.label('label.panel.way-out.retry')
+        : outage.wayOut
+      : messages.label(
+          replace
+            ? 'label.panel.way-out.edit'
+            : 'label.panel.way-out.edit-content',
+        );
   // A transient outage opening this panel's view renders as a compact
   // per-panel error bar (UI-24, #9287) with single-panel retry rather than
   // repeating full-body error boxes across every panel on the board.

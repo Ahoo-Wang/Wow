@@ -51,6 +51,7 @@ async function setup({
   state,
   maxOutputBytes,
   permissions,
+  missing,
 }: {
   more?: readonly string[];
   /** Definitions before the sound ones whose source nobody registered. */
@@ -61,6 +62,8 @@ async function setup({
   state?: object;
   maxOutputBytes?: number;
   permissions?: (definitionId: string) => ViewPermissions;
+  /** The services that gave the host no list of their datasets. */
+  missing?: readonly string[];
 } = {}) {
   const store: ViewStore = new MemoryViewStore({
     instances,
@@ -82,7 +85,12 @@ async function setup({
   const runtime = await engine.open('system:orders:all');
   const listed = await engine.list('orders');
   const registry = createViewToolRegistry();
-  registry.setHostContext({ engine });
+  registry.setHostContext({
+    engine,
+    ...(missing
+      ? { listDatasets: () => Promise.resolve({ datasets: [], missing }) }
+      : {}),
+  });
   registry.registerSurface({
     kind: 'record',
     targetId: 'view',
@@ -121,6 +129,24 @@ describe('catalog_discover, scope views', () => {
     expect(out.views).toHaveLength(2);
     expect(out).not.toHaveProperty('viewListing');
     expect(out).not.toHaveProperty('warnings');
+  });
+
+  it('says it beside what the list of datasets lacks, whatever the budget cuts', async () => {
+    const run = await setup({
+      isDown: true,
+      missing: ['ordering'],
+      maxOutputBytes: 400,
+    });
+    const out = await run('catalog_discover', {
+      action: 'list',
+      scope: 'all',
+      definitionId: 'orders',
+    });
+    expect(out.outputTruncated).toBe(true);
+    expect(out.warnings).toEqual([
+      expect.stringContaining('"ordering" gave no listing'),
+      expect.stringContaining('views of orders could not be read'),
+    ]);
   });
 
   it('names the definitions it did not ask', async () => {

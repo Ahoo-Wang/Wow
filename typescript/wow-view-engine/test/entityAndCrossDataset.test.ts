@@ -291,10 +291,10 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
 
     // Failed fetch evicts pending cache entry so retry recovers
     await expect(listDatasetsCached(fetcher)).rejects.toThrow();
-    const entries = await listDatasetsCached(fetcher);
-    expect(entries).toHaveLength(1);
+    const { datasets } = await listDatasetsCached(fetcher);
+    expect(datasets).toHaveLength(1);
     // Second call uses cache (still 2 calls total)
-    expect(await listDatasetsCached(fetcher)).toHaveLength(1);
+    expect((await listDatasetsCached(fetcher)).datasets).toHaveLength(1);
     expect(calls).toBe(2);
 
     // Explicit DatasetEntry with authoritative path bypasses directory fetch
