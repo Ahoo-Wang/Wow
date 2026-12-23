@@ -381,7 +381,12 @@ describe('view_explore', () => {
         surfaceRole: 'workbench',
         engine,
         runtime,
-        explore: { drill: opened, follow: opened },
+        explore: {
+          canBack: false,
+          canReturnToDashboard: false,
+          drill: opened,
+          follow: opened,
+        },
       });
       const explore = createViewEngineTools({
         registry,
