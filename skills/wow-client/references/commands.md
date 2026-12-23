@@ -33,6 +33,7 @@ const result = await basket.addBasketItemOwn(
 | `Hop.accepted()` | The command passed admission (202) | Fire and forget, with a later read |
 | `Hop.committed()` | Its events are in the log | The write is durable; reads may lag |
 | `Hop.snapshot()` (the default) | The snapshot holds the commit | Read your own write right after |
+| `Hop.queryable()` | The store the snapshot queries read holds the commit | Reload a list whose queries read a copy on another store |
 | `Hop.handled('Processor.function', context?)` | That subscription handled the commit | A saga's next step, a projection the screen reads |
 
 A plan may follow a saga across contexts: `WaitPlan.of(Hop.committed(), Hop.handled('BasketCheckoutSaga.onBasketCheckedOut'), Hop.committed('eshop-ordering'))`; the generated `<Context>Contract.Wait` builders name the subscriptions. `timeout` bounds it, in milliseconds (`Wow-Wait-Timeout`). The `…Stream` methods answer one `CommandResult` per hop as server-sent events; `chainEnded` with `pending` says the chain stopped early (a saga derived nothing).
