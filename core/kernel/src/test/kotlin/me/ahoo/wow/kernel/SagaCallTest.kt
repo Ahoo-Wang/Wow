@@ -186,7 +186,7 @@ class SagaCallTest {
             runBlocking { newer.call(CommandRequest.to(stock.ref("t", "mug"), "reserve")) }
         }
         unknown.result!!.status.assert().isEqualTo(CommandResult.Status.UNKNOWN)
-        unknown.message!!.assert().contains("a status this node does not know")
+        unknown.message!!.assert().contains("a status this node does not know: whether it committed is unknown")
         unknown.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         unknown.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         // Without a client, a call names the configuration it lacks.

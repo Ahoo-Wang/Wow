@@ -37,6 +37,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.DerivedCommands
 import me.ahoo.wow.runtime.call.SagaCalls
@@ -210,8 +211,13 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         runBlocking {
             val (node) = cluster.start("node-1")
             val command = Command("c-1", "r-1", accountRef, Deposit(5))
-            // The error a newer owner sends with its status explains that status, which this node does not know.
-            listOf(null, ErrorInfo("wow.command.deferred", "Deferred.")).forEach { error ->
+            // The error a newer owner sends with its status explains that status, which this node does not know: not
+            // even a busy node's says that the command was not taken.
+            listOf(
+                null,
+                ErrorInfo("wow.command.deferred", "Deferred."),
+                ErrorInfo(FrameworkCodes.COMMAND_BUSY, "Throttled."),
+            ).forEach { error ->
                 val coordinator = coordinatorAnsweringUnknown(node, error = error)
                 val run = DerivedCommands(listOf(depositModel), coordinator, admission = admissionOf())
                     .executeDetailed(listOf(command), acting = "t1").commands.single()
@@ -221,7 +227,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
                 listOf(run, fired).forEach {
                     it.status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
                     it.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-                    it.error!!.message.assert().contains("whether it committed is unknown")
+                    it.error.message.assert().contains("whether it committed is unknown")
                 }
             }
         }
@@ -230,6 +236,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
     fun `ScheduleJobRuntime retries on an unknown status instead of counting the job in line (M1)`(): Unit =
         runBlocking {
             val attempts = AtomicInteger()
+            val logged = LoggedEvents.of<ScheduleJobRuntime>()
             ScheduleJobRuntime.send(
                 model = depositModel,
                 commands = listOf(accountRef to Deposit(1)),
@@ -254,6 +261,8 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
                 }
             }
             attempts.get().assert().isEqualTo(2)
+            logged.use { it.messages.single() }.assert()
+                .contains("a status this node does not know: whether it committed is unknown")
         }
 
     @Test

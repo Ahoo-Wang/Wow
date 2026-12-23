@@ -28,7 +28,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 | 404 `wow.aggregate.not-found` / 409 `wow.aggregate.exists` | Creation rules: `@CreateAggregate`, `@AllowCreate`, neither | The command's annotations; the id the route carried |
 | 429 `wow.command.busy` | The node's executor or waits are full | `wow.executor.max-in-flight`, `wow.wait.max-registered`; load |
 | 429 `wow.query.busy` | The store's query bulkhead is full | `wow.query.max-concurrent`, the adaptive bound, the append latency |
-| 503 `wow.command.unknown` | A forward or append whose outcome is unknown | Retry with the same request id; the cluster's health |
+| 503 `wow.command.unknown` | A forward or append whose outcome is unknown, or a newer node's status this one does not know | Retry with the same request id; the cluster's health, an upgrade not finished |
 | 503 `wow.storage.unavailable` | A store unreachable | Health `/actuator/health/wow` (`stores`), the store |
 | 503 `wow.node.standby` | The node runs with `wow.node.standby=true` (a migration's dual-run) | `GET /wow/node/standby` on the internal port |
 | A derived command is rejected and the aggregate parks | No `@OnRejected` for an expected rejection | The saga's handlers; the parked entry's reason |
