@@ -92,7 +92,7 @@
 
 - 〔能查、能处理〕失败都落在答复、台账、健康检查或指标里，只有日志不算；要人处理的，必须落在台账或健康检查。撤销动作的失败、“已受理”之后的失败也一样。守 `FailureLedgerSpec` `SubscriptionParkingTest` `OpenApiAgreementTest`。缺▲ 扫描只记日志的 `catch`，例外写明另存在哪。
   解：“已受理”不等于落盘，节点断电会丢，这一级的含义里写明；节点没断电的失败，照样要留下。
-- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest`（报出那一半只断言有日志，要改）`StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest`。缺▲ 没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；对不上的不等下次提交就重写；日志以外的每种存储各恢复一次。
+- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest`（报出那一半只断言有日志，要改）`StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest` `LostHistoryTest` `SinkHistoryTest`。缺▲ 没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；对不上的不等下次提交就重写；日志与状态视图缓存以外的每种存储各恢复一次。
   解：模型改了、还没重写到的快照是落后，不是对不上：命令不用它，查询可以用，但要标明。分不清哪些受影响，可以不启动。
 - 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest`。缺▲ `EventLogSpec` 里抽掉一条；导出也遇到一次；第一次读开头已被清掉的主题，照读并报出起点。见例外 1。
   解：分区里缺一个序号，不知道属于谁，停住整个分区不算拖住别的聚合。从头读主题的，还留着的最早一条就是起点，不算断档，每个分区报一次；读过以后，没读到的被清掉了才是断档，用户写明才可越过。主题被人删掉又重建的，按新主题从头读，并报出。
